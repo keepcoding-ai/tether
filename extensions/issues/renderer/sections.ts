@@ -456,7 +456,7 @@ export class Sections implements SectionsPort {
     if (b.dataset.sig !== sig) {
       b.dataset.sig = sig
       b.setAttribute('aria-expanded', String(open))
-      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', group.peek)] : []))
+      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek))] : []))
     }
     return b
   }
@@ -558,6 +558,8 @@ export class Sections implements SectionsPort {
 
   private onClick(e: Event): void {
     const target = e.target as HTMLElement
+    // A link in the words of a line that folds: the click is the link's.
+    if (target.closest('a')) return
     const fold = dataOf(target, '[data-fold]')?.fold
     if (fold) { this.toggle(fold, true, this.lines.get(fold)); return }
     if (target.closest('.is-pl')) { this.o.acts?.add(); return }

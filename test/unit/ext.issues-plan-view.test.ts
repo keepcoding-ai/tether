@@ -216,6 +216,25 @@ test('the keyboard walks the window and survives being scrolled away', () => {
   assert.deepEqual([r.root.getAttribute('role'), r.row('m1').getAttribute('role'), r.row('m1').getAttribute('aria-setsize'), r.row('m1').getAttribute('aria-posinset')], ['tree', 'treeitem', '40', '2'])
 })
 
+test('a link in a milestone\'s title: a click on it does not fold, open or closed; a click on the words beside it does', () => {
+  // The title's words, and after them the link the app would have found.
+  const linkify = (text: string): never => {
+    const e = document.createElement('span'), a = document.createElement('a')
+    a.append('https://obra.dev')
+    e.append(text, a)
+    return e as never
+  }
+  const r = mount({ folds: { m: true }, linkify })
+  r.view.update(derivePlan([item('m'), item('a', 'm'), item('b', 'm')]), [])
+  const link = () => r.row('m').all().find((e) => e.tag === 'a')!
+  for (const open of [true, false]) {
+    link().fire('click')
+    assert.equal(r.view.folds.m ?? false, open, 'the link leaves it as it was')
+    link().parent!.fire('click')
+    assert.equal(r.view.folds.m ?? false, !open, 'the words fold it or open it')
+  }
+})
+
 test('the signs copy and discuss, the right button asks for the menu; neither folds', () => {
   const r = mount({ folds: { m: true } })
   r.view.update(derivePlan([item('m'), item('a', 'm', 'done'), item('b', 'm', 'done'), item('c', 'm')]), [])

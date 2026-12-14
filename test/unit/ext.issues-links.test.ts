@@ -5,11 +5,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc, FNode, setupActs, type ActsRig } from './issues-acts-rig.ts'
 import { linkify } from '../../app/shared/linkify.ts'
-import { askQuestion } from '../../extensions/issues/item-rules.ts'
+import { askQuestion, resolveQuestion } from '../../extensions/issues/item-rules.ts'
 import { bindRow, createRow, type BoxView, type RowEnv } from '../../extensions/issues/renderer/pad-rows.ts'
 import { Scene } from './issues-screen-fixture.ts'
 
-const LINKS = ['tether://issue/i_1', 'https://obra.dev/planta', 'file:///C:/obra/planta.md', 'C:/obra/casa.md']
+const LINKS = ['tether://issue/i_xsm3lf5', 'https://obra.dev/planta', 'file:///C:/obra/planta.md', 'C:/obra/casa.md']
 const WORDS = `veja ${LINKS.join(' e ')} antes`
 
 const drawn = (text: string): FNode => {
@@ -47,7 +47,7 @@ for (const light of [true, false]) {
       const { r, row, id } = await asked(light)
       const shown = r.rows().length
       const page = Object.assign(r.el, { scrollTop: 40 })
-      for (const a of row.querySelectorAll('a')) a.fire('click', { button: 0, ctrlKey: true })
+      for (const a of row.querySelectorAll('a')) a.fire('click', { button: 0 })
       assert.ok(r.field(id) === undefined, 'no answer field')
       assert.equal(r.rows().length, shown)
       assert.equal(page.scrollTop, 40)
@@ -62,12 +62,28 @@ for (const light of [true, false]) {
       assert.equal(said.length, 2)
       for (const p of said) assert.deepEqual(linksIn(p), LINKS)
       r.push(id, 'rascunho')
-      said[0]!.querySelector('a')!.fire('click', { button: 0, ctrlKey: true })
+      said[0]!.querySelector('a')!.fire('click', { button: 0 })
       assert.equal(r.input(id).value, 'rascunho')
       assert.deepEqual(r.daemon.calls, [])
     })
   })
 }
+
+test('the folded line "a última: …": a click on its link folds nothing, a click beside it opens the group', async () => {
+  const scene = new Scene('a')
+  scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
+  for (let i = 0; i < 6; i++) scene.item({ add: { section: 'yours', text: `tarefa ${i}` } })
+  const id = scene.items.questions[0]!.id
+  scene.act((d, s) => resolveQuestion(d, { item: id, answer: WORDS }, s))
+  const r = await setupActs(scene, { host: { linkify: (t) => drawn(t) as never } })
+  const line = r.el.querySelectorAll('.is-fl').find((l) => l.textContent.includes('a última'))
+  assert.ok(line, 'the folded line is there')
+  assert.deepEqual(linksIn(line), LINKS)
+  for (const a of line.querySelectorAll('a')) a.fire('click', { button: 0 })
+  assert.equal(line.getAttribute('aria-expanded'), 'false')
+  line.querySelector('.is-fl-pk')!.fire('click', { button: 0 })
+  assert.equal(line.getAttribute('aria-expanded'), 'true')
+})
 
 test('the box of the pad has the links, and typing in it does not draw them again', () => {
   const view: BoxView = { mode: 'q', lead: 'Pergunta:', text: WORDS, placeholder: '', ok: 'Responder', typed: false, draft: '', ver: 1, undo: false, busy: false, note: '' }

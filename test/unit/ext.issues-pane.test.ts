@@ -180,7 +180,7 @@ describe('an event repaints only its row, in place', () => {
     const line = (r.pane.element as unknown as FNode).querySelector('.is-fl')
     assert.ok(line, 'the folded group line')
     assert.match(line.textContent, /1 respondida/)
-    assert.equal(r.linkified.length, painted, 'nothing was painted again')
+    assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira? a nova'], 'only the folded line was painted')
   })
 
   test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
