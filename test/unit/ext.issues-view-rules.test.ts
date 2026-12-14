@@ -94,21 +94,21 @@ describe('layoutOf: the three states of the newborn screen', () => {
     for (const text of TEXTS) {
       const scene = new Scene('', { owner: null })
       scene.description = text
-      assert.deepEqual(emptyOf(scene), { line: 'Acabou de nascer. Escolha quem vai dirigir.', field: false, choose: true }, text)
+      assert.deepEqual(emptyOf(scene), { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }, text)
     }
   })
   test('with an owner: no gesture, the line says who runs it and what comes, whatever is written', () => {
     for (const text of TEXTS) {
       const scene = new Scene('')
       scene.description = text
-      assert.deepEqual(emptyOf(scene), { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', field: false, choose: false, owner: 'ana' }, text)
+      assert.deepEqual(emptyOf(scene), { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' }, text)
     }
   })
   test('a closed issue holds no form', () => {
     const scene = new Scene('', { owner: null })
     scene.close()
     const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, false])
+    assert.deepEqual(e.choose, false)
   })
 })
 
@@ -116,7 +116,7 @@ describe('layoutOf: sections, order, emptiness', () => {
   test('a section with nothing to say does not exist; an empty issue says it was just born', () => {
     const empty = layoutOf(new Scene().document())
     assert.deepEqual(empty.sections, [])
-    assert.deepEqual(empty.empty, { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', field: false, choose: false, owner: 'ana' })
+    assert.deepEqual(empty.empty, { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' })
     const onlyPlan = layoutOf(new Scene('M\n  a').document())
     assert.deepEqual(onlyPlan.sections.map((s) => s.key), ['plan'])
     assert.equal(onlyPlan.empty, undefined)

@@ -252,7 +252,6 @@ export class IssuePane {
   private readerAsked = false
   private descOpen = false
   private descShown: string | undefined
-  private descWanted = false
   private sections: Sections | undefined
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
@@ -351,7 +350,6 @@ export class IssuePane {
       headNote: (text) => { this.paintHeadNote(text) },
       changed: () => { this.paintBusy() },
       openActivity: () => { this.toggleActivity(true) },
-      showDescription: () => { this.wantDescription() },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
@@ -593,7 +591,6 @@ export class IssuePane {
     if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
     if (doc !== this.drawn) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
-      if (this.descWanted && descriptionOf(doc).trim() !== '') this.openDescription()
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view)
@@ -1049,14 +1046,7 @@ export class IssuePane {
 
   // ---- the description ---------------------------------------------------------------------
 
-  /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
-  private wantDescription(): void {
-    this.descWanted = true
-    if (this.drawn && descriptionOf(this.drawn).trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
-  }
-
   private openDescription(): void {
-    this.descWanted = false
     if (this.descOpen) return
     this.descOpen = true
     this.sign.hidden = false

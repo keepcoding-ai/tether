@@ -902,7 +902,7 @@ describe('the newborn screen: who runs it, under the line that offers to write t
     const r = await setupActs(lonely())
     assert.equal(lineOf(r), 'Acabou de nascer. Escolha quem vai dirigir.')
     assert.deepEqual([btn(r, 'choose').textContent, btn(r, 'choose').className], ['Escolher quem dirige…', 'is-ac pri'])
-    assert.deepEqual([btn(r, 'submit').hidden, born(r)!.querySelector('.is-in')!.hidden], [true, true])
+    assert.ok(!born(r)!.querySelector('.is-in'), 'no text field in the form')
     const [first, second, third] = r.el.querySelector('.is-secs')!.children
     assert.deepEqual([first!.dataset.sec, second!.className, third!.classList.contains('is-bn')], ['vision', 'is-empty with-form', true])
     assert.equal(first!.querySelector('.is-v0')!.textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visão', 'nobody to ask a draft of')

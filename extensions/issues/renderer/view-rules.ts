@@ -308,10 +308,10 @@ export interface LayoutView {
 }
 
 /**
- * The screen of an issue with nothing in it yet: the line it says and the gestures it holds. `field`: the person can write what
- * she wants here (no line asks it any more: the vision's section does); `choose`: she can name who runs it (sending what she wrote with the name); `owner`: who runs it now, for the field's words.
+ * The screen of an issue with nothing in it yet: the line it says and the gestures it holds. `choose`: she can name who runs it;
+ * `owner`: who runs it now. What she wants is asked by the vision's own section.
  */
-export interface EmptyView { line: string; field: boolean; choose: boolean; owner?: string }
+export interface EmptyView { line: string; choose: boolean; owner?: string }
 
 /** The questions that wait (and the ones held among them, in their own places), then the answered, folded in one line. */
 function questionGroups(questions: readonly Question[], held: ReadonlyMap<string, HeldView>): GroupView[] {
@@ -402,10 +402,10 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
 
 /** The line over an issue with nothing in it yet. What the person wants is asked by the vision's own section, above it. */
 export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>): EmptyView {
-  if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', field: false, choose: false }
-  if (!s.owner) return { line: 'Acabou de nascer. Escolha quem vai dirigir.', field: false, choose: true }
+  if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', choose: false }
+  if (!s.owner) return { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }
   const who = nameOf(s.owner, s.ownerName)
-  return { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, field: false, choose: false, owner: who }
+  return { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, choose: false, owner: who }
 }
 
 /** The row of one item, as the sections draw it. Plan rows show the item's own state: the accordion passes the derived one to `planRow`. */
