@@ -188,6 +188,8 @@ export const EXT_WRITES = {
   'issues.return': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.return'] },
   'issues.close': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.close'] },
   'issues.reopen': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.reopen'] },
+  // A card moved on a board: the boards' `act`, whose `do` the daemon limits for `remote` (extensions/boards/daemon/requests.ts).
+  'boards.act': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.act'] },
   'efforts.answer': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.answer'] },
 } as const satisfies { readonly [K in ExtWriteOp]: ExtPair }
 

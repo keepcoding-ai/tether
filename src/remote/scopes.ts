@@ -182,6 +182,7 @@ export const OP_CODES = {
   'boards.read': 0x0811,
   'boards.issues': 0x0812,
   'boards.more': 0x0813,
+  'boards.act': 0x0814,
   'efforts.list': 0x0820,
   'efforts.read': 0x0821,
   'efforts.activity': 0x0822,
@@ -433,6 +434,9 @@ export const OP_TABLE = {
   // The first page of each stage of the board, and the next page of one stage (`after`: the cursor the last page gave).
   'boards.issues': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['board', 'per'], pipe: ['ext-request'] },
   'boards.more': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['board', 'stage', 'after', 'per'], pipe: ['ext-request'] },
+  // The person's act on an issue of a board: what moves its card between stages (close, reopen, an answer, an approval, a
+  // return) and its tags. The boards' daemon refuses every other `do` to a `remote` client (extensions/boards/daemon/requests.ts).
+  'boards.act': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'do', 'item', 'text', 'tags'], pipe: ['ext-request'] },
   'efforts.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['status', 'limit', 'cursor'], pipe: ['ext-request'] },
   'efforts.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['effort'], pipe: ['ext-request'] },
   'efforts.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['effort', 'limit', 'before'], pipe: ['ext-request'] },

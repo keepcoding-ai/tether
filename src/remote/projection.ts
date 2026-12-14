@@ -1419,6 +1419,12 @@ function boardMore(s: ItemsAnswerSource): { id: string; stage?: string; issues: 
   return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES), next: itemsCursor(a.next) })
 }
 
+/** `boards.act`: the issue's stage after the act and what waits for the person in it. */
+function boardActed(s: ItemsAnswerSource): { stage?: string; withYou: number } {
+  const a = rec(s.answer)
+  return optx({ withYou: int(a.withYou) ?? 0 } as { stage?: string; withYou: number }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES) })
+}
+
 // -- efforts
 
 const EFFORT_STATUS_NAMES = ['queued', 'doing', 'stalled', 'review', 'done'] as const
@@ -1851,6 +1857,7 @@ export const RESULTS = {
   'boards.read': boardRead,
   'boards.issues': boardIssues,
   'boards.more': boardMore,
+  'boards.act': boardActed,
   'efforts.list': effortsList,
   'efforts.read': effortRead,
   'efforts.activity': effortActivity,

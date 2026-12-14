@@ -57,6 +57,13 @@ export const BOARD_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
 /** The requests that name a board and are a gesture of the person's on it: the one touched last is the one a verb means when it names none. */
 const TOUCHING = new Set(['watch', 'set', 'hand', 'hands', 'choice'])
 
+/**
+ * The acts a device from afar (`remote`) may do on an issue of a board: what changes its stage as the issue's rules say (close,
+ * reopen, an answer, an approval, a return) and its tags. Taking an answer back, the desk, who owns it and the pauses are of the
+ * person at the machine.
+ */
+export const REMOTE_ACTS: readonly string[] = ['close', 'reopen', 'answer', 'approve', 'return', 'tags']
+
 /** Registers the requests; each waits for `ready` (the records open once tetherd owns its pipe). */
 export function registerBoardRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<BoardsCtx>): IDisposable[] {
   const person = (ctx: ExtRequestContext): void => {
@@ -64,6 +71,10 @@ export function registerBoardRequests(api: Pick<TetherDaemon, 'requests'>, ready
   }
   return BOARD_REQUESTS.map(([name, fn]) => api.requests.handle<unknown>(name, async (args, rctx) => {
     person(rctx)
+    if (name === 'act' && rctx.client === 'remote') {
+      const act = (args as { do?: unknown } | null | undefined)?.do
+      if (typeof act !== 'string' || !REMOTE_ACTS.includes(act)) throw new DoorError('bad-arg' as ErrorCode, `act: de longe só ${REMOTE_ACTS.join(', ')}; ${typeof act === 'string' ? `"${act}"` : 'esse ato'} só na máquina`)
+    }
     const c = await ready
     try {
       const out = await fn(c, args ?? {}, rctx)

@@ -12,14 +12,14 @@ export type ItemsReadOp =
   | 'issues.list' | 'issues.read' | 'issues.activity'
   | 'boards.list' | 'boards.read' | 'boards.issues' | 'boards.more'
   | 'efforts.list' | 'efforts.read' | 'efforts.activity'
-export type ItemsWriteOp = 'issues.set' | 'issues.resolve' | 'issues.approve' | 'issues.return' | 'issues.close' | 'issues.reopen' | 'efforts.answer'
+export type ItemsWriteOp = 'issues.set' | 'issues.resolve' | 'issues.approve' | 'issues.return' | 'issues.close' | 'issues.reopen' | 'boards.act' | 'efforts.answer'
 export type ItemsOp = ItemsReadOp | ItemsWriteOp
 
 /** The extension and the request of each line: the line's name is `<extension>.<request>`. */
 export const ITEMS_REQUEST = {
   'issues.list': 'list', 'issues.read': 'read', 'issues.activity': 'activity',
   'issues.set': 'set', 'issues.resolve': 'resolve', 'issues.approve': 'approve', 'issues.return': 'return', 'issues.close': 'close', 'issues.reopen': 'reopen',
-  'boards.list': 'list', 'boards.read': 'read', 'boards.issues': 'issues', 'boards.more': 'more',
+  'boards.list': 'list', 'boards.read': 'read', 'boards.issues': 'issues', 'boards.more': 'more', 'boards.act': 'act',
   'efforts.list': 'list', 'efforts.read': 'read', 'efforts.activity': 'activity', 'efforts.answer': 'answer',
 } as const satisfies Record<ItemsOp, string>
 export const ITEMS_OPS = Object.keys(ITEMS_REQUEST) as ItemsOp[]
@@ -53,6 +53,8 @@ export const ITEMS_DESCRIPTION_MAX = 32_000
 /** Tags of an issue from afar, and the characters of each. */
 export const ITEMS_TAGS_MAX = 40
 const TAG_MAX = 64
+/** The acts on a board's issue a device may do (the boards' daemon keeps the same list, REMOTE_ACTS, for a `remote` client). */
+export const BOARD_REMOTE_ACTS = ['close', 'reopen', 'answer', 'approve', 'return', 'tags'] as const
 /** Items one approval names. */
 const APPROVE_MAX = 50
 
@@ -163,6 +165,23 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
       if (!(ISSUE_STAGES as readonly unknown[]).includes(body.stage)) return bad
       if (!(typeof body.after === 'string' && CURSOR_RE.test(body.after))) return bad
       return { id: body.board, stage: body.stage, after: body.after, per }
+    }
+    case 'boards.act': {
+      const { issue, item, text, tags } = body
+      const act = body.do
+      if (!(typeof issue === 'string' && ISSUE_ID_RE.test(issue)) || !(BOARD_REMOTE_ACTS as readonly unknown[]).includes(act)) return bad
+      if (text !== undefined && !someText(text, ITEMS_TEXT_MAX)) return bad
+      if (act === 'tags') {
+        if (item !== undefined || text !== undefined || !Array.isArray(tags) || tags.length > ITEMS_TAGS_MAX || !tags.every((t) => oneLineText(t, TAG_MAX))) return bad
+        return { issue, do: act, tags: [...tags as string[]] }
+      }
+      if (tags !== undefined) return bad
+      if (act === 'close' || act === 'reopen') return item === undefined && text === undefined ? { issue, do: act } : bad
+      // An answer names a question; an approval and a return name a delivery.
+      const itemRe = act === 'answer' ? /^q[1-9]\d*$/ : /^d[1-9]\d*$/
+      if (!(typeof item === 'string' && itemRe.test(item))) return bad
+      if (act === 'approve' && text !== undefined) return bad
+      return { issue, do: act, item, ...(text !== undefined ? { text } : {}) }
     }
     case 'efforts.list': {
       const out: Args = {}

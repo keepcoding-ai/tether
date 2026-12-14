@@ -1222,6 +1222,7 @@ export class House {
       case 'issues.return':
       case 'issues.close':
       case 'issues.reopen':
+      case 'boards.act':
       case 'efforts.answer':
         return this.#itemsWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
