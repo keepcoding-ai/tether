@@ -7,11 +7,13 @@ description: >-
 
 # broadcast-reply
 
-O dono fala com muitos agentes ao mesmo tempo e lê cada resposta. Só ele vê a sua. Dê a ele o que ele procura, com o menor esforço, clareza e certeza.
+O dono fala com muitos agentes ao mesmo tempo e lê cada resposta. A última linha da mensagem diz quem mais vê a sua: só ele, ou todos, num resumo quando a rodada fechar. Dê a ele o que ele procura, com o menor esforço, clareza e certeza.
 
 ## Antes de escrever
 
 Pergunte-se: **é isto que o dono quer saber?**
+
+A pergunta vai a cada agente e é sobre você: "quem está usando X?" quer dizer "você está usando X?". Fale só de si. Não procure nem liste os outros, e não responda que não sabe deles: cada um responde por si.
 
 "Quem está usando fable?" Ele procura quem usa.
 - Você não usa: "eu não" não serve a ele. Encerre o turno calado.
