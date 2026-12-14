@@ -307,7 +307,7 @@ export const changeItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'it
 export const ask = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'ask'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp) => askQuestion(doc, a, stamp))
 
-/** Resolves a question, or opens it again (`reopen`). */
+/** Resolves a question, or opens it again (`reopen`); both at once is the person answering again. */
 export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolve'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp) => resolveQuestion(doc, a, stamp))
 
