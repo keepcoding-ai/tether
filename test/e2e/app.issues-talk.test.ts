@@ -7,6 +7,7 @@
 //      person closes it from the speech, and the issue shows it resolved at once; what she had left written in its field is the answer;
 //   3. an issue with no channel asks where to talk; creating one goes on by itself to the same box with the same item;
 //   4. an agent of the caret's menu gets her words and the address, and the notice says it got them;
+//   6. the owner at work gets what she said meanwhile as one notice that names the channel, when its turn ends;
 //   5. captures, dark and light, wide and narrow: the whole issue, an open question, the plan, the box with a question cited, the speech
 //      with the question open and then resolved, the caret's menu and the menu of an issue with no channel.
 // Captures (never in the repo): ISSUE_TALK_SHOTS_DIR, default C:/atrium/.tmp/issue-talk/shots.
@@ -72,12 +73,18 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   delete env.NODE_TEST_CONTEXT
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // An app that did not come up is nobody's: killed here, or it holds this process open and starts a tetherd of its own.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 90_000 }) // a busy machine is slow here; nothing of this test is measured by it
+    return { app, page, errors }
+  } catch (e) {
+    await killElectron(app, root).catch(() => {})
+    throw e
+  }
 }
 
 test('talking about an issue: the title and the items, a question closed by talking, no channel yet, an agent', { timeout: 600_000 }, async () => {
@@ -102,6 +109,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^CLAUDE/i.test(k)) env[k] = v
       delete env.NODE_TEST_CONTEXT
       env.ECHO_LOG = join(home, `echo-${input.slot.slotId}.log`)
+      env.OPEN_STREAM = input.slot.name === 'tether-god' ? '1' : '0'
       env.CHAN_LOG = join(home, `chan-${input.slot.slotId}.log`)
       return { command: process.execPath, args: [WRAP], cwd: input.slot.cwd, env }
     },
@@ -144,6 +152,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     let page: Page, errors: string[]
     ;({ app, page, errors } = await launch(home, pipe))
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function')
+    await waitUntil(() => door.delivery.routeOf(god) === 'inside', 20_000, 'the owner to open its stream')
     for (const id of [kai, god]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     await waitUntil(() => (api.desks.map()?.desks.length ?? 0) >= 1, 20_000, 'desk map')
 
@@ -192,10 +201,10 @@ test('talking about an issue: the title and the items, a question closed by talk
     }
     const doc = (id: string): Promise<IssueDocument> => req('issues', 'read', { issue: id })
     /** What waits for an agent's pane (it is at work), oldest first; what it was handed is in `typed`. */
-    const got = async (slot: string): Promise<{ body: string; from: { id: string; role: string } }[]> => {
+    const got = async (slot: string): Promise<{ body: string; room?: string; from: { id: string; role: string } }[]> => {
       await door.delivery.flush()
       const file = inboxPath(home, slot)
-      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; from: { id: string; role: string } } }).msg) : []
+      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; room?: string; from: { id: string; role: string } } }).msg) : []
     }
     const issuePane = (id: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: titles[id]! }) }).first()
     const titles: Record<string, string> = {}
@@ -228,7 +237,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       await (item === undefined ? issuePane(id).locator('.is-signs-p [data-id="issues.discuss"]') : row(id, item).locator('.is-ia > [data-do="issues.discuss"]')).first().click()
     }
     /** The tab is turned, its box has the keyboard and the citation of `words`; returns the conversation. */
-    const cited = async (id: string, link: string, words: string, part: string) => {
+    const cited = async (id: string, link: string, words: string, part: string, owner = /tether-god/) => {
       await until(() => flipped(id), 15_000, 'the tab to turn to the channel')
       const pane = issuePane(id).locator('.ch-pane')
       const bar = pane.locator('.ch-reply.quote')
@@ -238,7 +247,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       if (part === '') assert.equal(await bar.locator('.ch-cite-q').count(), 0)
       else { assert.equal((await bar.locator('.ch-cite-q').innerText()).trim(), words); assert.equal((await bar.locator('.ch-cite-pt').innerText()).trim().toLowerCase(), part) }
       assert.equal(await pane.locator('.ch-field').getAttribute('placeholder'), 'O que você quer dizer sobre isso?')
-      await until(async () => /god/.test(await pane.locator('.ch-dsel').innerText()), 15_000, '"para" to be the owner of the issue')
+      await until(async () => owner.test(await pane.locator('.ch-dsel').innerText()), 15_000, '"para" to be the owner of the issue')
       await until(() => pane.locator('.ch-field').evaluate(e => e === document.activeElement), 5_000, 'the box to have the keyboard')
       return pane
     }
@@ -249,23 +258,20 @@ test('talking about an issue: the title and the items, a question closed by talk
       await until(async () => (await ch.store.history(channel, undefined, 50)).some(l => l.body.startsWith(link) && l.body.includes(words)), 20_000, `the speech "${words}" with ${link}`)
       await pane.locator('.ch-reply.quote').waitFor({ state: 'hidden' })
     }
-    // The stand-in has no hooks: the test says its turn is over, as Claude's Stop hook does. An agent that never ends a turn gets what
-    // piled up as one notice of counts, with no words (the channels' rule), and this file is about the words.
+    // The owner's stand-in opens the tether's stream, as Claude does: what is said to it goes in at once, with its words. "kai" opens none:
+    // an agent of that kind hears only through its pane, once an agent holds it and its turn is over (the test plays the turn's hook).
     let turn = Date.now()
     const report = (slot: string, kind: 'start' | 'done'): void => { turn = Math.max(turn + 1, Date.now()); writeFileSync(slotAttentionPath(home, slot), JSON.stringify({ ts: new Date(turn).toISOString(), kind }) + '\n') }
-    const idle = (slot: string): void => report(slot, 'done')
+    const logged = (file: string): any[] => existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
     /** Everything the tether typed into an agent's pane. */
-    const typed = (slot: string): string => {
-      const file = join(home, `echo-${slot}.log`)
-      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as string).join('') : ''
-    }
-    /** What the owner was handed, from the last `words` on. */
+    const typed = (slot: string): string => logged(join(home, `echo-${slot}.log`)).join('')
+    /** The bodies that came to an agent by its stream, oldest first. */
+    const inside = (slot: string): string[] => logged(join(home, `chan-${slot}.log`)).map(m => m.params?.content).filter(c => typeof c === 'string')
+    /** What the owner was handed with `words` in it. */
     const heard = async (words: string): Promise<string> => {
-      await until(() => { idle(god); return typed(god).includes(words) }, 20_000, `"${words}" to reach the owner`)
-        .catch(async e => { throw new Error(`${(e as Error).message}; it was typed ${JSON.stringify(typed(god).slice(-600))}; it waits: ${door.delivery.waitReason(god)}; the queue ${JSON.stringify(await got(god))}; the record:\n${logs.filter(l => /entrega/.test(l)).slice(-15).join('\n')}`) })
-      await sleep(200) // the rest of the same typing
-      const all = typed(god)
-      return all.slice(all.lastIndexOf(words))
+      await until(() => inside(god).some(b => b.includes(words)), 20_000, `"${words}" to reach the owner`)
+        .catch(async e => { throw new Error(`${(e as Error).message}; it got ${JSON.stringify(inside(god).slice(-3))}; it waits: ${door.delivery.waitReason(god)}; the queue ${JSON.stringify(await got(god))}; the record:\n${logs.filter(l => /entrega/.test(l)).slice(-15).join('\n')}`) })
+      return inside(god).findLast(b => b.includes(words))!
     }
     /** The speech of the conversation that says `words`. */
     const speech = (id: string, words: string) => issuePane(id).locator('.ch-pane .ch-msg').filter({ hasText: words }).last()
@@ -367,8 +373,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     await shoot('box', async () => { await issuePane(A).locator('.ch-reply.quote').waitFor(); await unhovered() })
     await send(A, room, issueUrl(A, q1), 'só ícones, com o prefixo embaixo')
     const told = await heard('só ícones, com o prefixo embaixo')
-    const all = typed(god), from = all.lastIndexOf(issueUrl(A, q1), all.lastIndexOf('só ícones, com o prefixo embaixo'))
-    assert.ok(from >= 0 && all.lastIndexOf('só ícones, com o prefixo embaixo') - from < issueUrl(A, q1).length + 8, 'a free owner gets the address of the question and, right after it, her words')
+    assert.ok(told.includes(issueUrl(A, q1)), 'a free owner gets the address of the question with her words')
     assert.match(told, new RegExp(`issues_resolve .*item "${q1}"`), 'the owner is told that closing it is its own act')
     const act = speech(A, 'só ícones, com o prefixo embaixo').locator('.is-quote-do')
     assert.equal((await act.innerText()).trim(), 'Marcar como resolvida')
@@ -393,14 +398,6 @@ test('talking about an issue: the title and the items, a question closed by talk
     assert.equal((await speech(A, 'fechamos assim').locator('.is-quote-done').innerText()).trim(), 'resolvida: fica no alto')
     await shoot('speech-done', unhovered)
     await heard('fechamos assim')
-    // An owner at work: what she says meanwhile piles up as one notice that names the channel, handed over when its turn ends.
-    report(god, 'start')
-    await until(() => door.delivery.waitReason(god) === 'turno busy', 10_000, 'the owner to be at work')
-    for (const body of ['primeira enquanto trabalha', 'segunda enquanto trabalha']) assert.ok((await ch.say(USER, room, { body, to: [god] })).ok)
-    await until(async () => (await got(god)).length === 1 && (await got(god))[0]!.body.includes('#seletor-de-guia'), 10_000, 'one notice of the channel to wait for the owner')
-    assert.equal(typed(god).includes('enquanto trabalha'), false, 'nothing is typed over its turn')
-    const before = typed(god).length
-    await until(() => { idle(god); return typed(god).slice(before).includes('#seletor-de-guia') }, 20_000, 'the notice to reach the owner when its turn ends')
     await toIssue(A)
     await until(async () => /5 respondidas.*O “Hoje” continua no alto da lista\? fica no alto/s.test((await issuePane(A).innerText()).replace(/\s+/g, ' ')), 10_000, 'the issue to show both answered, the last with its answer')
     assert.equal(await issuePane(A).locator('.is-in').count(), 0, 'no field left open')
@@ -445,6 +442,26 @@ test('talking about an issue: the title and the items, a question closed by talk
     await page.keyboard.press('Enter')
     await until(async () => (await got(kai)).some(m => m.body === `dá uma olhada\n${issueUrl(A, p1)}` && m.from.role === 'user'), 20_000, 'her words and the address to reach "kai"')
     await until(async () => /^kai recebe/.test((await page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice to say "kai" got it')
+
+    // ================= 6. an owner at work ===================================================================================================
+    console.log('step 6')
+    const C = await mk('Contar as aberturas', { channel: room, owner: kai })
+    await verbAs(kai, 'ask', { issue: C, question: 'Conto por dia ou por semana?' })
+    const qc = (await doc(C)).questions[0]!.id
+    report(kai, 'start')
+    await until(() => api.slots.get(kai)?.turn === 'busy', 10_000, 'the owner to be at work')
+    await api.slots.setHeld(kai, { ext: FOR_AGENTS_ID, by: god })
+    await show(C)
+    for (const words of ['primeira enquanto trabalha', 'segunda enquanto trabalha']) {
+      await discuss(C, qc)
+      await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'needs-you', /kai/)
+      await send(C, room, issueUrl(C, qc), words)
+    }
+    const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
+    assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
+    assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
+    assert.equal(typed(kai), '', 'nothing is typed over its turn')
+    await until(() => { report(kai, 'done'); return typed(kai).includes('#seletor-de-guia: ') }, 30_000, 'the notice to reach the owner when its turn ends')
 
     // ---- nothing broke on the page ----
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
