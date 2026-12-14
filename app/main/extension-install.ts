@@ -251,7 +251,7 @@ export class ExtensionInstall {
     try {
       return await this.inOrder(async (): Promise<QuestionResult> => {
         await this.dropShown()
-        const { question, run } = act === 'turn-on' ? this.turningOn(id) : act === 'revert' ? await this.goingBack(id) : { question: { act }, run: () => this.remove(id) }
+        const { question, run } = act === 'turn-on' ? this.turningOn(id) : act === 'revert' ? await this.goingBack(id) : { question: { act: 'remove' as const }, run: () => this.remove(id) }
         const token = randomUUID()
         this.shown = { act, token, hold: await this.hold(), run }
         return { ok: true, token, question }

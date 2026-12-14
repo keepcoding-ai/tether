@@ -62,15 +62,15 @@ test('the hold stands before the card does; without one there is no card, the co
   let take!: () => void
   t.state.gate = new Promise(r => { take = r })
   let seen: InspectResult | undefined
-  const asked = t.inspect().then(r => { seen = r })
+  const asked = t.inspect().then(r => { seen = r; return r })
   while (!t.copies()) await new Promise(r => setTimeout(r, 5))
   await new Promise(r => setTimeout(r, 50))
   assert.equal(seen, undefined)
   t.state.refuse = true
   take()
-  await asked
-  assert.equal(seen!.kind, 'error')
-  assert.match((seen as { message: string }).message, /tente de novo.*Reiniciar o tetherd/)
+  const answer = await asked
+  assert.ok(answer.kind === 'error', JSON.stringify(answer))
+  assert.match(answer.message, /tente de novo.*Reiniciar o tetherd/)
   assert.deepEqual([t.copies(), t.up()], [0, 0])
   t.state.refuse = false
   await t.card()
