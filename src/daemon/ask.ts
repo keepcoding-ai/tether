@@ -24,6 +24,9 @@ export const ASK_DISPOSE_WAIT_MS = 2000
 
 const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
 
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
+export const ASK_SUMMARY = 'Tell the person something with `person_notify` or ask her with `person_ask`; both return at once, the outcome comes as a notice.'
+
 export const ASK_INSTRUCTIONS = [
   'To tell the person something, call `person_notify`; to ask her, call `person_ask`. Both return an `id` at once and never wait:',
   'she answers when she can, in a card in the corner of her screen, and the outcome reaches you later as a notice in this channel',
@@ -36,7 +39,7 @@ export type AskQuestion = Pick<AskWireItem, 'title' | 'body' | 'options' | 'defa
 
 /** The parts of the door the queue uses (the host gives them under {@link ASK_OWNER}). */
 export interface AskQueueDeps {
-  verbs: { register(verb: VerbContribution): IDisposable; instructions(text: string): IDisposable }
+  verbs: { register(verb: VerbContribution): IDisposable; instructions(text: string, summary?: string): IDisposable }
   delivery: { deliver(slotId: string, msg: DeliveryMessage): Promise<DeliveryReceipt>; enable(): IDisposable }
   events: DoorEvents
   requests: Pick<DoorRequests, 'handle'>
@@ -183,7 +186,7 @@ export class AskQueue {
   /** Registers the verbs, the instructions, the delivery, and the app's two requests into `own`. */
   register(own: DisposableStore): void {
     own.add(this.deps.delivery.enable())
-    own.add(this.deps.verbs.instructions(ASK_INSTRUCTIONS))
+    own.add(this.deps.verbs.instructions(ASK_INSTRUCTIONS, ASK_SUMMARY))
     own.add(this.deps.verbs.register(this.notifyVerb()))
     own.add(this.deps.verbs.register(this.askVerb()))
     own.add(this.deps.requests.handle(ASK_ITEMS_EVENT, () => this.snapshot()))
