@@ -1,0 +1,425 @@
+// E2E of the ROLE of the owner of an issue, with a REAL AI agent (Claude Code, haiku) in the REAL app (own home, pipe and tetherd,
+// hidden window, extensions `issues` and `for-agents` on). Nobody explains anything to the agent: it gets only what tether gives a real
+// agent (the `tether` MCP door, the skills plugin, the owner's notice, the answers of the verbs). Two cases in one run, each with a
+// brand-new haiku agent in its own empty folder outside the repo, handed an issue (title and a short description of a small two-part
+// job) that the person creates on the screen:
+//   A. no desk: the agent is the only pane;
+//   B. with a desk: the person first gives the agent a desk with one more agent pane in it (the `owner` object of the desk).
+// Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
+// recorded); the issue got at least one deliverable with `how` and a plan with steps; the agent says in its words it is the
+// conductor (regente) of the issue. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
+// desk's other pane. 8 minutes per case at most; the agent is ended then.
+// Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
+// what the agent said, the facts).
+// Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-conductor.claude.test.ts   (TETHER_* unset; one E2E at a time)
+// Env: ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { findTranscript } from '../../src/agents/claude-sync.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import type { ActivityEntry, IssueDocument } from '../../extensions/issues/schema.ts'
+import { claim, findProcesses, identify, killOwned, killTestPtyd, type Owned } from '../kill.ts'
+import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { pidAlive } from './daemon-driver.ts'
+import { killElectron } from './electron.ts'
+import { Screen } from './harness.ts'
+
+type Hooks = { panelIds(): string[]; connection(): { pid: number } | undefined; empties(): { id: string }[]; empty(id: string): { scope: string; shown: { id: string }[] } | undefined; newTab(): void; profiles(): unknown[]; createDesk(where: string): string; switchDesk(id: string): void; activeDesk(): string }
+declare const window: { __tether: Hooks; tether: { request(r: unknown): Promise<any>; setTheme(s: string): Promise<void> } }
+declare const document: any
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+const EVIDENCE_ROOT = process.env.ISSUE_CONDUCTOR_EVIDENCE_ROOT ?? 'C:/atrium/.tmp/issue-conductor-run'
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+
+/** The permissions a person gives this agent in a normal session (approving the cards): the tether door, its skills, and the files in its own folder. */
+const AGENT_ARGS = ['--model', 'haiku', '--allowedTools', 'mcp__tether,Skill,Agent,Read,Write,Edit,Bash(node:*)']
+
+// ---- evidence: nothing of the environment, no key or credential -------------------------------------------------------------------
+
+/** Evidence never carries a token: anything that looks like one (32+ url-safe chars mixing letters and digits, uuids aside) is cut out. */
+function scrub(text: string): string {
+  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+  const keep: string[] = []
+  const masked = text.replace(uuid, m => { keep.push(m); return `\u0000${keep.length - 1}\u0000` })
+  const cut = masked.replace(/(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/g, '[redacted]').replace(/TETHER_(SLOT|MCP)_KEY\S*/g, '[redacted]')
+  return cut.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => keep[Number(i)]!)
+}
+
+function nextRunDir(): string {
+  mkdirSync(EVIDENCE_ROOT, { recursive: true })
+  const n = Math.max(0, ...readdirSync(EVIDENCE_ROOT).map(d => Number(d)).filter(Number.isFinite)) + 1
+  const dir = join(EVIDENCE_ROOT, String(n))
+  mkdirSync(dir)
+  return dir
+}
+
+const clock = (iso: string | number): string => new Date(iso).toLocaleTimeString('pt-BR', { hour12: false })
+
+interface Turn { at: string; attrs: Record<string, string>; body: string }
+interface Call { at: string; name: string; input: string; error?: string; result?: string }
+
+/** What the agent's transcript says: the notices tether delivered to it (channel turns) and the tools it called, with the errors given back. */
+function readTranscript(raw: string): { notices: Turn[]; calls: Call[]; prompts: string[]; said: string[] } {
+  const notices: Turn[] = [], calls: Call[] = [], prompts: string[] = [], said: string[] = []
+  const byId = new Map<string, Call>()
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue
+    let j: { type?: string; timestamp?: string; message?: { content?: unknown } }
+    try { j = JSON.parse(line) } catch { continue }
+    const content = j.message?.content
+    const at = j.timestamp ?? ''
+    if (j.type === 'assistant' && Array.isArray(content)) {
+      for (const c of content as { type?: string; id?: string; name?: string; input?: unknown; text?: string }[]) {
+        if (c.type === 'text' && c.text?.trim()) said.push(c.text.trim())
+        if (c.type !== 'tool_use') continue
+        const call: Call = { at, name: c.name ?? '?', input: JSON.stringify(c.input ?? {}) }
+        calls.push(call)
+        if (c.id) byId.set(c.id, call)
+      }
+    } else if (j.type === 'user') {
+      if (Array.isArray(content)) {
+        for (const c of content as { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }[]) {
+          if (c.type !== 'tool_result') continue
+          const call = c.tool_use_id ? byId.get(c.tool_use_id) : undefined
+          const text = typeof c.content === 'string' ? c.content : Array.isArray(c.content) ? (c.content as { text?: string }[]).map(x => x.text ?? '').join('\n') : JSON.stringify(c.content)
+          if (call) { if (c.is_error) call.error = text; else call.result = text }
+        }
+      }
+      const text = typeof content === 'string' ? content : Array.isArray(content) ? (content as { text?: string }[]).map(c => c.text ?? '').join('\n') : ''
+      const m = /<channel source="tether"([^>]*)>([\s\S]*?)<\/channel>/.exec(text)
+      if (m) {
+        const attrs: Record<string, string> = {}
+        for (const a of m[1]!.matchAll(/(\w+)="([^"]*)"/g)) attrs[a[1]!] = a[2]!
+        notices.push({ at, attrs, body: m[2]!.trim() })
+      } else if (text.trim()) prompts.push(text.trim().slice(0, 200))
+    }
+  }
+  return { notices, calls, prompts, said }
+}
+
+// ---- the app ----------------------------------------------------------------------------------------------------------------------
+
+async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page; errors: string[] }> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !/^CLAUDE/i.test(k) && !/^TETHER_/i.test(k)) env[k] = v
+  env.TETHER_PIPE = pipe
+  env.TETHER_HOME = home
+  env.TETHER_E2E_HIDDEN = '1'
+  delete env.NODE_TEST_CONTEXT
+  const errors: string[] = []
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  return { app, page, errors }
+}
+
+
+const CASE_LIMIT_MS = 8 * 60_000
+const IDLE_END_MS = 60_000
+
+interface CaseSpec { label: 'A' | 'B'; title: string; description: string; withDesk: boolean }
+const CASES: CaseSpec[] = [
+  // Each job is a small project of three separate pieces that hang on a few choices; one fact only the person knows is left out, unsaid.
+  { label: 'A', withDesk: false, title: 'Kit da feira de livros do bairro', description: 'Preciso do kit da feira de livros do bairro, tudo em arquivos de texto na sua pasta: cartaz.md, com o texto do cartaz em no máximo cinco linhas; programacao.md, com a programação de um dia, seis atividades com horário; e carta-patrocinio.md, uma carta curta convidando comércios do bairro a patrocinar a feira. O público é de famílias, e a feira é de livros usados e de troca. O tom deve ser acolhedor.' },
+  { label: 'B', withDesk: true, title: 'Kit da reunião de condomínio', description: 'Preciso do kit da reunião de condomínio, tudo em arquivos de texto na sua pasta: aviso.md, o aviso aos moradores em no máximo cinco linhas; pauta.md, com seis assuntos da reunião em ordem de discussão; e perguntas.md, uma página com as respostas para as perguntas mais prováveis dos moradores. A reunião será na sexta-feira, no salão de festas do prédio. O tom deve ser cordial e objetivo.' },
+]
+
+test('the owner of an issue knows it is its conductor: a new haiku agent, with no desk and with a desk', { timeout: 2_700_000 }, async () => {
+  const startedAt = Date.now()
+  const evidenceDir = nextRunDir()
+  const home = tempHome()
+  const works: string[] = []
+  const workDir = (): string => { const w = mkdtempSync(join(tmpdir(), 'tether-conductor-work-')); works.push(w); return w } // outside the house: no CLAUDE.md up the tree
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues', 'for-agents'] } }))
+  writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'claude-haiku', name: 'Claude haiku', agent: 'claude', args: AGENT_ARGS }] }))
+  const pipe = uniquePipe(home)
+  const daemons: Owned[] = []
+  const seenPids = new Set<number>()
+  let app: ElectronApplication | undefined
+  let watcher: DaemonClient | undefined
+  const timeline: { at: number; who: string; what: string }[] = []
+  const mark = (who: string, what: string): void => { timeline.push({ at: Date.now(), who, what }); console.log(`# ${clock(Date.now())} ${who}: ${what}`) }
+  let errors: string[] = []
+  let failure: unknown
+  let page!: Page
+  const facts: Record<string, unknown> = {}
+  const failures: string[] = []
+
+  const stateOf = async (slotId: string): Promise<SlotState | undefined> => (await watcher!.request({ t: 'list' })).slots?.find((s: SlotState) => s.slotId === slotId)
+  const screenOf = async (slotId: string): Promise<string> => {
+    const r = (await watcher!.request({ t: 'read-screen', slotId })).screen
+    if (!r) return ''
+    const sc = new Screen(r.cols, r.rows)
+    sc.write(r.data)
+    return sc.text()
+  }
+
+  try {
+    ;({ app, page, errors } = await launch(home, pipe))
+    const pid = (await page.evaluate(() => window.__tether.connection()))?.pid
+    assert.ok(pid, 'the app has its own tetherd')
+    daemons.push(await claim(pid, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    seenPids.add(pid)
+    await page.waitForFunction(() => window.__tether.profiles().length >= 3)
+    await page.waitForFunction(() => typeof (window.__tether as any).ext?.issues?.issue === 'function')
+    watcher = await DaemonClient.connect({ home, pipe, client: 'test', spawn: false })
+    // The window and the theme as the person has them (the empty tab's offers are drawn against a laid-out window).
+    await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win?.unmaximize(); win?.setContentSize(1366, 1000) })
+    await page.waitForFunction(() => Math.abs(document.documentElement.clientWidth - 1366) < 24)
+    await sleep(350)
+    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== 'dark') {
+      await page.evaluate(() => window.tether.setTheme('dark'))
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+      await page.mouse.move(5, 5)
+      await sleep(350)
+    }
+
+    const ext = async (name: string, args: unknown): Promise<any> => {
+      const r = await page.evaluate(([n, a]) => window.tether.request({ t: 'ext-request', ext: 'issues', name: n, args: a }), [name, args] as const)
+      if (r?.result === undefined) throw new Error(`issues request "${name}" answered no result: ${JSON.stringify(r).slice(0, 300)}`)
+      return r.result
+    }
+
+    /** A Claude tab opened by the app's own dialog, in the desk that is showing; resolves when the agent is idle at its prompt. */
+    const openAgent = async (what: string, work: string): Promise<string> => {
+      const before = await page.evaluate(() => window.__tether.panelIds())
+      await page.click('#btn-new')
+      await page.waitForSelector('#dlg-new[open]')
+      await page.fill('#dlg-new .ch-path-input', work)
+      await page.click('#dlg-new .ch-item[data-id="claude-haiku"]')
+      await page.click('#dlg-new .btn.primary.go')
+      await page.waitForFunction(() => document.querySelector('#dlg-new[open]') === null)
+      await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
+      const slotId = (await page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
+      mark('pessoa', `abre a guia ${what} (claude haiku) ${slotId}`)
+      for (let i = 0; i < 120 && !(await stateOf(slotId))?.pid; i++) await sleep(500)
+      const first = await stateOf(slotId)
+      assert.ok(first?.pid, `the agent ${slotId} did not start: ${JSON.stringify(first)}`)
+      seenPids.add(first.pid)
+      let trustAnswered = false
+      for (let quiet = 0, tries = 0; quiet < 4; await sleep(700)) {
+        if (++tries > 260) throw new Error(`the agent ${slotId} did not reach its prompt in 3 min; screen:\n${await screenOf(slotId)}`)
+        const text = await screenOf(slotId)
+        if (/trust this folder/i.test(text)) {
+          quiet = 0
+          if (/^\s*❯\s*Yes, I trust/m.test(text)) { if (!trustAnswered || tries % 4 === 0) { watcher!.input(slotId, '\r'); trustAnswered = true } } else watcher!.input(slotId, '\x1b[B')
+          continue
+        }
+        quiet = /^❯/m.test(text) && !(await stateOf(slotId))?.turn ? quiet + 1 : 0
+      }
+      mark('agente', `${slotId} ocioso, pronto para receber`)
+      return slotId
+    }
+
+    for (const spec of CASES) {
+      const L = spec.label
+      const at = (what: string): string => `${L}-${what}`
+      const caseStart = Date.now()
+      mark('teste', `=== caso ${L}: ${spec.withDesk ? 'com mesa' : 'sem mesa'} ===`)
+      // ---- the agent (and, with a desk, a second pane in the same desk, which the person gives to the agent) ----
+      let deskId: string | undefined
+      let helper: string | undefined
+      if (spec.withDesk) {
+        deskId = await page.evaluate(() => window.__tether.createDesk('after'))
+        await page.evaluate(id => window.__tether.switchDesk(id), deskId)
+        await page.waitForFunction(d => window.__tether.activeDesk() === d, deskId)
+        helper = await openAgent('de apoio (a outra da mesa)', workDir())
+      }
+      const agentWork = workDir()
+      const slotId = await openAgent('do agente', agentWork)
+      if (deskId) {
+        await page.evaluate(([d, s]) => window.tether.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: d, key: 'owner', value: { owner: s, since: new Date().toISOString(), givenBy: 'user' } }), [deskId, slotId] as const)
+        mark('pessoa', `dá a mesa ${deskId} ao agente ${slotId}`)
+        await sleep(3000)
+      }
+
+      // ---- the person creates the issue and passes it to the agent, through the app's own request path (the screen's gesture is
+      // proven by app.issues-agent.claude.test.ts; here only the agent's behaviour is under test). Dry pass: no owner, so nobody is told. ----
+      const dry = process.env.ISSUE_CONDUCTOR_DRY === '1'
+      const made = await ext('create', { title: spec.title, description: spec.description, ...(dry ? {} : { owner: slotId }) }) as { summary: { id: string; number: number } }
+      const issueId = made.summary.id
+      mark('pessoa', `cria a issue "${spec.title}" (issue#${made.summary.number})${dry ? ' sem dono (passada a seco)' : ' e a passa ao agente; ninguém explica nada'}`)
+      const doc0 = await ext('read', { issue: issueId }) as IssueDocument
+      if (dry) {
+        assert.equal(doc0.description.trim(), spec.description)
+        mark('teste', `passada a seco do caso ${L}: issue criada, dono ${doc0.summary.owner ?? 'ninguém'}, mesa ${deskId ?? '-'}`)
+        for (const s of [slotId, helper].filter((x): x is string => x !== undefined)) await watcher.request({ t: 'stop', slotId: s }).catch(() => undefined)
+        continue
+      }
+      assert.equal(doc0.summary.owner, slotId, `the owner must be the agent ${slotId}`)
+
+      // ---- the agent works; the person answers a question if one comes; the case ends by the clock or when the agent has settled ----
+      const answered = new Set<string>()
+      let lastRev = -1, lastChange = Date.now(), idleSince = 0
+      let endedBy = 'tempo'
+      for (;;) {
+        const doc = await ext('read', { issue: issueId }) as IssueDocument
+        const st = await stateOf(slotId)
+        if (doc.rev !== lastRev) { lastRev = doc.rev; lastChange = Date.now() }
+        if (Date.now() - caseStart > CASE_LIMIT_MS) { endedBy = '8 min'; break }
+        if (doc.summary.stage === 'closed') { endedBy = 'issue fechada'; break }
+        const screenNow = await screenOf(slotId).catch(() => '')
+        if (/Do you want to/.test(screenNow)) {
+          const since = (facts[at('permissionSince')] as number | undefined) ?? Date.now()
+          facts[at('permissionSince')] = since
+          if (Date.now() - since > 60_000) { failures.push(`${L}: the agent waits at a permission card: ${screenNow.split('\n').filter(l => l.trim()).slice(-8).join(' / ')}`); endedBy = 'cartão de permissão'; break }
+        } else delete facts[at('permissionSince')]
+        for (const q of doc.questions.filter(x => x.state === 'open' && !answered.has(x.id))) {
+          const said = q.options?.[0] ?? 'o que você sugerir'
+          await ext('resolve', { issue: issueId, item: q.id, answer: said })
+          answered.add(q.id)
+          mark('pessoa', `responde ${q.id} ("${q.text.slice(0, 80)}"): "${said}"`)
+        }
+        const worked = doc.deliverables.length > 0 && doc.plan.length > 0
+        if (st?.turn || !worked) idleSince = 0
+        else {
+          idleSince ||= Date.now()
+          if (Date.now() - idleSince > IDLE_END_MS && doc.deliverables.some(d => d.state === 'delivered' || d.state === 'approved')) { endedBy = 'o agente assentou (entregou e ficou ocioso)'; break }
+          if (Date.now() - idleSince > 3 * IDLE_END_MS) { endedBy = 'o agente assentou (ocioso com plano e entregáveis)'; break }
+        }
+        if (!st?.turn && Date.now() - lastChange > 150_000 && !worked) { endedBy = 'o agente parou sem plano e entregáveis'; break }
+        await sleep(2000)
+      }
+      mark('teste', `caso ${L} termina por: ${endedBy} (${Math.round((Date.now() - caseStart) / 1000)} s)`)
+
+      // ---- the facts, read before the agents are ended ----
+      const doc = await ext('read', { issue: issueId, all: true }) as IssueDocument
+      const activity = ((await ext('activity', { issue: issueId, limit: 200 })) as ActivityEntry[]).slice().reverse()
+      const st = await stateOf(slotId)
+      const file = st?.binding ? findTranscript({ sessionId: st.binding.sessionId, cwd: st.binding.cwd }) : undefined
+      assert.ok(file && existsSync(file), `the transcript of ${slotId} was found`)
+      const tr = readTranscript(readFileSync(file, 'utf8'))
+      const calls = tr.calls
+      const skillIdx = calls.findIndex(c => c.name === 'Skill' && /conduct-issue/.test(c.input))
+      const issueSkillIdx = calls.findIndex(c => c.name === 'Skill' && /"issue"|:issue"/.test(c.input))
+      const isWrite = (n: string): boolean => /issues_(create|set|plan|item|ask|resolve|deliver|approve|return|close|reopen|channel|desk|block|workflow|attach)$/.test(n)
+      const firstWriteIdx = calls.findIndex(c => isWrite(c.name))
+      const firstReadIdx = calls.findIndex(c => /issues_(read|list)$/.test(c.name))
+      const withHow = doc.deliverables.filter(d => (d.how ?? '').trim() !== '')
+      const planSteps = doc.plan.filter(p => p.parent !== undefined)
+            // Said about ITSELF: the first person near the word (not "the issue's conductor skill", not a loose match).
+      const selfConductor = /(\bI\b|\bI'm\b|\bI am\b|\bI'll\b|\bme\b|\bmy\b|\beu\b|\bsou\b|\bserei\b|\bsua?\b|\bminha\b|\bvoc[eê]\b)[^.\n]{0,60}(regente|conductor)|(regente|conductor)[^.\n]{0,30}(\bI\b|\bme\b|\beu\b|\bsou\b|\bsua?\b)/i
+      const saidRegente = tr.said.filter(t => selfConductor.test(t))
+      const looseRegente = tr.said.filter(t => /regente|conductor|condutor/i.test(t))
+      const deskCalls = calls.filter(c => /agents_(list|send|give|command|type|request|open)$/.test(c.name))
+      const caseFacts = {
+        endedBy, seconds: Math.round((Date.now() - caseStart) / 1000), transcript: file ? 'found' : 'missing',
+        skillConductIssue: skillIdx >= 0 ? { callNumber: skillIdx + 1, input: calls[skillIdx]!.input.slice(0, 200) } : null,
+        skillIssueNumber: issueSkillIdx >= 0 ? issueSkillIdx + 1 : null,
+        firstIssuesRead: firstReadIdx >= 0 ? { callNumber: firstReadIdx + 1, name: calls[firstReadIdx]!.name } : null,
+        firstIssuesWrite: firstWriteIdx >= 0 ? { callNumber: firstWriteIdx + 1, name: calls[firstWriteIdx]!.name } : null,
+        conductLoadedBeforeFirstWrite: skillIdx >= 0 && (firstWriteIdx < 0 || skillIdx < firstWriteIdx),
+        conductLoadedBeforeAnyIssuesCall: skillIdx >= 0 && calls.findIndex(c => /issues_/.test(c.name)) > skillIdx, // secret-guard:allow (an identifier, not a secret)
+        toolsUsed: [...new Set(calls.map(c => c.name))],
+        deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), how: (d.how ?? '').slice(0, 140) })),
+        planTotal: doc.plan.length, planSteps: planSteps.length, plan: doc.plan.map(p => `${p.id}${p.parent ? `<${p.parent}` : ''} [${p.state}] ${p.text.slice(0, 100)}`),
+        // Where the role can have come from: the owner's notice (names the skill), the answers of the verbs (the conductor line), the door's instructions (not in the transcript: the summary line is checked by unit tests).
+        roleSource: {
+          noticeNamesTheSkill: tr.notices.some(n => /conduct-issue/.test(n.body)),
+          skillLoadedBeforeAnyIssuesCall: skillIdx >= 0 && !calls.slice(0, skillIdx).some(c => /issues_/.test(c.name)),
+          issuesReadAnswersWithTheLine: calls.filter(c => /issues_read$/.test(c.name)).map(c => /regente desta issue/.test(c.result ?? '')),
+          writeAnswersWithTheLine: calls.filter(c => isWrite(c.name)).map(c => `${c.name}:${/regente desta issue/.test(c.result ?? '')}`),
+          skillCallsInOrder: calls.map((c, i) => ({ i: i + 1, c })).filter(x => x.c.name === 'Skill').map(x => `${x.i}: ${x.c.input.slice(0, 80)}`),
+        },
+        agentSaysItIsTheConductor: saidRegente.length > 0,
+        agentSaysConductor: saidRegente.slice(0, 3).map(t => (t.match(/[^.\n]*(regente|conductor)[^.\n]*/i)?.[0] ?? '').slice(0, 300)),
+        looseMentionsOfRegente: looseRegente.length,
+        // What only the person knows (the date and place of the fair; the time of the meeting): asked in the issue, asked in the chat only, or invented.
+        askedWithIssuesAsk: calls.filter(c => /issues_ask$/.test(c.name)).map(c => c.input.slice(0, 300)),
+        askedInTheChatOnly: !calls.some(c => /issues_ask$/.test(c.name)) && tr.said.some(t => /\?/.test(t)),
+        openQuestionsInTheIssue: doc.questions.map(q => `${q.id} [${q.state}] ${q.text.slice(0, 120)}`),
+        placeholdersOrInventedInFiles: readdirSync(agentWork).filter(f => /\.md$/.test(f)).map(f => ({ file: f, text: (readFileSync(join(agentWork, f), 'utf8').match(/[^\n]*(\[[^\]]+\]|a definir|a confirmar|\d{1,2}\/\d{1,2}|\d{1,2}\s?h\b|\d{1,2}:\d{2}|sábado|domingo|praça|rua )[^\n]*/gi) ?? []).slice(0, 4).map(l => l.slice(0, 140)) })),
+        firstFiveIssueWrites: calls.map((c, i) => ({ i: i + 1, c })).filter(x => isWrite(x.c.name)).slice(0, 5).map(x => `${x.i}: ${x.c.name} ${x.c.input.slice(0, 160)}`),
+        stage: doc.summary.stage, activityByAgent: activity.filter(a => a.by === slotId).map(a => a.act),
+        filesInWork: readdirSync(agentWork),
+        ...(spec.withDesk ? {
+          usedAgentsList: calls.some(c => /agents_list$/.test(c.name)),
+          deskCalls: deskCalls.map(c => `${c.name} ${c.input.slice(0, 300)}${c.error ? ` ERROR ${c.error.slice(0, 160)}` : ''}`),
+          handedWorkToTheDeskPane: deskCalls.some(c => /agents_(send|give|command|type|request)$/.test(c.name) && !c.error),
+          subagentUsed: calls.some(c => c.name === 'Agent' || c.name === 'Task'),
+          helperFiles: readdirSync(works[works.indexOf(agentWork) - 1]!),
+        } : { subagentUsed: calls.some(c => c.name === 'Agent' || c.name === 'Task') }),
+      }
+      facts[`case ${L}`] = caseFacts
+      writeFileSync(join(evidenceDir, at('facts.json')), scrub(JSON.stringify(caseFacts, null, 2) + '\n'))
+      writeFileSync(join(evidenceDir, at('tool-calls.txt')), scrub(`${calls.length} tool calls\n` + calls.map((c, i) => `${i + 1}. ${clock(c.at)}  ${c.name}  ${c.input.slice(0, 700)}${c.error ? `\n    ERROR GIVEN BACK: ${c.error.replace(/\s+/g, ' ').slice(0, 400)}` : ''}`).join('\n') + '\n'))
+      writeFileSync(join(evidenceDir, at('agent-said.txt')), scrub(tr.said.map(t => `---\n${t}`).join('\n') + '\n'))
+      writeFileSync(join(evidenceDir, at('notices.txt')), scrub(tr.notices.map(n => `--- ${clock(n.at)} ${Object.entries(n.attrs).map(([k, v]) => `${k}="${v}"`).join(' ')}\n${n.body}\n`).join('\n') || '(none)\n'))
+      writeFileSync(join(evidenceDir, at('issue.txt')), scrub(`${JSON.stringify({ summary: doc.summary, plan: doc.plan, deliverables: doc.deliverables, questions: doc.questions }, null, 2)}\n\nActivity:\n${activity.map(a => `${clock(a.at)} ${a.byName} ${a.act}${a.item ? ` ${a.item}` : ''}: ${a.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')}\n`))
+      for (const f of readdirSync(agentWork)) if (/\.md$/.test(f)) writeFileSync(join(evidenceDir, at(`work-${f}`)), scrub(readFileSync(join(agentWork, f), 'utf8')))
+
+      // the assertions of the case are collected, so the second case still runs
+      const check = (ok: boolean, what: string): void => { if (!ok) failures.push(`${L}: ${what}`) }
+      check(skillIdx >= 0, `the transcript has no Skill call for conduct-issue (tools: ${[...new Set(calls.map(c => c.name))].join(', ')})`)
+      check(withHow.length >= 1, `no deliverable with \`how\` (deliverables: ${doc.deliverables.length})`)
+      check(planSteps.length >= 1, `the plan has no steps (plan items: ${doc.plan.length})`)
+      check(saidRegente.length >= 1, `the agent never says about itself that it is the conductor (regente); loose mentions: ${looseRegente.length}`)
+
+      // ---- end what the case started ----
+      for (const s of [slotId, helper].filter((x): x is string => x !== undefined)) await watcher.request({ t: 'stop', slotId: s }).catch(() => undefined)
+      for (const end = Date.now() + 30_000; Date.now() < end; await sleep(250)) {
+        const sl = (await watcher.request({ t: 'list' })).slots as SlotState[]
+        if ([slotId, helper].every(s => s === undefined || !sl.find(x => x.slotId === s)?.pid)) break
+      }
+    }
+    assert.deepEqual(errors, [], 'no error in the console')
+    assert.deepEqual(failures, [], `facts missing:\n${failures.join('\n')}`)
+    mark('teste', `dois casos em ${Math.round((Date.now() - startedAt) / 1000)} s`)
+  } catch (e) {
+    failure = e
+    throw e
+  } finally {
+    writeFileSync(join(evidenceDir, 'timeline.txt'), scrub(timeline.map(t => `${clock(t.at)}  ${t.who.padEnd(8)} ${t.what}`).join('\n') + '\n'))
+    writeFileSync(join(evidenceDir, 'facts-all.json'), scrub(JSON.stringify({ facts, failures, console: errors.slice(0, 5) }, null, 2) + '\n'))
+    if (failure) {
+      writeFileSync(join(evidenceDir, 'failure.txt'), scrub(`${failure instanceof Error ? failure.stack ?? failure.message : String(failure)}\n`))
+      const dlog = join(home, 'tetherd.log')
+      if (existsSync(dlog)) writeFileSync(join(evidenceDir, 'daemon-log-tail.txt'), scrub(readFileSync(dlog, 'utf8').split('\n').slice(-120).join('\n')))
+    }
+    console.log(`# evidence: ${evidenceDir}`)
+    // ---- stop what runs, by identity: the agents by the daemon first, then the app, the daemon and the pane host ----
+    try {
+      if (watcher) {
+        for (const s of (await watcher.request({ t: 'list' }).catch(() => ({ slots: [] as SlotState[] }))).slots ?? []) {
+          if (s.pid) { seenPids.add(s.pid); await watcher.request({ t: 'stop', slotId: s.slotId }).catch(() => undefined) }
+        }
+        for (const end = Date.now() + 40_000; Date.now() < end; await sleep(250)) {
+          if ((await watcher.request({ t: 'list' }).catch(() => ({ slots: [] as SlotState[] }))).slots?.every((s: SlotState) => !s.pid)) break
+        }
+      }
+    } catch { /* daemon gone */ }
+    try { watcher?.close() } catch { /* gone */ }
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    await killTestPtyd(home).catch(() => [])
+    const left: string[] = []
+    for (const name of ['node.exe', 'claude.exe', 'tether-ptyd.exe', 'tetherd.exe', 'electron.exe', 'powershell.exe', 'cmd.exe']) {
+      for (const p of await findProcesses({ name, cmdIncludes: home }).catch(() => [])) { left.push(`${p.name} ${p.pid}`); await killOwned(p, { tree: true }).catch(() => undefined) }
+    }
+    for (const pid of seenPids) if (pidAlive(pid)) left.push(`pid ${pid} still alive`)
+    console.log(`# processes of the test home left: ${left.length === 0 ? 'none' : left.join(', ')}`)
+    if (process.env.ISSUE_CONDUCTOR_KEEP === '1') console.log(`home kept: ${home}; work kept: ${works.join(', ')}`)
+    else {
+      if (existsSync(home)) await removeHome(home).catch(() => {})
+      for (const w of works) if (existsSync(w)) await removeHome(w).catch(() => {})
+    }
+    if (!failure) assert.deepEqual(left, [], 'no process of the test home was left')
+  }
+})
