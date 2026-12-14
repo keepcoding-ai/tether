@@ -21,7 +21,7 @@ import {
 } from '../../src/remote/projection.ts'
 import { utf8 } from '../../src/remote/bytes.ts'
 import type { RemoteMarks } from '../../extensions/channels/daemon/marks.ts'
-import type { Line } from '../../extensions/channels/rules.ts'
+import type { Line, LineEventType } from '../../extensions/channels/rules.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { House } from '../../src/remoted/house.ts'
 import { toEmbedProc, type EmbedProc } from '../../extensions/processes/embed.ts'
@@ -329,7 +329,7 @@ describe('the reads of an extension, by allow list', () => {
   })
 
   test('channels.page: the lines of deafen and undeafen keep their event', () => {
-    const at = (seq: number, type: string) => hostileLine(seq, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'aviso', event: { type, who: 'a1b2c3d4', by: 'user' }, files: undefined })
+    const at = (seq: number, type: LineEventType) => hostileLine(seq, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'aviso', event: { type, who: 'a1b2c3d4', by: 'user' }, files: undefined })
     const page = channelsPage({ answer: { channel: { id: 'c_1' }, lines: [at(1, 'deafen'), at(2, 'undeafen')], last: 2 }, limit: 10 })
     assert.deepEqual(page.lines.map(l => l.event), ['deafen', 'undeafen'].map(type => ({ type, who: 'a1b2c3d4', by: 'user' })))
   })
