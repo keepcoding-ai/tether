@@ -33,6 +33,7 @@ let views: Views
 let asked: Asked[] = []
 let loading = false
 let members: Array<typeof ANA> = []
+let roomOwner: { kind: 'user' } | { kind: 'agent'; id: string; name: string } = { kind: 'user' }
 let closed = false
 let pollOpen = true
 let discarded: string[] = []
@@ -41,7 +42,7 @@ let events = new Map<string, (ev: unknown) => void>()
 let picks: Array<(files: File[]) => void> = []
 
 const channel = (): object => ({
-  id: CHANNEL, name: 'obra', title: 'Obra', owner: { kind: 'user' }, members: members.length, seenByUser: 9, createdAt: '2026-01-01T00:00:00.000Z',
+  id: CHANNEL, name: 'obra', title: 'Obra', owner: roomOwner, members: members.length, seenByUser: 9, createdAt: '2026-01-01T00:00:00.000Z',
   ...(closed ? { closed: { at: '2026-01-01T00:00:00.000Z' } } : {}),
 })
 const who = { id: 'a1', name: 'ana', role: 'member' }
@@ -810,11 +811,19 @@ describe('a citation of an issue in the box', () => {
     assert.equal(who(w), 'bia', 'her later choice is hers')
   })
 
-  test('an owner who is not in the channel, or none, leaves the recipient alone', async () => {
+  test('an owner who is not in the channel: "para" goes to the channel\'s owner, else to everyone; no owner leaves it alone', async () => {
     const v = await open()
     address(v, 'bia')
     cite(v, card('p1', 'fora'))
-    assert.equal(who(v), 'bia')
+    assert.equal(who(v), '', 'the channel is the person\'s: everyone')
+    drop(v)
+    assert.equal(who(v), 'bia', 'and it gives the place back')
+    roomOwner = { kind: 'agent', id: BIA.id, name: 'bia' }
+    try {
+      const w = await open()
+      cite(w, card('p1', 'fora'))
+      assert.equal(who(w), 'bia')
+    } finally { roomOwner = { kind: 'user' } }
     const none = card('p2')
     delete none.card!.to
     cite(v, none)

@@ -47,6 +47,8 @@ export interface ComposerOptions {
   menu?: { bar(o: HostBarOptions): HostBar; open(x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement): void }
   /** The name a member goes by here, by the agent's id: whom a quote addresses (QuoteCard.to). Undefined: not a member the box can address. */
   memberName?(id: string): string | undefined
+  /** The agent that owns the channel, by the name it goes by here: whom a quote addresses when its own addressee is not a member. Undefined: the person's, or not a member now. */
+  ownerName?(): string | undefined
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
@@ -487,8 +489,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (!quoting || to === undefined) return
     if (addressed?.link !== quoting.link) addressed = { link: quoting.link, before: picked(), set: '', done: false }
     if (addressed.done || names.length === 0) return
-    const name = opts.memberName?.(to)
-    if (name === undefined || !names.includes(name)) return
+    // Its addressee out of the room: the channel's owner, else everyone.
+    const name = [opts.memberName?.(to), opts.ownerName?.()].find((n) => n !== undefined && names.includes(n)) ?? ''
     addressed.done = true
     addressed.set = name
     setPicked(name)

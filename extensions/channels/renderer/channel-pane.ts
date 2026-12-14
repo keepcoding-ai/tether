@@ -575,6 +575,7 @@ export function createChannelViews(host: ChannelHost) {
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
       memberName: id => this.answer?.members.find(m => m.id === id)?.name,
+      ownerName: () => { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? this.answer?.members.find(m => m.id === o.id)?.name : undefined },
       changed: () => this.draftSeat?.changed(),
       textKept: () => this.draftSeat?.kept() === true,
       ...(board ? {
