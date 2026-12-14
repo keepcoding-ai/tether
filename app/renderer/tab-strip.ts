@@ -65,6 +65,8 @@ export interface TabStripHost {
   previewSide(id: string): void
   /** The ⤢ "Espiar" of every pane's header (peek-header-rules.ts): whether the pane gets one, and what it does. Absent = none. */
   peek?: { offered(id: string): boolean; open(id: string): void; hint?: string }
+  /** An extension's face toggle for the pane (`PaneFace.toggle`), an icon of the header after "Espiar". Absent = none. */
+  faceToggle?(id: string): ContextMenuItem | undefined
   /** The strip is the bar of a pad that holds panes: see the head of this file. */
   pad?: PadBarHost
   /** The board's pins (collapse, maximize): a desk's or the drawer's strip; never with `pad`. */
@@ -128,6 +130,14 @@ const strips = new Set<TabStripActions>()
 /** Every strip measures again: a rule outside them changed the tabs' width (the × shown or hidden), which none observes. */
 export function remeasureTabStrips(): void {
   for (const s of strips) s.schedule()
+}
+
+/**
+ * The header bars read again what their key covers (the face toggle of an extension registered or dropped, the slots listed):
+ * each bar refreshes only when its key differs, and a bar out of view only marks itself stale.
+ */
+export function repaintStripBars(): void {
+  for (const s of strips) s.repaintBar()
 }
 
 /** A pad came into view: the strips in it that skipped a pass while it was out pay it now. */
@@ -294,12 +304,14 @@ export class TabStripActions implements IHeaderActionsRenderer {
     if (id) own.push({ id: DETAILS_ID, icon: 'rows', label: detailsLabel(open), hint: shortcutHint('pane.details'), checked: open, pin: 'icon', run: () => this.host.toggleDetails(id) })
     const peek = this.host.peek
     if (id && peek?.offered(id)) own.push({ id: PEEK_HEADER_ID, icon: PEEK_HEADER_ICON, label: PEEK_HEADER_LABEL, tip: PEEK_HEADER_TIP, ...(peek.hint ? { hint: peek.hint } : {}), pin: 'icon', run: () => peek.open(id) })
+    const face = id ? this.host.faceToggle?.(id) : undefined
+    if (face) own.push({ ...face, pin: 'icon' })
     if (!id) return own
     // A pad's bar: the pad's own group after the pane's rows, pinned by the app (the row's `pin`); it says which pad this is.
     const group = this.host.pad?.group()
     // The rows that lead the "⋯" are rows of the bar too: what the "⋯" lists it can pin, and the bar draws every pin it offers.
     const lead = this.leadRows(id).filter((r): r is ContextMenuEntry => typeof r === 'string' || !('heading' in r))
-    return [...own, 'sep', ...(lead.length ? [...lead, 'sep' as const] : []), ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID])), ...(group ? ['sep' as const, group] : [])]
+    return [...own, 'sep', ...(lead.length ? [...lead, 'sep' as const] : []), ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID, ...(face?.id ? [face.id] : [])])), ...(group ? ['sep' as const, group] : [])]
   }
 
   /** The rows that lead the whole "⋯": the board's two (the same acts as its fixed buttons), the group's view, then the "+" that left a pad's bar. */
@@ -431,11 +443,13 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.paramsSub = p ? p.api.onDidParametersChange(() => this.paintToggle()).dispose : undefined
   }
 
+  repaintBar(): void { if (this.group) this.paintToggle() }
+
   private paintToggle(): void {
     const p = this.group?.activePanel
     this.element.hidden = !p
-    // The bar changes with the pane (its preview button), the status bar's state, and the pane's menu rows.
-    const key = `${p?.id ?? ''}|${p && this.host.canPreview(p.id)}|${p && this.host.peek?.offered(p.id)}|${detailsOpen(p?.params)}`
+    // The bar changes with the pane (its preview button), the status bar's state, the face it shows, and the pane's menu rows.
+    const key = `${p?.id ?? ''}|${p && this.host.canPreview(p.id)}|${p && this.host.peek?.offered(p.id)}|${detailsOpen(p?.params)}|${p ? this.host.faceToggle?.(p.id)?.id ?? '' : ''}`
     if (key !== this.barKey) { this.barKey = key; this.bar.refresh() }
   }
 

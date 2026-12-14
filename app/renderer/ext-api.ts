@@ -572,6 +572,26 @@ export interface PaneBanner {
   actions?: readonly { id: string; label: string; primary?: boolean; run(): void }[]
 }
 
+/**
+ * Another face of a terminal pane, in place of its terminal (`panes.registerFace`, `panes.setFace`): the agent's Direto. The
+ * face exists only while it is on screen: `mount` runs when the pane shows with the face on, the view's `dispose` when it leaves
+ * the screen (another tab, desk, drawer closed), when the face is turned off or the pane closes. The terminal under it is
+ * hidden (it receives no output and holds no WebGL) and comes back with its content when the face goes.
+ */
+export interface PaneFace {
+  mount(host: HTMLElement, paneId: string): PaneFaceView
+  /**
+   * The face's toggle on the pane's header bar, an icon beside "Espiar" (its two looks: to the face, back to the terminal), for
+   * the panes the face is offered to; undefined: none. Asked when the header draws (keep it a lookup).
+   */
+  toggle?(paneId: string): ContextMenuItem | undefined
+}
+export interface PaneFaceView {
+  /** The keyboard to the face (the pane became active, the face just came). */
+  focus(): void
+  dispose(): void
+}
+
 /** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
 export type PaneUseKind = 'key' | 'pointer' | 'scroll'
 
@@ -860,6 +880,15 @@ export interface TetherUi {
      * that set one draws). A pane with no terminal draws nothing. It goes with the extension.
      */
     setBanner(paneId: string, banner: PaneBanner | undefined): void
+    /** This extension's face `faceId` (see PaneFace), offered to any terminal pane; it goes with the extension. */
+    registerFace(faceId: string, face: PaneFace): IDisposable
+    /**
+     * Shows a registered face in place of a terminal pane's terminal (`undefined`: the terminal again). Kept in the pane's layout,
+     * so the face comes back after a restart. False for a pane with no terminal.
+     */
+    setFace(paneId: string, faceId: string | undefined): boolean
+    /** The face a terminal pane shows in place of its terminal (undefined: the terminal). */
+    faceOf(paneId: string): string | undefined
     /**
      * The person used a terminal pane: typed into it (terminal answers such as focus reports do not count), clicked or scrolled
      * in it. Heard on every such gesture, so a listener does O(1) work and throttles what it sends.

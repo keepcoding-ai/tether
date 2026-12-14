@@ -107,7 +107,7 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { createConnectionGate } from './connection-gate.ts'
-import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
+import { remeasureTabStrips, repaintStripBars, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { moveKeepingWork, settleForOwner } from './pane-work.ts'
@@ -164,7 +164,7 @@ import { attachSubmenus } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
-import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
+import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneFace, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
@@ -560,6 +560,7 @@ const host: PanelHost = {
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
   bannerOf: id => paneBanners.get(id)?.banner,
+  faceOf: faceId => paneFaces.get(faceId)?.face,
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
   getStartError: id => startErrors.get(id),
   isStartPending: id => pendingStarts.has(id),
@@ -771,6 +772,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         toggleDetails: id => togglePaneDetails(id),
         addTab: id => { newTabBeside(id) },
         canPreview: id => liveTypeOf(paneTypes, id)?.canPreviewSide?.(id) ?? false,
+        faceToggle: id => paneFaceToggle(id),
         previewSide: id => liveTypeOf(paneTypes, id)?.previewSide?.(id),
         // The ⤢ "Espiar" of every pane's header: one row of the bar for any type (peek-header-rules.ts), the live pane lent even in view.
         peek: { offered: id => { const t = liveTypeOf(paneTypes, id); return headerPeekOffered({ typeId: t?.id, type: t, placeholder: placeholders.has(id) }) }, open: id => peekPane(id, { ...HEADER_PEEK_OPTIONS }), hint: peekKey(IS_MAC) },
@@ -3577,6 +3579,7 @@ async function refreshSlots(): Promise<void> {
   queue.clear()
   for (const s of reply.slots ?? []) { slots.set(s.slotId, s); agentNames.learn(s); queue.update(s.slotId, s.status === 'queued') }
   door.slotsListed(reply.slots ?? [])
+  if (paneFaces.size > 0) repaintStripBars() // a face's header toggle goes by the pane's agent, known now
   // The names of agents that are gone (one request; a daemon that does not know it answers an error, which is just no history).
   void window.tether.request({ t: 'agent-names' }).then((r) => { if (r.t !== 'error') agentNames.merge(r.agentNames) }).catch(() => {})
 }
@@ -3846,6 +3849,36 @@ function setPaneBanner(ext: string, paneId: string, banner: PaneBanner | undefin
 }
 function dropBannersOf(ext: string): void {
   for (const [paneId, b] of [...paneBanners]) if (b.ext === ext) { paneBanners.delete(paneId); panels.get(paneId)?.setBanner(undefined) }
+}
+/** The extensions' faces of terminal panes (`TetherUi.panes.registerFace`), by face id; which one a pane shows lives in its params (`face`). */
+const paneFaces = new Map<string, { ext: string; face: PaneFace }>()
+function registerPaneFace(ext: string, faceId: string, face: PaneFace): { dispose(): void } {
+  paneFaces.set(faceId, { ext, face })
+  for (const p of panels.values()) p.syncFace()
+  repaintStripBars()
+  return { dispose() { if (paneFaces.get(faceId)?.face !== face) return; paneFaces.delete(faceId); for (const p of panels.values()) p.syncFace(); repaintStripBars() } }
+}
+function setPaneFace(paneId: string, faceId: string | undefined): boolean {
+  const panel = findPanel(paneId)
+  if (!panel || !panels.has(paneId)) return false
+  const params = (panel.params ?? {}) as Record<string, unknown>
+  if ((params.face ?? undefined) === faceId) return true
+  panel.api.updateParameters({ ...params, face: faceId })
+  scheduleSave()
+  return true
+}
+/** The header's face toggle of a terminal pane: the first registered face that offers one. */
+function paneFaceToggle(paneId: string): ContextMenuItem | undefined {
+  if (paneFaces.size === 0 || !panels.has(paneId)) return undefined
+  for (const { face } of paneFaces.values()) {
+    try { const row = face.toggle?.(paneId); if (row) return row } catch (e) { console.error('panes.registerFace toggle', e) }
+  }
+  return undefined
+}
+function paneFaceOf(paneId: string): string | undefined {
+  if (!panels.has(paneId)) return undefined
+  const f = (findPanel(paneId)?.params as Record<string, unknown> | undefined)?.face
+  return typeof f === 'string' ? f : undefined
 }
 const appStart = Date.now()
 let suspendSettings: SuspendSettings = DEFAULT_SUSPEND
@@ -7572,6 +7605,9 @@ function activateRendererExtensions(): void {
         setHeadItem: (paneId, item) => door.setHeadItem(id, paneId, item),
         headItems: paneId => door.headItems(paneId),
         setBanner: (paneId, banner) => setPaneBanner(id, paneId, banner),
+        registerFace: (faceId, face) => add(registerPaneFace(id, faceId, face)),
+        setFace: (paneId, faceId) => setPaneFace(paneId, faceId),
+        faceOf: paneId => paneFaceOf(paneId),
         onDidUse: listener => { paneUseListeners.add(listener); return add(toDisposable(() => { paneUseListeners.delete(listener) })) },
         emblems: paneId => door.emblemsOf(paneId),
         tabLine: paneId => door.tabLineOf(paneId),

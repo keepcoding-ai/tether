@@ -834,6 +834,9 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .panel-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .panel-term { flex: 1; min-height: 0; padding: 2px 0 0 4px; overflow: hidden; }
 .panel-term .xterm { height: 100%; }
+/* An extension's face in place of the terminal (TetherUi.panes.setFace): the terminal stays laid out under it, hidden. */
+.panel-body.faced > .panel-term { visibility: hidden; }
+.panel-face { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; min-height: 0; background: var(--frame-bg); }
 /* xterm.css paints the viewport black; the leftover below the last row must be the terminal's own background. */
 .panel-term .xterm .xterm-viewport { background-color: var(--frame-bg) !important; }
 

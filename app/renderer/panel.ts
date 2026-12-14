@@ -20,7 +20,7 @@ import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow, PaneBanner } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PaneBanner, PaneFace, PaneFaceView } from './ext-api.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
@@ -237,6 +237,8 @@ export interface PanelHost {
   onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
   /** The extensions' banner of the pane now (`TetherUi.panes.setBanner`), read when the pane is set up. */
   bannerOf?(slotId: string): PaneBanner | undefined
+  /** An extension's face by its id (`TetherUi.panes.registerFace`); the pane's params say which one it shows (`face`). */
+  faceOf?(faceId: string): PaneFace | undefined
   onAction(slotId: string, action: PanelAction): void
   /** Keys the terminal must not swallow (app shortcuts); return true when handled here. */
   onKey(ev: KeyboardEvent, panel: TerminalPanel): boolean
@@ -285,6 +287,9 @@ export const COPY_FOLDER_TOOLTIP = 'Copiar pasta'
 
 /** How long a terminal must stay off screen before the main is told (a panel moved between groups is off screen for a moment). */
 export const HIDE_DELAY_MS = 300
+
+/** The face a pane's params ask for (`TetherUi.panes.setFace`), undefined for the terminal. */
+const faceParam = (p: unknown): string | undefined => { const f = (p as { face?: unknown } | undefined)?.face; return typeof f === 'string' && f !== '' ? f : undefined }
 
 /**
  * Reports whether `el` is on screen: laid out, intersecting the viewport and not `visibility:hidden` (an inactive dockview
@@ -610,7 +615,8 @@ export class TerminalPanel implements IContentRenderer {
     this.hint = hintParam(params.params)
     this.setDetails(detailsOpen(params.params))
     this.setBanner(this.host.bannerOf?.(this.slotId))
-    params.api.onDidParametersChange(p => { if ('details' in p) this.setDetails(detailsOpen(p)) })
+    this.faceId = faceParam(params.params)
+    params.api.onDidParametersChange(p => { if ('details' in p) this.setDetails(detailsOpen(p)); this.faceId = faceParam(p); this.syncFace() })
     // The chrome (header, loading skeleton) paints now, from the layout's hint if the daemon has not answered.
     this.render()
     // Keyboard focus follows the active panel. dockview may activate the panel before this init runs,
@@ -648,6 +654,7 @@ export class TerminalPanel implements IContentRenderer {
     if (this.disposed) return
     this.booted = true
     this.syncMount()
+    this.syncFace()
   }
 
   /** Mounts or releases the xterm by the rule in the class comment; nothing before boot or after dispose. */
@@ -725,6 +732,59 @@ export class TerminalPanel implements IContentRenderer {
     }
   }
   private detailsEnd: ((ev: TransitionEvent) => void) | undefined
+
+  /** The face the params ask for (`face`); shown once the pane booted and an extension registered it. */
+  private faceId: string | undefined
+  /** The face in place of the terminal: its host element, its own visibility report, and the view while on screen. */
+  private face: { id: string; provider: PaneFace; host: HTMLElement; reporter: VisibilityReporter; view: PaneFaceView | undefined } | undefined
+
+  /**
+   * Puts the face the params ask for in place of the terminal, or the terminal back. The terminal under a face is hidden
+   * (visibility), so its report says "out of view": no output reaches it and its WebGL goes, as for any hidden pane. The face's
+   * view lives only while its host is on screen (its own report, with the same delay before hiding).
+   */
+  syncFace(): void {
+    if (this.disposed || !this.booted) return
+    const provider = this.faceId ? this.host.faceOf?.(this.faceId) : undefined
+    if (this.face && (this.face.id !== this.faceId || this.face.provider !== provider)) this.dropFace()
+    if (!provider || this.face || !this.faceId) return
+    const host = document.createElement('div')
+    host.className = 'panel-face'
+    host.dataset.face = this.faceId
+    this.body.insertBefore(host, this.overlay)
+    this.body.classList.add('faced')
+    const face: NonNullable<TerminalPanel['face']> = { id: this.faceId, provider, host, view: undefined, reporter: undefined as unknown as VisibilityReporter }
+    face.reporter = new VisibilityReporter(host, visible => {
+      if (this.face !== face) return
+      if (visible && !face.view) {
+        try { face.view = provider.mount(host, this.slotId) } catch (e) { console.error('panes.setFace mount', e); return }
+        if (this.api?.isActive && !this.host.renameHoldsKeyboard()) face.view.focus()
+      } else if (!visible && face.view) this.unmountFace(face)
+    })
+    this.face = face
+    this.visibility?.refresh()
+  }
+
+  private unmountFace(face: NonNullable<TerminalPanel['face']>): void {
+    const view = face.view
+    face.view = undefined
+    try { view?.dispose() } catch (e) { console.error('panes.setFace dispose', e) }
+    face.host.replaceChildren()
+  }
+
+  /** The face goes and the terminal comes back (it reports "in view" again and refits when shown). */
+  private dropFace(): void {
+    const face = this.face
+    if (!face) return
+    this.face = undefined
+    this.unmountFace(face)
+    face.reporter.dispose()
+    face.host.remove()
+    this.body.classList.remove('faced')
+    if (this.disposed) return
+    this.visibility?.refresh()
+    if (this.api?.isActive) this.followFocus()
+  }
 
   /** An extension's strip over the top of the terminal (absolute: the terminal never resizes for it). */
   private banner: { root: HTMLElement; text: HTMLElement; shape: string; actions: PaneBanner['actions'] } | undefined
@@ -953,7 +1013,7 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
-  focus(): void { this.term?.focus() }
+  focus(): void { if (this.face?.view) this.face.view.focus(); else this.term?.focus() }
 
   /** The focus that comes by itself (activation, a new xterm), unlike the one the person asks for. */
   private followFocus(): void { if (!this.host.renameHoldsKeyboard()) this.focus() }
@@ -1168,7 +1228,8 @@ export class TerminalPanel implements IContentRenderer {
   private afterMove(): void {
     this.scheduleFit()
     this.visibility?.refresh()
-    requestAnimationFrame(() => { if (!this.disposed) this.visibility?.refresh() })
+    this.face?.reporter.refresh()
+    requestAnimationFrame(() => { if (!this.disposed) { this.visibility?.refresh(); this.face?.reporter.refresh() } })
   }
 
   private attach(): Promise<void> {
@@ -1240,6 +1301,7 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   dispose(opts: { detach?: boolean } = {}): void {
+    this.dropFace()
     this.disposed = true
     this.head.bar.dispose()
     this.observer?.disconnect()
