@@ -14,6 +14,7 @@ import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
 import { deskContent, emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
+import { popupClose, type PopupClose } from './popup-head.ts'
 import { layerState, opensAsPopup, popupHeadText, underAfterSwitch } from './special-desk-rules.ts'
 
 export interface DeskSetHost {
@@ -38,7 +39,7 @@ export interface DeskSetHost {
 }
 
 /** The header of a popup desk's layer (special-desk-rules.ts): the way back and the name, written only when they change. */
-interface PopupHead { back: HTMLElement; name: HTMLElement; key: HTMLElement }
+interface PopupHead { back: HTMLElement; name: HTMLElement; close: PopupClose }
 
 interface Mounted { desk: Desk; layer: HTMLElement; head?: PopupHead }
 
@@ -130,9 +131,9 @@ export class DeskSet {
     let head: PopupHead | undefined
     let deskEl = layer
     if (this.isPopup(info.id)) {
-      layer.classList.add('popup')
+      layer.classList.add('popup', 'pop-frame')
       const bar = document.createElement('header')
-      bar.className = 'popup-head'
+      bar.className = 'popup-head pop-head'
       const back = document.createElement('button')
       back.type = 'button'
       back.className = 'popup-back'
@@ -143,25 +144,13 @@ export class DeskSet {
       const title = document.createElement('span')
       if (icon) name.append(icon)
       name.append(title)
-      const key = document.createElement('kbd')
-      key.className = 'popup-key'
-      // The chip says which key closes it; the ✕ beside it closes it for whoever does not read chips (same way back as the pill).
-      const tail = document.createElement('span')
-      tail.className = 'popup-tail'
-      const x = document.createElement('button')
-      x.type = 'button'
-      x.className = 'ib popup-x'
-      x.title = 'Fechar'
-      x.setAttribute('aria-label', 'Fechar')
-      const xi = this.host.popupCloseIcon?.()
-      x.append(xi ?? '×')
-      x.addEventListener('click', () => this.host.onPopupBack?.(info.id))
-      tail.append(key, x)
-      bar.append(back, name, tail)
+      // The one close button of the popup family (popup-head.ts): the key that closes it inside, then the ✕; it takes the way back of the pill.
+      const close = popupClose(this.host.popupCloseIcon?.() ?? document.createTextNode('×'), () => this.host.onPopupBack?.(info.id), 'popup-x')
+      bar.append(back, name, close.button)
       deskEl = document.createElement('div')
       deskEl.className = 'popup-body'
       layer.append(bar, deskEl)
-      head = { back, name: title, key }
+      head = { back, name: title, close }
     }
     const desk = new Desk(deskEl, this.host.deskHost(() => info.id), this.theme)
     desk.meta = { ...info }
@@ -204,8 +193,7 @@ export class DeskSet {
     if (head.back.title !== t.backTitle) head.back.title = t.backTitle
     if (head.name.textContent !== t.name) head.name.textContent = t.name
     const k = this.host.popupKey?.(this.activeId) ?? ''
-    if (head.key.textContent !== k) head.key.textContent = k
-    if (head.key.hidden !== !k) head.key.hidden = !k
+    head.close.setKey(k)
   }
 
   /** The keys changed: the open popup's chip follows. */

@@ -3,6 +3,7 @@
 // the image before and after in the conversation; "Abrir no app" opens it in a preview tab as before; "⋯" is the file's menu.
 // Memory: the picture is asked of main only when shown (one at a time, shrunk to VIEWER_PX there) and let go of at once when the
 // viewer moves on or closes: the renderer holds a single data: URL while the viewer is open and none after. No innerHTML.
+import { popupClose } from '../../../app/renderer/popup-head.ts'
 import { GONE_TEXT } from '../attachments.ts'
 import type { FileView } from '../ipc.ts'
 import { glyph } from './glyphs.ts'
@@ -194,8 +195,8 @@ export function createViewer(deps: ViewerDeps): Viewer {
     r.setAttribute('role', 'dialog')
     r.setAttribute('aria-modal', 'true')
     r.tabIndex = -1
-    const box = el('div', 'ch-vbox')
-    const head = el('div', 'ch-vh')
+    const box = el('div', 'ch-vbox pop-frame')
+    const head = el('div', 'ch-vh pop-head')
     const nm = el('span', 'ch-vnm')
     nameEl = el('b', 'ch-vname')
     subEl = el('small', 'ch-vsub')
@@ -211,11 +212,11 @@ export function createViewer(deps: ViewerDeps): Viewer {
     menuBtn.setAttribute('aria-label', VIEWER_TEXT.menu)
     menuBtn.setAttribute('aria-haspopup', 'menu')
     menuBtn.append(glyph('dots-three'))
-    closeBtn = el('button', 'ch-act ch-vclose')
-    closeBtn.type = 'button'
-    closeBtn.title = `${VIEWER_TEXT.close} (Esc)`
-    closeBtn.setAttribute('aria-label', VIEWER_TEXT.close)
-    closeBtn.append(glyph('x'))
+    // The one popup close button (app/renderer/popup-head.ts): Esc inside it, then the ✕.
+    const closePop = popupClose(glyph('x'), () => close())
+    closePop.setKey('Esc')
+    closeBtn = closePop.button
+    closeBtn.classList.add('ch-vclose')
     head.append(nm, appBtn, ...(words.menu ? [menuBtn] : []), closeBtn)
     const body = el('div', 'ch-vb')
     prevBtn = el('button', 'ch-act ch-vnav ch-vprev')
@@ -234,14 +235,13 @@ export function createViewer(deps: ViewerDeps): Viewer {
     const foot = el('div', 'ch-vf')
     posEl = el('span', 'ch-vpos')
     const keys = el('span', 'ch-vkeys')
-    keys.append(el('kbd', '', 'Esc'), ' ou ✕ fecha · ', el('kbd', '', '←'), ' ', el('kbd', '', '→'), ' mudam de imagem')
+    keys.append(el('kbd', '', '←'), ' ', el('kbd', '', '→'), ' mudam de imagem')
     foot.append(keys, posEl)
     box.append(head, body, foot)
     r.append(box)
 
     appBtn.addEventListener('click', () => { const p = current?.path; if (p) { close(false); deps.open(p) } })
     menuBtn.addEventListener('click', () => { const b = menuBtn.getBoundingClientRect(); openMenu(b.left, b.bottom + 2) })
-    closeBtn.addEventListener('click', () => close())
     prevBtn.addEventListener('click', () => step(-1))
     nextBtn.addEventListener('click', () => step(1))
     // The margin (the dim around the box, and the empty part of the stage) closes it.

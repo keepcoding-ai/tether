@@ -41,6 +41,7 @@ import type { IContentRenderer } from 'dockview-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
+import { popupClose, type PopupClose } from './popup-head.ts'
 import { createActionBar } from './action-bar.ts'
 import { deskColorVar } from './desks.ts'
 import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
@@ -249,11 +250,11 @@ export class PeekCard {
   private readonly openLabel: HTMLElement
   private readonly moreBtn: HTMLButtonElement
   private readonly menuBtn: HTMLButtonElement
-  private readonly closeBtn: HTMLButtonElement
+  private readonly closeBtn: PopupClose
   private readonly host: PeekHost
   /** The header and foot of a slot or a screen; a pane's (`qv*`) take their place in the card while a pane is shown. */
   private readonly head: HTMLElement
-  private readonly qvHead = make('header', 'peek-head qv-head')
+  private readonly qvHead = make('header', 'peek-head pop-head qv-head')
   private readonly qvKind = make('span', 'peek-kind')
   private readonly qvMark = make('span', 'peek-mark-slot')
   private qvMarkKey = ''
@@ -264,7 +265,8 @@ export class PeekCard {
   private readonly qvEmblems = make('span', 'ext-emblems')
   private qvEmblemKey = ''
   private readonly qvState = make('span', 'peek-state')
-  private readonly qvClose = iconButton('ib peek-close qv-close', 'x', 'Fechar o cartão')
+  /** The one close button (popup-head.ts) of the pane card's header. */
+  private readonly qvClose: PopupClose = popupClose(icon('x'), () => this.dismiss(), 'qv-close peek-close')
   /** "Ampliar" / "Reduzir" of the docked card (quick-card-rules.ts sizeButton); hidden where the tier has no large card. */
   private readonly qvSize = iconButton('ib qv-size', 'arrows-out-simple', 'Ampliar')
   /** The same "Ampliar" / "Reduzir" in a screen's header (only a screen docked with a frame shows it). */
@@ -309,10 +311,10 @@ export class PeekCard {
     this.root.id = 'peek'
     this.root.dataset.open = 'false'
     this.root.hidden = true
-    this.card = el('section', 'peek-card')
+    this.card = el('section', 'peek-card pop-frame')
     this.card.setAttribute('role', 'dialog')
     this.card.setAttribute('aria-modal', 'true')
-    const head = el('header', 'peek-head')
+    const head = el('header', 'peek-head pop-head')
     this.head = head
     // "← <agent>": over a screen that covers an agent, back to the agent (the screen closes).
     this.backBtn = el('button', 'peek-back')
@@ -361,15 +363,11 @@ export class PeekCard {
       openMenu: () => this.showMenu(),
     })
     this.menuBtn = menuBar.element.querySelector<HTMLButtonElement>('.ab-more')!
-    // The card's main action: "Fechar", the accent button at the right end (it keeps its colour as an icon in a narrow window).
-    this.closeBtn = el('button', 'peek-close primary')
-    this.closeBtn.type = 'button'
-    this.closeBtn.setAttribute('aria-label', 'Fechar o cartão')
-    this.closeBtn.append(icon('x'), Object.assign(el('span', 'label'), { textContent: 'Fechar' }))
-    this.closeBtn.addEventListener('click', () => this.dismiss())
+    // The card's close: the one popup button, the key it closes with inside it (render sets it).
+    this.closeBtn = popupClose(icon('x'), () => this.dismiss(), 'peek-close')
     this.scSize.hidden = true
     this.scSize.addEventListener('click', () => this.setSize(toggledSize(this.size)))
-    acts.append(split, this.scSize, menuBar.element, this.closeBtn)
+    acts.append(split, this.scSize, menuBar.element, this.closeBtn.button)
     head.append(this.backBtn, id, acts)
     this.body = el('div', 'peek-body')
     this.foot = el('footer', 'peek-foot')
@@ -401,14 +399,13 @@ export class PeekCard {
     this.qvEmblems.hidden = true
     this.qvState.setAttribute('aria-live', 'polite')
     id.append(this.qvKind, this.qvMark, this.qvTitle, this.qvType, this.qvWhere, this.qvEmblems)
-    this.qvClose.addEventListener('click', () => this.dismiss())
     this.qvSize.hidden = true
     this.qvSize.setAttribute('aria-pressed', 'false')
     this.qvSize.addEventListener('click', () => this.setSize(toggledSize(this.size)))
     this.qvBand.hidden = true
     this.qvBand.setAttribute('role', 'status')
     this.qvBand.append(icon('moon'), this.qvBandText, this.qvWake)
-    this.qvHead.append(id, this.qvState, this.qvSealBox, this.qvSize, this.qvClose, this.qvBand)
+    this.qvHead.append(id, this.qvState, this.qvSealBox, this.qvSize, this.qvClose.button, this.qvBand)
     // Moving the docked card by its header (quick-card-rules.ts dragAllowed): a press stays a click on what it pressed until it
     // travels a few px; then the header holds the pointer and the click that ends the drag is swallowed. A double click on the
     // header (not on a button) puts the card back in its place.
@@ -1064,8 +1061,7 @@ export class PeekCard {
     this.useChrome(cur.kind === 'pane')
     if (cur.kind === 'pane') { this.renderPane(cur); return }
     const hints = [this.host.toggleHint(), this.host.closeHint()].filter(h => h !== '')
-    const tip = closeTip(hints)
-    if (this.closeBtn.title !== tip) this.closeBtn.title = tip
+    this.closeBtn.setKey(hints[0] ?? '', closeTip(hints))
     const underName = this.under ? this.nameOf(this.under.slotId) : undefined
     this.backBtn.hidden = underName === undefined
     if (underName !== undefined) {
@@ -1111,7 +1107,7 @@ export class PeekCard {
     this.paintOpenButton(peekOpenButton(cur.lent))
     this.openBtn.disabled = !cur.lent && h.state === 'ended'
     this.moreBtn.disabled = h.state === 'ended'
-    const foot = peekFoot(s?.kind, hints, h.state === 'ended')
+    const foot = peekFoot(s?.kind, [], h.state === 'ended')
     if (this.foot.textContent !== foot) this.foot.textContent = foot
   }
 
@@ -1180,10 +1176,11 @@ export class PeekCard {
     }
     // The large docked card: Esc reduces it, so neither the ✕ nor the foot offer Esc as a way to close.
     const large = this.dock !== undefined && this.size === 'large'
-    const tip = closeTip(large ? hints : ['Esc', ...hints])
-    if (this.qvClose.title !== tip) this.qvClose.title = tip
+    const closers = large ? hints : ['Esc', ...hints]
+    this.qvClose.setKey(closers[0] ?? '', closeTip(closers))
     const foot = paneCardFoot(f, hints, escWord(large ? 'large' : 'docked'))
-    setText(this.qvHint, foot.hint)
+    // The close key lives in the header's button; the foot only keeps what the large card's Esc does (it reduces).
+    setText(this.qvHint, large ? foot.hint : '')
     this.qvNote.hidden = !v.note
     setText(this.qvNote, v.note ?? '')
     this.qvWake.hidden = !foot.wake
