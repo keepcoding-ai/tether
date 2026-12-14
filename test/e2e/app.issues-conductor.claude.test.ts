@@ -12,7 +12,7 @@
 // Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
 // what the agent said, the facts).
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-conductor.claude.test.ts   (TETHER_* unset; one E2E at a time)
-// Env: ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
+// Env: ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -43,7 +43,9 @@ const EVIDENCE_ROOT = process.env.ISSUE_CONDUCTOR_EVIDENCE_ROOT ?? 'C:/atrium/.t
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 /** The permissions a person gives this agent in a normal session (approving the cards): the tether door, its skills, and the files in its own folder. */
-const AGENT_ARGS = ['--model', 'haiku', '--allowedTools', 'mcp__tether,Skill,Agent,Read,Write,Edit,Bash(node:*)']
+/** The model of the agents: haiku by default; ISSUE_CONDUCTOR_MODEL=opus runs the model the person's agents use. */
+const MODEL = process.env.ISSUE_CONDUCTOR_MODEL ?? 'haiku'
+const AGENT_ARGS = ['--model', MODEL, '--allowedTools', 'mcp__tether,Skill,Agent,Read,Write,Edit,Bash(node:*)']
 
 // ---- evidence: nothing of the environment, no key or credential -------------------------------------------------------------------
 
@@ -145,7 +147,7 @@ test('the owner of an issue knows it is its conductor: a new haiku agent, with n
   const works: string[] = []
   const workDir = (): string => { const w = mkdtempSync(join(tmpdir(), 'tether-conductor-work-')); works.push(w); return w } // outside the house: no CLAUDE.md up the tree
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues', 'for-agents'] } }))
-  writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'claude-haiku', name: 'Claude haiku', agent: 'claude', args: AGENT_ARGS }] }))
+  writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'claude-haiku', name: `Claude ${MODEL}`, agent: 'claude', args: AGENT_ARGS }] })) // the id stays: the dialog picks it; the name and the args carry the model
   const pipe = uniquePipe(home)
   const daemons: Owned[] = []
   const seenPids = new Set<number>()
@@ -317,7 +319,7 @@ test('the owner of an issue knows it is its conductor: a new haiku agent, with n
       const looseRegente = tr.said.filter(t => /regente|conductor|condutor/i.test(t))
       const deskCalls = calls.filter(c => /agents_(list|send|give|command|type|request|open)$/.test(c.name))
       const caseFacts = {
-        endedBy, seconds: Math.round((Date.now() - caseStart) / 1000), transcript: file ? 'found' : 'missing',
+        model: MODEL, endedBy, seconds: Math.round((Date.now() - caseStart) / 1000), transcript: file ? 'found' : 'missing',
         skillConductIssue: skillIdx >= 0 ? { callNumber: skillIdx + 1, input: calls[skillIdx]!.input.slice(0, 200) } : null,
         skillIssueNumber: issueSkillIdx >= 0 ? issueSkillIdx + 1 : null,
         firstIssuesRead: firstReadIdx >= 0 ? { callNumber: firstReadIdx + 1, name: calls[firstReadIdx]!.name } : null,
@@ -326,7 +328,7 @@ test('the owner of an issue knows it is its conductor: a new haiku agent, with n
         conductLoadedBeforeAnyIssuesCall: skillIdx >= 0 && calls.findIndex(c => /issues_/.test(c.name)) > skillIdx, // secret-guard:allow (an identifier, not a secret)
         toolsUsed: [...new Set(calls.map(c => c.name))],
         deliverables: doc.deliverables.map(d => ({ id: d.id, state: d.state, text: d.text.slice(0, 100), how: (d.how ?? '').slice(0, 140) })),
-        planTotal: doc.plan.length, planSteps: planSteps.length, plan: doc.plan.map(p => `${p.id}${p.parent ? `<${p.parent}` : ''} [${p.state}] ${p.text.slice(0, 100)}`),
+        planTotal: doc.plan.length, planMilestones: doc.plan.filter(p => p.parent === undefined).length, planSteps: planSteps.length, plan: doc.plan.map(p => `${p.id}${p.parent ? `<${p.parent}` : ''} [${p.state}] ${p.text.slice(0, 100)}`),
         // Where the role can have come from: the owner's notice (names the skill), the answers of the verbs (the conductor line), the door's instructions (not in the transcript: the summary line is checked by unit tests).
         roleSource: {
           noticeNamesTheSkill: tr.notices.some(n => /conduct-issue/.test(n.body)),
