@@ -202,7 +202,7 @@ describe('the header in the tab', () => {
     delete s.issue.pause
     r.daemon.emit(s.close())
     await tick()
-    assert.equal(one(strip, 'button').textContent, 'reopen')
+    assert.equal(one(strip, 'button').textContent, 'Reabrir')
     assert.equal(one(strip, '.is-strip-t').textContent, 'Encerrada. Tudo continua aqui.')
   })
 

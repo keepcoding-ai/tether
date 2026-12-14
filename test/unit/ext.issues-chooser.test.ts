@@ -80,10 +80,10 @@ describe('rows and order', () => {
     ]
     const rows = await rowsOf(h, '')
     assert.deepEqual(rows.slice(1).map((r) => r.id), ['i_2', 'i_1', 'i_3'])
-    assert.equal(rows[1]!.hint, 'ana · presenting')
+    assert.equal(rows[1]!.hint, 'ana · apresentando')
     assert.equal(rows[1]!.badge, '2')
-    assert.equal(rows[2]!.hint, 'knot · doing')
-    assert.equal(rows[3]!.hint, 'sem dono · planning')
+    assert.equal(rows[2]!.hint, 'knot · andando')
+    assert.equal(rows[3]!.hint, 'sem dono · planejando')
     await rowsOf(h, 'issue')
     assert.ok(h.lists.some((a) => a.text === 'issue' && a.with_you === true), 'the waiting ones are searched in the daemon with the text')
     assert.ok(h.lists.some((a) => a.text === 'issue' && a.with_you === undefined), 'and the others')
