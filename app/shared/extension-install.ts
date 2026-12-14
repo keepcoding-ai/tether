@@ -4,6 +4,9 @@
 import type { ExtensionManifest, Host } from '../../extensions/types.ts'
 import type { ManifestProblem } from './ext-manifest.ts'
 
+/** One that confirming turns on besides the one of the card. `off`: who had turned it off, the person or the tether, for a fault. */
+export interface AlsoOn { id: string; displayName: string; off?: 'person' | 'fault' }
+
 /** What the person is asked to confirm: read from the copy, not from the folder she picked. The texts are the author's, as written. */
 export interface ExtensionCard {
   id: string
@@ -14,6 +17,8 @@ export interface ExtensionCard {
   hosts: readonly Host[]
   adds: { commands: number; keys: number; pads: number; panes: number }
   access: readonly string[]
+  /** What confirming turns on besides it; absent: nothing. */
+  alsoOn?: readonly AlsoOn[]
   /** The build installed now, when this one takes its place. */
   from?: { version: string; hosts: readonly Host[]; /** Absent: its manifest cannot be read. */ access?: readonly string[] }
 }
@@ -67,15 +72,23 @@ export interface ExtensionInstallApi {
   remove(id: string): Promise<InstallOutcome>
 }
 
-export function cardOf(m: ExtensionManifest, source: string, from?: ExtensionCard['from']): ExtensionCard {
+export function cardOf(m: ExtensionManifest, source: string, from?: ExtensionCard['from'], alsoOn: readonly AlsoOn[] = []): ExtensionCard {
   const c = m.contributes
   const count = (list: readonly unknown[] | undefined): number => list?.length ?? 0
   return {
     id: m.id, displayName: m.displayName, version: m.version, source, hosts: [...m.hosts], access: [...(m.access ?? [])],
     adds: { commands: count(c?.commands), keys: count(c?.keybindings), pads: count(c?.pads), panes: count(c?.paneTypes) },
-    ...(from ? { from } : {}),
+    ...(alsoOn.length ? { alsoOn } : {}), ...(from ? { from } : {}),
   }
 }
+
+/** How many letters of an author's text are shown, wherever it is. */
+export const NAME_MAX = 60
+export const VERSION_MAX = 30
+export const TEXT_MAX = 200
+export const PATH_MAX = 400
+/** Of why something went wrong. */
+export const REASON_MAX = 1_000
 
 /** An author's text as one line of at most `max` letters: no line break, no control or invisible mark (one can reverse the text around it). */
 export function plainText(text: string, max: number): string {
@@ -83,3 +96,6 @@ export function plainText(text: string, max: number): string {
   const letters = [...line]
   return letters.length <= max ? line : `${letters.slice(0, max - 1).join('')}…`
 }
+
+/** The name of an extension as it is shown; one with nothing to see in it is its id. */
+export const plainName = (displayName: string, id: string): string => plainText(displayName, NAME_MAX) || plainText(id, NAME_MAX)

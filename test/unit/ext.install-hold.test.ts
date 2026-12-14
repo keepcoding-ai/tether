@@ -31,6 +31,7 @@ function setup() {
   const install = new ExtensionInstall({
     home, exec, ipc: { handle: (ch, fn) => { handlers.set(ch, fn as never) } }, log: m => { log.push(m) }, taken: [],
     trash: async () => {}, choose: () => true, replaced: () => false,
+    choices: () => ({ catalog: [], choices: { enabled: [], disabled: [] }, product: { builtin: [], default: [], companions: {} }, faults: [] }),
     guard: {
       hold: async (): Promise<DecisionHold> => {
         await state.gate

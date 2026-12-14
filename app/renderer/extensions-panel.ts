@@ -10,6 +10,7 @@ import { InstallFlow, type FlowEnd, type InstallFlowHost } from './extension-ins
 import { stateText, type ExtensionRow } from './extensions-list.ts'
 import { icon } from './icons.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
+import { plainText, REASON_MAX } from '../shared/extension-install.ts'
 import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
 
 export interface ExtensionsHost {
@@ -122,7 +123,7 @@ export class ExtensionsPanel implements IContentRenderer {
     this.said.hidden = what === undefined
     this.said.dataset.tone = what?.tone ?? 'info'
     this.said.setAttribute('role', what?.tone === 'error' ? 'alert' : 'status')
-    this.said.textContent = what?.text ?? ''
+    this.said.textContent = plainText(what?.text ?? '', REASON_MAX) // it may quote an author's text or a path
   }
 
   /** `switched`: the extension whose switch was used; the new one takes the keyboard when the old one had it. */

@@ -14,11 +14,22 @@
 import { isAbsolute, resolve } from 'node:path'
 import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { cardOf, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { cardOf, plainName, type AlsoOn, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import type { ProductExtensions } from '../shared/ext-product.ts'
+import { resolveExtensions, turnedOnWith, type ExtensionChoices, type ExtensionContext } from '../shared/ext-state.ts'
 import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
 import { ExtensionFolder, InstallError, installMessage, type StagedExtension } from '../../src/core/extension-install.ts'
 import type { InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import type { Executor } from '../../src/exec/executor.ts'
+
+/** What is on and off as settings.json has it now, over the catalog this app started with. */
+export interface ChoicesNow extends ExtensionContext {
+  catalog: readonly ExtensionManifest[]
+  choices: ExtensionChoices
+  product: ProductExtensions
+  /** The tether turned these off, for a fault. */
+  faults: readonly string[]
+}
 
 export interface ExtensionInstallDeps {
   home: string
@@ -32,6 +43,8 @@ export interface ExtensionInstallDeps {
   guard: DecisionGuard
   /** Turns it on or off for the next start as its switch does, over `nextCatalog`; answers whether it is as asked. */
   choose(id: string, on: boolean): boolean
+  /** What `choose` starts from; reads, and changes nothing. */
+  choices(): ChoicesNow
   /**
    * The next start runs another build of `id` (undefined: none). Its recorded fault goes; answers whether it was off for one.
    * (ExternalBoot.replaced)
@@ -43,7 +56,16 @@ export interface ExtensionInstallDeps {
 const STALE = 'Esta confirmação já foi usada ou perdeu a validade. Escolha a pasta de novo.'
 const NO_HOLD = 'Não abri a confirmação: não consegui impedir que os agentes usem este computador enquanto você decide. Espere um pouco e tente de novo; se continuar, use "Reiniciar o tetherd…" no menu do app.'
 const HOLD_LOST = 'Nada foi instalado: a ligação com o tetherd caiu enquanto você decidia. Escolha a pasta de novo.'
+const CHOICES_CHANGED = 'Nada foi instalado: o que está ligado ou desligado em "Extensões" mudou enquanto você decidia. Escolha a pasta de novo.'
+const STILL_STOPPED = 'ela vai ficar parada, porque o settings.json tem erros e o que ela precisa não pôde ser ligado. Corrija-o e ligue aqui o que falta.'
 const STILL_OFF = 'ela ficou desligada, porque o settings.json tem erros e não pôde ser gravado. Corrija-o e ligue a extensão aqui.'
+
+const listFormat = new Intl.ListFormat('pt-BR', { type: 'conjunction' })
+/** What it waits for, with nothing else turned on for it; `on`: its own switch is. */
+const waits = (needs: readonly AlsoOn[], on: boolean): string => {
+  const names = listFormat.format(needs.map(n => plainName(n.displayName, n.id)))
+  return `ela fica ${on ? 'parada' : 'desligada'}: precisa de ${names}, que ${needs.length > 1 ? 'estão desligadas' : 'está desligada'}. Para usá-la, ligue aqui ${names}${on ? '' : ' e depois ela'}.`
+}
 
 export class ExtensionInstall {
   private readonly deps: ExtensionInstallDeps
@@ -53,8 +75,8 @@ export class ExtensionInstall {
   private readonly session = new Map<string, string>()
   /** What changed since: the manifest the next start will have of it, or nothing. */
   private readonly changed = new Map<string, ExtensionManifest | undefined>()
-  /** The copy on the person's screen, the build it was compared with, and what keeps the agents out meanwhile. */
-  private shown: { staged: StagedExtension; from?: string; hold: DecisionHold } | undefined
+  /** The copy on the person's screen, the build it was compared with, what the card says it turns on, and what keeps the agents out meanwhile. */
+  private shown: { staged: StagedExtension; from?: string; alsoOn: readonly AlsoOn[]; hold: DecisionHold } | undefined
   private last: Promise<unknown> = Promise.resolve()
   private begun = false
   /** What the connected tetherd started with; null once the cleaning it was waited for is done. */
@@ -103,6 +125,26 @@ export class ExtensionInstall {
   nextCatalog(catalog: readonly ExtensionManifest[]): readonly ExtensionManifest[] {
     if (!this.changed.size) return catalog
     return [...catalog.filter(m => !this.changed.has(m.id)), ...[...this.changed.values()].filter(m => m !== undefined)]
+  }
+
+  /** What turning `manifest` on would turn on besides it, with it in its place in the next start's catalog. */
+  private wouldTurnOn(manifest: ExtensionManifest): AlsoOn[] {
+    const { catalog, choices, product, faults, ...ctx } = this.deps.choices()
+    const next = [...this.nextCatalog(catalog).filter(m => m.id !== manifest.id), manifest]
+    return turnedOnWith(next, choices, product, manifest.id, ctx).map(({ id, refused }): AlsoOn => ({
+      id, displayName: next.find(m => m.id === id)!.displayName, ...(refused ? { off: faults.includes(id) ? 'fault' : 'person' } : {}),
+    }))
+  }
+
+  /** Whether the person has it on, whatever it lacks to run. */
+  private isWanted(id: string): boolean {
+    const { catalog, choices, product, ...ctx } = this.deps.choices()
+    return resolveExtensions(this.nextCatalog(catalog), choices, product, ctx).get(id)?.wanted ?? false
+  }
+
+  /** What installing it turns on besides it: nothing when it takes the place of one the person has off. */
+  private alsoOn(manifest: ExtensionManifest, fresh: boolean): AlsoOn[] {
+    return fresh || this.isWanted(manifest.id) || this.deps.choices().faults.includes(manifest.id) ? this.wouldTurnOn(manifest) : []
   }
 
   /** The page that could answer the card reloaded, crashed or closed. One still being made goes as soon as it is. */
@@ -160,8 +202,10 @@ export class ExtensionInstall {
         await this.folder.discard(staged.token)
         return { kind: 'same', source, name: current.displayName, version: current.version }
       }
-      const card = cardOf(staged.manifest, source, current && await this.builtFrom(current))
-      this.shown = { staged, hold: await this.hold(), ...(current ? { from: current.digest } : {}) }
+      const from = current && await this.builtFrom(current)
+      const alsoOn = this.alsoOn(staged.manifest, !current)
+      const card = cardOf(staged.manifest, source, from, alsoOn)
+      this.shown = { staged, alsoOn, hold: await this.hold(), ...(current ? { from: current.digest } : {}) }
       return { kind: 'card', token: staged.token, card }
     } catch (e) {
       await this.folder.discard(staged.token)
@@ -191,17 +235,18 @@ export class ExtensionInstall {
       const shown = this.shown
       if (!shown || token !== shown.staged.token) throw new InstallError(STALE)
       this.shown = undefined
-      const { staged, from, hold } = shown
-      const { id, displayName, version } = staged.manifest
+      const { staged, from, alsoOn, hold } = shown
+      const { id, version } = staged.manifest
       try {
         if (!hold.live()) throw new InstallError(HOLD_LOST)
+        if (JSON.stringify(this.alsoOn(staged.manifest, from === undefined)) !== JSON.stringify(alsoOn)) throw new InstallError(CHOICES_CHANGED)
         await this.folder.install(staged, from)
       } catch (e) {
         await this.folder.discard(staged.token)
         throw e
       } finally { hold.release() }
       this.deps.log(`extensão ${id}: ${from === undefined ? 'instalada' : 'atualizada'} (${version}, ${staged.digest}), de ${staged.source}`)
-      return this.installed(staged.manifest, staged.digest, from === undefined, `${displayName} foi instalada, mas ${STILL_OFF}`)
+      return this.installed(staged.manifest, staged.digest, from === undefined, alsoOn, 'foi instalada')
     })
   }
 
@@ -214,7 +259,7 @@ export class ExtensionInstall {
       if (!isExternalId(id)) throw new InstallError('Extensão desconhecida.')
       const { entry, manifest } = await this.folder.revert(id)
       this.deps.log(`extensão ${id}: voltou à versão ${entry.version} (${entry.digest})`)
-      return this.installed(manifest, entry.digest, false, `${entry.displayName} voltou à versão anterior, mas ${STILL_OFF}`)
+      return this.installed(manifest, entry.digest, false, [], 'voltou à versão anterior')
     })
   }
 
@@ -232,12 +277,22 @@ export class ExtensionInstall {
     })
   }
 
-  /** The next start has this build: a new one goes on, and so does one that only a fault had turned off. Any other keeps the person's choice. */
-  private installed(manifest: ExtensionManifest, digest: string, fresh: boolean, stillOff: string): InstallOutcome {
-    this.changed.set(manifest.id, manifest)
-    const wasFault = this.deps.replaced(manifest.id, digest)
-    if (!fresh && !wasFault) return { ok: true }
-    return this.deps.choose(manifest.id, true) ? { ok: true } : { ok: true, note: stillOff }
+  /**
+   * The next start has this build: a new one goes on, and so does one that only a fault had turned off; one that was on has
+   * what it needs turned on. One the person has off stays so. Nothing goes on that is not in `told`, what she was shown.
+   */
+  private installed(manifest: ExtensionManifest, digest: string, fresh: boolean, told: readonly AlsoOn[], did: string): InstallOutcome {
+    const { id } = manifest
+    this.changed.set(id, manifest)
+    const wanted = this.isWanted(id)
+    const wasFault = this.deps.replaced(id, digest)
+    if (!fresh && !wasFault && !wanted) return { ok: true }
+    const note = (why: string): InstallOutcome => ({ ok: true, note: `${plainName(manifest.displayName, id)} ${did}, mas ${why}` })
+    const needs = this.wouldTurnOn(manifest)
+    if (needs.some(n => !told.some(t => t.id === n.id))) return note(waits(needs, wanted))
+    if (wanted && !needs.length) return { ok: true }
+    if (this.deps.choose(id, true) && !this.wouldTurnOn(manifest).length) return { ok: true }
+    return note(wanted ? STILL_STOPPED : STILL_OFF)
   }
 
   // ---------- one at a time ----------

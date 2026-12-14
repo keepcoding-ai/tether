@@ -53,6 +53,7 @@ import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal
 import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
 import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
 import { decisionGuard } from './decision-hold.ts'
+import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
 import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { createExternalExtHandler } from './external-ext-scheme.ts'
@@ -744,6 +745,10 @@ const extensionInstall: ExtensionInstall = new ExtensionInstall({
     const { enabled, disabled } = extensionHost.setEnabled(id, on)
     if (on) externalBoot.turnedOn(enabled)
     return on === (enabled.includes(id) && !disabled.includes(id))
+  },
+  choices: () => {
+    const { enabled, disabled } = readExtensionsSettings(settings().extensions)
+    return { catalog: extensionCatalog(), choices: { enabled, disabled }, product: PRODUCT_EXTENSIONS, fromSource: runsFromSource(__dirname), faults: externalBoot.report()?.faults.map(f => f.id) ?? [] }
   },
   replaced: (id, digest) => externalBoot.replaced(id, digest),
 })

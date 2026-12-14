@@ -39,6 +39,17 @@ describe('the card', () => {
     assert.match(part(installSituation({ ...CARD, from: { version: '1', hosts: CARD.hosts } }), 'O que muda')![0]!, /^Não deu para ler/)
   })
 
+  test('what confirming turns on besides it, with who had turned it off; nothing to say, no section', () => {
+    const alsoOn = [{ id: 'far', displayName: 'Longe' }, { id: 'computer', displayName: 'Uso do computador', off: 'person' }, { id: 'ext', displayName: 'a\u202Eb'.padEnd(500, 'x'), off: 'fault' }] as const
+    for (const card of [{ ...CARD, alsoOn }, { ...CARD, alsoOn, from: { version: '0.9.0', hosts: CARD.hosts } }]) {
+      const lines = part(installSituation(card), 'Também liga:')!
+      assert.deepEqual(lines.slice(0, 2), ['• Longe (far)', '• Uso do computador (computer), que você desligou'])
+      assert.match(lines[2]!, /^• a bx+… \(ext\), que o Tether desligou por falha$/)
+    }
+    assert.equal(part(installSituation(CARD), 'Também liga:'), undefined)
+    assert.equal(part(installSituation({ ...CARD, alsoOn: [] }), 'Também liga:'), undefined)
+  })
+
   test('the author\'s texts are one line each, with no invisible mark, and cut', () => {
     assert.equal(plainText('a\u202Eb\n\tc\u0000\u200b  d', 20), 'a b c d')
     assert.equal(plainText('😀😀😀', 2), '😀…')
@@ -182,6 +193,24 @@ describe('the rows after an act', () => {
     const [r] = row({ installed: [view({ previous: '0.9.0' })] }, ['probe'], ['probe'])
     assert.deepEqual([r!.outside, r!.state, r!.pending], [{ source: 'C:\\x', update: true, remove: true, previous: '0.9.0' }, 'enabled', undefined])
     assert.equal(row({ installed: [view()] }, [], [], { id: 'other' })[0]!.outside, undefined)
+  })
+
+  test('the author\'s texts are plain in every row and reason; ours are as they are', () => {
+    const bad = (s: string): string => `${s}\u202E\n${'x'.repeat(900)}`
+    const rows = extensionRows(
+      [manifest('probe', ['renderer'], { displayName: bad('Sonda'), version: bad('1'), description: bad('Faz') }), manifest('other', ['renderer'], { requires: ['probe'], description: 'linha\ndupla' }), manifest('gone', ['renderer'], { displayName: bad('Foi') })],
+      [{ id: 'probe', error: bad('quebrou') }],
+      resolveExtensions([manifest('probe'), manifest('other', ['renderer'], { requires: ['probe', bad('nada')] }), manifest('fresh')], { enabled: ['other', 'probe', 'fresh'], disabled: [] }, { builtin: [], default: [], companions: {} }),
+      states([manifest('probe'), manifest('gone')], ['probe', 'gone']), undefined,
+      { ids: ['probe', 'gone'], blocked: [], faults: [], apart: [{ id: 'torta', error: bad('ruim'), displayName: bad('Torta') }] },
+      { installed: [view({ displayName: bad('Sonda'), version: bad('1'), source: bad('C:\\x'), previous: bad('0') }), view({ id: 'fresh', displayName: '\u202E', run: 'new' })], removed: ['gone'], apart: ['torta'] },
+    )
+    assert.deepEqual(rows.map(r => r.id).sort(), ['fresh', 'gone', 'other', 'probe', 'torta'])
+    const theirs = rows.filter(r => r.id !== 'other')
+    assert.doesNotMatch(JSON.stringify([theirs, rows.map(r => r.reason)]), /\u202E|\\n/)
+    assert.ok(theirs.every(r => [...r.displayName].length <= 60 && r.version.length <= 30 && r.description.length <= 200 && (r.outside?.source?.length ?? 0) <= 400))
+    assert.equal(rows.find(r => r.id === 'fresh')!.displayName, 'fresh', 'nothing to see in the name')
+    assert.equal(rows.find(r => r.id === 'other')!.description, 'linha\ndupla')
   })
 
   test('installed now: a row and a switch, waiting for the restart its parts need', () => {

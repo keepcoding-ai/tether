@@ -127,3 +127,14 @@ export function chooseExtension(catalog: readonly ExtensionNode[], choices: Exte
   const turned = [...new Set([id, ...reachable(byId, product, id)])].filter(choosable)
   return { enabled: [...new Set([...choices.enabled, ...turned])], disabled: choices.disabled.filter(x => !turned.includes(x)) }
 }
+
+/**
+ * What turning `id` on would turn on besides it, by chooseExtension itself: the ones not wanted now that would be.
+ * `refused`: there is an explicit choice against it. A companion is part of what it follows, and is not told apart.
+ */
+export function turnedOnWith(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, id: string, ctx: ExtensionContext = {}): { id: string; refused: boolean }[] {
+  const before = resolveExtensions(catalog, choices, product, ctx)
+  const after = resolveExtensions(catalog, chooseExtension(catalog, choices, product, id, true, ctx), product, ctx)
+  return [...after].filter(([x, s]) => x !== id && s.level !== 'companion' && s.wanted && !before.get(x)!.wanted)
+    .map(([x]) => ({ id: x, refused: before.get(x)!.choice === false }))
+}

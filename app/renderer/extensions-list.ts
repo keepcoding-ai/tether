@@ -5,7 +5,7 @@
 // has a row of its own, with no switch; one installed since the app started has one too, and one taken out keeps its row only
 // while it still runs. Pure (rows and texts), unit-tested.
 import type { ExtensionManifest, ExtensionSummary, Host } from '../../extensions/types.ts'
-import { NOTHING_OUTSIDE, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { NOTHING_OUTSIDE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
 import { isExternalId } from '../shared/installed-extensions.ts'
 import type { ExtensionStates } from '../shared/ext-activation.ts'
 import type { ExtensionStatus } from '../shared/ext-state.ts'
@@ -82,6 +82,15 @@ const summaryOfView = (o: OutsideView): ExtensionSummary & Pick<ExtensionManifes
 
 const actsOf = (o: OutsideView): OutsideActs => ({ source: o.source, update: true, remove: true, ...(o.previous !== undefined ? { previous: o.previous } : {}) })
 
+/** The author's texts of one from outside, as they are shown everywhere in this screen. */
+const plainSummary = <T extends Pick<ExtensionSummary, 'id' | 'displayName' | 'version' | 'description'>>(m: T): T => ({
+  ...m, displayName: plainName(m.displayName, m.id), version: plainText(m.version, VERSION_MAX), ...(m.description ? { description: plainText(m.description, TEXT_MAX) } : {}),
+})
+const plainView = (o: OutsideView): OutsideView => ({
+  ...plainSummary(o), source: plainText(o.source, PATH_MAX), ...(o.previous !== undefined ? { previous: plainText(o.previous, VERSION_MAX) } : {}),
+})
+const reasonText = (error: string): string => `Motivo: ${plainText(error, REASON_MAX)}`
+
 /**
  * The row of one whose build changed since the app started. What the old one did wrong says nothing of the new one: while the
  * old one runs, the row says which version waits; with nothing of it running, the row is already the new one's.
@@ -119,12 +128,16 @@ function blockedReason(names: string, many: boolean, later: boolean): string {
  * An extension is compared only with the processes it runs in (main also runs the daemon side of the agents).
  * `external`: what main says of the ones from outside; its cause is the one to show, before what each process said.
  * `outside`: the ones from outside as they are installed now; with one that changed, `next` is of `nextCatalog`.
+ * The texts of the ones from outside are their author's: here they become plain, for the rows, the reasons and what is made of them.
  */
-export function extensionRows(catalog: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport, outside: OutsideList = NOTHING_OUTSIDE): ExtensionRow[] {
-  const views = new Map(outside.installed.map(o => [o.id, o]))
-  const fresh = outside.installed.filter(o => o.run === 'new').map(summaryOfView)
+export function extensionRows(all: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport, outside: OutsideList = NOTHING_OUTSIDE): ExtensionRow[] {
+  const theirs = new Set([...external?.ids ?? [], ...outside.installed.map(o => o.id), ...outside.removed])
+  const catalog = all.map(m => (theirs.has(m.id) ? plainSummary(m) : m))
+  const installed = outside.installed.map(plainView)
+  const views = new Map(installed.map(o => [o.id, o]))
+  const fresh = installed.filter(o => o.run === 'new').map(summaryOfView)
   const names = new Map([...catalog, ...fresh].map(m => [m.id, m.displayName]))
-  const namesOf = (ids: readonly string[]): string => listFormat.format(ids.map(id => names.get(id) ?? id))
+  const namesOf = (ids: readonly string[]): string => listFormat.format(ids.map(id => names.get(id) ?? plainName(id, id)))
   const rows = new Map<string, ExtensionRow>()
   const leaving: ExtensionRow[] = []
   for (const m of [...catalog.filter(m => !fresh.some(f => f.id === m.id)), ...fresh]) {
@@ -159,15 +172,15 @@ export function extensionRows(catalog: readonly ExtensionSummary[], failed: read
     if (changed) row.pending = pendingLabel(then.state, m.hosts)
     const error = broken?.error ?? (failure ? undefined : then.error)
     if (error) row.reason = errorReason(error, namesOf(error.ids))
-    else if (failure) row.reason = `Motivo: ${failure.error}`
+    else if (failure) row.reason = theirs.has(m.id) ? reasonText(failure.error) : `Motivo: ${failure.error}`
     const blocked = external?.blocked.find(b => b.id === m.id)
     const fault = external?.faults.find(f => f.id === m.id)
     if (blocked) {
       if (row.state !== 'disabled') row.state = 'unloaded'
-      row.reason = `Motivo: ${blocked.error}`
+      row.reason = reasonText(blocked.error)
     } else if (fault && !row.wanted) {
       row.state = 'fault'
-      row.reason = `Motivo: ${fault.error}`
+      row.reason = reasonText(fault.error)
       if (row.pending) {
         if (m.hosts.length > 1) row.pending = `O que resta dela para depois de ${restartsOf(m.hosts)}.`
         else delete row.pending
@@ -186,7 +199,7 @@ export function extensionRows(catalog: readonly ExtensionSummary[], failed: read
   }
   // Told at the start of the app: one that was taken out or put right since has nothing more to say.
   const apart = (external?.apart ?? []).filter(a => outside === NOTHING_OUTSIDE || outside.apart.includes(a.id)).map((a, i): ExtensionRow => ({
-    key: `apart-${i}`, id: a.id, displayName: a.displayName ?? a.id, version: '', description: '', hosts: [], choosable: false, state: 'unloaded', wanted: true, reason: `Motivo: ${a.error}`,
+    key: `apart-${i}`, id: plainName(a.id, a.id), displayName: plainName(a.displayName ?? a.id, a.id), version: '', description: '', hosts: [], choosable: false, state: 'unloaded', wanted: true, reason: reasonText(a.error),
     ...(isExternalId(a.id) && !views.has(a.id) ? { outside: { update: false, remove: true } } : {}),
   }))
   return [...[...rows.values()].filter(r => r.choosable || r.state === 'failed'), ...leaving, ...apart].sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR'))

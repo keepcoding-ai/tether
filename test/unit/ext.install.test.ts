@@ -38,11 +38,12 @@ function source(dir: string, change: Record<string, unknown> = {}, files: Record
 type Card = Extract<InspectResult, { kind: 'card' }>
 
 /** An app started over `home`, with the choices of its settings.json. */
-async function start(home: string, choices: ExtensionChoices = { enabled: [], disabled: [] }, opts: { settingsBroken?: boolean } = {}) {
+async function start(home: string, choices: ExtensionChoices = { enabled: [], disabled: [] }, opts: { settingsBroken?: boolean; ours?: readonly ExtensionManifest[] } = {}) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
   const ipc = { handle: (ch: string, fn: unknown) => { handlers.set(ch, fn as never) }, on: () => {} }
-  const installed: InstalledExtensions = await readInstalledExtensions(home, [OURS.id])
-  const catalog = [OURS, ...installed.extensions.map(x => x.manifest)]
+  const ours = [OURS, ...opts.ours ?? []]
+  const installed: InstalledExtensions = await readInstalledExtensions(home, ours.map(m => m.id))
+  const catalog = [...ours, ...installed.extensions.map(x => x.manifest)]
   const product = { builtin: [], default: ['note'], companions: {} }
   const state = { choices, refuse: false, trashed: [] as string[] }
   const lines: string[] = []
@@ -53,7 +54,7 @@ async function start(home: string, choices: ExtensionChoices = { enabled: [], di
     discard: () => {}, settled: async () => {}, reloadWindow: () => {},
   })
   const install: ExtensionInstall = new ExtensionInstall({
-    home, exec, ipc: ipc as never, log: m => { lines.push(m) }, taken: [OURS.id],
+    home, exec, ipc: ipc as never, log: m => { lines.push(m) }, taken: ours.map(m => m.id),
     guard: { hold: async () => ({ live: () => true, release: () => {} }) }, // what it guards: ext.install-hold.test.ts
     trash: async path => {
       if (state.refuse) throw new Error('recusado')
@@ -62,6 +63,7 @@ async function start(home: string, choices: ExtensionChoices = { enabled: [], di
       state.trashed.push(to)
     },
     choose: (id, on) => { setEnabled(id, on); if (on) boot.turnedOn(state.choices.enabled); return on === state.choices.enabled.includes(id) },
+    choices: () => ({ catalog, choices: state.choices, product, faults: boot.report()?.faults.map(f => f.id) ?? [] }),
     replaced: (id, digest) => boot.replaced(id, digest),
   })
   if (installed.extensions.length) await boot.begin(installed)
@@ -244,6 +246,120 @@ describe('installing', () => {
     const [a, b, c, d] = await Promise.all([app.act('confirm', token), app.act('confirm', token), app.card({ folder: other }), app.act('remove', 'probe')])
     assert.deepEqual([a.ok, b.ok, c.card.id, d.ok], [true, false, 'other', true])
     assert.deepEqual([registry(home).extensions, registry(home).removed!.map(r => r.id)], [[], ['probe']])
+  })
+})
+
+describe('what an extension needs goes on only as the card said', () => {
+  const FAR: ExtensionManifest = { id: 'far', version: '1', displayName: 'Longe', hosts: ['main'], requires: ['note'] }
+  const ours = [FAR]
+  const NOTE_OFF = { id: 'note', displayName: 'Nota', off: 'person' } as const, FAR_OFF = { id: 'far', displayName: 'Longe' } as const
+  /** An app with version 1.0.0, that needs nothing, since an earlier start. */
+  async function withOne(choices: ExtensionChoices) {
+    const home = newHome(), folder = source(newDir())
+    await (await start(home)).put({ folder })
+    return { home, folder, app: await start(home, choices, { ours }) }
+  }
+
+  test('installing: all of it, also what the needed one needs, and what the person had turned off', async () => {
+    const app = await start(newHome(), { enabled: [], disabled: ['note'] }, { ours })
+    const { token, card } = await app.card({ folder: source(newDir(), { requires: ['far'] }) })
+    assert.deepEqual(card.alsoOn, [NOTE_OFF, FAR_OFF])
+    assert.deepEqual(app.state.choices, { enabled: [], disabled: ['note'] }, 'showing it turns nothing on')
+    assert.deepEqual(await app.act('confirm', token), { ok: true })
+    assert.deepEqual([...app.state.choices.enabled].sort(), ['far', 'note', 'probe'])
+    assert.deepEqual(app.state.choices.disabled, [])
+  })
+
+  test('what is on already, and what does not exist, are not in the card', async () => {
+    const app = await start(newHome(), undefined, { ours })
+    assert.equal((await app.card({ folder: source(newDir(), { requires: ['note', 'nowhere'] }) })).card.alsoOn, undefined)
+  })
+
+  test('an update that needs something more: shown and turned on, for one that is on', async () => {
+    const { folder, app } = await withOne({ enabled: ['probe'], disabled: ['note'] })
+    source(folder, { version: '2.0.0', requires: ['far'] })
+    const { token, card } = await app.card({ id: 'probe' })
+    assert.deepEqual(card.alsoOn, [NOTE_OFF, FAR_OFF])
+    assert.deepEqual(await app.act('confirm', token), { ok: true })
+    assert.deepEqual([app.isOn('probe'), app.isOn('far'), app.isOn('note')], [true, true, true])
+  })
+
+  test('an update of one that a fault had turned off: the same', async () => {
+    const { folder, app } = await withOne({ enabled: ['probe'], disabled: ['note'] })
+    app.boot.activated([{ id: 'probe', error: 'quebrou' }])
+    assert.equal(app.isOn('probe'), false)
+    source(folder, { version: '2.0.0', requires: ['note'] })
+    const { token, card } = await app.card({ id: 'probe' })
+    assert.deepEqual(card.alsoOn, [NOTE_OFF])
+    assert.deepEqual(await app.act('confirm', token), { ok: true })
+    assert.deepEqual([app.isOn('probe'), app.isOn('note')], [true, true])
+  })
+
+  test('an update of one the person has off: it stays off, nothing goes on, and the card says nothing of it', async () => {
+    const { folder, app } = await withOne({ enabled: [], disabled: ['probe', 'note'] })
+    source(folder, { version: '2.0.0', requires: ['far'] })
+    const { token, card } = await app.card({ id: 'probe' })
+    assert.equal(card.alsoOn, undefined)
+    assert.deepEqual(await app.act('confirm', token), { ok: true })
+    assert.deepEqual(app.state.choices, { enabled: [], disabled: ['probe', 'note'] })
+  })
+
+  test('a needed one that the tether turned off for a fault is told as such', async () => {
+    const { app } = await withOne({ enabled: ['probe'], disabled: [] })
+    app.boot.activated([{ id: 'probe', error: 'quebrou' }])
+    const { card } = await app.card({ folder: source(newDir(), { id: 'user', contributes: undefined, requires: ['probe'] }) })
+    assert.deepEqual(card.alsoOn, [{ id: 'probe', displayName: 'Sonda', off: 'fault' }])
+  })
+
+  test('the choices changed while she looked: nothing is installed, and the next card is right', async () => {
+    const home = newHome()
+    const app = await start(home, undefined, { ours })
+    const folder = source(newDir(), { requires: ['note'] })
+    const { token, card } = await app.card({ folder })
+    assert.equal(card.alsoOn, undefined)
+    app.state.choices = { enabled: [], disabled: ['note'] }
+    const r = await app.act('confirm', token)
+    assert.match((r as { message: string }).message, /^Nada foi instalado.*Escolha a pasta de novo/)
+    assert.deepEqual([(await app.list()).installed, staged(home), app.state.choices], [[], [], { enabled: [], disabled: ['note'] }])
+    const again = await app.card({ folder })
+    assert.deepEqual(again.card.alsoOn, [NOTE_OFF])
+    assert.deepEqual(await app.act('confirm', again.token), { ok: true })
+  })
+
+  test('going back turns nothing else on: it waits, and says for what', async () => {
+    for (const fault of [false, true]) {
+      const home = newHome(), folder = source(newDir(), { requires: ['far'] })
+      const first = await start(home, undefined, { ours })
+      await first.put({ folder })
+      source(folder, { version: '2.0.0', requires: undefined })
+      await first.put({ folder })
+      const app = await start(home, { enabled: ['probe'], disabled: ['note'] }, { ours })
+      if (fault) app.boot.activated([{ id: 'probe', error: 'quebrou' }])
+      const before = app.state.choices
+      const r = await app.act('revert', 'probe') as { ok: true; note: string }
+      assert.equal(r.ok, true)
+      assert.match(r.note, fault ? /fica desligada: precisa de Nota e Longe.*e depois ela\.$/ : /fica parada: precisa de Nota e Longe, que estão desligadas.*ligue aqui Nota e Longe\.$/)
+      assert.deepEqual(app.state.choices, before)
+      assert.equal(entryOf(home).version, '1.0.0')
+    }
+  })
+
+  test('going back for one the person has off says nothing', async () => {
+    const home = newHome(), folder = source(newDir(), { requires: ['note'] })
+    const first = await start(home)
+    await first.put({ folder })
+    source(folder, { version: '2.0.0', requires: undefined })
+    await first.put({ folder })
+    const app = await start(home, { enabled: [], disabled: ['probe', 'note'] })
+    assert.deepEqual(await app.act('revert', 'probe'), { ok: true })
+    assert.deepEqual(app.state.choices, { enabled: [], disabled: ['probe', 'note'] })
+  })
+
+  test('an update whose needs could not be written says it stays stopped', async () => {
+    const { home, folder } = await withOne({ enabled: ['probe'], disabled: [] })
+    const app = await start(home, { enabled: ['probe'], disabled: ['note'] }, { ours, settingsBroken: true })
+    source(folder, { version: '2.0.0', requires: ['note'] })
+    assert.match((await app.act('confirm', (await app.card({ id: 'probe' })).token) as { note: string }).note, /ficar parada/)
   })
 })
 

@@ -2,12 +2,8 @@
 // dialogs (app/shared/dialog.ts). The author's texts go in as plain text, one line each and cut. Pure, unit-tested.
 import type { Host } from '../../extensions/types.ts'
 import type { DialogSpec } from '../shared/dialog.ts'
-import { plainText, type ExtensionCard, type InspectResult } from '../shared/extension-install.ts'
+import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult } from '../shared/extension-install.ts'
 
-const NAME_MAX = 60
-const VERSION_MAX = 30
-const ACCESS_MAX = 200
-const PATH_MAX = 400
 const ACCESS_LINES = 30
 const PROBLEM_LINES = 200
 
@@ -35,7 +31,10 @@ function addsText({ commands, keys, pads, panes }: ExtensionCard['adds']): strin
 
 /** At most `max` lines, saying how many were left out. */
 const capped = (lines: string[], max: number): string[] => (lines.length <= max ? lines : [...lines.slice(0, max), `… e mais ${lines.length - max} que não cabem aqui`])
-const accessLine = (text: string): string => `• ${plainText(text, ACCESS_MAX)}`
+const accessLine = (text: string): string => `• ${plainText(text, TEXT_MAX)}`
+
+const TURNED_OFF: Readonly<Record<NonNullable<AlsoOn['off']>, string>> = { person: ', que você desligou', fault: ', que o Tether desligou por falha' }
+const alsoOnLine = ({ id, displayName, off }: AlsoOn): string => `• ${plainName(displayName, id)} (${plainText(id, NAME_MAX)})${off ? TURNED_OFF[off] : ''}`
 
 /** What an update changes in where it runs and in what its author says it uses. */
 function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>): string[] {
@@ -47,15 +46,15 @@ function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>
   ]
   if (!from.access) lines.push('Não deu para ler o que a versão de antes dizia usar.')
   else {
-    lines.push(...missing(card.access, from.access).map(t => `Agora diz que usa: ${plainText(t, ACCESS_MAX)}`))
-    lines.push(...missing(from.access, card.access).map(t => `Não diz mais que usa: ${plainText(t, ACCESS_MAX)}`))
+    lines.push(...missing(card.access, from.access).map(t => `Agora diz que usa: ${plainText(t, TEXT_MAX)}`))
+    lines.push(...missing(from.access, card.access).map(t => `Não diz mais que usa: ${plainText(t, TEXT_MAX)}`))
   }
   return lines.length ? capped(lines, ACCESS_LINES) : ['Nada em onde ela roda, nem no que o autor diz que ela usa.']
 }
 
 /** The card she confirms. Cancelling is the first choice, the focus and Enter; nothing of it is ever remembered. */
 export function installSituation(card: ExtensionCard): DialogSpec {
-  const name = nameOf(card.displayName)
+  const name = plainName(card.displayName, card.id)
   const { from } = card
   return {
     situation: from ? 'extension-update' : 'extension-install',
@@ -71,6 +70,8 @@ export function installSituation(card: ExtensionCard): DialogSpec {
     sections: [
       { title: 'Pasta de origem', lines: [plainText(card.source, PATH_MAX)] },
       ...(from ? [{ title: 'O que muda', lines: changesOf(card, from) }] : []),
+      // Every one of them: there are no more than the catalog has.
+      ...(card.alsoOn?.length ? [{ title: 'Também liga:', lines: card.alsoOn.map(alsoOnLine) }] : []),
       { title: 'Onde roda', lines: ORDER.filter(h => card.hosts.includes(h)).map(h => WHERE[h]) },
       { title: 'O que acrescenta', lines: [addsText(card.adds)] },
       { title: 'O autor diz que ela usa:', lines: capped(card.access.map(accessLine), ACCESS_LINES) },
