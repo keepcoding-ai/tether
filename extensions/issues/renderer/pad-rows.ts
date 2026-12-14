@@ -4,7 +4,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { RowEl } from '../../../app/renderer/resource-pad.ts'
 import type { Summary } from '../schema.ts'
-import { issueNo, issueSpoken, TAB_OPEN_TIP } from '../words.ts'
+import { blockedIssuesCount, issueNo, issueSpoken, TAB_OPEN_TIP } from '../words.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
 import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Term } from './pad-rules.ts'
@@ -208,7 +208,7 @@ function bindGroup(r: Row, g: GroupItem, env: RowEnv): void {
   if (showAsks) { setText(cnt!, String(g.asks)); setTitle(cnt!, `${g.asks} aqui dentro ${g.asks === 1 ? 'espera' : 'esperam'} você`) }
   const showBlocked = !g.open && g.blocked > 0
   setHidden(blocked!, !showBlocked)
-  if (showBlocked) setText(blocked!, `${g.blocked} blocked`)
+  if (showBlocked) setText(blocked!, blockedIssuesCount(g.blocked))
   setText(note!, g.note)
 }
 

@@ -49,6 +49,10 @@ export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> 
 }
 /** The state of a plan item, in the singular. */
 export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
+/** "1 travada", "2 travadas": issues (feminine) that are blocked, as the pad's group counts them. */
+export const BLOCKED_ISSUES: readonly [string, string] = ['travada', 'travadas']
+export const blockedIssuesCount = (n: number): string => `${n} ${BLOCKED_ISSUES[n === 1 ? 0 : 1]}`
+
 /** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
 export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
 
