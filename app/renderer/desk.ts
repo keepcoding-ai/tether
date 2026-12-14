@@ -17,6 +17,7 @@ import { GroupViews } from './group-views.ts'
 import { readGroupViews, type GroupView } from './group-view-rules.ts'
 import { type DeskLayout, emptyDesk, FRAME_COMPONENT, frameInsertion, isLayoutV1, nextFrameId, panelIdsOf } from './layout.ts'
 import type { MoveUnit } from './pane-leave.ts'
+import { unbornDragged, type UnbornPane } from './unborn-drag.ts'
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
 /** The desk grid's component (dockview-core keeps it private): what the boards use, and its maximize event. */
@@ -201,6 +202,23 @@ function frameOfView(viewId: string): { desk: Desk; frame: Frame } | undefined {
   return undefined
 }
 
+function frameHolding(paneId: string): { desk: Desk; frame: Frame } | undefined {
+  const desk = deskHolding(paneId)
+  const frame = desk?.frameOf(paneId)
+  return desk && frame && { desk, frame }
+}
+
+/** What a drag carries into a place: panes of `source`, a live frame, or the one pane that is born where it is dropped. */
+type Carried = { ids: string[]; source: { desk: Desk; frame: Frame }; unborn?: undefined } | { ids: string[]; source?: undefined; unborn: UnbornPane }
+
+function carriedBy(data: PanelTransfer | undefined): Carried | undefined {
+  if (!data) return undefined
+  const unborn = unbornDragged()
+  if (unborn) return { ids: [unborn.options.id], unborn }
+  const source = frameOfView(data.viewId)
+  return source && { ids: draggedPanes(data.panelId, source.frame.dock.getGroup(data.groupId)?.panels.map(p => p.id) ?? []), source }
+}
+
 /** One frame: a gridview cell owning a dockview. */
 class Frame extends GridviewPanel {
   dock!: DockviewApi
@@ -328,11 +346,10 @@ export class Desk {
     // A tab (or a whole group) dragged from another frame: dockview moves tabs natively only within one dockview, so a
     // drag from another one is accepted here (its drop overlay shows) and moved by dropFromFrame.
     frame.dock.onUnhandledDragOver(e => {
-      const data = e.getData()
-      const source = data ? frameOfView(data.viewId) : undefined
-      if (!source || source.frame === frame || !this.host.paneOptions) return
+      const drag = carriedBy(e.getData())
+      if (!drag || drag.source?.frame === frame || !this.host.paneOptions) return
       // A place that refuses some pane (a panel pad, its own panel) shows no drop target for it.
-      if (this.host.refusePane && this.refusal(draggedPanes(data!.panelId, source.frame.dock.getGroup(data!.groupId)?.panels.map(p => p.id) ?? []))) return
+      if (this.refusal(drag.ids)) return
       e.accept()
     })
     frame.dock.onDidDrop(e => this.dropFromFrame(frame, e))
@@ -362,14 +379,21 @@ export class Desk {
    * a note writes what it still holds first), the way "Mover…" moves panes. The slot's process is never touched.
    */
   private dropFromFrame(frame: Frame, e: DockviewDidDropEvent): void {
-    const data = e.getData()
-    const source = data ? frameOfView(data.viewId) : undefined
-    if (!data || !source || source.frame === frame || !this.host.paneOptions) return
-    const group = source.frame.dock.getGroup(data.groupId)
-    const ids = draggedPanes(data.panelId, group?.panels.map(p => p.id) ?? [])
-    const placements = dropPlacements(ids, e.position, e.group?.id, e.index)
+    const drag = carriedBy(e.getData())
+    if (!drag || drag.source?.frame === frame || !this.host.paneOptions) return
+    const placements = dropPlacements(drag.ids, e.position, e.group?.id, e.index)
     if (!placements) return
-    this.movePanes(source, ids, () => frame, placements)
+    this.movePanes(drag, () => frame, placements)
+  }
+
+  /** The pane of a drag dropped on this desk's name is born here: a tab of the active group, in the place of a blank view there. */
+  bear(unborn: UnbornPane): IDockviewPanel {
+    unborn.beforeBirth()
+    const panel = this.addPanel(unborn.options)
+    const frame = this.frameOf(panel.id)
+    if (frame) this.dropBlanksIn(frame, panel.id)
+    panel.api.setActive()
+    return panel
   }
 
   /**
@@ -393,11 +417,13 @@ export class Desk {
   }
 
   /**
-   * Moves `ids` (panes of `source.frame`) into the frame `target()` gives, once the drag is over. `placements` says where
-   * each lands (undefined: tabs of the frame's active group, or its first group when the frame is empty). `target` runs
-   * when the move does, so a frame created for the drop (a desk edge) only exists if the move happens.
+   * Moves what the drag carries (panes of `source.frame`) into the frame `target()` gives, once the drag is over.
+   * `placements` says where each lands (undefined: tabs of the frame's active group, or its first group when the frame is
+   * empty). `target` runs when the move does, so a frame created for the drop (a desk edge) only exists if the move happens.
+   * An unborn pane is built there instead, the same way; if it appeared somewhere meanwhile, that one moves.
    */
-  private movePanes(source: { desk: Desk; frame: Frame }, ids: readonly string[], target: () => Frame, placements?: readonly PanePlacement[], edge?: Direction): void {
+  private movePanes(drag: Carried, target: () => Frame, placements?: readonly PanePlacement[], edge?: Direction): void {
+    const { ids, unborn } = drag
     const refused = this.refusal(ids)
     if (refused) { console.error(`arrastar para ${this.meta.id}: recusado. ${refused}`); return }
     let done = false
@@ -406,12 +432,48 @@ export class Desk {
       done = true
       document.removeEventListener('dragend', run, true)
       LocalSelectionTransfer.getInstance<PanelTransfer>().clearData(PanelTransfer.prototype)
+      const now = unborn?.resolve()
+      const source = now === 'live' ? frameHolding(ids[0]!) : drag.source
       // What leaves, with how to build it again; read when the unit runs (it may run after a question).
       let taken: Array<{ id: string; options: AddPanelOptions; index: number }> = []
       let frame: Frame | undefined
       let last: IDockviewPanel | undefined
+      const add = (): void => {
+        const into = frame = target()
+        last = undefined
+        for (const { options, index } of taken) {
+          const at = placements?.[index]
+          // The reference group (or the first moved pane) may be gone by now (the frame emptied meanwhile): then a tab of the frame.
+          const valid = !at ? false : 'referenceGroup' in at ? !!into.dock.getGroup(at.referenceGroup) : !!into.dock.getPanel(at.referencePanel)
+          // `edge`: the first pane opens a new group on that edge of the frame (its root), the others join it as tabs.
+          const position = valid ? at : edge && into.dock.panels.length > 0 ? (last ? { referencePanel: last.id, direction: 'within' } : { direction: edge }) : undefined
+          const added: IDockviewPanel = into.dock.addPanel({ ...options, ...(position ? { position } : {}) } as AddPanelOptions)
+          last = added
+        }
+      }
+      const moved = (): void => {
+        if (!last || !frame || !frame.dock.getPanel(last.id)) return
+        this.dropBlanksIn(frame, last.id)
+        last.api.setActive()
+        this.activeFrameId = frame.id
+        this.host.onPaneDropped?.(last.id)
+        if (source && source.desk !== this) source.desk.paintFocus()
+      }
+      if (!source) {
+        if (!unborn || now !== 'unborn') { console.error(`arrastar para ${this.meta.id}: a guia ${ids[0]} não pode nascer`); return }
+        // Nothing leaves anywhere, so nothing is asked (`carryPanes`): the pane is only built.
+        taken = [{ id: ids[0]!, options: unborn.options, index: 0 }]
+        try { unborn.beforeBirth(); add() } catch (err) {
+          console.error(`arrastar para ${this.meta.id}: a guia ${ids[0]} não nasceu`, err)
+          if (frame) this.removeIfEmpty(frame) // the frame made for it
+          return
+        }
+        moved()
+        return
+      }
       const unit: MoveUnit = {
         ids,
+        add,
         remove: () => {
           taken = []
           ids.forEach((id, index) => {
@@ -421,19 +483,6 @@ export class Desk {
             source.frame.dock.removePanel(panel)
           })
         },
-        add: () => {
-          const into = frame = target()
-          last = undefined
-          for (const { options, index } of taken) {
-            const at = placements?.[index]
-            // The reference group (or the first moved pane) may be gone by now (the frame emptied meanwhile): then a tab of the frame.
-            const valid = !at ? false : 'referenceGroup' in at ? !!into.dock.getGroup(at.referenceGroup) : !!into.dock.getPanel(at.referencePanel)
-            // `edge`: the first pane opens a new group on that edge of the frame (its root), the others join it as tabs.
-            const position = valid ? at : edge && into.dock.panels.length > 0 ? (last ? { referencePanel: last.id, direction: 'within' } : { direction: edge }) : undefined
-            const added: IDockviewPanel = into.dock.addPanel({ ...options, ...(position ? { position } : {}) } as AddPanelOptions)
-            last = added
-          }
-        },
         back: missing => {
           for (const { id, options } of taken) {
             if (!missing.includes(id)) continue
@@ -441,14 +490,6 @@ export class Desk {
             else source.desk.addPanel(options)
           }
         },
-      }
-      const moved = (): void => {
-        if (!last || !frame || !frame.dock.getPanel(last.id)) return
-        this.dropBlanksIn(frame, last.id)
-        last.api.setActive()
-        this.activeFrameId = frame.id
-        this.host.onPaneDropped?.(last.id)
-        if (source.desk !== this) source.desk.paintFocus()
       }
       if (this.host.carryPanes) { this.host.carryPanes(unit, moved); return }
       unit.remove()
@@ -468,15 +509,10 @@ export class Desk {
   private dropHint: HTMLElement | undefined
   private dropZone: DeskDropZone | undefined
 
-  /** The pane drag in progress, when it comes from a frame of some live Desk (dockview's own transfer data). */
-  private draggedFromFrame(): { source: { desk: Desk; frame: Frame }; ids: string[] } | undefined {
-    const transfer = LocalSelectionTransfer.getInstance<PanelTransfer>()
-    if (!transfer.hasData(PanelTransfer.prototype)) return undefined
-    const data = transfer.getData(PanelTransfer.prototype)?.[0]
-    const source = data ? frameOfView(data.viewId) : undefined
-    if (!data || !source || !this.host.paneOptions) return undefined
-    const ids = draggedPanes(data.panelId, source.frame.dock.getGroup(data.groupId)?.panels.map(p => p.id) ?? [])
-    return ids.length > 0 ? { source, ids } : undefined
+  /** The pane drag in progress, when it comes from a frame of some live Desk (dockview's own transfer data) or is of an unborn pane. */
+  private draggedHere(): Carried | undefined {
+    const drag = carriedBy(LocalSelectionTransfer.getInstance<PanelTransfer>().getData(PanelTransfer.prototype)?.[0])
+    return drag && this.host.paneOptions && drag.ids.length > 0 ? drag : undefined
   }
 
   /** The zone under the pointer: this place's outer edge, an empty frame, or none (dockview's own targets handle it). */
@@ -493,7 +529,7 @@ export class Desk {
   }
 
   private onPlaceDragOver(ev: DragEvent): void {
-    const drag = this.draggedFromFrame()
+    const drag = this.draggedHere()
     const zone = drag && !this.refusal(drag.ids) ? this.zoneAt(ev) : undefined
     if (!zone) { this.hideDropHint(); return }
     // Claimed: every dockview drop target under the pointer sees the event as used and takes its overlay away.
@@ -505,7 +541,7 @@ export class Desk {
   }
 
   private onPlaceDrop(ev: DragEvent): void {
-    const drag = this.draggedFromFrame()
+    const drag = this.draggedHere()
     const zone = drag && !this.refusal(drag.ids) ? this.zoneAt(ev) : undefined
     this.hideDropHint()
     if (!drag || !zone) return
@@ -513,14 +549,14 @@ export class Desk {
     ev.stopPropagation()
     if (zone.kind === 'empty') {
       const id = zone.frameId
-      this.movePanes(drag.source, drag.ids, () => this.frames.get(id) ?? this.frameForNew('right'))
+      this.movePanes(drag, () => this.frames.get(id) ?? this.frameForNew('right'))
       return
     }
     const direction = SIDE_DIRECTION[zone.side]
     // One frame only: its outer edge splits inside it (a new group on that side), never a new frame.
     const single = this.singleFrameOrUndefined()
-    if (single) { this.movePanes(drag.source, drag.ids, () => this.singleFrameOrUndefined() ?? single, undefined, direction); return }
-    this.movePanes(drag.source, drag.ids, () => this.frameForNew(direction))
+    if (single) { this.movePanes(drag, () => this.singleFrameOrUndefined() ?? single, undefined, direction); return }
+    this.movePanes(drag, () => this.frameForNew(direction))
   }
 
   private showDropHint(zone: DeskDropZone): void {

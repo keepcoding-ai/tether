@@ -2,6 +2,7 @@
 // A new slice adds its file next to this one (seals.ts, picks.ts...) and one line below.
 import type { TetherUi } from '../../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
+import { dragOf } from './drag-of.ts'
 import { emblemSets } from './emblem-sets.ts'
 import { extRequests } from './ext-requests.ts'
 import { headItem } from './head-item.ts'
@@ -34,5 +35,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     ...pickEmblems(ui),
     ...extRequests(ui),
     ...system(ui),
+    ...dragOf(ui),
   ]
 }

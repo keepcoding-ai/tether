@@ -119,7 +119,13 @@ export function seedIssue(home: string, n: number, title: string, stage: StageNa
   const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
-  if (stage === 'presenting') sc.item({ ids: [step], state: 'done' })
+  if (stage === 'presenting') { // all done and every deliverable approved: ready, nothing pending, and nothing waits for the person
+    sc.item({ ids: [step], state: 'done' })
+    sc.deliverables({ text: 'Entrega pronta', how: 'Já conferida' })
+    const d = sc.items.deliverables.at(-1)!.id
+    sc.deliver(d)
+    sc.approve(d)
+  }
   for (const a of extra.asks ?? []) sc.act((d, st) => askQuestion(d, a, st))
   for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()

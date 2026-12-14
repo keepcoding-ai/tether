@@ -654,13 +654,12 @@ export type RelayChoice = Exclude<RelayMode, 'off'>
 export const RELAY_MODES: readonly RelayMode[] = ['off', 'keep', 'own']
 
 /**
- * THE KEEP'S RELAY: the one place its addresses live. NOT PUBLISHED YET: publishing it is the owner's decision, and these
- * addresses are the recommendation awaiting it. Changing them here changes them everywhere (daemon, screen, CLI).
- * `available` becomes `true` when the service is up at these addresses; while `false`, the daemon refuses to switch on
- * through it (nothing accepted, no device revoked) and the screen shows the option disabled.
+ * THE KEEP'S RELAY: the one place its addresses live, published and up. Changing them here changes them everywhere
+ * (daemon, screen, CLI). `available: false` withdraws it: the daemon refuses to switch on through it (nothing accepted, no
+ * device revoked) and the screen stops offering it.
  */
 export const KEEP_RELAY = {
-  available: false as boolean,
+  available: true as boolean,
   relayUrl: 'wss://relay.tether.keepcoding.app/v1/house',
   webUrl: 'https://app.tether.keepcoding.app/',
 } as const
@@ -674,7 +673,7 @@ export const KEEP_TERMS = {
 /** The short sentence of an own relay: no terms to accept, the trust is in whoever hosts it. */
 export const OWN_TRUST = 'O relay é seu: a confiança fica com quem hospeda o relay e o app web que você abre no aparelho.'
 
-/** The Keep's relay while it is not up: the daemon's refusal and the screen's sentence under the option. */
+/** The Keep's relay while it is withdrawn (`available: false`): the daemon's refusal and the screen's sentence under the option. */
 export const KEEP_UNAVAILABLE = 'O relay da Keep ainda não está disponível.'
 export const KEEP_UNAVAILABLE_SHORT = 'Ainda não disponível.'
 /** The remote was on the Keep's relay and the Keep took it down: the portal does not start, and the status says why. */
@@ -781,7 +780,7 @@ export interface RelayDraft { choice: RelayMode; relayUrl: string; webUrl: strin
 export interface RelayPanel {
   /** The mode in force now. */
   current: RelayMode
-  /** `disabled` with `why`: the option cannot be picked now (the Keep's relay before it is up). */
+  /** `disabled` with `why`: the option cannot be picked now (the Keep's relay while it is withdrawn). */
   options: readonly { id: RelayMode; label: string; hint: string; disabled?: boolean; why?: string }[]
   /**
    * What going ahead does: nothing; switch off (asks first); switch on with the choice; accept the Keep's terms and switch on;

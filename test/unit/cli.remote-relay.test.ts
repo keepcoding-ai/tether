@@ -50,7 +50,7 @@ describe('tether remote on: the relay', () => {
     assert.deepEqual(f.out, [])
   })
 
-  test('the Keep\'s relay not up yet: the sentence, a code other than 0, nothing said as on', async () => {
+  test('the Keep\'s relay withdrawn: the sentence, a code other than 0, nothing said as on', async () => {
     for (const argv of [['on', '--keep'], ['on', '--keep', '--accept']]) {
       const f = fakeIo({ refuse: KEEP_UNAVAILABLE })
       assert.notEqual(await cmdRemote(argv, f.io), 0, argv.join(' '))
