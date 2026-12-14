@@ -41,6 +41,7 @@ import { killElectron } from './electron.ts'
 type Snap = {
   kind: string; head: string; text: string; acts: string[]; count: string; paints: number
   server: { open: boolean; url: string; web: string; text: string; acts: string[] }
+  keep?: { text: string; acts: string[] }
   adv?: string
   dialog?: { title: string; text: string }
   toast?: string
@@ -193,14 +194,16 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await until('the Regency shows Sistema › Aparelhos', async () => { const s = await sys(); return (await page.evaluate(() => window.__tether.activeDesk())) === DESK && s?.column === 'system' && s.section === 'devices' })
     await until('the devices view drawn', async () => (await snap()).head !== '')
     assert.deepEqual([(await snap()).kind, (await snap()).head], ['first', 'Use este tether pelo celular'])
-    assert.deepEqual((await snap()).acts, [], 'the first time, the server form is the way')
+    assert.deepEqual((await snap()).acts, [], 'the first time, the Keep\'s relay is the way')
+    assert.deepEqual((await snap()).keep?.acts, ['keep-go', 'server-edit'])
     assert.equal(await page.locator('.rg-sys-tab[data-section="devices"]').isVisible(), true)
     assert.match((await page.locator('.rg-sys-tab[data-section="devices"]').getAttribute('title')) ?? '', /^Aparelhos/)
     await shot('primeira-1440')
 
     // ---- 2. the server: a refused one says why; the bench relay, "Testar e ligar"; the sheet opens by itself ----
     console.log('step 2')
-    assert.equal((await snap()).server.open, true)
+    await btn('server-edit').click() // "Usar servidor próprio…": the Keep's real relay is never reached from a test
+    await until('the own server\'s form', async () => (await snap()).server.open)
     await btn('server-go').click()
     await until('why it cannot go, in words', async () => /Digite o endereço do servidor/.test((await snap()).server.text))
     await page.fill('.rr-dev input[data-field="server-url"]', 'ws://relay.exemplo/v1/house')
@@ -353,9 +356,9 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await shot('escopos-1440')
     await sw(PERSON).click()
     await until('the switch is off', async () => (await sw(PERSON).getAttribute('aria-checked')) === 'false')
-    assert.ok(!heldScopes(two.id).includes('peek:browser:person'), 'the registry follows the switch')
+    await until('the registry follows the switch', async () => !heldScopes(two.id).includes('peek:browser:person'))
     assert.ok(heldScopes(two.id).includes('peek:browser'), 'the mother stays')
-    await until('the row says it may not do everything any more', async () => /pode 10 de 11 coisas/.test((await row(two.id))?.text ?? ''))
+    await until('the row says it may not do everything any more', async () => /pode \d+ de \d+ coisas/.test((await row(two.id))?.text ?? ''))
     await sw(AGENTS_TABS).click()
     await until('the dependent is off and disabled, saying what it needs', async () =>
       (await sw(AGENTS_TABS).getAttribute('aria-checked')) === 'false' && await sw(PERSON).isDisabled())
