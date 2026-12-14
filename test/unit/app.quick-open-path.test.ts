@@ -142,6 +142,31 @@ test('pasted path: a nonexistent project folder gives nothing and does not hide 
   } finally { t.done() }
 })
 
+test('pasted path: an unrelated project with the same relative path does not drop a worktree\'s copy', async () => {
+  const t = projectsRig()
+  try {
+    // `other` is an ordinary repository of its own; wt1 and wt2 are worktrees of a third one, which does not have the file.
+    mkdirSync(join(t.other, '.git'))
+    const main = join(t.base, 'main')
+    for (const n of ['wt1', 'wt2']) {
+      const gitdir = join(main, '.git', 'worktrees', n)
+      mkdirSync(gitdir, { recursive: true })
+      writeFileSync(join(gitdir, 'commondir'), '../..\n')
+      mkdirSync(join(t.base, n))
+      writeFileSync(join(t.base, n, '.git'), `gitdir: ${gitdir.replace(/\\/g, '/')}\n`)
+      mkdirSync(join(t.base, n, 'docs')); writeFileSync(join(t.base, n, 'docs', 'a.md'), 'x')
+    }
+    mkdirSync(join(t.other, 'docs')); writeFileSync(join(t.other, 'docs', 'a.md'), 'x')
+    const projects = ['other', 'wt1', 'wt2', 'main'].map(name => ({ path: join(t.base, name), name }))
+    const names = async (root: string): Promise<(string | undefined)[]> => (await resolvePastedFiles(root, projects, 'docs/a.md')).map(r => r.project?.name)
+    assert.deepEqual(await names(t.notes), ['other', 'wt1', 'wt2'])
+    assert.deepEqual(await names(t.other), [undefined, 'wt1', 'wt2']) // the same when the unrelated one is the active root
+    // Its own repository's ordinary folder has the file: the worktrees' copies go.
+    mkdirSync(join(main, 'docs')); writeFileSync(join(main, 'docs', 'a.md'), 'x')
+    assert.deepEqual(await names(t.notes), ['other', 'main'])
+  } finally { t.done() }
+})
+
 test('pasted path: copies in linked worktrees are dropped when an ordinary folder has the file', async () => {
   const t = projectsRig()
   try {

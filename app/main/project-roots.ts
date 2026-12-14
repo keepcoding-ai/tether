@@ -4,8 +4,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, parse, resolve } from 'node:path'
 import { isInside } from './file-index.ts'
-
-export interface ProjectRef { path: string; name: string }
+import type { ProjectRef } from '../shared/quick-open.ts'
 
 const GIT_TIMEOUT_MS = 5000
 const CASE_SENSITIVE = process.platform === 'linux'
@@ -59,10 +58,10 @@ async function ignoredWithin(outer: string, target: string): Promise<boolean> {
   }
 }
 
-interface RepoInfo { linked: boolean; common?: string; main?: string }
+export interface RepoInfo { linked: boolean; common?: string; main?: string }
 
 /** The `.git` entry of the repository enclosing `folder`: where its git dir is and, for a linked worktree, where its main checkout is. */
-async function repoInfo(folder: string): Promise<RepoInfo | undefined> {
+export async function repoInfo(folder: string): Promise<RepoInfo | undefined> {
   try {
     const top = await repoTop(folder, true)
     if (top === undefined) return undefined
@@ -73,7 +72,7 @@ async function repoInfo(folder: string): Promise<RepoInfo | undefined> {
     const gitdir = resolve(top, m[1]!)
     // A submodule's gitdir ends in /modules/<name>; only a linked worktree has /worktrees/<name> after it.
     if (!`${gitdir.replaceAll('\\', '/')}/`.includes('/worktrees/')) return { linked: false, common: gitdir }
-    const common = resolve(gitdir, (await readFile(resolve(gitdir, 'commondir'), 'utf8')).trim())
+    const common = resolve(gitdir, (await readFile(resolve(gitdir, 'commondir'), 'utf8').catch(() => '../..')).trim())
     const cfg = /^\s*worktree\s*=\s*(.+?)\s*$/m.exec(await readFile(resolve(common, 'config'), 'utf8').catch(() => ''))
     const main = cfg !== null ? resolve(common, cfg[1]!) : basename(common) === '.git' ? dirname(common) : undefined
     return { linked: true, common, ...(main !== undefined ? { main } : {}) }
