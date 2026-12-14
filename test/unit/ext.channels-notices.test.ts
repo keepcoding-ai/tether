@@ -2,7 +2,7 @@
 // does not hear inside gets the tool and the CLI, tool first; the `inside` road keeps its short forms. Pure: no daemon.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { createdNotice, joinedNotice, mergedNotice, returnNotice, withReplyHint, type Tally } from '../../extensions/channels/daemon/notices.ts'
+import { addCites, MOST_CITES, createdNotice, joinedNotice, mergedNotice, returnNotice, withReplyHint, type Tally } from '../../extensions/channels/daemon/notices.ts'
 
 const tally: Tally = { since: 5, at: '2026-11-23T19:05:00', messages: 2, notices: 0, speakers: ['soul · bancada'], fromUser: 0 }
 
@@ -87,5 +87,18 @@ describe('channels notices: how to answer and read, by road', () => {
       assert.ok(text.includes('o texto do seu turno não vai ao canal'), path)
     }
     assert.equal(joinedNotice('cena', undefined, ['a'], 'inside', true), joinedNotice('cena', undefined, ['a'], 'inside'), 'inside never changes')
+  })
+})
+
+describe('the marks an aggregate keeps', () => {
+  test('once each, bounded, and absent until there is one', () => {
+    const t: Tally = { since: 1, at: '2026-01-01T19:05:00', messages: 1, notices: 0, speakers: [], fromUser: 0 }
+    addCites(t, [])
+    assert.equal(t.cites, undefined)
+    addCites(t, ['a', 'b', 'a'])
+    assert.deepEqual(t.cites, ['a', 'b'])
+    addCites(t, Array.from({ length: MOST_CITES * 2 }, (_, i) => `m${i}`))
+    assert.equal(t.cites!.length, MOST_CITES)
+    assert.equal(mergedNotice('cena', t).includes('a'), true)
   })
 })

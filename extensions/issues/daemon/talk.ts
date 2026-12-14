@@ -22,6 +22,30 @@ export function settleNote(number: number, item: string, tools: boolean): string
   return `(do tether: é a pergunta aberta ${item} da sua issue#${number}. Quando vocês combinarem, resolva você com issues_resolve (issue ${number}, item "${item}", answer: o combinado)${cli}; não peça para a pessoa preencher a caixa.)`
 }
 
+/** The links of the questions a speech cites (what the channel keeps of it until the aggregate goes out), in the order cited, once each. */
+export const citedQuestions = (body: string): string[] => [...new Set(questionsIn(body).map((q) => issueUrl(q.id, q.item)))]
+
+/**
+ * The line an aggregate notice ("N falas novas") gets for `agent`: of the questions its speeches cited, those still open now in an issue
+ * this agent owns, the first MOST_NOTED named (`issue#N qM`) and the rest as "+N". Nothing when none is. Only the owner costs a reading.
+ */
+export async function digestNote(ctx: IssuesCtx, agent: string, cites: readonly string[], tools: boolean): Promise<string | undefined> {
+  const cited = new Map(cites.flatMap((url) => questionsIn(url)).map((q) => [issueUrl(q.id, q.item), q]))
+  if (cited.size === 0) return undefined
+  const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.map((s) => s.id))
+  const open: { number: number; item: string }[] = []
+  for (const { id, item } of cited.values()) {
+    if (!mine.has(id)) continue
+    const { issue, doc } = await ctx.store.get(id)
+    if (doc.questions.some((q) => q.id === item && q.state === 'open')) open.push({ number: issue.number, item })
+  }
+  if (open.length === 0) return undefined
+  const named = open.slice(0, MOST_NOTED).map((q) => `issue#${q.number} ${q.item}`).join(', ')
+  const more = open.length > MOST_NOTED ? ` e +${open.length - MOST_NOTED}` : ''
+  const cli = tools ? '' : ` (ou node "$TETHER_CLI" issues resolve <issue> <item> "<o combinado>")`
+  return `Nelas há pergunta aberta da sua issue: ${named}${more}. Quando combinarem, resolva você com issues_resolve${cli}; não peça para a pessoa preencher a caixa.`
+}
+
 /**
  * `body` as `agent` gets it: under the line of each link to an open question of an issue this agent owns, the note. Any other body, and
  * one whose issue cannot be read, comes back as it was. Only the owner costs a reading from disk: who owns is in memory.

@@ -74,7 +74,7 @@ import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
-  AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
+  AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
@@ -212,8 +212,19 @@ export { AFAR_MARK }
 /** A speech on its way to one agent: what it is about to get. `tools`: its client is known to have the tether's MCP tools. */
 export interface SpeechOut { agent: AgentId; from: string; body: string; tools: boolean }
 
+/** What another extension adds to an aggregate notice ("N falas novas"): `find` marks, per speech, what to keep (links, sync); `note` the line for one agent from what was kept. */
+export interface DigestHook {
+  find(body: string): string[]
+  note(d: { agent: AgentId; cites: readonly string[]; tools: boolean }): Promise<string | undefined>
+}
+
 export interface Channels {
   readonly store: ChannelStore
+  /**
+   * The sister of `onSpeechOut` for the notices that join speeches (merged while waiting, on return): the marks of each speech are kept
+   * in the aggregate's tally (bounded, released with it) and `note` answers the line under it. One that fails leaves the notice as it was.
+   */
+  onDigest(hook: DigestHook): () => void
   /**
    * Another daemon extension adds to what ONE agent gets of a speech (a note beside what it cites): it answers the body to deliver.
    * The record never has it. One that fails leaves the body as it was: a speech always goes. Returns the way out.
@@ -507,9 +518,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     count(t, line)
     return t
   }
+  const digests = new Set<DigestHook>()
   function count(t: Tally, line: Line): void {
     if (line.kind === 'notice') { t.notices++; return }
     t.messages++
+    for (const d of digests) {
+      try { addCites(t, d.find(line.body)) } catch (e) { api.log(`#${line.seq}: a marca do aviso não foi feita: ${(e as Error).message}`) }
+    }
     if (line.from.role === 'moderator') t.fromUser++
     else if (!t.speakers.includes(line.from.name)) t.speakers.push(line.from.name)
   }
@@ -519,6 +534,16 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     into.notices += t.notices
     into.fromUser += t.fromUser
     for (const s of t.speakers) if (!into.speakers.includes(s)) into.speakers.push(s)
+    if (t.cites) addCites(into, t.cites)
+  }
+  /** `body` of an aggregate notice with the line each hook adds for `agent`; one that fails adds nothing. */
+  async function withDigest(agent: AgentId, body: string, t: Tally): Promise<string> {
+    if (!t.cites?.length) return body
+    const tools = api.delivery.hasTools(agent)
+    for (const d of digests) {
+      try { const line = await d.note({ agent, cites: t.cites, tools }); if (line) body = `${body}\n${line}` } catch (e) { api.log(`o aviso para ${agent} ficou sem a nota: ${(e as Error).message}`) }
+    }
+    return body
   }
 
   const envelopeOf = (ch: Channel, line: Line, path: 'inside' | 'terminal' | 'wait', tools: boolean): DeliveryMessage => {
@@ -717,7 +742,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const w = untrack(key)
     if (w && api.delivery.cancel(w.receipt)) {
       count(w, line)
-      const msg = noticeOf(ch, mergedNotice(ch.name, w, api.delivery.routeOf(agent), api.delivery.hasTools(agent)), line.seq)
+      const msg = noticeOf(ch, await withDigest(agent, mergedNotice(ch.name, w, api.delivery.routeOf(agent), api.delivery.hasTools(agent)), w), line.seq)
       // What rode on the cancelled delivery rides again, with what came since.
       const from = Math.min(w.rideFrom ?? cursor, cursor)
       const got = tail || w.rideFrom !== undefined ? await ride(agent, msg, from, tail ?? tailOnce(ch.id, line.seq)) : undefined
@@ -1674,6 +1699,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const channels: Channels = {
     store,
+    onDigest: (hook) => { digests.add(hook); return () => { digests.delete(hook) } },
     onSpeechOut: (edit) => { speechEdits.add(edit); return () => { speechEdits.delete(edit) } },
     noteRead,
     nameOf,
@@ -2309,7 +2335,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const w = untrack(keyOf(agent, id))
         const cancelled = w !== undefined && api.delivery.cancel(w.receipt)
         if (cancelled) merge(t, w)
-        const msg = noticeOf(ch, returnNotice(ch.name, t, api.delivery.routeOf(agent), api.delivery.hasTools(agent)))
+        const msg = noticeOf(ch, await withDigest(agent, returnNotice(ch.name, t, api.delivery.routeOf(agent), api.delivery.hasTools(agent)), t))
         // Reactions that rode on the cancelled delivery ride again on the return notice.
         const from = cancelled ? w.rideFrom : undefined
         const got = from !== undefined ? await ride(agent, msg, from, tailOnce(id)) : undefined
