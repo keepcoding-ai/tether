@@ -7,6 +7,7 @@ Levantamento em `app/renderer` e `extensions/*` (todo `<dialog>`, cartão e caix
 | Tela | Arquivo | X | Atalho |
 |---|---|---|---|
 | Paleta de comandos e "Ir para…" (quick-open) | `app/renderer/index.html` (`#palette-close`), `palette.ts` | sim (era só o chip; `.pal-x` agora) | Esc, Ctrl+P, Ctrl+Shift+P |
+| Gaveta aberta por tecla própria (a moldura com o chip "F3" da captura do Guga) | `app/renderer/desk-set.ts` (`.popup-head`, `.popup-key`, `.popup-x`) | sim (mesma moldura da linha acima: a tecla própria da gaveta só troca o texto do chip) | a tecla escolhida em "editar atalho" (ex. F3) |
 | Gavetas e mesas de sistema (popup com o chip da tecla, ex.: F3) | `app/renderer/desk-set.ts` (`.popup-x`), `main.ts` (`popupCloseIcon`) | sim (era só o chip e o "‹ voltar"; o ✕ fica ao lado do chip e fecha pelo mesmo caminho do voltar) | a tecla do chip (F1…F4, Ctrl+`), Esc |
 | Seletor da porta (juntar ao canal, dar a guia…) | `app/renderer/door/picker.ts` (`.pk-x`) | sim (era só o chip; fecha o cartão todo, como a margem) | Esc volta um passo e, no fim, fecha |
 | Cartão do quickview / Espiar (grande e acoplado) | `app/renderer/peek.ts` (`peek-close`, `qv-close`) | sim | Esc (no terminal, o Esc é do agente), Ctrl+` |
