@@ -220,7 +220,7 @@ export interface ChooserItemContribution {
 }
 
 /**
- * A pad ("prancheta") of a side bar (F10; VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
+ * A pad ("prancheta") of a side bar (VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
  * activation, so it is data; `activate` registers what it shows (TetherUi.pads.register). Its id names it in layout.json
  * (which side it was moved to, whether it is open, its state) and is never renamed once released.
  */
@@ -351,7 +351,7 @@ export interface ExtensionManifest {
     menus?: { app?: readonly MenuItemContribution[] }
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     // `migrations`: only the tether's own extensions.
-    /** Pads of the side bars (F10). */
+    /** Pads of the side bars. */
     pads?: readonly PadContribution[]
     /** Icons of the top bar's status area. */
     status?: readonly StatusContribution[]
@@ -374,7 +374,7 @@ export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note
 /** Why a panel frame became loose: the person closed its panel, or the panel went by itself. */
 export type LooseCause = 'closed' | 'lost'
 
-/** A pane as an extension sees it (F8): its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
+/** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
   id: string
   /** The pane type's id ('terminal', 'note'…). */
@@ -612,7 +612,7 @@ export interface FilePane {
 }
 
 /**
- * What a pad shows (F10): the manifest declares the pad (`contributes.pads`), `activate` registers its type. The core creates
+ * What a pad shows: the manifest declares the pad (`contributes.pads`), `activate` registers its type. The core creates
  * one view per window (scope 'global') or per desk (scope 'desk', created when that desk first shows it or has a saved
  * state), keeps every view mounted at its side bar's width while hidden (a closed pad or another desk's: nothing it holds
  * is resized or detached), and asks `serialize` when it saves layout.json.
@@ -1405,13 +1405,13 @@ export interface TetherUi {
   /** This extension's data on desks and panes (tetherd keeps it; this is a mirror). */
   objects: ExtObjects
   /**
-   * This extension's daemon half (N1): `request` asks the handler it registered with `api.requests.handle(name, ...)` and
+   * This extension's daemon half: `request` asks the handler it registered with `api.requests.handle(name, ...)` and
    * rejects with an `ExtRequestError` (`code`: `unknown-request`, `bad-request`, ...); `onEvent` hears its `api.events.emit`,
    * across reconnections. The core puts the extension's id on both.
    */
   daemon: ExtDaemon
   /**
-   * The window's projects (F8; VS Code's IWorkspaceContextService): folders inferred from the AI agents' panes plus the
+   * The window's projects (VS Code's IWorkspaceContextService): folders inferred from the AI agents' panes plus the
    * pinned ones, in order of arrival. The core owns them; an extension (the explorer) shows and edits them.
    */
   workspace: {
@@ -1588,7 +1588,7 @@ export interface TetherUi {
     showMode(): void
   }
   /**
-   * The AI agents (F9 §4.8). `register` tells how the app names and draws an agent the daemon side of this extension registers;
+   * The AI agents. `register` tells how the app names and draws an agent the daemon side of this extension registers;
    * the rest is a read-only view of the agents' panes (never plain shells), keyed by `slotId`, the daemon's id of the slot,
    * the same one `TetherMain.agents` and the daemon use and the one that survives a restart. `name` is what the pane's tab
    * shows; `alive` is false once the process ended; the place is where the pane is now. The interface gives an agent no colour
@@ -1621,7 +1621,7 @@ export interface TetherUi {
      */
     tabMenu(provider: (slotId: string) => ContextMenuEntry[]): IDisposable
     /**
-     * Switches the agent's ronda on or reassembles it (P11: the person does it from a screen, as the agent does with the
+     * Switches the agent's ronda on or reassembles it (the person does it from a screen, as the agent does with the
      * skill). The pane's `ronda` follows through `onDidChange`. A refusal is the answer, never thrown: `ronda-unavailable`
      * (the agent takes no channel) or `bad-request` (the interval or a text was refused; `message` is the sentence).
      */
@@ -1734,7 +1734,7 @@ export interface TetherUi {
     items(): readonly StatusView[]
     /** An icon came, went or was updated. */
     onDidChange(listener: () => void): IDisposable
-    /** Opens the icon's popover in the top bar, as a click does (P7). False when the icon is not drawn. */
+    /** Opens the icon's popover in the top bar, as a click does. False when the icon is not drawn. */
     show(id: string): boolean
   }
   /**
@@ -1808,7 +1808,7 @@ export interface TetherUi {
      */
     freezeWhile(reason: string): IDisposable
   }
-  /** The side bars' pads (F10). */
+  /** The side bars' pads. */
   pads: {
     /** What a pad of the manifest shows. */
     register(type: PadType): IDisposable
@@ -2121,7 +2121,7 @@ export interface TetherDaemon extends DoorApi {
    */
   onStarted(listener: () => void): IDisposable
   /**
-   * Rewrites every launch plan (agents and shells), in registration order. F7 C3: web-bridge adds its --mcp-config to every
+   * Rewrites every launch plan (agents and shells), in registration order. The web-bridge extension adds its --mcp-config to every
    * agent. `state` is the slot as the app sees it at that launch (its tab's text, a resumed session's title).
    * A middleware may return a promise: the next one waits for it. One that takes longer than the host's ceiling (10 s) is
    * logged and skipped (the launch goes on with the plan it was given).
@@ -2134,7 +2134,7 @@ export interface TetherDaemon extends DoorApi {
     isActive(id: string): boolean
     /**
      * What reaches the remote app (app/shared/remote-catalog.ts) from the manifests of the extensions the person has on, fixed
-     * when tetherd activated its extensions. Memory only. The remote extension hands it to its portal (M2, the pocket app).
+     * when tetherd activated its extensions. Memory only. The remote extension hands it to its portal (the pocket app).
      */
     remoteCatalog(): readonly RemoteCatalogEntry[]
   }
@@ -2497,7 +2497,7 @@ export interface CommandContext {
   unread?: boolean
   /** The active pane is an agent slot: whether the person marked it "Não suspender". Absent for a shell or any other pane. */
   noSuspend?: boolean
-  /** How many pads the side bars have (F10). */
+  /** How many pads the side bars have. */
   pads?: number
   /** The current pad: the open one most recently opened or focused. */
   pad?: string
@@ -3270,7 +3270,7 @@ export interface SlotState {
   /**
    * The folder the slot was created in (SlotMeta.cwd), fixed for the slot's life. `cwd` follows the binding, and Claude's
    * SessionStart hook reports the agent's working directory at that moment (after a `cd` and a /clear or a compaction it
-   * is the subfolder), so the app's projects (F8) infer from this one. Absent on older daemons.
+   * is the subfolder), so the app's projects infer from this one. Absent on older daemons.
    */
   folder?: string
   status: SlotStatus
@@ -4062,7 +4062,7 @@ export interface DeliveryMessage {
   /** The message's own id in its room, the same for every addressee (unlike the delivery id, one per addressee). */
   ref?: string
   /**
-   * Reactions to the addressee's own lines that ride on this delivery (`38 ❓ soul · bancada; 36 ✅ Guga`), written by the
+   * Reactions to the addressee's own lines that ride on this delivery (`38 ❓ codex · revisor; 36 ✅ Ana`), written by the
    * extension, never by who wrote the body: the `reactions` attribute inside, a part of the header when typed.
    */
   reactions?: string
@@ -4139,7 +4139,7 @@ export interface TypistContext {
 }
 
 /**
- * How one engine types and submits a delivery's text in its terminal (contract N5), in place of its `typing`: a typist may
+ * How one engine types and submits a delivery's text in its terminal, in place of its `typing`: a typist may
  * look at the screen and press Enter again until the engine took the text. `'unsent'`: the text may sit in the box, not
  * submitted (the receipt says `unsent`). A typist that wrote nothing leaves the item queued, whatever it answers or throws.
  */
@@ -4333,7 +4333,7 @@ export interface AgentContribution {
   reservedArgs: Record<string, string>
   /** Env var with args appended to every launch by the daemon (dev/E2E: `--model haiku`). */
   envArgsVar?: string
-  /** MCP servers a daemon extension offers to every AI agent (F7 C3: the Tether Bridge) reach this agent through here. */
+  /** MCP servers a daemon extension offers to every AI agent (the Tether Bridge) reach this agent through here. */
   mcp?: AgentMcp
   /**
    * The CLI takes channel messages from an MCP server (Claude Code: `notifications/claude/channel`): the args that turn them
@@ -4534,7 +4534,7 @@ export interface ContextQuery {
   get(slotId: string): ContextGauge | undefined
   /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps; `next`, present only when more follow, is the `after` of the next page. Slots never read are queued (cold batch). */
   list(filter?: ContextListFilter): ContextPage
-  /** P9: one slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
+  /** One slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
   fresh(slotId: string, waitMs?: number): Promise<ContextGauge | undefined>
   /** The "Contexto" pad's extras of the slot's last read (memory only; never part of the tool's answer). */
   extras(slotId: string): ContextExtras | undefined

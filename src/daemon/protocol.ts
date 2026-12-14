@@ -80,7 +80,7 @@ export interface SlotState {
   /**
    * The folder the slot was created in (SlotMeta.cwd), fixed for the slot's life. `cwd` follows the binding, and Claude's
    * SessionStart hook reports the agent's working directory at that moment (after a `cd` and a /clear or a compaction it
-   * is the subfolder), so the app's projects (F8) infer from this one. Absent on older daemons.
+   * is the subfolder), so the app's projects infer from this one. Absent on older daemons.
    */
   folder?: string
   status: SlotStatus

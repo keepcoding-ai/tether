@@ -211,7 +211,7 @@ export interface DeliveryMessage {
   /** The message's own id in its room, the same for every addressee (unlike the delivery id, one per addressee). */
   ref?: string
   /**
-   * Reactions to the addressee's own lines that ride on this delivery (`38 ❓ soul · bancada; 36 ✅ Guga`), written by the
+   * Reactions to the addressee's own lines that ride on this delivery (`38 ❓ codex · revisor; 36 ✅ Ana`), written by the
    * extension, never by who wrote the body: the `reactions` attribute inside, a part of the header when typed.
    */
   reactions?: string
@@ -288,7 +288,7 @@ export interface TypistContext {
 }
 
 /**
- * How one engine types and submits a delivery's text in its terminal (contract N5), in place of its `typing`: a typist may
+ * How one engine types and submits a delivery's text in its terminal, in place of its `typing`: a typist may
  * look at the screen and press Enter again until the engine took the text. `'unsent'`: the text may sit in the box, not
  * submitted (the receipt says `unsent`). A typist that wrote nothing leaves the item queued, whatever it answers or throws.
  */

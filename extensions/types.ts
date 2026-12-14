@@ -166,7 +166,7 @@ export interface MigrationContribution {
 }
 
 /**
- * A pad ("prancheta") of a side bar (F10; VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
+ * A pad ("prancheta") of a side bar (VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
  * activation, so it is data; `activate` registers what it shows (TetherUi.pads.register). Its id names it in layout.json
  * (which side it was moved to, whether it is open, its state) and is never renamed once released.
  */
@@ -310,7 +310,7 @@ export interface ExtensionManifest {
     menus?: { app?: readonly MenuItemContribution[] }
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     migrations?: readonly MigrationContribution[]
-    /** Pads of the side bars (F10). */
+    /** Pads of the side bars. */
     pads?: readonly PadContribution[]
     /** Icons of the top bar's status area. */
     status?: readonly StatusContribution[]

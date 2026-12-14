@@ -69,6 +69,28 @@ describe('the file stands alone', () => {
   })
 })
 
+describe('the file leaks nothing of the house', () => {
+  /** What must not reach a customer: people and house names, machine paths, and the codes of the plans (a phase, a section, a slice). */
+  const LEAKS = [/\b(guga|gugac|gustavo|codr|bancada|atrium|temper|knot|tether-god)\b/i, /(?<![A-Za-z])[A-Za-z]:[\\/]|\bUsers[\\/]|AppData|\/home\/\w/, /§|\b[FPMCN]\d{1,2}\b/]
+  /** The first leak found in a text, the real keys (Shift+F10, F2) let through. */
+  const leakOf = (text: string): string | undefined => {
+    const clean = text.replaceAll('Shift+F10', '').replace(/\bF2\b/g, '')
+    for (const re of LEAKS) { const hit = re.exec(clean); if (hit) return hit[0] }
+  }
+
+  test('neither the generated text nor the saved file', () => {
+    assert.equal(leakOf(fresh.text), undefined)
+    assert.equal(leakOf(saved ?? ''), undefined)
+  })
+
+  test('it bites: a name or a plan code put back in a source comment is found', () => {
+    assert.equal(leakOf('see Shift+F10 and (F2)'), undefined)
+    assert.equal(leakOf(edited('src/daemon/door/types.ts', '36 ✅ Ana', '36 ✅ Guga').text), 'Guga')
+    assert.equal(leakOf(edited('src/daemon/door/types.ts', '36 ✅ Ana', '36 ✅ (F9 §4.8)').text), 'F9')
+    assert.equal(leakOf('C:\\Users\\x'), 'C:\\')
+  })
+})
+
 describe('a surface and its version', () => {
   const same = { ...fresh, text: `${fresh.text}\n` }
   const other = (version: string): Generated => ({ text: fresh.text.replace(`Extension API ${fresh.version}`, `Extension API ${version}`).replace(fresh.surface, '0'.repeat(16)), surface: '0'.repeat(16), version })
