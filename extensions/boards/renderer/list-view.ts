@@ -37,7 +37,7 @@ export const rowSig = (v: RowView): string => JSON.stringify(v)
 /** The columns of the header, in order. `tags` has no order of its own. */
 export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
   { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
-  { key: 'owner', cls: 'bd-l-o', label: 'owner' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
+  { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
 const ALL = '\0all'
