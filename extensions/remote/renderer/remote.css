@@ -109,6 +109,11 @@
 .rr-way-tr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, monospace); font-size: 11.5px; color: var(--fg-dim); }
 .rr-way-code { font-family: var(--mono, monospace); font-size: 14px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; user-select: all; }
 .rr-way-none { color: var(--fg-dim); font-size: 11.5px; }
+/* Camera row: the value (QR 148 + gap 6 + hint >= 160) asks for 314 px. When the row cannot give it beside icon+name (~154 + gap 10),
+   the value drops to its own full-width line, and inside it the hint drops under the QR. Flex wrap, no window media query. */
+.rr-way[data-way="qr"] { flex-wrap: wrap; }
+.rr-way[data-way="qr"] > .rr-way-v { flex: 1 1 314px; flex-wrap: wrap; }
+.rr-way[data-way="qr"] .rr-way-none { flex: 1 1 160px; text-align: end; }
 /* Copy shows on hover and on focus (the row's own pseudo-classes, low in the tree). */
 .rr-way .rr-ib[data-rr^="copy-"] { opacity: 0; }
 .rr-way:hover .rr-ib[data-rr^="copy-"], .rr-way:focus-within .rr-ib[data-rr^="copy-"] { opacity: 1; }
