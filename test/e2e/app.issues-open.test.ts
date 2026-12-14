@@ -99,7 +99,7 @@ async function createShell(page: Page, cwd: string, profile = 'powershell'): Pro
 async function plusTab(page: Page): Promise<{ sel: string; id: string }> {
   const before = await page.evaluate(() => window.__tether.empties().map(e => e.id))
   await page.evaluate(() => window.__tether.newTab())
-  await page.waitForFunction(b => window.__tether.empties().length === b.length + 1, before)
+  await page.waitForFunction(b => window.__tether.empties().length === b.length + 1, before).catch(async (e: unknown) => { console.log('OPENPROBE before ' + JSON.stringify(before)); { console.log('OPENPROBE newtab ' + JSON.stringify(await page.evaluate(() => { const t = window.__tether as any; return { empties: t.empties().map((e: any) => ({ id: e.id, q: e.query, shown: (e.shown ?? []).slice(0, 6).map((x: any) => x.id), busy: e.busy, origin: e.origin, blank: e.blank })), panels: t.panelIds(), desk: t.activeDesk(), pads: t.padFrames(), focus: (document as any).activeElement?.className, dialogs: [...document.querySelectorAll('dialog[open]')].map((d: any) => d.id || d.className) } }))); await page.screenshot({ path: 'C:/atrium/.tmp/issue-header/open-develop-newtab.png' }) }; throw e })
   const id = (await page.evaluate(() => window.__tether.empties().map(e => e.id))).find(i => !before.includes(i))!
   const sel = `.empty-panel[data-empty-id="${id}"]`
   await page.waitForSelector(`${sel} .ch-q`)
@@ -231,16 +231,22 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     }
 
     // ---- closing the tab brings the seal back; one seal on the tab ----
+    await page.evaluate(() => { const g = globalThis as any; g.__tl = []; let last = ''; const t0 = performance.now(); g.setInterval(() => { const now = (window.__tether as any).empties().map((e: any) => e.id.slice(-6) + (e.blank ? ':blank' : ':' + e.query) + ':' + (e.shown ?? []).map((x: any) => x.id).filter((x: string) => x.includes('new')).join('|')).join(' , '); if (now !== last) { last = now; g.__tl.push([Math.round(performance.now() - t0), now]) } }, 1) })
+    const slow = await page.context().newCDPSession(page)
+    await slow.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PROBE_RATE ?? 6) })
+    const timeline = async (): Promise<void> => console.log('OPENPROBE timeline ' + JSON.stringify(await page.evaluate(() => (globalThis as any).__tl)))
     await page.evaluate(i => window.__tether.closePanel(i), tabId)
     await page.waitForFunction(i => !window.__tether.panelIds().includes(i) && !window.__tether.padFrames().some(f => f.panes.includes(i)), tabId)
     await lit(page, shell)
     assert.equal(await page.locator(`.tether-tab[data-slot="${shell}"] .attn`).count(), 1, 'one seal mark on the owner\'s tab')
 
     // ---- the `+`: find by text with `!`, captures, open ----
-    const { sel: find, id: fid } = await plusTab(page)
+    const { sel: find, id: fid } = await plusTab(page).finally(timeline)
     await page.keyboard.type('!Seletor')
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown.some(s => s.id === id), [fid, `src:issue:${WAITING}`] as const, { timeout: 20_000 })
     const shown = (await page.evaluate(i => window.__tether.empty(i)!.shown, fid)).map(s => s.id)
+    await timeline()
+    if (!shown.includes('src:issue:new:Seletor')) { console.log('OPENPROBE shown ' + JSON.stringify(shown)); await sleep(1500); { console.log('OPENPROBE finds ' + JSON.stringify(await page.evaluate(() => { const t = window.__tether as any; return { empties: t.empties().map((e: any) => ({ id: e.id, q: e.query, shown: (e.shown ?? []).slice(0, 6).map((x: any) => x.id), busy: e.busy, origin: e.origin, blank: e.blank })), panels: t.panelIds(), desk: t.activeDesk(), pads: t.padFrames(), focus: (document as any).activeElement?.className, dialogs: [...document.querySelectorAll('dialog[open]')].map((d: any) => d.id || d.className) } }))); await page.screenshot({ path: 'C:/atrium/.tmp/issue-header/open-develop-finds.png' }) } }
     assert.ok(shown.includes('src:issue:new:Seletor'), 'create is offered beside the finds')
     assert.ok(!shown.includes(`src:issue:${OTHER}`), 'the other issue does not answer the text')
     const rowText = await page.locator(`${find} .ch-item[data-id="src:issue:${WAITING}"] .ch-hint`).textContent() ?? ''
