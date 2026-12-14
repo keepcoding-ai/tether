@@ -5,7 +5,8 @@
 //   2. dropped on the right side of a pane: it is born there, in a group of its own;
 //   3. dragged again from the row: the same single pane moves;
 //   4. another one dropped on a desk's name: it is born in that desk, with no "Mover…", and the person stays where she is;
-//      dragged to a name once it exists, it opens "Mover…";
+//      dragged to a name once it exists, it opens "Mover…"; the same on every ⚡ the capsule shows and on the Browser's pill,
+//      where "Mover…" (tried on one ⚡ and on the Browser) shows that desk alone;
 //   5. a pane kept in the desk pad, closed, after a relaunch: the row's drag takes that one out of the pad, never a second.
 //   6. a pane only the saved layout knows, its pad's frame never mounted in this run, in a panel pad and in a desk pad: it is
 //      not live, the drag mounts its frame, and that one pane lands where it is dropped. The frames are written in layout.json
@@ -186,7 +187,40 @@ test('the drag of a pane that may not exist yet: cancelled, born at the drop, th
     await page.waitForSelector('dialog.move', { state: 'detached' })
     assert.deepEqual(await places(page, first), [one])
 
+    // The special desks, as the capsule shows them now (app.desk-pane-drop.test.ts): never a fixed count.
+    const bolts = await page.locator('#desk-switch .seg.drawer-bolt[data-drop-desk]').evaluateAll(els => els.map(e => (e as unknown as { dataset: Record<string, string> }).dataset.dropDesk!))
+    assert.ok(bolts.length >= 1, 'the capsule shows at least one ⚡')
+    const browserPill = '#desk-switch .seg.sys[data-system="browser.desk"][data-drop-desk="browser.desk"]'
+    await page.waitForSelector(browserPill)
+    const special = [
+      ...bolts.map((desk, i) => ({ desk, at: `#desk-switch .seg.drawer-bolt[data-drop-desk="${desk}"]`, name: `gaveta-${i}`, again: i === 0 })),
+      { desk: 'browser.desk', at: browserPill, name: 'navegador', again: true },
+    ]
+    for (const { desk, at, name, again } of special) {
+      console.log(`step 4: ${desk}`)
+      const id = `process:${name}`
+      assert.deepEqual(await places(page, id), [], `${id} does not exist yet`)
+      await rowOf(page, name)
+      await drag(page, await point(page, ROW), await point(page, at))
+      await page.waitForFunction(id => window.__tether.panelIds().includes(id), id)
+      assert.deepEqual(await places(page, id), [desk], `one pane, born in ${desk}`)
+      assert.equal(await page.locator('dialog.move').count(), 0, `${desk}: no "Mover…"`)
+      assert.equal(await page.evaluate(() => window.__tether.activeDesk()), one, `${desk}: the person stays where she is`)
+      if (!again) continue
+      const all = await page.evaluate(() => window.__tether.panelIds())
+      await drag(page, await point(page, ROW), await point(page, at))
+      await page.waitForSelector('dialog.move[open]')
+      const scopes = await page.locator('dialog.move .mv-row').evaluateAll(els => els.map(e => (e as unknown as { dataset: Record<string, string> }).dataset.scope).filter((v, i, a) => a.indexOf(v) === i))
+      assert.deepEqual(scopes, [desk], `"Mover…" shows ${desk} alone`)
+      assert.deepEqual(await page.evaluate(() => window.__tether.panelIds()), all, `${desk}: nothing is born`)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('dialog.move', { state: 'detached' })
+      assert.deepEqual(await places(page, id), [desk], `${desk}: still the one pane`)
+      assert.equal(await page.evaluate(() => window.__tether.activeDesk()), one, `${desk}: and still where she was`)
+    }
+
     console.log('step 5: a closed pad')
+    await rowOf(page, 'primeira')
     await page.evaluate(id => window.__tether.togglePad(id), DESK_PAD)
     await page.waitForFunction(() => window.__tether.padFrames().some(p => p.shown && p.panes.length > 0))
     const seed = (await page.evaluate(() => window.__tether.padFrames())).find(p => p.shown)!.panes[0]!
