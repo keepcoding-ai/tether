@@ -117,7 +117,7 @@ function listAnswer(page: ListPage): VerbResult {
   return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, hibernated: page.hibernated ?? 0, broken: page.broken })
 }
 
-async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
+async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
   const extras = await ops.readExtras(ctx, doc.summary, doc)
@@ -143,7 +143,8 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
     parts.push(`Atividade (a mais nova primeiro):\n${activityText(entries)}`)
     data.activity = entries
   }
-  if (parts.length === 0) return ok(defaultRead(doc, channel, extras), data)
+  // The plain read is what an owner makes when it comes back (after a compaction): the role comes with it.
+  if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${doc.summary.owner === by.id && doc.summary.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : ''}`, data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
@@ -194,7 +195,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     },
     positional: ['issue', 'item'],
     textComplete: true,
-    run: (ctx, _by, a) => readVerb(ctx, a),
+    run: (ctx, by, a) => readVerb(ctx, by, a),
   }),
   verb({
     name: 'set',

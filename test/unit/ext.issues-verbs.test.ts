@@ -92,6 +92,17 @@ describe('the input schemas come from ARGS', () => {
     assert.doesNotMatch(INSTRUCTIONS, /WITHOUT BEING ASKED|ALWAYS|MUST/)
   })
 
+  test('the plain read of an open issue ends with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const { call } = await bench()
+    await call('create', { title: 'A', plan: 'Marco\n  um', deliverables: [{ text: 'x', how: 'y' }] })
+    assert.equal(lines(await call('read', { issue: 1 })).at(-1), LINE)
+    assert.doesNotMatch((await call('read', { issue: 1 }, BIA)).text, /conduct-issue/)
+    for (const args of [{ item: 'p1' }, { section: 'plan' }, { activity: true }]) assert.doesNotMatch((await call('read', { issue: 1, ...args })).text, /conduct-issue/, JSON.stringify(args))
+    await call('close', { issue: 1 })
+    assert.doesNotMatch((await call('read', { issue: 1 })).text, /conduct-issue/)
+  })
+
   test('the door instructions say the owner is the conductor and name the skill conduct-issue before the skill issue', () => {
     assert.match(INSTRUCTIONS, /The owner of an issue is its conductor: it answers for the issue from start to end and closes it once approved/)
     assert.match(INSTRUCTIONS, /When you own an issue, load the skill `conduct-issue` before anything else; the skill `issue` is the manual of the tools/)
