@@ -1,4 +1,4 @@
-// What a speech's `issue#12` and an issue or item link become in a channel: the token's reading and the quote's words. Pure: no DOM,
+// What a speech's `#12`, `issue#12` and an issue or item link become in a channel: the token's reading and the quote's words. Pure: no DOM,
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
 import { attachmentName, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import { derivePlan } from '../plan-walk.ts'
@@ -7,23 +7,34 @@ import type { IssueDocument, List, PlanState } from '../schema.ts'
 // One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
 import { DELIVERABLE_STATE_NAME, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, YOURS_STATE } from '../words.ts'
 
-/** `issue#12` as a word of its own: not glued to a letter, digit or `_` before, nor to a digit or letter after. */
-const TOKEN = /(?<![\p{L}\p{N}_])issue#(\d+)(?![\p{L}\p{N}_])/giu
+/**
+ * The two ways to write an issue in a text, each a word of its own:
+ *  - `issue#12`: not glued to a letter, digit or `_` before, nor to a digit or letter after;
+ *  - `#12`: where a `#name` of a channel would be one (app/shared/links.ts CHANNEL_REF: never after a word, `#`, `@`, a path's or a
+ *    query's mark, so `relay#170` stays a channel's speech), a number with no leading zero and at most 9 digits, and nothing glued after:
+ *    `#16a`, `#16-b`, `#16#2` and `#16.5` are something else, `#16,` `#16.` `#16)` end a sentence.
+ * A `#16` is always the issue, never a channel: no channel may be named with digits alone (extensions/channels/rules.ts isNumberName).
+ */
+const TOKEN = /(?<![\p{L}\p{N}_])issue#\d+(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_#@/\\&=?.-])#[1-9]\d{0,8}(?![\p{L}\p{N}_#]|-[\p{L}\p{N}_]|\.\d)/giu
 
-/** The ranges of the `issue#N` tokens in a plain text. */
+/** The ranges of the `#N` and `issue#N` tokens in a plain text (a text with no `#` costs one look). */
 export function findIssueTokens(text: string): Array<{ start: number; end: number }> {
+  if (!text.includes('#')) return []
   const out: Array<{ start: number; end: number }> = []
   for (const m of text.matchAll(TOKEN)) out.push({ start: m.index, end: m.index + m[0].length })
   return out
 }
 
-/** What a token or link names: the issue (by number or id), the item when a link names one, and the key that caches it. */
-export interface QuoteRef { key: string; ref: string | number; item?: string; fromLink: boolean }
+/**
+ * What a token or link names: the issue (by number or id), the item when a link names one, and the key that caches it.
+ * `bare`: a `#12`, which may be anything else a person numbers: without such an issue it is plain text, with no mark.
+ */
+export interface QuoteRef { key: string; ref: string | number; item?: string; fromLink: boolean; bare?: true }
 
-/** The reference a token (`issue#12`) or a link (`tether://issue/<id>?item=<item>`) names; undefined when it is neither. */
+/** The reference a token (`#12`, `issue#12`) or a link (`tether://issue/<id>?item=<item>`) names; undefined when it is neither. */
 export function quoteRef(token: string): QuoteRef | undefined {
-  const n = /^issue#(\d+)$/i.exec(token)
-  if (n) { const number = Number(n[1]); return Number.isSafeInteger(number) && number > 0 ? { key: `#${number}`, ref: number, fromLink: false } : undefined }
+  const n = /^(issue)?#(\d+)$/i.exec(token)
+  if (n) { const number = Number(n[2]); return Number.isSafeInteger(number) && number > 0 ? { key: `#${number}`, ref: number, fromLink: false, ...(n[1] ? {} : { bare: true as const }) } : undefined }
   if (!/^tether:\/\/issue\//i.test(token)) return undefined
   const r = parseTetherUrl(token)
   return r?.kind === 'issue' ? { key: r.id, ref: r.id, ...(r.item ? { item: r.item } : {}), fromLink: true } : undefined
