@@ -56,9 +56,14 @@ describe('the web bundle of the Regency', () => {
   test('the client\'s entry (src/main.ts) and the bench page pass the same guard', async () => {
     const app = await make(join(dir, 'src', 'main.ts'))
     assert.equal(app.refusal, undefined)
-    // The published app.js carries the Regency's screen over the session's source, and never the bench's made-up house.
-    for (const piece of ['remote/web/src/regency.ts', 'remote/web/src/source.ts', 'extensions/regency/renderer/pane.ts', 'extensions/channels/renderer/channel-pane.ts']) {
+    // The published app.js carries the pocket app's shell over the session's source, with the app's own screens of the Direto
+    // and of the channel, and never the bench's made-up house.
+    for (const piece of ['remote/web/src/bolso.ts', 'remote/web/src/chats.ts', 'remote/web/src/direct-afar.ts', 'remote/web/src/source.ts', 'extensions/for-agents/renderer/direct-face.ts', 'extensions/channels/renderer/channel-pane.ts']) {
       assert.ok(has(app, piece), `app.js holds ${piece}`)
+    }
+    // The Regency left the published app: neither its casing nor its pane, nor "Espiar" (the bench page still draws them).
+    for (const gone of ['remote/web/src/regency.ts', 'extensions/regency/renderer/pane.ts', 'remote/web/src/peek-view.ts', 'remote/web/src/peek.ts', 'remote/web/src/url-state.ts']) {
+      assert.ok(!has(app, gone), `app.js does not hold ${gone}`)
     }
     assert.ok(!has(app, 'remote/web/bench/page/fake.ts'), 'app.js does not hold the bench\'s house')
     const bench = await make(join(dir, 'bench', 'page', 'regency-bench.ts'))
@@ -80,8 +85,7 @@ describe('the web bundle of the Regency', () => {
     const plain = await make(join(dir, 'src', 'peek-term.ts'))
     assert.match(plain.refusal ?? '', /pacote que não é do navegador|xterm/)
     const app = await make(join(dir, 'src', 'main.ts'))
-    assert.ok(!app.inputs.some(p => /node_modules[\\/]@xterm[\\/]/.test(p)), 'app.js loads it only when a peek opens')
-    assert.ok(has(app, 'remote/web/src/peek-view.ts') && has(app, 'remote/web/src/peek.ts'))
+    assert.ok(!app.inputs.some(p => /node_modules[\\/]@xterm[\\/]/.test(p)), 'app.js never holds it')
   })
 
   test('the pages keep the strict CSP: no inline script or style, Trusted Types enforced', () => {
