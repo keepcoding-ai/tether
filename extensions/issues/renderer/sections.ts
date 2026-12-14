@@ -1,5 +1,5 @@
-// The sections of the tab, in reading: precisa de você, entregáveis, plano, seus. Each item is one row, made once and updated in
-// place by the ids an event names; a row never leaves the page for a change of its own text, so the focus, the scroll and the
+// The sections of the tab, in reading: the vision (vision-section.ts), precisa de você, entregáveis, plano, seus. Each item is one row,
+// made once and updated in place by the ids an event names; a row never leaves the page for a change of its own text, so the focus, the scroll and the
 // folds stay where they were. The plan is the accordion of plan-view.ts, mounted in the plan's body.
 //
 // Seam for the gestures (4b): every row says which item it is (`data-id`), the list has ONE listener per event type (click,
@@ -13,6 +13,10 @@ import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
 import { LongAnswers } from './long-answer.ts'
 import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import type { VisionSection } from './vision-section.ts'
+import { isTopicId } from '../rules.ts'
+import { visionOf, type ServesView } from './vision-view-rules.ts'
+import { OUTSIDE_VISION } from '../words.ts'
 
 /** What the sections ask of the plan's accordion. */
 export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
@@ -73,6 +77,8 @@ export interface SectionsOptions {
   linkify(text: string): Node
   /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
   strips: ItemStrips
+  /** The vision, on top of the sections: drawn with them, so the page is held through its changes too. */
+  vision?: VisionSection
   /** Right click on a row, at page coordinates. */
   onMenu(id: string, at: { x: number; y: number }): void
   /** Draws the plan in the body it is given. */
@@ -122,6 +128,22 @@ function progress(c: { done: number; doing: number; blocked: number; all: number
   return bar
 }
 
+/** What a deliverable serves, under its name: each topic leads to its row in the vision; then the rest of its reason. */
+function servesLines(v: ServesView, linkify: (text: string) => Node): HTMLElement[] {
+  const topics = v.topics.map((t) => {
+    const b = btn('is-svb', `Serve ao tópico ${t.n}: ${t.text}`, make('span', 'is-vn sm', t.n), make('span', 'is-sv-t', t.text))
+    b.dataset.go = t.id
+    b.tabIndex = -1
+    return b
+  })
+  const none = (): HTMLElement => {
+    const mark = make('span', 'is-vn sm no', '–')
+    mark.setAttribute('aria-hidden', 'true')
+    return make('span', 'is-svo', mark, OUTSIDE_VISION)
+  }
+  return [make('span', 'is-sv', ...(topics.length > 0 ? topics : [none()])), ...(v.reason ? [make('span', 'is-sv-w', linkify(v.reason))] : [])]
+}
+
 /** The `data-*` of the nearest element that matches (the row, the fold line, the head). */
 const dataOf = (from: HTMLElement, selector: string): DOMStringMap | undefined => (from.closest(selector) as HTMLElement | null)?.dataset
 
@@ -140,6 +162,8 @@ function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   })
 }
 
+/** The vision as the way to an item finds it: its topics are rows of the list, in no group. */
+const VISION: SectionView = { key: 'vision', title: SECTION_TITLE.vision, groups: [] }
 const NONE: ReadonlyMap<string, HeldView> = new Map()
 
 /** Something in sight and where it was. `st`: the state of its row, which says its group. */
@@ -166,6 +190,8 @@ export class Sections implements SectionsPort {
   private active: string | undefined
   private hit: string | undefined
   private form: boolean | undefined
+  /** The topics the deliverables were drawn with (`VisionRead.key`). */
+  private topics: string | undefined
   private readonly empty = make('p', 'is-empty')
   private disposed = false
   private steadying = false
@@ -233,6 +259,12 @@ export class Sections implements SectionsPort {
   private inSight(dirty: ReadonlySet<string> | 'all'): Anchor[] {
     const page = this.o.scroller.getBoundingClientRect()
     const still: Anchor[] = [], changed: Anchor[] = [], heads: Anchor[] = []
+    const vision = this.o.vision?.anchors() ?? []
+    for (let i = firstBelow(vision, page.top); i < vision.length; i++) {
+      const { top } = vision[i]!.getBoundingClientRect()
+      if (top >= page.bottom) break
+      still.push({ el: vision[i]!, top, st: undefined })
+    }
     for (const s of this.secs.values()) {
       const box = s.el.getBoundingClientRect()
       if (box.bottom <= page.top || box.top >= page.bottom) continue
@@ -292,6 +324,7 @@ export class Sections implements SectionsPort {
     this.disposed = true
     for (const [type, on] of this.handlers) this.o.root.removeEventListener(type, on)
     for (const s of this.secs.values()) s.plan?.dispose()
+    this.o.vision?.dispose()
     this.long.dispose()
     this.o.root.replaceChildren()
     this.rows.clear()
@@ -301,10 +334,11 @@ export class Sections implements SectionsPort {
 
   // ---- drawing -----------------------------------------------------------------------------
 
-  private shut(key: SectionKey): boolean { return !this.last?.layout.light && (this.folds[`s:${key}`] ?? false) }
+  private shut(key: SectionKey): boolean { return (key === 'vision' || !this.last?.layout.light) && (this.folds[`s:${key}`] ?? false) }
   private groupKey(section: SectionKey, group: GroupView): string { return `g:${section}.${group.kind}` }
 
   private where(id: string, layout: LayoutView): { section: SectionView; group?: GroupView } | undefined {
+    if (isTopicId(id)) return visionOf(this.last!.doc.description).topics.has(id) ? { section: VISION } : undefined
     for (const section of layout.sections) {
       if (section.key === 'plan') { if (id[0] === 'p') return { section }; continue }
       const group = section.groups.find((g) => g.ids.includes(id))
@@ -336,7 +370,10 @@ export class Sections implements SectionsPort {
     const waited = focused !== undefined && this.waits(focused)
     const near = focused === undefined ? [] : this.neighbours(focused)
     const stop = this.active === undefined ? [] : this.neighbours(this.active)
-    const planTouched = dirty !== 'all' && [...dirty].some((id) => id[0] === 'p')
+    // A deliverable says its milestone's state and the words of its topics: it is looked at again when the plan or the topics moved.
+    const topics = visionOf(doc.description).key
+    const aroundTouched = topics !== this.topics || (dirty !== 'all' && [...dirty].some((id) => id[0] === 'p'))
+    this.topics = topics
     const seen = new Set<string>()
     const order: string[] = []
     root.classList.toggle('light', layout.light)
@@ -344,6 +381,13 @@ export class Sections implements SectionsPort {
 
     const els: HTMLElement[] = []
     const keep = new Set<SectionKey>()
+    const { vision } = this.o
+    const withVision = vision?.update(doc, walk, this.shut('vision')) ?? false
+    root.classList.toggle('has-vision', withVision)
+    if (vision && withVision) {
+      els.push(vision.element)
+      for (const r of vision.rows) { this.rows.set(r.id, r); seen.add(r.id); order.push(r.id) }
+    }
     for (const section of layout.sections) {
       keep.add(section.key)
       const sec = this.sec(section.key)
@@ -364,7 +408,7 @@ export class Sections implements SectionsPort {
             for (const id of group.ids) {
               // A folded group shows only the rows something is open on (a field, a note): the person reads them there.
               if (!open && !this.o.acts?.pinned(id)) continue
-              const row = this.row(id, doc, walk, dirty, planTouched, held.get(id))
+              const row = this.row(id, doc, walk, dirty, aroundTouched, held.get(id))
               if (!row) continue
               seen.add(id)
               order.push(id)
@@ -461,9 +505,9 @@ export class Sections implements SectionsPort {
     return b
   }
 
-  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', planTouched: boolean, held: HeldView | undefined): Row | undefined {
+  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', aroundTouched: boolean, held: HeldView | undefined): Row | undefined {
     let row = this.rows.get(id)
-    if (row && row.held === held && dirty !== 'all' && !dirty.has(id) && !(planTouched && id[0] === 'd')) return row
+    if (row && row.held === held && dirty !== 'all' && !dirty.has(id) && !(aroundTouched && id[0] === 'd')) return row
     const own = rowOf(doc, id, walk)
     if (!own) return undefined
     const view = held ? heldRow(own, held) : own
@@ -507,6 +551,7 @@ export class Sections implements SectionsPort {
     }
     const out: Node[] = []
     this.long.release(view.id)
+    const serves = view.kind === 'deliverable' && view.serves ? servesLines(view.serves, (t) => this.o.linkify(t)) : []
     const answer = (t: string, cls: string): HTMLElement[] => (isLongAnswer(t) ? this.long.make(view.id, t, cls, this.active === view.id ? 0 : -1) : [make('b', cls, this.o.linkify(t))])
     switch (view.kind) {
       case 'question':
@@ -529,15 +574,15 @@ export class Sections implements SectionsPort {
       case 'deliverable':
         if (view.acts.length > 0) {
           if (light) el.dataset.mk = 'package'
-          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
           if (view.note) out.push(text('is-p', undefined, view.note))
           if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
         } else if (view.state === 'returned') {
-          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
           if (view.note) out.push(text('is-p', undefined, view.note))
         } else {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
-          out.push(make('span', 'is-ti', this.o.linkify(view.text)))
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
           if (view.word) out.push(make('span', 'is-w', view.word))
         }
         break
@@ -564,7 +609,11 @@ export class Sections implements SectionsPort {
     if (fold) { this.toggle(fold, true, this.lines.get(fold)); return }
     if (target.closest('.is-pl')) { this.o.acts?.add(); return }
     const head = dataOf(target, '.is-sh')?.sec
-    if (head) { this.toggle(`s:${head}`, false, this.secs.get(head as SectionKey)?.head); return }
+    if (head) { this.toggle(`s:${head}`, false, this.secs.get(head as SectionKey)?.head ?? (target.closest('.is-sh') as HTMLElement)); return }
+    const go = dataOf(target, '[data-go]')?.go
+    if (go) { if (this.reveal(go)) this.rows.get(go)?.el.focus({ preventScroll: true }); return }
+    const own = this.o.vision?.press(target)
+    if (own) { this.steady(new Set(), own.draw, own.el); return }
     const more = dataOf(target, '[data-more]')?.more
     if (more) { this.long.toggle(more); return }
     if (this.o.strips.click(target)) return
@@ -609,6 +658,7 @@ export class Sections implements SectionsPort {
     r.el.tabIndex = tab
     this.o.strips.tab(r.strip, tab)
     this.long.tab(id, tab)
+    for (const b of r.el.querySelectorAll<HTMLElement>('.is-vs, .is-svb')) b.tabIndex = tab
     this.o.acts?.tabStop(r.el, tab)
   }
 

@@ -60,6 +60,14 @@ function place(parent: HTMLElement, els: readonly HTMLElement[]): boolean {
   return moved
 }
 
+/** The person herself: "você" with her own mark. */
+export function personMark(name: string): HTMLElement {
+  const e = make('span', 'aid-view is-you')
+  e.title = 'você'
+  e.append(icon('user'), make('span', 'aid-name', name))
+  return e
+}
+
 export class PropBar {
   /** The bar: ▸ and the main values, or ▾ "Propriedades" and the count. */
   readonly bar = make('div', 'is-pb')
@@ -264,11 +272,7 @@ export class PropBar {
 
   /** The person is "você" with her own mark; an agent is its identity badge. */
   private agent(id: string, name: string): HTMLElement {
-    if (id !== USER) return this.host.chip(id, name)
-    const e = make('span', 'aid-view is-you')
-    e.title = 'você'
-    e.append(icon('user'), make('span', 'aid-name', name))
-    return e
+    return id === USER ? personMark(name) : this.host.chip(id, name)
   }
 
   // ---- the fit of the folded bar ------------------------------------------------------------------

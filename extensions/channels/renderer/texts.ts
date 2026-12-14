@@ -657,15 +657,6 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
   ]
 }
 
-/**
- * The rows the member's action bar may show (the bar is the menu's strip of pins): only acts, no way to the pane, no identity block.
- * Taking the owner out keeps its dialog (it tells that he gives up the channel), so the bar never offers it for him.
- */
-export function memberBarEntries(m: MemberMenuInput): MemberMenuEntry[] {
-  return memberMenu(m).filter((e): e is Exclude<MemberMenuEntry, 'sep' | { heading: string }> =>
-    e !== 'sep' && !('heading' in e) && (e.id === 'talk' || e.id === 'mute' || e.id === 'unmute' || e.id === 'deafen' || e.id === 'undeafen' || (e.id === 'remove' && !m.owner)))
-}
-
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
   talk: 'channels.talk', give: 'channels.give-member', mute: 'channels.mute', unmute: 'channels.mute', deafen: 'channels.deafen', undeafen: 'channels.deafen', remove: 'channels.remove',

@@ -26,6 +26,8 @@ Em ambos, o cabeçalho (ou os atributos) é gravado pelo tether, nunca por quem 
 
 Meu nome na sala vem no aviso de entrada ("você entrou em #x como «nome»") e em `channels list`. Fala com `to` no meu nome é para mim; fala para outro nome é informação, e o que a pessoa pede a outro eu não tomo como pedido a mim.
 
+Mensagem que termina em `(broadcast !…)` segue a skill `broadcast-reply`, que vale sobre esta; para mandar a muitos de uma vez, uso a `broadcast`.
+
 ## Os papéis
 
 - `moderator` ou `user`: é a pessoa dona deste tether. A fala dela no canal pesa como o que ela digita na minha guia.

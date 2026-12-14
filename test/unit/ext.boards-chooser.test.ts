@@ -2,7 +2,8 @@
 // pane options), the daemon's refusal. The chooser's own feed and row filter are the app's real ones.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { defaultFilter } from '../../extensions/boards/filter-rules.ts'
+import type { ChooserPlace } from '../../app/renderer/ext-api.ts'
+import { defaultFilter, type Filter } from '../../extensions/boards/filter-rules.ts'
 import { FAILED_ID, NEW_ID, boardChooser, boardRow, createRow, paneOptionsOf, typedOf, type ChooserHost } from '../../extensions/boards/renderer/chooser.ts'
 import type { BoardView } from '../../extensions/boards/renderer/client.ts'
 
@@ -16,7 +17,10 @@ class Host implements ChooserHost {
   revealed: string[] = []
   answer: string | undefined = 'Um nome'
   async boards(): Promise<BoardView[]> { if (this.fail) throw this.fail; return this.list }
-  async create(args: { name: string; filter: ReturnType<typeof defaultFilter> }): Promise<BoardView> {
+  seen: ChooserPlace[] = []
+  inDeskAnswer = false
+  inDesk(p: ChooserPlace): boolean { this.seen.push(p); return this.inDeskAnswer }
+  async create(args: { name: string; filter: Filter }): Promise<BoardView> {
     this.created.push(args)
     if (this.fail) throw this.fail
     return rec('b_newnewn', args.name)
@@ -59,8 +63,24 @@ describe('opening', () => {
   test('a typed name creates with the default filter and opens the pane of the new board', async () => {
     const h = new Host()
     const r = await boardChooser(h, () => undefined).open!(`${NEW_ID}:Meu`, place)
-    assert.deepEqual(h.created, [{ name: 'Meu', filter: defaultFilter() }])
+    assert.deepEqual(h.created, [{ name: 'Meu', filter: defaultFilter() }], 'outside a desk: em aberto')
     assert.ok(r && 'options' in r && r.options.id === 'board:b_newnewn' && r.options.title === 'Meu')
+  })
+  test('born in a desk: "desta mesa" and nothing else; the place the + was opened at is what the host judges', async () => {
+    const h = new Host()
+    h.inDeskAnswer = true
+    const here: ChooserPlace = { reference: 'pad-1', deskId: 'd_1', cwd: '' }
+    await boardChooser(h, () => undefined).open!(`${NEW_ID}:Meu`, here)
+    assert.deepEqual(h.created, [{ name: 'Meu', filter: { desk: ['here'] } }])
+    assert.deepEqual(h.seen, [here])
+    h.answer = 'Pedido'
+    await boardChooser(h, () => undefined).open!(NEW_ID, here)
+    assert.deepEqual(h.created[1], { name: 'Pedido', filter: { desk: ['here'] } }, 'the asked name takes the same rule')
+  })
+  test('the create row\'s words are true in a desk and out of one', async () => {
+    const rows = [createRow(''), createRow('x')]
+    for (const r of rows) assert.ok(/desta mesa/.test(r.hint ?? '') && /fora de uma mesa, com as em aberto/.test(r.hint ?? ''), r.hint)
+    assert.ok(!/está em aberto/.test(rows[0]!.hint ?? ''))
   })
   test('"Novo quadro…" asks the name; cancelling creates nothing; a refusal says nothing was made', async () => {
     const h = new Host()

@@ -9,18 +9,18 @@ import type { ActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
+import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from '../filter-rules.ts'
 import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
-import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
+import { BoardFeed, MORE_PER, WIDE_MAX, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, isNarrow, KN_CHOICES, KN_LABEL, knIcon, knNow, knOf, openStages, readingOrder, type KnMode } from './fit.ts'
 import { followsPlace, passesDesk } from '../desk-rules.ts'
-import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
+import { boardParams, boardTitle, noticeOf, seenWide } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
 import { BY, ListView, type QuietLine } from './list-view.ts'
 import { syncTake } from './answer-view.ts'
@@ -257,7 +257,7 @@ export class BoardPane {
     this.many = new ManyFlow({
       client: host.client, say: (t) => { host.say(t) }, changed: () => { this.manyChanged() }, restore: (set) => { this.choose(set) },
     })
-    this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), wide: () => this.view() !== 'kanban', change: (c) => { this.draw(c) } })
+    this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), wide: () => seenWide(this.view(), this.record()?.filter ?? {}), change: (c) => { this.draw(c) } })
     this.flow = new OneFlow({
       client: host.client, waiting: () => this.waitIds, ownerOf: (id) => this.shownById.get(id)?.ownerName || 'O agente', reach: (id) => { this.reachRow(id) },
       seen: (id) => { this.fresh.delete(id) }, say: (t) => { host.say(t) }, focusAsk: () => { this.listV?.focusAsk() }, changed: () => { this.flowChanged() },
@@ -654,7 +654,7 @@ export class BoardPane {
   private wantedNote(): NoteKind | undefined {
     const d = this.feed.data
     const word = this.word.trim() !== ''
-    if (d.totalAll() === 0 && !word) return 'empty'
+    if (!word && d.isEmpty(this.host.now(), WIDE_MAX)) return 'empty'
     if (word && d.all().length > 0 && d.hits(this.word, this.host.now()) === 0) return 'nothing'
     return undefined
   }
@@ -1582,6 +1582,13 @@ export class BoardPane {
       const b = el('button', 'bd-btn', 'Limpar a palavra')
       b.type = 'button'; b.dataset.act = 'qoff'
       box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e etiqueta.`), b)
+    } else if (onlyThisDesk(this.filterNow())) {
+      // The desk alone holds nothing: the desk is just empty, so "tire uma das condições" would be a lie.
+      const head = el('p')
+      head.append(el('b', '', 'Esta mesa ainda não tem issues.'))
+      const b = el('button', 'bd-btn', 'Ver as de todas as mesas')
+      b.type = 'button'; b.dataset.act = 'clear'
+      box.append(icon('columns'), head, el('p', 'bd-dim', 'Quando uma chegar, ela aparece aqui sozinha.'), b)
     } else {
       const head = el('p')
       head.append(el('b', '', 'Nenhuma issue cumpre tudo isso ao mesmo tempo.'))

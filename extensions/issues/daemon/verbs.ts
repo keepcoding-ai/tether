@@ -43,6 +43,7 @@ const PAUSE_DOCS = {
   reason: 'One line: why. Required when you are an agent; optional for the person.',
   back: 'When it may come back: `{issue?, date?, phrase?}`: another issue (it may come back when that one closes), a date (`2026-12-20`) or words (shown, never computed).',
 }
+const TOPICS = 'Deliverable: the topics of the vision it serves, `["v1", "v3"]`; kept with its reason; `[]` unlinks it.'
 const PLAN_ORDER ='Plan items are written by agents only; the person talks about them with the agent.'
 
 // ---- what an act answers -----------------------------------------------------------------------
@@ -159,12 +160,13 @@ const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as 
 export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
-    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. The vision of whom the issue is for (\`to\`) opens the \`description\`, because whoever receives the issue knows only what is written; the deliverables are what realizes the vision. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
-    help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`vision\` is the vision of whom the issue is for (\`to\`), in that person's own words: whoever receives the issue knows only what is written, and the deliverables are what realizes it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    help: 'Abre uma issue: <título> (--vision, --description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
     docs: {
-      title: 'One line, what the issue is about.', description: 'Markdown, starting with `## Visão`: one line with what the PO sees ("Como <PO> eu quero …:") and the points `- v1: …`, `- v2: …`, in the PO\'s words, without the solution. Then what is wanted and why.',
+      title: 'One line, what the issue is about.', vision: 'One line with what the PO sees ("Como <PO> eu quero …:") and the topics in lines `- …` (`- v1: …`), in the PO\'s words, without the solution. Kept at the start of the description, under `## Visão`.',
+      description: 'Markdown: the rest of what is wanted and why.',
       owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it; `why` says which point of the vision it serves ("v2").',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?, topics?}]`; `how` says how to check it; `topics` says which topics of the vision it serves (`["v2"]`).',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -192,7 +194,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS}`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -201,16 +203,17 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'set',
-    description: 'Change the issue itself: title, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The description starts with the vision: keep it when you rewrite; if the issue has none, find it with whoever asked and write it before the deliverables.',
-    help: 'Muda a issue: <issue> (--title, --description, --owner, --to, --tags).',
+    description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables.',
+    help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags).',
     docs: {
-      issue: REF, title: 'The new title.', description: 'The new description: it replaces the whole text, so keep the vision (`## Visão`) at its start.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
+      issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
+      description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },
     positional: ['issue'],
     async run(ctx, by, a) {
       const o = await ops.setProperties(ctx, by, a)
-      return answer(o, {}, o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? CONDUCTOR_LINE : undefined)
+      return answer(o, {}, [...o.notes, ...o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? [CONDUCTOR_LINE] : []].join('\n'))
     },
   }),
   verb({
@@ -245,11 +248,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'item',
-    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
-    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --done, --move JSON, --add JSON, --remove).',
+    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
+    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
       issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
-      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', done: 'The person\'s item: true or false.',
+      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
     },
@@ -277,10 +280,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'deliver',
     description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
-    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone).',
+    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone, --topics).',
     docs: {
       issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
-      milestone: 'The plan item it belongs to.',
+      milestone: 'The plan item it belongs to.', topics: TOPICS,
     },
     positional: ['issue'],
     async run(ctx, by, a) { return answer(await ops.deliverItem(ctx, by, a)) },
@@ -398,7 +401,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     name: 'link',
     description: 'The address of an issue, or of one of its items (checked to exist): `tether://issue/<id>?item=<item>`, which any agent reads with `issues_read` and the person opens on her screen.',
     help: 'Dá o endereço de uma issue ou item: <issue> [item].',
-    docs: { issue: REF, item: IDS },
+    docs: { issue: REF, item: `${IDS} Or a topic of the vision: v1.` },
     positional: ['issue', 'item'],
     async run(ctx, _by, a) {
       const l = await ops.linkTo(ctx, a)

@@ -13,6 +13,8 @@ import type { PaneWork, PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
+import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
+import { MemberBars, type MemberBarRow } from './member-bars.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
@@ -66,7 +68,7 @@ import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type OutsideQuote, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
+import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
@@ -493,7 +495,7 @@ export function createChannelViews(host: ChannelHost) {
     private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
     private readonly batchSel = new Set<string>()
     private batchBusy = false
-    private readonly memberBars = new Map<string, { holder: HTMLElement; bar: HostBar; m: MemberRow; sig: string }>()
+    private readonly memberBars = new MemberBars({ build: (row, refreshed) => this.buildMemberBar(row, refreshed), sign: m => JSON.stringify(this.menuInput(m)) })
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
     /** The lowest `seq` the pages asked cover: the cursor of the older page when a whole page is reactions (no line to read it from). */
@@ -981,8 +983,7 @@ export function createChannelViews(host: ChannelHost) {
       this.find.dispose()
       this.speechBar?.dispose()
       this.tabBar?.dispose()
-      for (const b of this.memberBars.values()) b.bar.dispose()
-      this.memberBars.clear()
+      this.memberBars.dispose()
       this.overlays?.disconnect()
       for (const s of this.subs) s.dispose()
       this.memberListeners.clear()
@@ -1127,6 +1128,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private membersChanged(): void {
+      this.memberBars.sync(id => this.memberNow(id))
       for (const l of [...this.memberListeners]) { try { l() } catch (e) { console.error('channel members listener', e) } }
     }
 
@@ -4484,11 +4486,15 @@ export function createChannelViews(host: ChannelHost) {
       return !this.isClosed() && this.answer?.channel.desk === undefined
     }
 
-    /** The member's menu (plan 2.6) at page coordinates; `act` is the stop it was opened from (where the focus comes back to). */
-    private openMemberMenu(m: MemberRow, x: number, y: number, act = 'more'): void {
-      this.markReturn(m.id, act)
-      this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
-      this.showAgentMenu(m.id, memberMenu(this.menuInput(m)), x, y, m, act !== 'more')
+    /**
+     * The member's menu (plan 2.6) at page coordinates; `act` is the stop it was opened from (where the focus comes back to).
+     * Whole by default; the bar's "⋯" opens it without the strip (the bar is the strip), as the `opener`.
+     */
+    private openMemberMenu(m: MemberRow, x: number, y: number, o: { act?: string; strip?: boolean; opener?: HTMLElement } = {}): void {
+      this.markReturn(m.id, o.act ?? 'more')
+      // A host with no bar draws its own "⋯", lit here; the bar's is lit by the menu it opens.
+      if (!host.actionBar) this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
+      this.showAgentMenu(m.id, memberMenu(this.menuInput(m)), x, y, m, o.strip ?? true, o.opener)
     }
 
     /**
@@ -4500,25 +4506,30 @@ export function createChannelViews(host: ChannelHost) {
       this.showAgentMenu(id, m ? memberMenu(this.menuInput(m)) : agentNameMenu(name, noDesk(id)), x, y, m)
     }
 
-    private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
+    private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true, opener?: HTMLElement): void {
       const rows = this.agentMenuRows(id, entries, x, y, m)
       // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
       // A member's menu is the member surface (its pins are the bar's); the name of someone who left has no marks.
-      host.menu(x, y, rows as ContextMenuEntry[], undefined, m && host.actionBar ? memberSurface(strip) : undefined)
+      host.menu(x, y, rows as ContextMenuEntry[], opener, m && host.actionBar ? memberSurface(strip) : undefined)
     }
 
     /**
      * The menu of a member's row in the members' box (the core's `rowMenu`): the same rows as the member's menu here, with the same
-     * ids; undefined when the agent is not a member now (or the channel is closed), so the box draws no "⋯" for it.
+     * ids; undefined when the agent is not a member now (or the channel is closed), so the box draws no bar for it.
      */
     memberMenuRows(id: string, at?: { x: number; y: number }): ContextMenuRow[] | undefined {
-      if (this.isClosed() || !this.answer || this.inert()) return undefined
-      // Asked per drawn row (no `at`): whether it is a member, from the rows by id made once per members' answer (a new answer is a
-      // new object, so the index is checked by identity). When the menu opens (`at`), the row is made fresh: its way (go or peek) reads where the agent is now.
-      if (this.menuIndex?.answer !== this.answer) this.menuIndex = { answer: this.answer, rows: new Map(memberRows(this.answer, undefined, noDesk).map(r => [r.id, r])) }
-      const m = at === undefined ? this.menuIndex.rows.get(id) : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
+      if (!this.answer || this.inert()) return undefined
+      // Asked per row in view (no `at`): from the index. At a gesture (`at`) the row is made fresh: its way (go or peek) reads where the agent is now.
+      const m = at === undefined ? this.memberNow(id) : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
       if (!m) return undefined
       return this.agentMenuRows(id, memberMenu(this.menuInput(m)), at?.x ?? 0, at?.y ?? 0, m)
+    }
+
+    /** The member a row stands for, while its menu holds (an open channel the person manages); the rows by id are made once per answer (checked by identity). */
+    private memberNow(id: string): MemberRow | undefined {
+      if (!this.answer || this.inert() || !manages()) return undefined
+      if (this.menuIndex?.answer !== this.answer) this.menuIndex = { answer: this.answer, rows: new Map(memberRows(this.answer, undefined, noDesk).map(r => [r.id, r])) }
+      return this.menuIndex.rows.get(id)
     }
 
     private menuIndex: { answer: MembersAnswer; rows: Map<string, MemberRow> } | undefined
@@ -4555,55 +4566,63 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The action bar of a member's row, kept across redraws (its holder moves into the new row). Absent where the host has no bar.
-     * It is drawn again only when what its rows depend on changed; the pins themselves follow the person's marks by the core's own
-     * per-surface notice (a bar out of view only marks itself old).
+     * The action bar of a member's row in the column (member-bars.ts): its pins are drawn from the rows of the member's own
+     * menu, the list its "⋯" opens, so anything pinned there is a button here. A pin runs the row as it is at the click.
      */
-    private memberBarOf(m: MemberRow): { holder: HTMLElement } | undefined {
-      if (!host.actionBar) return undefined
-      const sig = `${m.name}|${m.crown}|${m.muted}|${m.deafened}|${m.fromDesk}|${m.noDesk}`
-      const held = this.memberBars.get(m.id)
-      if (held) {
-        held.m = m
-        if (held.sig !== sig) { held.sig = sig; held.bar.refresh() }
-        return held
+    private buildMemberBar(rec: MemberBarRow & { m: MemberRow }, refreshed: () => void): HostBar | undefined {
+      const rows = (at?: { x: number; y: number }): ContextMenuRow[] => (rec.m ? this.agentMenuRows(rec.id, memberMenu(this.menuInput(rec.m)), at?.x ?? 0, at?.y ?? 0, rec.m) : [])
+      /** The name of the member on each button (an icon has no text), once. */
+      const named = (label: string): string => (label.includes(rec.m.name) ? label : PANE_TEXT.on(label, rec.m.name))
+      const button = (id: string): HTMLElement | undefined => [...rec.holder.querySelectorAll<HTMLElement>('button.ab-act')].find(b => b.dataset.id === id && !b.hidden)
+      const act = (id: string): void => {
+        const r = (button(id) ?? rec.holder).getBoundingClientRect()
+        const gesture = MEMBER_ACT_OF_ROW[id]
+        if (gesture !== undefined && gesture !== 'talk') this.markReturn(rec.id, gesture)
+        rowById(rows({ x: r.left, y: r.bottom }), id)?.run()
       }
-      const holder = el('span', 'ch-mbar')
-      const rec = { holder, m, sig, bar: undefined as unknown as HostBar }
-      const runOf = (id: string): (() => void) => {
-        const cur = (): MemberRow => rec.m
-        if (id === 'talk') return () => this.composer.address(cur().name)
-        if (id === 'remove') return () => { this.markReturn(cur().id, 'remove'); this.memberAct('remove', cur().id) }
-        if (id === 'deafen') return () => { this.markReturn(cur().id, 'deafen'); this.deafenAct(cur().deafened ? 'undeafen' : 'deafen', cur().id) }
-        return () => { this.markReturn(cur().id, 'mute'); this.memberAct(cur().muted ? 'unmute' : 'mute', cur().id) }
+      // The stops the pane and its tests know a member's buttons by: `data-act`.
+      const stamp = (el: HTMLElement): void => {
+        for (const b of el.querySelectorAll<HTMLElement>('button.ab-act')) {
+          if (b.classList.contains('ab-more')) { b.dataset.act = 'more'; continue }
+          const gesture = MEMBER_ACT_OF_ROW[b.dataset.id ?? '']
+          if (gesture !== undefined) b.dataset.act = gesture === 'mute' && rec.m.muted ? 'unmute' : gesture === 'deafen' && rec.m.deafened ? 'undeafen' : gesture
+          b.setAttribute('aria-label', named(b.dataset.label ?? ''))
+        }
       }
-      const bar = host.actionBar({
+      let bar: HostBar | undefined
+      bar = host.actionBar?.({
         surface: { id: MEMBER_SURFACE_ID, label: MEMBER_SURFACE_LABEL },
-        label: PANE_TEXT.memberBar(m.name),
-        moreLabel: PANE_TEXT.memberMore(m.name),
+        label: PANE_TEXT.memberBar(rec.m.name),
+        moreLabel: PANE_TEXT.memberMore(rec.m.name),
         moreClass: 'ch-mmore',
-        entries: () => memberBarEntries(this.menuInput(rec.m)).map(e => {
-          const row = e as Exclude<MemberMenuEntry, 'sep' | { heading: string }>
-          return { id: MEMBER_MENU_ROW_ID[row.id], icon: row.icon, label: row.label, tip: PANE_TEXT.on(row.label, rec.m.name), run: runOf(row.id), ...(row.danger ? { danger: true } : {}), ...(row.pin ? { pin: row.pin } : {}) }
-        }),
-        openMenu: (x, y, _opener, rows) => { void rows; this.openMemberMenu(rec.m, x, y, 'more') },
-        // The stops the pane and its tests know a member's buttons by: `data-act`, and the name of the member on each (an icon has no text).
-        onRefresh: () => stamp(),
+        entries: () => rowBarEntries(rows(), act).map(e => (e === 'sep' ? e : { ...e, tip: named(e.label) })),
+        openMenu: (x, y, opener, sub) => {
+          if (sub) host.menu(x, y, sub as ContextMenuEntry[], opener, memberSurface(false))
+          else this.openMemberMenu(rec.m, x, y, { strip: false, opener })
+        },
+        onRefresh: () => { if (bar) stamp(bar.element); refreshed() },
       })
-      function stamp(): void {
-          for (const b of holder.querySelectorAll<HTMLElement>('button.ab-act')) {
-            const act = b.classList.contains('ab-more') ? 'more' : MEMBER_ACT_OF_ROW[b.dataset.id ?? ''] ?? ''
-            if (act === '') continue
-            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act === 'deafen' && rec.m.deafened ? 'undeafen' : act
-            if (act !== 'more') b.setAttribute('aria-label', PANE_TEXT.on(b.dataset.label ?? '', rec.m.name))
-          }
-      }
-      if (!bar) return undefined
-      rec.bar = bar
-      holder.append(bar.element)
-      stamp()
-      this.memberBars.set(m.id, rec)
-      return rec
+      if (bar) stamp(bar.element)
+      return bar
+    }
+
+    /** The whole menu of a member's row, with the strip: the right button, and the menu key or Shift+F10 on anything in it. */
+    private wireMemberMenu(row: HTMLElement, m: MemberRow, more?: HTMLElement): void {
+      row.addEventListener('contextmenu', ev => {
+        ev.preventDefault()
+        // The keyboard's own menu key already opened it (below): its `contextmenu` event is the same gesture.
+        if (performance.now() - this.keyMenuAt < 400) return
+        this.openMemberMenu(m, ev.clientX, ev.clientY)
+      })
+      row.addEventListener('keydown', ev => {
+        if (!(ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey))) return
+        ev.preventDefault()
+        this.keyMenuAt = performance.now()
+        const fallback = more ?? row.querySelector<HTMLElement>('.ch-mmore') ?? row
+        const at = ev.target instanceof HTMLElement && ev.target.getClientRects().length > 0 ? ev.target : fallback
+        const r = at.getBoundingClientRect()
+        this.openMemberMenu(m, r.left, r.bottom, { act: this.actOf(at) })
+      })
     }
 
     // ---------- batch actions on the members (selection mode) ----------
@@ -4740,7 +4759,6 @@ export function createChannelViews(host: ChannelHost) {
       if (!this.answer) return
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
-      for (const [id, b] of this.memberBars) if (!rows.some(r => r.id === id)) { b.bar.dispose(); this.memberBars.delete(id) }
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
       // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document).
       const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
@@ -4848,8 +4866,8 @@ export function createChannelViews(host: ChannelHost) {
           // The member's action bar (the app's, on the member surface): Calar and Tirar are pinned until the person pins or unpins others
           // (global: the marks are the person's, not the room's), and its "⋯" opens the rest. Both gestures act at once; Tirar offers "Desfazer".
           // A host with no bar (the remote) keeps the two icons and the "⋯" of its own.
-          const bar = this.memberBarOf(m)
-          if (bar) l1.append(bar.holder)
+          const bar = host.actionBar ? this.memberBars.holder(m) : undefined
+          if (bar) l1.append(bar)
           if (!bar && !m.crown) {
             const acts = el('span', 'ch-macts')
             const toggle = m.muted
@@ -4871,22 +4889,7 @@ export function createChannelViews(host: ChannelHost) {
             more.setAttribute('aria-expanded', 'false')
             l1.append(more)
           }
-          row.addEventListener('contextmenu', ev => {
-            ev.preventDefault()
-            // The keyboard's own menu key already opened it (below): its `contextmenu` event is the same gesture.
-            if (performance.now() - this.keyMenuAt < 400) return
-            this.openMemberMenu(m, ev.clientX, ev.clientY)
-          })
-          // The menu key and Shift+F10 on any button of the row: the same menu, at the button that holds the focus.
-          row.addEventListener('keydown', ev => {
-            if (!(ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey))) return
-            ev.preventDefault()
-            this.keyMenuAt = performance.now()
-            const fallback = more ?? row.querySelector<HTMLElement>('.ch-mmore') ?? row
-            const at = ev.target instanceof HTMLElement && ev.target.getClientRects().length > 0 ? ev.target : fallback
-            const r = at.getBoundingClientRect()
-            this.openMemberMenu(m, r.left, r.bottom, this.actOf(at))
-          })
+          this.wireMemberMenu(row, m, more)
         }
         const l2 = el('div', 'ch-l2')
         if (m.role) l2.append(el('span', 'ch-role', m.role))
@@ -4918,6 +4921,7 @@ export function createChannelViews(host: ChannelHost) {
       l2.append(el('span', 'ch-state', 'lê tudo, fala em qualquer canal'))
       me.append(l1, l2)
       list.append(me)
+      this.memberBars.prune(side)
       if (this.batchMode) side.append(this.batchBar())
       if (this.batchNote) side.append(this.batchNote.el)
       if (held) this.returnFocus()

@@ -8,6 +8,7 @@ import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-a
 import { boardUrl } from '../../app/shared/tether-url.ts'
 import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest.ts'
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
+import { bornInDesk } from './desk-rules.ts'
 import { boardChooser } from './renderer/chooser.ts'
 import { BoardsClient } from './renderer/client.ts'
 import { PlaceDesks } from './renderer/place-desks.ts'
@@ -105,6 +106,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const chooser = ui.chooser.source('board', boardChooser({
     boards: () => (client.complete ? Promise.resolve(client.boards()) : client.list()),
     create: (args) => client.create(args),
+    inDesk: (place) => bornInDesk(place, (paneId) => ui.panes.deskOf(paneId), ui.desks.list().map((d) => d.id)),
     ask: () => ui.pick.list<string>({
       title: 'Novo quadro', placeholder: 'Nome do quadro', emptyText: 'Digite o nome do quadro.', items: [],
       create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar quadro: "${t}"`, icon: 'columns' } },
