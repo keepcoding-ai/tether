@@ -21,6 +21,7 @@ import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
 import { channelMenuRows } from './renderer/channel-menu.ts'
+import { openChannelBeside } from './renderer/beside.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -206,13 +207,13 @@ export function activate(ui: TetherUi): Disposable[] {
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
     },
-    openChannelBeside: (channel, from) => {
-      const id = channelPaneId(channel)
-      if (ui.panes.find(id)) { ui.panes.reveal(id); return }
-      const room = channelEmbeds.list().find((c) => c.id === channel)
-      if (!room || room.closed || !ui.panes.find(from)) return
-      ui.panes.open({ id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: `#${room.name}`, params: { channelId: channel } }, { target: { level: 'pane', placement: 'right' }, reference: from })
-    },
+    openChannelBeside: (channel, from) => openChannelBeside({
+      find: (paneId) => !!ui.panes.find(paneId),
+      reveal: (paneId) => { ui.panes.reveal(paneId) },
+      open: (pane, ref) => { ui.panes.open({ id: pane.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: pane.title, params: { channelId: pane.channelId } }, { target: { level: 'pane', placement: 'right' }, reference: ref }) },
+      channels: () => channelEmbeds.list(),
+      paneId: channelPaneId,
+    }, channel, from),
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
