@@ -254,10 +254,10 @@ export interface Channels {
    */
   amend(who: Who, id: ChannelId, input: AmendInput): Promise<Outcome<{ changed: boolean; line?: Line; target: Line }>>
   /**
-   * The person pins (`on`) or unpins one speech (any member's, not a notice or a deleted one): the channel's `pins` (at most PINS_MAX)
-   * and a notice appended to the record (`pin`/`unpin`, never a rewrite) that every member but her gets, and the `line` event so the
-   * pane changes only its strip and that speech. `unknown-line`, `not-a-message`, `deleted`, `closed`, `too-many-pins`, `already-pinned`,
-   * `not-pinned`, `not-owner` (only the person) are the refusals.
+   * The owner or the moderator pins (`on`) or unpins one speech it sees (any member's, not a notice or a deleted one): the channel's `pins` (at most PINS_MAX)
+   * and a notice appended to the record (`pin`/`unpin`, never a rewrite) that every member but the one who did it gets, and the `line` event
+   * so the pane changes only its strip and that speech. `unknown-line` (one it does not see too), `not-a-message`, `deleted`, `closed`, `too-many-pins`, `already-pinned`,
+   * `not-pinned`, `not-owner`, `deafened`, `reserved` are the refusals.
    */
   pin(who: Who, id: ChannelId, seq: number, on: boolean): Promise<Outcome<{ line: Line; channel: Channel }>>
   /**
@@ -1852,7 +1852,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           kind: 'notice', from: { ...SYSTEM_FROM }, body: on ? pinnedLine(by, seq) : unpinnedLine(by, seq),
           event: { type: on ? 'pin' : 'unpin', by: who }, pin: { seq },
         })
-        await fanout(ch, line, undefined)
+        await fanout(ch, line, who === USER ? undefined : who)
         return { ok: true as const, line, channel: ch }
       })
     },

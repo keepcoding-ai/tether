@@ -191,7 +191,7 @@ export interface Line {
    * (`foldAmends`), so the speech comes back with the new body (`editedAt`) or with no body (`deletedAt`).
    */
   amend?: { seq: number; body?: string }
-  /** Only on the notice of the person's pinning or unpinning of a speech (`event.type: 'pin' | 'unpin'`): the speech it is about. */
+  /** Only on the notice of the pinning or unpinning of a speech (`event.type: 'pin' | 'unpin'`): the speech it is about. */
   pin?: { seq: number }
   /** Only on a speech of the person read after an edit: when it was last edited (the fold of its `edit` notices). */
   editedAt?: string
@@ -543,7 +543,7 @@ export function foldAmends(lines: readonly Line[], after: readonly Line[] = []):
 
 // ---- pinning speeches ---------------------------------------------------------------------------
 
-/** Speeches the person may keep pinned at once in one channel (`too-many-pins` beyond). */
+/** Speeches that may be pinned at once in one channel (`too-many-pins` beyond). */
 export const PINS_MAX = 10
 
 /** What a pin or unpin notice says, or undefined when the line is not one. */
@@ -581,11 +581,12 @@ export function foldPins(pins: readonly number[], lines: readonly Line[]): numbe
 }
 
 /**
- * Why the person may not pin (`pin`) or unpin the speech `target` (as the reads fold it), or undefined when she may. Any speech
- * can be pinned, the agents' too; not a notice, a poll, a reaction, nor one deleted.
+ * Why `who` may not pin (`pin`) or unpin the speech `target` (as the reads fold it), or undefined when it may: who commands the
+ * channel (`moderateRefusal`). Whether `who` sees the speech is the caller's to check. Any speech can be pinned, whoever said it; not a notice, a poll, a reaction, nor one deleted.
  */
-export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line): 'closed' | 'not-owner' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | undefined {
-  if (!isModerator(who)) return 'not-owner'
+export function pinRefusal(op: 'pin' | 'unpin', who: Who, ch: Channel, target: Line): 'closed' | 'not-owner' | 'deafened' | 'reserved' | 'not-a-message' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | undefined {
+  const may = moderateRefusal(who, ch)
+  if (may) return may
   if (ch.closed) return 'closed'
   const pins = ch.pins ?? []
   if (op === 'unpin') return pins.includes(target.seq) ? undefined : 'not-pinned'

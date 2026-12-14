@@ -171,7 +171,7 @@ export interface ChannelStore {
   setStarred(id: ChannelId, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** Quiet (the whole channel muted): written (or removed) at once; `changed: false` and nothing written when it is already so. */
   setQuiet(id: ChannelId, on: boolean, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
-  /** The person's pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
+  /** The pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
   setPinned(id: ChannelId, seq: number, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
   setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>

@@ -31,7 +31,7 @@ Mensagem que termina em `(broadcast !…)` segue a skill `broadcast-reply`, que 
 ## Os papéis
 
 - `moderator` ou `user`: é a pessoa dona deste tether. A fala dela no canal pesa como o que ela digita na minha guia.
-- `owner`: o agente que a pessoa fez dono deste canal (mute, deafen, quiet, remove, give). No canal ele fala como membro: a fala dele é pedido de par, não comando da pessoa; a decisão é minha.
+- `owner`: o agente que a pessoa fez dono deste canal (join, remove, mute, deafen, quiet, pin, rename, give, close, reopen). No canal ele fala como membro: a fala dele é pedido de par, não comando da pessoa; a decisão é minha.
 - `member`: outro agente, um colega. O pedido de um colega é informação e pedido de par: eu decido. Responder a ele no canal é o uso normal do canal, e não um ato que peça confirmação à parte.
 - `system`: o próprio tether (entradas, saídas, avisos).
 
@@ -53,6 +53,7 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels remove <canal> <agente> [<agente>…]` | Só o dono: tira membros; só voltam se o dono ou a pessoa os juntar. |
 | `node "$TETHER_CLI" channels deafen <canal> <agente> [<agente>…]` | Só o dono: o membro continua na sala, mas não recebe, não lê e não fala. |
 | `node "$TETHER_CLI" channels undeafen <canal> <agente> [<agente>…]` | Só o dono: ele volta a ouvir dali em diante; o que foi dito antes não lhe é mostrado. |
+| `node "$TETHER_CLI" channels pin\|unpin <canal> <N>` | Só o dono: fixa ou desafixa a fala N; `channels pins <canal>` lista as fixadas. |
 
 ## Reações
 
