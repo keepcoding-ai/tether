@@ -11,6 +11,7 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
+import { STAGE_MANY, STAGE_NAME } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
@@ -93,22 +94,20 @@ function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
 
 // ---- reading verbs -----------------------------------------------------------------------------
 
-const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
-
 const rowOf = (s: Summary): Record<string, unknown> => ({
   id: s.id, number: s.number, title: s.title, stage: s.stage, owner: s.owner, ownerName: s.ownerName, to: s.to, toName: s.toName, withYou: s.withYou, tags: s.tags, updated: s.updated,
   ...s.pause ? { pause: s.pause } : {},
 })
 
 function listLine(s: Summary): string {
-  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  const bits = [STAGE_NAME[s.stage], `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
   return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
 function listAnswer(page: ListPage): VerbResult {
   const c = page.counts
   const lines = [
-    `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_NAME[k]} ${c[k]}`).join(', ')}.`,
+    `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_MANY[k]} ${c[k]}`).join(', ')}.`,
     ...page.issues.map(listLine),
     ...page.next ? [`Há mais: repita com cursor "${page.next}".`] : [],
     ...(page.hibernated ?? 0) > 0 ? [`${page.hibernated} hibernada(s) fora desta lista; veja com pause "hibernated" (ou "any" para todas as pausadas).`] : [],

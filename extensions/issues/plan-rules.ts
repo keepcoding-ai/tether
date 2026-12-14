@@ -171,7 +171,7 @@ export function setPlanState(d: Draft, id: string, state: PlanState): void {
   if (kids > 0) {
     const parked = item.state === 'parked'
     if ((state !== 'parked' && state !== 'planned') || (state === 'planned' && !parked && inner !== 'planned')) {
-      throw new IssueError('group-state', `${id} ${quoted(item.text)} é um grupo: está ${PLAN_STATE_NAME[inner]} ${parked ? 'porque foi parado; volte com ele usando state planned e então mude' : 'pelo que dizem os itens dentro dele; mude'} o estado desses itens`)
+      throw new IssueError('group-state', `${id} ${quoted(item.text)} é um grupo: está ${PLAN_STATE_NAME[inner]} ${parked ? 'porque foi deixado de lado; volte com ele usando state planned e então mude' : 'pelo que dizem os itens dentro dele; mude'} o estado desses itens`)
     }
     if (parked === (state === 'parked')) return
   } else if (item.state === state) return

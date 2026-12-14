@@ -296,7 +296,7 @@ export class IssuesPad implements PadView {
   private readonly cclear = btn('ip-qx', 'clearc', undefined, 'Limpar a busca (Esc)')
   private readonly ckbd = el('kbd', '', '/')
   private readonly cst = el('div', 'ip-cst')
-  private readonly cmore = btn('ip-cmore', 'cmore', 'Mais fechadas')
+  private readonly cmore = btn('ip-cmore', 'cmore', 'Mais encerradas')
   private readonly cnil = el('div', 'ip-nil')
   private readonly detailBox = el('div', 'ip-detail')
   private readonly wfBox = el('div', 'ip-wf')
@@ -390,7 +390,7 @@ export class IssuesPad implements PadView {
     this.input.autocomplete = 'off'
     this.input.spellcheck = false
     this.input.placeholder = 'Buscar em todas'
-    this.input.setAttribute('aria-label', 'Buscar nas abertas e nas fechadas')
+    this.input.setAttribute('aria-label', 'Buscar nas abertas e nas encerradas')
     this.clear.append(icon('x'))
     this.clear.hidden = true
     this.search.append(icon('magnifying-glass'), this.input, this.kbd, this.clear)
@@ -402,7 +402,7 @@ export class IssuesPad implements PadView {
     this.strip.hidden = true
     this.strip.append(this.stripText, icon('caret-right'))
     this.nil.hidden = true
-    this.foot.append(icon('check'), el('span', '', 'Fechadas'), this.footCount, el('span', 'ip-sp'), icon('caret-right'))
+    this.foot.append(icon('check'), el('span', '', 'Encerradas'), this.footCount, el('span', 'ip-sp'), icon('caret-right'))
     this.foot.hidden = true
     this.cutLine.hidden = true
     this.cutLine.setAttribute('role', 'note')
@@ -425,8 +425,8 @@ export class IssuesPad implements PadView {
     this.cinput.setAttribute('role', 'searchbox')
     this.cinput.autocomplete = 'off'
     this.cinput.spellcheck = false
-    this.cinput.placeholder = 'Buscar nas fechadas'
-    this.cinput.setAttribute('aria-label', 'Buscar nas fechadas')
+    this.cinput.placeholder = 'Buscar nas encerradas'
+    this.cinput.setAttribute('aria-label', 'Buscar nas encerradas')
     this.cclear.append(icon('x'))
     this.cclear.hidden = true
     const csrch = el('label', 'ip-srch')
@@ -666,7 +666,7 @@ export class IssuesPad implements PadView {
       const gkey = 'x.closed'
       const list = [...this.found.values()].sort((a, b) => touchedAt(b) - touchedAt(a))
       const isOpened = isOpen(this.qfolds, gkey, false, true)
-      items.push({ kind: 'group', key: gkey, gkey, title: 'Fechadas', count: this.foundTotal, open: isOpened, you: false, asks: 0, blocked: 0, note: '', owner: undefined })
+      items.push({ kind: 'group', key: gkey, gkey, title: 'Encerradas', count: this.foundTotal, open: isOpened, you: false, asks: 0, blocked: 0, note: '', owner: undefined })
       if (isOpened) for (const s of list) items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you: false, closed: true })
     }
     this.list.set(items)
@@ -846,8 +846,8 @@ export class IssuesPad implements PadView {
     const q = this.q.trim()
     const box = this.nil
     box.replaceChildren()
-    const h = el('h4', '', filt ? (q ? `Nada com “${q}”` : 'Nada com estes filtros') : 'Tudo fechado')
-    const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'fechada' : 'fechadas'}${this.filters.length ? ', com os filtros de cima' : ': título, tag, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
+    const h = el('h4', '', filt ? (q ? `Nada com “${q}”` : 'Nada com estes filtros') : 'Tudo encerrado')
+    const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'encerrada' : 'encerradas'}${this.filters.length ? ', com os filtros de cima' : ': título, etiqueta, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
     box.append(icon(filt ? 'magnifying-glass' : 'check'), h, p)
     if (filt) {
       box.append(btn('ip-btn', 'clear', 'Limpar'))
@@ -866,7 +866,7 @@ export class IssuesPad implements PadView {
       this.cst.dataset.t = sig
       const kids: Node[] = [el('b', '', `${n}${wf && this.cnext !== undefined ? '+' : ''}`), document.createTextNode(rest)]
       if (wf) {
-        const chip = btn('ip-chip on', 'cwf-off', undefined, 'Ver todas as fechadas')
+        const chip = btn('ip-chip on', 'cwf-off', undefined, 'Ver todas as encerradas')
         chip.append(document.createTextNode(`${closedChip('').trim()} `), el('b', '', wf.name), icon('x'))
         kids.push(chip)
       }
@@ -878,7 +878,7 @@ export class IssuesPad implements PadView {
     const none = this.clist.items.length === 0 && !this.cloading
     if (this.cnil.hidden === none) this.cnil.hidden = !none
     if (none) {
-      this.cnil.replaceChildren(icon('magnifying-glass'), el('h4', '', q ? `Nada com “${q}”` : 'Nenhuma fechada'))
+      this.cnil.replaceChildren(icon('magnifying-glass'), el('h4', '', q ? `Nada com “${q}”` : 'Nenhuma encerrada'))
       if (q) this.cnil.append(btn('ip-btn', 'clearc', 'Limpar'))
     }
   }
@@ -1758,7 +1758,7 @@ export class IssuesPad implements PadView {
   }
 
   private paintCrumb(): void {
-    const item = this.mode === 'closed' ? 'fechadas' : this.mode === 'detail' ? (this.detailKind === 'workflow' ? `workflows / ${this.detailTitle || '…'}` : this.detailTitle || '…') : undefined
+    const item = this.mode === 'closed' ? 'encerradas' : this.mode === 'detail' ? (this.detailKind === 'workflow' ? `workflows / ${this.detailTitle || '…'}` : this.detailTitle || '…') : undefined
     if (item === this.crumb) return
     this.crumb = item
     const c: PadCrumb | undefined = item === undefined ? undefined : { item, back: () => { this.back() } }

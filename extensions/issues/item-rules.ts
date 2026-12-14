@@ -10,7 +10,8 @@ import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
-export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
+import { DELIVERABLE_STATE_NAME, deliverySays } from './words.ts'
+export { DELIVERABLE_STATE_NAME }
 
 const born = (text: string, why: string | undefined, stamp: Stamp) => {
   const reason = longText(why, 'why')
@@ -102,7 +103,7 @@ const recordDeliverable = (d: Draft, id: string): void => record(d, 'add', `acre
 /** A deliverable's state and who put it there, for a refusal. */
 function stateWords(d: Deliverable): string {
   const who = d.state === 'delivered' ? d.deliveredByName : d.state === 'approved' || d.state === 'returned' ? d.decidedByName : undefined
-  return `${d.id} ${quoted(d.text)} está ${DELIVERABLE_STATE_NAME[d.state]}${who ? `, por ${who}` : ''}`
+  return `${d.id} ${quoted(d.text)} ${deliverySays(d.state)}${who ? `, por ${who}` : ''}`
 }
 
 /** The verb that fits a deliverable in each state. */
@@ -274,7 +275,7 @@ function editItem(d: Draft, id: string, f: ItemFields): void {
   }
   if (f.done !== undefined && itemAt(d, 'yours', id).done !== f.done) {
     patchItem(d, 'yours', id, { done: f.done })
-    record(d, 'state', `marcou ${quoted(itemAt(d, 'yours', id).text)} como ${f.done ? 'feito' : 'a fazer'}`, id)
+    record(d, 'state', `marcou ${quoted(itemAt(d, 'yours', id).text)} como ${f.done ? 'feita' : 'por fazer'}`, id)
   }
 }
 
@@ -326,7 +327,7 @@ function removeItems(d: Draft, ids: ReadonlySet<string>): void {
     const item = itemAt(d, section, id)
     if (section === 'plan') { inPlan.add(id); continue }
     if ('state' in item && (item.state === 'resolved' || item.state === 'approved')) {
-      throw new IssueError('settled', `${id} ${quoted(item.text)} já foi ${item.state === 'resolved' ? 'resolvida e fica; para mudá-la use `resolve` com reopen' : 'aprovado e fica; para pedir outra rodada use `return`'}`)
+      throw new IssueError('settled', `${id} ${quoted(item.text)} já foi ${item.state === 'resolved' ? 'resolvida e fica; para mudá-la use `resolve` com reopen' : 'aprovada e fica; para pedir outra rodada use `return`'}`)
     }
     const gone = others.get(section) ?? new Set()
     others.set(section, gone.add(id))
