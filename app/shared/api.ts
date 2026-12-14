@@ -260,9 +260,9 @@ export interface TetherApi {
   setExtSetting(id: string, key: string, value: SettingValue): void
   onExtSetting(listener: (change: ExtSettingChange) => void): () => void
   listMainExtensions(): Promise<MainExtensionsList>
-  /** Installing, updating and taking out the extensions from outside (app/main/extension-install.ts), for the "Extensões" screen. */
+  /** Installing, updating, turning on, going back and taking out the extensions from outside (app/main/extension-install.ts), for the "Extensões" screen. */
   outsideExtensions: ExtensionInstallApi
-  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. */
+  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here. */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionChoices>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>

@@ -2,7 +2,7 @@
 // a switch per extension that takes a choice and, when it differs from the switch, how it runs now. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
 // the row says so and the screen offers the restart. Registered through the pane registry like the shortcuts screen;
 // one screen at a time. One from outside the product also says so, where it came from, and has a bar with what can be done with
-// it; "Instalar de uma pasta…" is in the header. Those acts are steps of extension-install-flow.ts, and only a person starts them.
+// it; "Instalar de uma pasta…" is in the header. Those acts, and turning it on, are steps of extension-install-flow.ts, and only a person starts them.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuItem } from './ext-api.ts'
@@ -16,7 +16,7 @@ import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
 export interface ExtensionsHost {
   /** The rows, gathered from every host (main answers over IPC). */
   rows(): Promise<ExtensionRow[]>
-  /** The switch: on or off at the next start. */
+  /** The switch: on or off at the next start. One from outside is only turned off by it. */
   setEnabled(id: string, on: boolean): Promise<void>
   /** "Reiniciar o app" (the agents keep running). */
   relaunch(): void
@@ -73,7 +73,10 @@ export class ExtensionsPanel implements IContentRenderer {
       const sw = (ev.target as HTMLElement).closest<HTMLButtonElement>('button.ext-toggle')
       if (!sw?.dataset.ext) return
       const ext = sw.dataset.ext
-      void host.setEnabled(ext, sw.getAttribute('aria-checked') !== 'true').then(() => this.refresh(ext))
+      const on = sw.getAttribute('aria-checked') !== 'true'
+      const row = this.last.find(r => r.key === ext)
+      if (on && row?.outside) void this.end(this.flow.ask('turn-on', row.id, row.displayName), row.key, '.ext-toggle')
+      else void host.setEnabled(ext, on).then(() => this.refresh(ext))
     })
   }
 
@@ -98,17 +101,17 @@ export class ExtensionsPanel implements IContentRenderer {
         ? [
             { id: 'extensions.update', icon: 'arrow-clockwise', label: 'Atualizar…', pin: 'primary' as const, run: () => end(this.flow.update(r.id)) },
             {
-              id: 'extensions.revert', icon: 'arrow-u-up-left', label: 'Voltar à versão anterior', ...(previous === undefined ? { disabled: true } : { tip: `Voltar à versão ${previous}` }),
-              run: () => end(this.flow.revert(r.id)),
+              id: 'extensions.revert', icon: 'arrow-u-up-left', label: 'Voltar à versão anterior…', ...(previous === undefined ? { disabled: true } : { tip: `Voltar à versão ${previous}…` }),
+              run: () => end(this.flow.ask('revert', r.id, r.displayName)),
             },
           ]
         : []),
-      ...(remove ? [{ id: 'extensions.remove', icon: 'trash', label: 'Tirar…', danger: true, run: () => end(this.flow.remove(r.id, r.displayName)) }] : []),
+      ...(remove ? [{ id: 'extensions.remove', icon: 'trash', label: 'Tirar…', danger: true, run: () => end(this.flow.ask('remove', r.id, r.displayName)) }] : []),
     ]
   }
 
-  /** Says how an act ended and shows the rows as they are now, with the keyboard back in the row it left. */
-  private async end(run: Promise<FlowEnd | undefined>, key?: string): Promise<void> {
+  /** Says how an act ended and shows the rows as they are now, with the keyboard back in the row it left, on `back`. */
+  private async end(run: Promise<FlowEnd | undefined>, key?: string, back = '.ab-more'): Promise<void> {
     this.say(undefined)
     const said = await run
     await this.refresh()
@@ -116,7 +119,7 @@ export class ExtensionsPanel implements IContentRenderer {
     const active = document.activeElement
     if (key === undefined || (active && active !== document.body && !this.element.contains(active))) return
     const row = this.list.querySelector<HTMLElement>(`.ext-row[data-ext="${CSS.escape(key)}"]`)
-    ;(row?.querySelector<HTMLElement>('.ab-more') ?? this.list).focus()
+    ;(row?.querySelector<HTMLElement>(back) ?? this.list).focus()
   }
 
   private say(what: FlowEnd | undefined): void {
@@ -139,7 +142,7 @@ export class ExtensionsPanel implements IContentRenderer {
       ? '<p class="ext-empty dim">Nenhuma extensão instalada ainda. Os recursos que virarem extensão aparecem aqui.</p>'
       : this.last.map(r => {
         const state = stateText(r)
-        const describedBy = [state && this.textId(r, 'state'), r.alsoOn && this.textId(r, 'also-on'), r.reason && this.textId(r, 'reason'), r.pending && this.textId(r, 'pending')].filter(Boolean).join(' ')
+        const describedBy = [state && this.textId(r, 'state'), r.reason && this.textId(r, 'reason'), r.pending && this.textId(r, 'pending')].filter(Boolean).join(' ')
         return `<div class="ext-row" role="listitem" data-ext="${esc(r.key)}" data-state="${r.state}">
   <div class="ext-main"><span class="ext-name">${esc(r.displayName)}</span> <code class="ext-id">${esc(r.id)}</code>${r.outside ? ' <span class="ext-outside">De fora</span>' : ''}${r.version ? ` <span class="ext-version dim">v${esc(r.version)}</span>` : ''}</div>
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
@@ -147,7 +150,6 @@ export class ExtensionsPanel implements IContentRenderer {
   ${r.outside?.source ? `<div class="ext-source dim">Pasta de origem: ${esc(r.outside.source)}</div>` : ''}
   ${state ? `<span class="ext-state" id="${esc(this.textId(r, 'state'))}">${esc(state)}</span>` : ''}
   ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
-  ${r.alsoOn ? `<div class="ext-also-on" id="${esc(this.textId(r, 'also-on'))}">${esc(r.alsoOn)}</div>` : ''}
   ${r.reason ? `<div class="ext-reason" id="${esc(this.textId(r, 'reason'))}">${esc(r.reason)}</div>` : ''}
   ${r.pending ? `<div class="ext-pending" id="${esc(this.textId(r, 'pending'))}">${esc(r.pending)}</div>` : ''}
 </div>`
@@ -178,7 +180,7 @@ export class ExtensionsPanel implements IContentRenderer {
   }
 
   /** The id of one of the texts that describe the row's switch. */
-  private textId(r: ExtensionRow, text: 'state' | 'also-on' | 'reason' | 'pending'): string { return `ext-${text}-${this.id}-${r.key}` }
+  private textId(r: ExtensionRow, text: 'state' | 'reason' | 'pending'): string { return `ext-${text}-${this.id}-${r.key}` }
 
   /** What the e2e reads. */
   snapshot(): { id: string; rows: ExtensionRow[] } { return { id: this.id, rows: this.last } }

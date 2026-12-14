@@ -226,6 +226,18 @@ describe('Electron main extension host', () => {
     assert.deepEqual(registered({ enabled: ['exp'], disabled: ['core', 'def'] }), ['core', 'exp'])
   })
 
+  test('the switch turns one from outside off, never on', async () => {
+    const catalog = [manifest('ours')]
+    const t = setup([], { disabled: ['ours', 'far'] }, catalog, { builtin: [], default: [], companions: {} })
+    catalog.push(manifest('far'))
+    const set = async (id: string, on: boolean) => { await t.ipc.renderer.invoke('extensions:set-enabled', id, on); const { enabled, disabled } = t.stored(); return { enabled, disabled } }
+    assert.deepEqual(await set('far', true), { enabled: [], disabled: ['ours', 'far'] })
+    assert.equal(t.writes(), 0)
+    assert.deepEqual(await set('ours', true), { enabled: ['ours'], disabled: ['far'] })
+    t.host.setEnabled('far', true) // as main does with the answer to the question
+    assert.deepEqual(await set('far', false), { enabled: ['ours'], disabled: ['far'] })
+  })
+
   test('the switch: the whole catalog and the product\'s list decide what it writes, and only a change is written', async () => {
     const set = async (initial: unknown, id: unknown, on: unknown) => {
       const t = setup([], initial, manifests, PRODUCT_EXTENSIONS)

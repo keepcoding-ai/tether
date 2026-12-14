@@ -366,8 +366,8 @@ export class ExtensionFolder {
     return entry
   }
 
-  /** Swaps a build and the one before it. */
-  async revert(id: string): Promise<{ entry: InstalledEntry; manifest: ExtensionManifest }> {
+  /** The build that going back puts in place, with its files as they were installed and fit for this tether. */
+  async previous(id: string): Promise<{ reg: Registry; current: InstalledEntry; before: InstalledEntry; manifest: ExtensionManifest }> {
     const reg = await this.registry()
     const current = reg.entries.find(e => e.id === id)
     if (!current) throw new InstallError('Esta extensão não está mais instalada.')
@@ -376,6 +376,13 @@ export class ExtensionFolder {
     const manifest = await this.isIntact(before) ? await this.manifestOf(before) : undefined
     if (!manifest) throw new InstallError('Os arquivos da versão anterior sumiram ou mudaram. Nada foi trocado.')
     if (manifestProblems(manifest).length) throw new InstallError('A versão anterior não serve para este Tether. Nada foi trocado.')
+    return { reg, current, before, manifest }
+  }
+
+  /** Swaps a build and the one before it, which has to be `digest`. */
+  async revert(id: string, digest: string): Promise<{ entry: InstalledEntry; manifest: ExtensionManifest }> {
+    const { reg, current, before, manifest } = await this.previous(id)
+    if (before.digest !== digest) throw new InstallError('A versão anterior guardada agora é outra. Nada foi trocado. Tente de novo.')
     const { formerPanes: _formerPanes, ...build } = before
     const former = formerPanesOf(before.paneTypes, panesOf(current))
     const entry: InstalledEntry = { ...build, ...(former.length ? { formerPanes: former } : {}), previous: withoutPrevious(current) }

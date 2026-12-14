@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { ExtensionInstall } from '../../app/main/extension-install.ts'
 import { ExternalBoot } from '../../app/main/external-boot.ts'
 import { PaneRegistry, standInTypes, type PaneLayout, type StandInWhy } from '../../app/renderer/pane-registry.ts'
-import type { InspectResult, InstallOutcome, OutsideList, QuestionResult } from '../../app/shared/extension-install.ts'
+import type { InspectResult, InstallOutcome, OutsideList, Question, QuestionResult } from '../../app/shared/extension-install.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { MAX_BYTES, MAX_FILES, STAGING_DIR } from '../../src/core/extension-install.ts'
@@ -75,12 +75,17 @@ async function start(home: string, choices: ExtensionChoices = { enabled: [], di
     return r as Card
   }
   const put = async (a: { folder?: string; id?: string }): Promise<void> => { assert.deepEqual(await ask('confirm', (await card(a)).token), { ok: true }) }
-  /** Her yes to the question that takes `id` out. */
-  const remove = async (id: unknown): Promise<InstallOutcome> => { const q = await ask<QuestionResult>('ask-remove', id); return q.ok ? ask('remove', q.token) : q }
+  const open = async <A extends Question['act']>(act: A, id: unknown): Promise<{ token: string; question: Extract<Question, { act: A }> }> => {
+    const q = await ask<QuestionResult>('ask', { act, id })
+    assert.ok(q.ok, JSON.stringify(q))
+    return q as never
+  }
+  /** Her yes to the question of it. */
+  const yes = async (act: Question['act'], id: unknown): Promise<InstallOutcome> => { const q = await ask<QuestionResult>('ask', { act, id }); return q.ok ? ask('confirm', q.token) : q }
   return {
-    boot, install, installed, state, lines, isOn, ask, card, put,
+    boot, install, installed, state, lines, isOn, ask, card, put, open,
     list: () => ask<OutsideList>('list'),
-    act: (name: 'confirm' | 'revert' | 'remove', arg: unknown) => (name === 'remove' ? remove(arg) : ask<InstallOutcome>(name, arg)),
+    act: (name: 'confirm' | Question['act'], arg: unknown) => (name === 'confirm' ? ask<InstallOutcome>(name, arg) : yes(name, arg)),
   }
 }
 const newHome = (): string => newDir()
@@ -357,6 +362,52 @@ describe('what an extension needs goes on only as the card said', () => {
     assert.deepEqual(app.state.choices, { enabled: [], disabled: ['probe', 'note'] })
   })
 
+  test('turning on: the question names exactly what its yes turns on', async () => {
+    const home = newHome(), folder = source(newDir(), { requires: ['far'] })
+    await (await start(home, undefined, { ours })).put({ folder })
+    const app = await start(home, { enabled: [], disabled: ['probe', 'note'] }, { ours })
+    const { token, question } = await app.open('turn-on', 'probe')
+    assert.deepEqual(question.alsoOn, [NOTE_OFF, FAR_OFF])
+    assert.deepEqual(app.state.choices, { enabled: [], disabled: ['probe', 'note'] }, 'asking turns nothing on')
+    assert.deepEqual(await app.act('confirm', token), { ok: true })
+    assert.deepEqual([[...app.state.choices.enabled].sort(), app.state.choices.disabled], [['far', 'note', 'probe'], []])
+    const alone = await start(home, { enabled: ['far'], disabled: ['probe'] }, { ours })
+    assert.deepEqual((await alone.open('turn-on', 'probe')).question.alsoOn, [])
+  })
+
+  test('turning on: what it needs is read of the build updated now, and what a fault turned off is told as such', async () => {
+    const { app } = await withOne({ enabled: ['probe'], disabled: [] })
+    app.boot.activated([{ id: 'probe', error: 'quebrou' }])
+    await app.put({ folder: source(newDir(), { id: 'user', contributes: undefined }) })
+    app.state.choices = { enabled: [], disabled: ['probe', 'user'] }
+    await app.put({ folder: source(newDir(), { id: 'user', version: '2.0.0', contributes: undefined, requires: ['probe'] }) })
+    assert.deepEqual((await app.open('turn-on', 'user')).question.alsoOn, [{ id: 'probe', displayName: 'Sonda', off: 'fault' }])
+    assert.deepEqual(await app.act('turn-on', 'probe'), { ok: true })
+    assert.deepEqual([app.isOn('probe'), app.boot.report()!.faults], [true, []], 'its fault goes')
+  })
+
+  test('turning on: the choices changed while she looked, or settings.json cannot be written: nothing goes on, and it says so', async () => {
+    const home = newHome()
+    await (await start(home, undefined, { ours })).put({ folder: source(newDir(), { requires: ['note'] }) })
+    const off = { enabled: [], disabled: ['probe', 'note'] }
+    const app = await start(home, { enabled: [], disabled: ['probe'] }, { ours })
+    const { token } = await app.open('turn-on', 'probe')
+    app.state.choices = off
+    assert.match((await app.act('confirm', token) as { message: string }).message, /^Nada foi ligado: o que está ligado ou desligado.*mudou/)
+    assert.deepEqual(app.state.choices, off)
+    const broken = await start(home, off, { ours, settingsBroken: true })
+    assert.match((await broken.act('turn-on', 'probe') as { message: string }).message, /^Nada foi ligado: o settings\.json tem erros/)
+  })
+
+  test('turning on is asked only for one from outside that is installed', async () => {
+    const { app } = await withOne({ enabled: [], disabled: ['probe', 'note'] })
+    for (const id of ['note', 'far', 'nowhere', 7]) assert.equal((await app.act('turn-on', id)).ok, false, String(id))
+    assert.equal((await app.ask<QuestionResult>('ask', { act: 'apagar', id: 'probe' })).ok, false)
+    await app.act('remove', 'probe')
+    assert.match((await app.act('turn-on', 'probe') as { message: string }).message, /não está mais instalada/)
+    assert.deepEqual(app.state.choices, { enabled: [], disabled: ['probe', 'note'] })
+  })
+
   test('an update whose needs could not be written says it stays stopped', async () => {
     const { home, folder } = await withOne({ enabled: ['probe'], disabled: [] })
     const app = await start(home, { enabled: ['probe'], disabled: ['note'] }, { ours, settingsBroken: true })
@@ -451,6 +502,21 @@ describe('updating and going back', () => {
     writeFileSync(at(home, 'probe', v1.digest, 'main.js'), 'mexido')
     assert.match((await app.act('revert', 'probe') as { message: string }).message, /sumiram ou mudaram/)
     assert.equal(entryOf(home).version, '2.0.0')
+  })
+
+  test('going back: the question has the version it goes to, and refuses when the one kept is another by then', async () => {
+    const { home, folder, app } = await withOne()
+    source(folder, { version: '2.0.0' })
+    await app.put({ id: 'probe' })
+    const { token, question } = await app.open('revert', 'probe')
+    assert.deepEqual(question, { act: 'revert', version: '1.0.0', turnsOn: false })
+    source(folder, { version: '3.0.0' })
+    await (await start(home)).put({ folder }) // another app over the same home
+    assert.match((await app.act('confirm', token) as { message: string }).message, /agora é outra\. Nada foi trocado/)
+    assert.equal(entryOf(home).version, '3.0.0')
+    const later = await start(home, { enabled: ['probe'], disabled: [] })
+    later.boot.activated([{ id: 'probe', error: 'quebrou' }])
+    assert.deepEqual((await later.open('revert', 'probe')).question, { act: 'revert', version: '2.0.0', turnsOn: true })
   })
 
   test('the next start drops the builds before the previous one, but for what a living process runs, and not before tetherd says', async () => {

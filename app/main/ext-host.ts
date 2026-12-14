@@ -8,7 +8,8 @@
 //   extensions:list       the main-side manifests, the person's choices (now and at the activation) and what failed (here
 //                         and in tetherd, and why one from outside is off), for the "Extensões" screen
 //   extensions:set-enabled  the screen's toggle: the choices after turning an id on or off (chooseExtension; takes effect
-//                           at the next start, decision 3); answers the choices in force
+//                           at the next start, decision 3); answers the choices in force. One from outside is only turned off:
+//                           it goes on by the answer to a question (app/main/extension-install.ts)
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
@@ -112,6 +113,8 @@ export class MainExtensionHost {
   private activeChoices: ExtensionChoices | undefined
   private readonly webviewGuards = new Set<(host: WebContents) => void>()
   private readonly deps: MainHostDeps
+  /** The ids of the product: the catalog before the installed ones join it. */
+  private readonly ours: ReadonlySet<string>
   private list: readonly ExtensionEntry<TetherMain>[]
   private installed: readonly InstalledExtension[] = []
   private removed: readonly ExtensionManifest[] = []
@@ -119,6 +122,7 @@ export class MainExtensionHost {
   constructor(list: readonly ExtensionEntry<TetherMain>[], deps: MainHostDeps) {
     this.list = list
     this.deps = deps
+    this.ours = new Set(deps.catalog.map(m => m.id))
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extensions:external-sync', (e: { returnValue?: unknown }) => {
       e.returnValue = [
@@ -137,7 +141,7 @@ export class MainExtensionHost {
       }
     })
     deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => {
-      if (typeof id !== 'string' || typeof on !== 'boolean') return this.choices()
+      if (typeof id !== 'string' || typeof on !== 'boolean' || (on && !this.ours.has(id))) return this.choices()
       const after = this.setEnabled(id, on)
       if (on) deps.external?.turnedOn(after.enabled)
       return after

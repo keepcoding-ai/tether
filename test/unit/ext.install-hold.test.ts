@@ -1,4 +1,4 @@
-// The card of an extension from outside, and the question that takes one out, exist only under a hold that keeps the agents off this machine (app/main/extension-install.ts,
+// The card of an extension from outside, and the questions that turn one on, go back and take one out, exist only under a hold that keeps the agents off this machine (app/main/extension-install.ts,
 // decision-hold.ts): none, nothing is asked; fallen, nothing is done; and every way out lets go of it.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import type { DecisionHold } from '../../app/main/decision-hold.ts'
 import { ExtensionInstall } from '../../app/main/extension-install.ts'
-import type { InspectResult, InstallOutcome, OutsideList, QuestionResult } from '../../app/shared/extension-install.ts'
+import type { ExtensionChoices } from '../../app/shared/ext-state.ts'
+import type { InspectResult, InstallOutcome, OutsideList, Question, QuestionResult } from '../../app/shared/extension-install.ts'
 import { EXTENSIONS_DIR } from '../../app/shared/installed-extensions.ts'
 import { STAGING_DIR } from '../../src/core/extension-install.ts'
 import { Executor } from '../../src/exec/executor.ts'
@@ -27,11 +28,11 @@ function setup() {
   const log: string[] = []
   /** Every hold taken: `up` until released or fallen. */
   const holds: { up: boolean; released: number }[] = []
-  const state = { refuse: false, gate: undefined as Promise<void> | undefined, trash: async (): Promise<void> => {} }
+  const state = { refuse: false, gate: undefined as Promise<void> | undefined, trash: async (): Promise<void> => {}, choices: { enabled: [], disabled: [] } as ExtensionChoices, chosen: [] as string[] }
   const install = new ExtensionInstall({
     home, exec, ipc: { handle: (ch, fn) => { handlers.set(ch, fn as never) } }, log: m => { log.push(m) }, taken: [],
-    trash: () => state.trash(), choose: () => true, replaced: () => false,
-    choices: () => ({ catalog: [], choices: { enabled: [], disabled: [] }, product: { builtin: [], default: [], companions: {} }, faults: [] }),
+    trash: () => state.trash(), choose: (id, on) => { state.chosen.push(`${id} ${on}`); return true }, replaced: () => false,
+    choices: () => ({ catalog: [], choices: state.choices, product: { builtin: [], default: [], companions: {} }, faults: [] }),
     guard: {
       hold: async (): Promise<DecisionHold> => {
         await state.gate
@@ -48,9 +49,8 @@ function setup() {
     install, state, holds, log, ask, inspect, write,
     card: async (): Promise<string> => { const r = await inspect(); assert.equal(r.kind, 'card', JSON.stringify(r)); return (r as { token: string }).token },
     confirm: (token: string) => ask<InstallOutcome>('confirm', token),
-    askRemove: (id = 'probe') => ask<QuestionResult>('ask-remove', id),
-    question: async (): Promise<string> => { const r = await ask<QuestionResult>('ask-remove', 'probe'); assert.ok(r.ok); return r.token },
-    remove: (arg: string) => ask<InstallOutcome>('remove', arg),
+    open: (act: Question['act'], id = 'probe') => ask<QuestionResult>('ask', { act, id }),
+    question: async (act: Question['act']): Promise<string> => { const r = await ask<QuestionResult>('ask', { act, id: 'probe' }); assert.ok(r.ok, JSON.stringify(r)); return r.token },
     installed: async () => (await ask<OutsideList>('list')).installed.map(x => x.version),
     copies: () => { const d = join(home, EXTENSIONS_DIR, STAGING_DIR); return existsSync(d) ? readdirSync(d).length : 0 },
     up: () => holds.filter(h => h.up).length,
@@ -140,57 +140,77 @@ test('the page that held the card gone: it goes, also when it was still being ma
   assert.deepEqual([t.up(), t.copies()], [0, 0])
 })
 
-test('taking out is asked only under a hold, and only the token of the question takes it out, once', async () => {
-  const t = setup()
-  await t.confirm(await t.card())
-  t.state.refuse = true
-  const refused = await t.askRemove()
-  assert.match((refused as { message: string }).message, /Não abri a confirmação.*Reiniciar o tetherd/)
-  t.state.refuse = false
-  assert.equal((await t.askRemove('Not An Id')).ok, false)
-  assert.equal((await t.remove('probe')).ok, false, 'an id is no answer')
-  assert.deepEqual([await t.installed(), t.up()], [['1.0.0'], 0])
-  const token = await t.question()
-  assert.equal(t.up(), 1)
-  for (const wrong of [await t.remove('probe'), await t.confirm(token)]) assert.equal(wrong.ok, false)
-  assert.deepEqual([await t.installed(), t.up()], [['1.0.0'], 1], 'what does not answer it leaves it on screen')
-  assert.deepEqual(await t.remove(token), { ok: true })
-  assert.deepEqual([await t.installed(), t.up()], [[], 0])
-  assert.match((await t.remove(token) as { message: string }).message, /^Nada foi tirado/)
-})
-
-test('a hold that fell while she decided takes nothing out; a removal that failed lets go of it', async () => {
-  const t = setup()
-  await t.confirm(await t.card())
-  const token = await t.question()
-  t.holds.at(-1)!.up = false
-  assert.match((await t.remove(token) as { message: string }).message, /^Nada foi tirado: a ligação com o tetherd caiu/)
-  assert.equal((await t.remove(token)).ok, false)
-  assert.deepEqual([await t.installed(), t.holds.at(-1)!.released], [['1.0.0'], 1])
-  t.state.trash = async () => { throw new Error('recusado') }
-  assert.equal((await t.remove(await t.question())).ok, false)
-  assert.deepEqual([await t.installed(), t.up()], [['1.0.0'], 0])
-})
-
-test('cancelling, the page gone, and a card or a question opened after it let go of the hold of a question', async () => {
+/** Version 2.0.0 over 1.0.0, off; `now` is all that a yes could change. */
+async function withTwo() {
   const t = setup()
   await t.confirm(await t.card())
   t.write('2.0.0')
-  const ends: [string, () => Promise<unknown>, number][] = [
-    ['cancel', () => t.ask('cancel', token), 0],
-    ['page gone', () => { t.install.pageGone(); return t.install.settled() }, 0],
-    ['another question', () => t.question(), 1],
-    ['a card', () => t.card(), 1],
-  ]
-  let token = ''
-  for (const [what, end, up] of ends) {
-    token = await t.question()
+  await t.confirm(await t.card())
+  t.state.chosen.length = 0
+  return { ...t, now: async () => [await t.installed(), t.state.chosen] }
+}
+const OTHER = { 'turn-on': 'remove', revert: 'turn-on', remove: 'revert' } as const
+const BEFORE = [['2.0.0'], []]
+
+for (const [act, nothing, done] of [
+  ['turn-on', 'Nada foi ligado', [['2.0.0'], ['probe true']]],
+  ['revert', 'Nada foi trocado', [['1.0.0'], []]],
+  ['remove', 'Nada foi tirado', [[], ['probe false']]],
+] as const) {
+  test(`${act}: asked only under a hold, and only the token of the question does it, once`, async () => {
+    const t = await withTwo()
+    t.state.refuse = true
+    assert.match((await t.open(act) as { message: string }).message, /Não abri a confirmação.*Reiniciar o tetherd/)
+    t.state.refuse = false
+    assert.equal((await t.open(act, 'Not An Id')).ok, false)
+    assert.equal((await t.confirm('probe')).ok, false, 'an id is no answer')
+    assert.deepEqual([await t.now(), t.up()], [BEFORE, 0])
+    const token = await t.question(act)
+    assert.equal(t.up(), 1)
+    assert.equal((await t.confirm('probe')).ok, false)
+    assert.deepEqual([await t.now(), t.up()], [BEFORE, 1], 'what does not answer it leaves it on screen')
+    assert.deepEqual(await t.confirm(token), { ok: true })
+    assert.deepEqual([await t.now(), t.up()], [done, 0])
+    assert.match((await t.confirm(token) as { message: string }).message, /já foi usada/)
+    assert.deepEqual(await t.now(), done)
+  })
+
+  test(`${act}: a hold that fell while she decided does nothing`, async () => {
+    const t = await withTwo()
+    const token = await t.question(act)
     const hold = t.holds.at(-1)!
-    await end()
-    assert.deepEqual([hold.up, hold.released, t.up()], [false, 1, up], what)
-    assert.equal((await t.remove(token)).ok, false, what)
-  }
-  await t.question()
-  assert.deepEqual([t.copies(), t.up()], [0, 1], 'and the question drops the card, with its copy')
-  assert.deepEqual(await t.installed(), ['1.0.0'])
+    hold.up = false
+    assert.ok((await t.confirm(token) as { message: string }).message.startsWith(`${nothing}: a ligação com o tetherd caiu`))
+    assert.equal((await t.confirm(token)).ok, false)
+    assert.deepEqual([await t.now(), hold.released], [BEFORE, 1])
+  })
+
+  test(`${act}: cancelling, the page gone, and a card or a question opened after it let go of the hold`, async () => {
+    const t = await withTwo()
+    t.write('3.0.0')
+    let token = ''
+    const ends: [string, () => Promise<unknown>, number][] = [
+      ['cancel', () => t.ask('cancel', token), 0],
+      ['page gone', () => { t.install.pageGone(); return t.install.settled() }, 0],
+      ['a question of another act', () => t.question(OTHER[act]), 1],
+      ['a card', () => t.card(), 1],
+    ]
+    for (const [what, end, up] of ends) {
+      token = await t.question(act)
+      const hold = t.holds.at(-1)!
+      await end()
+      assert.deepEqual([hold.up, hold.released, t.up()], [false, 1, up], what)
+      assert.equal((await t.confirm(token)).ok, false, what)
+    }
+    await t.question(act)
+    assert.deepEqual([t.copies(), t.up()], [0, 1], 'and the question drops the card, with its copy')
+    assert.deepEqual(await t.now(), BEFORE)
+  })
+}
+
+test('an act that fails lets go of the hold', async () => {
+  const t = await withTwo()
+  t.state.trash = async () => { throw new Error('recusado') }
+  assert.equal((await t.confirm(await t.question('remove'))).ok, false)
+  assert.deepEqual([await t.installed(), t.up()], [['2.0.0'], 0])
 })

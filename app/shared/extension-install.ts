@@ -1,6 +1,6 @@
 // Installing, updating and taking out an extension from outside, as Electron main (app/main/extension-install.ts) and the
 // "Extensões" screen tell each other. The window names a folder and gets a card of the copy main made of it; confirming sends
-// back the card's token, good for one use, never a path. Pure.
+// back the card's token, good for one use, never a path. Turning one on, going back and taking out are asked the same way. Pure.
 import type { ExtensionManifest, Host } from '../../extensions/types.ts'
 import type { ManifestProblem } from './ext-manifest.ts'
 import type { ProductExtensions } from './ext-product.ts'
@@ -54,8 +54,15 @@ export type InspectResult =
 /** `note`: it was done, and something about it is for the person to know. */
 export type InstallOutcome = { ok: true; note?: string } | { ok: false; message: string }
 
+/** What she is asked besides a card, and what main says it would do. */
+export type Question =
+  | { act: 'turn-on'; /** What it turns on besides it. */ alsoOn: readonly AlsoOn[] }
+  /** `turnsOn`: a fault has it off, and it goes on with the other build. */
+  | { act: 'revert'; version: string; turnsOn: boolean }
+  | { act: 'remove' }
+
 /** The question may be shown, and its token answers it once; or why not. */
-export type QuestionResult = { ok: true; token: string } | { ok: false; message: string }
+export type QuestionResult = { ok: true; token: string; question: Question } | { ok: false; message: string }
 
 /** One installed extension as the registry on disk has it now; `run` compares it with what this app started with. */
 export interface OutsideView {
@@ -82,18 +89,20 @@ export interface OutsideList {
 
 export const NOTHING_OUTSIDE: OutsideList = { installed: [], removed: [], apart: [] }
 
-/** What the window asks of main. Nothing else in the tether installs, updates or takes out. */
+/**
+ * What the window asks of main. Nothing else in the tether installs, updates, turns on, goes back or takes out. A card or a question
+ * is opened first, one at a time: from there to its answer no agent acts on this machine.
+ */
 export interface ExtensionInstallApi {
   list(): Promise<OutsideList>
   /** Copies a folder and reads the copy. `id`: an update of that extension, from where it came when no folder is given. */
   inspect(ask: { folder?: string; id?: string }): Promise<InspectResult>
+  /** Before a question is shown. */
+  ask(ask: { act: Question['act']; id: string }): Promise<QuestionResult>
+  /** Her yes to the card or the question of a token: what that one said is done. */
   confirm(token: string): Promise<InstallOutcome>
   /** Drops the card or the question of a token. */
   cancel(token: string): Promise<void>
-  revert(id: string): Promise<InstallOutcome>
-  /** Before the question that takes it out is shown: from here to its answer no agent acts on this machine. */
-  askRemove(id: string): Promise<QuestionResult>
-  remove(token: string): Promise<InstallOutcome>
 }
 
 export function cardOf(m: ExtensionManifest, source: string, from?: ExtensionCard['from'], alsoOn: readonly AlsoOn[] = []): ExtensionCard {

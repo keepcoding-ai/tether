@@ -1,9 +1,8 @@
 // The rows and texts of the "Extensões" screen (app/renderer/extensions-list.ts), over the rule of app/shared/ext-state.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extensionRows, nextCatalog, pendingLabel, stateText, withAlsoOn, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
+import { extensionRows, pendingLabel, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
 import type { ExternalReport } from '../../app/shared/external-faults.ts'
-import { NOTHING_OUTSIDE, type OutsideView } from '../../app/shared/extension-install.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -177,50 +176,5 @@ describe('the extensions from outside', () => {
     const [ours, theirs] = rows.filter(r => r.id === 'part').sort(r => (r.choosable ? -1 : 1))
     assert.deepEqual(says(ours), ['enabled', true, undefined, undefined])
     assert.deepEqual([theirs!.displayName, theirs!.choosable, theirs!.reason, stateText(theirs!)], ['Outra', false, 'Motivo: este id já é de uma extensão do Tether', 'Não carregou'])
-  })
-})
-
-describe('what the switch of one from outside also turns on', () => {
-  const list = [manifest('probe', { requires: ['far', 'computer'] }), manifest('far', { displayName: 'Longe', requires: ['base'] }), manifest('computer', { displayName: 'Uso do computador' }), manifest('base'), manifest('dev', { devOnly: true }), manifest('ours', { requires: ['far'] })]
-  const product: ProductExtensions = { builtin: [], default: ['base', 'computer'], companions: {} }
-  const view = (o: Partial<OutsideView> = {}): OutsideView => ({ id: 'probe', displayName: 'PROBE', version: '0.1.0', hosts: ['renderer', 'main'], source: 'C:\\x', requires: ['far', 'computer'], run: 'same', ...o })
-  /** The line of `id`, and what its switch turns on besides it: the other switches that go from off to on. */
-  function line(c: Choices, o: { id?: string; view?: Partial<OutsideView>; faults?: string[] } = {}): [string | undefined, string[]] {
-    const { id = 'probe', faults = [] } = o
-    const choices: ExtensionChoices = { enabled: [], disabled: [], ...c }
-    const outside = { ...NOTHING_OUTSIDE, installed: [view(o.view)] }
-    const now = { catalog: nextCatalog(list, outside), choices, product, faults, fromSource: false }
-    const at = (x: ExtensionChoices) => resolveExtensions(now.catalog, x, product, { fromSource: false })
-    const external: ExternalReport = { ids: ['probe'], blocked: [], faults: faults.map(f => ({ id: f, error: 'caiu' })), apart: [] }
-    const rows = withAlsoOn(extensionRows(list, [], at(choices), at(choices), at(choices), external, outside), now)
-    const after = at(chooseExtension(now.catalog, choices, product, id, true, { fromSource: false }))
-    return [rows.find(r => r.id === id)!.alsoOn, [...after].filter(([x, s]) => x !== id && s.wanted && !at(choices).get(x)!.wanted).map(([x]) => x)]
-  }
-  const named = (text: string | undefined): string[] => [...(text ?? '').matchAll(/\(([a-z]+)\)/g)].map(m => m[1]!)
-
-  test('each one by name and id, with who had turned it off: the person, the tether, or nobody', () => {
-    assert.equal(line({})[0], 'Ligar também liga: Longe (far).')
-    assert.equal(line({ disabled: ['computer'] })[0], 'Ligar também liga: Longe (far); Uso do computador (computer), que você desligou.')
-    assert.equal(line({ enabled: ['far'], disabled: ['computer'] }, { faults: ['computer'] })[0], 'Ligar também liga: Uso do computador (computer), que o Tether desligou por falha.')
-    assert.equal(line({ disabled: ['probe'] }, { faults: ['probe'] })[0], 'Ligar também liga: Longe (far).', 'its own switch, off for a fault')
-  })
-
-  test('it names exactly what the switch turns on, what a requirement requires included', () => {
-    for (const c of [{}, { disabled: ['computer'] }, { disabled: ['base', 'computer', 'far', 'probe'] }, { enabled: ['far'], disabled: ['base'] }, { enabled: ['far'] }]) {
-      const [text, turned] = line(c)
-      assert.deepEqual(named(text).sort(), turned.sort(), JSON.stringify(c))
-    }
-  })
-
-  test('an update that now requires another is read as the next start has it', () => {
-    assert.equal(line({ enabled: ['far'] })[0], undefined)
-    assert.equal(line({ enabled: ['far'], disabled: ['ours'] }, { view: { run: 'changed', requires: ['ours'] } })[0], 'Ligar também liga: OURS (ours), que você desligou.')
-    assert.equal(line({}, { view: { run: 'changed', requires: [] } })[0], undefined, 'and one that requires it no more')
-  })
-
-  test('no line with the switch on, with nothing else to turn on, or in one of the product', () => {
-    assert.equal(line({ enabled: ['probe'], disabled: ['computer'] })[0], undefined)
-    assert.equal(line({ enabled: ['far'] })[0], undefined)
-    assert.deepEqual(line({}, { id: 'ours' }), [undefined, ['far']])
   })
 })

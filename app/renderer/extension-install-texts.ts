@@ -1,8 +1,8 @@
 // What the "Extensões" screen asks and says when an extension from outside is installed, updated or taken out, as the app's own
 // dialogs (app/shared/dialog.ts). The author's texts go in as plain text, one line each and cut. Pure, unit-tested.
 import type { Host } from '../../extensions/types.ts'
-import type { DialogSpec } from '../shared/dialog.ts'
-import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult } from '../shared/extension-install.ts'
+import type { DialogChoice, DialogSection, DialogSpec } from '../shared/dialog.ts'
+import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult, type Question } from '../shared/extension-install.ts'
 
 const ACCESS_LINES = 30
 const PROBLEM_LINES = 200
@@ -35,8 +35,9 @@ const accessLine = (text: string): string => `• ${plainText(text, TEXT_MAX)}`
 
 const TURNED_OFF: Readonly<Record<NonNullable<AlsoOn['off']>, string>> = { person: ', que você desligou', fault: ', que o Tether desligou por falha' }
 const alsoOnText = ({ id, displayName, off }: AlsoOn): string => `${plainName(displayName, id)} (${plainText(id, NAME_MAX)})${off ? TURNED_OFF[off] : ''}`
-/** By the switch of one that is off; each is apart from the next, so a mark is of the one it follows alone. */
-export const switchAlsoOn = (list: readonly AlsoOn[]): string => `Ligar também liga: ${list.map(alsoOnText).join('; ')}.`
+
+/** Every one of them: there are no more than the catalog has. */
+const alsoOnSections = (list: readonly AlsoOn[] = []): DialogSection[] => (list.length ? [{ title: 'Também liga:', lines: list.map(x => `• ${alsoOnText(x)}`) }] : [])
 
 /** What an update changes in where it runs and in what its author says it uses. */
 function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>): string[] {
@@ -72,8 +73,7 @@ export function installSituation(card: ExtensionCard): DialogSpec {
     sections: [
       { title: 'Pasta de origem', lines: [plainText(card.source, PATH_MAX)] },
       ...(from ? [{ title: 'O que muda', lines: changesOf(card, from) }] : []),
-      // Every one of them: there are no more than the catalog has.
-      ...(card.alsoOn?.length ? [{ title: 'Também liga:', lines: card.alsoOn.map(x => `• ${alsoOnText(x)}`) }] : []),
+      ...alsoOnSections(card.alsoOn),
       { title: 'Onde roda', lines: ORDER.filter(h => card.hosts.includes(h)).map(h => WHERE[h]) },
       { title: 'O que acrescenta', lines: [addsText(card.adds)] },
       { title: 'O autor diz que ela usa:', lines: capped(card.access.map(accessLine), ACCESS_LINES) },
@@ -106,20 +106,34 @@ export function problemsSituation(r: Extract<InspectResult, { kind: 'problems' }
   }
 }
 
-export function removeSituation(displayName: string): DialogSpec {
+/** The question before one is turned on, goes back or is taken out; the id of its yes is the act. */
+export function questionSituation(displayName: string, q: Question): DialogSpec {
   const name = nameOf(displayName)
-  return {
-    situation: 'extension-remove',
-    tone: 'warn',
-    icon: 'trash',
-    title: `Tirar ${name}?`,
-    message: 'A pasta instalada vai para a Lixeira. As configurações dela ficam, e as guias dela guardam o lugar: instalando de novo, tudo volta.',
-    choices: [
-      { id: 'cancel', icon: 'x', label: 'Cancelar', consequence: 'Ela continua instalada.', tone: 'safe' },
-      { id: 'remove', icon: 'trash', label: 'Tirar', consequence: 'Se ela estiver rodando, para de vez ao reiniciar.', tone: 'destructive', realEvent: true },
-    ],
-    defaultChoice: 'cancel',
-    escChoice: 'cancel',
+  const base = { situation: `extension-${q.act}`, tone: 'warn', defaultChoice: 'cancel', escChoice: 'cancel' } as const
+  const cancel = (consequence: string): DialogChoice => ({ id: 'cancel', icon: 'x', label: 'Cancelar', consequence, tone: 'safe' })
+  switch (q.act) {
+    case 'turn-on': return {
+      ...base, icon: 'puzzle-piece', title: `Ligar ${name}?`,
+      message: 'Ligada, ela pode fazer neste computador tudo o que você pode.',
+      sections: alsoOnSections(q.alsoOn),
+      choices: [cancel('Ela continua desligada.'), { id: q.act, icon: 'puzzle-piece', label: 'Ligar', consequence: 'Ela entra ao reiniciar.', tone: 'neutral', realEvent: true }],
+    }
+    case 'revert': {
+      const version = versionOf(q.version)
+      return {
+        ...base, icon: 'arrow-u-up-left', title: `Voltar ${name} à versão ${version}?`,
+        message: 'A versão de agora fica guardada.',
+        choices: [
+          cancel('Fica a versão que já está instalada.'),
+          { id: q.act, icon: 'arrow-u-up-left', label: 'Voltar', consequence: `A versão ${version} entra ao reiniciar${q.turnsOn ? ', e a extensão volta a ficar ligada' : ''}.`, tone: 'neutral', realEvent: true },
+        ],
+      }
+    }
+    case 'remove': return {
+      ...base, icon: 'trash', title: `Tirar ${name}?`,
+      message: 'A pasta instalada vai para a Lixeira. As configurações dela ficam, e as guias dela guardam o lugar: instalando de novo, tudo volta.',
+      choices: [cancel('Ela continua instalada.'), { id: q.act, icon: 'trash', label: 'Tirar', consequence: 'Se ela estiver rodando, para de vez ao reiniciar.', tone: 'destructive', realEvent: true }],
+    }
   }
 }
 

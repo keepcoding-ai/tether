@@ -31,7 +31,7 @@ declare const window: {
   __externalProbeLoaded?: boolean
   tether: { request(r: unknown): Promise<{ t: string; result?: unknown; code?: string }> }
 }
-declare const document: { querySelector(sel: string): unknown }
+declare const document: { activeElement: { matches(sel: string): boolean } | null; querySelector(sel: string): unknown }
 declare function getComputedStyle(el: unknown): { outlineColor: string }
 
 const require = createRequire(import.meta.url)
@@ -122,8 +122,21 @@ test('app external extension: loads in the window, the app and tetherd; off → 
     assert.equal(await bad.getAttribute('data-state'), 'fault', 'it fails by itself: the app turned it off')
     assert.equal(await bad.locator('.ext-toggle').getAttribute('aria-checked'), 'false')
     assert.match(await bad.locator('.ext-reason').innerText(), /renderer\.js não carregou/)
-    await row.locator('.ext-toggle').click()
-    await page.waitForSelector('.ext-row[data-ext="external-probe"] .ext-toggle[aria-checked="false"]')
+    const toggle = row.locator('.ext-toggle'), question = page.locator('dialog[data-dialog="extension-turn-on"]')
+    const isNow = (on: boolean) => page.waitForSelector(`.ext-row[data-ext="external-probe"] .ext-toggle[aria-checked="${on}"]`)
+    await toggle.click()
+    await isNow(false)
+    // Off takes one click; on is asked, and Esc leaves it off with the keyboard on the switch.
+    await toggle.click()
+    await question.waitFor()
+    await page.keyboard.press('Escape')
+    await question.waitFor({ state: 'detached' })
+    await page.waitForFunction(() => document.activeElement?.matches('.ext-row[data-ext="external-probe"] .ext-toggle[aria-checked="false"]') === true)
+    await toggle.click()
+    await question.locator('button.choice[data-choice="turn-on"]').click()
+    await isNow(true)
+    await toggle.click()
+    await isNow(false)
     assert.deepEqual(errors, [], 'no page errors')
     const saved = parseSettings(readFileSync(join(home, 'settings.json'), 'utf8')).value.extensions as { disabled?: string[] }
     assert.ok(saved.disabled?.includes('external-probe'))

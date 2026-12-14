@@ -111,11 +111,9 @@ const api: TetherApi = {
   outsideExtensions: {
     list: () => ipcRenderer.invoke('extensions:outside-list'),
     inspect: ask => ipcRenderer.invoke('extensions:outside-inspect', ask),
+    ask: ask => ipcRenderer.invoke('extensions:outside-ask', ask),
     confirm: token => ipcRenderer.invoke('extensions:outside-confirm', token),
     cancel: token => ipcRenderer.invoke('extensions:outside-cancel', token),
-    revert: id => ipcRenderer.invoke('extensions:outside-revert', id),
-    askRemove: id => ipcRenderer.invoke('extensions:outside-ask-remove', id),
-    remove: token => ipcRenderer.invoke('extensions:outside-remove', token),
   },
   setExtensionEnabled: (id, on) => ipcRenderer.invoke('extensions:set-enabled', id, on),
   settingsList: () => ipcRenderer.invoke('settings:list'),

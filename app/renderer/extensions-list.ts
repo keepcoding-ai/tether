@@ -5,12 +5,11 @@
 // has a row of its own, with no switch; one installed since the app started has one too, and one taken out keeps its row only
 // while it still runs. Pure (rows and texts), unit-tested.
 import type { ExtensionManifest, ExtensionSummary, Host } from '../../extensions/types.ts'
-import { alsoOnOf, NOTHING_OUTSIDE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type CatalogChoices, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { NOTHING_OUTSIDE, PATH_MAX, plainName, plainText, REASON_MAX, TEXT_MAX, VERSION_MAX, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
 import { isExternalId } from '../shared/installed-extensions.ts'
 import type { ExtensionStates } from '../shared/ext-activation.ts'
 import type { ExtensionStatus } from '../shared/ext-state.ts'
 import type { ExternalReport } from '../shared/external-faults.ts'
-import { switchAlsoOn } from './extension-install-texts.ts'
 
 /** `unloaded`: from outside, it is on and cannot run as it is installed. `fault`: from outside, the tether turned it off for what it did. */
 export type ExtensionState = 'enabled' | 'disabled' | 'failed' | 'unloaded' | 'fault'
@@ -33,8 +32,6 @@ export interface ExtensionRow {
   pending?: string
   /** Why it failed, or what it lacks to be on. */
   reason?: string
-  /** From outside, with the switch off: what else the switch turns on; absent when nothing. */
-  alsoOn?: string
   /** From outside the product: what can be done with it. */
   outside?: OutsideActs
 }
@@ -206,12 +203,4 @@ export function extensionRows(all: readonly ExtensionSummary[], failed: readonly
     ...(isExternalId(a.id) && !views.has(a.id) ? { outside: { update: false, remove: true } } : {}),
   }))
   return [...[...rows.values()].filter(r => r.choosable || r.state === 'failed'), ...leaving, ...apart].sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR'))
-}
-
-/** The rows with what each switch that is off would also turn on, for the ones from outside. `now.catalog`: the next start's, which the switch chooses over. */
-export function withAlsoOn(rows: readonly ExtensionRow[], now: CatalogChoices): ExtensionRow[] {
-  return rows.map(r => {
-    const also = r.outside && r.choosable && !r.wanted ? alsoOnOf(r.id, now) : []
-    return also.length ? { ...r, alsoOn: switchAlsoOn(also) } : r
-  })
 }

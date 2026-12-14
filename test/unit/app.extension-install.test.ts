@@ -4,15 +4,16 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askDialog, doc, down, drain, Ev, press, reset, theDialog, type El } from './support/dialog-rig.ts'
 import { InstallFlow, type InstallFlowHost } from '../../app/renderer/extension-install-flow.ts'
-import { installSituation, problemsSituation, removeSituation } from '../../app/renderer/extension-install-texts.ts'
+import { installSituation, problemsSituation, questionSituation } from '../../app/renderer/extension-install-texts.ts'
 import { extensionRows, nextCatalog } from '../../app/renderer/extensions-list.ts'
-import { NOTHING_OUTSIDE, plainName, plainText, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../../app/shared/extension-install.ts'
+import { NOTHING_OUTSIDE, plainName, plainText, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView, type Question } from '../../app/shared/extension-install.ts'
 import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { ExternalReport } from '../../app/shared/external-faults.ts'
 import type { ExtensionManifest, Host } from '../../extensions/types.ts'
 
 const CARD: ExtensionCard = { id: 'probe', displayName: 'Sonda', version: '1.0.0', source: 'C:\\feitas\\sonda', hosts: ['daemon', 'renderer'], adds: { commands: 2, keys: 1, pads: 1, panes: 0 }, access: ['lê as notas', 'usa a internet'] }
+const QUESTIONS: readonly Question[] = [{ act: 'turn-on', alsoOn: [] }, { act: 'revert', version: '1.0.0', turnsOn: false }, { act: 'remove' }]
 const part = (s: DialogSpec, title: string): string[] | undefined => s.sections!.find(x => x.title === title)?.lines
 
 describe('the card', () => {
@@ -26,7 +27,7 @@ describe('the card', () => {
     assert.equal(s.closing, 'Ela poderá fazer neste computador tudo o que você pode. Instale só se confia em quem fez.')
     assert.equal(part(installSituation({ ...CARD, adds: { commands: 0, keys: 0, pads: 0, panes: 0 } }), 'O que acrescenta')![0], 'Nenhum comando, tecla, prancheta ou guia')
     assert.deepEqual(s.choices.map(c => c.label), ['Cancelar', 'Instalar'])
-    for (const spec of [s, removeSituation('Sonda')]) assert.deepEqual([spec.remember, spec.rememberAlso, spec.defaultChoice, spec.escChoice], [undefined, undefined, 'cancel', 'cancel'])
+    for (const spec of [s, ...QUESTIONS.map(q => questionSituation('Sonda', q))]) assert.deepEqual([spec.remember, spec.rememberAlso, spec.defaultChoice, spec.escChoice], [undefined, undefined, 'cancel', 'cancel'])
   })
 
   test('an update says both versions and what changed in where it runs and in what it uses', () => {
@@ -68,6 +69,23 @@ describe('the card', () => {
     assert.equal(problemsSituation({ kind: 'problems', source: 'C:\\x', name: '\u3164', problems: [] }).title, 'Esta pasta não pode ser instalada')
   })
 
+  test('a question says what its yes does; turning on names what else goes on, as the card does', () => {
+    const [on, back, out] = QUESTIONS.map(q => questionSituation('Sonda', q))
+    assert.deepEqual([on!, back!, out!].map(s => [s.situation, s.title, s.choices.map(c => c.label), s.choices[1]!.realEvent]), [
+      ['extension-turn-on', 'Ligar Sonda?', ['Cancelar', 'Ligar'], true],
+      ['extension-revert', 'Voltar Sonda à versão 1.0.0?', ['Cancelar', 'Voltar'], true],
+      ['extension-remove', 'Tirar Sonda?', ['Cancelar', 'Tirar'], true],
+    ])
+    assert.deepEqual(on!.sections, [])
+    assert.equal(on!.choices[1]!.consequence, 'Ela entra ao reiniciar.')
+    const alsoOn = [{ id: 'far', displayName: 'Longe' }, { id: 'computer', displayName: 'Uso do computador', off: 'person' }, { id: 'b', displayName: '\u3164', off: 'fault' }] as const
+    const lines = part(questionSituation('Sonda', { act: 'turn-on', alsoOn }), 'Também liga:')
+    assert.deepEqual(lines, ['• Longe (far)', '• Uso do computador (computer), que você desligou', '• b (b), que o Tether desligou por falha'])
+    assert.deepEqual(part(installSituation({ ...CARD, alsoOn }), 'Também liga:'), lines)
+    assert.equal(back!.choices[1]!.consequence, 'A versão 1.0.0 entra ao reiniciar.')
+    assert.match(questionSituation('Sonda', { act: 'revert', version: '1.0.0', turnsOn: true }).choices[1]!.consequence, /volta a ficar ligada/)
+  })
+
   test('the problems are all there with their field, and nothing installs', () => {
     const s = problemsSituation({ kind: 'problems', source: 'C:\\x', problems: [{ field: 'id', cause: 'ruim' }, { field: 'access', cause: 'falta' }] })
     assert.deepEqual(part(s, 'Os 2 problemas'), ['id: ruim', 'access: falta'])
@@ -86,9 +104,9 @@ describe('the answer to the card', () => {
   }
 
   test('the focus is on Cancelar, which Enter and Esc take', async () => {
-    for (const key of ['Enter', 'Escape']) {
+    for (const key of ['Enter', 'Escape']) for (const spec of [installSituation(CARD), ...QUESTIONS.map(q => questionSituation('Sonda', q))]) {
       reset()
-      const d = open(installSituation(CARD))
+      const d = open(spec)
       assert.equal(doc.activeElement, d.card('cancel'))
       press(key)
       await drain()
@@ -96,8 +114,8 @@ describe('the answer to the card', () => {
     }
   })
 
-  test('a click a script makes does not install nor take out; a person\'s does', async () => {
-    for (const [spec, id] of [[installSituation(CARD), 'install'], [removeSituation('Sonda'), 'remove']] as const) {
+  test('a click a script makes does not answer yes; a person\'s does', async () => {
+    for (const [spec, id] of [[installSituation(CARD), 'install'], ...QUESTIONS.map(q => [questionSituation('Sonda', q), q.act] as const)] as const) {
       reset()
       const d = open(spec)
       down('ArrowDown')
@@ -122,8 +140,8 @@ describe('the steps', () => {
       api: {
         list: async () => NOTHING_OUTSIDE,
         inspect: async ask => { did.push(`inspect ${ask.id ?? '-'} ${ask.folder ?? '-'}`); return inspects.shift()! },
-        confirm: outcome('confirm'), revert: outcome('revert'), remove: outcome('remove'),
-        askRemove: async id => { did.push(`askRemove ${id}`); return o.refused === undefined ? { ok: true, token: 'q' } : { ok: false, message: o.refused } },
+        confirm: outcome('confirm'),
+        ask: async ({ act, id }) => { did.push(`open ${act} ${id}`); return o.refused === undefined ? { ok: true, token: 'q', question: QUESTIONS.find(q => q.act === act)! } : { ok: false, message: o.refused } },
         cancel: async token => { did.push(`cancel ${token}`) },
       },
       pickFolder: async () => { did.push('pick'); return picks.shift() ?? null },
@@ -168,27 +186,24 @@ describe('the steps', () => {
     const same = await flow({ inspect: [{ kind: 'same', source: 'C:\\x', name: 'Sonda', version: '1' }] }).flow.update('probe')
     assert.deepEqual([same!.tone, /^Nada novo/.test(same!.text)], ['info', true])
     assert.deepEqual(await flow({ inspect: [{ kind: 'error', message: 'cheio' }] }).flow.install('C:\\x'), { tone: 'error', text: 'cheio' })
-    assert.deepEqual(await flow({ outcome: { ok: false, message: 'não deu' } }).flow.revert('probe'), { tone: 'error', text: 'não deu' })
+    assert.deepEqual(await flow({ outcome: { ok: false, message: 'não deu' }, answers: ['revert'] }).flow.ask('revert', 'probe', 'Sonda'), { tone: 'error', text: 'não deu' })
   })
 
-  test('taking out asks first; one thing at a time', async () => {
+  for (const act of ['turn-on', 'revert', 'remove'] as const) test(`${act} asks first: only its yes confirms, and the question shows only when main opened it`, async () => {
     const no = flow()
-    await no.flow.remove('probe', 'Sonda')
-    assert.deepEqual(no.did, ['askRemove probe', 'ask extension-remove', 'cancel q'])
-    const yes = flow({ answers: ['remove'] })
-    const [, second] = await Promise.all([yes.flow.remove('probe', 'Sonda'), yes.flow.revert('probe')])
-    assert.deepEqual(yes.did, ['askRemove probe', 'ask extension-remove', 'remove q'])
+    assert.equal(await no.flow.ask(act, 'probe', 'Sonda'), undefined)
+    assert.deepEqual(no.did, [`open ${act} probe`, `ask extension-${act}`, 'cancel q'])
+    const yes = flow({ answers: [act] })
+    const [, second] = await Promise.all([yes.flow.ask(act, 'probe', 'Sonda'), yes.flow.ask('revert', 'probe', 'Sonda')])
+    assert.deepEqual(yes.did, [`open ${act} probe`, `ask extension-${act}`, 'confirm q'])
     assert.match(second!.text, /em andamento/)
-  })
-
-  test('the question that takes out is shown only when main opened it, and dropped when it could not be shown', async () => {
     const refused = flow({ refused: 'não abri' })
-    assert.deepEqual(await refused.flow.remove('probe', 'Sonda'), { tone: 'error', text: 'não abri' })
-    assert.deepEqual(refused.did, ['askRemove probe'])
+    assert.deepEqual(await refused.flow.ask(act, 'probe', 'Sonda'), { tone: 'error', text: 'não abri' })
+    assert.deepEqual(refused.did, [`open ${act} probe`])
     const f = flow()
     ;(f.flow as unknown as { host: InstallFlowHost }).host.ask = () => Promise.reject(new Error('sem janela'))
-    assert.match((await f.flow.remove('probe', 'Sonda'))!.text, /sem janela/)
-    assert.deepEqual(f.did, ['askRemove probe', 'cancel q'])
+    assert.match((await f.flow.ask(act, 'probe', 'Sonda'))!.text, /sem janela/)
+    assert.deepEqual(f.did, [`open ${act} probe`, 'cancel q'])
   })
 })
 

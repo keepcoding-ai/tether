@@ -1,10 +1,10 @@
-// The steps of installing, updating, going back and taking out an extension from outside, as the "Extensões" screen runs them:
+// The steps of installing, updating, turning on, going back and taking out an extension from outside, as the "Extensões" screen runs them:
 // pick a folder, see what main copied of it, confirm. Every way in ends in the same card, whose answer alone installs; a
 // folder given beforehand (a link, an agent) only saves picking it. One at a time: a second one waits for nobody and is
 // refused. Answers what the screen has to say, or nothing. No DOM here: the host asks and picks.
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
-import type { ExtensionInstallApi, InspectResult, InstallOutcome } from '../shared/extension-install.ts'
-import { installSituation, problemsSituation, removeSituation, sameText } from './extension-install-texts.ts'
+import type { ExtensionInstallApi, InspectResult, InstallOutcome, Question } from '../shared/extension-install.ts'
+import { installSituation, problemsSituation, questionSituation, sameText } from './extension-install-texts.ts'
 
 export interface InstallFlowHost {
   api: ExtensionInstallApi
@@ -33,24 +33,22 @@ export class InstallFlow {
   /** From the folder it came from; when that is gone, from one she picks. */
   update(id: string): Promise<FlowEnd | undefined> { return this.alone(() => this.see({ id })) }
 
-  revert(id: string): Promise<FlowEnd | undefined> { return this.alone(async () => this.end(await this.host.api.revert(id))) }
-
-  remove(id: string, displayName: string): Promise<FlowEnd | undefined> {
+  /** Turns it on, goes back to the version before or takes it out, when she says yes to the question of it. */
+  ask(act: Question['act'], id: string, displayName: string): Promise<FlowEnd | undefined> {
     return this.alone(async () => {
-      const asked = await this.host.api.askRemove(id)
-      if (!asked.ok) return this.end(asked)
-      return await this.saysYes(removeSituation(displayName), 'remove', asked.token) ? this.end(await this.host.api.remove(asked.token)) : undefined
+      const asked = await this.host.api.ask({ act, id })
+      return asked.ok ? this.answer(questionSituation(displayName, asked.question), act, asked.token) : this.end(asked)
     })
   }
 
   /**
-   * Whether she answered `yes` to what main opened under `token`. Anything else cancels it, a dialog that could not be shown
-   * included: main keeps the agents off this machine until it hears of it.
+   * Shows what main opened under `token` and does it when she answers `yes`. Anything else cancels it, a dialog that could not be
+   * shown included: main keeps the agents off this machine until it hears of it.
    */
-  private async saysYes(spec: DialogSpec, yes: string, token: string): Promise<boolean> {
+  private async answer(spec: DialogSpec, yes: string, token: string): Promise<FlowEnd | undefined> {
     let choice: string | undefined
     try { choice = (await this.host.ask(spec)).choice } finally { if (choice !== yes) await this.host.api.cancel(token) }
-    return choice === yes
+    return choice === yes ? this.end(await this.host.api.confirm(token)) : undefined
   }
 
   private async see(ask: { folder?: string; id?: string }): Promise<FlowEnd | undefined> {
@@ -61,7 +59,7 @@ export class InstallFlow {
       seen = await this.inspect({ id: ask.id, folder })
     }
     switch (seen.kind) {
-      case 'card': return await this.saysYes(installSituation(seen.card), 'install', seen.token) ? this.end(await this.host.api.confirm(seen.token)) : undefined
+      case 'card': return this.answer(installSituation(seen.card), 'install', seen.token)
       case 'problems': await this.host.ask(problemsSituation(seen)); return undefined
       case 'same': return { tone: 'info', text: sameText(seen) }
       case 'gone': return { tone: 'error', text: 'A pasta não existe mais.' }
