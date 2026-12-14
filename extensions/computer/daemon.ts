@@ -31,8 +31,8 @@ export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, REQUEST_STOP_TURN } from './wire.ts'
+export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, REQUEST_STOP_TURN } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -41,15 +41,37 @@ const slotIdArg = (a: Record<string, unknown>): string => {
 }
 const numArg = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
+/** The person ends the slot's active session (if any) and its turn goes back: what the pad's "Fechar" does to a live one. */
+function closeActive(sessions: ComputerSessions | undefined, control: ComputerControl | undefined, slotId: string, ids?: string[]): number {
+  const list = ids ?? ((): string[] => { const cur = sessions?.current(slotId); return cur === undefined ? [] : [cur] })()
+  const r = sessions?.closeByPerson(slotId, list) ?? { closed: 0, live: true }
+  if (r.live) control?.yieldTurn(slotId)
+  return r.closed
+}
+
 /** The pipe side of the control and the journal: the events and requests above. */
-export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slots'>, control: ComputerControl, journal: ComputerJournal, sessions?: ComputerSessions): IDisposable[] {
+export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slots'> & Partial<Pick<TetherDaemon, 'log'>>, control: ComputerControl, journal: ComputerJournal, sessions?: ComputerSessions): IDisposable[] {
   // One session's lines: by its id, or by time for an earlier one (sessions.ts legacy).
   const only = (a: Record<string, unknown>): LineFilter => (typeof a.session !== 'string' ? {} : sessions ? sessions.sessionFilter(a.session) : { session: a.session })
   return [
     control.onState(s => api.events.emit(EVENT_STATE, s)),
     control.onAction(a => api.events.emit(EVENT_ACTION, a)),
     api.requests.handle(REQUEST_STATUS, () => control.status()),
-    api.requests.handle(REQUEST_PAUSE, () => { control.pause(); return control.state() }),
+    api.requests.handle(REQUEST_PAUSE, args => {
+      const via = asRecord(args).via
+      const origin = via === 'pad' ? 'pelo pad' : via === 'shortcut' ? 'pelo atalho global' : 'de origem desconhecida'
+      const paused = control.pause()
+      api.log?.(`computer: pausa pedida ${origin}${paused ? '' : ' (já estava pausado)'}`)
+      return control.state()
+    }),
+    api.requests.handle(REQUEST_STOP_TURN, () => {
+      const holder = control.state().turn?.slotId
+      if (holder !== undefined) {
+        closeActive(sessions, control, holder)
+        control.markRefused(holder)
+      }
+      return control.state()
+    }),
     api.requests.handle(REQUEST_RESUME, () => { control.resume(); return control.state() }),
     api.requests.handle(REQUEST_SET_SERVE, async args => {
       const { slotId, on } = parseSetServe(args)
@@ -99,9 +121,7 @@ export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, ses
     api.requests.handle(REQUEST_CLOSE, args => {
       const a = asRecord(args)
       const slotId = slotIdArg(a)
-      const r = sessions.closeByPerson(slotId, idsOf(a))
-      if (r.live) control?.yieldTurn(slotId)
-      return { closed: r.closed }
+      return { closed: closeActive(sessions, control, slotId, idsOf(a)) }
     }),
     api.requests.handle(REQUEST_REOPEN, args => {
       const a = asRecord(args)

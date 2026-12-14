@@ -120,9 +120,13 @@ describe('computer control: asking the person instead of refusing', () => {
     assert.equal(t.control.state().turn?.slotId, 'B')
     assert.equal(t.q.asked.length, 1)
     t.control.done('B')
-    // Once B's hold lapses, A (idle too) is let in as well.
+    // Once B's hold lapses, A is still marked by the decline: it asks again, and only a "Liberar" lets it in.
     await t.k.advance(60_000)
-    await t.control.admit('A', t.h.probe)
+    const again = t.control.admit('A', t.h.probe)
+    await flush()
+    assert.equal(t.q.asked.length, 2)
+    t.q.asked[1]!.answer(grant())
+    await again
     assert.equal(t.control.state().turn?.slotId, 'A')
     t.control.done('A')
   })
@@ -237,5 +241,83 @@ describe('computer control: asking the person instead of refusing', () => {
     const res = await r
     assert.ok(!res.isError, String(res.content[0]?.text))
     assert.ok(calls.includes('key'), `the key reached the executor (${calls.join(',')})`)
+  })
+})
+
+describe('computer control: a declined slot stays refused until "Liberar"', () => {
+  /** A asks while her hands are on the mouse and she declines: A is marked, then her hands leave the mouse for good. */
+  async function declineA() {
+    const t = setup()
+    const first = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    t.q.asked[0]!.answer({ outcome: 'declined' })
+    assert.equal(await first, REFUSAL_DECLINED)
+    t.h.set(10 * 60_000)
+    await t.k.advance(5_000)
+    return t
+  }
+
+  test('declined, the person idle, a new session: A asks again, B passes without a question', async () => {
+    let session = 's1'
+    const t = setup({ session: () => session })
+    const first = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    t.q.asked[0]!.answer({ outcome: 'declined' })
+    assert.equal(await first, REFUSAL_DECLINED)
+    assert.equal(t.control.isRefused('A'), true)
+    t.h.set(10 * 60_000)
+    session = 's2'
+    await t.k.advance(5_000)
+    const again = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    assert.equal(t.q.asked.length, 2)
+    assert.equal(t.q.asked[1]!.slotId, 'A')
+    await t.control.admit('B', t.h.probe)
+    assert.equal(t.q.asked.length, 2)
+    t.q.asked[1]!.answer({ outcome: 'declined' })
+    assert.equal(await again, REFUSAL_DECLINED)
+  })
+
+  test('Liberar clears the mark: A then passes without a question while the person is idle', async () => {
+    const t = await declineA()
+    const again = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    assert.equal(t.q.asked.length, 2)
+    t.q.asked[1]!.answer(grant())
+    assert.equal(await again, 'ok')
+    assert.equal(t.control.isRefused('A'), false)
+    t.control.done('A')
+    await t.k.advance(10 * 60_000)
+    assert.equal(await outcome(t.control.admit('A', t.h.probe)), 'ok')
+    assert.equal(t.q.asked.length, 2)
+  })
+
+  test('forget clears the mark', async () => {
+    const t = await declineA()
+    t.control.forget('A')
+    assert.equal(t.control.isRefused('A'), false)
+    assert.equal(await outcome(t.control.admit('A', t.h.probe)), 'ok')
+    assert.equal(t.q.asked.length, 1)
+  })
+
+  test('markRefused marks a slot that never asked; its batch asks before taking the turn', async () => {
+    const t = setup()
+    t.h.set(10 * 60_000)
+    t.control.markRefused('A')
+    assert.equal(t.control.isRefused('A'), true)
+    const b = outcome(t.control.beginBatch('A'))
+    await flush()
+    assert.equal(t.q.asked.length, 1)
+    t.q.asked[0]!.answer({ outcome: 'declined' })
+    assert.equal(await b, REFUSAL_DECLINED)
+    assert.equal(t.control.state().turn, null)
+  })
+
+  test('a paused control refuses a marked slot before asking', async () => {
+    const t = await declineA()
+    t.control.pause()
+    assert.equal(await outcome(t.control.admit('A', t.h.probe)), REFUSAL_PAUSED)
+    assert.equal(await outcome(t.control.beginBatch('A')), REFUSAL_PAUSED)
+    assert.equal(t.q.asked.length, 1)
   })
 })
