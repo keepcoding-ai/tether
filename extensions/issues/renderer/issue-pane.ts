@@ -465,9 +465,9 @@ export class IssuePane {
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
   hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
 
-  /** Something is open for writing: a field (even empty), an item in edit, the vision or the workflow's rules. */
+  /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
   private editing(): boolean {
-    return (this.acts?.editing() ?? false) || (this.wf?.editing ?? false) || (this.vision?.element.querySelector('.is-ve') ?? null) !== null
+    return (this.acts?.editing() ?? false) || (this.wf?.editing ?? false) || (this.blocks?.editing !== undefined) || (this.descEdit !== undefined && !this.descEdit.done) || (this.vision?.element.querySelector('.is-ve') ?? null) !== null
   }
 
   /** Decides the form once for the header and the sections: the document's, unless something is open for writing. True: it changed. */
@@ -967,7 +967,7 @@ export class IssuePane {
       this.blocks = new Blocks({
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
-        say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible,
+        say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
       })
     }
@@ -1075,6 +1075,7 @@ export class IssuePane {
         reader.element.hidden = false
         this.descShown = undefined
         if (this.drawn) this.paintDescription(this.drawn)
+        this.settleForm()
       },
     })
   }

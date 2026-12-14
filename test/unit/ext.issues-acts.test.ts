@@ -410,6 +410,38 @@ describe('drafts', () => {
     assert.equal(f.pane.snapshot().light, true, 'cancelled: the light form enters')
   })
 
+  test('the form holds under the vision open (nothing typed yet) and settles when it is left', async () => {
+    const scene = new Scene('a')
+    scene.description = '## Visão\n\nAnotar sem perder o que eu fazia.\n\n- v1: Abro de qualquer guia\n'
+    scene.act((d, st) => addDeliverables(d, [{ text: 'Entrega', why: 'v1' }], st))
+    const r = await setupActs(scene)
+    const vision = (): FNode => r.el.querySelectorAll('.is-sec').find((e) => e.dataset.sec === 'vision')!
+    assert.equal(r.pane.snapshot().light, true)
+    vision().querySelector('.is-ve-p')!.fire('click')
+    assert.ok(vision().querySelector('.is-ve') !== null, 'the writing is open')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    vision().querySelectorAll('[data-ve]').find((b) => b.dataset.ve === 'cancel')!.fire('click')
+    assert.equal(r.pane.snapshot().light, false, 'left: the right form enters')
+  })
+
+  test('the form holds under the rules of the workflow open, and settles when they are cancelled', async () => {
+    const scene = new Scene('a')
+    scene.ask('Qual planta?')
+    const r = await setupActs(scene)
+    assert.equal(r.pane.snapshot().light, true)
+    more(r)
+    r.menuRow('issues.wf-write').run()
+    assert.equal(r.pane.workflowState().editing, true)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    r.el.querySelectorAll('[data-wf]').find((b) => b.dataset.wf === 'cancel')!.fire('click')
+    assert.equal(r.pane.workflowState().editing, false)
+    assert.equal(r.pane.snapshot().light, false, 'cancelled: the right form enters')
+  })
+
   test('a draft is not lost when the section is folded and opened again', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
