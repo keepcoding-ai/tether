@@ -3,13 +3,16 @@
 // with what was agreed, and the person never writes the same answer twice: in the conversation and then in the question's field.
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import type { DeliveryReceipt } from '../../../src/daemon/door/types.ts'
+import { linkify } from '../../../app/shared/linkify.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
-import { IssueError, issueUrl, parseIssueRef, USER, type Who } from '../rules.ts'
+import { IssueError, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
-/** A link to a question, as a citation carries it. */
-const QUESTION_LINK = /tether:\/\/issue\/[A-Za-z0-9_-]+\?item=q\d+/g
+/** The questions a line links to, as a citation carries them. */
+const questionsIn = (line: string): { id: string; item: string }[] =>
+  !line.includes('tether://issue/') ? [] : linkify(line, { os: 'windows', find: ['url'] }).flatMap((p) =>
+    (p.kind === 'link' && p.target.kind === 'issue' && p.target.item !== undefined && ITEM_ID_RE.test(p.target.item) && listOf(p.target.item) === 'questions' ? [{ id: p.target.id, item: p.target.item }] : []))
 /** The most questions of one speech that get their note. */
 const MOST_NOTED = 3
 
@@ -24,21 +27,22 @@ export function settleNote(number: number, item: string, tools: boolean): string
  * one whose issue cannot be read, comes back as it was. Only the owner costs a reading from disk: who owns is in memory.
  */
 export async function withQuestionNotes(ctx: IssuesCtx, agent: string, body: string, tools: boolean): Promise<string> {
-  const links = [...new Set(body.match(QUESTION_LINK) ?? [])].slice(0, MOST_NOTED)
-  if (links.length === 0) return body
+  const lines = body.split('\n').map((line) => ({ line, cited: questionsIn(line) }))
+  const cited = new Map(lines.flatMap((l) => l.cited).map((q) => [issueUrl(q.id, q.item), q]))
+  if (cited.size === 0) return body
   const mine = new Set((await ctx.store.list({ owner: agent, limit: 200 })).issues.map((s) => s.id))
   const notes = new Map<string, string>()
-  for (const link of links) {
-    const ref = parseIssueRef(link)
-    if (ref.id === undefined || ref.item === undefined || !mine.has(ref.id)) continue
-    const { issue, doc } = await ctx.store.get(ref.id)
-    if (doc.questions.some((q) => q.id === ref.item && q.state === 'open')) notes.set(link, settleNote(issue.number, ref.item, tools))
+  for (const [url, { id, item }] of [...cited].slice(0, MOST_NOTED)) {
+    if (!mine.has(id)) continue
+    const { issue, doc } = await ctx.store.get(id)
+    if (doc.questions.some((q) => q.id === item && q.state === 'open')) notes.set(url, settleNote(issue.number, item, tools))
   }
   if (notes.size === 0) return body
-  return body.split('\n').flatMap((line) => {
-    const told = (line.match(QUESTION_LINK) ?? []).flatMap((l) => { const n = notes.get(l); notes.delete(l); return n === undefined ? [] : [n] })
-    return [line, ...told]
-  }).join('\n')
+  return lines.flatMap(({ line, cited: here }) => [line, ...here.flatMap((q) => {
+    const url = issueUrl(q.id, q.item), note = notes.get(url)
+    notes.delete(url)
+    return note === undefined ? [] : [note]
+  })]).join('\n')
 }
 
 /** What became of the person's word: `unsent`, it is written in the agent's box and was not sent. */
