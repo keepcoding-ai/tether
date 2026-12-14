@@ -14,22 +14,15 @@
 import { isAbsolute, resolve } from 'node:path'
 import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { cardOf, plainName, type AlsoOn, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
-import type { ProductExtensions } from '../shared/ext-product.ts'
-import { resolveExtensions, turnedOnWith, type ExtensionChoices, type ExtensionContext } from '../shared/ext-state.ts'
+import { alsoOnOf, cardOf, plainName, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { resolveExtensions } from '../shared/ext-state.ts'
 import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
 import { ExtensionFolder, InstallError, installMessage, type StagedExtension } from '../../src/core/extension-install.ts'
 import type { InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import type { Executor } from '../../src/exec/executor.ts'
 
-/** What is on and off as settings.json has it now, over the catalog this app started with. */
-export interface ChoicesNow extends ExtensionContext {
-  catalog: readonly ExtensionManifest[]
-  choices: ExtensionChoices
-  product: ProductExtensions
-  /** The tether turned these off, for a fault. */
-  faults: readonly string[]
-}
+/** Over the catalog this app started with. */
+export interface ChoicesNow extends CatalogChoices { catalog: readonly ExtensionManifest[] }
 
 export interface ExtensionInstallDeps {
   home: string
@@ -129,11 +122,8 @@ export class ExtensionInstall {
 
   /** What turning `manifest` on would turn on besides it, with it in its place in the next start's catalog. */
   private wouldTurnOn(manifest: ExtensionManifest): AlsoOn[] {
-    const { catalog, choices, product, faults, ...ctx } = this.deps.choices()
-    const next = [...this.nextCatalog(catalog).filter(m => m.id !== manifest.id), manifest]
-    return turnedOnWith(next, choices, product, manifest.id, ctx).map(({ id, refused }): AlsoOn => ({
-      id, displayName: next.find(m => m.id === id)!.displayName, ...(refused ? { off: faults.includes(id) ? 'fault' : 'person' } : {}),
-    }))
+    const now = this.deps.choices()
+    return alsoOnOf(manifest.id, { ...now, catalog: [...this.nextCatalog(now.catalog).filter(m => m.id !== manifest.id), manifest] })
   }
 
   /** Whether the person has it on, whatever it lacks to run. */

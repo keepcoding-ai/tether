@@ -34,7 +34,9 @@ const capped = (lines: string[], max: number): string[] => (lines.length <= max 
 const accessLine = (text: string): string => `• ${plainText(text, TEXT_MAX)}`
 
 const TURNED_OFF: Readonly<Record<NonNullable<AlsoOn['off']>, string>> = { person: ', que você desligou', fault: ', que o Tether desligou por falha' }
-const alsoOnLine = ({ id, displayName, off }: AlsoOn): string => `• ${plainName(displayName, id)} (${plainText(id, NAME_MAX)})${off ? TURNED_OFF[off] : ''}`
+const alsoOnText = ({ id, displayName, off }: AlsoOn): string => `${plainName(displayName, id)} (${plainText(id, NAME_MAX)})${off ? TURNED_OFF[off] : ''}`
+/** By the switch of one that is off; each is apart from the next, so a mark is of the one it follows alone. */
+export const switchAlsoOn = (list: readonly AlsoOn[]): string => `Ligar também liga: ${list.map(alsoOnText).join('; ')}.`
 
 /** What an update changes in where it runs and in what its author says it uses. */
 function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>): string[] {
@@ -71,7 +73,7 @@ export function installSituation(card: ExtensionCard): DialogSpec {
       { title: 'Pasta de origem', lines: [plainText(card.source, PATH_MAX)] },
       ...(from ? [{ title: 'O que muda', lines: changesOf(card, from) }] : []),
       // Every one of them: there are no more than the catalog has.
-      ...(card.alsoOn?.length ? [{ title: 'Também liga:', lines: card.alsoOn.map(alsoOnLine) }] : []),
+      ...(card.alsoOn?.length ? [{ title: 'Também liga:', lines: card.alsoOn.map(x => `• ${alsoOnText(x)}`) }] : []),
       { title: 'Onde roda', lines: ORDER.filter(h => card.hosts.includes(h)).map(h => WHERE[h]) },
       { title: 'O que acrescenta', lines: [addsText(card.adds)] },
       { title: 'O autor diz que ela usa:', lines: capped(card.access.map(accessLine), ACCESS_LINES) },

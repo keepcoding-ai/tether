@@ -183,7 +183,7 @@ import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
 import { menuRowName } from './menu-row-name.ts'
-import { extensionRows, nextCatalog } from './extensions-list.ts'
+import { extensionRows, nextCatalog, withAlsoOn } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
@@ -6651,8 +6651,9 @@ const extensionsHost: ExtensionsHost = {
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
     // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
     const offered = extensionCatalog().filter(m => !m.devOnly || main.fromSource !== false)
-    const next = resolveExtensions(nextCatalog(extensionCatalog(), outside), main.choices, PRODUCT_EXTENSIONS)
-    return extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside)
+    const now = { catalog: nextCatalog(extensionCatalog(), outside), choices: main.choices, product: PRODUCT_EXTENSIONS, faults: main.external?.faults.map(f => f.id) ?? [], fromSource: main.fromSource }
+    const next = resolveExtensions(now.catalog, now.choices, now.product)
+    return withAlsoOn(extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside), now)
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),

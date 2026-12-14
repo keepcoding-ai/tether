@@ -139,7 +139,7 @@ export class ExtensionsPanel implements IContentRenderer {
       ? '<p class="ext-empty dim">Nenhuma extensão instalada ainda. Os recursos que virarem extensão aparecem aqui.</p>'
       : this.last.map(r => {
         const state = stateText(r)
-        const describedBy = [state && this.textId(r, 'state'), r.reason && this.textId(r, 'reason'), r.pending && this.textId(r, 'pending')].filter(Boolean).join(' ')
+        const describedBy = [state && this.textId(r, 'state'), r.alsoOn && this.textId(r, 'also-on'), r.reason && this.textId(r, 'reason'), r.pending && this.textId(r, 'pending')].filter(Boolean).join(' ')
         return `<div class="ext-row" role="listitem" data-ext="${esc(r.key)}" data-state="${r.state}">
   <div class="ext-main"><span class="ext-name">${esc(r.displayName)}</span> <code class="ext-id">${esc(r.id)}</code>${r.outside ? ' <span class="ext-outside">De fora</span>' : ''}${r.version ? ` <span class="ext-version dim">v${esc(r.version)}</span>` : ''}</div>
   ${r.description ? `<div class="ext-desc dim">${esc(r.description)}</div>` : ''}
@@ -147,6 +147,7 @@ export class ExtensionsPanel implements IContentRenderer {
   ${r.outside?.source ? `<div class="ext-source dim">Pasta de origem: ${esc(r.outside.source)}</div>` : ''}
   ${state ? `<span class="ext-state" id="${esc(this.textId(r, 'state'))}">${esc(state)}</span>` : ''}
   ${r.choosable ? `<button type="button" class="ext-toggle" role="switch" data-ext="${esc(r.id)}" aria-checked="${r.wanted}" aria-label="${esc(r.displayName)}"${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ''}>${r.wanted ? 'Ligada' : 'Desligada'}</button>` : ''}
+  ${r.alsoOn ? `<div class="ext-also-on" id="${esc(this.textId(r, 'also-on'))}">${esc(r.alsoOn)}</div>` : ''}
   ${r.reason ? `<div class="ext-reason" id="${esc(this.textId(r, 'reason'))}">${esc(r.reason)}</div>` : ''}
   ${r.pending ? `<div class="ext-pending" id="${esc(this.textId(r, 'pending'))}">${esc(r.pending)}</div>` : ''}
 </div>`
@@ -177,7 +178,7 @@ export class ExtensionsPanel implements IContentRenderer {
   }
 
   /** The id of one of the texts that describe the row's switch. */
-  private textId(r: ExtensionRow, text: 'state' | 'reason' | 'pending'): string { return `ext-${text}-${this.id}-${r.key}` }
+  private textId(r: ExtensionRow, text: 'state' | 'also-on' | 'reason' | 'pending'): string { return `ext-${text}-${this.id}-${r.key}` }
 
   /** What the e2e reads. */
   snapshot(): { id: string; rows: ExtensionRow[] } { return { id: this.id, rows: this.last } }

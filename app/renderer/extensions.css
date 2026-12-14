@@ -27,7 +27,7 @@
 .ext-pane .ext-state + .ext-toggle { top: 34px; }
 .ext-pane .ext-toggle[aria-checked="true"] { border-color: var(--accent); color: var(--accent); }
 .ext-pane .ext-toggle:hover { background: var(--bg-hover); }
-.ext-pane .ext-reason { font-size: 12px; overflow-wrap: anywhere; }
+.ext-pane :is(.ext-also-on, .ext-reason) { font-size: 12px; overflow-wrap: anywhere; }
 .ext-pane .ext-row:is([data-state="failed"], [data-state="unloaded"], [data-state="fault"]) .ext-reason { color: var(--err); }
 .ext-pane .ext-pending { font-size: 12px; color: var(--warn); }
 .ext-pane .ext-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px; }

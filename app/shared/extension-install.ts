@@ -3,9 +3,27 @@
 // back the card's token, good for one use, never a path. Pure.
 import type { ExtensionManifest, Host } from '../../extensions/types.ts'
 import type { ManifestProblem } from './ext-manifest.ts'
+import type { ProductExtensions } from './ext-product.ts'
+import { turnedOnWith, type ExtensionChoices, type ExtensionContext, type ExtensionNode } from './ext-state.ts'
 
 /** One that confirming turns on besides the one of the card. `off`: who had turned it off, the person or the tether, for a fault. */
 export interface AlsoOn { id: string; displayName: string; off?: 'person' | 'fault' }
+
+/** What is on and off as settings.json has it now, over a catalog. */
+export interface CatalogChoices extends ExtensionContext {
+  catalog: readonly (ExtensionNode & { displayName: string })[]
+  choices: ExtensionChoices
+  product: ProductExtensions
+  /** The tether turned these off, for a fault. */
+  faults: readonly string[]
+}
+
+/** What turning `id` on would turn on besides it. */
+export function alsoOnOf(id: string, { catalog, choices, product, faults, ...ctx }: CatalogChoices): AlsoOn[] {
+  return turnedOnWith(catalog, choices, product, id, ctx).map(({ id: x, refused }): AlsoOn => ({
+    id: x, displayName: catalog.find(m => m.id === x)!.displayName, ...(refused ? { off: faults.includes(x) ? 'fault' : 'person' } : {}),
+  }))
+}
 
 /** What the person is asked to confirm: read from the copy, not from the folder she picked. The texts are the author's, as written. */
 export interface ExtensionCard {
