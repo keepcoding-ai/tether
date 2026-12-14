@@ -1,0 +1,15 @@
+/* The popup of a view over the screen (popup-head.ts): the drawer, the peek card, the docked quick view, the image viewer.
+   One frame (10px, the drawer's shadow, the card's background), one 34px header, one close button: <kbd>key</kbd> + ✕. */
+.pop-frame { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--drawer-shadow); overflow: hidden; }
+.pop-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 34px; box-sizing: border-box; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-3); color: var(--fg); font-size: 13px; }
+.pop-title { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: baseline; overflow: hidden; white-space: nowrap; }
+.pop-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pop-detail { margin-left: 6px; color: var(--fg-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.pop-close { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: 12px var(--ui); cursor: pointer; }
+.pop-close:hover { background: var(--bg-hover); }
+.pop-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pop-close.solo { width: 24px; padding: 0; justify-content: center; }
+.pop-close .pop-key { font: 11px var(--mono, ui-monospace, Consolas, monospace); color: var(--fg-dim); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; line-height: 16px; }
+.pop-close .pop-key[hidden] { display: none; }
+.pop-close .pop-x { display: inline-flex; }
+.pop-close .pop-x .ph, .pop-close .pop-x svg { width: 14px; height: 14px; }

@@ -280,7 +280,7 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
     await shots.first().focus()
     await page.keyboard.press('Enter')
     await waitView('opened by Enter', x => x.viewer?.name === 'grafico.png' && x.viewer.state === 'ready')
-    assert.equal((await view())!.viewer!.focus, 'ch-act ch-vclose', 'the focus goes into the viewer, on the close button')
+    assert.equal((await view())!.viewer!.focus, 'pop-close ch-vclose', 'the focus goes into the viewer, on the close button')
     await page.keyboard.press('Escape')
     await pane.locator('.ch-viewer').waitFor({ state: 'detached' })
     assert.deepEqual(await active(), { cls: 'ch-shot', name: 'grafico.png' })
