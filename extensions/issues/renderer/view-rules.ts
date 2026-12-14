@@ -65,6 +65,9 @@ export function formOf(doc: IssueDocument, held: boolean | undefined, editing: b
 
 // ---- header ----------------------------------------------------------------------------------
 
+/** A header part of an open issue: every HeaderPart but the closed one. */
+export type OpenPart = Exclude<HeaderPart, { kind: 'closed' }>
+
 export type HeaderPart =
   /** "com você: 2 perguntas, 1 entrega"; `count` is the short form for a narrow tab. */
   | { kind: 'with-you'; text: string; count: number }
@@ -105,8 +108,8 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
 }
 
 /** The parts of an open issue's header, from its Summary alone ("com você", what is done or the pause, who checks, or "Nada em curso."); the header and the channel strip both say this. */
-export function openPartsOf(s: Summary): HeaderPart[] {
-  const parts: HeaderPart[] = []
+export function openPartsOf(s: Summary): OpenPart[] {
+  const parts: OpenPart[] = []
   const deliveries = s.to === USER ? s.delivered : 0
   if (s.withYou > 0) {
     const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
