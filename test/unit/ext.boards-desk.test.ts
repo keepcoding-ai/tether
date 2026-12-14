@@ -3,7 +3,7 @@
 // some place follows its desk.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { HERE, NONE, currentDesk, followsPlace, issueDesk, passesDesk } from '../../extensions/boards/desk-rules.ts'
+import { HERE, NONE, bornInDesk, currentDesk, followsPlace, issueDesk, passesDesk } from '../../extensions/boards/desk-rules.ts'
 import { conds, lineOf, passes, type Filter } from '../../extensions/boards/filter-rules.ts'
 import { PlaceDesks, type DeskSource } from '../../extensions/boards/renderer/place-desks.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
@@ -28,6 +28,27 @@ describe('the current desk of a place', () => {
     assert.equal(followsPlace({ desk: [HERE] }, 'd_p'), false)
     assert.equal(followsPlace({ desk: ['d_1'] }, undefined), false)
     assert.equal(followsPlace({}, undefined), false)
+  })
+})
+
+describe('a board born in a desk', () => {
+  const desks = ['d_1', 'd_2']
+  const panes: Record<string, string | undefined> = { 'pad-d1': 'd_1', 'pad-global': undefined, 'browser-tab': 'd_browser', 'drawer-tab': 'drawer' }
+  const deskOf = (id: string): string | undefined => panes[id]
+  test('beside a pane of a desk pad it is born in that desk', () => {
+    assert.equal(bornInDesk({ reference: 'pad-d1', deskId: 'd_2' }, deskOf, desks), true, 'the reference knows the pad; deskId does not count')
+  })
+  test('beside a pane of the global pad it is not, whatever place.deskId says', () => {
+    assert.equal(bornInDesk({ reference: 'pad-global', deskId: 'd_1' }, deskOf, desks), false)
+  })
+  test('a system desk or the drawer are not desks with issues', () => {
+    assert.equal(bornInDesk({ reference: 'browser-tab' }, deskOf, desks), false)
+    assert.equal(bornInDesk({ reference: 'drawer-tab' }, deskOf, desks), false)
+    assert.equal(bornInDesk({ deskId: 'drawer' }, deskOf, desks), false)
+  })
+  test('with no reference only the place\'s desk id counts', () => {
+    assert.equal(bornInDesk({ deskId: 'd_2' }, deskOf, desks), true)
+    assert.equal(bornInDesk({}, deskOf, desks), false)
   })
 })
 

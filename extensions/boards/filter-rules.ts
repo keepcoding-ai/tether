@@ -59,6 +59,14 @@ export function dirName(path: string): string {
 export const emptyFilter = (): Filter => ({})
 /** The filter of a new board: "em aberto". */
 export const defaultFilter = (): Filter => ({ mom: [...OPEN_STAGES] })
+/** The filter of a new board at birth: "desta mesa" alone when it is born in a desk (not "em aberto" too), "em aberto" outside one. Only birth reads it: a stored board never changes. */
+export const newBoardFilter = (inDesk: boolean): Filter => (inDesk ? { desk: [HERE] } : defaultFilter())
+
+/** The desk of the place is the only condition (what a board born in a desk holds). */
+export const onlyThisDesk = (f: Filter): boolean => {
+  const held = conds(f)
+  return held.length === 1 && held[0] === 'desk' && f.desk?.length === 1 && f.desk[0] === HERE
+}
 
 /** Lower case, no accents, no edge space: what the word search compares. */
 export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
