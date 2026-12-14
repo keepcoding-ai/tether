@@ -253,6 +253,7 @@ export function activate(ui: TetherUi): Disposable[] {
       open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how }) },
       openFolder: (path) => ui.shell.openPath(path),
     },
+    freeze: () => ui.surfaces.freezeWhile('issue-folder'),
     saved: () => { ui.layout.scheduleSave() },
     now: () => Date.now(),
   }

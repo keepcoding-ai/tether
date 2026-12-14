@@ -70,7 +70,7 @@ describe('the table', () => {
     for (const g of ['identity', 'talk', 'set', 'new', 'sleep', 'folder', 'people', 'channel', 'desk', 'workflow']) assert.ok((count.get(g) ?? 0) <= MAX_LOOSE + 6, `${g}`)
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'new').map(([id]) => id), ['issues.mine', 'issues.attach'])
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'sleep').map(([id]) => id), ['issues.suspend', 'issues.hibernate', 'issues.resume'])
-    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.copy-link', 'issues.activity', 'issues.swf-copy'])
+    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.folder', 'issues.copy-link', 'issues.activity', 'issues.swf-copy'])
     assert.equal(tabGroupOf('issues.mine'), 'new')
     assert.equal(tabGroupOf('issues.rename'), undefined)
   })
@@ -178,7 +178,7 @@ describe('the issue\'s menu, state by state', () => {
     assert.deepEqual(kids('issues.channel'), ['issues.channel-swap', 'issues.channel-unlink'])
     assert.deepEqual(kids(groupId('Novo')), ['issues.mine', 'issues.attach'])
     assert.deepEqual(kids(groupId('Dormir')), ['issues.suspend', 'issues.hibernate'])
-    assert.deepEqual(kids(groupId('Pasta e link')).filter((x) => x !== ''), ['issues.copy-link', 'issues.activity', 'pane.copy-link'])
+    assert.deepEqual(kids(groupId('Pasta e link')).filter((x) => x !== ''), ['issues.folder', 'issues.copy-link', 'issues.activity', 'pane.copy-link'])
   })
 
   test('the closed issue shows "Reabrir a issue" in the block of Etiquetas, not last', async () => {

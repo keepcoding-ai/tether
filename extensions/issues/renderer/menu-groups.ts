@@ -52,6 +52,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.suspend': 'sleep',
   'issues.hibernate': 'sleep',
   'issues.resume': 'sleep',
+  'issues.folder': 'folder',
   'issues.copy-link': 'folder',
   'issues.activity': 'folder',
   'issues.close': 'last',

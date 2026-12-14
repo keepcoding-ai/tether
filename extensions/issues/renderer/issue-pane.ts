@@ -11,6 +11,7 @@ import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { AttachSection, trackFileDrag } from './attachments.ts'
+import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
@@ -92,6 +93,8 @@ export interface IssueHost {
   markdown(onPress?: () => void): Promise<MarkdownReader>
   /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
   editors?: { slot: EditorSlot; factory: EditorFactory }
+  /** Holds the shown web surfaces still under a modal window (the window "Pasta da issue"), until disposed. */
+  freeze?(): { dispose(): void }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
   files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string, how: LinkHow): void; mac?: boolean; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
@@ -265,6 +268,8 @@ export class IssuePane {
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
   private attach: AttachSection | undefined
+  /** The window "Pasta da issue", while it is open. */
+  private folderWin: IssueFolder | undefined
   private attachDrawn: IssueDocument['attachments']
   /** The workflow's section (made the first time the issue has rules or the person writes them) and its gestures. */
   private wf: WorkflowSection | undefined
@@ -367,7 +372,7 @@ export class IssuePane {
       openActivity: () => { this.toggleActivity(true) },
       showDescription: () => { this.wantDescription() },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
-      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
+      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() }, openFolderWindow: () => { this.openFolderWindow() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
       editVision: (topic) => { this.sections?.editVision(topic) },
     })
@@ -453,6 +458,7 @@ export class IssuePane {
     this.ref?.dispose()
     this.blocks?.dispose()
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
+    this.folderWin?.close()
     this.attach?.dispose()
     this.wf?.dispose()
     this.sections?.dispose()
@@ -650,6 +656,7 @@ export class IssuePane {
       this.drawn = doc
       this.drawnSummary = doc.summary
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
+      this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
       this.acts?.sync(doc)
     }
@@ -1052,6 +1059,22 @@ export class IssuePane {
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
+  /** "Abrir a pasta da issue": the window of `issue.md` and the attachments (one at a time; a file chosen does what a click on its name does). */
+  private openFolderWindow(): void {
+    const f = this.host.files
+    const doc = this.ref?.state().doc
+    const attach = this.attach
+    if (!f || !doc || !attach || this.folderWin?.isOpen) return
+    this.folderWin = openIssueFolder({
+      freeze: () => this.host.freeze?.() ?? { dispose: () => {} },
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)),
+      now: () => this.host.now(), mac: f.mac === true,
+      backToIssue: () => { this.element.focus({ preventScroll: true }) },
+      openFile: (name) => { void attach.open(name, 'peek') },
+      openFolder: () => { void attach.folder() },
+    }, doc.summary.title, doc.attachments, () => { this.folderWin = undefined })
+  }
+
   attachPaths(paths: readonly string[]): Promise<void> { return this.attach?.attachPaths(paths) ?? Promise.resolve() }
 
   /** The description in the editor: it takes the one live editor of the window, and saves as the blocks do. */

@@ -96,6 +96,8 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The window "Pasta da issue" (the menu's "Abrir a pasta da issue"). */
+  openFolderWindow?(): void
   /** The issue's channel comes into view (the flip, when it is offered); undefined: there is no way to it now. */
   goChannel?(): (() => void) | undefined
   /** The issue's channel opens in a panel at the right of this tab, which stays in sight; undefined: this place has no way to do it (or the channel is not open). */
@@ -980,6 +982,7 @@ export class Acts implements RowActs {
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
+      ...(this.host.openFolderWindow ? [grouped<ActMenuRow>({ id: 'issues.folder', icon: 'folder-open', label: 'Abrir a pasta da issue', run: () => { this.host.openFolderWindow!() } })] : []),
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
