@@ -41,7 +41,7 @@ const submit = () => {
   line = ''
   if (text) {
     n++
-    history.push(`ok ${n}`)
+    history.push(`ok ${n}: ${text.replace(/\s+/g, " ")}`)
     append({ type: 'user', uuid: `typed-${n}`, timestamp: new Date().toISOString(), message: { role: 'user', content: text } })
     // The card comes a moment after the submit (the box was seen to let the line go), then a line of the agent's grows the transcript.
     if (/^pergunta/i.test(text)) setTimeout(() => {

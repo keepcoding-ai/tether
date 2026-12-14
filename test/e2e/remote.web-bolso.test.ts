@@ -362,6 +362,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await eventually(async () => readFileSync(transcript, 'utf8').includes('"content":"olá do celular"'), 15_000, 'the agent received the text (its transcript has it)')
     // The same conversation on the PC: the agent's pane took the line as typed there (its terminal counts one more turn).
     await eventually(async () => (await turnsOnTerminal()) === turns + 1, 15_000, 'one more turn on the terminal')
+    await eventually(async () => (await terminal()).includes('olá do celular'), 15_000, 'the literal text on the PC terminal')
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('olá do celular')), 15_000, 'the text in the conversation, as the person\'s')
 
     await sendDirect('pergunta: qual cor?')
@@ -525,6 +526,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await sendDirect('agora do tablet')
     await eventually(async () => readFileSync(transcript, 'utf8').includes('"content":"agora do tablet"'), 15_000, 'the agent received the text')
     await eventually(async () => (await turnsOnTerminal()) === turns + 1, 15_000, 'one more turn on the terminal')
+    await eventually(async () => (await terminal()).includes('agora do tablet'), 15_000, 'the literal text on the PC terminal')
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('agora do tablet')), 15_000, 'the text in the conversation')
 
     await sendDirect('pergunta: e no tablet?')
