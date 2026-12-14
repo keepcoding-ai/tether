@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -70,6 +70,8 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-close-btn-'))
+  // Drawer 3 has F3 as its own key: the popup's chip reads "F3" (the person's screenshot).
+  writeFileSync(join(home, 'keybindings.json'), JSON.stringify([{ key: 'f3', command: 'drawer.toggle.3' }]))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -102,6 +104,13 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
     assert.ok(await px.locator('svg').count() > 0, 'the popup\'s ✕ is drawn')
     assert.equal(await page.locator(`${popup} .popup-head .popup-key`).count(), 1, 'the key chip stays beside it')
     await px.click()
+    await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
+
+    // 2b. drawer 3 by its own key F3: the chip reads "F3" and the ✕ beside it closes the popup.
+    await page.keyboard.press('F3')
+    await page.waitForSelector(popup)
+    assert.equal(await page.locator(`${popup} .popup-head .popup-key`).innerText(), 'F3')
+    await page.locator(`${popup} .popup-head .popup-x`).click()
     await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
 
     // 3. the quick view card: the ✕ in its header closes it.
