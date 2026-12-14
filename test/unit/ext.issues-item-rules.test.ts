@@ -29,6 +29,20 @@ describe('questions', () => {
     assert.throws(() => resolveQuestion(again, { item: 'q1', reopen: true }, BIA), code('bad-state', /em aberto, de ana/))
     assert.throws(() => resolveQuestion(done, { item: 'q1', reopen: true, answer: 'x' }, BIA), code('bad-arg'))
   })
+  test('the person answers again a resolved question in one act and one entry; an agent is refused with the same words; open or empty is refused', () => {
+    const asked = askQuestion(empty, { question: 'Qual banco?' }, ANA).doc
+    const done = resolveQuestion(asked, { item: 'q1', answer: 'pg' }, BIA).doc
+    const r = resolveQuestion(done, { item: 'q1', answer: ' sqlite,\nque já está aqui ', reopen: true }, GUGA)
+    ItemsDoc.parse(r.doc)
+    const q = r.doc.questions[0]!
+    assert.deepEqual([q.state, q.answer, q.resolvedBy, q.resolvedByName, q.resolvedAt], ['resolved', 'sqlite,\nque já está aqui', 'user', 'Guga', GUGA.at])
+    assert.equal(r.doc.rev, done.rev + 1, 'one write')
+    assert.deepEqual(r.entries.map((e) => [e.act, e.item, e.text]), [['resolve', 'q1', 'respondeu de novo a pergunta "Qual banco?", no lugar da resposta de bia: sqlite,\nque já está aqui']])
+    assert.match(resolveQuestion(r.doc, { item: 'q1', answer: 'pg', reopen: true }, GUGA).entries[0]!.text, /no lugar da resposta anterior: pg$/)
+    assert.throws(() => resolveQuestion(done, { item: 'q1', answer: 'x', reopen: true }, ANA), code('bad-arg', /^q1: answer e reopen juntos se contradizem; reabra primeiro e responda depois$/))
+    assert.throws(() => resolveQuestion(asked, { item: 'q1', answer: 'x', reopen: true }, GUGA), code('bad-state', /em aberto/))
+    assert.throws(() => resolveQuestion(done, { item: 'q1', answer: '  ', reopen: true }, GUGA), code('empty-text'))
+  })
   test('anyone resolves, the answer is optional; nine options are too many; a wrong id is named', () => {
     const asked = askQuestion(empty, { question: 'q?' }, GUGA).doc
     assert.equal('answer' in resolveQuestion(asked, { item: 'q1' }, BIA).doc.questions[0]!, false)

@@ -336,6 +336,7 @@ export const ARGS = {
     milestone: z.string().optional(), done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
+  /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
   deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional() }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),

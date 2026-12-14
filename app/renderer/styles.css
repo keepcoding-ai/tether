@@ -1229,7 +1229,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 :is(#ctx-menu, #app-menu) li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 4px; cursor: pointer; outline: none; font-size: 12.5px; }
 :is(#ctx-menu, #app-menu) li .ph { width: 15px; height: 15px; color: var(--fg-dim); }
-:is(#ctx-menu, #app-menu) li:hover, :is(#ctx-menu, #app-menu) li:focus { background: var(--bg-hover-2); }
+/* One lit row: the focused one. The focus goes with the pointer (menu-submenus.ts followPointer), so the row under it is that one. */
+:is(#ctx-menu, #app-menu) li:focus { background: var(--bg-hover-2); }
 :is(#ctx-menu, #app-menu) li[aria-disabled="true"] { opacity: .5; cursor: default; }
 :is(#ctx-menu, #app-menu) li[aria-disabled="true"]:hover { background: none; }
 /* The name of a hidden group inside "Ocultos ›": it carries the group's marks and runs nothing. */

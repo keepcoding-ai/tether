@@ -100,7 +100,7 @@ export interface ActPlan { text: string; who: string; steps: Step[]; of: number 
 
 export type BatchKind = 'tag' | 'desk' | 'owner' | 'hand' | 'close' | 'suspend'
 export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' | 'monitor' | 'pause' }[] = [
-  { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'hand', label: 'Entregar a…', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
+  { kind: 'tag', label: 'Etiqueta', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'hand', label: 'Entregar a…', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
   { kind: 'suspend', label: 'Suspender', icon: 'pause' },
 ]
 
@@ -154,7 +154,7 @@ export function planTag(xs: readonly Summary[], tag: string, add: boolean): ActP
   if (ys.length === 0) return undefined
   const who = whoOf(ys, xs.length)
   return {
-    text: `Tag “${tag}” ${add ? 'posta em' : 'tirada de'} ${who}`, who, of: xs.length,
+    text: `Etiqueta “${tag}” ${add ? 'posta em' : 'tirada de'} ${who}`, who, of: xs.length,
     steps: ys.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'tags', tags: add ? [...s.tags, tag] : s.tags.filter((t) => t !== tag) }, back: { issue: s.id, do: 'tags', tags: [...s.tags] } })),
   }
 }
@@ -211,7 +211,7 @@ export function joinPlans(prev: ActPlan, next: ActPlan): ActPlan {
   }
   const steps = [...at.values()]
   const who = steps.length === 1 ? (next.steps.length === 1 ? next.who : prev.who) : `${steps.length} issues`
-  return { text: `Tags mudadas: ${who}`, who, steps, of: Math.max(prev.of, next.of) }
+  return { text: `Etiquetas mudadas: ${who}`, who, steps, of: Math.max(prev.of, next.of) }
 }
 
 /** What is said when some steps failed: the ones that went stay, the others are told. */

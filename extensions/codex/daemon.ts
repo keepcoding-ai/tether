@@ -31,7 +31,8 @@ export const codexAgent: AgentContribution = {
   // Codex has no --mcp-config: each server of the file becomes `-c mcp_servers.<name>.*`; HTTP servers carry the bearer as
   // `bearer_token_env_var`, so the daemon's HTTP servers reach it with no process per pane.
   mcp: { inject: withCodexMcpOverrides, http: true },
-  // No per-launch skills folder in Codex: the skills' text goes in `developer_instructions` (src/agents/codex.ts).
+  // No per-launch skills folder in Codex: the skills' text goes in `developer_instructions`, and the skills' own agents become
+  // roles (`-c agents.<name>.*` + a TOML file under <TETHER_HOME>/skills/codex/agents), see src/agents/codex.ts.
   skills: codexSkills,
   // No channel notifications in Codex: the ronda is unavailable to it.
   // Codex 0.169 takes text and an Enter less than ~170 ms apart as one paste and does not submit (130 and 150 ms fail).

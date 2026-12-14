@@ -182,15 +182,16 @@ describe('where the citation goes', () => {
     assert.deepEqual(r.chan.quotes, [])
     r.pane.dispose()
   })
-  const embedHost = (quotes: OutsideQuote[]): Partial<IssueHost> => ({
-    mountChannel: ((_h: unknown, channel: string) => ({ element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: (x: OutsideQuote) => { quotes.push(x); return true }, dispose() {} })) as never,
+  const embedHost = (quotes: OutsideQuote[], within: string[] = []): Partial<IssueHost> => ({
+    mountChannel: ((_h: unknown, channel: string, issue: string) => { within.push(issue); return { element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: (x: OutsideQuote) => { quotes.push(x); return true }, dispose() {} } }) as never,
   })
   test('else this very tab turns to the channel and its box takes the citation', async () => {
-    const quotes: OutsideQuote[] = []
-    const r = await open(sceneOf([q]), { host: embedHost(quotes) })
+    const quotes: OutsideQuote[] = [], within: string[] = []
+    const r = await open(sceneOf([q]), { host: embedHost(quotes, within) })
     press(rowOf(r, q)!, 'issues.discuss')
     await tick()
     assert.equal(r.pane.shows('c_1'), true)
+    assert.deepEqual(within, [ISSUE_ID], 'the view is told whose tab it is in, and leaves that issue out of its header')
     assert.deepEqual(quotes.map((x) => x.link), [issueUrl(ISSUE_ID, q.id)])
     await r.pane.discuss()
     assert.deepEqual(quotes.map((x) => x.link).at(-1), issueUrl(ISSUE_ID), 'from the title, already turned: the same box')

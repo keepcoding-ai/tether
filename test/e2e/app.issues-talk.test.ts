@@ -7,7 +7,11 @@
 //      person closes it from the speech, and the issue shows it resolved at once; what she had left written in its field is the answer;
 //   3. an issue with no channel asks where to talk; creating one goes on by itself to the same box with the same item;
 //   4. an agent of the caret's menu gets her words and the address, and the notice says it got them;
-//   5. captures of the title, a question, the plan and the box, dark and light, wide and narrow.
+//   6. the owner at work gets what she said meanwhile as one notice that names the channel and the question she cited, when its turn ends;
+//   7. the owner answers a question while she writes on it: the question stays where it was, with who answered and the long answer folded
+//      under it, and her text whole; Esc does not take it; "Responder assim mesmo" records hers, and the owner is told once;
+//   5. captures, dark and light, wide and narrow: the whole issue, an open question, the plan, the box with a question cited, the speech
+//      with the question open and then resolved, the caret's menu, the menu of an issue with no channel, and the question answered over her text.
 // Captures (never in the repo): ISSUE_TALK_SHOTS_DIR, default C:/atrium/.tmp/issue-talk/shots.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-talk.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
 import { test } from 'node:test'
@@ -37,6 +41,7 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
+import { slotAttentionPath } from '../../src/core/paths.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
@@ -70,12 +75,18 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   delete env.NODE_TEST_CONTEXT
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // An app that did not come up is nobody's: killed here, or it holds this process open and starts a tetherd of its own.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 90_000 }) // a busy machine is slow here; nothing of this test is measured by it
+    return { app, page, errors }
+  } catch (e) {
+    await killElectron(app, root).catch(() => {})
+    throw e
+  }
 }
 
 test('talking about an issue: the title and the items, a question closed by talking, no channel yet, an agent', { timeout: 600_000 }, async () => {
@@ -100,6 +111,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^CLAUDE/i.test(k)) env[k] = v
       delete env.NODE_TEST_CONTEXT
       env.ECHO_LOG = join(home, `echo-${input.slot.slotId}.log`)
+      env.OPEN_STREAM = input.slot.name === 'tether-god' ? '1' : '0'
       env.CHAN_LOG = join(home, `chan-${input.slot.slotId}.log`)
       return { command: process.execPath, args: [WRAP], cwd: input.slot.cwd, env }
     },
@@ -134,15 +146,16 @@ test('talking about an issue: the title and the items, a question closed by talk
       await waitUntil(() => api.slots.get(id)?.status === 'running' && api.slots.readScreen(id).data.includes('READY'), 30_000, `${name} running`)
       return id
     }
-    const dona = await agent('dona')
-    const conferente = await agent('conferente')
+    const kai = await agent('kai')
+    const god = await agent('tether-god')
     const ch = await channels.channelsReady()!
     assert.ok(ch, 'the channels of this process are open')
 
     let page: Page, errors: string[]
     ;({ app, page, errors } = await launch(home, pipe))
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function')
-    for (const id of [dona, conferente]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
+    await waitUntil(() => door.delivery.routeOf(god) === 'inside', 20_000, 'the owner to open its stream')
+    for (const id of [kai, god]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     await waitUntil(() => (api.desks.map()?.desks.length ?? 0) >= 1, 20_000, 'desk map')
 
     // ---- helpers -------------------------------------------------------------------------------------------------------------------
@@ -189,16 +202,16 @@ test('talking about an issue: the title and the items, a question closed by talk
       await sleep(350)
     }
     const doc = (id: string): Promise<IssueDocument> => req('issues', 'read', { issue: id })
-    /** What the tether handed to an agent's pane, oldest first. */
-    const got = async (slot: string): Promise<{ body: string; from: { id: string; role: string } }[]> => {
+    /** What waits for an agent's pane (it is at work), oldest first; what it was handed is in `typed`. */
+    const got = async (slot: string): Promise<{ body: string; room?: string; from: { id: string; role: string } }[]> => {
       await door.delivery.flush()
       const file = inboxPath(home, slot)
-      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; from: { id: string; role: string } } }).msg) : []
+      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; room?: string; from: { id: string; role: string } } }).msg) : []
     }
     const issuePane = (id: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: titles[id]! }) }).first()
     const titles: Record<string, string> = {}
     const mk = async (title: string, more: Record<string, unknown>): Promise<string> => {
-      const r = await verbAs(conferente, 'create', { title, ...more })
+      const r = await verbAs(god, 'create', { title, ...more })
       titles[r.issue as string] = title
       return r.issue as string
     }
@@ -226,7 +239,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       await (item === undefined ? issuePane(id).locator('.is-signs-p [data-id="issues.discuss"]') : row(id, item).locator('.is-ia > [data-do="issues.discuss"]')).first().click()
     }
     /** The tab is turned, its box has the keyboard and the citation of `words`; returns the conversation. */
-    const cited = async (id: string, link: string, words: string, part: string) => {
+    const cited = async (id: string, link: string, words: string, part: string, owner = /tether-god/) => {
       await until(() => flipped(id), 15_000, 'the tab to turn to the channel')
       const pane = issuePane(id).locator('.ch-pane')
       const bar = pane.locator('.ch-reply.quote')
@@ -236,7 +249,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       if (part === '') assert.equal(await bar.locator('.ch-cite-q').count(), 0)
       else { assert.equal((await bar.locator('.ch-cite-q').innerText()).trim(), words); assert.equal((await bar.locator('.ch-cite-pt').innerText()).trim().toLowerCase(), part) }
       assert.equal(await pane.locator('.ch-field').getAttribute('placeholder'), 'O que você quer dizer sobre isso?')
-      await until(async () => /conferente/.test(await pane.locator('.ch-dsel').innerText()), 15_000, '"para" to be the owner of the issue')
+      await until(async () => owner.test(await pane.locator('.ch-dsel').innerText()), 15_000, '"para" to be the owner of the issue')
       await until(() => pane.locator('.ch-field').evaluate(e => e === document.activeElement), 5_000, 'the box to have the keyboard')
       return pane
     }
@@ -247,19 +260,72 @@ test('talking about an issue: the title and the items, a question closed by talk
       await until(async () => (await ch.store.history(channel, undefined, 50)).some(l => l.body.startsWith(link) && l.body.includes(words)), 20_000, `the speech "${words}" with ${link}`)
       await pane.locator('.ch-reply.quote').waitFor({ state: 'hidden' })
     }
+    // The owner's stand-in opens the tether's stream, as Claude does: what is said to it goes in at once, with its words. "kai" opens none:
+    // an agent of that kind hears only through its pane, once an agent holds it and its turn is over (the test plays the turn's hook).
+    let turn = Date.now()
+    const report = (slot: string, kind: 'start' | 'done'): void => { turn = Math.max(turn + 1, Date.now()); writeFileSync(slotAttentionPath(home, slot), JSON.stringify({ ts: new Date(turn).toISOString(), kind }) + '\n') }
+    const logged = (file: string): any[] => existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
+    /** Everything the tether typed into an agent's pane. */
+    const typed = (slot: string): string => logged(join(home, `echo-${slot}.log`)).join('')
+    /** The bodies that came to an agent by its stream, oldest first. */
+    const inside = (slot: string): string[] => logged(join(home, `chan-${slot}.log`)).map(m => m.params?.content).filter(c => typeof c === 'string')
+    /** What the owner was handed with `words` in it. */
+    const heard = async (words: string): Promise<string> => {
+      await until(() => inside(god).some(b => b.includes(words)), 20_000, `"${words}" to reach the owner`)
+        .catch(async e => { throw new Error(`${(e as Error).message}; it got ${JSON.stringify(inside(god).slice(-3))}; it waits: ${door.delivery.waitReason(god)}; the queue ${JSON.stringify(await got(god))}; the record:\n${logs.filter(l => /entrega/.test(l)).slice(-15).join('\n')}`) })
+      return inside(god).findLast(b => b.includes(words))!
+    }
     /** The speech of the conversation that says `words`. */
     const speech = (id: string, words: string) => issuePane(id).locator('.ch-pane .ch-msg').filter({ hasText: words }).last()
 
-    // ---- the home: a channel, an issue in it and one with none, both run by "conferente" -------------------------------------------------
-    const made = await ch.create(USER, { name: 'obra' })
+    // ---- the home: a channel, an issue in it and one with none, both run by "god" -------------------------------------------------
+    const made = await ch.create(USER, { name: 'seletor-de-guia' })
     assert.ok(made.ok)
     const room = made.channel.id
-    const A = await mk('Levantar a planta', { channel: room, plan: 'Medir o terreno\nDesenhar a planta' })
-    const B = await mk('Trocar a fiação', {})
-    for (const [id, q] of [[A, 'Qual planta vale?'], [A, 'Quantos andares?'], [B, 'Que fio usar?']] as const) await verbAs(conferente, 'ask', { issue: id, question: q, options: ['a primeira', 'a segunda'] })
-    const a0 = await doc(A)
-    const [q1, q2] = a0.questions.map(q => q.id) as [string, string]
-    const p1 = a0.plan.find(p => p.text === 'Medir o terreno')!.id
+    for (const who of [god, kai]) assert.ok((await ch.join(USER, room, who)).ok)
+    for (const name of ['tether-geral', 'vitrine']) assert.ok((await ch.create(USER, { name })).ok)
+    const A = await mk('Seletor de nova guia', { channel: room })
+    const B = await mk('Trocar o ícone da prancheta', {})
+    await verbAs(god, 'plan', { issue: A, outline: [
+      'Barra lateral com os tipos', '  Clicar no tipo escreve o prefixo', '  Sete tipos com ícone e nome', '  Trilho de ícones na guia estreita',
+      'Paleta com prefixos', '  Digitar o prefixo marca o tipo', '  Setas trocam de tipo',
+      'Sugestões pelo uso', '  Contar o que você mais abre', '  Três sugestões no alto',
+    ].join('\n') })
+    const planned = (text: string): string => a0.plan.find(p => p.text === text)!.id
+    let a0 = await doc(A)
+    const p1 = planned('Contar o que você mais abre')
+    await verbAs(god, 'item', { issue: A, ids: [planned('Clicar no tipo escreve o prefixo'), planned('Sete tipos com ícone e nome')], state: 'done' })
+    await verbAs(god, 'item', { issue: A, ids: [planned('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita' })
+    await verbAs(god, 'item', { issue: A, ids: [p1], state: 'doing' })
+    for (const [text, milestone, how] of [
+      ['Estudo com as três propostas', 'Barra lateral com os tipos', 'Abra o estudo e compare as três.'],
+      ['Barra lateral com os sete tipos', 'Barra lateral com os tipos', 'Ctrl+T numa guia larga. Clique em cada tipo: a lista muda e o prefixo aparece no campo.'],
+      ['Paleta que abre qualquer coisa pelo prefixo', 'Paleta com prefixos', 'Digite > no campo.'],
+      ['Três sugestões no alto, pelo que você mais abre', 'Sugestões pelo uso', 'Abra o + depois de usar um dia.'],
+    ] as const) await verbAs(god, 'item', { issue: A, add: { section: 'deliverables', text, how, milestone: planned(milestone) } })
+    // Three questions already answered, then the two this test talks about.
+    for (const question of ['Ícones do tether ou do Phosphor?', 'A paleta abre com Ctrl+K?', 'Mostrar os atalhos sempre?']) await verbAs(god, 'ask', { issue: A, question })
+    a0 = await doc(A)
+    for (const [i, answer] of ['os do tether', 'sim', 'só no tipo marcado'].entries()) await req('issues', 'resolve', { issue: A, item: a0.questions[i]!.id, answer })
+    for (const [i, act] of (['approve', undefined] as const).entries()) {
+      await verbAs(god, 'deliver', { issue: A, item: a0.deliverables[i]!.id })
+      if (act !== undefined) await req('issues', act, { issue: A, items: [a0.deliverables[i]!.id] })
+    }
+    await verbAs(god, 'ask', { issue: A, question: 'Na guia estreita: barra inteira ou só ícones?', detail: 'A barra com nomes come 160 px. Na mesa de três colunas sobra pouco para a lista.', suggestion: 'Eu iria de ícones, com o prefixo embaixo de cada um.' })
+    await verbAs(god, 'ask', { issue: A, question: 'O “Hoje” continua no alto da lista?', detail: 'Com a barra lateral, ele pode virar um tipo entre os outros.', suggestion: 'Deixaria no alto: é o que você mais abre.' })
+    await verbAs(god, 'ask', { issue: B, question: 'Qual ícone vale no tema claro?', detail: 'O de hoje some no tema claro.', suggestion: 'Eu usaria o de contorno.' })
+    for (const text of ['Reiniciar o tether para pegar a barra nova', 'Mostrar a paleta para a equipe na quinta']) await req('issues', 'item', { issue: A, add: { section: 'yours', text } })
+    a0 = await doc(A)
+    const [q1, q2] = ['Na guia estreita: barra inteira ou só ícones?', 'O “Hoje” continua no alto da lista?'].map(t => a0.questions.find(q => q.text === t)!.id) as [string, string]
+    for (const [who, body] of [
+      [god, 'Marcos no lugar: a barra, a paleta e as sugestões pelo uso. A barra já está pronta para você conferir.'],
+      [USER, 'gostei da barra. C é muito prático pra quem usa teclado, B é organizado pra quem usa mouse. quero os dois'],
+      [god, 'Os dois viram a mesma coisa: digitar o prefixo marca o tipo na barra, e clicar no tipo escreve o prefixo. Pus na issue.'],
+      [kai, 'Conferi a barra no tema claro. Está boa.'],
+    ] as const) {
+      assert.ok((await ch.say(who, room, { body })).ok)
+      if (who !== god) await heard(body)
+    }
     const desk = await page.evaluate(() => window.__tether.createDesk('after'))
     await page.evaluate(id => window.__tether.switchDesk(id), desk)
     await page.waitForFunction(d => window.__tether.activeDesk() === d, desk)
@@ -268,7 +334,7 @@ test('talking about an issue: the title and the items, a question closed by talk
 
     // ================= 5. the captures (the box with its citation last: the steps below go on from a turned tab) =========================
     console.log('captures')
-    const shoot = async (what: string, ready: () => Promise<void>): Promise<void> => {
+    const shoot = async (what: string, ready: () => Promise<void>, after?: () => Promise<void>): Promise<void> => {
       for (const [kind, w] of [['wide', 1500], ['narrow', 620]] as const) {
         await size(w, 900)
         for (const scheme of ['dark', 'light'] as const) {
@@ -276,11 +342,14 @@ test('talking about an issue: the title and the items, a question closed by talk
           await ready()
           await sleep(250)
           await page.screenshot({ path: join(SHOTS, `talk-${what}-${kind}-${scheme}.png`) })
+          await after?.()
         }
       }
       await size(1500, 900)
     }
-    await shoot('title', () => issuePane(A).locator('.is-t').hover())
+    const closeMenu = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.getElementById('ctx-menu')) }
+    const unhovered = async (): Promise<void> => { await page.mouse.move(5, 5) }
+    await shoot('issue', async () => { await issuePane(A).evaluate(e => { (e as unknown as { scrollTop: number }).scrollTop = 0 }); await unhovered() })
     await shoot('question', () => reach(A, q1))
     await shoot('plan', () => reach(A, p1))
 
@@ -288,33 +357,32 @@ test('talking about an issue: the title and the items, a question closed by talk
     console.log('step 1')
     await discuss(A)
     await cited(A, issueUrl(A), titles[A]!, '')
+    assert.equal(await issuePane(A).locator('.ch-strip').count(), 0, 'the issue is in the header of its tab: the channel inside it does not show it again')
     await send(A, room, issueUrl(A), 'por onde a gente começa')
-    await speech(A, 'por onde a gente começa').locator('.is-quote-btn').waitFor()
-    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn').innerText(), /Levantar a planta/)
+    await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').waitFor() // the plain button is the address alone, until the issue is read
+    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Seletor de nova guia/)
+    await heard('por onde a gente começa')
     await discuss(A, p1)
-    await cited(A, issueUrl(A, p1), 'Medir o terreno', 'plan')
-    await shoot('box', async () => { await issuePane(A).locator('.ch-reply.quote').waitFor() })
-    await send(A, room, issueUrl(A, p1), 'mede de novo')
-    assert.match(await speech(A, 'mede de novo').locator('.is-quote-btn').innerText(), /Medir o terreno/)
-    assert.equal(await speech(A, 'mede de novo').locator('.is-quote-do').count(), 0, 'a plan item is not resolved from the conversation')
+    await cited(A, issueUrl(A, p1), 'Contar o que você mais abre', 'plan')
+    await send(A, room, issueUrl(A, p1), 'conta por semana')
+    assert.equal((await heard('conta por semana')).includes('issues_resolve'), false, 'only about an open question')
+    assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Contar o que você mais abre/)
+    assert.equal(await speech(A, 'conta por semana').locator('.is-quote-do').count(), 0, 'a plan item is not resolved from the conversation')
 
     // ================= 2. a question closed by talking =====================================================================================
     console.log('step 2')
-    const heard = async (words: string): Promise<string> => {
-      await until(async () => (await got(conferente)).some(m => m.body.includes(words)), 20_000, `"${words}" to reach the owner`)
-      return (await got(conferente)).findLast(m => m.body.includes(words))!.body
-    }
     await discuss(A, q1)
-    await cited(A, issueUrl(A, q1), 'Qual planta vale?', 'needs-you')
-    await send(A, room, issueUrl(A, q1), 'vale a de 2024')
-    const told = await heard('vale a de 2024')
+    await cited(A, issueUrl(A, q1), 'Na guia estreita: barra inteira ou só ícones?', 'needs-you')
+    await shoot('box', async () => { await issuePane(A).locator('.ch-reply.quote').waitFor(); await unhovered() })
+    await send(A, room, issueUrl(A, q1), 'só ícones, com o prefixo embaixo')
+    const told = await heard('só ícones, com o prefixo embaixo')
+    assert.ok(told.includes(issueUrl(A, q1)), 'a free owner gets the address of the question with her words')
     assert.match(told, new RegExp(`issues_resolve .*item "${q1}"`), 'the owner is told that closing it is its own act')
-    assert.equal((await heard('mede de novo')).includes('issues_resolve'), false, 'only about an open question')
-    const act = speech(A, 'vale a de 2024').locator('.is-quote-do')
+    const act = speech(A, 'só ícones, com o prefixo embaixo').locator('.is-quote-do')
     assert.equal((await act.innerText()).trim(), 'Marcar como resolvida')
     await act.click()
-    await speech(A, 'vale a de 2024').locator('.is-quote-done').waitFor()
-    assert.equal((await speech(A, 'vale a de 2024').locator('.is-quote-done').innerText()).trim(), 'resolvida')
+    await speech(A, 'só ícones, com o prefixo embaixo').locator('.is-quote-done').waitFor()
+    assert.equal((await speech(A, 'só ícones, com o prefixo embaixo').locator('.is-quote-done').innerText()).trim(), 'resolvida')
     assert.equal((await doc(A)).questions.find(q => q.id === q1)!.state, 'resolved')
 
     // What she left written in the issue's field is the answer; the field has nothing more to ask and goes.
@@ -322,15 +390,19 @@ test('talking about an issue: the title and the items, a question closed by talk
     await reach(A, q2)
     assert.equal(await row(A, q2).locator('.is-in').count(), 0, 'only "Resolver" until she asks for more')
     await row(A, q2).locator('[data-act="resolve"]').click()
-    await row(A, q2).locator('.is-in').fill('dois andares')
+    await row(A, q2).locator('.is-in').fill('fica no alto')
     await discuss(A, q2)
-    await cited(A, issueUrl(A, q2), 'Quantos andares?', 'needs-you')
+    await cited(A, issueUrl(A, q2), 'O “Hoje” continua no alto da lista?', 'needs-you')
     await send(A, room, issueUrl(A, q2), 'fechamos assim')
+    await speech(A, 'fechamos assim').locator('.is-quote-do').waitFor()
+    await shoot('speech-open', unhovered)
     await speech(A, 'fechamos assim').locator('.is-quote-do').click()
     await speech(A, 'fechamos assim').locator('.is-quote-done').waitFor()
-    assert.equal((await speech(A, 'fechamos assim').locator('.is-quote-done').innerText()).trim(), 'resolvida: dois andares')
+    assert.equal((await speech(A, 'fechamos assim').locator('.is-quote-done').innerText()).trim(), 'resolvida: fica no alto')
+    await shoot('speech-done', unhovered)
+    await heard('fechamos assim')
     await toIssue(A)
-    await until(async () => /2 respondidas.*Quantos andares\? dois andares/s.test((await issuePane(A).innerText()).replace(/\s+/g, ' ')), 10_000, 'the issue to show both answered, the last with its answer')
+    await until(async () => /5 respondidas.*O “Hoje” continua no alto da lista\? fica no alto/s.test((await issuePane(A).innerText()).replace(/\s+/g, ' ')), 10_000, 'the issue to show both answered, the last with its answer')
     assert.equal(await issuePane(A).locator('.is-in').count(), 0, 'no field left open')
 
     await show(B)
@@ -338,36 +410,128 @@ test('talking about an issue: the title and the items, a question closed by talk
     // ================= 3. no channel yet ===================================================================================================
     console.log('step 3')
     const qb = (await doc(B)).questions[0]!.id
-    await discuss(B, qb)
-    await page.waitForSelector('#ctx-menu li')
+    const askWhere = async (): Promise<void> => { await discuss(B, qb); await page.waitForSelector('#ctx-menu li') }
+    await shoot('no-channel', askWhere, closeMenu)
+    await askWhere()
     assert.equal((await page.locator('#ctx-menu li.hd').first().innerText()).trim(), 'Esta issue ainda não tem canal. Onde vocês conversam?')
-    assert.match((await page.locator(`#ctx-menu li[data-row-id="issues.talk-in:${room}"]`).innerText()).replace(/\s+/g, ' '), /#obra.*1 issue/)
+    assert.match((await page.locator(`#ctx-menu li[data-row-id="issues.talk-in:${room}"]`).innerText()).replace(/\s+/g, ' '), /#seletor-de-guia.*1 issue/)
     await page.locator('#ctx-menu li[data-row-id="issues.talk-create"]').click()
-    await cited(B, issueUrl(B, qb), 'Que fio usar?', 'needs-you')
+    await cited(B, issueUrl(B, qb), 'Qual ícone vale no tema claro?', 'needs-you')
     const roomB = (await doc(B)).summary.channel!
     assert.ok(ch.store.get(roomB)!.name.startsWith('issue-'), 'a channel named after the issue')
-    await send(B, roomB, issueUrl(B, qb), 'o de cobre')
-    await heard('o de cobre')
-    await verbAs(conferente, 'resolve', { issue: B, item: qb, answer: 'cobre, 4 mm' })
-    await until(async () => (await speech(B, 'o de cobre').locator('.is-quote-done').innerText().catch(() => '')).trim() === 'resolvida: cobre, 4 mm', 15_000, 'the citation to show what the owner closed it with')
+    await send(B, roomB, issueUrl(B, qb), 'o de contorno')
+    await heard('o de contorno')
+    await verbAs(god, 'resolve', { issue: B, item: qb, answer: 'o de contorno, 1,5 px' })
+    await until(async () => (await speech(B, 'o de contorno').locator('.is-quote-done').innerText().catch(() => '')).trim() === 'resolvida: o de contorno, 1,5 px', 15_000, 'the citation to show what the owner closed it with')
 
     // ================= 4. straight to an agent =============================================================================================
     console.log('step 4')
     await show(A)
     await toIssue(A)
-    await reach(A, p1)
-    await row(A, p1).locator('.is-ia > [data-do="issues.discuss-other"]').click()
-    await page.waitForSelector('#ctx-menu li')
+    const where = async (): Promise<void> => {
+      await reach(A, p1)
+      await row(A, p1).locator('.is-ia > [data-do="issues.discuss-other"]').click()
+      await page.waitForSelector('#ctx-menu li')
+    }
+    await shoot('menu', where, closeMenu)
+    await where()
+    const lit = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role^=menuitem]')].filter((l: any) => getComputedStyle(l).backgroundColor !== 'rgba(0, 0, 0, 0)').map((l: any) => l.dataset.rowId))
+    assert.equal((await lit()).length, 1, 'one lit row, wherever the pointer rests')
+    await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${kai}"]`).hover()
+    assert.deepEqual(await lit(), [`issues.discuss-agent:${kai}`], 'and it goes with the pointer')
     const agents = await page.locator('#ctx-menu li[data-row-id^="issues.discuss-agent:"]').allInnerTexts()
-    assert.match(agents[0]!.replace(/\s+/g, ' '), /conferente.*dono/, 'who runs the issue first')
-    await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${dona}"]`).click()
+    assert.match(agents[0]!.replace(/\s+/g, ' '), /god.*dono/, 'who runs the issue first')
+    await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${kai}"]`).click()
     await page.locator('dialog.picker input').waitFor({ state: 'visible' })
-    assert.match(await page.locator('dialog.picker').innerText(), /Para dona, citando “Medir o terreno”/)
+    assert.match(await page.locator('dialog.picker').innerText(), /Para kai, citando “Contar o que você mais abre”/)
     await page.screenshot({ path: join(SHOTS, 'talk-agent.png') })
     await page.locator('dialog.picker input').fill('dá uma olhada')
     await page.keyboard.press('Enter')
-    await until(async () => (await got(dona)).some(m => m.body === `dá uma olhada\n${issueUrl(A, p1)}` && m.from.role === 'user'), 20_000, 'her words and the address to reach "dona"')
-    await until(async () => /^dona recebe/.test((await page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice to say "dona" got it')
+    await until(async () => (await got(kai)).some(m => m.body === `dá uma olhada\n${issueUrl(A, p1)}` && m.from.role === 'user'), 20_000, 'her words and the address to reach "kai"')
+    await until(async () => /^kai recebe/.test((await page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice to say "kai" got it')
+
+    // ================= 6. an owner at work ===================================================================================================
+    console.log('step 6')
+    const C = await mk('Contar as aberturas', { channel: room, owner: kai })
+    await verbAs(kai, 'ask', { issue: C, question: 'Conto por dia ou por semana?' })
+    const qc = (await doc(C)).questions[0]!.id
+    report(kai, 'start')
+    await until(() => api.slots.get(kai)?.turn === 'busy', 10_000, 'the owner to be at work')
+    await api.slots.setHeld(kai, { ext: FOR_AGENTS_ID, by: god })
+    await show(C)
+    for (const words of ['primeira enquanto trabalha', 'segunda enquanto trabalha']) {
+      await discuss(C, qc)
+      await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'needs-you', /kai/)
+      await send(C, room, issueUrl(C, qc), words)
+    }
+    assert.equal(await issuePane(C).locator('.ch-strip-t').innerText(), titles[A], 'another issue of the channel still shows')
+    const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
+    assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
+    assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
+    const named = `Nelas há pergunta aberta da sua issue: issue#${(await doc(C)).summary.number} ${qc}.`
+    assert.ok(piled.at(-1)!.body.includes(named), `and the question she cited, once: ${piled.at(-1)!.body}`)
+    assert.equal(typed(kai), '', 'nothing is typed over its turn')
+    await until(() => { report(kai, 'done'); return typed(kai).includes('#seletor-de-guia: ') && typed(kai).includes(named) }, 30_000, 'the notice, with the question, to reach the owner when its turn ends')
+
+    // ================= 7. the owner answers while she writes =================================================================================
+    console.log('step 7')
+    const asked = 'O que a lista mostra antes de você digitar?'
+    await verbAs(god, 'ask', { issue: A, question: asked, detail: 'Com o campo vazio a lista precisa começar por alguma coisa.', options: [
+      'As três sugestões pelo uso no alto e, embaixo delas, os sete tipos com o ícone e o nome de cada um',
+      'Só o que você abriu por último, em ordem de data, com a mesa onde cada guia está agora',
+      'Nada além do campo: a lista aparece quando a primeira letra é digitada',
+    ] })
+    await verbAs(god, 'ask', { issue: A, question: 'A lista guarda o último tipo usado?' })
+    const [q3, q4] = (await doc(A)).questions.slice(-2).map(q => q.id) as [string, string]
+    const hers = 'Começa pelas três sugestões, mas sem repetir embaixo o que já está em cima. Se eu ainda não usei nada, mostra os tipos e pronto: lista vazia parece defeito.'
+    const his = [
+      'Fechei com as três sugestões pelo uso no alto da lista e, logo abaixo, os sete tipos com o ícone e o nome de cada um, na mesma ordem da barra lateral.',
+      'A contagem é por semana, e o que ficou trinta dias sem abrir sai das sugestões sozinho, sem aviso.',
+      'Na guia estreita entram só duas sugestões, para o campo e os tipos caberem sem rolar.',
+      'Quando ainda não há uso para contar, as três linhas do alto mostram o navegador, o terminal e a nota.',
+    ].join('\n')
+    /** The questions that wait on the screen, from the top. */
+    const waiting = (): Promise<string[]> => issuePane(A).locator('[data-k="question"]:is([data-st="open"], [data-st="taken"])').evaluateAll(all => all.map((e: any) => e.dataset.id))
+    await show(A)
+    await toIssue(A)
+    await reach(A, q3)
+    await row(A, q4).waitFor()
+    assert.deepEqual(await waiting(), [q3, q4])
+    await row(A, q3).locator('[data-act="resolve"]').click()
+    const field = row(A, q3).locator('.is-in')
+    await field.fill(hers)
+    await verbAs(god, 'resolve', { issue: A, item: q3, answer: his })
+    await row(A, q3).locator('.is-tl').waitFor()
+    assert.equal((await row(A, q3).locator('.is-tl').innerText()).trim(), 'respondida por tether-god enquanto você escrevia')
+    assert.deepEqual(await waiting(), [q3, q4], 'the question stays where it was')
+    assert.equal(await field.inputValue(), hers, 'her text is whole')
+    const answer = row(A, q3).locator('.is-an')
+    assert.equal(await answer.count(), 1)
+    assert.equal((await answer.evaluate((e: any) => e.textContent)), his)
+    assert.equal((await issuePane(A).evaluate((e: any) => e.textContent as string)).split('Fechei com as três sugestões').length - 1, 1, 'his answer is on the page once')
+    assert.deepEqual(await row(A, q3).locator('.is-fd button:visible').allInnerTexts(), ['Responder assim mesmo', 'Conversar', 'Descartar'], 'the options are no longer offered')
+    await field.press('Escape')
+    assert.equal(await field.evaluate(e => e === document.activeElement), false, 'Esc takes the focus out')
+    assert.equal(await field.inputValue(), hers, 'and leaves her text')
+    await shoot('answered-over', async () => {
+      await row(A, q3).evaluate((e: any) => e.scrollIntoView({ block: 'center' }))
+      await unhovered()
+      await row(A, q3).locator('.is-vt').waitFor({ state: 'visible' })
+      assert.equal((await row(A, q3).locator('.is-vt').innerText()).trim(), 'ver tudo')
+      assert.ok(await answer.evaluate((e: any) => e.scrollHeight > e.clientHeight + 1), 'his answer is folded')
+      assert.ok(await field.evaluate((e: any) => e.scrollHeight <= e.clientHeight + 1), 'her text shows whole, with nothing to scroll')
+      assert.equal(await field.inputValue(), hers)
+    })
+    const before = inside(god).length
+    await row(A, q3).locator('[data-fa="submit"]').click()
+    await until(async () => { const q = (await doc(A)).questions.find(x => x.id === q3)!; return q.state === 'resolved' && q.answer === hers && q.resolvedBy === USER }, 15_000, 'her answer to take the place of his')
+    await field.waitFor({ state: 'detached' })
+    assert.deepEqual(await waiting(), [q4], 'the question is answered')
+    const toldAgain = await heard('respondeu de novo a pergunta')
+    assert.ok(toldAgain.includes(asked) && toldAgain.includes('Começa pelas três sugestões'), `the notice says the question and her answer: ${toldAgain}`)
+    await sleep(2_000) // a second notice, if there were one, has the time to come
+    assert.equal(inside(god).slice(before).filter(b => b.includes(asked)).length, 1, `one notice: ${JSON.stringify(inside(god).slice(before))}`)
+    assert.deepEqual((await got(god)).filter(m => m.body.includes(asked)), [], 'and none waits')
 
     // ---- nothing broke on the page ----
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))

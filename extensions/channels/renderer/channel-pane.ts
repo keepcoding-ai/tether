@@ -433,6 +433,8 @@ export function createChannelViews(host: ChannelHost) {
     private readonly flipEl = el('div', 'ch-flip-strip')
     private flipDrawn = ''
     private strip: ChannelStrip | undefined
+    /** The record whose own tab this view is in: its header is over the view, so the strip shows only the others. */
+    private within: string | undefined
     private stripDrawn = ''
     private stripStale = false
     /** The choice of who hears, while open: its box and how to let go of its listener. */
@@ -696,6 +698,7 @@ export function createChannelViews(host: ChannelHost) {
     attach(frame: ChannelFrame, channelId: string, opts: EmbedOptions = {}): void {
       this.frame = frame
       this.membersHost = opts.membersHost
+      this.within = opts.within
       this.channelId = channelId
       this.element.dataset.channel = this.channelId
       const k = kept.get(this.channelId)
@@ -2213,7 +2216,7 @@ export function createChannelViews(host: ChannelHost) {
     private paintStrip(): void {
       this.stripStale = false
       let s: ChannelStrip | undefined
-      try { s = host.strip?.of(this.channelId) } catch (e) { console.error(`channel strip of ${this.channelId}: the provider failed; the header goes on without a strip`, e) }
+      try { s = host.strip?.of(this.channelId, this.within) } catch (e) { console.error(`channel strip of ${this.channelId}: the provider failed; the header goes on without a strip`, e) }
       this.strip = s
       const key = stripKey(s)
       if (key === this.stripDrawn) return

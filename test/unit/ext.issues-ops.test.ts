@@ -166,6 +166,21 @@ describe('the notices', () => {
     assert.deepEqual(await told(), [])
   })
 
+  test('the person answering again over an agent\'s answer is one write and one line to the owner', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    await ops.createIssue(ctx, ANA, { title: 'Deploy' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'onde?' })
+    await ops.resolve(ctx, ANA, { issue: 1, item: 'q1', answer: 'aqui' })
+    const before = (await ops.readDocument(ctx, 1)).rev
+    const r = await ops.resolve(ctx, GUGA, { issue: 1, item: 'q1', answer: 'lá', reopen: true })
+    assert.deepEqual([r.rev, r.entries.length], [before + 1, 1])
+    await notifier.settled()
+    assert.equal(delivery.sent.length, 1)
+    assert.match(delivery.sent[0]!.msg.body, /^issue#1 "Deploy" q1: Guga respondeu de novo a pergunta "onde\?", no lugar da resposta de ana: lá → [^\n]*$/)
+    assert.equal((await ops.readDocument(ctx, 1)).questions[0]!.answer, 'lá')
+    await assert.rejects(ops.resolve(ctx, ANA, { issue: 1, item: 'q1', answer: 'x', reopen: true }), /se contradizem/)
+  })
+
   test('the agent the issue is for hears of a delivery, with how to check it; the owner hears of her approval', async () => {
     const { ctx, delivery, notifier } = await bench()
     await ops.createIssue(ctx, ANA, { title: 'Deploy', to: 'bia' })

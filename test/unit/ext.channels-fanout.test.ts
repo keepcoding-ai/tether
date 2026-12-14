@@ -20,7 +20,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
-import { mergedNotice, returnNotice, withReplyHint } from '../../extensions/channels/daemon/notices.ts'
+import { MOST_CITES, mergedNotice, returnNotice, withReplyHint } from '../../extensions/channels/daemon/notices.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { isMember, USER } from '../../extensions/channels/rules.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
@@ -350,6 +350,53 @@ describe('channels fan-out (H2)', () => {
     assert.equal((await inbox(q)).at(-1)!.body, withReplyHint('de novo', 'nota', 'terminal', true), 'and it can leave')
     toolsKnown.delete(q)
     await doorApi.slots.forget(q)
+  })
+
+  test('another extension adds a line to the aggregate notice from the marks it asked to keep: merged while waiting and on return, bounded, released with it', async () => {
+    const q = await running('fora-resumo')
+    const id = await channel(owner, 'resumo')
+    await addMember(id, q)
+    const asked: { cites: readonly string[]; tools: boolean }[] = []
+    const off = ch.onDigest({
+      find: (body) => body.match(/@\w+/g) ?? [],
+      note: async (d) => { asked.push({ cites: d.cites, tools: d.tools }); if (d.cites.includes('@boom')) throw new Error('quebrou'); return `(resumo: ${d.cites.join(' ')})` },
+    })
+    const base = (await inbox(q)).length
+    cancelFails = false
+    assert.ok((await ch.say(owner, id, { body: 'olha @a' })).ok)
+    assert.ok((await ch.say(owner, id, { body: 'e @b e @a' })).ok)
+    const waiting = (await inbox(q)).slice(base)
+    assert.equal(waiting.length, 1, JSON.stringify(waiting))
+    assert.ok(waiting[0]!.body.startsWith('#resumo: 2 falas novas'), waiting[0]!.body)
+    assert.ok(waiting[0]!.body.endsWith('\n(resumo: @a @b)'), waiting[0]!.body)
+    assert.deepEqual(asked.at(-1)!.cites, ['@a', '@b'], 'once each')
+    // One that fails leaves the notice as it was.
+    assert.ok((await ch.say(owner, id, { body: 'e @boom' })).ok)
+    const failed = (await inbox(q)).at(-1)!
+    assert.ok(failed.body.startsWith('#resumo: 3 falas novas') && !failed.body.includes('(resumo:'), failed.body)
+    // The marks are bounded: a flood keeps MOST_CITES of them.
+    assert.ok((await ch.say(owner, id, { body: Array.from({ length: MOST_CITES + 10 }, (_, i) => `@m${i}`).join(' ') })).ok)
+    assert.ok(asked.at(-1)!.cites.length <= MOST_CITES)
+    off()
+    await doorApi.slots.forget(q)
+
+    const d = (await doorApi.slots.create({ kind: 'claude', cwd: home, name: 'fora-resumo-parado', start: false })).slotId
+    const id2 = await channel(owner, 'resumo-parado')
+    const id3 = await channel(owner, 'resumo-outro')
+    await addMember(id2, d)
+    await addMember(id3, d)
+    const off2 = ch.onDigest({ find: (body) => body.match(/@\w+/g) ?? [], note: async (x) => `(resumo: ${x.cites.join(' ')})` })
+    assert.ok((await ch.say(owner, id2, { body: 'dormindo @x' })).ok)
+    assert.ok((await ch.say(owner, id2, { body: 'mais @y' })).ok)
+    assert.ok((await ch.say(owner, id3, { body: 'outro canal @z' })).ok)
+    await doorApi.slots.start(d)
+    await waitUntil(() => doorApi.delivery.pending(d).length > 1, 30_000, 'the return notices')
+    await sleep(500)
+    const got = (await inbox(d)).map((m) => m.body)
+    assert.ok(got.some((b) => b.startsWith('você voltou · #resumo-parado: 2 falas novas') && b.endsWith('\n(resumo: @x @y)')), JSON.stringify(got))
+    assert.ok(got.some((b) => b.startsWith('você voltou · #resumo-outro') && b.endsWith('\n(resumo: @z)')), JSON.stringify(got))
+    off2()
+    await doorApi.slots.forget(d)
   })
 
   test('a speech from a device is marked on the line and on the delivery, and a local one is not', async () => {

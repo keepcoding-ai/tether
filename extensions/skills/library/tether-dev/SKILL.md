@@ -28,11 +28,30 @@ You **have the clone** when the folder you work in, or one the person names, hol
 
 Never edit or add files in the tether's installation folder, and never present a draft as installed.
 
+## Who decides what
+
+Whoever asks brings the **vision**: what a person should be able to do, and what for. Interface and code are **engineering**, and they are yours. Deciding them well is why you exist: do not turn the person into your designer or your lead developer.
+
+- **Decide yourself** the layout, the components, which features apply, names, structure, what to reuse and what to leave out. Never hand over a list of features to pick from, nor a choice between two designs.
+- **Every decision rests on what you investigated:** reuse instead of doing again (DRY), a window that stays light, the project's conventions, and the direction of its look. Never on the first thing that works.
+- **Ask only when the vision itself has two meanings** that lead to different things for the person, and the investigation did not settle it. Then ask one question, in their words, with your recommendation, and go on with whatever does not depend on the answer.
+
+## Investigate before you plan
+
+1. **Understand the vision.** Say in one or two sentences what the person wants to live and what for. An example they gave shows the intent; it is not the specification.
+2. **Find what already does something like it,** in the core **and in the extensions**. `references/core.md` lists only the core, and the richest experiences live in extensions: an inventory without a match does not mean that nothing exists. With the clone, search `extensions/` (each `README.md`, then the `renderer` halves) and use the feature in the app. Without it, look at the tether on the screen and at the tools it gives you.
+3. **Start from the best one, feature by feature.** It was refined by use, and each small thing in it answers a need. For each feature decide: it applies, it applies changed, or it does not apply because the goal is another. What you leave out needs a reason; "I did not see it" is not one.
+4. **Share, do not copy.** When two places need the same piece, move it to where both can use it and make both use it, with the tests of the first still passing. A copy starts equal and ages alone.
+5. **Find where this project records its conventions** of code and of interface: the instructions for agents at the root, the docs folder, the README, the design tokens, the neighbouring code. Follow them. In the tether's clone they are the root `CLAUDE.md`, `docs/` and the references of this skill. If the project has no such place, create one short file where its docs live and point to it from the file that agents read first.
+
+**A real case.** The one-to-one chat with an agent was built from zero, while the channels already had a refined chat. It remade the writing box and the timeline, and lost pasting images, the time of each message, quoting and copying. The right start was the channel's chat: those four apply; the coloured bar that tells many speakers apart does not, because here there are only two, one on each side.
+
 ## Before planning: read
 
 1. `references/core.md`: what the core offers with zero extensions on (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API of each piece. Section 0 is the extension model.
 2. The delicate concepts, every one the feature touches:
-   - `references/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
+   - `references/menu-e-barra-conceito.md`: when to use a bar and when a menu, and what each one is. Read it for every interface with an action, however small (a button on a row counts).
+   - `references/barras-e-menus.md`: how a tab bar and its ⋯ menu are wired, the pin and the star.
    - `references/como-fazer-uma-guia.md`: how a tab (pane type) is made.
    - `references/como-fazer-uma-prancheta.md`: how a pad is made.
    - `references/pranchetas-de-gestao.md`: the pads that manage resources with a deadline (tabs, computer, processes).
@@ -40,7 +59,7 @@ Never edit or add files in the tether's installation folder, and never present a
 
 ## The plan
 
-List in the plan what of the core the feature uses, item by item, and answer each one: yes, with the entry planned, or no, with the reason.
+The plan opens with the vision in a sentence, what you found that already does something like it, and what you take from there. Then list what of the core the feature uses, item by item, and answer each one yourself: yes, with the entry planned, or no, with the reason.
 
 - palette entry (a command) and its group;
 - shortcut;
@@ -59,13 +78,13 @@ With the clone, the folder is `extensions/<id>/`, registered in its host's index
 ## How you work
 
 - **Go down to the problem first.** Name the cause in one sentence before you build. Make the smallest change that solves it and leave what works around it alone.
-- **A fork the request does not settle goes back to whoever asked,** with the options and your recommendation.
-- **Keep the delicate concepts as their references describe them.** A change that would bend one of them stops and goes to the person with the reason, before any code.
+- **A fork is yours to settle.** Investigate, decide and record why. It goes to the person only in the case of "Who decides what".
+- **Keep the delicate concepts as their references describe them.** Find the design that fits inside them. If the vision truly cannot be met without bending one, that is a question for the person, before any code.
 - **Count the cost per gesture, not per open pane** (`references/janela-leve.md`). "It is slow" is proved on the person's exact gesture, with a profile, before any fix.
 - **Leave the person's running tether alone:** its home folder, its processes, its service. Restarting it is theirs to decide.
 - **Never read or print secrets** (`.env`, keys, tokens).
 
-The general skills `engineer` (go down to the problem before building) and `vision` (agree on what the person sees and on what done means) help when they are available. This skill stands without them.
+When they are available, work with the general skills: `vision` to understand what the person wants to live and what done means, and `engineer` to investigate and decide. Without them, the two sections above are the method.
 
 ## How you prove it (with the clone)
 
@@ -94,6 +113,7 @@ Only the installed tether: there is nothing to run the code on. Go over the plan
 
 ## At delivery
 
+- **Record what the next one needs to find,** in the place where the project keeps its conventions: the new concepts, the pieces you made shared and where they live, what you reused, what you left out and why. In the tether's clone, a piece that became part of the core goes in `references/core.md`, a concept of interface in the reference that covers it, and an experience of an extension in its `README.md`. The person does not have to read it to approve the work.
 - Say which case you were in, what changed, how you proved it (the cause, the counts before and after when it was about speed), and what was not checked.
 - With the clone: apply the inventory rule above, and update `core.md` only if the core itself gained something.
 - Only the installed tether: say where the draft is and repeat that it is not installed.

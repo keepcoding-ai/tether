@@ -2,10 +2,45 @@
 // there is no room on the right, the viewport clamp, and the safe triangle the pointer crosses toward a submenu.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inTriangle, placeSubmenu, safeTriangle } from '../../app/renderer/menu-submenus.ts'
+import { readFileSync } from 'node:fs'
+import { followPointer, inTriangle, placeSubmenu, safeTriangle } from '../../app/renderer/menu-submenus.ts'
 
 const vp = { width: 1280, height: 800 }
 const size = { width: 260, height: 200 }
+
+describe('one lit row', () => {
+  type Row = { name: string; row: boolean; typing?: boolean; focus(): void; closest(sel: string): Row | null; matches(): boolean }
+  const page = globalThis as unknown as { document?: { activeElement: Row | null } }
+
+  test('the focus goes with the pointer that moves, over the rows only; not in a drag, nor out of a field being typed in', () => {
+    const before = page.document
+    const doc = page.document = { activeElement: null as Row | null }
+    try {
+      const make = (name: string, row = true, typing = false): Row => {
+        const li: Row = { name, row, typing, focus: () => { doc.activeElement = li }, matches: () => row, closest: sel => (sel === 'li' || li.typing === true ? li : null) }
+        return li
+      }
+      const heard: Record<string, (ev: unknown) => void> = {}
+      followPointer({ addEventListener: (type: string, f: (ev: unknown) => void) => { heard[type] = f }, contains: () => true } as unknown as HTMLElement)
+      assert.deepEqual(Object.keys(heard), ['mousemove'], 'a menu drawn under a pointer at rest keeps the row the keyboard starts from')
+      const move = (target: Row, buttons = 0): string | undefined => { heard.mousemove!({ target, buttons }); return doc.activeElement?.name }
+      const first = make('first'), third = make('third'), heading = make('heading', false), field = make('field', true, true)
+      first.focus()
+      assert.equal(move(third), 'third')
+      assert.equal(move(heading), 'third', 'a heading lights nothing')
+      assert.equal(move(first, 1), 'third', 'a button is down')
+      assert.equal(move(first), 'first')
+      field.focus()
+      assert.equal(move(third), 'field')
+    } finally { if (before === undefined) delete page.document; else page.document = before }
+  })
+
+  test('the sheet lights the focused row alone', () => {
+    const css = readFileSync(new URL('../../app/renderer/styles.css', import.meta.url), 'utf8')
+    assert.match(css, /:is\(#ctx-menu, #app-menu\) li:focus \{ background: var\(--bg-hover-2\); \}/)
+    assert.doesNotMatch(css, /:is\(#ctx-menu, #app-menu\) li:hover(?:,[^{]*)? \{ background: var\(/)
+  })
+})
 
 describe('placeSubmenu', () => {
   test('opens to the right when there is room, overlapping the border by 2 px', () => {

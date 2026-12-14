@@ -208,10 +208,38 @@ export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; prim
 /** A row; `block`: the item has a markdown block (the sign shows, the text is read only when it is opened). */
 export type RowView = RowBody & { block?: true }
 type RowBody =
-  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; acts: Act[] }
+  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
   | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
+
+/** What an open answer field says of a question somebody answered while the person wrote: who, and the answer it got (none: resolved without one). */
+export interface TakenView { line: string; answer?: string }
+
+/**
+ * A resolved question that stays where it was, among the open ones, because the person's field is open on it. No `taken`: the answer on
+ * its way is her own, and the row reads as it did until the request is done.
+ */
+export interface HeldView { taken?: TakenView }
+
+export function takenOf(q: Pick<Question, 'answer' | 'resolvedBy' | 'resolvedByName'>): TakenView {
+  const did = q.answer ? 'respondida' : 'resolvida'
+  return {
+    line: q.resolvedBy === USER ? `${did} por você noutra guia` : `${did} por ${q.resolvedByName || 'alguém'} enquanto você escrevia`,
+    ...(q.answer ? { answer: q.answer } : {}),
+  }
+}
+
+/** The row of a held question. */
+export function heldRow(view: RowView, held: HeldView): RowView {
+  if (view.kind !== 'question') return view
+  const { answer: _, ...rest } = view
+  return { ...rest, open: true, acts: [], ...(held.taken ? { taken: held.taken } : {}) }
+}
+
+/** An answer that gets a block of its own, folded when three lines do not hold it; a shorter one follows the question in its line. */
+export const LONG_ANSWER = 120
+export const isLongAnswer = (text: string): boolean => text.length > LONG_ANSWER || text.split('\n').length > 3
 
 export function questionRow(q: Question): RowView {
   return {
@@ -283,6 +311,28 @@ export interface LayoutView {
  */
 export interface EmptyView { line: string; field: boolean; choose: boolean; owner?: string }
 
+/** The questions that wait (and the ones held among them, in their own places), then the answered, folded in one line. */
+function questionGroups(questions: readonly Question[], held: ReadonlyMap<string, HeldView>): GroupView[] {
+  const waits = (q: Question): boolean => q.state === 'open' || held.has(q.id)
+  const open = questions.filter(waits)
+  const answered = questions.filter((q) => !waits(q))
+  const groups: GroupView[] = []
+  if (open.length > 0) groups.push({ kind: 'open', ids: open.map((q) => q.id) })
+  if (answered.length > 0) {
+    const last = answered[answered.length - 1]!
+    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text} ${last.answer || 'resolvida'}` })
+  }
+  return groups
+}
+
+const NONE_HELD: ReadonlyMap<string, HeldView> = new Map()
+
+/** The layout with the held questions among the open ones. The count stays the daemon's: what waits for the person there. */
+export function withHeld(layout: LayoutView, questions: readonly Question[], held: ReadonlyMap<string, HeldView>): LayoutView {
+  if (held.size === 0) return layout
+  return { ...layout, sections: layout.sections.map((s) => (s.key === 'needs' ? { ...s, groups: questionGroups(questions, held), ...(s.summary === undefined ? {} : { summary: '' }) } : s)) }
+}
+
 /**
  * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
  * light form the same sections come without `count`, `summary` and `aside` (the shell draws no heads there).
@@ -298,15 +348,8 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
   }
 
   if (doc.questions.length > 0) {
-    const open = doc.questions.filter((q) => q.state === 'open')
-    const answered = doc.questions.filter((q) => q.state === 'resolved')
-    const groups: GroupView[] = []
-    if (open.length > 0) groups.push({ kind: 'open', ids: open.map((q) => q.id) })
-    if (answered.length > 0) {
-      const last = answered[answered.length - 1]!
-      groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text} ${last.answer || 'resolvida'}` })
-    }
-    add({ key: 'needs', title: SECTION_TITLE.needs, groups, count: closed ? 0 : open.length, summary: open.length > 0 ? '' : 'tudo respondido' })
+    const open = doc.questions.filter((q) => q.state === 'open').length
+    add({ key: 'needs', title: SECTION_TITLE.needs, groups: questionGroups(doc.questions, NONE_HELD), count: closed ? 0 : open, summary: open > 0 ? '' : 'tudo respondido' })
   }
 
   if (doc.deliverables.length > 0) {

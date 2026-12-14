@@ -239,9 +239,10 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     // ---- the `+`: find by text with `!`, captures, open ----
     const { sel: find, id: fid } = await plusTab(page)
     await page.keyboard.type('!Seletor')
-    await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown.some(s => s.id === id), [fid, `src:issue:${WAITING}`] as const, { timeout: 20_000 })
+    // The rows of what was typed so far stay until the whole text is answered: the create row, which carries the text, says it was.
+    await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown.some(s => s.id === id), [fid, 'src:issue:new:Seletor'] as const, { timeout: 20_000 })
     const shown = (await page.evaluate(i => window.__tether.empty(i)!.shown, fid)).map(s => s.id)
-    assert.ok(shown.includes('src:issue:new:Seletor'), 'create is offered beside the finds')
+    assert.ok(shown.includes(`src:issue:${WAITING}`), 'the issue is found, beside the offer to create')
     assert.ok(!shown.includes(`src:issue:${OTHER}`), 'the other issue does not answer the text')
     const rowText = await page.locator(`${find} .ch-item[data-id="src:issue:${WAITING}"] .ch-hint`).textContent() ?? ''
     assert.match(rowText, /powershell/, 'the row names the owner')

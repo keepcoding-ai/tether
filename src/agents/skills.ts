@@ -5,13 +5,32 @@
 //   - Claude Code: a plugin named `tether` (`.claude-plugin/plugin.json` + `skills/<name>/SKILL.md`) through `--plugin-dir`,
 //     plus `agents/<name>.md` from a skill folder's own `agents/` (subagents that travel with the skill, same `extension:` rule),
 //     so the command is `/tether:<name>`;
-//   - soul-cli: a shared folder (`<dir>/skills/<name>/SKILL.md`) through `-S <dir>`;
+//   - soul-cli: a shared folder (`<dir>/skills/<name>/SKILL.md`, and the skills' agents as `<dir>/agents/<name>/AGENT.md`)
+//     through `-S <dir>`;
 //   - an agent with no skills of its own but a system prompt flag: `systemPromptSkills(flag)`, the skills' text appended.
+// A skill's own agents (`<skill>/agents/<name>.md`, frontmatter `name` + `description`, body = the prompt; read into
+// TetherSkill.subagents) travel with the skill, so they follow its `agents:` and `extension:` rules. Who receives them, always
+// per launch and never in the user's home or project: Claude Code (the plugin's agents/), soul (agents/<name>/AGENT.md in the
+// shared folder), oh-my-pi (agents/<name>.md in the extension root given with `-e`), codex (a role file under
+// <home>/skills/codex/agents plus `-c agents.<name>.*`), opencode (`agents.<name>` in OPENCODE_CONFIG_CONTENT, the user's own
+// agent of that name prevailing). Who does not: hands (it only lends skills to a remote agent) and code-whale (it reads
+// profiles only from its own home or the project), so those get the skill alone.
 // A new agent writes its own AgentSkills; nothing else changes.
 import { watch, type FSWatcher } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { Executor } from '../exec/executor.ts'
 import type { LaunchPlan } from './types.ts'
+
+/** An agent a skill brings (`<skill>/agents/<name>.md`). */
+export interface SkillAgent {
+  /** Equal to the file's name without `.md`. */
+  name: string
+  description: string
+  /** The file's body without the frontmatter, trimmed. */
+  prompt: string
+  /** The whole file. */
+  text: string
+}
 
 export interface TetherSkill {
   /** The folder's name, equal to the frontmatter's `name`. */
@@ -21,6 +40,8 @@ export interface TetherSkill {
   agents?: string[]
   /** Frontmatter `extension:` (an extension id): the skill serves only that extension and is handed out only while it is active in tetherd. Absent = always. */
   extension?: string
+  /** The valid `agents/*.md` of the skill's folder, in file order. Named apart from `agents` (the engines that get the skill). */
+  subagents?: SkillAgent[]
   /** The folder holding SKILL.md (and anything it ships with). */
   dir: string
   /** SKILL.md's full text. */
@@ -62,6 +83,18 @@ export function parseFrontmatter(text: string): { name: string; description: str
   if (!fields.name) return undefined
   const agents = (fields.agents ?? '').split(',').map(a => a.trim()).filter(Boolean)
   return { name: fields.name, description: fields.description ?? '', ...(agents.length ? { agents } : {}), ...(fields.extension ? { extension: fields.extension } : {}) }
+}
+
+/** An agent file's `name`, `description` and body; undefined without a frontmatter `name`. */
+export function parseSkillAgent(text: string): Omit<SkillAgent, 'text'> | undefined {
+  const meta = parseFrontmatter(text)
+  if (!meta) return undefined
+  return { name: meta.name, description: meta.description, prompt: text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '').trim() }
+}
+
+/** The skills as a `materializeSkills` spec lists them: the folder and the names of the skill's agents. */
+export function specSkills(skills: readonly TetherSkill[]): { name: string; dir: string; subagents?: string[] }[] {
+  return skills.map(s => ({ name: s.name, dir: s.dir, ...(s.subagents?.length ? { subagents: s.subagents.map(a => a.name) } : {}) }))
 }
 
 /** The skills meant for one engine: those with no `agents:` restriction, plus those that name it. */
@@ -168,7 +201,7 @@ export const soulSkills: AgentSkills = {
   async inject(plan, bundle) {
     const skills = skillsFor('soul', bundle.skills)
     if (!skills.length) return plan
-    const dir = await bundle.exec.run('materializeSkills', [{ target: join(bundle.home, 'skills', 'soul'), version: bundle.version, layout: 'shared', skills: skills.map(s => ({ name: s.name, dir: s.dir })) }])
+    const dir = await bundle.exec.run('materializeSkills', [{ target: join(bundle.home, 'skills', 'soul'), version: bundle.version, layout: 'shared', skills: specSkills(skills), agents: 'folders' }])
     const current = plan.env[SOUL_SHARED_FOLDERS_ENV]?.trim()
     const value = current ? `${current}${delimiter}${dir}` : dir
     return { ...plan, env: { ...plan.env, [SOUL_SHARED_FOLDERS_ENV]: value } }
