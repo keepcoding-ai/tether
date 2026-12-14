@@ -42,6 +42,27 @@ export function rowBarWidth(buttons: readonly { text: boolean; label: string }[]
   return buttons.reduce((sum, b) => sum + BAR_BUTTON_PX + (b.text ? TEXT_PAD_PX + LETTER_PX * b.label.replace(/…$/, '').length : 0), 0)
 }
 
+/** The share of the line a row's bar may take (picker.css .pk-bar). */
+const BAR_SHARE = 0.45
+/** The gap between the name and the detail (picker.css .pk-text), and the least of a detail worth showing cut. */
+const DETAIL_GAP_PX = 10
+const DETAIL_MIN_PX = 64
+
+/** A row as measured: `line` its width, `room` what the name, the detail and the bar share, `name` and `detail` their whole texts. */
+export interface RowRoom { line: number; room: number; name: number; detail: number; /** What the bar asks for. */ want: number; /** The row has a bar: its "⋯" never leaves. */ bar: boolean }
+
+/**
+ * How a row shares its room: the name first. The detail leaves before the bar gives anything, then the bar gives whole buttons down
+ * to the "⋯" alone; only then is the name cut. `bar` is the bar's width: what it asked for while the name fits beside it.
+ */
+export function rowShare(r: RowRoom): { detail: boolean; bar: number } {
+  const want = Math.min(r.want, r.line * BAR_SHARE)
+  const detail = r.detail > 0 && r.name + DETAIL_GAP_PX + Math.min(r.detail, DETAIL_MIN_PX) + want <= r.room
+  const left = r.room - r.name
+  if (left >= want) return { detail, bar: want }
+  return { detail, bar: BAR_BUTTON_PX * Math.max(r.bar ? 1 : 0, Math.floor(left / BAR_BUTTON_PX)) }
+}
+
 /** The buttons of a drawn bar, as `rowBarWidth` takes them. */
 export function barButtons(bar: HTMLElement): { text: boolean; label: string }[] {
   return [...bar.querySelectorAll<HTMLElement>('button.ab-act')].map(b => ({ text: b.dataset.text === 'true', label: b.dataset.label ?? '' }))

@@ -70,9 +70,13 @@ dialog.picker .pk-tag[aria-pressed="true"] { border-color: var(--accent); backgr
 .pk-state .ph { width: 14px; height: 14px; }
 .pk-item.asleep { opacity: .6; }
 /* The row's action bar (PickSpec.rowMenu, picker-bars.ts) at the right end: quiet, brighter on the row under the cursor or the pointer.
-   Every row keeps the same place for it (--pk-bar-w, what the pins ask for), up to a share of the row: past it the bar folds. */
+   Every row keeps the same place for it (--pk-bar-w, what the pins ask for), up to a share of the row (row-bar-rules.ts BAR_SHARE): past
+   it the bar folds. The name comes first: where it would be cut the detail leaves and the bar gives its buttons (rowShare, the width on
+   the element). A detail with no place keeps its text for who hears the row. */
 .pk-bar { flex: none; display: flex; justify-content: flex-end; width: var(--pk-bar-w, 0px); max-width: 45%; min-width: 0; opacity: .6; }
 .pk-bar:empty { pointer-events: none; }
+.pk-item:has(> .pk-bar) .pk-detail { flex: 0 100000 auto; min-width: 0; }
+.pk-item.no-detail .pk-detail { flex: none; width: 0; margin-left: -10px; }
 .pk-bar .ab-act { height: 22px; }
 .pk-item:hover .pk-bar, .pk-item.selected .pk-bar, .pk-bar:focus-within { opacity: 1; }
 .pk-slot { flex: none; width: 16px; height: 16px; margin-left: auto; }

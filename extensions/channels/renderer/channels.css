@@ -733,9 +733,10 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-send.round:disabled { opacity: 1; background: var(--bg-3); color: var(--fg-dim); }
 
 /* The member's action bar (the app's, on the member surface; member-bars.ts) sits at the end of the row. Its place is what the pins ask
-   for (--bar-w, never what the bar shows), up to a share of the row: past it the bar folds and the "⋯" stays. The place is there before the
+   for (--bar-w, never what the bar shows), up to a share of the row: past it the bar folds and the "⋯" stays. It gives way
+   before the name does (the shrink weight): the name is cut only once the "⋯" is alone. The place is there before the
    bar is (a row out of view has none), so nothing moves when it comes. */
-.ch-mbar { flex: none; display: flex; justify-content: flex-end; width: var(--bar-w, 78px); max-width: 45%; min-width: 26px; height: 24px; margin-left: auto; }
+.ch-mbar { flex: 0 100000 auto; display: flex; justify-content: flex-end; width: var(--bar-w, 78px); max-width: 45%; min-width: 26px; height: 24px; margin-left: auto; }
 .ch-mbar .ch-mmore { margin-left: 0; }
 /* "calado": a warning chip in the theme's own warning colour, legible in both themes, and shown whether or not Calar is pinned. */
 .ch-role.ch-muted-chip { border-style: solid; border-color: color-mix(in srgb, var(--warn) 65%, var(--border)); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 600; }

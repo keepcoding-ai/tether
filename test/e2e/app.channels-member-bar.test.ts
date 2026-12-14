@@ -213,6 +213,13 @@ test('members box: each row has the action bar, the menu opens by its "⋯" and 
     assert.ok(short < wide, `the bar folded (${wide} to ${short})`)
     assert.equal((await barOf(a)).at(-1), '⋯', 'the "⋯" stays')
     assert.ok(await rowOf(a).evaluate(li => li.scrollWidth <= li.clientWidth), 'nothing runs past the row')
+    // The name comes first: it shows whole in every row, a member's or not, and the detail left before any button did.
+    for (const agent of [a, b, c]) {
+      const name = await rowOf(agent).locator('.pk-label').evaluate(l => ({ text: l.textContent, shown: l.clientWidth, whole: l.scrollWidth }))
+      assert.equal(name.text, ch.nameOf(agent))
+      assert.ok(name.shown > 0 && name.whole <= name.shown, `the name shows whole: ${JSON.stringify(name)}`)
+    }
+    for (const agent of [a, b]) assert.equal(await rowOf(agent).locator('.pk-detail').evaluate(x => x.clientWidth), 0, 'the detail left')
     await page.screenshot({ path: join(SHOTS, 'linha-estreita.png') })
     await picker.evaluate(d => { (d as HTMLElement).style.width = '' })
     await rowOf(b).locator('.pk-bar button[data-id="channels.remove"]').waitFor()

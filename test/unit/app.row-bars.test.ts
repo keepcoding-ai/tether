@@ -7,14 +7,14 @@ import assert from 'node:assert/strict'
 import { FNode } from './issues-pane-rig.ts'
 import { rereadPages } from '../../app/renderer/door/picker-rules.ts'
 import type { ContextMenuEntry, ContextMenuRow, PickItem } from '../../app/renderer/ext-api.ts'
-import { rowBarEntries, rowBarWidth, rowById } from '../../app/renderer/row-bar-rules.ts'
+import { rowBarEntries, rowBarWidth, rowById, rowShare } from '../../app/renderer/row-bar-rules.ts'
 import type { HostBar } from '../../extensions/channels/renderer/host.ts'
 import type { MemberRow } from '../../extensions/channels/renderer/view-model.ts'
 
 // ---- the page: elements are placed and 200 px wide; the observers are driven by hand ----
 Object.defineProperties(FNode.prototype, {
   isConnected: { get: () => true }, clientWidth: { get: () => 200 }, offsetParent: { get: () => null },
-  getClientRects: { value: () => [{}] },
+  getClientRects: { value: () => [{}] }, parentElement: { get(this: FNode) { return this.parent ?? null } },
 })
 const resized = new Set<() => void>()
 class FakeResize { cb: () => void; constructor(cb: () => void) { this.cb = cb } observe(): void { resized.add(this.cb) } unobserve(): void {} disconnect(): void { resized.delete(this.cb) } }
@@ -62,6 +62,61 @@ test('the entries of a row\'s bar: no heading, every row by its id, the submenus
 test('the room a bar asks for follows what is pinned, a text counted', () => {
   assert.equal(rowBarWidth([{ text: false, label: 'Calar' }, { text: false, label: 'Tirar' }, { text: false, label: '' }]), 78)
   assert.ok(rowBarWidth([{ text: true, label: 'Calar' }]) > rowBarWidth([{ text: false, label: 'Calar' }]))
+})
+
+test('the name comes first: the detail leaves, then the buttons from the last, the "⋯" never', () => {
+  // A row of the box: three pins and the "⋯" (104 px), "no canal" (46 px) beside a name of 73 px.
+  const at = (line: number, room: number, name = 73, bar = true): [boolean, number] => { const s = rowShare({ line, room, name, detail: 46, want: 104, bar }); return [s.detail, Math.floor(s.bar / 26)] }
+  assert.deepEqual(at(508, 370), [true, 4], 'the usual width: everything')
+  assert.deepEqual(at(400, 233), [true, 4], 'just enough')
+  assert.deepEqual(at(400, 232), [false, 4], 'the detail leaves first')
+  assert.deepEqual(at(300, 177), [false, 4])
+  assert.deepEqual(at(300, 176), [false, 3], 'then one button')
+  assert.deepEqual(at(286, 152), [false, 3], 'the box at 300 px')
+  assert.deepEqual(at(286, 152, 90), [false, 2], 'a longer name keeps fewer')
+  assert.deepEqual(at(286, 152, 120), [false, 1])
+  assert.deepEqual(at(286, 152, 400), [false, 1], 'the "⋯" stays even where the name is cut')
+  assert.deepEqual(at(286, 152, 400, false), [false, 0], 'a row with no menu gives all its place')
+  assert.equal(rowShare({ line: 300, room: 290, name: 40, detail: 0, want: 400, bar: true }).bar, 135, 'many pins: up to a share of the line')
+})
+
+test('the picker shares each row once per drawing, and again when the list gets another width', () => {
+  let width = 508
+  let reads = 0
+  const sized = (e: FNode, client: () => number, scroll = 0): FNode => { Object.defineProperties(e, { clientWidth: { get: client }, scrollWidth: { get: () => { reads++; return scroll } } }); return e }
+  const list = sized(new FNode('ul'), () => width)
+  list.style.setProperty = (() => {}) as never
+  const bars = new PickerBars<string>({
+    create: createActionBar, surface: { id: 'ext:t:share', label: 'T' }, list: list as never, open: () => {}, run: () => {},
+    rows: item => (item.value === 'outsider' ? [] : ['a', 'b', 'c'].map(id => ({ id: `t.${id}`, icon: 'x', label: id, pin: 'icon' as const, run: () => {} }))),
+  })
+  const row = (value: string, name: number): FNode => {
+    const li = sized(new FNode('li'), () => width)
+    const holder = bars.holder({ value, label: value }) as unknown as FNode
+    const text = new FNode('span'); text.className = 'pk-text'
+    const label = sized(new FNode('span'), () => 0, name); label.className = 'pk-label'
+    const detail = sized(new FNode('span'), () => 0, 46); detail.className = 'pk-detail'
+    sized(holder, () => 0); sized(text, () => width - 134)
+    text.append(label as never, detail as never)
+    li.append(text as never, holder as never)
+    return li
+  }
+  const els = [row('m1', 72), row('m2', 110), row('outsider', 140)]
+  list.replaceChildren(...els)
+  bars.sweep()
+  const seen = (): [string, boolean][] => els.map(li => [String((li.nodes[1] as FNode).style.width), li.classList.contains('no-detail')])
+  assert.deepEqual(seen(), [['104px', false], ['104px', false], ['104px', false]])
+  reads = 0
+  bars.sweep()
+  layout()
+  assert.equal(reads, 0, 'the same rows at the same width: nothing is measured')
+  width = 286
+  layout()
+  assert.deepEqual(seen(), [['78px', true], ['26px', true], ['0px', true]])
+  width = 508
+  layout()
+  assert.deepEqual(seen()[1], ['104px', false])
+  bars.dispose()
 })
 
 test('the pages are read again up to what was shown, and dropped when the ask moved on', async () => {
