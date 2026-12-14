@@ -191,3 +191,92 @@ test('the delivered copy of an extension skill still has its extension line (not
   const dir = (await soulSkills.inject(plan(), bundleOf(home))).env[SOUL_SHARED_FOLDERS_ENV]!
   assert.match(readFileSync(join(dir, 'skills', 'channels', 'SKILL.md'), 'utf8'), /^extension: channels\r?$/m)
 })
+
+// ---- the skills' own agents (agents/<name>.md) ----
+
+/** A library with `dev` (two valid agents, one without frontmatter, one whose name differs from its file), and `gated` (extension `x`) with an agent. */
+function libWithAgents(): string {
+  const lib = mkdtempSync(join(tmpdir(), 'skills-ag-'))
+  const skill = (name: string, extra = '') => { mkdirSync(join(lib, name, 'agents'), { recursive: true }); writeFileSync(join(lib, name, 'SKILL.md'), `---\nname: ${name}\n${extra}description: d\n---\nbody\n`) }
+  const agent = (skill: string, file: string, text: string) => writeFileSync(join(lib, skill, 'agents', file), text)
+  skill('dev')
+  agent('dev', 'a.md', '---\nname: a\ndescription: agent a\n---\n\nYou are A.\n')
+  agent('dev', 'b.md', '---\nname: b\ndescription: agent b\n---\nYou are B.\n')
+  agent('dev', 'plain.md', 'no frontmatter\n')
+  agent('dev', 'wrong.md', '---\nname: other\ndescription: x\n---\nx\n')
+  skill('gated', 'extension: x\n')
+  agent('gated', 'g.md', '---\nname: g\ndescription: agent g\n---\nYou are G.\n')
+  return lib
+}
+
+test('loadSkills reads agents/*.md in order; a file without a valid name or with another name is skipped with a log', () => {
+  const logs: string[] = []
+  const dev = loadSkills(libWithAgents(), m => logs.push(m)).find(s => s.name === 'dev')!
+  assert.deepEqual(dev.subagents?.map(a => [a.name, a.description, a.prompt]), [['a', 'agent a', 'You are A.'], ['b', 'agent b', 'You are B.']])
+  assert.match(dev.subagents![0]!.text, /^---\nname: a/)
+  assert.equal(logs.length, 2)
+  assert.ok(logs.some(l => l.includes('plain.md')) && logs.some(l => l.includes('wrong.md')))
+  assert.equal(loadSkills(libWithAgents()).find(s => s.name === 'todo' || s.name === 'x'), undefined)
+})
+
+test('the real library: tether-dev brings knot, parsed', () => {
+  const dev = loadSkills(libraryDir()).find(s => s.name === 'tether-dev')!
+  assert.deepEqual(dev.subagents?.map(a => a.name), ['knot'])
+  assert.match(dev.subagents![0]!.description, /engineer of the tether|Tether engineer/i)
+  assert.ok(!dev.subagents![0]!.prompt.startsWith('---'))
+})
+
+test('soul: the skills agents are agents/<name>/AGENT.md in the shared folder, none for a skill without agents or in the skill copy', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  const skills = loadSkills(libWithAgents())
+  const dir = (await soulSkills.inject(plan(), { skills, home, version: skillsVersion(skills), exec: inline })).env[SOUL_SHARED_FOLDERS_ENV]!
+  assert.equal(readFileSync(join(dir, 'agents', 'a', 'AGENT.md'), 'utf8'), skills[0]!.subagents![0]!.text)
+  assert.ok(existsSync(join(dir, 'agents', 'b', 'AGENT.md')) && existsSync(join(dir, 'agents', 'g', 'AGENT.md')))
+  assert.ok(!existsSync(join(dir, 'agents', 'plain')) && !existsSync(join(dir, 'agents', 'plain.md')) && !existsSync(join(dir, 'agents', 'other')))
+  assert.ok(!existsSync(join(dir, 'skills', 'dev', 'agents')), 'not duplicated inside the skill copy')
+  // The library without agents of its own gives no agents/ folder at all.
+  const bare = mkdtempSync(join(tmpdir(), 'skills-bare-'))
+  mkdirSync(join(bare, 'z')); writeFileSync(join(bare, 'z', 'SKILL.md'), '---\nname: z\ndescription: d\n---\n')
+  const zs = loadSkills(bare)
+  const zdir = (await soulSkills.inject(plan(), { skills: zs, home: mkdtempSync(join(tmpdir(), 'home-')), version: 'v', exec: inline })).env[SOUL_SHARED_FOLDERS_ENV]!
+  assert.ok(!existsSync(join(zdir, 'agents')))
+})
+
+test('stamp: a copy written without agents under the same version is rewritten when the agents format comes in', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  const skills = loadSkills(libWithAgents())
+  const target = join(home, 'skills', 'old')
+  const spec = { target, version: 'v1', layout: 'shared' as const, skills: skills.map(s => ({ name: s.name, dir: s.dir, subagents: s.subagents?.map(a => a.name) })) }
+  await inline.run('materializeSkills', [spec])
+  assert.ok(!existsSync(join(target, 'agents')))
+  await inline.run('materializeSkills', [{ ...spec, agents: 'folders' }])
+  assert.ok(existsSync(join(target, 'agents', 'a', 'AGENT.md')))
+  // Same version and format: left alone. Another format: rewritten.
+  writeFileSync(join(target, 'agents', 'a', 'mark'), 'x')
+  await inline.run('materializeSkills', [{ ...spec, agents: 'folders' }])
+  assert.ok(existsSync(join(target, 'agents', 'a', 'mark')))
+  await inline.run('materializeSkills', [{ ...spec, agents: 'files' }])
+  assert.ok(existsSync(join(target, 'agents', 'a.md')) && !existsSync(join(target, 'agents', 'a')))
+  // The claude-plugin layout keeps its own stamp (the bare version) and still carries the agents.
+  const plug = await inline.run('materializeSkills', [{ ...spec, target: join(home, 'plug'), layout: 'claude-plugin' }])
+  assert.ok(existsSync(join(plug, 'agents', 'a.md')))
+  assert.equal(readFileSync(join(plug, '.tether-version'), 'utf8'), 'v1')
+})
+
+test('claude: the plugin still carries the skills agents', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  const out = await claudeSkills.inject(plan(), bundleOf(home))
+  assert.ok(existsSync(join(out.args[1]!, 'agents', 'knot.md')))
+})
+
+test('an extension skill that is not active delivers none of its agents', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  let active = true
+  const lib = libWithAgents()
+  const mw = createSkillsMiddleware({ agent: () => ({ skills: soulSkills } as never), home, library: lib, log: () => {}, exec: () => inline, isActive: id => active && id === 'x' })
+  const run = async () => (await mw(plan(), { agent: 'soul', slotId: 'x' } as SlotMeta)).env[SOUL_SHARED_FOLDERS_ENV]!
+  assert.ok(existsSync(join(await run(), 'agents', 'g', 'AGENT.md')))
+  active = false
+  const off = await run()
+  assert.ok(!existsSync(join(off, 'agents', 'g')) && existsSync(join(off, 'agents', 'a', 'AGENT.md')))
+})
