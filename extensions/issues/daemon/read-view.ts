@@ -69,7 +69,7 @@ const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
   const note = d.note ? [`    devolvida: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
-  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...servesLines(d, full), ...how, ...note, ...decided]
+  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}${d.file ? ` · ver ${d.file}` : ''}`, ...servesLines(d, full), ...how, ...note, ...decided]
 }
 
 const ruleLine = (r: WfRule): string => `${r.id}${blk(r)} ${r.text}`

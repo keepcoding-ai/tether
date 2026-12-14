@@ -58,6 +58,8 @@ export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean(
 export const Deliverable = z.object({
   id: DeliverableId, ...common,
   how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
+  /** The attachment of this issue to look at before approving, by its name as the folder spells it. */
+  file: Text.optional(),
   note: Text.optional(),
   deliveredAt: At.optional(), deliveredBy: Text.optional(), deliveredByName: z.string().optional(),
   decidedAt: At.optional(), decidedBy: Text.optional(), decidedByName: z.string().optional(),
@@ -225,6 +227,8 @@ export const Summary = z.object({
   counts: PlanCounts,
   /** The first leaf being done, and the first open question. */
   now: z.string().optional(), question: z.string().optional(),
+  /** The delivery that has waited for the person the longest (an open issue that is for her), with the attachment to look at. */
+  delivery: z.object({ id: DeliverableId, text: z.string(), file: z.string().optional() }).optional(),
   /** Since when the oldest thing waits for the person (an open question, a delivery to check, a pause she has not seen); absent when `withYou` is 0. */
   askSince: At.optional(),
   /** What the closing said, when it said anything (closed issues only). */
@@ -243,7 +247,7 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.union([z.literal(2), z.literal(3)]).optional(),
+  shape: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
@@ -352,7 +356,8 @@ export const ARGS = {
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
-  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  /** `file`: an attachment of the issue to look at before approving; "" takes it out, left out it stays. */
+  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),

@@ -279,10 +279,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'deliver',
-    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
-    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone, --topics).',
+    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
+    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
     docs: {
       issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
+      file: 'The attachment of this issue to look at before approving, by its name as `issues_read` lists it. Left out, what it had stays; "" takes it out.',
       milestone: 'The plan item it belongs to.', topics: TOPICS,
     },
     positional: ['issue'],

@@ -102,6 +102,8 @@ issues_deliver {"issue": 12, "item": "d1", "how": "Abra relatorio.pdf; o total d
 issues_deliver {"issue": 12, "text": "Planilha de apoio", "how": "Aba Regiões", "milestone": "p2"}   # um entregável novo, já entregue
 ```
 
+Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "how": "O total de novembro está na primeira página", "file": "relatorio.pdf"}`.
+
 Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.

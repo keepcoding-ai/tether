@@ -157,8 +157,8 @@ function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
 }
 
-async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail): Promise<ActOutcome> {
-  const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule)
+async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
+  const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule, file)
   await personSays(ctx, by, r, detail)
   return finish(ctx, r)
 }
@@ -405,7 +405,7 @@ export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolv
   actOnItems(ctx, by, issue, (doc, stamp) => resolveQuestion(doc, a, stamp))
 
 export const deliverItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'deliver'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp, _issue, description) => checked(deliver(doc, a, stamp), description, a.topics))
+  actOnItems(ctx, by, issue, (doc, stamp, _issue, description, file) => checked(deliver(doc, { ...a, file }, stamp), description, a.topics), undefined, a.file)
 
 export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'approve'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => approve(doc, a, stamp, to))
