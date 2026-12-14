@@ -341,7 +341,7 @@ describe('delivery inbox file operations', () => {
   let svc: DeliveryService
   let own: DisposableStore
   let logs: string[]
-  let api: DoorDelivery
+  let api: ReturnType<DeliveryService['apiFor']>
 
   const start = (fs?: AsyncAtomicFs): void => {
     dir = tempHome()
