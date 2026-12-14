@@ -35,7 +35,7 @@ function rankOf(r: ContextMenuItem): number {
 export function tabRows(tab: readonly ContextMenuRow[], below: readonly ContextMenuRow[]): ContextMenuEntry[] {
   const there = everyItem(below)
   const ids = new Set(there.flatMap((r) => (r.id === undefined ? [] : [r.id])))
-  const acts = new Set(there.flatMap((r) => (r.sameAs === undefined ? [] : [r.sameAs])))
+  const acts = new Set<string>(there.flatMap((r) => (r.sameAs === undefined ? [] : [r.sameAs])))
   const seen = new Set<string>()
   const kept: ContextMenuItem[] = []
   for (const r of flat(tab)) {

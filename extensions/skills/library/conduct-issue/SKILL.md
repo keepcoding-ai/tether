@@ -102,7 +102,8 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 - Uma pergunta separa os lugares: **isso me trava?** Trava: `issues_ask`. Não trava e é dela: `yours`. É técnico: decida.
 - A pergunta se entende sozinha, por quem não acompanhou o trabalho: diga o que a pessoa vai ver ou ter em cada opção, nas palavras dela. Se ela preferir conversar antes de decidir, converse, e depois resolva você a pergunta com o que combinaram (`issues_resolve`).
 - O que a pergunta cita vai junto: o link que abre no lugar certo, ou a imagem, na própria linha da pergunta. Quem responde não procura nada.
-- Antes de perguntar, releia o que já foi decidido. Perguntar de novo o que a pessoa já respondeu gasta a confiança dela.
+- Antes de perguntar, releia a visão e o que já foi decidido. Se a resposta está ali, ela é sua: decida e siga. Ao PO vai só o que a visão não responde. Ele corrige vendo funcionar, e isso custa menos a ele do que responder o óbvio.
+- A cada volta à issue, revise as perguntas abertas e resolva você as que a visão ou o trabalho já responderam.
 - A pergunta aberta é da pessoa, e ela pode estar respondendo agora. Você a resolve com o que ela disse. Se a pergunta perdeu o sentido, diga isso à pessoa na conversa e espere o sinal dela antes de tirá-la.
 - O que você precisou supor ou deixou em branco também vira pergunta da issue. Dizer na conversa não conta: a pessoa procura na issue.
 - Enquanto uma resposta não vem, siga no que não depende dela.
