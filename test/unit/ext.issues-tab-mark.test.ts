@@ -28,24 +28,40 @@ const env: RowEnv = {
   linkify: (t) => document.createTextNode(t),
 }
 
+test('the number comes before the title, quiet to a screen reader; the title keeps its words and its accessible name says the number once', () => {
+  const row = createRow('issue') as unknown as FNode
+  const [no, title] = row.children[0]!.children[0]!.children as [FNode, FNode]
+  bindRow(row as never, item, env)
+  assert.equal(no.textContent, '#1')
+  assert.equal(no.getAttribute('aria-hidden'), 'true')
+  assert.equal(title.textContent, 'Uma issue')
+  assert.equal(title.getAttribute('aria-label'), 'issue 1: Uma issue')
+  assert.equal(title.title, 'issue 1: Uma issue')
+
+  bindRow(row as never, { ...item, closed: true }, { ...env, terms: () => [{ w: 'issue' }] })
+  assert.equal(no.textContent, '#1', 'the closed ones too')
+  assert.deepEqual(title.querySelectorAll('mark').map((m) => m.textContent), ['issue'], 'the search still lights the title')
+  assert.equal(title.textContent, 'Uma issue')
+})
+
 test('the tab mark follows the tab and the first line keeps its order', () => {
   const row = createRow('issue') as unknown as FNode
   const line = row.children[0]!.children[0]!
   const classes = (): string[] => line.children.map((c) => c.className.split(' ')[0]!)
-  assert.deepEqual(classes(), ['ip-rt', 'ip-tabon', 'ip-ask', 'ip-res'])
+  assert.deepEqual(classes(), ['ip-no', 'ip-rt', 'ip-tabon', 'ip-ask', 'ip-res'])
 
   bindRow(row as never, item, env)
-  const mark = line.children[1]!
+  const mark = line.children[2]!
   assert.equal(mark.hidden, true)
-  assert.equal(line.children[0]!.textContent, 'Uma issue')
+  assert.equal(line.children[1]!.textContent, 'Uma issue')
 
   open.add(item.id)
   bindRow(row as never, item, env)
   assert.equal(mark.hidden, false)
   assert.equal(mark.title, 'Já aberta numa guia')
   assert.equal(mark.textContent, 'Já aberta numa guia')
-  assert.equal(line.children[0]!.textContent, 'Uma issue')
-  assert.deepEqual(classes(), ['ip-rt', 'ip-tabon', 'ip-ask', 'ip-res'])
+  assert.equal(line.children[1]!.textContent, 'Uma issue')
+  assert.deepEqual(classes(), ['ip-no', 'ip-rt', 'ip-tabon', 'ip-ask', 'ip-res'])
 
   open.delete(item.id)
   bindRow(row as never, item, env)

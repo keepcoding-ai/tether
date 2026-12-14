@@ -22,6 +22,7 @@ import { gathered, headingOf } from './menu-groups.ts'
 import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
+import { issueNo, issueSpoken } from '../words.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
@@ -219,6 +220,8 @@ export class IssuePane {
   private readonly notice = make('div', 'is-notice')
   private readonly miss = make('p', 'is-miss')
   private readonly head = make('header', 'is-head')
+  /** The issue's number, drawn apart from the title; the title's accessible name says it. */
+  private readonly no = make('span', 'is-no')
   private readonly title = make('h1', 'is-t')
   private readonly sign = make('button', 'is-dsc')
   /** The properties bar (made in `init`, where the saved open state is read) and the row under the title: the line, then the flip and the ⋯. */
@@ -276,7 +279,8 @@ export class IssuePane {
     this.flip.setAttribute('aria-label', 'Alternar entre issue e canal')
     this.flip.hidden = true
     this.signs.append(this.sign, this.links)
-    titleRow.append(this.title, this.signs)
+    this.no.setAttribute('aria-hidden', 'true')
+    titleRow.append(this.no, this.title, this.signs)
     this.titleRow = titleRow
     this.right.append(this.flip)
     this.nl.append(this.line, this.right)
@@ -514,7 +518,7 @@ export class IssuePane {
     if (this.disposed) return
     const doc = this.ref?.state().doc
     // The title costs nothing and the tab shows it even when the content is not in sight.
-    if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title))
+    if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
     if (doc) this.blocks?.changed(c.ids, doc)
@@ -633,7 +637,10 @@ export class IssuePane {
     const head = headerOf(doc, now)
     const s = doc.summary
     this.title.textContent = head.title
-    this.title.title = head.title
+    this.no.textContent = issueNo(s.number)
+    const spoken = issueSpoken(s)
+    this.title.title = spoken
+    this.title.setAttribute('aria-label', spoken)
     this.sign.hidden = !head.hasDescription
     if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign() }
     const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
