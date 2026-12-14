@@ -32,6 +32,7 @@ import { agentExecutor } from './agent-exec.ts'
 import { cleanEnv } from './claude.ts'
 import { slotConfigDir, type McpServers, type McpServerSpec } from './cli-kit/mcp.ts'
 import { resolveCliCommand, type CliResolveSpec } from './cli-kit/resolve.ts'
+import type { TetherSkill } from './skills.ts'
 import { withColorSupport } from './termenv.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput } from './types.ts'
 
@@ -176,6 +177,8 @@ export function opencodeMcpServer(s: McpServerSpec): Record<string, unknown> {
 
 /** What the tether adds to OPENCODE_CONFIG_CONTENT. */
 export interface OpencodeContentAdd {
+  /** `agents.<name>`: an agent of the tether's skills (v2 shape: `description`, `mode`, `system`). */
+  agents?: Record<string, { description: string; mode: 'all'; system: string }>
   servers?: McpServers
   skills?: string[]
   plugins?: string[]
@@ -223,6 +226,18 @@ export function mergeOpencodeContent(current: string | undefined, add: OpencodeC
       }
     }
   }
+  if (add.agents && Object.keys(add.agents).length) {
+    const agents = out.agents === undefined ? {} : out.agents
+    if (!isObject(agents)) kept.push('agents')
+    else {
+      const next: Json = { ...agents }
+      for (const [name, a] of Object.entries(add.agents)) {
+        if (name in next) kept.push(`agents.${name}`)
+        else next[name] = a
+      }
+      out.agents = next
+    }
+  }
   for (const key of ['skills', 'plugins'] as const) {
     const items = add[key]
     if (!items?.length) continue
@@ -231,6 +246,13 @@ export function mergeOpencodeContent(current: string | undefined, add: OpencodeC
     out[key] = [...list, ...items.filter((i) => !list.includes(i))]
   }
   return { text: JSON.stringify(out), kept }
+}
+
+/** The agents the skills for opencode bring, as `agents.<name>` entries (usable by the main agent and as subagents). */
+export function opencodeSkillAgents(skills: readonly TetherSkill[]): NonNullable<OpencodeContentAdd['agents']> {
+  const out: NonNullable<OpencodeContentAdd['agents']> = {}
+  for (const s of skills) for (const a of s.subagents ?? []) out[a.name] = { description: a.description, mode: 'all', system: a.prompt }
+  return out
 }
 
 /** `plan` with `add` merged into its OPENCODE_CONFIG_CONTENT (a copy). */

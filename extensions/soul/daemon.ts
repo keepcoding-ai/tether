@@ -34,7 +34,8 @@ export const soulAgent: AgentContribution = {
   // The door's channel: `--channels tether` lets the server's `notifications/claude/channel` open a turn (without it soul drops
   // them, though it declares the capability). No `channel`: the ronda is not offered to soul.
   channelPlan: soulChannelPlan,
-  // The tether's skills as a shared folder (SOUL_CLI_SHARED_FOLDERS, like `-S`): `<dir>/skills/<skill>/SKILL.md`.
+  // The tether's skills as a shared folder (SOUL_CLI_SHARED_FOLDERS, like `-S`): `<dir>/skills/<skill>/SKILL.md`, and the skills'
+  // own agents as `<dir>/agents/<name>/AGENT.md` (a loose .md there draws a warning, so one folder per agent).
   skills: soulSkills,
 }
 

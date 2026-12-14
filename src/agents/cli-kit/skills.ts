@@ -1,7 +1,8 @@
 // Agent CLI kit, piece 3: the ways a CLI takes the tether's skills, as AgentSkills values (AgentContribution.skills). Built on
 // src/agents/skills.ts (skillsFor, the executor's `materializeSkills`, withLeadingArgs, skillsPromptText), which stays the
 // mechanism; claudeSkills, soulSkills and codexSkills keep their own code. Every copy lands under <TETHER_HOME>/skills/<agent>/,
-// never in the user's home or repo.
+// never in the user's home or repo. A skill's own agents (TetherSkill.subagents) go only where the CLI has a per-launch way to take
+// them; skillsDirSkills can hand them over as `agents/<name>.md` in the same root (oh-my-pi, through `-e`), the others get the skill alone.
 //   - pluginDirSkills:   a Claude Code-like plugin (`.claude-plugin/plugin.json` + skills/ + agents/) through `--plugin-dir`;
 //   - sharedFolderSkills: a folder holding `skills/<name>/SKILL.md`, given by an env var (PATH-delimited, appended) or a flag;
 //   - skillsDirSkills:   the `.agents/skills`-like case (code-whale, oh-my-pi, opencode read `<dir>/<name>/SKILL.md`): the
@@ -9,8 +10,9 @@
 //                        of its slot config);
 //   - promptSkills:      the last resort, the skills' text in a system prompt flag, only the skills meant for this agent.
 import { delimiter, join } from 'node:path'
-import type { AgentSkills, SkillBundle } from '../skills.ts'
-import { skillsFor, skillsPromptText, withLeadingArgs } from '../skills.ts'
+import type { AgentSkills, SkillBundle, TetherSkill } from '../skills.ts'
+import type { SubagentsFormat } from '../../exec/protocol.ts'
+import { skillsFor, skillsPromptText, specSkills, withLeadingArgs } from '../skills.ts'
 import type { LaunchPlan } from '../types.ts'
 
 /** How a folder reaches the CLI. `env` with `append` joins it to the variable's current value (PATH delimiter). */
@@ -27,11 +29,12 @@ export function deliverFolder(plan: LaunchPlan, dir: string, how: FolderDelivery
   return { ...plan, env: { ...plan.env, [how.env]: current ? `${current}${delimiter}${dir}` : dir } }
 }
 
-const specOf = (bundle: SkillBundle, skills: readonly { name: string; dir: string }[], target: string) => ({
+const specOf = (bundle: SkillBundle, skills: readonly TetherSkill[], target: string, agents?: SubagentsFormat) => ({
   target,
   version: bundle.version,
   layout: 'shared' as const,
-  skills: skills.map((s) => ({ name: s.name, dir: s.dir })),
+  skills: specSkills(skills),
+  ...(agents ? { agents } : {}),
 })
 
 export interface PluginDirOptions {
@@ -74,15 +77,18 @@ export function sharedFolderSkills(opts: { agent: string; deliver: FolderDeliver
 
 /**
  * The folder of SKILL.md folders itself (<home>/skills/<agent>/skills, each `<name>/SKILL.md`), for CLIs that scan a
- * `.agents/skills`-like directory. `deliver` says how the CLI learns it.
+ * `.agents/skills`-like directory. `deliver` says how the CLI learns it. With `subagents`, the skills' agents are also
+ * written in the copy's root (`<root>/agents/...`, in the shape `format` names) and, only when some skill brings one, the root
+ * itself is handed over with `deliver` too (the skills folder stays on its own delivery).
  */
-export function skillsDirSkills(opts: { agent: string; deliver: FolderDelivery }): AgentSkills {
+export function skillsDirSkills(opts: { agent: string; deliver: FolderDelivery; subagents?: { format: SubagentsFormat; deliver: FolderDelivery } }): AgentSkills {
   return {
     async inject(plan, bundle) {
       const skills = skillsFor(opts.agent, bundle.skills)
       if (!skills.length) return plan
-      const root = await bundle.exec.run('materializeSkills', [specOf(bundle, skills, join(bundle.home, 'skills', opts.agent))])
-      return deliverFolder(plan, join(root, 'skills'), opts.deliver)
+      const root = await bundle.exec.run('materializeSkills', [specOf(bundle, skills, join(bundle.home, 'skills', opts.agent), opts.subagents?.format)])
+      const out = await deliverFolder(plan, join(root, 'skills'), opts.deliver)
+      return opts.subagents && skills.some((s) => s.subagents?.length) ? deliverFolder(out, root, opts.subagents.deliver) : out
     },
   }
 }

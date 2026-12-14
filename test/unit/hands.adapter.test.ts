@@ -215,6 +215,25 @@ describe('the hands extension', () => {
     }
   })
 
+  test('skills: hands lends the skill but gets none of its agents', async () => {
+    const exec = createExecutor({ mode: 'inline' })
+    try {
+      const home = dirs.make()
+      const lib = dirs.make()
+      mkdirSync(join(lib, 'dev', 'agents'), { recursive: true })
+      writeFileSync(join(lib, 'dev', 'SKILL.md'), '---\nname: dev\ndescription: x\n---\nbody\n')
+      writeFileSync(join(lib, 'dev', 'agents', 'knot.md'), '---\nname: knot\ndescription: k\n---\nYou are Knot.\n')
+      const agent = { name: 'knot', description: 'k', prompt: 'You are Knot.', text: '' }
+      const bundle = { skills: [{ name: 'dev', description: 'x', dir: join(lib, 'dev'), text: 'body', subagents: [agent] }], home, version: 'v1', exec }
+      const dir = (await handsSkills.inject({ command: 'h', args: [], cwd: '.', env: {} }, bundle as never)).env[HANDS_SHARED_FOLDERS_ENV]!
+      assert.ok(existsSync(join(dir, 'skills', 'dev', 'SKILL.md')))
+      assert.ok(!existsSync(join(dir, 'agents')))
+      assert.ok(!existsSync(join(dir, 'skills', 'dev', 'agents')))
+    } finally {
+      await exec.close()
+    }
+  })
+
   test('skills: hands receives unmarked and hands-marked skills, never one marked only for soul', async () => {
     const exec = createExecutor({ mode: 'inline' })
     try {
