@@ -79,12 +79,18 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   delete env.NODE_TEST_CONTEXT
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // An app that did not come up is nobody's: killed here, or it holds this process open and starts a tetherd of its own.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 90_000 }) // a busy machine is slow here; nothing of this test is measured by it
+    return { app, page, errors }
+  } catch (e) {
+    await killElectron(app, root).catch(() => {})
+    throw e
+  }
 }
 
 test('issue in the channel: strip, bar and menu, Discutir by the three doors, live quotes, hidden tab', { timeout: 900_000 }, async () => {
@@ -301,7 +307,15 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const openMenu = async (): Promise<string[]> => {
       await i4.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      return (await menuTexts()).filter(t => /canal/i.test(t) && !/^Alternar para/.test(t))
+      // The rows of the tie alone, by their ids: turning the tab and "Discutir" also speak of the channel.
+      return (await page.locator('#ctx-menu li[data-row-id^="issues.channel-"]').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    }
+    // The tie shows by the daemon's event, which may come before the answer of the act that made it; until that answer the menu opens with
+    // the rows of the tie off, and it is opened again.
+    const unlink = async (): Promise<void> => {
+      const row = page.locator('#ctx-menu li[data-row-id="issues.channel-unlink"]')
+      await until(async () => { await i4.locator('.ab-more').first().click(); await row.waitFor(); if ((await row.getAttribute('aria-disabled')) !== 'true') return true; await closeMenu(); return false }, 20_000, '"Desligar do canal" to be on again after the last act')
+      await row.click()
     }
     const pickChannel = async (label: string): Promise<void> => {
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: new RegExp(`^#${label}$`) }) }).click()
@@ -329,8 +343,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await moreIs(DESK, '+1')
     sameOwners()
     // unlink
-    await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await unlink()
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') === null)
     await moreIs(DESK, null)
     sameOwners()
@@ -349,8 +362,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     assert.equal(await strip(newId).locator('.ch-strip-t').innerText(), 'Trocar a fiação', 'the strip appears with the link')
     await activate(`issue:${I4.id}`)
     await i4.locator('.is-t').waitFor({ state: 'visible' })
-    await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await unlink()
     await peekAt(newId, id => page.waitForFunction(c => document.querySelector(`.ch-pane[data-channel="${c}"] .ch-strip`) === null, id))
     sameOwners({ [newId]: newOwner })
     console.log(`owners unchanged: ${hz}, ${DESK}, ${newId}`)

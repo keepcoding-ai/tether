@@ -115,7 +115,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     page.setDefaultTimeout(15_000)
     page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
     page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-    await page.waitForSelector('#conn.on', { timeout: 30_000 })
+    await page.waitForSelector('#conn.on', { timeout: 90_000 }) // a busy machine is slow here; nothing of this test is measured by it
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function')
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), god)
 
