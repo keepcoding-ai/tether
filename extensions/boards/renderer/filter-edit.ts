@@ -7,6 +7,7 @@ import {
   RESTS, STAGES, conds, dirName, momRests, momStages, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Rest, type Stage, type TagHow,
 } from '../filter-rules.ts'
 import { HERE, NONE } from '../desk-rules.ts'
+import { inBlocks } from './menu-groups.ts'
 
 /** The conditions the table lists, in the order of the sentence. */
 export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'desk', 'date', 'mom', 'text']
@@ -190,5 +191,6 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
 
 /** The rows of "Só as issues…": the conditions not in the filter yet. */
 export function addRows(f: Filter, open: (k: Cond) => void): ContextMenuRow[] {
-  return missing(f).map((k) => ({ id: `boards.add.${k}`, icon: 'plus', label: ADD_LABEL[k], dynamic: true, run: () => { open(k) } }))
+  // Eight conditions in a column would be a pile: the table's blocks (who | where | when and the word) apart by a separator.
+  return inBlocks(missing(f).map((k): ContextMenuRow => ({ id: `boards.add.${k}`, icon: 'plus', label: ADD_LABEL[k], dynamic: true, run: () => { open(k) } })))
 }
