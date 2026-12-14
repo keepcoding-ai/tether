@@ -23,6 +23,7 @@ export const pollVerb: VerbDef = {
     required: ['canal', 'question'],
   },
   positional: ['canal', 'question'],
+  manages: false,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const question = wantString(args, 'question')

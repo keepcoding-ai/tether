@@ -12,6 +12,7 @@ export const renameVerb: VerbDef = {
     required: ['canal', 'name'],
   },
   positional: ['canal', 'name'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const name = wantString(args, 'name')

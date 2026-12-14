@@ -71,7 +71,7 @@ export interface Channel {
   removed?: AgentId[]
   /**
    * The marks of agents that left (or were removed) muted or deafened: `join` gives them back, so leaving is no way out of them.
-   * Only who left marked is here; gone when it joins, when the channel closes and when its pane is forgotten. Absent: none.
+   * Only who left marked is here, through a close and a reopen too; gone when it joins and when its pane is forgotten. Absent: none.
    */
   leftMarks?: Record<AgentId, LeftMarks>
   /** The last `seq` the person saw (the channel's pane visible): what she has not read is counted from here. */

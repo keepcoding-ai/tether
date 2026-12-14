@@ -277,6 +277,31 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     } finally { for (const d of own) d.dispose() }
   })
 
+  test('the muted votes without a reason only: with one it is refused, says how to vote, and nothing changes; a blank one is none', async () => {
+    const opened = await ch.poll(USER, obra, { question: 'Calado explica?', to: ['B', 'M'] })
+    assert.ok(opened.ok)
+    const seq = opened.poll.seq
+    const state = async (): Promise<string> => JSON.stringify([await ch.store.lastSeq(obra), ch.store.get(obra)!.polls![String(seq)]])
+    const fresh = await state()
+    assert.deepEqual(await ch.vote('M', obra, { poll: seq, vote: 1, reason: 'fala escondida' }), { ok: false, error: 'muted' })
+    const refused = await run(voteVerb, 'M', { canal: 'obra', poll: seq, vote: 1, reason: 'fala escondida' })
+    assert.equal(codeOf(refused), 'muted')
+    assert.match(refused.text, /pode votar, mas sem motivo/)
+    assert.equal(await state(), fresh, 'no vote, no line')
+    assert.ok((await ch.vote('M', obra, { poll: seq, vote: 1, reason: ' \n ' })).ok, 'a blank reason is none')
+
+    // A reason given while it had its voice stays as it is when it is muted.
+    assert.ok((await ch.unmute(USER, obra, 'M')).ok)
+    assert.ok((await ch.vote('M', obra, { poll: seq, vote: 2, reason: 'dito com voz' })).ok)
+    assert.ok((await ch.mute(USER, obra, 'M')).ok)
+    const given = await state()
+    for (const vote of [1, 2]) assert.equal(codeOf(await ch.vote('M', obra, { poll: seq, vote, reason: 'outra fala' })), 'muted')
+    assert.equal(await state(), given, 'the vote given is intact')
+    assert.ok((await ch.vote('M', obra, { poll: seq, vote: 1 })).ok, 'it still changes the vote, with no reason')
+    assert.ok((await ch.pollClose(USER, obra, seq)).ok)
+    await flush()
+  })
+
   test('timeout: the one clock closes it at its deadline; the missing come out with why (stopped, no answer); read shows "sem resposta"', async () => {
     const opened = await run(pollVerb, 'C', { canal: 'sala', question: 'Revisão terça ou quarta?', options: ['terça', 'quarta'], timeout: '1m' })
     assert.equal(opened.isError, undefined, opened.text)

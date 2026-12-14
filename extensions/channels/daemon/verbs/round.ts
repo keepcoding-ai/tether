@@ -19,6 +19,8 @@ export const roundVerb: VerbDef = {
     required: ['canal', 'seq'],
   },
   positional: ['canal', 'seq'],
+  // Reading a round is free, closing it is not. Anything but an absent or false `close` counts, whatever its type.
+  manages: (_deps, _caller, { close }) => close !== undefined && close !== null && close !== false,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
     const seq = optInt(args, 'seq')

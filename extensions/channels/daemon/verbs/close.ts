@@ -8,6 +8,7 @@ export const closeVerb: VerbDef = {
   help: 'Encerra um canal seu; o histórico fica legível.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const done = settle(await deps.channels.close(caller.slotId, ch.id))

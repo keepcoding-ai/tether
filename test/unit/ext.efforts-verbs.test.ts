@@ -264,6 +264,28 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.equal((await ctx.store.get(id))!.effort.now, undefined, '"" clears')
   })
 
+  test('who does not command the channel takes the effort, not the channel: the muted stays muted, the outsider stays out, Activity tells', async () => {
+    const made = data(await call(A, 'create', { title: 'Frente tomada' })).effort as { id: string; channel: string }
+    const OUT = await running('efforts-out')
+    assert.ok((await ch.join(B, made.channel)).ok)
+    assert.ok((await ch.mute('user', made.channel, B)).ok)
+    const notes = async (): Promise<number> => (await ctx.store.activity(made.id, { limit: 100 })).filter((a) => /o canal não passou ao novo dono/.test((a as { text?: string }).text ?? '')).length
+    let told = 0
+    for (const who of [B, OUT]) {
+      okd(await call(who, 'owner', { effort: made.id, agent: who }))
+      assert.equal((await ctx.store.get(made.id))!.effort.owner, who)
+      const c = ch.store.get(made.channel)!
+      assert.equal(agentOwnerOf(c), A)
+      assert.ok(c.members[B]?.muted)
+      assert.equal(isMember(c, OUT), false)
+      assert.equal(await notes(), ++told)
+    }
+    assert.deepEqual(await ch.unmute(B, made.channel, B), { ok: false, error: 'not-owner' })
+    await ask('owner', { effort: made.id, agent: B })
+    assert.equal(agentOwnerOf(ch.store.get(made.channel)!), B, 'the person hands both over')
+    assert.equal(await notes(), told)
+  })
+
   test('a label is created, applied by its text, taken out of the catalog and of the efforts', async () => {
     const l = okd(await call(A, 'label', { text: 'Urgente', fg: '#ffffff', bg: '#ffff00' }))
     assert.ok(l.warning, 'poor contrast is told')

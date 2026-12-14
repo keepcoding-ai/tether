@@ -9,6 +9,8 @@ export const joinVerb: VerbDef = {
   help: 'Entra num canal aberto; o dono pode juntar outro agente (<agente>).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal'] },
   positional: ['canal', 'agent'],
+  // Joining another is the owner's act. Anything but an absent `agent` (as `optString` reads it) or the caller's own id counts.
+  manages: (_deps, caller, { agent }) => agent !== undefined && agent !== null && agent !== '' && agent !== caller.slotId,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const ref = optString(args, 'agent')

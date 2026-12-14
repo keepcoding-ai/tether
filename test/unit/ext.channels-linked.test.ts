@@ -111,16 +111,37 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
   })
 
   test('setOwner: the new owner joins, the old one stays a member, one owner-changed line credits `by`; the same owner changes nothing', async () => {
-    const r = await ch.linked.setOwner(obra, B, C)
+    const r = await ch.linked.setOwner(obra, B, USER)
     assert.ok(r.ok && r.changed, JSON.stringify(r))
     const c = ch.store.get(obra)!
     assert.equal(agentOwnerOf(c), B)
     assert.ok(isMember(c, A) && isMember(c, B))
-    assert.ok(!isMember(c, C), 'who did the act does not join')
-    assert.equal(c.members[B]?.by, C)
-    assert.deepEqual(lastLine(obra).event, { type: 'owner-changed', who: B, by: C })
+    assert.ok(!isMember(c, USER), 'who did the act does not join')
+    assert.equal(c.members[B]?.by, 'user')
+    assert.deepEqual(lastLine(obra).event, { type: 'owner-changed', who: B, by: USER })
     const again = await ch.linked.setOwner(obra, B, A)
     assert.ok(again.ok && !again.changed && again.line === undefined)
+  })
+
+  test('setOwner: who does not command the channel hands it to nobody (nothing changes); the agent owner does, credited', async () => {
+    const made = await ch.linked.open(A, { name: 'so-o-dono', title: 'Só o dono', by: A })
+    assert.ok(made.ok)
+    const id = made.channel.id
+    assert.ok((await ch.join(B, id)).ok)
+    const before = JSON.stringify(ch.store.get(id))
+    const last = await ch.store.lastSeq(id)
+    for (const [to, by] of [[B, B], [C, C], [C, B], [B, C]] as const) assert.deepEqual(await ch.linked.setOwner(id, to, by), { ok: false, error: 'not-owner' })
+    assert.equal(JSON.stringify(ch.store.get(id)), before)
+    assert.equal(await ch.store.lastSeq(id), last, 'no line')
+    assert.ok((await ch.deafen(USER, id, A)).ok)
+    assert.deepEqual(await ch.linked.setOwner(id, B, A), { ok: false, error: 'deafened' }, 'an owner that does not hear does not command')
+    assert.ok((await ch.undeafen(USER, id, A)).ok)
+    const r = await ch.linked.setOwner(id, C, A)
+    assert.ok(r.ok && r.changed, JSON.stringify(r))
+    const c = ch.store.get(id)!
+    assert.equal(agentOwnerOf(c), C)
+    assert.equal(c.members[C]?.by, A)
+    assert.deepEqual(lastLine(id).event, { type: 'owner-changed', who: C, by: A })
   })
 
   test('retitle: title and name follow, by anyone (no owner rule); a taken name takes a suffix; the same changes nothing', async () => {

@@ -165,15 +165,28 @@ describe('a mute and a deafening outlive the leaving', () => {
     assert.match(to('B')[0]!, /segue ensurdecido por alfa/)
   })
 
-  test('closing clears what was kept of who left, never the marks of who is still a member', async () => {
+  test('closing and reopening keeps the marks of who left, and of who is still a member', async () => {
     for (const id of ['B', 'C']) assert.ok((await ch.deafen('A', obra, id)).ok)
+    assert.ok((await ch.mute('A', obra, 'B')).ok)
+    await leave('B')
+    const was = kept()
+    assert.ok(was?.B?.muted && was.B.deafened)
+    assert.ok((await ch.close('A', obra)).ok)
+    assert.deepEqual(kept(), was)
+    assert.ok((await ch.reopen('A', obra)).ok)
+    assert.equal(codeOf(await run('B', 'join', { canal: 'obra' })), 'ok')
+    assert.ok(member('B')?.muted)
+    assert.ok(member('B')?.deafened)
+    assert.equal(kept(), undefined)
+    assert.ok(member('C')?.deafened)
+  })
+
+  test('a pane forgotten while the channel is closed takes its kept marks away', async () => {
+    assert.ok((await ch.deafen('A', obra, 'B')).ok)
     await leave('B')
     assert.ok((await ch.close('A', obra)).ok)
+    await ch.forgotten('B')
     assert.equal(kept(), undefined)
-    assert.ok((await ch.reopen('A', obra)).ok)
-    await run('B', 'join', { canal: 'obra' })
-    assert.equal(member('B')?.deafened, undefined)
-    assert.ok(member('C')?.deafened)
   })
 
   test('a forgotten pane takes its kept marks away, in or out of the channel', async () => {

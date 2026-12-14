@@ -8,6 +8,7 @@ export const reopenVerb: VerbDef = {
   help: 'Reabre um canal encerrado que é seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: true })
     const done = settle(await deps.channels.reopen(caller.slotId, ch.id))

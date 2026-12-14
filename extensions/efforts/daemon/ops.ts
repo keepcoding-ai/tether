@@ -14,7 +14,7 @@ import { CODE_MAX, codeLabel, isBranchName, sameRepo, type CodeRef } from '../co
 import type { Checklist, ChecklistCount } from '../checklist-rules.ts'
 import type { CodeKit } from './code.ts'
 import type { CodeState } from './git.ts'
-import { giveDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
+import { giveDeskToOwner, passDeskToOwner, refuseSystemDesk, releaseDesk, resolveDesk, withDesk, type DeskInfo } from './desk.ts'
 import { channelOfRoom, followOwner, followTitle, openChannel, roomOfChannel, tellAsker, type ChannelTie } from './channel.ts'
 import { LIST_MAX, type ActivityRead, type Attachment, type DeskLink, type ListQuery, type Patch } from './store.ts'
 import { answeredLine, contrastWarning, editedLine, revOf, isSafeId, reopenedLine, isStatus, USER, type Author, type Decision, type Effort, type Label, type Status, type Summary } from '../rules.ts'
@@ -208,7 +208,7 @@ async function change(ctx: EffortsCtx, by: Author, id: string, patch: Patch, des
     await releaseDesk(ctx, id, deskWas, oldLink)
     if (!deskIs) await ctx.store.setDeskLink(id, undefined)
   }
-  if (effort.desk && effort.desk === deskWas && effort.owner !== cur.effort.owner) await giveDeskToOwner(ctx, effort, effort.desk, false)
+  if (effort.desk && effort.desk === deskWas && effort.owner !== cur.effort.owner) await passDeskToOwner(ctx, effort, effort.desk, by)
   return effort
 }
 

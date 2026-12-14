@@ -12,7 +12,7 @@ import { deskAcceptsOwner, type Ownership } from '../../for-agents/rules.ts'
 import { TETHER_AUTHOR } from './channel.ts'
 import type { EffortsCtx } from './ops.ts'
 import { LIST_MAX, type DeskLink } from './store.ts'
-import type { Effort, Summary } from '../rules.ts'
+import { USER, type Author, type Effort, type Summary } from '../rules.ts'
 
 /** What the desk of an effort reads as now: its name, or that it is gone. Absent while the desk map is unknown. */
 export interface DeskInfo { deskName?: string; deskGone?: true }
@@ -108,6 +108,23 @@ export async function giveDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id'
   if (previous.givenBy.startsWith(KEEPER_PREFIX) && previous.givenBy !== keeper) {
     await say(ctx, previous.givenBy.slice(KEEPER_PREFIX.length), `a mesa ${desk} passou de ${nameOfOwner(ctx, previous)} para ${to}, tomada por outra frente (${effort.id}); este mantém o vínculo`, { from: nameOfOwner(ctx, previous), to })
   }
+}
+
+/**
+ * The effort changed owner by the hand of `by`: the desk made for it goes along only when `by` commands the desk, being the person
+ * or its owner now. Otherwise the ownership is not touched and the record loses `created`, so that no later start
+ * (`reconcileDesks`) gives the desk to the new owner either: it stays linked and no longer follows the effort. A desk the new
+ * owner has already is not refused.
+ */
+export async function passDeskToOwner(ctx: EffortsCtx, effort: Pick<Effort, 'id' | 'owner' | 'ownerName'>, deskId: string, by: Author): Promise<void> {
+  const link = await ctx.store.deskLink(effort.id)
+  if (!link?.created || link.desk !== deskId) return
+  const now = ctx.deskPort?.()?.ownerOf(deskId)
+  const owns = (who: string): boolean => now !== undefined && !now.ended && now.owner === who
+  if (by.id === USER || owns(by.id) || owns(effort.owner)) return giveDeskToOwner(ctx, effort, deskId, false, link)
+  const { created: _created, ...rest } = link
+  await ctx.store.setDeskLink(effort.id, rest)
+  await say(ctx, effort.id, `a mesa ${nameOfDesk(ctx, deskId)} não passou ao novo dono: quem trocou o dono da frente não comanda a mesa; ela segue vinculada, mas deixou de acompanhar a frente`)
 }
 
 /** The `givenBy` of an ownership given back: the port refuses `'user'`, so that one comes back under the efforts' own mark. */

@@ -61,7 +61,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, isMuted, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -269,6 +269,7 @@ export interface Channels {
   /**
    * A vote (or a change of it) on an open poll: a line of its own (`kind: 'vote'`), the event `poll`, nothing delivered.
    * `changed: false` (no line) when it is the same option and reason. The last one still called voting closes it (`closed`).
+   * A muted member votes without a reason: with one, 'muted' and nothing changes.
    */
   vote(who: Who, id: ChannelId, input: VoteInput): Promise<Outcome<{ changed: boolean; option: number; poll: OpenPoll; line?: Line; closed?: PollClosed }>>
   /** Its author, the channel's owner or the person closes an open poll before its time. */
@@ -358,7 +359,7 @@ export interface Channels {
 /**
  * What another extension does to a common channel it keeps tied to a record of its own (an effort's channel, one to one).
  * Channels does not know what the record is: nothing in the channel says so, the record keeps the channel's id. Each gesture
- * runs in the channel's lane, like every gesture; none asks the rules who may (the record locks nothing); each line credits
+ * runs in the channel's lane, like every gesture; only `setOwner` asks the rules who may (the record locks nothing); each line credits
  * `by`, whoever did the act in the record (the person or an agent's slot). On a desk channel: 'bad-request'.
  */
 export interface LinkedGestures {
@@ -369,7 +370,8 @@ export interface LinkedGestures {
   open(owner: AgentId, input: { name: string; title: string; by: Who }): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
    * `owner` owns the channel and joins when not a member (out of `removed`); the old owner stays a member. Line
-   * `owner-changed` to every member. `changed: false` (no line) when it owns it already.
+   * `owner-changed` to every member. `changed: false` (no line) when it owns it already. Only `by` who commands the channel
+   * (`moderateRefusal`: the person, or the agent owner while it hears) hands it over; refused, the channel is left as it was.
    */
   setOwner(id: ChannelId, owner: AgentId, by: Who): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
@@ -1580,6 +1582,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (ch.closed) return fail('closed')
         if (!isAgent(owner)) return fail('unknown-agent')
         if (ch.owner.kind === 'agent' && ch.owner.id === owner && !ch.ownerEnded && isMember(ch, owner)) return { ok: true as const, channel: ch, changed: false }
+        // The record locks nothing, the channel does: only who commands it hands it over.
+        const may = moderateRefusal(by, ch)
+        if (may) return fail(may)
         await store.setOwner(id, { kind: 'agent', id: owner, name: nameOf(owner) })
         const joined = await store.join(id, owner, nameOf(owner), by === owner ? 'self' : by)
         if (!joined.ok) return joined
@@ -1933,6 +1938,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const option = parseVoteOption(p.options, input.vote)
         if (option === undefined) return fail('bad-option')
         const reason = typeof input.reason === 'string' && oneLine(input.reason) !== '' ? oneLine(input.reason) : undefined
+        // A muted member still votes; the reason is words the channel reads, and those it has not.
+        if (reason !== undefined && isMuted(ch, who)) return fail('muted')
         if (reason !== undefined && reason.length > POLL_REASON_MAX) return fail('too-long')
         const prev = p.votes[who]
         if (prev && prev.option === option && prev.reason === reason) return { ok: true as const, changed: false, option, poll: p }
