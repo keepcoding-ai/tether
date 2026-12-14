@@ -96,6 +96,25 @@ export const VISION_STATE = { none: 'ainda não escrita', editing: 'editando', o
 /** The ways into its writing. */
 export const VISION_ACT = { write: 'Escrever a visão', edit: 'Editar a visão' } as const
 
+// ---- a new issue ------------------------------------------------------------------------------------------------------
+
+/** The dialog "Nova issue": its fields, its low lines (with the title and the empty text of each line's picker) and its foot. */
+export const NEW_ISSUE = {
+  name: `Nova ${ISSUE_WORD.one}`,
+  title: 'Sobre o que é?', titleHint: 'Ex.: a lista de guias some no tema claro', noTitle: 'Diga sobre o que é',
+  vision: 'A visão, se quiser',
+  ask: (owner: string): string => `Pedir um rascunho a ${owner}`,
+  askNote: 'Ao criar, abro a conversa com o pedido escrito. Você lê e envia.',
+  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar',
+  lines: {
+    owner: { label: 'Dono', hint: 'Quem dirige e cuida dela', pick: 'Dono: quem dirige e cuida dela', empty: 'Nenhum agente com esse nome.' },
+    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
+    channel: { label: 'Canal, se quiser', hint: '', pick: 'Canal, se quiser', empty: 'Nenhum canal aberto com esse nome.' },
+    workflow: { label: 'Workflow, se quiser', hint: '', pick: 'Workflow, se quiser', empty: 'Nenhum workflow com esse nome.' },
+  },
+  cancel: 'Cancelar', create: `Criar ${ISSUE_WORD.one}`, creating: 'Criando…',
+} as const
+
 // ---- the properties --------------------------------------------------------------------------------------------------
 
 /** The names of the issue's properties (the model's keys on the left; `openedBy` is `opened-by` in the file). */

@@ -1,0 +1,40 @@
+/* The dialog "Nova issue" (new-issue.ts): a modal on the page's body. Its body is also an `.is-pane` (issues.css), so the fields and the
+   writing of the vision look as on the issue's tab; here is only what the dialog has of its own. Only the app's tokens. */
+dialog.is-nw { box-sizing: border-box; width: 580px; max-width: calc(100vw - 32px); max-height: 84vh; margin: 8vh auto auto; padding: 0; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); color: var(--fg); box-shadow: var(--drawer-shadow); font: 13px/1.45 var(--ui); outline: none; }
+dialog.is-nw:not([open]) { display: none; }
+dialog.is-nw::backdrop { background: var(--backdrop); }
+.is-nw [hidden] { display: none !important; }
+.is-nw button { font: inherit; color: inherit; }
+.is-nw-h { flex: none; margin: 0; padding: 14px 18px 10px; font-size: 15px; font-weight: 650; }
+.is-pane.is-nw-b { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; flex: 1 1 auto; height: auto; min-height: 0; padding: 2px 18px 14px; background: none; }
+.is-nw-f { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.is-nw-l { font-weight: 600; }
+.is-pane .is-nw-t { height: 36px; padding: 0 10px; font-size: 15px; }
+.is-nw-vh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-width: 0; min-height: 24px; }
+.is-nw .is-nw-ask { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.is-nw .is-nw-ask[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.is-nw-n { margin: 0; padding: 8px 10px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); overflow-wrap: anywhere; }
+.is-nw-e { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--err); overflow-wrap: anywhere; }
+.is-pane .is-nw-t[aria-invalid="true"] { border-color: var(--err); }
+/* Who, for whom, where: low lines under what matters. */
+.is-nw-ls { display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.is-nw-r { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 28px; }
+.is-nw-k { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; color: var(--fg-dim); }
+.is-nw-k > b { font-weight: 600; color: var(--fg); }
+.is-nw-v { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 60%; height: 24px; padding: 0 6px; border: 0; border-radius: 5px; background: none; cursor: pointer; }
+.is-nw-v:hover:not(:disabled) { background: var(--bg-hover); }
+.is-nw-v:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-nw-v:disabled { opacity: .55; cursor: default; }
+.is-nw-v > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-pane .is-nw-v > svg.ph { width: 10px; height: 10px; color: var(--fg-dim); }
+.is-nw-no { color: var(--fg-dim); }
+.is-nw-g { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex: none; padding: 10px 18px 12px; border-top: 1px solid var(--border); }
+.is-nw-g > .is-nw-e { flex: 1 1 100%; max-height: 30vh; overflow: auto; }
+.is-nw-g > .is-ac { height: 28px; margin: 0; padding: 0 12px; }
+@media (max-width: 480px) {
+  dialog.is-nw { width: 100vw; max-width: 100vw; max-height: 100vh; max-height: 100dvh; margin: 0 0 auto; border-width: 0 0 1px; border-radius: 0 0 12px 12px; }
+  .is-nw-h { padding: 12px 12px 8px; }
+  .is-pane.is-nw-b { padding: 2px 12px 12px; }
+  .is-nw-g { padding: 10px 12px; }
+}
