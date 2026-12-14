@@ -5,6 +5,8 @@
 //     "Liberar" opens a use window for that slot (her hands do not block it until the window ends or its computer session
 //     does), "Recusar" refuses, and no answer within ASK_WAIT_MS refuses while the question stays on her screen (one open
 //     question per slot: a new action rejoins it). Without a queue to ask through, the action is refused as before;
+//   - a slot whose card the person declined stays refused: its every gated action (and batch) asks her again, however idle she
+//     is, until a "Liberar" (the only thing that clears the mark) or `forget`; `markRefused` is the same mark for the frame's "Parar";
 //   - the turn of the cursor between slots: the slot that did a mouse or keyboard action holds the turn for TURN_HOLD_MS,
 //     renewed at each action; a ComputerBatch holds it from its start to its end. Another slot waits up to TURN_WAIT_MS and is
 //     then refused.
@@ -60,7 +62,7 @@ export type RefusalReason = 'paused' | 'person' | 'turn'
 
 export const REFUSAL_PAUSED = 'the person paused computer use; wait until they resume'
 export const REFUSAL_PERSON = 'the person is using the mouse/keyboard; try again in a moment'
-export const REFUSAL_DECLINED = 'the person declined'
+export const REFUSAL_DECLINED = 'the person declined; talk to them before trying again'
 export const REFUSAL_NO_ANSWER = 'no answer: the question stays on the person\'s screen; try again later'
 export const refusalTurn = (name: string): string => `another agent (${name}) is using the mouse; try again`
 
@@ -159,6 +161,8 @@ export class ComputerControl {
   private readonly windows = new Map<string, UseWindow>()
   /** Per slot, its one open question: resolves with the answer, or undefined when the queue would not ask. */
   private readonly asking = new Map<string, Promise<AskAnswer | undefined>>()
+  /** Slots the person refused (declined card, or stopped from the frame): they ask again until a "Liberar". */
+  private readonly refused = new Set<string>()
   private mode: ComputerControlMode = 'agent'
   private pausedAt: number | null = null
   private pausedBy: ControlActor | null = null
@@ -240,7 +244,7 @@ export class ComputerControl {
         if (r) this.notePerson(r.hook, r.idleMs)
       }
       if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
-      if (this.personActive() && !this.windowOpen(slotId)) {
+      if (this.refused.has(slotId) || (this.personActive() && !this.windowOpen(slotId))) {
         await this.askPerson(slotId)
         // Let in: the turn is looked at afresh, with a fresh wait.
         deadline = this.now() + this.waitMs
@@ -261,8 +265,17 @@ export class ComputerControl {
 
   /** A ComputerBatch of `slotId` with gated actions starts: it takes the turn (waiting like `admit`) and holds it to `endBatch`. */
   async beginBatch(slotId: string): Promise<void> {
-    await this.waitTurn(slotId, this.now() + this.waitMs)
-    if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
+    let deadline = this.now() + this.waitMs
+    for (;;) {
+      await this.waitTurn(slotId, deadline)
+      if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
+      if (this.refused.has(slotId)) {
+        await this.askPerson(slotId)
+        deadline = this.now() + this.waitMs
+        continue
+      }
+      if (this.freeFor(slotId)) break
+    }
     this.take(slotId)
     this.held!.batch++
     this.changed()
@@ -291,8 +304,17 @@ export class ComputerControl {
     this.last.delete(slotId)
     this.windows.delete(slotId)
     this.asking.delete(slotId)
+    this.refused.delete(slotId)
     if (this.held?.slotId === slotId) { this.held = undefined; this.changed() }
   }
+
+  /** The person refused this slot (declined its card, or stopped it from the frame): it asks again until a "Liberar". */
+  markRefused(slotId: string): void {
+    this.refused.add(slotId)
+    this.windows.delete(slotId)
+  }
+
+  isRefused(slotId: string): boolean { return this.refused.has(slotId) }
 
   /** The person stopped the slot's session: its turn, if it held one, goes back now (its last action stays). */
   yieldTurn(slotId: string): void {
@@ -340,6 +362,7 @@ export class ComputerControl {
   private grant(slotId: string, choice: unknown): void {
     const c: UseWindowChoice = choice === '1m' || choice === '5m' || choice === 'session' ? choice : USE_WINDOW_DEFAULT
     const until = c === 'session' ? Number.POSITIVE_INFINITY : this.now() + WINDOW_MS[c]
+    this.refused.delete(slotId)
     this.windows.set(slotId, { until, session: this.sessionOf(slotId) })
   }
 
@@ -356,6 +379,7 @@ export class ComputerControl {
         if (this.asking.get(slotId) !== q) return a
         this.asking.delete(slotId)
         if (a?.outcome === 'answered' && a.actionId === ASK_GRANT) this.grant(slotId, a.values?.[ASK_WINDOW_FIELD])
+        else if (a?.outcome === 'declined') this.markRefused(slotId)
         return a
       })
       this.asking.set(slotId, q)

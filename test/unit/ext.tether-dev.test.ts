@@ -1,5 +1,4 @@
-// The tether-dev extension (extensions/tether-dev): off by default, offered only when the tether runs from a clone of its
-// source, and the `tether-dev` skill reaches agents only while it is on in tetherd.
+// The tether-dev extension (extensions/tether-dev): off by default, offered in every tether (the packaged one included), and the `tether-dev` skill reaches agents only while it is on in tetherd.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
@@ -21,27 +20,43 @@ const chosen: ExtensionChoices = { enabled: ['tether-dev'], disabled: [] }
 const stateOf = (choices: ExtensionChoices, fromSource?: boolean): string | undefined =>
   resolveExtensions(manifests, choices, PRODUCT_EXTENSIONS, fromSource === undefined ? {} : { fromSource }).get('tether-dev')?.state
 
-describe('tether-dev: off by default, offered only from the source', () => {
-  test('the manifest is dev-only, has a daemon entry, and the product list leaves it out', () => {
-    assert.equal(manifest.devOnly, true)
+describe('tether-dev: off by default, offered in every tether', () => {
+  test('the manifest is not dev-only, has a daemon entry, and the product list leaves it out', () => {
+    assert.equal(manifest.devOnly, undefined)
     assert.deepEqual(manifest.hosts, ['daemon'])
     assert.ok(daemonIndex.some(e => e.manifest.id === 'tether-dev'))
     const { builtin, default: byDefault, companions } = PRODUCT_EXTENSIONS
     assert.ok(![...builtin, ...byDefault, ...Object.keys(companions)].includes('tether-dev'))
   })
 
-  test('no choice: off; turned on: on from the source, off in a packaged build', () => {
+  test('no choice: off; turned on: on, from the source and in a packaged build', () => {
     assert.equal(stateOf(none), 'off')
     assert.equal(stateOf(none, true), 'off')
+    assert.equal(stateOf(none, false), 'off')
     assert.equal(stateOf(chosen), 'on')
     assert.equal(stateOf(chosen, true), 'on')
-    assert.equal(stateOf(chosen, false), 'off')
+    assert.equal(stateOf(chosen, false), 'on')
   })
 
-  test('the switch turns it on only from the source; off is always allowed', () => {
+  test('the switch turns it on in a packaged build too; off is always allowed', () => {
     assert.deepEqual(chooseExtension(manifests, none, PRODUCT_EXTENSIONS, 'tether-dev', true), chosen)
-    assert.equal(chooseExtension(manifests, none, PRODUCT_EXTENSIONS, 'tether-dev', true, { fromSource: false }), none)
+    assert.deepEqual(chooseExtension(manifests, none, PRODUCT_EXTENSIONS, 'tether-dev', true, { fromSource: false }), chosen)
     assert.deepEqual(chooseExtension(manifests, chosen, PRODUCT_EXTENSIONS, 'tether-dev', false, { fromSource: false }), { enabled: [], disabled: ['tether-dev'] })
+  })
+
+  test('the devOnly mechanism (a synthetic node): off with no choice, turned on only from the source', () => {
+    const probe = [{ id: 'probe-dev', devOnly: true as const }]
+    const probed = (choices: ExtensionChoices, fromSource?: boolean): string | undefined =>
+      resolveExtensions(probe, choices, PRODUCT_EXTENSIONS, fromSource === undefined ? {} : { fromSource }).get('probe-dev')?.state
+    const on: ExtensionChoices = { enabled: ['probe-dev'], disabled: [] }
+    assert.equal(probed(none), 'off')
+    assert.equal(probed(none, true), 'off')
+    assert.equal(probed(on), 'on')
+    assert.equal(probed(on, true), 'on')
+    assert.equal(probed(on, false), 'off')
+    assert.deepEqual(chooseExtension(probe, none, PRODUCT_EXTENSIONS, 'probe-dev', true), on)
+    assert.equal(chooseExtension(probe, none, PRODUCT_EXTENSIONS, 'probe-dev', true, { fromSource: false }), none)
+    assert.deepEqual(chooseExtension(probe, on, PRODUCT_EXTENSIONS, 'probe-dev', false, { fromSource: false }), { enabled: [], disabled: ['probe-dev'] })
   })
 
   test('a packaged build is told by its asar path; a clone has none', () => {
@@ -53,7 +68,7 @@ describe('tether-dev: off by default, offered only from the source', () => {
     assert.equal(runsFromSource('/home/x/my-app.asar-notes/src'), true)
   })
 
-  test('tetherd activates it only when chosen, and never outside the source', () => {
+  test('tetherd activates it only when chosen, also in a packaged build', () => {
     const entry = daemonIndex.find(e => e.manifest.id === 'tether-dev')!
     const active = (enabled: string[], fromSource?: boolean): boolean => {
       const host = new DaemonExtensionHost({ home: 'C:/unused', log: () => {}, agents: new AgentRegistry(), extensions: [entry], enabled, ...(fromSource === undefined ? {} : { fromSource }) })
@@ -64,7 +79,8 @@ describe('tether-dev: off by default, offered only from the source', () => {
     }
     assert.equal(active([]), false)
     assert.equal(active(['tether-dev']), true)
-    assert.equal(active(['tether-dev'], false), false)
+    assert.equal(active(['tether-dev'], false), true)
+    assert.equal(active([], false), false)
   })
 })
 
