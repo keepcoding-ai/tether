@@ -1,4 +1,4 @@
-// Ratchet: the numbered sections of docs/inventory/core.md describe the core only and never name an extension.
+// Ratchet: the numbered sections of extensions/skills/library/tether-dev/references/core.md describe the core only and never name an extension.
 // The "Fora do núcleo" section is free. Extension ids are the folder names under extensions/.
 // A line is a violation when it (1) has an `extensions/<id>` path with a real id, (2) has a backticked token equal to an id,
 // or (3) has a loose word equal to a "distinctive" id (every id not in ORDINARY_WORDS, so a new extension is distinctive by default).
@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
-const CORE_DOC = join(ROOT, 'docs', 'inventory', 'core.md')
+const CORE_DOC = join(ROOT, 'extensions', 'skills', 'library', 'tether-dev', 'references', 'core.md')
 const FREE_HEADING = /^## Fora do núcleo\b/
 const NUMBERED_HEADING = /^## \d+\./
 
@@ -74,7 +74,7 @@ test('the detector accepts core wording', () => {
   assert.ok(violation('escopo `hermes`', ids))
 })
 
-test('docs/inventory/core.md numbered sections name no extension', () => {
+test('extensions/skills/library/tether-dev/references/core.md numbered sections name no extension', () => {
   const text = readFileSync(CORE_DOC, 'utf8')
   const lines = numberedLines(text)
   const headings = lines.filter((l) => NUMBERED_HEADING.test(l.line))

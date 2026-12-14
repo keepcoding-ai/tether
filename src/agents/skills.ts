@@ -185,7 +185,7 @@ export const SKILLS_INLINE_MAX = 12_000
 /** The skills as one block of system prompt text, for an agent with no skills of its own: whole, or an index above `maxChars`. */
 export function skillsPromptText(skills: readonly TetherSkill[], maxChars: number = SKILLS_INLINE_MAX): string {
   const intro = `O tether oferece estas skills. Quando o usuário chamar uma pelo nome (ex.: "todo", "/todo", "/tether:todo"), ou o pedido dele bater com a descrição, siga as instruções dela; $ARGUMENTS é o texto que veio depois do nome.\n\n`
-  const body = skills.map(s => `<skill name="${s.name}">\n${s.text.replace(/^---[\s\S]*?---\r?\n/, '').trim()}\n</skill>`).join('\n\n')
+  const body = skills.map(s => `<skill name="${s.name}" folder="${s.dir.replace(/\\/g, '/')}">\n${s.text.replace(/^---[\s\S]*?---\r?\n/, '').trim()}\n</skill>`).join('\n\n')
   const whole = intro + skills.map(s => `- ${s.name}: ${s.description}`).join('\n') + `\n\n${body}`
   if (whole.length <= maxChars) return whole
   return intro + `As instruções de cada skill estão no arquivo indicado: leia-o inteiro antes de seguir a skill.\n\n` +
