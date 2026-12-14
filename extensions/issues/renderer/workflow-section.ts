@@ -8,6 +8,7 @@ import type { IssueDocument } from '../schema.ts'
 import type { IssueBar } from './issue-pane.ts'
 import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
+import { place } from './sections.ts'
 import { devLine, devsOf, editText, headCount, originParts, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
 
 export interface WfSectionPorts {
@@ -211,14 +212,15 @@ export class WorkflowSection {
       nodes.push(r.el)
     }
     for (const k of [...this.rows.keys()]) if (!keep.has(k)) this.rows.delete(k)
-    this.body.replaceChildren(...nodes)
+    // Only what is out of place moves: a block being written in a row keeps the keyboard.
+    place(this.body, nodes)
   }
 
-  /** What a row holds: the words of the rule, or of the deviation (who and when, what, why). What the tab owns in the row (`data-own`: the block's sign and the block) stays. */
+  /** What a row holds: the words of the rule, or of the deviation (who and when, what, why). What the tab owns in the row (the signs, `data-own`, and the block, `data-block`) stays. */
   private fill(r: { el: HTMLElement; strip: HTMLElement }, l: Line): void {
     const { el, strip } = r
     this.p.strips.update(strip, l.id)
-    for (const c of [...el.childNodes]) if ((c as HTMLElement).dataset?.own === undefined) c.remove()
+    for (const c of [...el.childNodes]) { const d = (c as HTMLElement).dataset; if (d?.own === undefined && d?.block === undefined) c.remove() }
     el.dataset.k = l.kind === 'rule' ? 'rule' : 'dev'
     const out: Node[] = []
     if (l.kind === 'rule') {

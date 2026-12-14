@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  carriesBlock, isOtherFile, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -136,6 +136,9 @@ describe('the row and the event carry what the screen needs', () => {
     assert.deepEqual([otherFile(now('x'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', undefined), otherFile(now(), 'p1', undefined)], [false, false, false])
     assert.deepEqual([otherFile(now('y'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', 'x'), otherFile(now('x'), 'file:r.md', undefined), otherFile({}, 'file:r.md', undefined)], [true, true, true, true])
     assert.deepEqual([{ code: 'other-file' }, { code: 'no-attachment' }, { code: 'offline' }, new Error('x'), undefined].map(isOtherFile), [true, true, false, false, false])
+    assert.deepEqual(['no-item', 'other-file', 'no-attachment', undefined].map((code) => [isItemGone({ code }), isOtherFile({ code })]), [[true, false], [false, true], [false, true], [false, false]])
+    assert.equal(orphanText(itemName('Montar a prateleira')), '“Montar a prateleira” foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
+    assert.deepEqual([itemName('x'.repeat(80)).length, itemName('x'.repeat(81))], [82, `“${'x'.repeat(79)}…”`])
     assert.equal(orphanText('relatorio.pdf'), 'relatorio.pdf foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
   })
 

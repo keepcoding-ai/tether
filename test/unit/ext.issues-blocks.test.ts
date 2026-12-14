@@ -1,6 +1,8 @@
 // The markdown block of an item (extensions/issues): written, replaced and taken out to blocks/.removed/ (never deleted), the flag
 // that survives the store being opened again, the text read only when an item is asked for, and the refusal of an unknown item.
 // The record is real, in a temporary home; the slots and the notices are fakes.
+// Then the block on the issue's tab (the real pane, plan and client over a fake DOM and a fake daemon): what a person writes in it when
+// the item is taken out of the issue, and when the item only leaves the page. The editor is a fake; the real one's cursor is the app's.
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -12,7 +14,14 @@ import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
-import { ItemsDoc } from '../../extensions/issues/schema.ts'
+import { ItemsDoc, type IssueEvent } from '../../extensions/issues/schema.ts'
+import { EditorSlot, type EditorOptions } from '../../extensions/issues/renderer/blocks.ts'
+import { TYPING_MS } from '../../extensions/issues/renderer/block-rules.ts'
+import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
+import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
+import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
+import { doc as page, FNode } from './issues-pane-rig.ts'
+import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -139,5 +148,379 @@ describe('the block of an item', () => {
   test('a block over the limit is refused with the way out', async () => {
     const { ctx, id } = await bench()
     await assert.rejects(ops.setBlock(ctx, ANA, { issue: id, item: 'p2', text: 'x'.repeat(200_001) }), code('long-text', /attach/))
+  })
+})
+
+// ---- the block on the tab -----------------------------------------------------------------------------------------------
+
+const nowhere = new FNode('body')
+
+/** What the blocks ask of a node and the shared DOM does not have; and, as the browser does, a node that leaves or moves loses the focus. */
+class PNode extends FNode {
+  scrollTop = 0
+  get parentElement(): FNode | null { return this.parent ?? null }
+  get parentNode(): FNode | null { return this.parent ?? null }
+  get lastChild(): FNode | null { return this.nodes.at(-1) ?? null }
+  prepend(n: FNode): void { this.insertBefore(n, this.nodes[0] ?? null) }
+  override matches(selector: string): boolean {
+    return selector.split(',').some((raw) => {
+      const s = raw.trim().replace(':scope > ', '')
+      const m = /^\[data-(\w+)="([^"]*)"\]$/.exec(s)
+      return m ? !this.isText && this.dataset[m[1]!] === m[2] : super.matches(s)
+    })
+  }
+  override remove(): void {
+    const had = this.parent !== undefined && this.contains(page.activeElement) ? page.activeElement : undefined
+    super.remove()
+    if (had) { page.activeElement = nowhere; had.fire('blur') }
+  }
+  /** Ten pixels per element before it in its page. */
+  override getBoundingClientRect(): { left: number; top: number; bottom: number; height: number } {
+    let root: FNode = this
+    while (root.parent) root = root.parent
+    const top = root === this ? 0 : root.all().filter((e) => !e.isText).indexOf(this) * 10 - (root as PNode).scrollTop
+    return { left: 0, top, bottom: top + (root === this ? 600 : 10), height: root === this ? 600 : 10 }
+  }
+}
+
+interface FakeEditor { text: string; cursor: number; live: boolean; focused: number; node: FNode; options: EditorOptions }
+
+const settle = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve() }
+
+async function tab(scene: Scene, o: { plan?: object } = {}) {
+  page.createElement = (tag) => new PNode(tag)
+  page.activeElement = nowhere
+  const listeners = new Set<(e: IssueEvent) => void>()
+  const state = { asked: [] as string[], refuse: '', editors: [] as FakeEditor[], slow: undefined as Promise<void> | undefined, wire: undefined as Promise<void> | undefined }
+  const daemon: IssuesDaemon = {
+    request: async <T>(name: string, args: unknown): Promise<T> => {
+      const a = args as { item?: string; text?: string }
+      if (name === 'read') return (a.item === undefined ? JSON.parse(JSON.stringify(scene.document())) : { block: `trecho de ${a.item}` }) as T
+      if (name !== 'block') throw new Error(`unexpected ${name}`)
+      state.asked.push(`${a.item}=${a.text}`)
+      await state.wire
+      if (state.refuse) throw Object.assign(new Error('recusado'), { code: state.refuse })
+      return { items: [] } as T
+    },
+    onEvent: <T>(name: string, l: (p: T) => void) => { if (name === 'issue') listeners.add(l as never); return { dispose: () => {} } },
+  }
+  const client = new IssuesClient(daemon)
+  client.start()
+  const slot = new EditorSlot()
+  const quiet = { dispose: (): void => {} }
+  const host: IssueHost = {
+    client, linkify: (t) => page.createTextNode(t) as never, copyLink: () => {}, menu: () => {},
+    bar: () => ({ element: new PNode('button') as never, dispose: () => {} }), pick: async () => undefined,
+    channels: { list: () => [], create: async () => ({ refusal: '' }), openWithQuote: () => false, peek: () => false },
+    onChannel: () => quiet, desks: { list: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
+    agents: () => [], say: () => {}, saved: () => {}, now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+    mountPlan: (options) => new PlanAccordion(options),
+    markdown: async () => ({ element: new PNode('iframe') as never, set: () => {}, dispose: () => {} }),
+    editors: {
+      slot,
+      factory: async (parent, options) => {
+        await state.slow
+        const node = new PNode('textarea')
+        ;(parent as unknown as FNode).append(node)
+        const e: FakeEditor = { text: options.text, cursor: 0, live: true, focused: 0, node, options }
+        node.addEventListener('blur', () => { options.onBlur() })
+        state.editors.push(e)
+        return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, focus: () => { e.focused++; node.focus() }, dispose: () => { e.live = false } }
+      },
+    },
+  }
+  const pane = new IssuePane(host, ISSUE_ID)
+  const seen: ((e: { isVisible: boolean }) => void)[] = []
+  pane.init({
+    params: { issueId: ISSUE_ID, plan: o.plan ?? { p1: true } },
+    api: { id: 'x', title: 'Issue', isVisible: true, setTitle: () => {}, updateParameters: () => {}, onDidVisibilityChange: (cb: (e: { isVisible: boolean }) => void) => { seen.push(cb); return quiet } },
+  } as never)
+  await settle()
+  const el = pane.element as unknown as PNode
+  const t = {
+    pane, el, state, slot, scene,
+    emit: async (e: IssueEvent): Promise<void> => { for (const l of [...listeners]) l(e); await settle() },
+    row: (id: string): FNode | undefined => el.querySelectorAll(`[data-id="${id}"], [data-key="${id}"]`)[0],
+    /** The texts left behind: the words over each. */
+    left: (): string[] => el.querySelectorAll('.is-left').flatMap((b) => b.children.map((c) => c.querySelector('.is-blk-gone-t')!.textContent)),
+    /** Opens the editor on the item's block and types. */
+    write: async (id: string, text: string): Promise<FakeEditor> => {
+      pane.writeBlock(id); await settle()
+      const e = state.editors.at(-1)!
+      e.text = text; e.cursor = 3; e.options.onChange()
+      return e
+    },
+    /** The editor of this text is on the page (and not inside something folded), and where. */
+    shown: (e: FakeEditor): boolean => { if (!el.contains(e.node)) return false; for (let x: FNode | undefined = e.node; x; x = x.parent) if (x.hidden) return false; return true },
+    within: (e: FakeEditor, id: string): boolean => { const r = t.row(id); return r !== undefined && (r.contains(e.node) || (r.parent?.classList.contains('pa-m') === true && r.parent.contains(e.node))) },
+    typing: (e: FakeEditor): boolean => page.activeElement === e.node,
+    press: async (n: FNode | undefined): Promise<void> => { assert.ok(n, 'the button is there'); n.fire('click', { button: 0 }); await settle() },
+    shut: (n = 0): FNode | undefined => el.querySelectorAll('.is-blk-shut')[n],
+    show: async (v: boolean): Promise<void> => { for (const cb of seen) cb({ isVisible: v }); await settle() },
+  }
+  return t
+}
+
+/** One item of each section: q1, p1 (Marco) with p2 and p3, y1, d1, r1, dev1. */
+function every(): Scene {
+  const s = new Scene('Marco\n  Montar a prateleira\n  Pintar')
+  s.ask('Qual cor?')
+  s.item({ add: { section: 'yours', text: 'Comprar tinta' } }, PERSON)
+  s.deliverables({ text: 'A foto', how: 'abrir' })
+  const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
+  s.items = { ...s.items, workflow: [{ id: 'r1', text: 'Medir duas vezes', ...by }, { id: 'r2', text: 'Cortar uma', ...by }], dev: [{ id: 'dev1', text: 'Cortou sem medir', why: 'pressa', ...by }] } as never
+  return s
+}
+const idsOf = (s: Scene): Record<'q' | 'p' | 'y' | 'd', string> => ({ q: s.items.questions[0]!.id, p: s.items.plan.find((p) => p.text === 'Montar a prateleira')!.id, y: s.items.yours[0]!.id, d: s.items.deliverables[0]!.id })
+/** Takes an item out, whatever its section, as the daemon tells it. */
+function out(s: Scene, id: string): IssueEvent {
+  const items = { ...s.items } as Record<string, unknown>
+  for (const k of ['questions', 'plan', 'yours', 'deliverables', 'workflow', 'dev']) items[k] = ((items[k] ?? []) as { id: string }[]).filter((x) => x.id !== id)
+  s.items = { ...items, rev: s.items.rev + 1 } as never
+  return { id: ISSUE_ID, rev: s.items.rev, summary: s.document().summary, removed: [id] }
+}
+const gone = (what: string): string => `“${what}” foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.`
+
+describe('what is being written in the block of an item that is taken out of the issue', () => {
+  const ids = idsOf(every())
+  for (const [name, id, words] of [['a question', ids.q, 'Qual cor?'], ['a task of the plan', ids.p, 'Montar a prateleira'], ['one of hers', ids.y, 'Comprar tinta'], ['a deliverable', ids.d, 'A foto'], ['a rule', 'r1', 'Medir duas vezes'], ['a deviation', 'dev1', 'Cortou sem medir']] as const) {
+    test(`${name}: the text goes to the top of the body with the focus, the cursor and its place on the screen; nothing more is sent; "Fechar" takes it away`, async (c) => {
+      c.mock.timers.enable({ apis: ['setTimeout'] })
+      const t = await tab(every())
+      const e = await t.write(id, 'meu texto')
+      assert.equal(t.within(e, id), true)
+      assert.equal(t.el.querySelectorAll('.is-left').length, 0, 'no box while there is nothing in it')
+      t.el.scrollTop = 900
+      const at = e.node.getBoundingClientRect().top
+      await t.emit(out(t.scene, id))
+      assert.equal(t.row(id) === undefined, true, 'the row is gone')
+      assert.deepEqual(t.left(), [gone(words)])
+      assert.deepEqual(t.el.children.slice(1, 3).map((n) => n.className.split(' ')[0]), ['is-head', 'is-left'], 'right under the header')
+      assert.deepEqual([t.shown(e), e.live, e.text, e.cursor, t.typing(e), t.state.editors.length], [true, true, 'meu texto', 3, true, 1])
+      assert.equal(e.node.getBoundingClientRect().top, at, 'where she was looking')
+      assert.equal(t.slot.live, 0, 'the window\'s editor is free')
+      c.mock.timers.tick(TYPING_MS * 3); await settle()
+      e.text = 'meu texto, mais'; e.options.onChange(); c.mock.timers.tick(TYPING_MS * 3); await settle()
+      e.options.onBlur(); await settle()
+      await t.show(false); await t.show(true)
+      await t.emit(t.scene.ask('Outra?'))
+      assert.deepEqual([t.left().length, e.live, t.state.asked], [1, true, []])
+      await t.press(t.shut())
+      assert.deepEqual([t.el.querySelectorAll('.is-left').length, e.live, t.state.asked], [0, false, []])
+      t.pane.dispose(); await settle()
+    })
+  }
+
+  test('a block only being read closes, and so does an editor still on its way', async () => {
+    const t = await tab(every())
+    t.scene.items = { ...t.scene.items, plan: t.scene.items.plan.map((p) => ({ ...p, block: true as const })) }
+    await t.emit({ id: ISSUE_ID, rev: t.scene.items.rev + 5, summary: t.scene.document().summary })
+    const { p, y } = idsOf(t.scene)
+    t.pane.toggleBlock(p); await settle()
+    assert.deepEqual(t.pane.blockState()!.open, [p])
+    await t.emit(out(t.scene, p))
+    assert.deepEqual([t.pane.blockState()!.open, t.left(), t.el.querySelectorAll('.is-blk').length], [[], [], 0])
+    let ready = (): void => {}
+    t.state.slow = new Promise((r) => { ready = r })
+    t.pane.writeBlock(y); await settle()
+    await t.emit(out(t.scene, y))
+    ready(); await settle()
+    assert.deepEqual([t.pane.blockState()!.open, t.left(), t.el.querySelectorAll('.is-blk').length, t.state.editors.map((e) => e.live), t.slot.live], [[], [], 0, [false], 0])
+  })
+
+  test('two at once, the oldest first; each closes alone; the tab going sends nothing', async () => {
+    const t = await tab(every())
+    const { p, y } = idsOf(t.scene)
+    const a = await t.write(p, 'um')
+    await t.emit(out(t.scene, p))
+    const b = await t.write(y, 'dois')
+    assert.deepEqual([a.live, b.live], [true, true], 'the one left behind is not asked out')
+    await t.emit(out(t.scene, y))
+    assert.deepEqual(t.left(), [gone('Montar a prateleira'), gone('Comprar tinta')])
+    assert.deepEqual([t.typing(b), a.text, b.text], [true, 'um', 'dois'])
+    await t.press(t.shut(0))
+    assert.deepEqual([t.left(), a.live, b.live], [[gone('Comprar tinta')], false, true])
+    t.pane.dispose(); await settle()
+    assert.deepEqual([b.live, t.state.asked], [false, []])
+  })
+
+  test('the plan is replaced whole and the id is gone: taken out; the words are the last the item had', async () => {
+    const t = await tab(every())
+    const { p } = idsOf(t.scene)
+    const e = await t.write(p, 'meu')
+    await t.emit(t.scene.item({ ids: [p], text: 'Montar a estante' }))
+    assert.deepEqual([t.left(), t.within(e, p), t.typing(e)], [[], true, true], 'a new text repaints the row around the editor')
+    // As a reading brings it (the events were missed): every old id is gone, and a new item has the same words.
+    t.scene.items = { ...t.scene.items, plan: [] }
+    t.scene.outline('Outro marco\n  Montar a estante')
+    assert.equal(t.scene.items.plan.some((x) => x.id === p), false)
+    await t.emit({ id: ISSUE_ID, rev: t.scene.items.rev + 5, summary: t.scene.document().summary })
+    assert.deepEqual([t.left(), t.typing(e), e.text], [[gone('Montar a estante')], true, 'meu'])
+  })
+
+  test('the daemon refuses the write before the event comes: left behind at once, and no more is sent; another refusal says why and stays', async () => {
+    const t = await tab(every())
+    const { y, d } = idsOf(t.scene)
+    const e = await t.write(y, 'meu')
+    t.state.refuse = 'no-item'
+    e.options.onBlur(); await settle()
+    assert.deepEqual([t.left(), t.typing(e), t.state.asked], [[gone('Comprar tinta')], true, [`${y}=meu`]])
+    e.text = 'meu, mais'; e.options.onBlur(); await settle()
+    await t.emit(out(t.scene, y))
+    assert.deepEqual([t.left().length, t.state.asked.length], [1, 1])
+    t.state.refuse = 'long-text'
+    const f = await t.write(d, 'outro')
+    f.options.onBlur(); await settle()
+    assert.deepEqual([t.left().length, t.within(f, d)], [1, true])
+  })
+
+  test('a write already on its way when the item goes says nothing over the text', async () => {
+    const t = await tab(every())
+    const { y } = idsOf(t.scene)
+    const e = await t.write(y, 'meu')
+    t.state.refuse = 'no-item'
+    let answer = (): void => {}
+    t.state.wire = new Promise((r) => { answer = r })
+    e.options.onBlur(); await settle()
+    await t.emit(out(t.scene, y))
+    answer(); await settle()
+    assert.deepEqual([t.left().length, t.el.querySelector('.is-left')!.querySelector('.is-blk-note')!.hidden, t.state.asked.length], [1, true, 1])
+  })
+
+  test('out of sight it is left behind all the same, and the focus is nobody\'s', async () => {
+    const t = await tab(every())
+    const { q } = idsOf(t.scene)
+    const e = await t.write(q, 'meu')
+    page.activeElement = nowhere
+    await t.show(false)
+    await t.emit(out(t.scene, q))
+    await t.show(true)
+    assert.deepEqual([t.left(), t.shown(e), t.typing(e), e.focused], [[gone('Qual cor?')], true, false, 1])
+  })
+})
+
+describe('what is being written when the row leaves the page and the item stays', () => {
+  const has = (t: Awaited<ReturnType<typeof tab>>, e: FakeEditor, id: string, what: string): void => {
+    assert.deepEqual([t.left(), t.shown(e), t.within(e, id), e.live, e.text, e.cursor], [[], true, true, true, 'meu', 3], what)
+  }
+  const fold = (t: Awaited<ReturnType<typeof tab>>, id: string): Promise<void> => t.press(t.row(id)!.querySelector('[data-fold]') ?? undefined)
+  const head = (t: Awaited<ReturnType<typeof tab>>, sec: string): FNode => t.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === sec)!
+  const marco = (s: Scene): string => s.items.plan[0]!.id
+
+  test('she folds the milestone and opens it: the text comes back; folding holds through a change of the plan', async () => {
+    const s = every()
+    const t = await tab(s, { plan: { [marco(s)]: true } })
+    const { p } = idsOf(s)
+    const e = await t.write(p, 'meu')
+    await fold(t, marco(s))
+    assert.deepEqual([t.shown(e), t.left()], [false, []])
+    await t.emit(s.item({ ids: [s.items.plan[2]!.id], state: 'doing' }))
+    assert.equal(t.row(p) === undefined, true, 'what she folded stays folded')
+    await fold(t, marco(s))
+    has(t, e, p, 'back')
+    e.options.onBlur(); await settle()
+    assert.ok(t.state.asked.includes(`${p}=meu`), 'it is still the item\'s: it saves')
+  })
+
+  test('the milestone\'s own text goes and comes with its card, and a task that gets parts keeps its text', async () => {
+    const s = every()
+    const t = await tab(s, { plan: { [marco(s)]: true } })
+    const e = await t.write(marco(s), 'meu')
+    await fold(t, marco(s)); await fold(t, marco(s))
+    has(t, e, marco(s), 'the card')
+    const { p } = idsOf(s)
+    const f = await t.write(p, 'meu')
+    await t.emit(s.outline('parte um\nparte dois', p))
+    has(t, f, p, 'a group now')
+    assert.equal(t.typing(f), true)
+  })
+
+  test('the agent finishes the work and the plan would fold by itself: the row stays with the keyboard while she writes', async () => {
+    const s = every()
+    s.item({ ids: [s.items.plan[2]!.id], state: 'doing' })
+    const t = await tab(s, { plan: {} })
+    const { p } = idsOf(s)
+    const e = await t.write(p, 'meu')
+    for (const i of [1, 2]) {
+      await t.emit(s.item({ ids: [s.items.plan[i]!.id], state: 'done' }))
+      has(t, e, p, `done ${i}`)
+      assert.equal(t.typing(e), true)
+    }
+  })
+
+  test('the item moves in the plan: the text, the focus and the cursor go with it', async () => {
+    const s = every()
+    s.outline('Marco\n  Montar a prateleira\n  Pintar\nDepois\n  Limpar')
+    const t = await tab(s, { plan: Object.fromEntries(s.items.plan.map((p) => [p.id, true])) })
+    const { p } = idsOf(s)
+    const e = await t.write(p, 'meu')
+    const last = s.items.plan.at(-1)!.id
+    await t.emit(s.item({ ids: [p], move: { after: last } }))
+    assert.equal(s.items.plan.at(-1)!.id, p, 'it did move')
+    has(t, e, p, 'moved')
+    assert.equal(t.typing(e), true)
+  })
+
+  test('a long plan scrolled away keeps the row of what is being written', async () => {
+    const live = globalThis as { ResizeObserver?: unknown; IntersectionObserver?: unknown }
+    class Still { observe(): void {} unobserve(): void {} disconnect(): void {} }
+    live.ResizeObserver ??= Still; live.IntersectionObserver ??= Still
+    const s = new Scene(Array.from({ length: 200 }, (_, i) => `tarefa ${i + 1}`).join('\n'))
+    const t = await tab(s)
+    const first = s.items.plan[0]!.id
+    const e = await t.write(first, 'meu')
+    page.activeElement = nowhere
+    t.el.scrollTop = 3000
+    t.el.fire('scroll'); await settle()
+    assert.ok(t.el.querySelectorAll('.pa-r').length < 200, 'a window')
+    has(t, e, first, 'kept')
+  })
+
+  for (const sec of ['plan', 'yours'] as const) test(`the section ${sec} folded and opened brings the text back`, async () => {
+    const t = await tab(every())
+    const id = idsOf(t.scene)[sec === 'plan' ? 'p' : 'y']
+    const e = await t.write(id, 'meu')
+    await t.press(head(t, sec))
+    assert.deepEqual([t.shown(e), t.left()], [false, []])
+    await t.press(head(t, sec))
+    has(t, e, id, 'back')
+  })
+
+  test('the workflow folded and opened, and its rows redone around the text', async () => {
+    const t = await tab(every())
+    const e = await t.write('r2', 'meu')
+    await t.emit(out(t.scene, 'r1'))
+    has(t, e, 'r2', 'another rule went')
+    assert.deepEqual([t.typing(e), e.focused], [true, 1], 'never moved')
+    const h = (): FNode => t.el.querySelectorAll('.is-fh').find((x) => x.dataset.wf === 'head')!
+    await t.press(h())
+    assert.deepEqual([t.shown(e), t.left()], [false, []])
+    await t.press(h())
+    has(t, e, 'r2', 'back')
+  })
+
+  test('the question is answered and the delivery decided by someone else: the row goes to its folded group, open on the text', async () => {
+    const t = await tab(every())
+    const { q, d } = idsOf(t.scene)
+    const e = await t.write(q, 'meu')
+    await t.emit(t.scene.resolve(q, 'azul'))
+    has(t, e, q, 'answered')
+    assert.equal(t.typing(e), true)
+    const f = await t.write(d, 'meu')
+    await t.emit(t.scene.deliver(d))
+    has(t, f, d, 'delivered')
+    await t.emit(t.scene.approve(d))
+    has(t, f, d, 'approved')
+    assert.equal(t.typing(f), true)
+  })
+
+  test('the row redoes its own parts (an act running, a field): the block stays in it and the editor is not touched', async () => {
+    const t = await tab(every())
+    const { y } = idsOf(t.scene)
+    const e = await t.write(y, 'meu')
+    ;(t.pane as unknown as { sections: { refresh(id: string): void } }).sections.refresh(y)
+    await t.emit(t.scene.item({ ids: [y], done: true }, PERSON))
+    has(t, e, y, 'refreshed')
+    assert.deepEqual([t.typing(e), e.focused], [true, 1])
   })
 })

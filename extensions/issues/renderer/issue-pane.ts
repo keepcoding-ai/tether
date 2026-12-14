@@ -393,12 +393,12 @@ export class IssuePane {
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
-      onRow: (row) => { this.blocks?.decorate(row) },
+      onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
-        onRow: (row) => { this.blocks?.decorate(row) },
+        onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
@@ -426,6 +426,8 @@ export class IssuePane {
       if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
       const sign = t.closest('.is-bs')
       if (sign) { const id = (sign.closest('[data-id]') as HTMLElement | null)?.dataset.id ?? (sign.closest('[data-key]') as HTMLElement | null)?.dataset.key; if (id) this.blocks?.toggle(id); return }
+      // "Fechar" on a text whose item is gone (an attachment's is its list's).
+      if (t.closest('.is-left') && t.closest('.is-blk-shut')) { this.blocks?.dismiss(t); this.element.focus({ preventScroll: true }); return }
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
@@ -575,9 +577,15 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
-    if (doc) this.blocks?.changed(c.ids, doc)
-    if (!this.visible) this.stale = true
-    else this.flush()
+    // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
+    const draw = (): void => {
+      if (doc) this.blocks?.changed(c.ids, doc)
+      if (!this.visible) this.stale = true
+      else this.flush()
+    }
+    const steady = (): void => { if (this.sections) this.sections.steady(this.pending.all ? 'all' : this.pending.ids, draw); else draw() }
+    if (this.blocks) this.blocks.hold(steady)
+    else steady()
     if (c.summary || c.first) this.syncFlip()
     this.paintHeadOver()
   }
@@ -983,6 +991,7 @@ export class IssuePane {
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
         say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
+        placeGone: (box) => { this.head.after(box) },
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
       })
     }

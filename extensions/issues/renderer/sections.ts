@@ -86,6 +86,8 @@ export interface SectionsOptions {
   folds?: SectionFolds
   onFolds?(folds: SectionFolds): void
   visible?: boolean
+  /** The items whose block is being written: their rows stay in the page, even in a folded group. */
+  writing?(): readonly string[]
   /** A row was made or redone: whoever adds a sign or a block to it does it here (the row's own parts of acts.ts stay where they are). */
   onRow?(row: PlanRowHook): void
 }
@@ -151,7 +153,7 @@ const dataOf = (from: HTMLElement, selector: string): DOMStringMap | undefined =
  * Makes the children of `parent` exactly `nodes`, in order, moving only what is out of place. One that goes further down (a delivery that
  * was decided) moves alone: the rows after it are never taken out and put back, which would cost them the keyboard and their frames.
  */
-function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
+export function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   const wanted = new Set<Node>(nodes)
   for (const c of [...parent.children]) if (!wanted.has(c)) c.remove()
   nodes.forEach((n, i) => {
@@ -404,6 +406,9 @@ export class Sections implements SectionsPort {
     root.classList.toggle('light', layout.light)
     root.classList.toggle('two', !layout.light && layout.sections.some((s) => s.key === 'yours'))
 
+    const writing = this.o.writing?.() ?? []
+    const pinned = (id: string): boolean => writing.includes(id) || (this.o.acts?.pinned(id) ?? false)
+
     const els: HTMLElement[] = []
     const keep = new Set<SectionKey>()
     const { vision } = this.o
@@ -429,10 +434,10 @@ export class Sections implements SectionsPort {
           for (const group of section.groups) {
             const open = group.folded ? this.folds[this.groupKey(section.key, group)] === false : true
             if (group.folded) nodes.push(this.line(section.key, group, open))
-            if (!open && !group.ids.some((i) => this.o.acts?.pinned(i))) continue
+            if (!open && !group.ids.some(pinned)) continue
             for (const id of group.ids) {
-              // A folded group shows only the rows something is open on (a field, a note): the person reads them there.
-              if (!open && !this.o.acts?.pinned(id)) continue
+              // A folded group shows only the rows something is open on (a field, a note, a block being written): the person reads them there.
+              if (!open && !pinned(id)) continue
               const row = this.row(id, doc, walk, dirty, aroundTouched, held.get(id))
               if (!row) continue
               seen.add(id)
@@ -561,8 +566,8 @@ export class Sections implements SectionsPort {
     const { el, strip } = row
     row.view = view
     this.o.strips.update(strip, view.id)
-    // What acts.ts owns in the row (`data-own`) stays where it is: a field with the focus is never taken out and put back.
-    const owned = (c: ChildNode): boolean => (c as HTMLElement).dataset?.own !== undefined
+    // What acts.ts owns in the row (`data-own`) and the block (`data-block`) stay where they are: a field with the focus is never taken out and put back.
+    const owned = (c: ChildNode): boolean => { const d = (c as HTMLElement).dataset; return d?.own !== undefined || d?.block !== undefined }
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk

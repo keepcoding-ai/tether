@@ -3,6 +3,7 @@
 import { sizeLabel } from '../../channels/attachments.ts'
 import { contentName, isImageType } from '../../efforts/paste-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
+import { cut } from '../rules.ts'
 import type { IssueAttachment, IssueDocument } from '../schema.ts'
 import { EXTERNAL_HINT, linkGesture, openHint, viewHint, type LinkGestureEvent, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { hasBlock, whenText } from './view-rules.ts'
@@ -27,7 +28,15 @@ export function otherFile(doc: Pick<IssueDocument, 'attachments'>, key: string, 
 /** The daemon's refusals of a write that say the attachment is gone or is another file. */
 export const isOtherFile = (e: unknown): boolean => ['other-file', 'no-attachment'].includes(String((e as { code?: unknown } | null)?.code))
 
-/** What stands over a text whose attachment was taken out while it was being written. */
+/** The daemon's refusal of a write that says the item is not in the issue anymore. */
+export const isItemGone = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'no-item'
+
+/** The most letters of an item's words in the line over a text left behind. */
+const WORDS_MAX = 80
+/** An item as that line names it: its words in quotes, cut when long. */
+export const itemName = (text: string): string => `“${cut(text, WORDS_MAX)}”`
+
+/** What stands over a text whose attachment (its name) or item (`itemName`) was taken out while it was being written. */
 export const orphanText = (name: string): string => `${name} foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.`
 
 /** The id the issue's description answers to in the one-editor slot and in the notes of the tab (an item id never has it). */

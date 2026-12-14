@@ -8,10 +8,14 @@
 // ONE editor in the window: `EditorSlot`. Asking for it saves and closes the one that had it (it is asked first, then the new one is
 // made), so a person never has two half-written texts. Saving happens on blur, on close and, only while the person types, a moment
 // after the last key (the timer is born with the key and dies with the save: none at rest).
+//
+// What is being written outlives its row. A row that leaves the page with its item still in the issue (a fold, the plan's window) takes
+// the block with it and the next row of the item gets it back (`decorate`). An item or attachment taken out of the issue leaves the text
+// behind, tied to nothing (`orphan`): an attachment's where it was, every item's in one box on top of the issue's body.
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isOtherFile, offsetOf, orphanText, otherFile, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
+import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
@@ -89,6 +93,8 @@ export class Edit {
   }
 
   get live(): boolean { return this.ed !== undefined }
+  /** Gives the keyboard back to the editor, at the cursor it had. */
+  focus(): void { this.ed?.focus() }
   get done(): boolean { return this.ended }
 
   /** What was being written about is gone: nothing is saved from here on, and the editor stays with its text until `end`. Another editor may open meanwhile. */
@@ -196,6 +202,8 @@ export interface BlocksPorts {
   editor: EditorFactory
   say(text: string): void
   visible(): boolean
+  /** Puts in the page the box of the texts whose item is gone: made for the first one, gone with the last. Absent, it goes on top of `root`. */
+  placeGone?(box: HTMLElement): void
   /** A block's writing ended (saved or closed): the pane may settle the form it held meanwhile. */
   ended?(): void
   /** An image pasted into an editor, put onto the issue: its name and where it is. */
@@ -220,6 +228,8 @@ interface Entry {
   mine: string | undefined
   /** The id of the attachment it was opened on (see `otherFile`). */
   fileId: string | undefined
+  /** The item's text as last seen: what the line says when it is gone. */
+  words: string
 }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -232,8 +242,10 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 export class Blocks {
   private readonly p: BlocksPorts
   private readonly entries = new Map<string, Entry>()
-  /** Texts being written whose attachment is gone or is another file now: out of `entries`, so the name is free for the new one; on the page until the person closes them. */
+  /** Texts being written whose item or attachment is gone (or is another file now): out of `entries`, so the name is free for the new one; on the page until the person closes them. */
   private readonly lost = new Set<Entry>()
+  /** Where the texts whose item is gone are; only while there is one. */
+  private goneBox: HTMLElement | undefined
   private disposed = false
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
   private files: IssueDocument['attachments']
@@ -243,11 +255,15 @@ export class Blocks {
   /** The ids with a block open (reading or writing), for the tests. */
   get open(): string[] { return [...this.entries.keys()] }
   get editing(): string | undefined { return this.writer?.id }
-  /** The element being written in (an item's or attachment's own first, then one whose attachment is gone). */
+  /** The ids of the items and attachments in the issue whose block is being written. */
+  get written(): string[] { return [...this.entries.values()].filter(writing).map((e) => e.id) }
+  /** The element being written in (an item's or attachment's own first, then one left behind). */
   get writingElement(): HTMLElement | undefined { return this.writer?.el }
   private get writer(): Entry | undefined { for (const e of [...this.entries.values(), ...this.lost]) if (writing(e)) return e; return undefined }
   /** The texts whose attachment is gone, the oldest first. */
-  get orphans(): { name: string; element: HTMLElement }[] { return [...this.lost].map((e) => ({ name: attachmentName(e.id)!, element: e.el })) }
+  get orphans(): { name: string; element: HTMLElement }[] {
+    return [...this.lost].flatMap((e) => { const name = attachmentName(e.id); return name === undefined ? [] : [{ name, element: e.el }] })
+  }
   /** The element of an open block: the attachments' list keeps it in place while it redraws the rows around it. */
   elementOf(id: string): HTMLElement | undefined { return this.entries.get(id)?.el }
   get frames(): number { let n = 0; for (const e of this.entries.values()) if (e.reader) n++; return n }
@@ -266,7 +282,8 @@ export class Blocks {
       h.element.classList.add('has-blk')
     }
     const entry = this.entries.get(h.id)
-    if (entry && entry.el.parentElement === null) h.mount(entry.el)
+    // Out of the page alone or inside a row that left it: this row is the item's now.
+    if (entry && !this.p.root.contains(entry.el)) h.mount(entry.el)
   }
 
   private makeSign(into: HTMLElement): HTMLButtonElement {
@@ -360,7 +377,19 @@ export class Blocks {
     this.repaintSign(id)
   }
 
-  /** The attachment under what is being written is gone, or is another file: the text stays on the page, tied to nothing. The editor is not touched. */
+  /** What an open block was about is gone: the reading closes, and so does an editor still on its way (nothing was written); a text stays. */
+  private left(e: Entry): void {
+    if (!writing(e)) { void this.close(e.id); return }
+    if (attachmentName(e.id) !== undefined || e.edit!.live) { this.orphan(e); return }
+    this.entries.delete(e.id)
+    e.run++
+    this.drop(e)
+  }
+
+  /**
+   * The item or attachment of what is being written is gone, or is another file: the text stays on the page, tied to nothing. An
+   * attachment's is not touched (its list keeps it in place); an item's leaves the row, which is about to go, for the box.
+   */
   private orphan(e: Entry): void {
     if (this.entries.get(e.id) !== e) return
     this.entries.delete(e.id)
@@ -373,14 +402,45 @@ export class Blocks {
     const shut = make('button', 'is-blk-shut', 'Fechar')
     shut.type = 'button'
     shut.dataset.files = 'orphan-close'
-    note.append(make('span', 'is-blk-gone-t', orphanText(attachmentName(e.id)!)), shut)
-    e.el.insertBefore(note, e.body)
+    const file = attachmentName(e.id)
+    note.append(make('span', 'is-blk-gone-t', orphanText(file ?? itemName(e.words))), shut)
     this.repaintSign(e.id)
+    if (file !== undefined) { e.el.insertBefore(note, e.body); return }
+    this.hold(() => { e.el.insertBefore(note, e.body); this.boxOfGone().append(e.el) })
   }
 
-  /** "Fechar" on a text whose attachment is gone: off the page, nothing sent. */
+  private boxOfGone(): HTMLElement {
+    if (!this.goneBox) {
+      this.goneBox = make('div', 'is-left')
+      if (this.p.placeGone) this.p.placeGone(this.goneBox)
+      else this.p.root.prepend(this.goneBox)
+    }
+    return this.goneBox
+  }
+
+  /**
+   * Draws without taking the editor from under the person's hands: a moved element loses the focus, so the editor that had it gets it
+   * back, with its cursor, and the page scrolls by what it moved, so it stays where she was looking. An editor that was not moved costs a reading.
+   */
+  hold(draw: () => void): void {
+    const e = [...this.entries.values(), ...this.lost].find((x) => writing(x) && x.el.contains(document.activeElement))
+    if (!e) { draw(); return }
+    const { root } = this.p
+    const from = e.el.parentElement
+    const at = e.editBox ?? e.el
+    const { top } = at.getBoundingClientRect()
+    draw()
+    const kept = e.el.contains(document.activeElement)
+    if ((kept && e.el.parentElement === from) || !writing(e) || !root.contains(e.el)) return
+    const moved = at.getBoundingClientRect().top - top
+    if (Math.abs(moved) >= 0.5) root.scrollTop += moved
+    if (!kept) e.edit!.focus()
+  }
+
+  /** "Fechar" on a text left behind: off the page, nothing sent. */
   dismiss(element: HTMLElement): void {
     for (const e of this.lost) if (e.el.contains(element)) { this.lost.delete(e); this.drop(e) }
+    if (this.goneBox && this.goneBox.firstElementChild === null) { this.goneBox.remove(); this.goneBox = undefined }
   }
 
   private drop(e: Entry): void {
@@ -391,7 +451,7 @@ export class Blocks {
 
   private make(id: string, withBlock: boolean): Entry {
     const el = make('div', 'is-blk')
-    el.dataset.own = 'blk'
+    // `data-block` is also what keeps it in the row while the row is repainted (sections.ts, workflow-section.ts).
     el.dataset.block = id
     const body = make('div', 'is-blk-body')
     const note = make('p', 'is-blk-note')
@@ -400,7 +460,8 @@ export class Blocks {
     el.append(body, note)
     // The row is not touched by what happens inside the block: its keys, typing and menu are the block's.
     for (const type of ['keydown', 'input', 'contextmenu']) el.addEventListener(type, (ev) => { ev.stopPropagation() })
-    const e: Entry = { id, el, body, note, text: withBlock ? undefined : '', reader: undefined, edit: undefined, editBox: undefined, loading: Promise.resolve(), run: 0, stale: false, mine: undefined, fileId: this.p.doc()?.attachments?.find((a) => a.name === attachmentName(id))?.id }
+    const doc = this.p.doc()
+    const e: Entry = { id, el, body, note, text: withBlock ? undefined : '', reader: undefined, edit: undefined, editBox: undefined, loading: Promise.resolve(), run: 0, stale: false, mine: undefined, fileId: doc?.attachments?.find((a) => a.name === attachmentName(id))?.id, words: (doc && itemOf(doc, id)?.text) ?? id }
     e.loading = withBlock ? this.load(e) : Promise.resolve()
     return e
   }
@@ -468,7 +529,7 @@ export class Blocks {
       save: async (text) => {
         let r: ActResult
         try { r = await this.p.client.setBlock(this.p.issue, id, text, e.fileId) } catch (err) {
-          if (attachmentName(id) !== undefined && isOtherFile(err)) this.orphan(e)
+          if (attachmentName(id) !== undefined ? isOtherFile(err) : isItemGone(err)) this.orphan(e)
           throw err
         }
         e.mine = r.items.find((i) => i.id === id)?.updated
@@ -494,6 +555,7 @@ export class Blocks {
 
   /**
    * The items an event changed: an open block whose item has no block anymore (or is gone) closes; one the agent wrote is read again.
+   * What is being written on an item that is gone stays, tied to nothing (`orphan`): an id is never used again.
    * An attachment has no `updated` and no event names it: what says it may have changed is a new `attachments` list (one per reading of
    * the issue), and then the open ones are read again, in silence, and painted only when the text differs. One that is gone, or is
    * another file under the same name, closes the reading; what is being written stays, tied to nothing (`orphan`).
@@ -506,10 +568,11 @@ export class Blocks {
     for (const id of [...ids, ...files]) {
       const e = this.entries.get(id)
       if (!e) continue
-      if (otherFile(doc, id, e.fileId)) { if (writing(e)) this.orphan(e); else void this.close(id); continue }
+      const item = itemOf(doc, id)
+      if (attachmentName(id) === undefined ? item === undefined : otherFile(doc, id, e.fileId)) { this.left(e); continue }
+      if (item) e.words = item.text
       if (!carriesBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
-      const updated = itemUpdated(doc, id)
-      if (updated !== undefined && updated === e.mine) continue
+      if (item !== undefined && item.updated === e.mine) continue
       if (e.edit && !e.edit.done) continue
       if (!carriesBlock(doc, id)) continue
       if (this.p.visible()) e.loading = this.load(e)
@@ -546,10 +609,11 @@ export class Blocks {
 /** Something is being written in the block. (The end of the writing takes `edit` away.) */
 const writing = (e: Entry): boolean => e.edit !== undefined && !e.edit.done
 
-function itemUpdated(doc: IssueDocument, id: string): string | undefined {
+/** The item as the document has it; undefined for an attachment and for one that is gone. */
+function itemOf(doc: IssueDocument, id: string): { text: string; updated: string } | undefined {
   if (attachmentName(id) !== undefined) return undefined
-  const list = (id.startsWith('dev') ? doc.dev ?? [] : id[0] === 'r' ? doc.workflow ?? [] : id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; updated: string }[]
-  return list.find((x) => x.id === id)?.updated
+  const list = (id.startsWith('dev') ? doc.dev ?? [] : id[0] === 'r' ? doc.workflow ?? [] : id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; text: string; updated: string }[]
+  return list.find((x) => x.id === id)
 }
 
 export { DESCRIPTION_KEY, offsetOf }
