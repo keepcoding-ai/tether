@@ -12,6 +12,7 @@ Este doc mostra como uma barra de guia e o seu ⋯ ficam de acordo. A regra é u
 - `barRowsOf(o)` (`app/renderer/bar-menu-rows.ts`) monta as linhas da barra: primeiro as próprias, depois as do menu da guia, por `barMenuRows`. Uma linha da guia com o mesmo `id` de uma linha própria aparece uma vez só, no lugar da própria. As linhas da guia entram **sem** o seu `pin`, exceto o Espiar (`tab.peek`).
 - `barStrip(linhas, gravado, superfície)` resolve os alfinetes dessas linhas contra o que está gravado (`menuTree` + `stateFor`) e devolve `strip`, os botões a desenhar, e `preset`, os pré-fixados. Todo item fixado vira um botão com o ícone e o `run` da própria linha do menu.
 - `ActionBar.preset()` devolve os pré-fixados que a barra resolveu no último `refresh`.
+- `homes` leva o botão de um alfinete para outro lugar do mesmo cabeçalho, pelo id da linha. A issue usa isso para o sinal de copiar o link, ao lado do título: a linha `issues.copy-link` nasce fixada (`pin: 'icon'`), e soltar o alfinete tira o sinal. Linha, marcas, menu do alfinete e ⋯ continuam sendo os da barra.
 
 ## O menu ⋯
 
