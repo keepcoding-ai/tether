@@ -7,12 +7,16 @@
 //   4. another one dropped on a desk's name: it is born in that desk, with no "Mover…", and the person stays where she is;
 //      dragged to a name once it exists, it opens "Mover…";
 //   5. a pane kept in the desk pad, closed, after a relaunch: the row's drag takes that one out of the pad, never a second.
-// Not covered: a pad whose view was never built. At start every saved pad's is, so only the unit test makes that case.
+//   6. a pane only the saved layout knows, its pad's frame never mounted in this run, in a panel pad and in a desk pad: it is
+//      not live, the drag mounts its frame, and that one pane lands where it is dropped. The frames are written in layout.json
+//      before the relaunch of step 5, copied from the one the app saved. The side bars mount every saved frame they can when
+//      they load, so the two are of the probe's pads, which say what they show only after that (door-probe/drag-of.ts).
+// Not covered: the global pad never mounted (the unit test has it).
 // Run alone: node --test --test-force-exit --test-concurrency=1 test/e2e/app.drag-of.test.ts   (the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -29,7 +33,10 @@ type Hooks = {
   deskOf(id: string): string | undefined
   togglePad(id: string): void
   padFrames(): { pad: string; desk?: string; panes: string[]; shown: boolean }[]
+  layout(): unknown
 }
+type PadState = { frames: { views: Record<string, { panels: Record<string, unknown> }> } }
+type LayoutFile = { desks: { id: string; pads?: Record<string, PadState> }[]; sidebars: { pads: Record<string, PadState> } }
 declare const window: { __tether: Hooks }
 declare const document: { querySelector(selector: string): { getBoundingClientRect(): { x: number; y: number; width: number; height: number } } | null }
 
@@ -102,6 +109,25 @@ const rowOf = (page: Page, name: string): Promise<void> => page.evaluate(name =>
 /** The desk of each pane with this id in the desks (a pad's are not among them). */
 const places = (page: Page, id: string): Promise<(string | undefined)[]> => page.evaluate(id => window.__tether.panelIds().filter(x => x === id).map(() => window.__tether.deskOf(id)), id)
 const inPad = (page: Page, id: string): Promise<boolean> => page.evaluate(id => window.__tether.padFrames().some(p => p.panes.includes(id)), id)
+/** The pads with a live frame, whatever it holds. */
+const mountedPads = (page: Page): Promise<string[]> => page.evaluate(() => window.__tether.padFrames().map(p => p.pad))
+
+/**
+ * Writes in layout.json, with the app gone, a frame in the panel pad of `panel` and one in the pad of `desk`, each with one
+ * pane. Both are the desk pad's frame as the app saved it (holding only `process:primeira`), with the pane's name changed.
+ */
+function saveFrames(home: string, desk: string, panel: string, ofPanel: string, ofDesk: string): void {
+  const path = join(home, 'layout.json')
+  const file = JSON.parse(readFileSync(path, 'utf8')) as LayoutFile
+  const entry = file.desks.find(d => d.id === desk)!
+  const model = entry.pads![DESK_PAD]!
+  assert.deepEqual(Object.values(model.frames.views).flatMap(v => Object.keys(v.panels)), ['process:primeira'], 'the model holds one pane')
+  const named = (name: string): PadState => JSON.parse(JSON.stringify(model).replaceAll('primeira', name)) as PadState
+  file.sidebars.pads[`door-probe.panel@${panel}`] = named(ofPanel)
+  entry.pads!['door-probe.desk'] = named(ofDesk)
+  writeFileSync(path, JSON.stringify(file, null, 2))
+}
+
 const tabs = (page: Page, id: string): Promise<number> => page.locator(tab(id)).count()
 
 test('the drag of a pane that may not exist yet: cancelled, born at the drop, the same one after, on a desk\'s name, out of a closed pad', { timeout: 300_000 }, async () => {
@@ -171,6 +197,7 @@ test('the drag of a pane that may not exist yet: cancelled, born at the drop, th
     await sleep(800) // debounced save
     await killElectron(app, root)
     app = undefined
+    saveFrames(home, one, shell, 'guardada-guia', 'guardada-mesa') // for step 6
     ;({ app, page } = await launch(home, pipe, userDir))
     await page.waitForFunction(id => window.__tether.panelIds().includes(id), shell)
     await page.evaluate(id => window.__tether.switchDesk(id), one)
@@ -179,6 +206,25 @@ test('the drag of a pane that may not exist yet: cancelled, born at the drop, th
     await page.waitForFunction(([id, desk]) => window.__tether.deskOf(id!) === desk, [first, one] as const)
     assert.equal(await inPad(page, first), false, 'the pad gave it')
     assert.equal(await tabs(page, first), 1, 'and it is the only one')
+
+    console.log('step 6: a frame never mounted')
+    await page.evaluate(() => { (window.__tether.ext['door-probe']!.dragOfPads as () => void)() })
+    for (const [pad, name] of [['door-probe.panel', 'guardada-guia'], ['door-probe.desk', 'guardada-mesa']] as const) {
+      const id = `process:${name}`
+      assert.equal((await mountedPads(page)).includes(pad), false, `${pad}: no frame of it was mounted in this run`)
+      assert.deepEqual(await places(page, id), [], `${id} is in no desk`)
+      assert.equal(await inPad(page, id), false, `${id} is in no live pad`)
+      assert.equal(await tabs(page, id), 0, `${id} has no tab`)
+      assert.equal(await page.evaluate(id => JSON.stringify(window.__tether.layout()).includes(`"${id}"`), id), true, `the layout knows ${id}`)
+      await rowOf(page, name)
+      await drag(page, await point(page, ROW), await point(page, groupContent(shell)))
+      await page.waitForFunction(([id, desk]) => window.__tether.deskOf(id!) === desk, [id, one] as const)
+      assert.equal((await mountedPads(page)).includes(pad), true, `${pad}: the drag mounted the frame that kept it`)
+      assert.deepEqual(await places(page, id), [one], 'one pane, in the desk of the drop')
+      assert.equal(await inPad(page, id), false, 'and none left in the pad')
+      assert.equal(await page.locator(`.dv-groupview:has(${tab(shell)}) ${tab(id)}`).count(), 1, 'in the group it was dropped on')
+      assert.equal(await tabs(page, id), 1, 'and it is the only one')
+    }
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     await daemon.close()
