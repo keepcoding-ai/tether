@@ -9,6 +9,7 @@ import { pauseWaits, USER } from '../rules.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
 import { DELIVERABLE_STATE_NAME, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
@@ -32,7 +33,7 @@ export const LIGHT_MAX_ITEMS = 5
 /** The most open questions a light issue holds. */
 export const LIGHT_MAX_QUESTIONS = 1
 
-/** A small issue reads like a todo: one column, one line per item, no section heads. */
+/** A small issue reads like a todo: one column, one line per item, no section heads. The vision does not count: both forms have it on top. */
 export function isLight(doc: IssueDocument): boolean {
   const open = doc.questions.reduce((n, q) => n + (q.state === 'open' ? 1 : 0), 0)
   return open <= LIGHT_MAX_QUESTIONS
@@ -85,7 +86,7 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
 export function headerOf(doc: IssueDocument, now: number): HeaderView {
   const s = doc.summary
   const light = isLight(doc)
-  const head: HeaderView = { title: s.title, light, hasDescription: doc.description.trim() !== '', parts: [] }
+  const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
     head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
     if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
@@ -204,7 +205,7 @@ export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; prim
 export type RowView = RowBody & { block?: true }
 type RowBody =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
 
@@ -253,14 +254,20 @@ function shownState(d: Deliverable, walk: PlanView): DeliverableState | PlanStat
   return state === 'done' ? 'doing' : state
 }
 
-export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean): RowView {
+/** The state of a deliverable and its word, always said (a row leaves the word out where the rest of it says the state). */
+export function deliverableState(d: Deliverable, walk: PlanView): { state: DeliverableState | PlanState; word: string } {
   const state = shownState(d, walk)
+  return { state, word: d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state] }
+}
+
+export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean, serves?: ServesView): RowView {
+  const { state, word: said } = deliverableState(d, walk)
   const waiting = d.state === 'delivered'
   // What is not waiting is one line: its state word (a returned one says it in its note) and the way to check, in the tooltip.
-  const word = waiting || d.state === 'returned' ? '' : d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state]
+  const word = waiting || d.state === 'returned' ? '' : said
   const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
-    kind: 'deliverable', id: d.id, text: d.text, state, word,
+    kind: 'deliverable', id: d.id, text: d.text, state, word, ...(serves ? { serves } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
     ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `Devolvida antes: “${d.note}”${stop(d.note)}` } : {}),
@@ -362,7 +369,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !closed ? waiting.length : 0,
-      summary: s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '',
+      summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
       ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
     })
   }
@@ -390,7 +397,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({ key: 'yours', title: SECTION_TITLE.yours, groups: [{ kind: 'items', ids: doc.yours.map((y) => y.id) }], summary: left > 0 ? `${left} por fazer` : 'tudo feito' })
   }
 
-  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, doc.description.trim() !== '') } : {}) }
+  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, visionOf(doc.description).body.trim() !== '') } : {}) }
 }
 
 export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, hasDescription: boolean): EmptyView {
@@ -428,7 +435,7 @@ function bodyOf(doc: IssueDocument, id: string, walk?: PlanView): RowBody | unde
     case 'd': {
       const d = doc.deliverables.find((x) => x.id === id)
       // Only a deliverable still to be made reads the plan, and only through its milestone.
-      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER)
+      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER, servesOf(visionOf(doc.description), d.why))
     }
     default: return undefined
   }

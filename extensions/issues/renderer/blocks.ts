@@ -15,6 +15,7 @@ import { attachLink, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { hasBlock } from './view-rules.ts'
+import { isTopicId } from './vision-view-rules.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 
 /** The editor of the app's markdown (app/renderer/md-editor), as the blocks need it. */
@@ -303,7 +304,8 @@ export class Blocks {
   /** What the row's ⋯ offers for its block. */
   menuRows(id: string): ActMenuRow[] {
     const doc = this.p.doc()
-    if (!doc) return []
+    // A topic is a line of the description: it has no block of its own.
+    if (!doc || isTopicId(id)) return []
     if (!hasBlock(doc, id)) return [{ id: 'issues.block-write', icon: 'text-align-left', label: 'Escrever um trecho', run: () => { this.write(id) } }]
     const open = this.entries.has(id)
     return [

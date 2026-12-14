@@ -56,8 +56,21 @@ export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
-export type SectionKey = 'needs' | 'deliv' | 'plan' | 'yours'
+export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
+export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+
+// ---- the vision -------------------------------------------------------------------------------------------------------
+
+/** "1 tópico" / "5 tópicos" of the vision. */
+export const topicCount = (n: number): string => `${n} ${n === 1 ? 'tópico' : 'tópicos'}`
+/** "1 sem entrega": the topics no deliverable serves. */
+export const withoutDelivery = (n: number): string => `${n} sem entrega`
+/** What one topic says of its deliverables: "2 entregas", "sem entrega". */
+export const topicDeliveries = (n: number): string => (n === 0 ? 'sem entrega' : `${n} ${n === 1 ? 'entrega' : 'entregas'}`)
+/** "1 fora da visão": the deliverables that serve no topic. */
+export const outsideCount = (n: number): string => `${n} fora da visão`
+/** The same, under the deliverable itself. */
+export const OUTSIDE_VISION = 'fora dos tópicos da visão'
 
 // ---- the properties --------------------------------------------------------------------------------------------------
 
