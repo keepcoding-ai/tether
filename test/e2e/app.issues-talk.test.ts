@@ -359,14 +359,14 @@ test('talking about an issue: the title and the items, a question closed by talk
     await cited(A, issueUrl(A), titles[A]!, '')
     assert.equal(await issuePane(A).locator('.ch-strip').count(), 0, 'the issue is in the header of its tab: the channel inside it does not show it again')
     await send(A, room, issueUrl(A), 'por onde a gente começa')
-    await speech(A, 'por onde a gente começa').locator('.is-quote-btn').waitFor()
-    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn').innerText(), /Seletor de nova guia/)
+    await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').waitFor() // the plain button is the address alone, until the issue is read
+    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Seletor de nova guia/)
     await heard('por onde a gente começa')
     await discuss(A, p1)
     await cited(A, issueUrl(A, p1), 'Contar o que você mais abre', 'plan')
     await send(A, room, issueUrl(A, p1), 'conta por semana')
     assert.equal((await heard('conta por semana')).includes('issues_resolve'), false, 'only about an open question')
-    assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn').innerText(), /Contar o que você mais abre/)
+    assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Contar o que você mais abre/)
     assert.equal(await speech(A, 'conta por semana').locator('.is-quote-do').count(), 0, 'a plan item is not resolved from the conversation')
 
     // ================= 2. a question closed by talking =====================================================================================
