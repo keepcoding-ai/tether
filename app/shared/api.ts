@@ -220,8 +220,8 @@ export interface TetherApi {
   closeWindow(): void
   /** What opening a path means (app/main/file-open-main.ts): editor (text), system program (binary, too large), or nothing (missing, folder). */
   inspectFile(path: string): Promise<FileTarget>
-  /** Opens a binary or too large file with the system's program (never one that would run). */
-  openFileExternal(path: string): Promise<{ ok: true } | { ok: false; message: string }>
+  /** Opens a binary or too large file with the system's program (never one that would run). A text file is refused unless `text` asks for it ("Abrir fora do tether"). */
+  openFileExternal(path: string, opts?: { text: true }): Promise<{ ok: true } | { ok: false; message: string }>
   /** Ctrl+click on terminal paths (app/main/terminal-links-main.ts): the first candidate that exists, read against the pane's opening folder `cwd`; null when none does. `gitRoot` (a note's links): a relative path not under `cwd` is read from the root of the repository `cwd` is in. */
   resolveTerminalLink(cwd: string | undefined, candidates: string[], opts?: { gitRoot?: boolean }): Promise<ResolvedPath | null>
   /**

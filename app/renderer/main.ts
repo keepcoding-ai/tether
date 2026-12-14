@@ -5791,7 +5791,7 @@ function followLink(target: LinkTarget, origin: LinkOrigin): void {
     origin = rest
   }
   const how = howOf(origin)
-  if (how === 'external') { openOutside(target); return }
+  if (how === 'external') { void openOutside(target); return }
   // `peek` / `view`: the target's quick view, small or large (link-preview-rules.ts decides which); none, it opens in a tab.
   const size = previewSizeOf(how)
   const preview = size ? linkPreviewOf(target, linkPreviewFacts()) : undefined
@@ -5919,10 +5919,13 @@ async function filePaneFor(path: string, opts: OpenFileOptions): Promise<FilePan
  * "Abrir fora do tether" (the middle button): an address in the system's browser, a file in the system's default program, a
  * folder in the system's file manager. A pane, a channel or a note has no outside: nothing happens.
  */
-function openOutside(target: LinkTarget): void {
+async function openOutside(target: LinkTarget): Promise<void> {
   if (target.kind === 'external') { window.tether.openExternal(target.url); return }
   if (target.kind !== 'file') return
-  void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
+  // Asked of main, not of `target.isDirectory`: not every link carries it.
+  const folder = (await window.tether.inspectFile(target.path)).kind === 'folder'
+  const r = await (folder ? window.tether.openPath(target.path) : window.tether.openFileExternal(target.path, { text: true }))
+  if (!r.ok) void askDialog(fileOpenFailedSituation(r.message))
 }
 
 /** The context menu of a link (link-menu-rules.ts has the rows; each one calls the same opener Ctrl+click calls). */

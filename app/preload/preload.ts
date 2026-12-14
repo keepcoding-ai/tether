@@ -79,7 +79,7 @@ const api: TetherApi = {
   onOpenDrawer: listener => on<void>('tether:open-drawer', () => listener()),
   closeWindow: () => ipcRenderer.send('window:close'),
   inspectFile: path => ipcRenderer.invoke('file:inspect', path),
-  openFileExternal: path => ipcRenderer.invoke('file:open-external', path),
+  openFileExternal: (path, opts) => ipcRenderer.invoke('file:open-external', path, opts),
   resolveTerminalLink: (cwd, candidates, opts) => ipcRenderer.invoke('terminallinks:resolve', cwd, candidates, opts),
   keybindingsRead: () => ipcRenderer.invoke('keybindings:read'),
   onKeybindingsChanged: listener => on<KeybindingsFileState>('tether:keybindings-changed', listener),
