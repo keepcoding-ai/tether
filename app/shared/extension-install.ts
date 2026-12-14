@@ -54,6 +54,9 @@ export type InspectResult =
 /** `note`: it was done, and something about it is for the person to know. */
 export type InstallOutcome = { ok: true; note?: string } | { ok: false; message: string }
 
+/** The question may be shown, and its token answers it once; or why not. */
+export type QuestionResult = { ok: true; token: string } | { ok: false; message: string }
+
 /** One installed extension as the registry on disk has it now; `run` compares it with what this app started with. */
 export interface OutsideView {
   id: string
@@ -85,9 +88,12 @@ export interface ExtensionInstallApi {
   /** Copies a folder and reads the copy. `id`: an update of that extension, from where it came when no folder is given. */
   inspect(ask: { folder?: string; id?: string }): Promise<InspectResult>
   confirm(token: string): Promise<InstallOutcome>
+  /** Drops the card or the question of a token. */
   cancel(token: string): Promise<void>
   revert(id: string): Promise<InstallOutcome>
-  remove(id: string): Promise<InstallOutcome>
+  /** Before the question that takes it out is shown: from here to its answer no agent acts on this machine. */
+  askRemove(id: string): Promise<QuestionResult>
+  remove(token: string): Promise<InstallOutcome>
 }
 
 export function cardOf(m: ExtensionManifest, source: string, from?: ExtensionCard['from'], alsoOn: readonly AlsoOn[] = []): ExtensionCard {

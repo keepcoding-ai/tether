@@ -37,9 +37,20 @@ export class InstallFlow {
 
   remove(id: string, displayName: string): Promise<FlowEnd | undefined> {
     return this.alone(async () => {
-      const { choice } = await this.host.ask(removeSituation(displayName))
-      return choice === 'remove' ? this.end(await this.host.api.remove(id)) : undefined
+      const asked = await this.host.api.askRemove(id)
+      if (!asked.ok) return this.end(asked)
+      return await this.saysYes(removeSituation(displayName), 'remove', asked.token) ? this.end(await this.host.api.remove(asked.token)) : undefined
     })
+  }
+
+  /**
+   * Whether she answered `yes` to what main opened under `token`. Anything else cancels it, a dialog that could not be shown
+   * included: main keeps the agents off this machine until it hears of it.
+   */
+  private async saysYes(spec: DialogSpec, yes: string, token: string): Promise<boolean> {
+    let choice: string | undefined
+    try { choice = (await this.host.ask(spec)).choice } finally { if (choice !== yes) await this.host.api.cancel(token) }
+    return choice === yes
   }
 
   private async see(ask: { folder?: string; id?: string }): Promise<FlowEnd | undefined> {
@@ -50,12 +61,7 @@ export class InstallFlow {
       seen = await this.inspect({ id: ask.id, folder })
     }
     switch (seen.kind) {
-      case 'card': {
-        let choice: string | undefined
-        // A card that could not be shown is cancelled too: main keeps the agents off this machine until it hears of it.
-        try { choice = (await this.host.ask(installSituation(seen.card))).choice } finally { if (choice !== 'install') await this.host.api.cancel(seen.token) }
-        return choice === 'install' ? this.end(await this.host.api.confirm(seen.token)) : undefined
-      }
+      case 'card': return await this.saysYes(installSituation(seen.card), 'install', seen.token) ? this.end(await this.host.api.confirm(seen.token)) : undefined
       case 'problems': await this.host.ask(problemsSituation(seen)); return undefined
       case 'same': return { tone: 'info', text: sameText(seen) }
       case 'gone': return { tone: 'error', text: 'A pasta não existe mais.' }

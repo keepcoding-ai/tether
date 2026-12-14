@@ -4,17 +4,20 @@
 //   extensions:outside-list     what is installed on disk now, against what this app started with
 //   extensions:outside-inspect  copies a folder and answers the card of the copy with a token, or why it cannot be installed
 //   extensions:outside-confirm  installs the copy of a token, good for one use
-//   extensions:outside-cancel   drops it
+//   extensions:outside-cancel   drops it, or the question of a token
 //   extensions:outside-revert   swaps the version installed and the one before it
-//   extensions:outside-remove   takes it out: its folder to the trash, its settings and the place of its panes kept
+//   extensions:outside-ask-remove  opens the question that takes one out, with a token, or why it cannot be asked
+//   extensions:outside-remove   takes out the one of a token, good for one use: its folder to the trash, its settings and the place of its panes kept
 // The acts run one at a time, in the order they came. Nothing runs while nobody asks, but for the cleaning of a start.
-// Only the person answers a card: it exists under a hold (decision-hold.ts) that keeps every agent off this machine from before
-// it shows until it is answered, dropped or gone with its page. No hold, no card; a hold that fell meanwhile, no installing.
+// Only the person answers a card or the question that takes one out, one of them at a time: it exists under a hold (decision-hold.ts)
+// that keeps every agent off this machine from before it shows until it is answered, dropped or gone with its page. No hold,
+// nothing is asked; a hold that fell meanwhile, nothing is done.
 // No Electron import: main.ts passes ipcMain and the trash in.
+import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { alsoOnOf, cardOf, plainName, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { alsoOnOf, cardOf, plainName, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView, type QuestionResult } from '../shared/extension-install.ts'
 import { resolveExtensions } from '../shared/ext-state.ts'
 import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
 import { ExtensionFolder, InstallError, installMessage, type StagedExtension } from '../../src/core/extension-install.ts'
@@ -32,7 +35,7 @@ export interface ExtensionInstallDeps {
   /** The ids of the product. */
   taken: Iterable<string>
   trash(path: string): Promise<void>
-  /** Keeps the agents off this machine while a card is on screen. */
+  /** Keeps the agents off this machine while a card or a question is on screen. */
   guard: DecisionGuard
   /** Turns it on or off for the next start as its switch does, over `nextCatalog`; answers whether it is as asked. */
   choose(id: string, on: boolean): boolean
@@ -46,9 +49,34 @@ export interface ExtensionInstallDeps {
   now?(): number
 }
 
-const STALE = 'Esta confirmação já foi usada ou perdeu a validade. Escolha a pasta de novo.'
 const NO_HOLD = 'Não abri a confirmação: não consegui impedir que os agentes usem este computador enquanto você decide. Espere um pouco e tente de novo; se continuar, use "Reiniciar o tetherd…" no menu do app.'
-const HOLD_LOST = 'Nada foi instalado: a ligação com o tetherd caiu enquanto você decidia. Escolha a pasta de novo.'
+/** What she is asked under a hold. `what`: for the log; `stale`: its token is not the one on screen; `lost`: the hold fell. */
+const QUESTIONS = {
+  install: {
+    what: 'instalar',
+    stale: 'Esta confirmação já foi usada ou perdeu a validade. Escolha a pasta de novo.',
+    lost: 'Nada foi instalado: a ligação com o tetherd caiu enquanto você decidia. Escolha a pasta de novo.',
+  },
+  remove: {
+    what: 'tirar',
+    stale: 'Nada foi tirado: esta confirmação já foi usada ou perdeu a validade. Tente de novo.',
+    lost: 'Nada foi tirado: a ligação com o tetherd caiu enquanto você decidia. Tente de novo.',
+  },
+} as const
+
+/** The one thing on the person's screen that waits for her answer: a card or a question. */
+interface Question {
+  kind: keyof typeof QUESTIONS
+  /** Answers it, once. */
+  token: string
+  /** Keeps the agents out until it is answered or dropped. */
+  hold: DecisionHold
+  /** She said yes. */
+  run(): Promise<InstallOutcome>
+  /** What waits for the answer goes, when it is not run. */
+  drop?(): Promise<void>
+}
+
 const CHOICES_CHANGED = 'Nada foi instalado: o que está ligado ou desligado em "Extensões" mudou enquanto você decidia. Escolha a pasta de novo.'
 const STILL_STOPPED = 'ela vai ficar parada, porque o settings.json tem erros e o que ela precisa não pôde ser ligado. Corrija-o e ligue aqui o que falta.'
 const STILL_OFF = 'ela ficou desligada, porque o settings.json tem erros e não pôde ser gravado. Corrija-o e ligue a extensão aqui.'
@@ -68,8 +96,7 @@ export class ExtensionInstall {
   private readonly session = new Map<string, string>()
   /** What changed since: the manifest the next start will have of it, or nothing. */
   private readonly changed = new Map<string, ExtensionManifest | undefined>()
-  /** The copy on the person's screen, the build it was compared with, what the card says it turns on, and what keeps the agents out meanwhile. */
-  private shown: { staged: StagedExtension; from?: string; alsoOn: readonly AlsoOn[]; hold: DecisionHold } | undefined
+  private shown: Question | undefined
   private last: Promise<unknown> = Promise.resolve()
   private begun = false
   /** What the connected tetherd started with; null once the cleaning it was waited for is done. */
@@ -82,10 +109,11 @@ export class ExtensionInstall {
     const on = (name: string, fn: (arg: unknown) => unknown): void => { deps.ipc.handle(`extensions:outside-${name}`, (_e, arg: unknown) => fn(arg)) }
     on('list', () => this.list())
     on('inspect', ask => this.inspect(ask))
-    on('confirm', token => this.confirm(token))
+    on('confirm', token => this.answer('install', token))
     on('cancel', token => this.cancel(token))
     on('revert', id => this.revert(id))
-    on('remove', id => this.remove(id))
+    on('ask-remove', id => this.askRemove(id))
+    on('remove', token => this.answer('remove', token))
   }
 
   /** This app's start: what it runs, and the copies an earlier one left waiting go. */
@@ -137,8 +165,8 @@ export class ExtensionInstall {
     return fresh || this.isWanted(manifest.id) || this.deps.choices().faults.includes(manifest.id) ? this.wouldTurnOn(manifest) : []
   }
 
-  /** The page that could answer the card reloaded, crashed or closed. One still being made goes as soon as it is. */
-  pageGone(): void { void this.inOrder(() => this.dropShown()).catch((e: unknown) => { this.deps.log(`extensões de fora: a cópia à espera não foi apagada: ${installMessage(e)}`) }) }
+  /** The page that could answer the card or the question reloaded, crashed or closed. One still being made goes as soon as it is. */
+  pageGone(): void { void this.inOrder(() => this.dropShown()).catch((e: unknown) => { this.deps.log(`extensões de fora: o que esperava a resposta não foi desfeito: ${installMessage(e)}`) }) }
 
   /** Resolves when nothing is under way. */
   async settled(): Promise<void> { await this.last }
@@ -195,7 +223,7 @@ export class ExtensionInstall {
       const from = current && await this.builtFrom(current)
       const alsoOn = this.alsoOn(staged.manifest, !current)
       const card = cardOf(staged.manifest, source, from, alsoOn)
-      this.shown = { staged, alsoOn, hold: await this.hold(), ...(current ? { from: current.digest } : {}) }
+      this.shown = { kind: 'install', token: staged.token, hold: await this.hold(), run: () => this.put(staged, current?.digest, alsoOn), drop: () => this.folder.discard(staged.token) }
       return { kind: 'card', token: staged.token, card }
     } catch (e) {
       await this.folder.discard(staged.token)
@@ -220,28 +248,34 @@ export class ExtensionInstall {
     return { version: e.version, hosts: e.hosts, ...(access ? { access } : {}) }
   }
 
-  private confirm(token: unknown): Promise<InstallOutcome> {
-    return this.act('instalar', async () => {
+  /** She said yes to the card or question of `token`. */
+  private answer(kind: Question['kind'], token: unknown): Promise<InstallOutcome> {
+    const { what, stale, lost } = QUESTIONS[kind]
+    return this.act(what, async () => {
       const shown = this.shown
-      if (!shown || token !== shown.staged.token) throw new InstallError(STALE)
+      if (shown?.kind !== kind || token !== shown.token) throw new InstallError(stale)
+      if (!shown.hold.live()) { await this.dropShown(); throw new InstallError(lost) }
       this.shown = undefined
-      const { staged, from, alsoOn, hold } = shown
-      const { id, version } = staged.manifest
-      try {
-        if (!hold.live()) throw new InstallError(HOLD_LOST)
-        if (JSON.stringify(this.alsoOn(staged.manifest, from === undefined)) !== JSON.stringify(alsoOn)) throw new InstallError(CHOICES_CHANGED)
-        await this.folder.install(staged, from)
-      } catch (e) {
-        await this.folder.discard(staged.token)
-        throw e
-      } finally { hold.release() }
-      this.deps.log(`extensão ${id}: ${from === undefined ? 'instalada' : 'atualizada'} (${version}, ${staged.digest}), de ${staged.source}`)
-      return this.installed(staged.manifest, staged.digest, from === undefined, alsoOn, 'foi instalada')
+      try { return await shown.run() } finally { shown.hold.release() }
     })
   }
 
   private async cancel(token: unknown): Promise<void> {
-    await this.inOrder(async () => { if (this.shown && token === this.shown.staged.token) await this.dropShown() })
+    await this.inOrder(async () => { if (this.shown && token === this.shown.token) await this.dropShown() })
+  }
+
+  /** Installs the copy of the card: `from`, the build it was compared with; `alsoOn`, what the card says it turns on. */
+  private async put(staged: StagedExtension, from: string | undefined, alsoOn: readonly AlsoOn[]): Promise<InstallOutcome> {
+    const { id, version } = staged.manifest
+    try {
+      if (JSON.stringify(this.alsoOn(staged.manifest, from === undefined)) !== JSON.stringify(alsoOn)) throw new InstallError(CHOICES_CHANGED)
+      await this.folder.install(staged, from)
+    } catch (e) {
+      await this.folder.discard(staged.token)
+      throw e
+    }
+    this.deps.log(`extensão ${id}: ${from === undefined ? 'instalada' : 'atualizada'} (${version}, ${staged.digest}), de ${staged.source}`)
+    return this.installed(staged.manifest, staged.digest, from === undefined, alsoOn, 'foi instalada')
   }
 
   private revert(id: unknown): Promise<InstallOutcome> {
@@ -253,18 +287,27 @@ export class ExtensionInstall {
     })
   }
 
-  private remove(id: unknown): Promise<InstallOutcome> {
-    return this.act('tirar', async () => {
-      if (!isExternalId(id)) throw new InstallError('Extensão desconhecida.')
-      await this.folder.remove(id)
-      this.deps.log(`extensão ${id}: tirada; a pasta foi para a Lixeira`)
-      if (this.taken.has(id)) return { ok: true } // the switch of that id is the product's
-      // Off, so a window loaded again before the next start keeps the place of its panes instead of asking for files that went.
-      this.deps.choose(id, false)
-      this.changed.set(id, undefined)
-      this.deps.replaced(id, undefined)
-      return { ok: true }
-    })
+  private async askRemove(id: unknown): Promise<QuestionResult> {
+    if (!isExternalId(id)) return { ok: false, message: 'Extensão desconhecida.' }
+    try {
+      return await this.inOrder(async (): Promise<QuestionResult> => {
+        await this.dropShown()
+        const token = randomUUID()
+        this.shown = { kind: 'remove', token, hold: await this.hold(), run: () => this.remove(id) }
+        return { ok: true, token }
+      })
+    } catch (e) { return { ok: false, message: installMessage(e) } }
+  }
+
+  private async remove(id: string): Promise<InstallOutcome> {
+    await this.folder.remove(id)
+    this.deps.log(`extensão ${id}: tirada; a pasta foi para a Lixeira`)
+    if (this.taken.has(id)) return { ok: true } // the switch of that id is the product's
+    // Off, so a window loaded again before the next start keeps the place of its panes instead of asking for files that went.
+    this.deps.choose(id, false)
+    this.changed.set(id, undefined)
+    this.deps.replaced(id, undefined)
+    return { ok: true }
   }
 
   /**
@@ -298,7 +341,7 @@ export class ExtensionInstall {
     const shown = this.shown
     this.shown = undefined
     shown?.hold.release()
-    if (shown) await this.folder.discard(shown.staged.token)
+    await shown?.drop?.()
   }
 
   private inOrder<T>(run: () => Promise<T>): Promise<T> {

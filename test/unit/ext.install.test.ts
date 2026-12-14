@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { ExtensionInstall } from '../../app/main/extension-install.ts'
 import { ExternalBoot } from '../../app/main/external-boot.ts'
 import { PaneRegistry, standInTypes, type PaneLayout, type StandInWhy } from '../../app/renderer/pane-registry.ts'
-import type { InspectResult, InstallOutcome, OutsideList } from '../../app/shared/extension-install.ts'
+import type { InspectResult, InstallOutcome, OutsideList, QuestionResult } from '../../app/shared/extension-install.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { MAX_BYTES, MAX_FILES, STAGING_DIR } from '../../src/core/extension-install.ts'
@@ -75,10 +75,12 @@ async function start(home: string, choices: ExtensionChoices = { enabled: [], di
     return r as Card
   }
   const put = async (a: { folder?: string; id?: string }): Promise<void> => { assert.deepEqual(await ask('confirm', (await card(a)).token), { ok: true }) }
+  /** Her yes to the question that takes `id` out. */
+  const remove = async (id: unknown): Promise<InstallOutcome> => { const q = await ask<QuestionResult>('ask-remove', id); return q.ok ? ask('remove', q.token) : q }
   return {
     boot, install, installed, state, lines, isOn, ask, card, put,
     list: () => ask<OutsideList>('list'),
-    act: (name: 'confirm' | 'revert' | 'remove', arg: unknown) => ask<InstallOutcome>(name, arg),
+    act: (name: 'confirm' | 'revert' | 'remove', arg: unknown) => (name === 'remove' ? remove(arg) : ask<InstallOutcome>(name, arg)),
   }
 }
 const newHome = (): string => newDir()

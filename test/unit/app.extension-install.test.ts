@@ -114,7 +114,7 @@ describe('the answer to the card', () => {
 
 describe('the steps', () => {
   const ok: InstallOutcome = { ok: true }
-  function flow(o: { inspect?: InspectResult[]; answers?: string[]; picks?: (string | null)[]; outcome?: InstallOutcome } = {}) {
+  function flow(o: { inspect?: InspectResult[]; answers?: string[]; picks?: (string | null)[]; outcome?: InstallOutcome; refused?: string } = {}) {
     const did: string[] = []
     const inspects = [...o.inspect ?? []], answers = [...o.answers ?? []], picks = [...o.picks ?? []]
     const outcome = (what: string) => async (arg: string): Promise<InstallOutcome> => { did.push(`${what} ${arg}`); return o.outcome ?? ok }
@@ -123,6 +123,7 @@ describe('the steps', () => {
         list: async () => NOTHING_OUTSIDE,
         inspect: async ask => { did.push(`inspect ${ask.id ?? '-'} ${ask.folder ?? '-'}`); return inspects.shift()! },
         confirm: outcome('confirm'), revert: outcome('revert'), remove: outcome('remove'),
+        askRemove: async id => { did.push(`askRemove ${id}`); return o.refused === undefined ? { ok: true, token: 'q' } : { ok: false, message: o.refused } },
         cancel: async token => { did.push(`cancel ${token}`) },
       },
       pickFolder: async () => { did.push('pick'); return picks.shift() ?? null },
@@ -173,11 +174,21 @@ describe('the steps', () => {
   test('taking out asks first; one thing at a time', async () => {
     const no = flow()
     await no.flow.remove('probe', 'Sonda')
-    assert.deepEqual(no.did, ['ask extension-remove'])
+    assert.deepEqual(no.did, ['askRemove probe', 'ask extension-remove', 'cancel q'])
     const yes = flow({ answers: ['remove'] })
     const [, second] = await Promise.all([yes.flow.remove('probe', 'Sonda'), yes.flow.revert('probe')])
-    assert.deepEqual(yes.did, ['ask extension-remove', 'remove probe'])
+    assert.deepEqual(yes.did, ['askRemove probe', 'ask extension-remove', 'remove q'])
     assert.match(second!.text, /em andamento/)
+  })
+
+  test('the question that takes out is shown only when main opened it, and dropped when it could not be shown', async () => {
+    const refused = flow({ refused: 'não abri' })
+    assert.deepEqual(await refused.flow.remove('probe', 'Sonda'), { tone: 'error', text: 'não abri' })
+    assert.deepEqual(refused.did, ['askRemove probe'])
+    const f = flow()
+    ;(f.flow as unknown as { host: InstallFlowHost }).host.ask = () => Promise.reject(new Error('sem janela'))
+    assert.match((await f.flow.remove('probe', 'Sonda'))!.text, /sem janela/)
+    assert.deepEqual(f.did, ['askRemove probe', 'cancel q'])
   })
 })
 
