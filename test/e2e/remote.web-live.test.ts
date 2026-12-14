@@ -1,49 +1,19 @@
-// RR3 ("ver") end to end, in a browser: the REAL web client (remote/web, built by its own build.mjs with this bench's relay
-// written in, served by bench/serve.ts) in a real Chromium (Electron of the bench, driven over CDP, with a virtual platform
-// authenticator that answers by itself), against the REAL relay (remote/relay/, its own process) and a tetherd of the bench
-// (home under TETHER_BENCH_DIR or the system temp, never the person's) with the `remote`, `channels` and `regency`
-// extensions and the real portal. The app is a pipe client `app` that does what the app's renderer does for the Regency:
-// it creates a channel, publishes the tree (extensions/regency/daemon.ts `tree.publish`) and keeps its lease. An agent is a
-// slot of the bench that speaks by the CLI's road (the pipe's `verb` request).
+// The pocket app live, end to end in a browser: the REAL web client (remote/web, built by its own build.mjs with this bench's
+// relay written in, served by bench/serve.ts) in a real Chromium (Electron of the bench, driven over CDP, with a virtual
+// platform authenticator that answers by itself), against the REAL relay (remote/relay/, its own process) and a tetherd of
+// the bench (home under TETHER_BENCH_DIR or the system temp, never the person's) with the `remote` and `channels` extensions
+// and the real portal. The app is a pipe client `app` that makes the channels; an agent is a slot of the bench that speaks by
+// the CLI's road (the pipe's `verb` request). The house opens on "Conversas" (remote/web/src/bolso.ts); a channel opens from
+// its row in the list.
 //
-// The roteiro of RR3, one test each, in order: pair; "Agora não" on the offer to protect; unlock; the Regency's tree; a line
-// in a channel re-reads the marks; the app closed ("como estavam às HH:MM"); offline (only the notice); paging the channel
-// back; locked by the machine; a burst of events. Then the TV (2560 px): five captures of the walk by arrows. Last, a device
-// without the scopes of the Regency and of the channels (the bench restarts tetherd with the device's scopes narrowed in its
-// registry, the one place they live), because nothing after it could read.
-// RR4 4.2b, the person converses from the phone (a protected device): she votes with a short reason on the "não"; opening
-// the channel marks it seen and its marks change; at 390 px she speaks (with "@" for whom), the speech shows "enviando" at
-// once and is confirmed by its seq, and the channel has it from the moderator; she reacts and takes the reaction off; she
-// opens a poll; the four sizes are captured with the box and a poll's card; she locks the device from its strip, and once
-// unlocked what waited to be said goes; two windows of the device: the second says where the Regency is, "Usar aqui" takes
-// it, and closing the owner gives it back to the other.
-// RR5 5.4, she manages from afar (the protected device, every manage:* scope): at 390 px she hibernates and wakes a desk by
-// its row's sheet (the app's question when an agent works there), renames a desk in its row, stops a process an agent uses
-// (the board "em uso", then the force with a reason), closes a pane with the proof of that act, and with the app closed the
-// act says "O tether não está aberto na máquina"; at 1440 the menu opens at the right click and Esc gives the row the keyboard
-// back; at 2560 OK opens it and the arrows walk it. The bench's app does the app's half of each act (it claims, changes its
-// desks, sends its map and tree, answers); a process host of the bench in this process serves "Sistema".
-// RR5 (fio-spec 18), the rest of managing from afar: at 390 px a terminal made in a desk by the "+ Novo" card (what › where ›
-// details, the new row when the tree comes), a channel made by the card and agents called into it, a channel closed with the
-// proof of the act, "Novo processo" with a common variable (and its value nowhere in the page) and a secret-looking name
-// barred before anything goes; at 1440 muting and giving the voice back, and a poll closed on its card; at 2560 "+ Novo" by
-// the arrows and OK.
-// RR6, "Espiar": a real shell of the bench (attached by the app at 100x30) opened by its row's tap at 390 px, its ring and
-// its output on the device's terminal; "Digitar" by the biometrics, a mark typed in the phone's line comes back, the PTY
-// keeps 100x30; "Parar de digitar" and "Voltar" undo it (tetherd no longer marks the pane watched); at 1440 typing goes by
-// the physical keyboard straight into the terminal; the tablet in the centre; the TV opens it by "Espiar" in the menu and
-// only sees. No style of the terminal is refused by the page's CSP.
-// RR6 6.4: the phone opens the terminal legible (a row of at least 11 px, anchored at the foot and the left, "Ver tudo" and
-// "Ampliar", a finger moves the width and stops the following of the end); "Espiar o registro" of a real process of "Sistema"
-// (the log live, read only: no "Digitar", no keys); "Última resposta" of an agent from its row's menu and from the head of the
-// peek (the text drawn as text, with the notes of old and cut; without an answer, a sentence).
-// RR6 foto (fio-spec 21): "Espiar" a browser tab shows a photo of the page from a blob: URL, fitted to the phone's width and
-// "Ampliar"; a new one by itself every ~3 s and by "Atualizar"; none once closed; the centre at 1440 and 1024; the TV only
-// sees; with the app gone, "O tether não está aberto na máquina." (the bench's app answers the photo with a real JPEG).
-// Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts): rr3-live-*.png and rr4-*.png, the TV's under rr3-tv/, RR5's under rr5/.
+// In order: pair; "Agora não" on the offer to protect (the device only reads); unlock a protected device; a line to the
+// person marks its channel's row; offline (only the notice); voting with a short reason; opening the channel that calls her
+// marks it seen; at 390 px she speaks (with "@" for whom), reacts, opens a poll, attaches an image; the four sizes captured;
+// paging the channel back; locked by the machine and by the device (what waited goes once unlocked); the notices of this
+// device; a burst of lines; two windows of the device; a device without the channels' scope; and leaving the device.
+// Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts): rr3-live-*.png and rr4-*.png.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -56,24 +26,16 @@ import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { VerbResult } from '../../src/daemon/door/types.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
-import { HostClient } from '../../src/procd/client.ts'
-import { ProcHost } from '../../src/procd/host.ts'
-import { hostStore } from '../../src/procd/run-store.ts'
 import { activateWith as activateRemote } from '../../extensions/remote/daemon.ts'
 import { manifest as remoteManifest } from '../../extensions/remote/manifest.ts'
 import { activate as activateChannels } from '../../extensions/channels/daemon.ts'
 import { manifest as channelsManifest } from '../../extensions/channels/manifest.ts'
-import { activateWith as activateRegency } from '../../extensions/regency/daemon.ts'
-import { manifest as regencyManifest } from '../../extensions/regency/manifest.ts'
-import { STALE_MS } from '../../extensions/regency/publish-rules.ts'
-import { jpegSize } from '../../src/remote/peek-browser.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { guardAppEnv } from './app-env.ts'
 import { benchHome, until } from '../unit/remoted.helpers.ts'
 
 const root = resolve(import.meta.dirname, '..', '..')
 const shots = resolve(process.env.REMOTE_SHOTS_DIR ?? join(root, 'test', 'e2e', 'artifacts'))
-const tvShots = join(shots, 'rr3-tv')
 /** Lines the channel holds before the device looks: more than one page (50), so paging back has something to find. */
 const LINES = 55
 const pad = (n: number): string => String(n).padStart(3, '0')
@@ -151,17 +113,10 @@ async function eventually<T>(f: () => Promise<T | undefined>, ms: number, what: 
 
 interface VirtualCredential { credentialId: string; signCount: number }
 interface DeviceRow { id: string; state: string; biometrics: boolean }
-/** What the page says of the element that holds the keyboard. */
-interface Held { key: string; left: number; right: number; inTree: boolean; inLeft: boolean; inCenter: boolean; inRight: boolean; ring: boolean }
 
-describe('remote web client live (RR3): the real PWA over the real relay, portal and tetherd of the bench', () => {
+describe('the pocket app live: the real PWA over the real relay, portal and tetherd of the bench', () => {
   const home = benchHome('tether-remote-web-live-')
   const pipe = uniquePipe(home)
-  const hostPipe = uniquePipe(home)
-  const procHome = join(home, 'procd')
-  /** A process of the bench an agent declares it uses (RR5 5.4: stop it from afar, over the board "em uso"). */
-  const PROC = 'bench-web'
-  let procHost: ProcHost | undefined
   const out = join(home, 'web-dist')
   const profile = join(home, 'browser-profile')
   const logs: string[] = []
@@ -169,15 +124,10 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   const webLines: string[] = []
   const env: NodeJS.ProcessEnv = {
     ...process.env, TETHER_TEST_REMOTE: '1', TETHER_TEST_REMOTE_NOTICE: join(home, 'notices.txt'), TETHER_TEST_REMOTE_TICK_MS: '200',
-    TETHER_TEST_REMOTE_CHANNELS_GAP_MS: '500', TETHER_TEST_REMOTE_REGENCY_GAP_MS: '500',
+    TETHER_TEST_REMOTE_CHANNELS_GAP_MS: '500',
   }
   /** Web Push (RR4 4.4): on the bench the portal dials only this origin (set in before(); nothing listens there). */
   let pushOrigin = ''
-  /**
-   * The Regency keeper's clock: `skewMs` moves it past the lease (the app "closed" without waiting 75 s), and `expire` is the
-   * keeper's own lease timer, run at once.
-   */
-  const lease: { skewMs: number; expire: (() => void) | undefined } = { skewMs: 0, expire: undefined }
   let door: DoorHost | undefined
   let extHost: DaemonExtensionHost | undefined
   let daemon: Daemon | undefined
@@ -198,10 +148,6 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   let auditorId = ''
   /** The device's own speech of step 13, the one it reacts on. */
   let saidSeq = 0
-  let channelRows: unknown[] = []
-  let treeSig = ''
-  let treeAt = 0
-  let renew: ReturnType<typeof setInterval> | undefined
   const pageErrors: string[] = []
 
   // ---- the house: tetherd of the bench, stopped and started again with the same home --------------------------------
@@ -210,36 +156,20 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     const d = new DoorHost({ log: () => {} })
     door = d
     extHost = new DaemonExtensionHost({
-      home, log: (m) => logs.push(m), door: d, enabled: ['regency'],
+      home, log: (m) => logs.push(m), door: d, enabled: [],
       extensions: [
         { manifest: remoteManifest, activate: (api) => activateRemote(api, { env }).disposables },
         { manifest: channelsManifest, activate: (api) => activateChannels(api) },
-        // The `last-answer` read of for-agents (RR6 6.4): the bench says what an agent last answered, hostile text included; the
-        // real extension's own read is proved by test/e2e/remote.peek.test.ts.
-        {
-          manifest: { id: 'for-agents', version: '0.0.0', displayName: 'for-agents (bancada)', description: 'last-answer da bancada', hosts: ['daemon'] },
-          activate: (api) => [api.requests.handle('last-answer', (args) => { lastAnswerAsked.push(String((args as { slotId?: unknown }).slotId)); return lastAnswerNow })],
-        },
-        {
-          manifest: regencyManifest,
-          activate: (api) => activateRegency(api, {
-            now: () => Date.now() + lease.skewMs,
-            setTimer: (fn, ms) => { lease.expire = fn; const t = setTimeout(fn, ms); t.unref(); return t },
-          }).disposables,
-        },
       ],
     })
     extHost.activate()
-    // The processes' host of the bench (RR5 5.4: "Sistema" from afar), in this process, with a home of its own.
-    // No terminal-pane host on the bench: a terminal made from afar ("+ Novo", RR5) runs in tetherd itself, as in remote.manage.
-    daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door: d, log: (m) => logs.push(m), panelHost: false, connectProcHost: () => HostClient.open(hostPipe, 5_000, { home: procHome }) })
+    daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door: d, log: (m) => logs.push(m), panelHost: false })
     extHost.emitStarted()
     app = await DaemonClient.open(pipe, 'app', { home })
     cli = await DaemonClient.open(pipe, 'cli', { home })
   }
 
   const stopHouse = async (): Promise<void> => {
-    appCloses()
     try { await ext(app, 'remote.off') } catch { /* already off */ }
     app?.close()
     cli?.close()
@@ -257,67 +187,6 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   const houseUp = async (): Promise<void> => {
     for (let i = 0; i < 100; i++) { if ((await ext(cli, 'remote.status')).link === 'up') return; await sleep(200) }
     throw new Error(`the house never came up at the relay:\n${relayLines.join('\n')}`)
-  }
-
-  // ---- what the app does for the Regency: publish the tree and keep its lease ----------------------------------------
-
-  /** The Regency's entry in the shape the app publishes it: two desks, the channel's member as an agent, the open channels. */
-  /** What the bench's app changed by the acts asked from afar (RR5 5.4): the desks' names, the hibernating ones, the closed panes. */
-  const desksNow = {
-    names: { 'desk-obra': 'Obra', 'desk-migr': 'Migração' } as Record<string, string>, asleep: new Set<string>(), gone: new Set<string>(),
-    /** Panes born from afar ("+ Novo", RR5) that the bench's app placed, as the app places a new slot's pane in its desk. */
-    born: [] as { deskId: string; id: string; title: string; type?: string }[],
-    /** Panes where an agent runs, besides the bench's own (RR6 6.4: "Última resposta" is the agent's). */
-    agents: [] as { id: string; kind: string; name: string }[],
-  }
-  /** What the bench's `for-agents/last-answer` answers now, and the panes it was asked for. */
-  let lastAnswerNow: Record<string, unknown> = { none: true }
-  const lastAnswerAsked: string[] = []
-  const treeOf = (o: { conferente?: string; revisor?: string } = {}): Record<string, unknown> => ({
-    desks: {
-      desks: [
-        {
-          id: 'desk-obra', name: desksNow.names['desk-obra'], color: 'blue', kind: 'queue', asleep: desksNow.asleep.has('desk-obra'), panes: [
-            { id: memberId, type: 'terminal', icon: 'sparkle', title: o.conferente ?? 'conferente', busy: true, lines: ['Revisando a tela de filtro'] },
-            { id: 'p-web', type: 'terminal', icon: 'terminal-window', title: 'web · npm run dev' },
-            ...desksNow.born.filter((b) => b.deskId === 'desk-obra').map((b) => ({ id: b.id, type: b.type ?? 'terminal', icon: b.type === 'web' ? 'globe-simple' : 'terminal-window', title: b.title })),
-          ].filter((p) => !desksNow.gone.has(p.id)),
-        },
-        {
-          id: 'desk-migr', name: desksNow.names['desk-migr'], color: 'green', kind: 'queue', asleep: desksNow.asleep.has('desk-migr'), panes: [
-            { id: 'p-migra', type: 'terminal', icon: 'ghost', title: 'migra', busy: true },
-            { id: 'p-revisor', type: 'terminal', icon: 'sparkle', title: o.revisor ?? 'revisor', attention: 'waiting', lines: ['Esperando você'] },
-          ].filter((p) => !desksNow.gone.has(p.id)),
-        },
-      ],
-    },
-    owners: { desk: {}, pane: {} },
-    channels: channelRows,
-    channelMarks: {},
-    agents: [
-      { id: memberId, kind: 'claude', name: 'conferente' },
-      { id: 'p-migra', kind: 'soul', name: 'migra' },
-      { id: 'p-revisor', kind: 'claude', name: 'revisor' },
-      ...desksNow.agents,
-    ],
-    since: { 'agent:p-revisor': Date.now() - 6 * 60_000, 'pane:p-revisor': Date.now() - 6 * 60_000 },
-    collapsed: [],
-  })
-
-  const publish = async (o: { conferente?: string; revisor?: string } = {}): Promise<void> => {
-    const r = await ext(app, 'tree.publish', { tree: treeOf(o) }, 'regency')
-    treeSig = String(r.sig)
-    treeAt = Number(r.at)
-  }
-
-  /** The open app renews the lease (every LEASE_MS in the app; more often here). */
-  const appOpens = (): void => {
-    appCloses()
-    renew = setInterval(() => { void ext(app, 'tree.publish', { sig: treeSig }, 'regency').catch(() => undefined) }, 10_000)
-  }
-  function appCloses(): void {
-    if (renew) clearInterval(renew)
-    renew = undefined
   }
 
   /** An agent of the bench speaks or acts by the CLI's road (the pipe's `verb` request). */
@@ -340,18 +209,31 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
    * the 30 s default that would outlast the check around it.
    */
   const tap = (sel: string): Promise<void> => page.click(sel, { timeout: 1_500 }).catch(() => undefined)
-  const msgsHave =(needle: string): Promise<boolean> => page.evaluate((n) => (document.querySelector('.ch-msgs')?.textContent ?? '').includes(n), needle)
+  const msgsHave = (needle: string): Promise<boolean> => page.evaluate((n) => (document.querySelector('.ch-msgs')?.textContent ?? '').includes(n), needle)
   const credentials = async (): Promise<VirtualCredential[]> =>
     ((await cdp.send('WebAuthn.getCredentials', { authenticatorId })) as { credentials: VirtualCredential[] }).credentials
   const devices = async (): Promise<DeviceRow[]> => (await ext(app, 'device.list')).devices as DeviceRow[]
+  /** The row of a channel in "Conversas". */
+  const roomRow = (id: string): string => `.bl-row[data-key="room:${id}"]`
 
+  /** When the relay's window of meeting points began, and the pairings in it (pairHere). */
+  let pairWindowAt = 0
+  let pairsInWindow = 0
   /** The code typed on the device, the six digits typed on the machine; resolves on the screen after the pairing. */
   const pairHere = async (): Promise<void> => {
     await view('pair')
+    // The relay counts every meeting point tried from one address (the house's listen and the device's D_PAIR, both from
+    // localhost here): 5 a minute. A pairing a minute after the first of the window never meets that limit.
+    const wait = pairWindowAt + 61_000 - Date.now()
+    if (pairsInWindow >= 2 && wait > 0) await sleep(wait)
+    if (Date.now() - pairWindowAt > 61_000) { pairWindowAt = Date.now(); pairsInWindow = 0 }
+    pairsInWindow++
     const begun = await ext(app, 'pair.begin')
     await page.fill('#pair-code', String(begun.code))
     await page.click('button[type="submit"]')
-    await page.waitForSelector('.sas', { timeout: 20_000 })
+    await page.waitForSelector('.sas', { timeout: 20_000 }).catch(async (e: Error) => {
+      throw new Error(`${e.message}; the page: ${await text('#app')}; the machine: ${JSON.stringify(await ext(app, 'pair.state', { pairId: begun.pairId }))} ${JSON.stringify(await ext(cli, 'remote.status'))}; the relay: ${relayLines.filter((l) => /pair|limit/i.test(l)).slice(-12).join(' | ')}`)
+    })
     const sas = (await text('.sas')).replace(/\s/g, '')
     let st: Record<string, unknown> = {}
     for (let i = 0; i < 100 && st.state !== 'waiting-sas'; i++) { st = await ext(app, 'pair.state', { pairId: begun.pairId }); await sleep(100) }
@@ -360,33 +242,36 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   }
 
   /**
-   * Until the Regency is on screen and live: the person taps "Destrancar" when the machine asks for it, and "Tentar agora"
-   * while the house is out of reach.
+   * Until the house is on screen and live ("Conversas", with its rows): the person taps "Destrancar" when the machine asks
+   * for it, and "Tentar agora" while the house is out of reach.
    */
-  const toRegency = async (ms = 45_000): Promise<void> => {
+  const toHome = async (ms = 45_000): Promise<void> => {
     await eventually(async () => {
       if (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await tap('#unlock')
-      else if (await page.isVisible('.rr-off .rr-btn')) await tap('.rr-off .rr-btn')
-      return (await page.isVisible('.rr[data-link="live"] .rg-tree [data-key]')) || undefined
-    }, ms, 'the Regency, live')
+      else if (await page.isVisible('.bl-off .bl-btn')) await tap('.bl-off .bl-btn')
+      return (await page.isVisible('#app[data-view="home"] .bl[data-link="live"] .bl-row')) || undefined
+    }, ms, 'the house, live')
   }
 
-  /** What holds the keyboard now (undefined: nobody). */
-  const held = (): Promise<Held | undefined> => page.evaluate(() => {
-    const a = document.activeElement
-    if (!(a instanceof HTMLElement) || a === document.body) return undefined
-    const r = a.getBoundingClientRect()
-    const cs = getComputedStyle(a)
-    const d = a.dataset
-    return {
-      key: d.key ?? d.target ?? d.filter ?? d.action ?? a.className, left: r.left, right: r.right,
-      inTree: a.closest('.rg-tree') !== null, inLeft: a.closest('.rg-left') !== null, inCenter: a.closest('.rg-center') !== null, inRight: a.closest('.rg-right') !== null,
-      ring: (cs.outlineStyle !== 'none' && cs.outlineWidth !== '0px') || cs.boxShadow !== 'none',
-    }
-  })
+  /**
+   * The channel open from its row in "Conversas": on the phone what is open takes the screen, so the way back comes first;
+   * from the tablet on, the list stays at the left and the channel opens at the right.
+   */
+  const openChannel = async (id: string): Promise<void> => {
+    // What is open is marked in the list (aria-current), also while the conversation covers it on the phone.
+    if ((await page.locator(`${roomRow(id)}[aria-current="true"]`).count()) > 0 && (await page.isVisible('.bl[data-pane="detail"] .bl-rr .ch-msgs'))) return
+    await eventually(async () => {
+      if (await page.isVisible(roomRow(id))) return true
+      if (await page.isVisible('.bl-back')) await tap('.bl-back')
+      if (await page.isVisible('.bl-tab[data-tab="chats"][aria-selected="false"]')) await tap('.bl-tab[data-tab="chats"]')
+      return undefined
+    }, 15_000, `the channel ${id} in "Conversas"`)
+    if ((await page.getAttribute(roomRow(id), 'aria-current')) !== 'true') await page.click(roomRow(id))
+    await page.waitForSelector('.bl[data-pane="detail"] .bl-rr .ch-msgs', { timeout: 20_000 })
+  }
 
   before(async () => {
-    mkdirSync(tvShots, { recursive: true })
+    mkdirSync(shots, { recursive: true })
     mkdirSync(profile, { recursive: true })
     // `--shell`: the service worker too (step 18 needs one to ask the browser for a subscription).
     const w = await spawnNode(['remote/web/bench/serve.ts', '--dir', out, '--port', '0', '--shell'], 'web.listening', webLines)
@@ -406,9 +291,6 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       'relay.listening', relayLines)
     relay = r.proc
 
-    mkdirSync(procHome, { recursive: true })
-    procHost = new ProcHost({ home: procHome, pipe: hostPipe, store: hostStore })
-    await procHost.listen()
     await startHouse()
     assert.deepEqual(await remoteOn(), { on: true })
     await houseUp()
@@ -428,9 +310,6 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     const extra = await ext(app, 'create', { name: 'extra' }, 'channels')
     extraId = (extra.channel as { id: string }).id
     await ext(app, 'join', { channel: extraId, agent: memberId }, 'channels')
-    channelRows = (await ext(app, 'list', {}, 'channels')).channels as unknown[]
-    await publish()
-    appOpens()
 
     const port = await freePort()
     const electronPath = createRequire(import.meta.url)('electron') as string
@@ -462,15 +341,9 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   })
 
   after(async () => {
-    appCloses()
     await browser?.close().catch(() => undefined)
     killTree(electron)
-    try { await cli.request({ t: 'proc-stop', name: PROC, force: 'fim da bancada' }) } catch { /* gone, or never started */ }
-    // What the RR5 steps made from afar, should a step have stopped before its own clean-up.
-    try { await cli.request({ t: 'proc-stop', name: 'bench-novo', force: 'fim da bancada' } as never) } catch { /* gone, or never made */ }
-    for (const b of desksNow.born) await cli.request({ t: 'stop', slotId: b.id }).catch(() => undefined)
     await stopHouse().catch(() => undefined)
-    await procHost?.close().catch(() => undefined)
     killTree(relay)
     killTree(web)
     await removeHome(home)
@@ -485,11 +358,12 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await shot('1-oferta')
   })
 
-  test('2. "Agora não" na oferta de proteger: o aparelho só lê e vai direto à Regência, sem trancar', async () => {
+  test('2. "Agora não" na oferta de proteger: o aparelho só lê e vai direto a Conversas, sem trancar', async () => {
     await page.click('#guard-skip')
-    await view('regency')
-    await page.waitForSelector('.rr[data-link="live"] .rg-tree [data-key]', { timeout: 20_000 })
+    await view('home')
+    await page.waitForSelector(`.bl[data-link="live"] ${roomRow(channelId)}`, { timeout: 20_000 })
     assert.equal(await page.isVisible('[data-panel="lock"]'), false, 'a device that only reads is never asked to unlock')
+    assert.equal(await page.isVisible('.bl-top .bl-lock'), false, 'nothing to lock on a device that only reads')
     assert.equal((await credentials()).length, 0, 'no credential was made')
     const [d] = (await devices()).filter((x) => x.state !== 'revoked')
     assert.equal(d!.biometrics, false)
@@ -503,39 +377,48 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await pairHere()
     await page.waitForSelector('[data-panel="guard"] #guard-protect', { timeout: 10_000 })
     await page.click('#guard-protect')
-    await toRegency()
+    await toHome()
     const creds = await credentials()
     assert.equal(creds.length, 1, 'one credential on the platform authenticator')
     // 1 for the registration, one more for each assertion: the unlock was a real proof.
     assert.ok(creds[0]!.signCount >= 2, `an assertion was made after the registration (signCount ${creds[0]!.signCount})`)
     const [d] = (await devices()).filter((x) => x.state !== 'revoked')
     assert.equal(d!.biometrics, true)
+    // Both channels in "Conversas", live; the first opens at the right (1440 px: the list stays at the left).
+    for (const [id, name] of [[channelId, '#obra'], [extraId, '#extra']] as const) assert.equal(await text(`${roomRow(id)} .bl-rt`), name)
+    assert.match(await text('.bl-where'), /ao vivo/)
+    await openChannel(channelId)
+    await eventually(async () => (await msgsHave(`linha ${pad(LINES)}`)) || undefined, 15_000, "the channel's newest page at the right")
+    await shot('3-conversas')
   })
 
   // The channel that calls her is not the one on screen: a device that converses marks seen what it shows (step 16).
-  test('5. uma fala num canal faz a tela reler as marcas: "para você" e a conta de não lidas chegam sem recarregar', async () => {
-    const conv = `.rg-conv[data-target="channel:${extraId}"]`
-    assert.equal(await page.locator(`.rg-conv[data-target="channel:${channelId}"] .rg-tome`).count(), 0, "the person's own lines call nobody")
+  test('5. uma fala num canal faz a lista reler as marcas: "para você" e a conta de não lidas chegam sem recarregar', async () => {
+    const row = roomRow(extraId)
+    assert.equal(await page.locator(`${roomRow(channelId)}[data-calls]`).count(), 0, "the person's own lines call nobody")
     await agent('say', { canal: extraId, text: 'Qual das duas telas de filtro fica?', to: ['usuário'] })
-    await page.waitForSelector(`${conv} .rg-tome`, { timeout: 15_000 })
-    assert.equal(await text(`${conv} .rg-mk .cnt`), '1', 'one line unread')
+    await page.waitForSelector(`${row}[data-calls]`, { timeout: 15_000 })
+    assert.match(await text(`${row} .bl-rs`), /1 fala para você/)
+    assert.equal(await text(`${row} .bl-cnt`), '1', 'one line unread')
     await agent('say', { canal: channelId, text: 'Deixei as duas telas no #extra.' })
     await eventually(async () => (await msgsHave('Deixei as duas telas no')) || undefined, 15_000, 'the new line in the open channel')
     await shot('5-marcas')
   })
 
-  test('7. offline: com a máquina fora do alcance, só o aviso; nada da casa fica na tela; ela volta e a Regência também', async () => {
+  test('7. offline: com a máquina fora do alcance, só o aviso; nada da casa fica na tela; ela volta e Conversas também', async () => {
     await ext(app, 'remote.off')
-    await page.waitForSelector('.rr[data-link="offline"] .rr-off', { timeout: 20_000 })
-    assert.match(await text('.rr-off'), /Seu tether está offline/)
-    assert.equal(await page.isVisible('.rr-stage'), false, 'the stage is hidden')
-    assert.equal(await page.locator('.rg-tree, .ch-msgs, .rg-conv').count(), 0, 'nothing of the house is kept on the screen')
-    assert.doesNotMatch(await text('#app'), /conferente|linha 0|revisor/)
+    await page.waitForSelector('.bl[data-link="offline"] .bl-off:not([hidden])', { timeout: 20_000 })
+    assert.match(await text('.bl-off'), /Seu tether está offline/)
+    assert.equal(await page.isVisible('.bl-body'), false, 'the list and what was open are hidden')
+    assert.equal(await page.locator('.bl-row, .ch-msgs').count(), 0, 'nothing of the house is kept on the screen')
+    assert.doesNotMatch(await text('#app'), /conferente|linha 0|#obra|#extra/)
     await shot('7-offline')
     assert.deepEqual(await remoteOn(), { on: true })
     await houseUp()
     // The portal came back without its memory of the unlock: the device is asked for presence again.
-    await toRegency()
+    await toHome()
+    // What was open opens again with the session.
+    await openChannel(channelId)
   })
 
   test('9. votar numa enquete: "não ok" vota na hora e pede a razão curta; a razão vai com o voto', async () => {
@@ -556,32 +439,33 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     }, 15_000, 'the vote with its reason in the house')
     assert.deepEqual([vote.option, vote.reason], [2, 'falta a revisão'])
     await eventually(async () => (await card.locator('button.ch-opt.mine[data-n="2"]').count()) === 1 || undefined, 10_000, 'the card says her vote')
-    // Closing a poll early is managing the channel: since RR5 a device with the channels' scope has it (step "RR5 canal 4").
+    // Closing a poll early is managing the channel: a device with the channels' scope has it from afar.
     await card.locator('.ch-pmore').click()
     await page.waitForSelector('#ctx-menu', { timeout: 5_000 })
-    assert.match(await text('#ctx-menu'), /Encerrar agora…/, '"Encerrar agora…" from afar (RR5)')
+    assert.match(await text('#ctx-menu'), /Encerrar agora…/, '"Encerrar agora…" from afar')
     await page.keyboard.press('Escape')
     await card.scrollIntoViewIfNeeded()
     await shot('9-enquete')
   })
 
-  test('16. visto: abrir o canal que chama a pessoa marca o que ela viu, e as marcas mudam na casa e na tela', async () => {
-    const conv = `.rg-conv[data-target="channel:${extraId}"]`
+  test('16. visto: abrir o canal que chama a pessoa marca o que ela viu, e as marcas mudam na casa e na lista', async () => {
+    const row = roomRow(extraId)
     const last = Number((await historyOf(extraId)).last)
     const seenOf = async (): Promise<number> => ((await ext(app, 'list', {}, 'channels')).channels as { id: string; seenByUser: number }[]).find((c) => c.id === extraId)!.seenByUser
     assert.ok((await seenOf()) < last, 'not seen before she looks')
-    await page.click(conv)
+    await openChannel(extraId)
     await eventually(async () => (await msgsHave('Qual das duas telas de filtro fica?')) || undefined, 15_000, 'the channel on screen')
     await eventually(async () => ((await seenOf()) >= last) || undefined, 15_000, 'the house holds it seen')
-    await eventually(async () => ((await page.locator(`${conv} .rg-tome`).count()) === 0) || undefined, 15_000, 'the "para você" mark goes')
+    await eventually(async () => ((await page.locator(`${row}[data-calls]`).count()) === 0) || undefined, 15_000, 'the "para você" mark goes')
+    assert.equal(await page.locator(`${row} .bl-cnt`).count(), 0, 'no unread count left')
     await shot('16-visto')
-    await page.click(`.rg-conv[data-target="channel:${channelId}"]`)
+    await openChannel(channelId)
     await eventually(async () => (await msgsHave('Subo a ata hoje?')) || undefined, 15_000, 'back to the first channel')
   })
 
   test('13. falar pelo navegador a 390 px: "enviando" na hora, confirmada com o seq, e o canal a tem da moderadora, para quem o "@" disse', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.waitForSelector('.rr[data-tier="mobile"]', { timeout: 10_000 })
+    await page.waitForSelector('.bl[data-layout="phone"]', { timeout: 10_000 })
     // On the phone the list of channels comes first; the channel tapped opens its conversation on the whole screen.
     await openChannel(channelId)
     await page.waitForSelector('.ch-say textarea.ch-field', { timeout: 15_000 })
@@ -644,7 +528,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   test('17. anexos a 390 px: o clipe anexa uma imagem, a miniatura aparece, abre grande; e a imagem que um agente pôs no canal também', async () => {
     const errors = pageErrors.length
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.waitForSelector('.rr[data-tier="mobile"]', { timeout: 10_000 })
+    await page.waitForSelector('.bl[data-layout="phone"]', { timeout: 10_000 })
     await openChannel(channelId)
     await page.waitForSelector('.ch-say .ch-clip', { timeout: 15_000 })
     // The clip sits beside "Enquete" (the remote's box).
@@ -695,10 +579,12 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   })
 
   test('capturas: a caixa de fala e um cartão de enquete nos quatro tamanhos', async () => {
-    for (const [w, h, tier] of [[390, 844, 'mobile'], [1024, 768, 'tablet'], [1440, 900, 'desktop'], [2560, 1440, 'wide']] as const) {
+    // The phone has one thing on screen at a time; from the tablet on, the list at the left and the channel at the right.
+    for (const [w, h, layout] of [[390, 844, 'phone'], [1024, 768, 'tablet'], [1440, 900, 'tablet'], [2560, 1440, 'tablet']] as const) {
       await page.setViewportSize({ width: w, height: h })
-      await page.waitForSelector(`.rr[data-tier="${tier}"]`, { timeout: 10_000 })
-      if (tier === 'mobile') await openChannel(channelId)
+      await page.waitForSelector(`.bl[data-layout="${layout}"]`, { timeout: 10_000 })
+      await openChannel(channelId)
+      assert.equal(await page.isVisible('.bl-side'), layout === 'tablet', `the list beside the channel at ${w} px`)
       await page.waitForSelector('.ch-say textarea.ch-field', { timeout: 10_000 })
       await page.fill('.ch-field', 'Combinado: subimos às 21h.')
       await page.locator('.ch-poll[data-state="open"]', { hasText: 'Subimos hoje à noite?' }).scrollIntoViewIfNeeded()
@@ -726,7 +612,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
         const seqs = rows.map((r) => Number(r.dataset.seq))
         const all = m?.textContent ?? ''
         const missing = Array.from({ length: n },(_, i) => `linha ${String(i + 1).padStart(3, '0')}`).filter((l) => !all.includes(l))
-        return { firsts: rows.slice(0, 6).map((r) => `${r.className}#${r.dataset.seq}:${(r.textContent ?? '').slice(0, 50)}`), missing, rows: seqs.length, min: Math.min(...seqs), max: Math.max(...seqs), scrollTop: m?.scrollTop, scrollHeight: m?.scrollHeight, clientHeight: m?.clientHeight, older: document.querySelector('.ch-older') !== null, view: document.getElementById('app')?.dataset.view, link: document.querySelector<HTMLElement>('.rr')?.dataset.link }
+        return { firsts: rows.slice(0, 6).map((r) => `${r.className}#${r.dataset.seq}:${(r.textContent ?? '').slice(0, 50)}`), missing, rows: seqs.length, min: Math.min(...seqs), max: Math.max(...seqs), scrollTop: m?.scrollTop, scrollHeight: m?.scrollHeight, clientHeight: m?.clientHeight, older: document.querySelector('.ch-older') !== null, view: document.getElementById('app')?.dataset.view, link: document.querySelector<HTMLElement>('.bl')?.dataset.link }
       }, LINES)
       throw new Error(`${e.message}; the view: ${JSON.stringify(state)}; errors: ${JSON.stringify(pageErrors)}`)
     })
@@ -742,23 +628,23 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     assert.deepEqual(await remoteOn(), { on: true })
     await houseUp()
     await eventually(async () => {
-      if (await page.isVisible('.rr-off .rr-btn')) await tap('.rr-off .rr-btn')
+      if (await page.isVisible('.bl-off .bl-btn')) await tap('.bl-off .bl-btn')
       return (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) || undefined
     }, 40_000, 'the unlock panel')
     assert.match(await text('[data-panel="lock"]'), /Trancado/)
-    assert.equal(await page.locator('.rr, .rg-tree, .ch-msgs').count(), 0, 'nothing of the house while locked')
+    assert.equal(await page.locator('.bl, .bl-row, .ch-msgs').count(), 0, 'nothing of the house while locked')
     await shot('11-trancado')
     await page.click('#unlock')
-    await toRegency()
+    await toHome()
     assert.ok((await credentials())[0]!.signCount > signs, 'the unlock was a new proof')
   })
 
   test('11b. trancar pelo aparelho: "Trancar" na faixa tranca a sessão; destrancada, o que esperava para ser dito vai, uma vez', async () => {
     const signs = (await credentials())[0]!.signCount
-    await page.click('.rr-top .rr-lock')
+    await page.click('.bl-top .bl-lock')
     await page.waitForSelector('[data-panel="lock"] #unlock:not([disabled])', { timeout: 15_000 })
     assert.match(await text('[data-panel="lock"]'), /Trancado/)
-    assert.equal(await page.locator('.rr, .rg-tree, .ch-msgs').count(), 0, 'nothing of the house while locked')
+    assert.equal(await page.locator('.bl, .bl-row, .ch-msgs').count(), 0, 'nothing of the house while locked')
     await page.screenshot({ path: join(shots, 'rr4-11b-trancado.png') })
     // A speech that was waiting for the session (as one cut on its way is): the outbox of this origin holds it.
     const put = await page.evaluate((channel) => {
@@ -772,7 +658,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     }, channelId)
     assert.ok(put, 'the outbox of this device is in its storage')
     await page.click('#unlock')
-    await toRegency()
+    await toHome()
     assert.ok((await credentials())[0]!.signCount > signs, 'the unlock was a new proof')
     const said = async (): Promise<number> => ((await historyOf(channelId)).lines as { body: string }[]).filter((l) => l.body === 'Esperou o destrancar.').length
     await eventually(async () => ((await said()) === 1) || undefined, 15_000, 'what waited, said once unlocked')
@@ -784,19 +670,19 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   // worker showing it on a locked screen, nor its tap. Those are the unit tests' (remote.webpush, remote.web-push) and
   // remote.talk's (the portal's POST, the cipher and VAPID against a fake push service).
   test('18. avisos neste aparelho, num navegador sem serviço de push: o item junto do "Trancar"; o toque pede a permissão (o diálogo do navegador simulado); o navegador não assina e a tela diz que não ligou; uma assinatura injetada vai da página ao portal e desligar a tira', async () => {
-    await toRegency()
-    await page.waitForSelector('.rr-top .rr-push', { timeout: 10_000 })
-    assert.ok(await page.evaluate(() => document.querySelector('.rr-top .rr-push')?.nextElementSibling?.nextElementSibling?.classList.contains('rr-lock') === true), 'beside "Trancar"')
+    await toHome()
+    await page.waitForSelector('.bl-top .bl-push', { timeout: 10_000 })
+    assert.ok(await page.evaluate(() => document.querySelector('.bl-top .bl-push')?.nextElementSibling?.classList.contains('bl-lock') === true), 'beside "Trancar"')
     const pushOf = (): { endpoint: string } | undefined => {
       const reg = JSON.parse(readFileSync(join(home, 'remote', 'devices.json'), 'utf8')) as { devices: { state: string; push?: { endpoint: string } }[] }
       return reg.devices.find((d) => d.state === 'active' && d.push)?.push
     }
     const settled = async (): Promise<string> => eventually(async () => {
-      const s = await page.getAttribute('.rr-top .rr-push', 'data-state')
+      const s = await page.getAttribute('.bl-top .bl-push', 'data-state')
       return s && s !== 'busy' ? s : undefined
     }, 20_000, 'the item settled')
     const card = async (): Promise<string> => {
-      await page.click('.rr-top .rr-push')
+      await page.click('.bl-top .bl-push')
       await page.waitForSelector('#ctx-menu', { timeout: 5_000 })
       return text('#ctx-menu')
     }
@@ -869,7 +755,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       await card()
       await page.click('#ctx-menu button.rr-mi')
       const second = await settled()
-      assert.equal(second, 'on', `the item with the injected subscription: ${second}, "${await text('.rr-top .rr-push')}"`)
+      assert.equal(second, 'on', `the item with the injected subscription: ${second}, "${await text('.bl-top .bl-push')}"`)
       assert.equal(pushOf()?.endpoint, `${pushOrigin}/push/web`, 'the subscription reached the portal and the registry')
     }
     assert.match(await card(), /Ligados\./)
@@ -889,16 +775,12 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     assert.equal(await page.getAttribute('#ctx-menu', 'data-form'), 'sheet')
     await page.screenshot({ path: join(shots, 'rr4-44-avisos-390.png') })
     await page.keyboard.press('Escape')
-    // The TV: nothing to tap, it only says so.
-    await page.setViewportSize({ width: 2560, height: 1440 })
-    await sleep(300)
-    assert.equal(await page.isVisible('.rr-top .rr-push'), false)
-    assert.match(await text('.rr-top .rr-push-na'), /não disponível aqui/)
     await page.setViewportSize({ width: 1440, height: 900 })
     await sleep(300)
   })
 
-  test('12. rajada de eventos não quebra a tela: falas, uma enquete e árvores em sequência rápida, e a tela chega ao último estado', async () => {
+  test('12. rajada de eventos não quebra a tela: falas e enquetes em sequência rápida, e a tela chega ao último estado', async () => {
+    await openChannel(channelId)
     const errors = pageErrors.length
     const N = 60
     const burst: Promise<unknown>[] = []
@@ -906,12 +788,13 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       burst.push(i % 2 === 0
         ? agent('say', { canal: channelId, text: `rajada ${pad(i)}` })
         : ext(app, 'say', { channel: channelId, text: `rajada ${pad(i)}` }, 'channels'))
-      if (i % 10 === 0) burst.push(publish({ conferente: `conferente · passo ${i / 10}` }))
+      // The person's polls (an agent owes its vote on the open one, and may not open another before it votes).
+      if (i % 20 === 0) burst.push(ext(app, 'poll', { channel: channelId, question: `Rajada ${i / 20}?`, to: ['conferente'] }, 'channels'))
     }
     await Promise.all(burst)
-    await eventually(async () => (await msgsHave(`rajada ${pad(N)}`) && (await text('.rg-tree')).includes(`passo ${N / 10}`)) || undefined, 60_000, 'the last line and the last tree')
-    assert.equal(await page.getAttribute('#app', 'data-view'), 'regency')
-    assert.equal(await page.getAttribute('.rr', 'data-link'), 'live', 'the session stood (no limit closed it)')
+    await eventually(async () => (await msgsHave(`rajada ${pad(N)}`) && (await msgsHave(`Rajada ${N / 20}?`))) || undefined, 60_000, 'the last line and the last poll')
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home')
+    assert.equal(await page.getAttribute('.bl', 'data-link'), 'live', 'the session stood (no limit closed it)')
     assert.deepEqual(pageErrors.slice(errors), [], 'no error in the page')
     await shot('12-rajada')
     // More than a page came at once: the view holds the newest page (mergeNewest) and the rest is a scroll up away.
@@ -928,7 +811,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     assert.deepEqual(missing, [], 'every line of the burst, no hole between the pages')
   })
 
-  test('duas abas: a segunda diz que a Regência está aberta em outra janela, "Usar aqui" toma, fechar a dona faz a outra assumir', async () => {
+  test('duas abas: a segunda diz que o Tether está aberto em outra janela, "Usar aqui" toma, fechar a dona faz a outra assumir', async () => {
     const ctx = page.context()
     const opened = ctx.waitForEvent('page', { timeout: 20_000 })
     await page.evaluate((u) => { window.open(u, '_blank') }, pageUrl)
@@ -944,15 +827,15 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await cdp2.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     await page2.setViewportSize({ width: 1440, height: 900 })
     await page2.waitForSelector('#app[data-view="elsewhere"]', { timeout: 20_000 })
-    assert.match((await page2.textContent('#app')) ?? '', /A Regência está aberta em outra janela/)
-    assert.equal(await page.getAttribute('#app', 'data-view'), 'regency', 'the first window keeps it meanwhile')
+    assert.match((await page2.textContent('#app')) ?? '', /O Tether está aberto em outra janela/)
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home', 'the first window keeps it meanwhile')
     await page2.screenshot({ path: join(shots, 'rr4-abas-outra-janela.png') })
     await page2.click('#app .btn')
     await page.waitForSelector('#app[data-view="elsewhere"]', { timeout: 20_000 })
     await eventually(async () => {
       if (await page2.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await page2.click('#unlock', { timeout: 1_500 }).catch(() => undefined)
-      return (await page2.isVisible('.rr[data-link="live"] .rg-tree [data-key]')) || undefined
-    }, 45_000, 'the Regency in the second window')
+      return (await page2.isVisible('#app[data-view="home"] .bl[data-link="live"] .bl-row')) || undefined
+    }, 45_000, 'the house in the second window')
     // One authenticator per window, one credential: the first goes on from the count the second reached.
     const [c2] = ((await cdp2.send('WebAuthn.getCredentials', { authenticatorId: a2 })) as { credentials: VirtualCredential[] }).credentials
     await page2.close()
@@ -961,44 +844,42 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
       await cdp.send('WebAuthn.removeCredential', { authenticatorId, credentialId: c1.credentialId })
       await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: { ...c1, signCount: c2.signCount } as never })
     }
-    await toRegency()
-    assert.equal(await page.getAttribute('#app', 'data-view'), 'regency', 'closing the owner gave it back')
+    await toHome()
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home', 'closing the owner gave it back')
   })
 
   // Last, because nothing after it could read: the device's scopes live in the machine's registry only, so the bench stops
   // tetherd, narrows them there and starts it again (the portal is born with the registry it is given).
-  test('8. sem escopo: a tela diz que este aparelho não pode ver a Regência nem ler os canais, e não mostra nada deles', async () => {
+  test('8. sem escopo: a tela diz que este aparelho não pode ver as conversas, e não mostra nada delas', async () => {
     await stopHouse()
     const file = join(home, 'remote', 'devices.json')
     const reg = JSON.parse(readFileSync(file, 'utf8')) as { devices: { state: string; scopes: string[] }[] }
-    for (const d of reg.devices) if (d.state !== 'revoked') d.scopes = d.scopes.filter((s) => s !== 'regency:read' && s !== 'channels')
+    for (const d of reg.devices) if (d.state !== 'revoked') d.scopes = d.scopes.filter((s) => s !== 'chats' && s !== 'channels')
     writeFileSync(file, `${JSON.stringify(reg, null, 2)}\n`)
     await startHouse()
     assert.deepEqual(await remoteOn(), { on: true })
     await houseUp()
-    // The app is open and publishing: the tree is there; this device may not see it.
-    await publish()
-    appOpens()
     await eventually(async () => {
       if (await page.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await tap('#unlock')
-      else if (await page.isVisible('.rr-off .rr-btn')) await tap('.rr-off .rr-btn')
-      const why = await page.isVisible('.rr-why') ? await text('.rr-why') : ''
-      return (/ver a Regência/.test(why) && /ler os canais/.test(why)) || undefined
-    }, 45_000, 'the lines that say why')
-    const why = await text('.rr-why')
-    assert.match(why, /As mesas não aparecem: este aparelho não tem permissão para ver a Regência\./)
-    assert.match(why, /Os canais não aparecem: este aparelho não tem permissão para ler os canais\./)
-    assert.equal(await page.locator('.rg-conv, .ch-msgs').count(), 0, 'no channel, no page')
-    assert.doesNotMatch(await text('.rr'), /conferente|revisor|Obra|linha 0|rajada/, 'nothing of the desks or the channels')
+      else if (await page.isVisible('.bl-off .bl-btn')) await tap('.bl-off .bl-btn')
+      return (await page.isVisible('#app[data-view="home"] .bl-list .bl-note')) && /não tem permissão para ver as conversas/.test(await text('.bl-list')) || undefined
+    }, 45_000, 'the line that says why')
+    assert.match(await text('.bl-list'), /Este aparelho não tem permissão para ver as conversas\./)
+    assert.equal(await page.locator('.bl-row[data-kind="room"], .bl-row[data-kind="direct"], .ch-msgs').count(), 0, 'no conversation, no page')
+    assert.doesNotMatch(await text('.bl'), /conferente|auditor|#obra|#extra|linha 0|rajada/, 'nothing of the channels')
     await shot('8-sem-escopo')
   })
 
   // After the last reading: the device leaves by itself ("Sair deste aparelho"), and can pair again.
   test('19. sair deste aparelho: o menu da marca pede confirmação, a máquina revoga o aparelho, a chave sai daqui e a tela volta ao pareamento', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.waitForSelector('button.rr-brand', { timeout: 20_000 })
+    // The phone shows the strip of the house with the list: what is open closes first.
+    await eventually(async () => {
+      if (await page.isVisible('.bl-back')) await tap('.bl-back')
+      return (await page.isVisible('button.bl-brand')) || undefined
+    }, 20_000, 'the mark of the house in its strip')
     assert.equal((await devices()).filter((d) => d.state !== 'revoked').length, 1, 'one device on the machine before')
-    await page.click('button.rr-brand')
+    await page.click('button.bl-brand')
     await page.locator('#ctx-menu .rr-mi', { hasText: 'Sair deste aparelho' }).click()
     assert.match(await text('#ctx-menu'), /pareie de novo/, 'the confirmation says what leaving means')
     await shot('19-confirmar-saida')
