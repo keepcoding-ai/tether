@@ -7,6 +7,7 @@
 //   3. update from the same folder, then back to the version before, each after a restart;
 //   4. taken out, its saved pane keeps its place; installed again, the pane opens as it was.
 // Every kill goes through test/kill.ts (pid + creation time).
+// With EXT_INSTALL_SHOTS_DIR set (and only then) it also photographs the window at the key questions and screens into that folder.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -37,8 +38,14 @@ const isolated = ['computer', 'web-bridge']
 const ID = 'guia-de-fora'
 const ROW = `.ext-row[data-ext="${ID}"]`
 const PANE = '.guia-de-fora'
+const SHOTS = process.env.EXT_INSTALL_SHOTS_DIR
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+async function shoot(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return
+  await sleep(250)
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) })
+}
 function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
@@ -80,6 +87,7 @@ test('app external extension, by the screen alone: install, use, update, go back
   const folder = join(home, 'feitas', 'guia')
   const trash = join(home, 'lixeira')
   mkdirSync(trash)
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true })
   writeSource(folder, '1.0.0')
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: isolated } }))
   const registry = (): { extensions: { id: string; version: string; previous?: { version: string } }[]; removed?: { id: string }[] } => JSON.parse(readFileSync(join(home, 'extensions', 'installed.json'), 'utf8')) as never
@@ -148,6 +156,7 @@ test('app external extension, by the screen alone: install, use, update, go back
     const text = await card.innerText()
     for (const said of ['Instalar Guia de fora?', 'Versão 1.0.0', ID, folder, 'Sem assinatura: o Tether não sabe quem fez.', '1 comando e 1 tipo de guia', 'O autor diz que ela usa:', 'Nada além da janela', 'Ela poderá fazer neste computador tudo o que você pode. Instale só se confia em quem fez.']) assert.ok(text.includes(said), `${said}\n---\n${text}`)
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.choice), 'cancel')
+    await shoot(page, 'card-install')
     await page.evaluate(() => { document.querySelector('dialog[data-dialog="extension-install"] button.choice[data-choice="install"]')!.click() })
     await sleep(500)
     assert.ok(await card.isVisible(), 'a click made by a script does not answer')
@@ -174,6 +183,20 @@ test('app external extension, by the screen alone: install, use, update, go back
 
     // ---------- 3. update, then back ----------
     await screen(page)
+    if (SHOTS) {
+      await page.locator(ROW).waitFor()
+      await shoot(page, 'screen-installed')
+      const sw = page.locator(`${ROW} .ext-toggle`)
+      await sw.click()
+      await page.locator(`${ROW} .ext-toggle[aria-checked="false"]`).waitFor()
+      await sw.click()
+      const ask = page.locator('dialog[data-dialog="extension-turn-on"]')
+      await ask.waitFor()
+      await shoot(page, 'question-turn-on')
+      await choose(page, 'extension-turn-on', 'turn-on')
+      await ask.waitFor({ state: 'detached' })
+      await page.locator(`${ROW} .ext-toggle[aria-checked="true"]`).waitFor()
+    }
     await page.locator(`${ROW} .ab-act[data-id="extensions.update"]`).click()
     await page.locator('.ext-said', { hasText: 'Nada novo' }).waitFor()
     writeSource(folder, '2.0.0')
@@ -190,6 +213,7 @@ test('app external extension, by the screen alone: install, use, update, go back
     const back = page.locator('dialog[data-dialog="extension-revert"]')
     await back.waitFor()
     assert.match(await back.innerText(), /Voltar Guia de fora à versão 1\.0\.0\?/)
+    await shoot(page, 'question-revert')
     await page.keyboard.press('Escape')
     await back.waitFor({ state: 'detached' })
     assert.equal(registry().extensions[0]!.version, '2.0.0', 'cancelled: nothing changed')
@@ -203,6 +227,10 @@ test('app external extension, by the screen alone: install, use, update, go back
     // ---------- 4. take out, and install again ----------
     await screen(page)
     await fromMenu(page, 'Tirar…')
+    if (SHOTS) {
+      await page.locator('dialog[data-dialog="extension-remove"]').waitFor()
+      await shoot(page, 'question-remove')
+    }
     await choose(page, 'extension-remove', 'remove')
     await page.locator(`${ROW} .ext-pending`, { hasText: 'Tirada' }).waitFor()
     assert.equal(await page.locator(`${ROW} .ext-toggle`).count(), 0)
