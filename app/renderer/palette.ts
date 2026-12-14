@@ -92,7 +92,7 @@ export class CommandPalette {
       search: text => this.provider()!.search(text),
       alive: () => this.dialog.open && this.mode === 'default',
       current: text => this.dialog.open && this.input.value === text,
-      draw: (s, sameText) => this.drawFiles(s, sameText),
+      draw: (s, sameText, part) => this.drawFiles(s, sameText, part),
       setMore: expected => { this.dialog.dataset.more = String(expected) },
       schedule: (fn, ms) => setTimeout(fn, ms),
       cancel: h => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -193,7 +193,7 @@ export class CommandPalette {
   }
 
   /** Draws one answer. The same text keeps the person's row (by file) and the scroll; a new text starts at the first row. */
-  private drawFiles(s: PaletteSearch, sameText: boolean): void {
+  private drawFiles(s: PaletteSearch, sameText: boolean, part: 'first' | 'more'): void {
     const rows = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')]
     const prevFile = rows[this.selected]?.dataset.file
     const prevIndex = this.selected
@@ -211,8 +211,9 @@ export class CommandPalette {
     }
     this.empty.hidden = true
     const files = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.file ?? '')
-    this.select(selectionAfterRedraw({ files, sameText, moved: this.moved, prevFile, prevIndex }), false)
     if (sameText) this.list.scrollTop = scrollTop
+    // A selection the person never moved by key must stay visible after the redraw.
+    this.select(selectionAfterRedraw({ files, sameText, moved: this.moved, part, prevFile, prevIndex }), !this.moved)
   }
 
   private render(): void {

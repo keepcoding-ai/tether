@@ -72,12 +72,15 @@ export const MORE_POLL_MS = 400
 /**
  * Which row is selected after the list was redrawn. A new text starts at the first row. For the same text the row the
  * person had (identified by its file, not by its place) stays selected; when that file is gone the same place is kept,
- * clamped. A selection the person never moved by key stays on the first row.
+ * clamped. In the first part's poll a selection never moved by key stays on the first row; in a redraw from `more` the
+ * highlighted row always stays by its file (the rows above may be replaced by better matches under the person's Enter).
  */
-export function selectionAfterRedraw(o: { files: readonly string[]; sameText: boolean; moved: boolean; prevFile: string | undefined; prevIndex: number }): number {
+export function selectionAfterRedraw(o: { files: readonly string[]; sameText: boolean; moved: boolean; part?: 'first' | 'more'; prevFile: string | undefined; prevIndex: number }): number {
   const n = o.files.length
-  if (n === 0 || !o.sameText || !o.moved) return 0
-  const at = o.prevFile === undefined ? -1 : o.files.indexOf(o.prevFile)
+  if (n === 0 || !o.sameText) return 0
+  if (o.part !== 'more' && !o.moved) return 0
+  if (o.prevFile === undefined) return 0
+  const at = o.files.indexOf(o.prevFile)
   if (at >= 0) return at
   return Math.min(Math.max(o.prevIndex, 0), n - 1)
 }
@@ -94,7 +97,8 @@ export interface FilesFlowHost<S extends FlowAnswer<S>> {
   current(text: string): boolean
   /** The box is still open in this mode (any text). */
   alive(): boolean
-  draw(answer: S, sameText: boolean): void
+  /** `part`: the first answer (and its polls) or the later part from `more`. */
+  draw(answer: S, sameText: boolean, part: 'first' | 'more'): void
   setMore(expected: boolean): void
   schedule(fn: () => void, ms: number): unknown
   cancel(handle: unknown): void
@@ -129,12 +133,13 @@ export class FilesFlow<S extends FlowAnswer<S>> {
   async run(text: string): Promise<void> {
     const seq = ++this.seq
     this.clearTimer()
+    this.host.setMore(true) // a later part may come; 'false' only once this text is complete
     const s = await this.host.search(text)
     if (!s || !this.fresh(seq)) return
     const sameText = this.lastText === text
     this.lastText = text
-    this.host.draw(s, sameText)
-    this.host.setMore(!!s.more)
+    this.host.draw(s, sameText, 'first')
+    if (!s.more) this.host.setMore(false)
     if (s.pending) this.later(seq, text, this.host.pollMs, () => this.run(text))
     else if (s.more) void this.more(seq, text, s)
   }
@@ -142,7 +147,7 @@ export class FilesFlow<S extends FlowAnswer<S>> {
   private async more(seq: number, text: string, first: S): Promise<void> {
     const r = await first.more!()
     if (!this.fresh(seq)) return
-    if (r) this.host.draw(r, true)
+    if (r) this.host.draw(r, true, 'more')
     if (r?.pending) this.later(seq, text, this.host.morePollMs, () => this.more(seq, text, first))
     else this.host.setMore(false)
   }
