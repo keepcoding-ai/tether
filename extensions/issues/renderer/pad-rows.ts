@@ -62,6 +62,8 @@ export interface RowEnv {
   loose(): boolean
   /** The agent's mark and name as the list draws it; `key` says when it must be drawn again. */
   chip(slot: string | undefined, name: string | undefined, bare: boolean): { key: string; build(): HTMLElement | undefined }
+  /** The issue has its tab open now. */
+  tabOpen(id: string): boolean
   /** The issue is chosen (multi-select). */
   picked(id: string): boolean
   /** Every issue of the group is chosen. */
@@ -140,7 +142,11 @@ export function createRow(kind: string): RowEl {
   const l1 = el('span', 'ip-l1')
   const title = button('ip-rt', 'row')
   const res = button('ip-res', 'resolve')
-  l1.append(title, el('span', 'ip-ask'), res)
+  const tabOn = el('span', 'ip-tabon')
+  tabOn.title = 'Já aberta numa guia'
+  tabOn.append(icon('tabs'), el('span', 'ip-vh', 'Já aberta numa guia'))
+  tabOn.hidden = true
+  l1.append(title, tabOn, el('span', 'ip-ask'), res)
   const l2 = el('span', 'ip-l2')
   const say = el('span', 'ip-rs')
   say.append(el('b', 'ip-al'), el('span', 'ip-rst'))
@@ -273,7 +279,8 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const picked = env.picked(item.id)
   const resolving = env.box(item.id) !== undefined
   const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''
-  const sig = [item.key, item.you, item.closed, picked, resWord, s.title, s.questions, s.delivered, say.lead, say.text, value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
+  const tabbed = env.tabOpen(item.id)
+  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.title, s.questions, s.delivered, say.lead, say.text, value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.id = item.id
@@ -283,7 +290,8 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   r.setAttribute('aria-selected', String(picked))
   const [main, acts] = Array.from(r.children) as HTMLElement[]
   const [l1, l2] = Array.from(main!.children) as HTMLElement[]
-  const [title, ask, res] = Array.from(l1!.children) as HTMLElement[]
+  const [title, tabOn, ask, res] = Array.from(l1!.children) as HTMLElement[]
+  setHidden(tabOn!, !tabbed)
   setHidden(res!, resWord === '')
   if (resWord) setText(res!, resWord)
   if (r._terms !== `${s.title}\u0001${termsSig}`) {

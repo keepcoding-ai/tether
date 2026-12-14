@@ -189,6 +189,46 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     await until(async () => (await view()).mode === 'list', 10_000, 'Esc to leave the issue')
     await until(() => page.evaluate(k => (document.activeElement as any)?.closest?.('[data-key]')?.dataset.key === k, rowKey), 10_000, 'the keyboard to be on the row it left')
 
+    // ---- 6b. a row is dragged onto a panel of a desk: its tab opens there, once, and the row stays in the list ----------------------
+    const dragId = await page.evaluate(() => (document.querySelectorAll('.ip-list .ip-row')[3] as any).dataset.id as string)
+    const dragTab = `issue:${dragId}`
+    const rowsBefore = (await rowTexts()).length
+    const content = '.dv-groupview .dv-content-container'
+    const at = async (fx: number, fy: number): Promise<{ x: number; y: number }> => {
+      const r = await page.evaluate(sel => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b ? { x: b.x, y: b.y, width: b.width, height: b.height } : undefined }, content)
+      assert.ok(r, 'a panel of the desk is on screen')
+      return { x: r.x + r.width * fx, y: r.y + r.height * fy }
+    }
+    const dragRow = async (to: { x: number; y: number }): Promise<void> => {
+      const from = await page.evaluate(k => { const b = (document.querySelector(`.ip-list [data-id="${k}"] .ip-rt`) as any)?.getBoundingClientRect(); return b ? { x: b.x + 20, y: b.y + b.height / 2 } : undefined }, dragId)
+      assert.ok(from, 'the row is in the list')
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x + 8, from.y - 4, { steps: 3 })
+      await page.mouse.move(to.x, to.y, { steps: 15 })
+      await sleep(120)
+      await page.mouse.up()
+      await sleep(400)
+    }
+    const places = (): Promise<(string | undefined)[]> => page.evaluate(id => window.__tether.panelIds().filter((x: string) => x === id).map(() => window.__tether.deskOf(id)), dragTab)
+    assert.deepEqual(await places(), [], 'the issue has no tab yet')
+    await dragRow(await at(0.5, 0.5))
+    const first = await places()
+    assert.equal(first.length, 1, 'one tab of the issue, where it was dropped')
+    assert.equal((await rowTexts()).length, rowsBefore, 'the row stays in the list')
+    await dragRow(await at(0.94, 0.5))
+    const second = await places()
+    assert.equal(second.length, 1, 'the same single tab moved, never a second')
+    assert.equal(second[0], first[0], 'it moved within the same desk')
+    assert.equal((await rowTexts()).length, rowsBefore, 'the row still stays in the list')
+
+    // ---- 6c. the row of an issue whose tab is open carries the discreet mark; it goes out with the tab -----------------------------
+    const marked = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('.ip-list .ip-row')].filter((r: any) => { const m = r.querySelector('.ip-tabon'); return m && !m.hidden }).map((r: any) => r.dataset.id as string))
+    await until(async () => (await marked()).includes(dragId), 10_000, 'the mark on the row of the issue with a tab')
+    assert.deepEqual(await marked(), [dragId], 'no other row has the mark')
+    await page.evaluate(i => window.__tether.closePanel(i), dragTab)
+    await until(async () => (await marked()).length === 0, 10_000, 'the mark to go out when the tab closes')
+
     // ---- 7. workflows side ---------------------------------------------------------------------------------------------------------
     const deploy = (await wf({ op: 'save', text: '# Deploy seguro\nPara publicar sem susto\n- Rodar os testes antes\n- Avisar no canal\n- Conferir o log depois' })).data.workflow.id as string
     const review = (await wf({ op: 'save', text: '# Revisão\n- Pedir revisão de um par' })).data.workflow.id as string
