@@ -20,6 +20,7 @@ import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
+import { newIssueRows } from './renderer/new-issue-menu.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -463,6 +464,22 @@ export function activate(ui: TetherUi): Disposable[] {
     return (await openNewIssue(newIssueHost, { title, owner }))?.id
   }
 
+  // "Nova issue…" in the ⋯ of a channel and of an agent's tab: the issue opens by the pane it was asked from, at the right of a channel
+  // (which stays in sight) and as a tab beside an agent's.
+  const newIssueMenu = ui.panes.tabMenu((pane) => newIssueRows(pane, {
+    channels: () => channelEmbeds.list(),
+    agents: () => host.agents(),
+    agentOf: (id) => chooserHost.agentOf(id),
+    make: (given, reference, placement) => {
+      void openNewIssue(newIssueHost, given).then((made) => {
+        if (!made) return
+        // The pane was closed meanwhile (or never had a tab): the issue opens where any link would.
+        if (ui.panes.find(reference)) ui.panes.open({ ...spec(made.id), title: paneTitle(issueTitled(made)) }, { target: { level: 'pane', placement }, reference })
+        else openIssue(made.id)
+      })
+    },
+  }))
+
   /** The owner's mark and name as the pad's rows draw them (the name is read by screen readers; the list shows the mark). */
   const ownerChip = (slot: string | undefined, name: string | undefined, bare: boolean, compact = false): ReturnType<OwnerChip> => {
     if (!slot) return { key: '', build: () => undefined }
@@ -537,7 +554,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
-    summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
+    summaries, heard, closedHeard, presence, placed, chooser, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
     { dispose: () => { seals.dispose() } },

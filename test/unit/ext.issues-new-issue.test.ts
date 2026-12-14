@@ -8,6 +8,7 @@ import { setupActs } from './issues-acts-rig.ts'
 import { Scene } from './issues-screen-fixture.ts'
 import type { ArgsOf } from '../../extensions/issues/schema.ts'
 import { agentRows, askable, channelRows, createArgs, type NewIssueChoice, type NewIssueGiven } from '../../extensions/issues/renderer/new-issue-rules.ts'
+import { newIssueRows } from '../../extensions/issues/renderer/new-issue-menu.ts'
 import { closeNewIssue, openNewIssue, type NewIssue, type NewIssueHost } from '../../extensions/issues/renderer/new-issue.ts'
 
 interface FDialog { open: boolean; showModal(): void; close(): void; isConnected: boolean }
@@ -284,6 +285,30 @@ describe('the dialog', () => {
     assert.equal(doc.activeElement.dataset.nw, 'create')
     r.press(r.act('create'), 'Tab')
     assert.equal(focused(), 'input.is-in is-nw-t')
+  })
+})
+
+describe('the rows in the ⋯ of a channel and of an agent', () => {
+  const agent = (id: string) => ({ kind: 'agent' as const, id })
+  const channels = [
+    { id: 'c_1', name: 'obra', owner: agent('a1') }, { id: 'c_2', name: 'velho', owner: agent('a1'), closed: {} }, { id: 'c_3', name: 'meu', owner: { kind: 'user' as const } },
+    { id: 'c_4', name: 'parada', owner: agent('d3') }, { id: 'c_5', name: 'largada', owner: agent('a1'), ownerEnded: {} },
+  ]
+  const press = (pane: string) => {
+    const made: unknown[][] = []
+    const rows = newIssueRows({ id: pane }, { channels: () => channels, agents: () => AGENTS, agentOf: (id) => (id === 'a1' ? 'a1' : undefined), make: (...a) => { made.push(a) } })
+    return rows.map((r) => { if (r === 'sep' || 'heading' in r) return []; r.run(); return [r.label, r.group, ...made.pop()!] })
+  }
+  test('an open channel: the issue is in it, its owner the channel\'s when that is a running agent, and it opens at the right', () => {
+    const row = (channel: string, owner: string | undefined) => [['Nova issue neste canal…', undefined, { channel, owner }, `channel:${channel}`, 'right']]
+    assert.deepEqual(press('channel:c_1'), row('c_1', 'a1'))
+    for (const id of ['c_3', 'c_4', 'c_5']) assert.deepEqual(press(`channel:${id}`), row(id, undefined))
+  })
+  test('an agent\'s tab: in "Novo", that agent the owner', () => {
+    assert.deepEqual(press('a1'), [['Nova issue…', 'new', { owner: 'a1' }, 'a1', 'within']])
+  })
+  test('none in a closed or unknown channel, nor in a tab with no agent', () => {
+    for (const id of ['channel:c_2', 'channel:c_9', 's4', 'note:1']) assert.deepEqual(press(id), [])
   })
 })
 
