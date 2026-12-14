@@ -64,11 +64,14 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
       api.log?.(`computer: pausa pedida ${origin}${paused ? '' : ' (já estava pausado)'}`)
       return control.state()
     }),
-    api.requests.handle(REQUEST_STOP_TURN, () => {
-      const holder = control.state().turn?.slotId
-      if (holder !== undefined) {
-        closeActive(sessions, control, holder)
-        control.markRefused(holder)
+    api.requests.handle(REQUEST_STOP_TURN, args => {
+      // The frame names the agent it shows: that one stops even if its turn lapsed or passed to another meanwhile
+      // (yieldTurn only releases a turn that is still its own). Without a slot, the current holder stops.
+      const named = asRecord(args).slotId
+      const target = typeof named === 'string' && named !== '' ? named : control.state().turn?.slotId
+      if (target !== undefined) {
+        closeActive(sessions, control, target)
+        control.markRefused(target)
       }
       return control.state()
     }),

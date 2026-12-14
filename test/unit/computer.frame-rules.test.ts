@@ -94,6 +94,18 @@ describe('FrameDriver (one timer for the app)', () => {
     assert.equal(f.driver.showing(), undefined)
   })
 
+  test('the driver exposes the slot the frame shows and follows the turn to another agent', () => {
+    const f = new Fake()
+    assert.equal(f.driver.shownSlot(), undefined)
+    f.driver.update(state({ now: 10_000, turn: turn(13_000) }))
+    assert.equal(f.driver.shownSlot(), 's1')
+    f.driver.update(state({ now: 11_000, turn: { slotId: 's2', name: 'Beta', since: 11_000, until: 14_000 } }))
+    assert.equal(f.driver.shownSlot(), 's2')
+    f.advance(3_000)
+    assert.equal(f.driver.showing(), undefined)
+    assert.equal(f.driver.shownSlot(), undefined)
+  })
+
   test('the same snapshot again does not show twice', () => {
     const f = new Fake()
     f.driver.update(state({ now: 10_000, turn: turn(13_000) }))

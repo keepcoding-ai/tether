@@ -98,9 +98,9 @@ export class ComputerLink {
    * The frame's "Parar": only the agent that holds the turn stops (its session ends, the turn goes back); the control is not
    * paused, so the others keep working. Same notification rule as `pause`.
    */
-  async stopTurn(): Promise<void> {
+  async stopTurn(slotId?: string): Promise<void> {
     try {
-      this.take(await this.d.request(REQUEST_STOP_TURN))
+      this.take(await (slotId === undefined ? this.d.request(REQUEST_STOP_TURN) : this.d.request(REQUEST_STOP_TURN, { slotId })))
       if (!this.d.windowOpen()) this.d.toast(STOPPED_TOAST.title, STOPPED_TOAST.body)
     } catch (e) {
       this.d.log(`parar o agente falhou: ${e instanceof Error ? e.message : String(e)}`)

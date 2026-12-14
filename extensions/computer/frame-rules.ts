@@ -48,6 +48,7 @@ export class FrameDriver {
   private receivedAt = 0
   private timer: unknown
   private shown: string | undefined
+  private shownId: string | undefined
 
   constructor(deps: FrameDriverDeps) { this.d = deps }
 
@@ -61,9 +62,13 @@ export class FrameDriver {
   /** What shows now (the name), or undefined. */
   showing(): string | undefined { return this.shown }
 
+  /** The slot of the agent the frame shows now, or undefined. */
+  shownSlot(): string | undefined { return this.shownId }
+
   dispose(): void {
     this.stopTimer()
     this.state = null
+    this.shownId = undefined
     if (this.shown !== undefined) { this.shown = undefined; this.d.hide() }
   }
 
@@ -72,9 +77,11 @@ export class FrameDriver {
     const now = this.d.now()
     const v = frameView(this.state, this.receivedAt, now)
     if (v.show) {
+      this.shownId = v.slotId
       if (this.shown !== v.name) { this.shown = v.name; this.d.show(v.name) }
     } else if (this.shown !== undefined) {
       this.shown = undefined
+      this.shownId = undefined
       this.d.hide()
     }
     const wake = nextWake(v, now)

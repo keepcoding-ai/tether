@@ -199,6 +199,19 @@ describe('ComputerLink: the frame and the pause live in main, with the window cl
     app.dispose()
   })
 
+  test('stopTurn(slotId) sends the slot the frame shows; without one it sends no args', async () => {
+    const rig = daemonRig()
+    const app = appRig(rig, true)
+    rig.connect()
+    await settle()
+    await app.link.stopTurn('slotA')
+    assert.equal(rig.asked.at(-1), 'computer/stopTurn')
+    assert.deepEqual(rig.args.at(-1), { slotId: 'slotA' })
+    await app.link.stopTurn()
+    assert.equal(rig.args.at(-1), undefined)
+    app.dispose()
+  })
+
   test('stopTurn with the window closed says the agent was stopped', async () => {
     const rig = daemonRig()
     const app = appRig(rig, false)

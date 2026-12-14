@@ -401,6 +401,39 @@ describe('computer control: stopTurn and the origin of the pause', () => {
     assert.ok(!(await w.t.mcp.call('B', 'ComputerClick', { x: 1, y: 1 })).isError)
   })
 
+  test('stopTurn {slotId} after A\'s turn lapsed: A\'s session closed and A marked, control still "agent"', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    w.t.k.c.t += TURN_HOLD_MS + 1
+    assert.equal(w.t.control.state().turn, null)
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 'A' }) as ComputerState
+    assert.equal(s.control, 'agent')
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+  })
+
+  test('stopTurn {slotId: A} while B holds the turn: A stops, B keeps the turn and is untouched', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    w.t.k.c.t += TURN_HOLD_MS + 1
+    await w.t.mcp.call('B', 'ComputerClick', { x: 1, y: 1 })
+    assert.equal(w.t.control.state().turn?.slotId, 'B')
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 'A' }) as ComputerState
+    assert.equal(s.turn?.slotId, 'B')
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+    assert.equal(w.t.control.isRefused('B'), false)
+  })
+
+  test('stopTurn with an empty or invalid slotId falls back to the current holder', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 7 }) as ComputerState
+    assert.equal(s.turn, null)
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+  })
+
   test('stopTurn with nobody holding the turn changes nothing', async () => {
     const w = wired()
     const s = await w.ask(REQUEST_STOP_TURN) as ComputerState

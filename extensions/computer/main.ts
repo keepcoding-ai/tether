@@ -21,7 +21,7 @@ export function activate(main: TetherMain): IDisposable[] {
   const ipc = main.ipc<ComputerChannels>()
   const log = (msg: string): void => main.log(msg)
   const pause = (): void => { void link.pause('shortcut') }
-  const stop = (): void => { void link.stopTurn() }
+  const stop = (): void => { void link.stopTurn(driver.shownSlot()) }
   const shortcut = pickShortcut(SHORTCUT_CANDIDATES, a => globalShortcut.register(a, pause))
   if (shortcut) log(`atalho global ${shortcut} pausa os agentes`)
   else log(`o sistema recusou os atalhos globais (${SHORTCUT_CANDIDATES.join(', ')}): pausar só pelo pad e pela moldura`)
