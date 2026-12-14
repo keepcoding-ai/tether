@@ -106,3 +106,85 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
     await fh.close().catch(() => {})
   }
 }
+
+export interface TailOptions {
+  /** The previous tail ended inside a line over MAX_LINE: its bytes up to the next newline are dropped. */
+  skipping?: boolean
+  /** Test seams. */
+  chunk?: number
+  maxLine?: number
+  scanBudget?: number
+}
+
+export interface DirectTail {
+  /** The events of the whole lines between `offset` and the new offset, chronological. */
+  events: DirectEvent[]
+  /** Where the next tail starts: after the last whole line read (a line still being written is left for the next call). */
+  offset: number
+  /** Pass back as `TailOptions.skipping`. */
+  skipping: boolean
+  /** The file is shorter than `offset` (replaced or cut): nothing was read and `offset` is the new size. */
+  reset?: boolean
+  /** The read stopped at its budget before the end of the file: call again from `offset`. */
+  more?: boolean
+  degraded: boolean
+}
+
+/**
+ * What was appended to a transcript since `offset`: the Direto's feed reads only the new bytes. At most `scanBudget` bytes per
+ * call (the rest is the next call's), and a line over `maxLine` is skipped without being held whole. Never throws: a missing
+ * file answers the same offset and no events.
+ */
+export async function readDirectTail(file: string, engine: string, offset: number, opts: TailOptions = {}): Promise<DirectTail> {
+  const parse = Object.hasOwn(DIRECT_LOG_PARSERS, engine) ? DIRECT_LOG_PARSERS[engine] : undefined
+  const from = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
+  if (!parse) return { events: [], offset: from, skipping: false, degraded: true }
+  const chunkSize = Math.max(16, opts.chunk ?? CHUNK)
+  const maxLine = opts.maxLine ?? MAX_LINE
+  const budget = opts.scanBudget ?? SCAN_BUDGET
+  let fh
+  try { fh = await open(file, 'r') } catch { return { events: [], offset: from, skipping: opts.skipping === true, degraded: false } }
+  try {
+    const size = (await fh.stat()).size
+    if (size < from) return { events: [], offset: size, skipping: false, reset: true, degraded: false }
+    const events: DirectEvent[] = []
+    let skipping = opts.skipping === true
+    let pending: Buffer[] = []
+    let pendingLen = 0
+    let lineStart = from // where the line being gathered began
+    let done = from // after the last whole line passed
+    let pos = from
+    const take = (bytes: Buffer, start: number): void => {
+      const line = bytes.toString('utf8').trim()
+      if (!line) return
+      try { events.push(...parse(line, { offset: start })) } catch { /* a parser that throws gives nothing */ }
+    }
+    while (pos < size && pos - from < budget) {
+      const buf = Buffer.alloc(Math.min(chunkSize, size - pos))
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos)
+      if (bytesRead === 0) break
+      let lo = 0
+      for (let i = 0; i < bytesRead; i++) {
+        if (buf[i] !== 0x0a) continue
+        if (!skipping) take(pendingLen ? Buffer.concat([...pending, buf.subarray(lo, i)]) : buf.subarray(lo, i), lineStart)
+        skipping = false
+        pending = []; pendingLen = 0
+        lo = i + 1
+        lineStart = done = pos + i + 1
+      }
+      if (lo < bytesRead && !skipping) {
+        pending.push(Buffer.from(buf.subarray(lo, bytesRead)))
+        pendingLen += bytesRead - lo
+        // A line too long to hold: dropped up to its newline, and the place moves past what was read of it.
+        if (pendingLen > maxLine) { skipping = true; pending = []; pendingLen = 0 }
+      }
+      pos += bytesRead
+      if (skipping) done = pos
+    }
+    return pos < size ? { events, offset: done, skipping, more: true, degraded: false } : { events, offset: done, skipping, degraded: false }
+  } catch {
+    return { events: [], offset: from, skipping: opts.skipping === true, degraded: false }
+  } finally {
+    await fh.close().catch(() => {})
+  }
+}

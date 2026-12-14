@@ -49,6 +49,17 @@ export interface AgentAdapter {
    * (Claude writes them to the transcript). `onTitle` fires on every change; the returned function stops it.
    */
   watchTitle?(binding: Binding, onTitle: (title: string) => void, intervalMs?: number, opts?: LookupOptions): () => void
+  /**
+   * Where the session's conversation is on disk and in which format (the Direto's reader, direct-log.ts, picks its parser by
+   * `format`: 'claude' for every Claude-like CLI, 'codex'). Undefined when it is not on disk (yet). Absent = not known.
+   */
+  transcript?(binding: Binding, opts?: LookupOptions): Promise<TranscriptRef | undefined>
+}
+
+/** A session's transcript file and its format (a key of direct-log.ts DIRECT_LOG_PARSERS when the Direto reads it). */
+export interface TranscriptRef {
+  file: string
+  format: string
 }
 
 /** Env vars the launcher sets for every slot (adapters add their own). */

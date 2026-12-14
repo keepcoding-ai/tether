@@ -417,6 +417,11 @@ export function claudeLikeAdapter(spec: ClaudeLikeSpec): AgentAdapter {
     watchTitle(binding, onTitle, intervalMs = TITLE_POLL_MS, opts) {
       return watchTitleFrom(source, binding, onTitle, intervalMs, opts)
     },
+    // Every Claude-like CLI writes Claude Code's projects jsonl: one format, one reader.
+    async transcript(binding, opts) {
+      const file = await source.find(binding, opts, {})
+      return file ? { file, format: 'claude' } : undefined
+    },
   }
 }
 

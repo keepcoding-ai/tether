@@ -262,7 +262,12 @@ function watchTitle(binding: Binding, onTitle: (title: string) => void, interval
   return () => { stopped = true; clearInterval(timer) }
 }
 
-export const codexAdapter: AgentAdapter = { name: 'codex', resumes: true, plan, sessionExists, title, watchTitle }
+async function transcript(binding: Binding, opts?: LookupOptions): Promise<{ file: string; format: string } | undefined> {
+  const file = await findRollout(binding.sessionId, opts)
+  return file ? { file, format: 'codex' } : undefined
+}
+
+export const codexAdapter: AgentAdapter = { name: 'codex', resumes: true, plan, sessionExists, title, watchTitle, transcript }
 
 // ---- MCP ----
 
