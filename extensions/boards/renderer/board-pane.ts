@@ -10,6 +10,7 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
+import { STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
@@ -115,7 +116,7 @@ const setWait = (w: WaitSign, n: number): void => {
   w.num.textContent = String(n)
   w.root.title = `${n} com você`
 }
-const tabLabel = (stage: Stage, n: number, w: number): string => `${stage}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
+const tabLabel = (stage: Stage, n: number, w: number): string => `${STAGE_MANY[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
@@ -1622,15 +1623,15 @@ export class BoardPane {
     section.dataset.stage = stage
     const rail = el('button', 'bd-kr')
     rail.type = 'button'; rail.dataset.act = 'rail'; rail.dataset.stage = stage
-    rail.title = `Abrir ${stage}`
+    rail.title = `Abrir ${STAGE_MANY[stage]}`
     const railCount = el('b', '', '0')
     const rl = el('span', 'bd-rl')
-    rl.append(el('span', `bd-md ${stage}`), el('span', '', stage))
+    rl.append(el('span', `bd-md ${stage}`), el('span', '', STAGE_MANY[stage]))
     const railWait = waitSign()
     rail.append(railCount, rl, railWait.root)
     const h = el('h3', 'bd-kh')
     const count = el('span', 'bd-kn', '0')
-    h.append(el('span', `bd-md ${stage}`), stage, count)
+    h.append(el('span', `bd-md ${stage}`), STAGE_MANY[stage], count)
     const scroll = el('div', 'bd-scroll')
     const cards = el('div', 'bd-cards')
     const empty = el('p', 'bd-kz', 'nenhuma agora')
@@ -1666,7 +1667,7 @@ export class BoardPane {
     const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
-    c.section.setAttribute('aria-label', `${stage}, ${n}`)
+    c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
     const views = shown.map((s) => cardView(s, now))
     this.built += reconcile(c.cards, views, (v) => v.id, cardSig, buildCard).length
     c.empty.hidden = views.length > 0
@@ -1688,7 +1689,7 @@ export class BoardPane {
     if (said === c.said) return
     c.said = said
     setWait(c.railWait, c.w)
-    c.rail.title = `Abrir ${c.stage}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    c.rail.title = `Abrir ${STAGE_MANY[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
     if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 
@@ -1752,7 +1753,7 @@ export class BoardPane {
         button.setAttribute('role', 'tab')
         const count = el('span', 'bd-kn', '0')
         const wait = waitSign()
-        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', s), count, wait.root)
+        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', STAGE_MANY[s]), count, wait.root)
         c.tab = { button, count, wait }
         c.st = ''
         c.said = ''
