@@ -40,7 +40,7 @@ O regente de uma orquestra não toca os instrumentos. Ele conhece a música inte
 
 ## 3. Como você rege: com mesa ou sem mesa
 
-Veja o que você recebeu com `agents_list`.
+Quem diz é o `agents_list` do passo 2 da abertura (§4).
 
 **Você é dono de uma mesa** → aja como em `conduct-desk`. As guias da mesa são a sua orquestra.
 - Cada tarefa vai para uma guia, por `agents_send`, com começo, meio e fim.
@@ -59,17 +59,19 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 
 ## 4. A partitura: do começo ao fim
 
-**Ao receber ou abrir a issue**, nesta ordem:
-1. Leia-a com `issues_read`. Se há um workflow, ele diz como esta issue se executa e vale sobre esta skill.
-2. Escreva na descrição o que você entendeu da visão. O que não ficou claro vira pergunta (`issues_ask`), com a sua sugestão.
-3. Rascunhe os entregáveis e escreva o plano com `issues_plan`: marcos no primeiro nível, passos dentro.
-4. Diga à pessoa, em poucas linhas, o que você vai entregar e por onde começa. Se ela pediu para aprovar antes, espere; senão, comece.
+**A abertura.** Faça estes cinco passos antes de qualquer parte do trabalho, mesmo quando ele parece caber num passo só. O trabalho começa quando os cinco estão na issue:
+1. **Leia** a issue com `issues_read`. Se há um workflow, ele diz como esta issue se executa e vale sobre esta skill.
+2. **Veja a sua orquestra** com `agents_list`: você é dono de uma mesa, com outras guias? Então o trabalho se divide com elas (§3).
+3. **Escreva a visão** na descrição (`issues_set`), se ela ainda não diz o que a pessoa quer e para quê. O que só a pessoa sabe (data, lugar, nome, preferência) vira pergunta com `issues_ask`, com a sua sugestão.
+4. **Rascunhe os entregáveis e o plano** (`issues_item` e `issues_plan`): marcos no primeiro nível, passos dentro. Um trabalho pequeno tem um marco e dois passos, e ainda assim tem plano.
+5. **Apresente-se à pessoa**, em poucas linhas: que você é o regente desta issue, o que vai entregar e por onde começa. Se ela pediu para aprovar antes, espere; senão, comece.
 
 **Durante:**
 - Um marco em andamento por vez. Dentro dele, o que é independente anda em paralelo.
 - Passo começou, `doing`; provado, `done`; travou, `blocked` com o motivo; ficou para depois, `parked`.
 - Uma pergunta separa os lugares: **isso me trava?** Trava: `issues_ask`. Não trava e é dela: `yours`. É técnico: decida.
 - A pergunta se entende sozinha, por quem não acompanhou o trabalho: diga o que a pessoa vai ver ou ter em cada opção, nas palavras dela. Se ela preferir conversar antes de decidir, converse, e depois resolva você a pergunta com o que combinaram (`issues_resolve`).
+- O que você precisou supor ou deixou em branco também vira pergunta da issue. Dizer na conversa não conta: a pessoa procura na issue.
 - Enquanto uma resposta não vem, siga no que não depende dela.
 - A pessoa falou algo na conversa que muda o trabalho: mude a issue no mesmo turno e diga em uma linha o que mudou.
 - Trabalho longo: ligue a ronda (skill `patrol`) com o link da issue no cutucão.
