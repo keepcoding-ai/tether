@@ -122,6 +122,7 @@ describe('validation, in Portuguese', () => {
     assert.equal(err({ what: 'browser', deskId: 'd1', url: 'a b' })?.error, 'O endereço não pode ter espaços.')
     assert.equal(err({ what: 'browser', deskId: 'd1' }), undefined)
     assert.equal(err({ what: 'channel' })?.error, 'Dê um nome ao canal.')
+    assert.equal(err({ what: 'channel', channel: { name: '#16' } })?.error, 'Um canal não pode ter só números no nome: #16 é a issue 16.')
     assert.equal(err({ what: 'channel', channel: { name: '#Obra Nova' } })?.error, 'O nome do canal usa letras minúsculas sem acento, números e hífen, até 40.')
     assert.equal(err({ what: 'channel', channel: { name: '#GERAL' } })?.error, 'Já existe um canal aberto com esse nome.')
     assert.equal(err({ what: 'channel', channel: { name: 'velho' } }), undefined, 'a closed channel does not hold its name')

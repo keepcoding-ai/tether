@@ -15,7 +15,7 @@ import { agentChoicesOf, channelAfarOf, doneText, failedAfar, joinedText, questi
 import { emblemOf, paneFactsOf, wearHues, type RemoteHouse } from './host.ts'
 import type { ActOutcome, Manager } from './manage.ts'
 import { PROVING, refusalWords } from './manage-rules.ts'
-import { isRoomName } from '../../../extensions/channels/rules.ts'
+import { isNumberName, isRoomName, NUMBER_NAME_TEXT } from '../../../extensions/channels/rules.ts'
 import { ask, nameForm, pickList, pickMany } from './sheet.ts'
 
 export interface ChannelAfarDeps {
@@ -237,7 +237,7 @@ export class ChannelAfar implements ChannelAfarHost {
     const text = RENAME_NAME_PICK(was)
     const name = given?.trim().replace(/^#/, '') ?? await nameForm(this.d.tier(), {
       title: text.title, label: 'Novo nome', placeholder: text.placeholder, submit: 'Renomear',
-      check: n => (isRoomName(n) ? undefined : 'Só letras minúsculas, números e hífen (1 a 40).'),
+      check: n => (isRoomName(n) ? undefined : isNumberName(n) ? NUMBER_NAME_TEXT : 'Só letras minúsculas, números e hífen (1 a 40).'),
     })
     if (name === undefined || name === '') return
     const r = await this.act('channels.rename', { channel, name })
