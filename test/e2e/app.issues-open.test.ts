@@ -1,5 +1,5 @@
 // E2E of the issues' way in, in the REAL app (private home and pipe, hidden window, the app's own tetherd, no LLM):
-//   1. the `+` (Ctrl+N, then `!` and a text): "Criar issue: <typed>" is first, Enter makes the issue and its tab opens; the tab beside
+//   1. the `+` (Ctrl+N, then `!` and a text): "Criar issue: <typed>" is first, Enter opens the dialog with the title in, Enter again makes the issue and its tab opens; the tab beside
 //      is a shell (no agent), so the issue has no owner;
 //   2. after the app starts AGAIN with an issue already waiting for the person, the seal is on its owner's tab (the owner is the shell's
 //      slot: a shell stands in for an agent, there is no LLM here);
@@ -155,6 +155,9 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     const created = 'src:issue:new:Trocar o ícone da barra'
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown[0]?.id === id, [eid, created] as const, { timeout: 20_000 })
     assert.equal(await page.locator(`${sel} .ch-item`).first().innerText().then(t => t.includes('Criar issue: Trocar o ícone da barra')), true, 'the create row is first and says what it makes')
+    await page.keyboard.press('Enter')
+    // The dialog opens with the title in: Enter again creates.
+    await page.locator('dialog.is-nw[open]').waitFor()
     await page.keyboard.press('Enter')
     await waitUntil(() => issuesOnDisk(home).length === 1, 20_000, 'the issue was created in the daemon')
     const madeId = issuesOnDisk(home)[0]!

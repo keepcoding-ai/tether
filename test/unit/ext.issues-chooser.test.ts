@@ -1,5 +1,5 @@
 // The `+` of the issues extension (renderer/chooser.ts): the rows and their order, creating with and without an agent beside, an
-// answer that arrives late for an old text, cancelling the name, and the daemon's refusal or absence. The chooser's own feed and
+// answer that arrives late for an old text, leaving the dialog, and the daemon's absence. The chooser's own feed and
 // row filter are the app's real ones, so what is proven is what the person would see.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -7,7 +7,7 @@ import { chooserRows } from '../../app/renderer/chooser-rules.ts'
 import { SourceFeed } from '../../app/renderer/chooser-feed.ts'
 import { scopeItems, sourceItemOf, type ChooserScope } from '../../app/renderer/chooser-types.ts'
 import type { ChooserSourceItem } from '../../app/renderer/chooser-types.ts'
-import { IssueRequestError, type ActResult, type IssueListPage, type ListArgs } from '../../extensions/issues/renderer/client.ts'
+import { IssueRequestError, type IssueListPage, type ListArgs } from '../../extensions/issues/renderer/client.ts'
 import { createRow, issueChooser, issueRow, neighbourAgent, numberOf, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { Scene } from './issues-screen-fixture.ts'
@@ -28,9 +28,8 @@ class Host implements ChooserHost {
   open = new Set<string>()
   issues: Summary[] = []
   failList: Error | undefined
-  failCreate: Error | undefined
-  answer: string | undefined = 'Um nome'
-  asked = 0
+  leaves = false
+  typed = ''
   agents = new Map<string, string>()
   group: string[] = []
   gates: Promise<unknown> | undefined
@@ -41,14 +40,13 @@ class Host implements ChooserHost {
     const rows = this.issues.filter((s) => (!args.with_you || s.withYou > 0) && (!args.text || s.title.toLowerCase().includes(args.text.toLowerCase())))
     return { issues: rows.slice(0, args.limit ?? 50), total: rows.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   }
-  async create(args: Parameters<ChooserHost['create']>[0]): Promise<ActResult> {
-    this.created.push(args)
-    if (this.failCreate) throw this.failCreate
-    return { acted: true, summary: sum('i_new1', { title: args.title }), rev: 1, items: [], removed: [] }
+  /** The dialog: what it was opened with; the person writes `typed` when it came with no title, or leaves. */
+  async create(title: string | undefined, owner: string | undefined): Promise<{ id: string; number: number; title: string } | undefined> {
+    this.created.push({ ...(title === undefined ? {} : { title }), ...(owner === undefined ? {} : { owner }) })
+    return this.leaves ? undefined : { id: 'i_new1', number: 1, title: title ?? this.typed }
   }
   agentOf(id: string): string | undefined { return this.agents.get(id) }
   groupOf(): readonly string[] { return this.group }
-  async ask(): Promise<string | undefined> { this.asked++; return this.answer }
   reveal(id: string): boolean { if (!this.open.has(id)) return false; this.revealed.push(id); return true }
   picked: string | undefined
   async pickIssue(): Promise<string | undefined> { return this.picked }
@@ -170,27 +168,18 @@ describe('creating', () => {
     assert.equal(neighbourAgent('gone', ['a'], () => undefined), undefined)
   })
 
-  test('"Nova issue…" asks for the name with the app\'s picker; the name made is the title; cancelling creates nothing', async () => {
+  test('"Nova issue…" opens the dialog empty, the typed row with the title in, both with the agent beside; leaving opens nothing', async () => {
     const h = new Host()
-    const r = await source(h).open!('new', place()) as { options: { title: string } }
-    assert.equal(h.asked, 1)
-    assert.deepEqual(h.created, [{ title: 'Um nome' }])
+    h.agents.set('a1', 'slot-a1')
+    h.typed = 'Um nome'
+    const r = await source(h).open!('new', place('a1')) as { options: { title: string } }
+    assert.deepEqual(h.created, [{ owner: 'slot-a1' }])
     assert.equal(r.options.title, '#1 Um nome')
     const g = new Host()
-    g.answer = undefined
-    assert.equal(await source(g).open!('new', place()), undefined, 'cancelled: nothing to resolve')
-    assert.deepEqual(g.created, [])
-  })
-
-  test('refused: the cause, that nothing was made and that the text stays; offline too; nothing is created twice', async () => {
-    const h = new Host()
-    h.failCreate = new IssueRequestError('create', undefined, 'unknown-agent', 'Não consegui abrir a issue: nenhum agente vivo se chama "x".', false)
-    const refused = await source(h).open!('new:um', place('p')) as { error: string }
-    assert.match(refused.error, /nenhum agente vivo se chama "x"/)
-    assert.match(refused.error, /Nada foi criado/)
-    h.failCreate = new IssueRequestError('create', undefined, 'offline', 'Não consegui abrir a issue: sem conexão com o tetherd.', true)
-    const away = await source(h).open!('new:um', place('p')) as { error: string }
-    assert.match(away.error, /sem conexão com o tetherd.*continua no campo/)
+    g.leaves = true
+    assert.equal(await source(g).open!('new', place()), undefined, 'the chooser stays as it was')
+    assert.equal(await source(g).open!('new:um', place()), undefined)
+    assert.deepEqual(g.created, [{}, { title: 'um' }])
   })
 })
 

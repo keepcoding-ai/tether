@@ -352,18 +352,9 @@ export function activate(ui: TetherUi): Disposable[] {
   const chooserHost: ChooserHost = {
     list: (args) => client.list(args),
     byNumber: (n) => client.readNumber(n),
-    create: (args) => client.create(args),
+    create: (title, owner) => openNewIssue(newIssueHost, { title, owner }),
     agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
     groupOf: (paneId) => ui.panes.find(paneId)?.group.panels.map((p) => p.id) ?? [],
-    ask: () => host.pick<string>({
-      title: 'Nova issue', placeholder: 'Título da issue', emptyText: 'Digite o título da issue.', items: [],
-      create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
-    }),
-    workflows: () => client.workflowList(),
-    pickWorkflow: (rows) => host.pick<string>({
-      title: 'Workflow, se quiser', placeholder: 'Escolha um workflow', emptyText: 'Nenhum workflow.',
-      items: rows.map((r) => ({ value: r.value, label: r.label, ...(r.detail ? { detail: r.detail } : {}), icon: 'flag' })),
-    }),
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
     now: () => Date.now(),
