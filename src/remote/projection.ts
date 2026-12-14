@@ -1026,7 +1026,9 @@ export interface ChatRoom { id: string; name: string; kind: 'channel' | 'broadca
  * The list of chats. `rooms` only to a device that also holds `channels` (`channels: true`); otherwise empty and `false`.
  * `*More`: how many were left out by the caps.
  */
-export interface ChatsList { directs: ChatDirect[]; directsMore: number; rooms: ChatRoom[]; roomsMore: number; channels: boolean }
+export interface ChatsList { directs: ChatDirect[]; directsMore: number; rooms: ChatRoom[]; roomsMore: number; channels: boolean
+  /** Whether the device may open the Directs (scope `direct`): without it they are listed by name only, to say "sem permissão". */
+  direct: boolean }
 
 /** A slot as the portal keeps it (src/daemon/protocol.ts SlotState), only the fields the list reads. */
 export interface ChatSlotSource {
@@ -1040,6 +1042,8 @@ export interface ChatsListSource {
   /** The marks, when the device may read the channels; absent otherwise. */
   marks?: MarksSource
   home?: string
+  /** The device holds `direct` (absent: true). */
+  canDirect?: boolean
 }
 
 export const CHATS_MAX = 256
@@ -1087,7 +1091,7 @@ export function chatsList(s: ChatsListSource): ChatsList {
       rooms.push({ id: r.channel, name: name64(r.name), kind: r.kind === 'broadcast' ? 'broadcast' : 'channel', unread: int(r.unread) ?? 0, toMe: int(r.toMe) ?? 0 })
     }
   }
-  return { directs, directsMore: all.length - directs.length, rooms, roomsMore, channels: s.marks !== undefined }
+  return { directs, directsMore: all.length - directs.length, rooms, roomsMore, channels: s.marks !== undefined, direct: s.canDirect !== false }
 }
 
 /** `chats.changed`: which half of the list changed; nothing of either. */

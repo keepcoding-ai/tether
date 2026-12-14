@@ -68,7 +68,7 @@ describe('the chats projectors', () => {
         { id: 'b1', name: 'revisor', engine: 'claude', state: 'busy', desk: { id: 'desk-1', name: 'Obra' } },
         { id: 'c1', name: 'rodando em ~\\proj', engine: 'codex', state: 'idle' },
       ],
-      directsMore: 0, rooms: [], roomsMore: 0, channels: false,
+      directsMore: 0, rooms: [], roomsMore: 0, channels: false, direct: true,
     })
   })
 
@@ -138,7 +138,7 @@ describe('the chats through a real House', () => {
     const l = await s.request(OP_CODES['chats.list'])
     assert.deepEqual(l, { status: RES_STATUS.ok, body: {
       directs: [{ id: 'a1', name: 'arquiteta', engine: 'claude', state: 'idle' }], directsMore: 0,
-      rooms: [{ id: 'c_1', name: 'obra', kind: 'channel', unread: 2, toMe: 1 }], roomsMore: 0, channels: true,
+      rooms: [{ id: 'c_1', name: 'obra', kind: 'channel', unread: 2, toMe: 1 }], roomsMore: 0, channels: true, direct: true,
     } })
     assert.deepEqual(calls, ['channels.marks'], 'the rooms are the shared marks read')
   })
@@ -151,6 +151,10 @@ describe('the chats through a real House', () => {
     scopes(allScopes.filter((x) => x !== 'chats'))
     assert.equal((await s.request(OP_CODES['chats.catalog'])).status, RES_STATUS.noScope)
     assert.equal((await s.request(OP_CODES['chats.list'])).status, RES_STATUS.noScope)
+    // Without the Direto's scope the directs are still listed by name, marked so the app says "sem permissão".
+    scopes(allScopes.filter((x) => x !== 'direct' && x !== 'direct:write'))
+    const nod = await s.request(OP_CODES['chats.list'])
+    assert.deepEqual([nod.status, (nod.body.directs as { id: string }[]).map((d) => d.id), nod.body.direct], [RES_STATUS.ok, ['a1'], false])
     scopes(allScopes.filter((x) => x !== 'channels'))
     calls.length = 0
     const l = await s.request(OP_CODES['chats.list'])

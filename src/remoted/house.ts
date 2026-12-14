@@ -1307,7 +1307,7 @@ export class House {
       }
     }
     const home = this.#d.userHome
-    const bytes = resultBody('chats.list', { slots: this.#d.attention.slots(), direct: this.#direct, ...(marks ? { marks } : {}), ...(home ? { home } : {}) })
+    const bytes = resultBody('chats.list', { slots: this.#d.attention.slots(), direct: this.#direct, canDirect: scopes.includes(EVT.directEvents.scope), ...(marks ? { marks } : {}), ...(home ? { home } : {}) })
     if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
     this.#feeds.sawDirects(this.#directsKey())
     s.follows.chats = true
