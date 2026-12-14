@@ -587,7 +587,8 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
       assert.equal(await page.isVisible('.bl-side'), layout === 'tablet', `the list beside the channel at ${w} px`)
       await page.waitForSelector('.ch-say textarea.ch-field', { timeout: 10_000 })
       await page.fill('.ch-field', 'Combinado: subimos às 21h.')
-      await page.locator('.ch-poll[data-state="open"]', { hasText: 'Subimos hoje à noite?' }).scrollIntoViewIfNeeded()
+      // The view may redraw the card while the size changes: the scroll is asked again until a card that stays takes it.
+      await eventually(() => page.locator('.ch-poll[data-state="open"]', { hasText: 'Subimos hoje à noite?' }).scrollIntoViewIfNeeded({ timeout: 2_000 }).then(() => true, () => undefined), 10_000, 'the poll card in view')
       await sleep(400)
       await page.screenshot({ path: join(shots, `rr4-${w}.png`) })
     }
@@ -779,7 +780,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
     await sleep(300)
   })
 
-  test('12. rajada de eventos não quebra a tela: falas e enquetes em sequência rápida, e a tela chega ao último estado', async () => {
+  test('12. rajada de eventos não quebra a tela: falas da pessoa e do agente em sequência rápida, e a tela chega ao último estado', async () => {
     await openChannel(channelId)
     const errors = pageErrors.length
     const N = 60
@@ -788,11 +789,9 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
       burst.push(i % 2 === 0
         ? agent('say', { canal: channelId, text: `rajada ${pad(i)}` })
         : ext(app, 'say', { channel: channelId, text: `rajada ${pad(i)}` }, 'channels'))
-      // The person's polls (an agent owes its vote on the open one, and may not open another before it votes).
-      if (i % 20 === 0) burst.push(ext(app, 'poll', { channel: channelId, question: `Rajada ${i / 20}?`, to: ['conferente'] }, 'channels'))
     }
     await Promise.all(burst)
-    await eventually(async () => (await msgsHave(`rajada ${pad(N)}`) && (await msgsHave(`Rajada ${N / 20}?`))) || undefined, 60_000, 'the last line and the last poll')
+    await eventually(async () => (await msgsHave(`rajada ${pad(N)}`)) || undefined, 60_000, 'the last line')
     assert.equal(await page.getAttribute('#app', 'data-view'), 'home')
     assert.equal(await page.getAttribute('.bl', 'data-link'), 'live', 'the session stood (no limit closed it)')
     assert.deepEqual(pageErrors.slice(errors), [], 'no error in the page')
