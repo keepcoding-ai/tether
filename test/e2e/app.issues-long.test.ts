@@ -448,14 +448,14 @@ test('a long issue: approving, returning, answering, marking and folding keep th
     }
     const detail = async (label: string, width: number, it: Long): Promise<void> => {
       await widen(width)
-      await page.fill('.ip-list .ip-q, .ip-pad .ip-q', it.title)
+      await page.fill('.ip-q', it.title)
       await page.locator('.ip-list .ip-row .ip-rt', { hasText: it.title }).first().click()
       await page.waitForSelector('.ip-detail .is-pane .is-it')
       await settled()
       await issuePage(label, '.ip-detail', it)
       await page.locator('.pad-crumb-back').first().click()
       await until(async () => (await view()).mode === 'list', 'the list')
-      await page.locator('.ip-flt [data-a="clear"]').first().click()
+      await page.locator('.ip-pad .ip-qx').first().click()
       await settled()
     }
     if (wanted('pad-wide')) await detail('pad, wide', 760, long[2]!)
