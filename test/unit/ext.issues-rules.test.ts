@@ -304,7 +304,7 @@ describe('notices', () => {
     const given = setIssue(issue(), { owner: { id: 'b1', name: 'bia' }, title: 'Outro' }, GUGA)
     const told = noticesOf(given.issue, given.entries)
     assert.deepEqual(told.map((n) => n.slot), ['b1'])
-    assert.match(told[0]!.line, /Guga passou a issue para você.*issues_read .*; você é o regente dela: carregue a skill conduct-issue$/)
+    assert.match(told[0]!.line, /Guga passou a issue para você.*issues_read .*; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis$/)
     assert.doesNotMatch(noticesOf(issue(), resolveQuestion(asked.doc, { item: 'q1', answer: 'sim' }, GUGA).entries)[0]!.line, /regente dela|conduct-issue/)
     assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, GUGA).entries).length, 1)
     assert.equal(noticesOf(issue(), reopenIssue(issue({ closedAt: ANA.at }), undefined, GUGA).entries).length, 1)
