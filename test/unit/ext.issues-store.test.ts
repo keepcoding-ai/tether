@@ -12,7 +12,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
-import { closeIssue, IssueError, reopenIssue, setIssue } from '../../extensions/issues/rules.ts'
+import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
 import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -216,6 +216,19 @@ describe('after a restart', () => {
     await b.s.dispose()
   })
 
+  test('pausing and resuming recompute the stage of the summary, the index and the event', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um')
+    await askIn(a.s, one.issue.id, 'quando?')
+    assert.equal((await a.s.get(one.issue.id)).summary.stage, 'doing')
+    const paused = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
+    assert.equal(paused.summary.stage, 'planning', 'paused: nobody works on it')
+    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the index follows')
+    const back = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => resumeIssue(issue, undefined, stamp))
+    assert.equal(back.summary.stage, 'doing', 'resumed')
+    await a.s.dispose()
+  })
   test('an index of shape 2 reads its open issues again once, with the right stage, and keeps nextNumber; a closed entry of shape 2 is not read again', async () => {
     const home = await newHome()
     const a = open(home)
