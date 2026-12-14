@@ -19,3 +19,17 @@ A construção mudou três pontos em relação à prévia:
 ## O Direto no daemon
 
 `extensions/for-agents/daemon/direct.ts` serve o Direto de cada agente ao app da pessoa (só cliente `app`; os outros recebem `app-only`): pedidos `direct.read {slot, cursor?, limit?}` → `{events, cursor, degraded}`, `direct.card {slot}` → o `detect` do condutor, `direct.send {slot, text}` → `{ok, proven}` ou `{ok:false, reason}` (`with-user` quando a pessoa digita na guia, `busy`, `unsent`), `direct.answer {slot, choice}` (`no-request` sem pedido na tela), `direct.open`/`direct.close {slot}`; eventos `direct.events {slot, events}`, `direct.card {slot, card}` e `direct.reset {slot, degraded}` (outra sessão: ler a página de novo). Um vigia de arquivo por Direto aberto, contado por leitor e conexão, só com o slot vivo; abrir primeiro e depois ler a página (os ids repetidos dizem o que já veio).
+
+### O que cada evento diz e que motor tem conversa
+
+Cada evento é `{id, kind, text, at?, detail?, turn?}`. `turn` marca a fronteira da vez do agente quando o transcript a diz: `start` no evento que chegou a um agente parado e o pôs para trabalhar (o que a pessoa mandou, uma mensagem de canal, um aviso de tarefa), `end` no que encerra a vez (a resposta final, uma interrupção). O evento mais novo com `turn` diz se a conversa repousa ou se o agente trabalha; o estado ao vivo continua sendo o do cartão. Um evento de `direct.events` cujo `id` já foi enviado substitui o anterior: é a mensagem do agente que o motor gravou em pedaços e que cresceu. O que a pessoa anexou vira uma marca no texto (`[imagem]`, `[2 anexos]`); um agente chamado é uma linha de atividade, sem o log de dentro; o `detail` de uma atividade vem cortado em 4000 caracteres e o texto do agente vem inteiro.
+
+| Motor | Conversa em disco | Direto |
+|---|---|---|
+| claude, openclaude | jsonl do Claude Code em `<config>/projects/` | leitor `claude` |
+| codex | rollout jsonl em `<CODEX_HOME>/sessions/` | leitor `codex` |
+| soul (no próprio processo) | `<raiz do agente>/.soul/profiles/<perfil>/sessions/<id>/session.jsonl`, no formato do Claude Code | leitor `claude` |
+| soul por `-H`, hands | no servidor; na máquina só o histórico do que a pessoa digitou | `degraded` |
+| opencode, hermes | banco SQLite (`opencode.db`, `state.db`) | `degraded` |
+| codewhale | um JSON por sessão, regravado inteiro | `degraded` |
+| omp | jsonl por pasta em `~/.omp/agent/sessions/`, mas o painel não tem binding (o motor não relata a sessão) | `degraded` |
