@@ -1,1 +1,3 @@
-.external-probe { padding: 12px; outline: 3px solid rgb(1, 2, 3); }
+/* The colours and the spacing are the app's tokens, so the pad follows the theme. */
+.external-probe { padding: 12px; color: var(--fg); font: 13px var(--ui); outline: 3px solid rgb(1, 2, 3); }
+.external-probe-head { display: flex; align-items: center; gap: var(--gap); padding-bottom: var(--gap); border-bottom: 1px solid var(--border); }

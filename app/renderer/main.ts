@@ -109,7 +109,8 @@ import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, repaintStripBars, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
-import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { createKit } from './ext-kit.ts'
+import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
 import { moveKeepingWork, settleForOwner } from './pane-work.ts'
 import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
@@ -7520,21 +7521,20 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
 }
 
 /**
- * The pane types of an extension that is off, failed or was taken out: a placeholder keeps each saved pane of them in its place, with its id
- * and params untouched, so the layout loses nothing and the pane comes back when the extension is on again.
+ * The pane types of an extension that is off, failed or was taken out, or that its installed build no longer has: a placeholder
+ * keeps each saved pane of them in its place, with its id and params untouched, so the layout loses nothing and the pane comes back when the extension is on again.
  */
-function registerPlaceholders(manifest: ExtensionManifest, why: 'off' | 'failed' | 'removed'): void {
+function registerPlaceholders(manifest: ExtensionManifest, why: StandInWhy): void {
   const placeholderHost: DisabledPaneHost = {
     extension: () => ({ name: manifest.displayName, why }),
     showExtensions: () => openExtensions(),
   }
-  for (const t of manifest.contributes?.paneTypes ?? []) {
-    if (paneTypes.get(t.id)) continue
+  for (const t of standInTypes(paneTypes, manifest.contributes?.paneTypes ?? [], why)) {
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
       work: { none: 'a message and a button, with no fields; the saved id and params stay as they are' },
-      tab: disabledTab(id => closeGuide(id), why === 'removed'),
+      tab: disabledTab(id => closeGuide(id), why),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
@@ -7633,6 +7633,7 @@ function activateRendererExtensions(): void {
     return {
       id,
       brand: BRAND,
+      kit: createKit({ id, name: manifest.displayName }, extContextMenu, add),
       panes: {
         register: type => add(paneTypes.register(type)),
         open: (options, where) => addPaneOptions(options, where?.target, where?.reference),
@@ -8060,6 +8061,7 @@ function activateRendererExtensions(): void {
     if (failed || rendererActivation.disabled.includes(e.manifest.id)) registerPlaceholders(e.manifest, failed ? 'failed' : 'off')
   }
   for (const manifest of removedExtensions) registerPlaceholders(manifest, 'removed')
+  for (const { source } of installedExtensions) if (source.former !== undefined) registerPlaceholders(wholeManifest(source.former), 'former')
 }
 
 registerCorePaneTypes()

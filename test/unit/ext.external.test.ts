@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { manifestData, manifestOf, registeredManifest, wholeManifest } from '../../app/shared/ext-manifest.ts'
-import { externalEntries, externalUrl, opensWithoutExternal, ownFaults, stuckReason, type Blockable, type LoadSteps } from '../../app/shared/external-ext.ts'
+import { externalEntries, externalUrl, opensWithoutExternal, ownFaults, stuckReason, type Blockable, type LoadSteps, type WindowExtension } from '../../app/shared/external-ext.ts'
 import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import { readExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import { createExternalExtHandler } from '../../app/main/external-ext-scheme.ts'
@@ -186,7 +186,7 @@ describe('installed on disk', () => {
   })
 
   test('main: the installed one activates after the index, and the window gets its data', async () => {
-    const run = async (extensions: unknown) => {
+    const run = async (extensions: unknown, installed: InstalledExtension = probe) => {
       const own: ExtensionEntry<TetherMain> = { manifest: { id: 'own', version: '1', displayName: 'Own', hosts: ['main'] }, activate: () => {} }
       const sync = new Map<string, (e: { returnValue?: unknown }) => void>()
       const handlers = new Map<string, (...a: unknown[]) => unknown>()
@@ -199,7 +199,7 @@ describe('installed on disk', () => {
       catalog.push(probe.manifest)
       const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>([probe], 'main', id => host.isOn(id), importInstalled)
       await loaded
-      const result = host.activate([probe], entries)
+      const result = host.activate([installed], entries)
       const e: { returnValue?: unknown } = {}
       sync.get('extensions:external-sync')!(e)
       return { result, waited: loaded !== undefined, toWindow: structuredClone(e.returnValue), hello: handlers.get('ext:external-probe:hello')?.({}) }
@@ -208,6 +208,9 @@ describe('installed on disk', () => {
     assert.deepEqual(on.result, { active: ['own', 'external-probe'], disabled: [], failed: [] })
     assert.equal(on.hello, 'olá do app')
     assert.deepEqual(on.toWindow, [{ manifest: JSON.parse(readFileSync(join(EXTERNAL_PROBE, 'manifest.json'), 'utf8')), digest: probe.digest, style: true }])
+    const former = registeredManifest({ ...probe.manifest, paneTypes: [{ id: 'external-probe', idPrefix: 'external-probe:', component: 'external-probe', tabComponent: 'external-probe' }] })
+    const sent = (await run({ enabled: ['external-probe'] }, { ...probe, former })).toWindow as WindowExtension[]
+    assert.deepEqual(wholeManifest(sent[0]!.former).contributes!.paneTypes!.map(t => t.idPrefix), ['external-probe:'], 'the panes of its other builds go to the window')
     const off = await run({})
     assert.deepEqual(off.result, { active: ['own'], disabled: ['external-probe'], failed: [] })
     assert.equal(off.waited, false)

@@ -12,6 +12,7 @@ import type { ExtObjects, SettingsFileState, SettingsList, SettingWriteResult } 
 import type { MenuItem } from '../shared/vscode-menu-registry.ts'
 import type { IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { ExtDaemon } from './door/ext-requests.ts'
+import type { UiKit } from './ext-kit.ts'
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
 import type { MenuControl } from './menu-control.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -72,6 +73,7 @@ export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from 
 export type { ProfileView } from './profile-views.ts'
 export type { Badge, AttentionHandle, AttentionRaise } from './seal-rules.ts'
 export type { Brand } from '../shared/brand.ts'
+export type { KitBar, KitBarOptions, UiKit } from './ext-kit.ts'
 export type { MenuChoice, MenuControl, MenuSwitch } from './menu-control.ts'
 export type { SurfaceBinding, SurfaceHostState, SurfaceShieldEvent } from './surface-host.ts'
 export type { StatusBadge, StatusHandle, StatusItem, StatusState, StatusView } from './status-rules.ts'
@@ -765,6 +767,8 @@ export interface TetherUi {
   readonly id: string
   /** The product's identity (app/shared/brand.ts): name, slug, appId, accent, icon. */
   readonly brand: Brand
+  /** The pieces of the app's own interface (app/renderer/ext-kit.ts): icons, the action bar, the select. */
+  readonly kit: UiKit
   panes: {
     register(type: PaneType): IDisposable
     /** Adds a pane relative to `reference` (the active pane by default) at `target`'s level; it becomes active. */
@@ -1547,7 +1551,7 @@ export interface TetherUi {
     onDidChangeFile(listener: () => void): IDisposable
   }
   /**
-   * File operations other extensions must follow (VS Code's IWorkingCopyFileService.onDidRunWorkingCopyFileOperation): the
+   * File operations other extensions must follow (VS Code's IWorkingCopyFileService.onDidRunWorkingCopyFileOperation; a name, secret-guard:allow): the
    * explorer announces a rename it made on disk, the editors whose file was at (or under) `from` move to the new path.
    */
   files: {

@@ -25,6 +25,8 @@ export interface WindowExtension {
   style: boolean
   /** Why none of its code runs (Blockable). */
   blocked?: string
+  /** The identity of the panes other builds of it declared and this one does not (a manifest with nothing else): a saved one keeps its place. */
+  former?: unknown
   /** It was taken out: the manifest has the identity of its panes alone, for a saved one to keep its place. It is not in the catalog. */
   removed?: true
 }

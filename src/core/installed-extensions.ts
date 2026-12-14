@@ -17,6 +17,8 @@ export interface InstalledExtension extends Blockable {
   digest: string
   /** The files of the folder that count (relative path → sha256); none when it is blocked. */
   files: Readonly<Record<string, string>>
+  /** The identity of the panes other builds of it declared and this one does not; absent when there is none. */
+  former?: ExtensionManifest
 }
 
 export interface InstalledExtensions {
@@ -78,7 +80,10 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
       failed.push({ id: entry.id, error: 'este id já é de uma extensão do Tether', displayName: entry.displayName })
       return false
     })
-    const extensions = await Promise.all(own.map(entry => (without === undefined ? readOne(root, entry).catch((e: unknown) => blocked(entry, (e as Error).message)) : blocked(entry, without))))
+    const extensions = await Promise.all(own.map(async (entry): Promise<InstalledExtension> => {
+      const ext = without === undefined ? await readOne(root, entry).catch((e: unknown) => blocked(entry, (e as Error).message)) : blocked(entry, without)
+      return entry.formerPanes?.length ? { ...ext, former: registeredManifest({ ...entry, paneTypes: entry.formerPanes }) } : ext
+    }))
     return { extensions, failed, ...(removed ? { removed: removed.map(registeredManifest) } : {}) }
   } catch (e) {
     const err = e as NodeJS.ErrnoException

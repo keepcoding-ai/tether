@@ -1,7 +1,8 @@
 // E2E of an extension from outside the product (test/fixtures/external-ext, installed in the test home by its registry) against
 // the real tetherd on a private home/pipe, hidden window:
 //   1. on: its command is in the palette and opens its pad, which shows main's answer (the bus) and tetherd's (its request);
-//      its style.css applies; "Extensões" lists it. Another one, whose renderer.js does not parse, fails alone
+//      its style.css applies; the pieces of `ui.kit` work in it (the icon, the action bar, the select, whose choice asks tetherd
+//      again); "Extensões" lists it. Another one, whose renderer.js does not parse, fails alone
 //      and is turned off, with the reason (what else may go wrong: app.ext-external-faults.test.ts);
 //   2. turned off on the screen, after the app and tetherd start again: none of its files is imported, its command, its pad
 //      and its request are gone, and the screen still lists it.
@@ -106,6 +107,11 @@ test('app external extension: loads in the window, the app and tetherd; off → 
     await page.locator(`${PAD} [data-from="main"]`, { hasText: 'olá do app' }).waitFor()
     await page.locator(`${PAD} [data-from="daemon"]`, { hasText: 'olá do tetherd para renderer' }).waitFor()
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.external-probe')).outlineColor === 'rgb(1, 2, 3)')
+    await page.locator(`${PAD} .external-probe-head > svg.ph`).waitFor()
+    await page.locator(`${PAD} .action-bar [data-id="external-probe.ask"]`).waitFor()
+    await page.locator(`${PAD} .tsel[data-label="Quem pergunta"]`).click()
+    await page.locator('#ctx-menu.tsel-menu [role="menuitemradio"]', { hasText: 'A pessoa' }).click()
+    await page.locator(`${PAD} [data-from="daemon"]`, { hasText: 'olá do tetherd para pessoa' }).waitFor()
 
     await page.evaluate(() => window.__tether.runCommand('extensions.show'))
     const row = page.locator('.ext-row[data-ext="external-probe"]')

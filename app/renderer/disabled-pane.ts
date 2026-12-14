@@ -1,17 +1,32 @@
-// The stand-in for a pane whose extension is off, failed to activate or was taken out: layout.json still has the pane (its
+// The stand-in for a pane whose extension is off, failed to activate, was taken out or no longer has that pane: layout.json still has the pane (its
 // component, id and params), so it keeps its place with this inside instead of being dropped or taken for a slot.
 // The params are never touched: when the extension is back on, the pane opens as it was. Built from the manifest's
 // `contributes.paneTypes` (extensions/types.ts), registered by main.ts for every extension that is not active.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { icon } from './icons.ts'
+import type { StandInWhy } from './pane-registry.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
 
 export interface DisabledPaneHost {
   /** The extension's name ("Nota") and why none of its panes open. */
-  extension(): { name: string; why: 'off' | 'failed' | 'removed' }
+  extension(): { name: string; why: StandInWhy }
   /** Opens the "Extensões" screen. */
   showExtensions(): void
 }
+
+const TITLE: Readonly<Record<StandInWhy, (name: string) => string>> = {
+  off: name => `A extensão ${name} está desligada.`,
+  failed: name => `A extensão ${name} não conseguiu iniciar.`,
+  removed: name => `A extensão ${name} foi tirada.`,
+  former: name => `A versão instalada da extensão ${name} não tem mais esta guia.`,
+}
+const WAY: Readonly<Record<StandInWhy, string>> = {
+  off: 'Ligue a extensão em Extensões',
+  failed: 'Ligue a extensão em Extensões',
+  removed: 'Instale a extensão de novo em Extensões',
+  former: 'Em Extensões, volte à versão anterior ou instale uma que tenha esta guia,',
+}
+const TAB: Readonly<Record<StandInWhy, string>> = { off: 'extensão desligada', failed: 'extensão desligada', removed: 'extensão tirada', former: 'fora desta versão da extensão' }
 
 export class DisabledPane implements IContentRenderer {
   readonly element: HTMLElement
@@ -25,10 +40,10 @@ export class DisabledPane implements IContentRenderer {
     this.element.dataset.extensionOff = 'pane'
     const title = document.createElement('p')
     title.className = 'ext-off-title'
-    title.textContent = why === 'failed' ? `A extensão ${name} não conseguiu iniciar.` : why === 'removed' ? `A extensão ${name} foi tirada.` : `A extensão ${name} está desligada.`
+    title.textContent = TITLE[why](name)
     const text = document.createElement('p')
     text.className = 'ext-off-text'
-    text.textContent = `Este painel continua guardado no lugar. ${why === 'removed' ? 'Instale a extensão de novo' : 'Ligue a extensão'} em Extensões e use "Reiniciar o app" para abri-lo de novo.`
+    text.textContent = `Este painel continua guardado no lugar. ${WAY[why]} e use "Reiniciar o app" para abri-lo de novo.`
     this.button = document.createElement('button')
     this.button.type = 'button'
     this.button.className = 'ext-off-open'
@@ -49,9 +64,9 @@ export class DisabledPane implements IContentRenderer {
 }
 
 /** The stand-in's tab: the saved title; `close` is its ×. */
-export function disabledTab(close: (id: string) => void, removed = false): PaneTabSpec {
+export function disabledTab(close: (id: string) => void, why: StandInWhy = 'off'): PaneTabSpec {
   return {
-    describe: pane => ({ tooltip: `${pane.title ?? pane.id} (extensão ${removed ? 'tirada' : 'desligada'})` }),
+    describe: pane => ({ tooltip: `${pane.title ?? pane.id} (${TAB[why]})` }),
     close: { label: 'Fechar', aria: 'Fechar painel', run: close },
   }
 }

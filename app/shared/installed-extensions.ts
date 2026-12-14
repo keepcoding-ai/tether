@@ -33,11 +33,13 @@ export interface InstalledEntry {
   installedAt: string
   /** Every file of the folder: its relative path, with `/`, and the sha256 of its content in hex. A file that is not here is never served. */
   files: Readonly<Record<string, string>>
+  /** The panes its other builds declared and this one does not: each saved one keeps its place in the layout. Absent: none. */
+  formerPanes?: readonly PaneIdentity[]
   /** The build this one took the place of, with its folder still on disk. It has no `previous` of its own. */
   previous?: InstalledEntry
 }
 
-/** What stays of an extension that was taken out: who its saved panes are, so each keeps its place in the layout. */
+/** What stays of an extension that was taken out: who its saved panes are (of any build), so each keeps its place in the layout. */
 export interface RemovedEntry extends Pick<InstalledEntry, 'id' | 'displayName' | 'version' | 'hosts' | 'paneTypes'> {
   /** ISO 8601. */
   removedAt: string
@@ -82,17 +84,32 @@ export function paneIdentityProblem(ext: string, t: Record<string, unknown>): { 
   return undefined
 }
 
+/**
+ * The panes of `before` that `declared` does not answer for, each once. A saved pane finds its type by the prefix of its id and
+ * its content by the component, so both have to be the same; the type's id may repeat.
+ */
+export function formerPanesOf(declared: readonly PaneIdentity[], before: readonly PaneIdentity[]): PaneIdentity[] {
+  const out: PaneIdentity[] = []
+  for (const p of before) if (![...declared, ...out].some(o => o.idPrefix === p.idPrefix && o.component === p.component)) out.push(p)
+  return out
+}
+
+/** What is wrong with a list of pane identities. */
+function panesProblem(ext: string, panes: unknown): string | undefined {
+  if (!Array.isArray(panes) || !panes.every(isPlainObject)) return 'registro sem a lista de guias'
+  for (const t of panes) {
+    const problem = paneIdentityProblem(ext, t)
+    if (problem) return `guia inválida no registro: ${problem.field} ${problem.cause}`
+  }
+  return undefined
+}
+
 /** What is wrong with the fields an entry and what stays of a removed one share. */
 function identityProblem(e: Record<string, unknown>): string | undefined {
   if (!isExternalId(e.id)) return 'id inválido no registro'
   for (const k of ['version', 'displayName'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isHosts(e.hosts)) return 'registro sem os lugares onde ela roda'
-  if (!Array.isArray(e.paneTypes) || !e.paneTypes.every(isPlainObject)) return 'registro sem a lista de guias'
-  for (const t of e.paneTypes) {
-    const problem = paneIdentityProblem(e.id, t)
-    if (problem) return `guia inválida no registro: ${problem.field} ${problem.cause}`
-  }
-  return undefined
+  return panesProblem(e.id, e.paneTypes)
 }
 
 function entryProblem(e: Record<string, unknown>): string | undefined {
@@ -153,6 +170,11 @@ export function readRegistry(text: string): RegistryContent {
       const holds = isPlainObject(p) && entryProblem(p) === undefined && p.id === e.id && p.digest !== e.digest
       if (!holds) lossy = true
       entry = { ...withoutPrevious(entry), ...(holds ? { previous: withoutPrevious(p as unknown as InstalledEntry) } : {}) }
+    }
+    if (e.formerPanes !== undefined && panesProblem(entry.id, e.formerPanes)) {
+      lossy = true
+      const { formerPanes: _formerPanes, ...own } = entry
+      entry = own
     }
     entries.set(entry.id, entry)
   }

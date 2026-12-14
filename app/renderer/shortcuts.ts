@@ -405,7 +405,7 @@ export class KeyTable {
   }
 
   /** The hint shown next to a command: its first binding's label ("Ctrl+Shift+T", "Ctrl+K Ctrl+S"), '' when it has none. */
-  hint(command: string, mac = IS_MAC): string {
+  hint(command: string, mac: boolean = IS_MAC): string {
     const b = this.bindings.find(x => x.command === command)
     return b ? keysLabel(b.keys, mac) : ''
   }

@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ExtensionInstall } from '../../app/main/extension-install.ts'
 import { ExternalBoot } from '../../app/main/external-boot.ts'
+import { PaneRegistry, standInTypes, type PaneLayout, type StandInWhy } from '../../app/renderer/pane-registry.ts'
 import type { InspectResult, InstallOutcome, OutsideList } from '../../app/shared/extension-install.ts'
-import { EXTENSIONS_DIR, INSTALLED_FILE, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
+import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { MAX_BYTES, MAX_FILES, STAGING_DIR } from '../../src/core/extension-install.ts'
 import { readInstalledExtensions, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
@@ -387,6 +388,82 @@ describe('taking out', () => {
     assert.deepEqual(await next.list(), { installed: [], removed: [], apart: ['note'] })
     assert.deepEqual(await next.act('remove', 'note'), { ok: true })
     assert.deepEqual([next.state.choices.enabled, registry(home).removed, existsSync(at(home, 'note'))], [['note'], undefined, false])
+  })
+})
+
+describe('panes of other builds', () => {
+  const OTHER = { id: 'probe-list', idPrefix: 'probe-list:', component: 'probe-list', tabComponent: 'probe-list-tab', remote: 'pc-only' }
+  const own = ({ remote: _remote, ...identity }: typeof PANE): Omit<typeof PANE, 'remote'> => identity
+  const former = (home: string): unknown => registry(home).extensions[0]!.formerPanes
+  /** What takes a saved pane in the window: the types in use, then the stand-ins of what they no longer have. */
+  const window = async (home: string): Promise<PaneRegistry<PaneLayout>> => {
+    const { extensions, removed } = await readInstalledExtensions(home, [OURS.id])
+    const types = new PaneRegistry<PaneLayout>()
+    const add = (m: ExtensionManifest | undefined, why?: StandInWhy): void => {
+      const panes = m?.contributes?.paneTypes ?? []
+      for (const t of why ? standInTypes(types, panes, why) : panes) types.register({ ...t, hasSlot: why === undefined })
+    }
+    types.register({ id: 'terminal', idPrefix: '', component: 'terminal', tabComponent: 'tab', hasSlot: true, remote: 'direct', optionsOf: p => ({ id: p.id, component: 'terminal' }) })
+    for (const x of extensions) add(x.manifest)
+    for (const x of extensions) add(x.former, 'former')
+    for (const m of removed ?? []) add(m, 'removed')
+    return types
+  }
+
+  test('an update, and going back, keep who the panes left behind are; a build that has them again answers for them', async () => {
+    const home = newHome()
+    const app = await start(home)
+    const folder = source(newDir(), { contributes: { paneTypes: [PANE, OTHER] } })
+    await app.put({ folder })
+    assert.equal(former(home), undefined)
+    await app.put({ folder: source(folder, { version: '2.0.0' }) })
+    assert.deepEqual(former(home), [own(OTHER)])
+    const types = await window(home)
+    assert.equal(types.bySaved({ id: 'probe-list:1' })?.id, 'probe-list')
+    assert.equal(types.byComponent('probe-list')?.id, 'probe-list')
+    assert.deepEqual([types.isSlotless('probe-list:1'), types.isSlotless('probe:1')], [true, false], 'a stand-in for one, the type itself for the other')
+
+    await app.put({ folder: source(folder, { version: '3.0.0', contributes: {} }) })
+    assert.deepEqual(former(home), [own(PANE), own(OTHER)], 'of every build, not only of the one before')
+    assert.deepEqual(await app.act('revert', 'probe'), { ok: true })
+    assert.deepEqual(former(home), [own(OTHER)])
+    await app.put({ folder: source(folder, { version: '4.0.0', contributes: { paneTypes: [OTHER] } }) })
+    assert.deepEqual(await app.act('revert', 'probe'), { ok: true })
+    assert.deepEqual([registry(home).extensions[0]!.version, former(home)], ['2.0.0', [own(OTHER)]])
+  })
+
+  test('a type that kept its id and changed its prefix or its component leaves the old one a stand-in', async () => {
+    const home = newHome()
+    const app = await start(home)
+    const folder = source(newDir())
+    await app.put({ folder })
+    await app.put({ folder: source(folder, { contributes: { paneTypes: [{ ...PANE, idPrefix: 'probe-new:' }] } }) })
+    await app.put({ folder: source(folder, { contributes: { paneTypes: [{ ...PANE, idPrefix: 'probe-new:', component: 'probe-new' }] } }) })
+    const types = await window(home)
+    assert.equal(new Set(types.all().map(t => t.id)).size, 4, 'the terminal, the type in use and two stand-ins, each with its id')
+    assert.deepEqual([types.bySaved({ id: 'probe-new:1' })?.id, types.byComponent('probe-new')?.id], ['probe-pane', 'probe-pane'])
+    assert.deepEqual([types.isSlotless('probe:1'), types.byComponent('probe')?.hasSlot], [true, false])
+  })
+
+  test('they go through taking out and installing again', async () => {
+    const home = newHome()
+    const app = await start(home)
+    const folder = source(newDir(), { contributes: { paneTypes: [PANE, OTHER] } })
+    await app.put({ folder })
+    await app.put({ folder: source(folder, { version: '2.0.0' }) })
+    assert.deepEqual(await app.act('remove', 'probe'), { ok: true })
+    assert.deepEqual(registry(home).removed![0]!.paneTypes, [own(PANE), own(OTHER)])
+    assert.equal((await window(home)).isSlotless('probe-list:1'), true)
+    const again = await start(home)
+    await again.put({ folder: source(folder, { version: '3.0.0', contributes: {} }) })
+    assert.deepEqual([former(home), registry(home).removed], [[own(PANE), own(OTHER)], undefined])
+  })
+
+  test('a list that does not hold is left out, and the original is kept beside', () => {
+    const entry = { id: 'probe', version: '1', displayName: 'Sonda', hosts: ['main'], paneTypes: [], digest: 'a'.repeat(16), source: '', installedAt: '', files: {} }
+    const read = (formerPanes: unknown): unknown => { const r = readRegistry(JSON.stringify({ v: 1, extensions: [{ ...entry, formerPanes }] })); return [r.entries[0]?.formerPanes, r.lossy] }
+    assert.deepEqual(read([own(PANE)]), [[own(PANE)], false])
+    for (const bad of [7, [7], [{ ...PANE, idPrefix: 'note:' }]]) assert.deepEqual(read(bad), [undefined, true])
   })
 })
 

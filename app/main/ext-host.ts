@@ -121,7 +121,7 @@ export class MainExtensionHost {
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extensions:external-sync', (e: { returnValue?: unknown }) => {
       e.returnValue = [
-        ...this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}) })),
+        ...this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}), ...(x.former ? { former: manifestData(x.former) } : {}) })),
         ...this.removed.map((m): WindowExtension => ({ manifest: manifestData(m), digest: '', style: false, removed: true })),
       ]
       deps.external?.windowAsked()

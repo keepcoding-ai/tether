@@ -13,8 +13,8 @@ import type { ExtensionManifest } from '../../extensions/types.ts'
 import { manifestProblems, wholeManifest, type ManifestProblem } from '../../app/shared/ext-manifest.ts'
 import { HOST_FILE } from '../../app/shared/external-ext.ts'
 import {
-  EXTENSIONS_DIR, INSTALLED_FILE, isDigest, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, withoutPrevious,
-  type InstalledEntry, type RegistryContent, type RemovedEntry,
+  EXTENSIONS_DIR, formerPanesOf, INSTALLED_FILE, isDigest, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, withoutPrevious,
+  type InstalledEntry, type PaneIdentity, type RegistryContent, type RemovedEntry,
 } from '../../app/shared/installed-extensions.ts'
 import type { Executor } from '../exec/executor.ts'
 import { isContent, realFileIn } from './installed-extensions.ts'
@@ -28,6 +28,8 @@ const MAX_MANIFEST_BYTES = 1024 * 1024
 const SKIPPED: readonly string[] = ['.git', 'node_modules']
 /** Its files are ESM, whatever a package.json above the tether's home says. */
 const PACKAGE_TEXT = '{"type":"module"}'
+/** Every pane the builds of an extension declared, as its entry knows them. */
+const panesOf = (e: InstalledEntry): readonly PaneIdentity[] => [...e.paneTypes, ...(e.formerPanes ?? [])]
 /** A rename Windows refuses while something (an antivirus) still reads the files just written. */
 const BUSY: readonly string[] = ['EPERM', 'EBUSY', 'EACCES']
 const RENAME_PAUSES_MS = [50, 100, 200, 400, 800]
@@ -241,6 +243,9 @@ export class ExtensionFolder {
       paneTypes: (manifest.contributes?.paneTypes ?? []).map(({ id, idPrefix, component, tabComponent }) => ({ id, idPrefix, component, tabComponent })),
       version, digest, source, installedAt: new Date(this.now()).toISOString(), files,
     }
+    const left = reg.removed.find(r => r.id === id)
+    const former = formerPanesOf(entry.paneTypes, current ? panesOf(current) : left?.paneTypes ?? [])
+    if (former.length) entry.formerPanes = former
     const previous = current && current.digest !== digest ? withoutPrevious(current) : current?.previous
     if (previous && previous.digest !== digest) entry.previous = previous
     await mkdir(join(this.base, id), { recursive: true })
@@ -268,7 +273,9 @@ export class ExtensionFolder {
     const manifest = await this.isIntact(before) ? await this.manifestOf(before) : undefined
     if (!manifest) throw new InstallError('Os arquivos da versão anterior sumiram ou mudaram. Nada foi trocado.')
     if (manifestProblems(manifest).length) throw new InstallError('A versão anterior não serve para este Tether. Nada foi trocado.')
-    const entry = { ...before, previous: withoutPrevious(current) }
+    const { formerPanes: _formerPanes, ...build } = before
+    const former = formerPanesOf(before.paneTypes, panesOf(current))
+    const entry: InstalledEntry = { ...build, ...(former.length ? { formerPanes: former } : {}), previous: withoutPrevious(current) }
     await this.put(reg, id, entry)
     return { entry, manifest }
   }
@@ -284,7 +291,7 @@ export class ExtensionFolder {
     }
     // Panes of an id that is the product's are the product's.
     const left: RemovedEntry | undefined = entry && !this.deps.taken.has(id)
-      ? { id, displayName: entry.displayName, version: entry.version, hosts: entry.hosts, paneTypes: entry.paneTypes, removedAt: new Date(this.now()).toISOString() }
+      ? { id, displayName: entry.displayName, version: entry.version, hosts: entry.hosts, paneTypes: panesOf(entry), removedAt: new Date(this.now()).toISOString() }
       : undefined
     await this.put(reg, id, undefined, left)
   }
