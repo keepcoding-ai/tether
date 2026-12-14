@@ -79,6 +79,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.pad-answer': 'pad-row',
   'issues.pad-reopen': 'pad-row',
   'issues.pad-open-tab': 'pad-row',
+  'issues.pad-tab': 'pad-row',
   'issues.pad-new': 'pad',
   'issues.pad-wf-new': 'pad',
   'issues.pad-wf-rename': 'pad-wf',
