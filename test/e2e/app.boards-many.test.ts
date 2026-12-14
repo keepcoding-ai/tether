@@ -170,7 +170,7 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await until((s) => s.many.pick?.kind === 'tag')
     assert.deepEqual((await many()).pick.rows[0], 'x:2', 'only one of the two has it: the half state, first')
     await page.keyboard.press('Enter')
-    await until((s) => !s.many.busy && /Etiqueta “x” posta em “Teclado novo”/.test(s.many.note || ''))
+    await until((s) => !s.many.busy && /Etiqueta “x” posta em “#\d+ Teclado novo”/.test(s.many.note || ''))
     assert.deepEqual(await tagsOf(2), ['x'])
     await until((s) => s.many.pick?.rows[0] === 'x:1')
     await page.keyboard.press('Enter')

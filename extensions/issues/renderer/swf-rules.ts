@@ -5,6 +5,7 @@ import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import { WORKFLOW_LIST_ID, WORKFLOW_PREFIX } from '../manifest.ts'
 import { workflowUrl } from '../rules.ts'
+import { issueTitled } from '../words.ts'
 import { plural } from './view-rules.ts'
 
 // ---- the pane ----------------------------------------------------------------------------------
@@ -132,8 +133,8 @@ export const listRow = (w: ListItem): { id: string; name: string; line: string; 
 
 // ---- apply: the issues to pick -----------------------------------------------------------------
 
-/** One open issue as the pick lists it: its title and its number. */
-export const issueChoice = (s: { id: string; title: string; number: number }): { value: string; label: string; detail: string } => ({ value: s.id, label: s.title, detail: `#${s.number}` })
+/** One open issue as a pick lists it: its number and title. */
+export const issueChoice = (s: { id: string; title: string; number: number }): { value: string; label: string } => ({ value: s.id, label: issueTitled(s) })
 
 export const APPLY_EMPTY = 'Nenhuma issue aberta. Abra uma issue e aplique o workflow nela pelo ⋯.'
 
@@ -153,4 +154,12 @@ export function removeDialog(name: string): DialogSpec {
     ],
     defaultChoice: REMOVE_KEEP,
   }
+}
+
+/**
+ * The rows of a menu that has no tab around it (the pad's detail), with the one that ends the act declared as the menu's close row
+ * (`sameAs`, the way the core already understands): "Ações rápidas…" then stands before it, as it does before the tab's own close.
+ */
+export function closingRow<R extends 'sep' | { id: string }>(rows: readonly R[], id: string): (R | (R & { sameAs: 'pane.close' }))[] {
+  return rows.map((r) => (r !== 'sep' && (r as { id: string }).id === id ? { ...(r as object), sameAs: 'pane.close' as const } as R & { sameAs: 'pane.close' } : r))
 }

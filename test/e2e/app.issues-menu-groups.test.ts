@@ -2,13 +2,14 @@
 // app's own tetherd, no LLM, only the kit's seeded data. It opens each changed menu and the channel's, in the dark and in the light theme,
 // and saves what the person sees to C:/atrium/.tmp/menu-groups-shots/ (`<name>-dark.png`, `<name>-light.png`):
 //   issue-more, issue-right (the issue's tab), issue-people, issue-sleep, issue-folder (the ⋯ with that submenu open), issue-pad-row (the
-//   menu of the issue's row in the pad), issue-item (a deliverable's menu), issue-closed, workflow-more, workflow-right, issue-channel.
+//   menu of the issue's row in the pad), issue-item (a deliverable's menu), issue-closed, issue-channel, workflow-more (the pad's detail).
 // What it asserts, by row id (never by a word), and prints to the log:
 //   1. the ⋯, the header's right click and the tab's right click start with the heading "Dono: … · para …" and then read the same rows:
-//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow › |
+//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow (a group of one row is drawn as that row) |
 //      Novo ›, Dormir ›, Pasta e link › | Ações rápidas… | Fechar a issue, Fechar; the close is last, no separator leads, trails or doubles;
-//   2. a shared workflow's tab: Editar, Aplicar numa issue, Discutir | Pasta e link › | Apagar, Fechar;
-//   3. the pad's row: its own rows on top, then the same groups, and no Mover…; the closed issue has Reabrir and no Fechar a issue.
+//   2. a shared workflow's ⋯ in the pad's detail (a link opens it there, never as a tab): Editar, Aplicar numa issue, Discutir | Pasta e link › | Apagar;
+//   3. the pad's row: its own rows on top, then the same groups, and no Mover…; "Ações rápidas…" before "Fechar a issue", the last row; the closed issue has Reabrir and no Fechar a issue.
+// The collapsed groups are drawn with the id `group:<label>` (Pessoas, Canal, Mesa, Workflow, Novo, Dormir, Pasta e link, Guia); one with a single row is that row.
 // Run alone: node --test test/e2e/app.issues-menu-groups.test.ts   (TETHER_* unset; one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,6 +35,9 @@ const kidsOf = (page: Page, rowId: string): Promise<string[]> => page.evaluate((
   const li = [...document.querySelectorAll('#ctx-menu > li.sub')].find((l: any) => l.dataset.rowId === id) as any
   return li ? [...li.querySelectorAll(':scope > ul.submenu > li')].map((k: any) => (k.classList.contains('sep') || k.getAttribute('role') === 'separator' ? '|' : k.classList.contains('hd') ? `# ${k.textContent}` : (k.dataset.rowId ?? k.className))) : []
 }, rowId)
+
+/** A right click menu starts with its strip of pinned actions ('ctx-strip', '|'): left out, to read it as the ⋯ reads. */
+const noStrip = (rows: readonly string[]): string[] => (rows[0] === 'ctx-strip' ? rows.slice(rows[1] === SEP ? 2 : 1) : [...rows])
 
 /** The rows cut in blocks at each separator. */
 const blocks = (rows: readonly string[]): string[][] => rows.reduce<string[][]>((out, r) => { if (r === SEP) out.push([]); else out[out.length - 1]!.push(r); return out }, [[]])
@@ -74,7 +78,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     const desk: string = await page.evaluate(() => window.__tether.activeDesk())
     await ask(page, 'issues', 'desk', { issue: open.id, desk })
     const saved = await ask<any>(page, 'issues', 'workflow', { op: 'save', text: '# Revisão\nComo revisamos\n- Ler o diff\n- Rodar os testes' })
-    const sharedId = /w_[^"\s\\]+/.exec(JSON.stringify(saved))?.[0]
+    const sharedId = /\bw_[0-9a-z]+/.exec(JSON.stringify(saved))?.[0]
     assert.ok(sharedId, `the shared workflow's id is in the answer of save: ${JSON.stringify(saved).slice(0, 300)}`)
     await ask(page, 'issues', 'workflow', { op: 'apply', issue: open.id, shared: sharedId })
 
@@ -96,7 +100,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     const ISSUE_BLOCKS = [
       ['issues.rename', 'tab.emblem', 'tab.peek', 'issues.move'],
       ['issues.discuss', 'issues.discuss-other'],
-      ['issues.tags', 'issues.people', 'issues.channel', 'issues.desk', 'issues.workflow'],
+      ['issues.tags', 'group:Pessoas', 'group:Canal', 'group:Mesa', 'issues.wf-apply'],
       ['group:Novo', 'group:Dormir', 'group:Pasta e link'],
       ['menu.quick-actions'],
       ['issues.close', 'tab.close'],
@@ -111,11 +115,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       assert.equal(rows.at(-2), 'issues.close', `${what}: Fechar a issue right before it`)
     }
 
-    // ---- the workflow's tab, before the pad exists (a link opens the pad's own detail when the pad is there) ----
-    await follow(app, `tether://workflow/${sharedId}`)
-    await page.waitForFunction(i => window.__tether.panelIds().includes(`workflow:${i}`), sharedId, { timeout: 20_000 })
-    const wfPane = page.locator(`.sw-pane[data-workflow="${sharedId}"]`)
-    await wfPane.locator('.wf .wf-it[data-k="rule"]').first().waitFor()
+    // ---- the issues as tabs, while the pad does not exist yet (the workflow's link opens the pad's own detail, last) ----
     await openIssue(open.id)
     await openIssue(closed.id)
 
@@ -129,7 +129,9 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       await page.waitForFunction(() => !document.getElementById('ctx-menu'), undefined, { timeout: 3000 }).catch(() => {})
     }
     const soft = (what: string, fn: () => void): void => { try { fn() } catch (e) { failures.push(`[${theme}] ${what}: ${(e as Error).message.split('\n').slice(0, 6).join(' / ')}`) } }
-    const WF_BLOCKS = [['tab.emblem', 'tab.peek', 'issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['group:Pasta e link'], ['issues.swf-remove', 'tab.close']]
+    // In the pad the workflow's menu has no tab rows (no emblem, peek or close of a tab).
+    // (the group of one, Pasta e link, is its row: Copiar link.)
+    const WF_BLOCKS = [['issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['issues.swf-copy'], ['issues.swf-remove']]
 
     for (const t of ['dark', 'light'] as const) {
       theme = t
@@ -142,17 +144,17 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       await pane.locator('.is-t').waitFor()
       let more: string[] = []
       await step('⋯ and its submenus', async () => {
-        await pane.locator('.ab-more').first().click()
+        await pane.locator('.ab-more').first().click({ timeout: 10_000 })
         more = await menu()
         await shoot('issue-more', theme)
         console.log(`${theme} ⋯: ${more.join(' ')}`)
         soft('⋯', () => checkOpenIssue(more, '⋯'))
         for (const [sub, shot, kids] of [
-          ['issues.people', 'issue-people', ['issues.owner', 'issues.to']],
+          ['group:Pessoas', 'issue-people', ['issues.owner', 'issues.to']],
           ['group:Dormir', 'issue-sleep', ['issues.suspend', 'issues.hibernate']],
           ['group:Pasta e link', 'issue-folder', ['issues.copy-link', 'issues.activity']],
           ['group:Novo', undefined, ['issues.mine', 'issues.attach']],
-          ['issues.channel', undefined, ['issues.channel-swap', 'issues.channel-unlink']],
+          ['group:Canal', undefined, ['issues.channel-swap', 'issues.channel-unlink']],
         ] as const) {
           await hoverSub(sub)
           const inside = await kidsOf(page, sub)
@@ -165,15 +167,15 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       // ---- the header's right click and the tab's right click: the same rows ----
       let head: string[] = []
       await step('header right click', async () => {
-        await pane.locator('.is-head .is-t').first().click({ button: 'right' })
-        head = await menu()
+        await pane.locator('.is-head .is-t').first().click({ button: 'right', timeout: 10_000 })
+        head = noStrip(await menu())
         console.log(`${theme} header right: ${head.join(' ')}`)
         soft('header right click', () => checkOpenIssue(head, 'header right click'))
         soft('header right click = ⋯', () => assert.deepEqual(head, more))
       })
       await step('tab right click', async () => {
-        await tabOf(`issue:${open.id}`).click({ button: 'right' })
-        const right = await menu()
+        await tabOf(`issue:${open.id}`).click({ button: 'right', timeout: 10_000 })
+        const right = noStrip(await menu())
         await shoot('issue-right', theme)
         console.log(`${theme} tab right: ${right.join(' ')}`)
         soft('tab right click', () => checkOpenIssue(right, 'tab right click'))
@@ -183,10 +185,10 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       // ---- 2. a menu of an item: the deliverable the person confers ----
       await step('item menu', async () => {
         const item = pane.locator('.is-it[data-id^="d"]').first()
-        await item.waitFor()
+        await item.waitFor({ timeout: 10_000 })
         await item.scrollIntoViewIfNeeded()
-        await item.click({ button: 'right', position: { x: 8, y: 8 } })
-        const itemRows = await menu()
+        await item.click({ button: 'right', position: { x: 8, y: 8 }, timeout: 10_000 })
+        const itemRows = noStrip(await menu())
         await shoot('issue-item', theme)
         console.log(`${theme} item (deliverable): ${itemRows.join(' ')}`)
         soft('item menu', () => {
@@ -200,8 +202,8 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       await step('closed issue ⋯', async () => {
         await activate(`issue:${closed.id}`)
         const done = issuePane(CLOSED_TITLE)
-        await done.locator('.is-t').waitFor()
-        await done.locator('.ab-more').first().click()
+        await done.locator('.is-t').waitFor({ timeout: 10_000 })
+        await done.locator('.ab-more').first().click({ timeout: 10_000 })
         const closedRows = await menu()
         await shoot('issue-closed', theme)
         console.log(`${theme} closed ⋯: ${closedRows.join(' ')}`)
@@ -213,36 +215,15 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
         })
       })
 
-      // ---- 4. the shared workflow's tab: the ⋯ and the right click ----
-      const wfRead = (what: string, rows: string[]): void => {
-        soft(what, () => {
-          tidy(rows, what)
-          assert.deepEqual(blocks(rows.filter(r => !r.startsWith('# ') && r !== 'menu.quick-actions')).filter(b => b.length > 0), WF_BLOCKS, `${what}: the blocks`)
-        })
-      }
-      await step('workflow ⋯', async () => {
-        await activate(`workflow:${sharedId}`)
-        await wfPane.locator('.ab-more').first().click()
-        const rows = await menu()
-        await shoot('workflow-more', theme)
-        console.log(`${theme} workflow ⋯: ${rows.join(' ')}`)
-        wfRead('workflow ⋯', rows)
-      })
-      await step('workflow right click', async () => {
-        await tabOf(`workflow:${sharedId}`).click({ button: 'right' })
-        const rows = await menu()
-        await shoot('workflow-right', theme)
-        console.log(`${theme} workflow right: ${rows.join(' ')}`)
-        wfRead('workflow right click', rows)
-      })
-
       // ---- 5. the issue's row in the pad ----
       await step('pad row', async () => {
-        if ((await page.locator('.ip-pad').count()) === 0) await page.click('button.sb-icon[data-pad="issues.list"]')
-        await page.locator('.ip-pad .ip-row').first().waitFor({ timeout: 20_000 })
+        if ((await page.locator('.ip-pad').count()) === 0) await page.click('button.sb-icon[data-pad="issues.list"]', { timeout: 10_000 })
+        // Leaving the workflow's detail (the light round) goes back to the "workflows" view: the issues' rows are hidden until "issues" is chosen.
+        await page.locator('.ip-pad .ip-flip [data-a="side"][data-v="issues"]').click({ timeout: 10_000 })
+        await page.locator('.ip-pad .ip-row').first().waitFor({ timeout: 10_000 })
         const row = page.locator('.ip-list .ip-row').filter({ hasText: OPEN_TITLE }).first()
         await row.hover()
-        await row.locator('[data-a="menu"]').click({ force: true })
+        await row.locator('[data-a="menu"]').first().click({ force: true, timeout: 10_000 })
         const padRows = await menu()
         await shoot('issue-pad-row', theme)
         console.log(`${theme} pad row: ${padRows.join(' ')}`)
@@ -251,18 +232,40 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
           assert.ok(padRows.includes('issues.pad-open-tab'), 'the pad row has its own Abrir em guia')
           assert.ok(padRows.indexOf('issues.pad-open-tab') < padRows.indexOf('issues.rename'), 'its own rows are on top, the issue\'s after')
           assert.equal(padRows.includes('issues.move'), false, 'no Mover… in the pad\'s row')
-          for (const id of ['issues.tags', 'issues.people', 'issues.channel', 'issues.workflow', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
+          for (const id of ['issues.tags', 'group:Pessoas', 'group:Canal', 'issues.wf-apply', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'group:Guia', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
+          assert.ok(padRows.indexOf('group:Guia') === padRows.indexOf('issues.pad-open-tab') + 1, 'pad row: Guia › right below Abrir em guia')
           assert.equal(padRows.at(-1), 'issues.close', 'pad row: Fechar a issue is last')
+          assert.ok(padRows.indexOf('menu.quick-actions') < padRows.indexOf('issues.close'), 'pad row: Ações rápidas… before Fechar a issue')
         })
       })
 
       // ---- the channel's, to compare ----
       await step('channel ⋯', async () => {
         await page.evaluate((id) => window.__tether.ext.channels.run('channels.open', { channel: id }), channelId)
-        await page.locator(`.ch-pane[data-channel="${channelId}"] .ch-head .ab-more`).click()
+        await page.locator(`.ch-pane[data-channel="${channelId}"] .ch-head .ab-more`).click({ timeout: 10_000 })
         await page.locator('#ctx-menu').waitFor()
         await shoot('issue-channel', theme)
         console.log(`${theme} channel ⋯: ${(await drawn(page)).join(' ')}`)
+      })
+
+      // ---- the shared workflow, LAST: a link opens it as the pad's detail (never a tab); its ⋯ is the bar of that detail ----
+      await step('workflow ⋯ (pad detail)', async () => {
+        await follow(app, `tether://workflow/${sharedId}`)
+        await page.waitForFunction((i) => window.__tether.ext.issues.issuesPad()?.detail?.id === i, sharedId, { timeout: 10_000 })
+        const wfPane = page.locator(`.sw-pane[data-workflow="${sharedId}"]`)
+        await wfPane.locator('.ab-more').first().click({ timeout: 10_000 })
+        const rows = await menu()
+        await shoot('workflow-more', theme)
+        console.log(`${theme} workflow ⋯: ${rows.join(' ')}`)
+        soft('workflow ⋯', () => {
+          tidy(rows, 'workflow ⋯')
+          assert.deepEqual(blocks(rows.filter(r => !r.startsWith('# ') && r !== 'menu.quick-actions')).filter(b => b.length > 0), WF_BLOCKS, 'workflow ⋯: the blocks')
+          assert.equal(rows.at(-1), 'issues.swf-remove', 'workflow ⋯: Apagar is last')
+          assert.ok(rows.indexOf('menu.quick-actions') < rows.indexOf('issues.swf-remove'), 'workflow ⋯: Ações rápidas… before Apagar')
+        })
+        await close()
+        await page.locator('.pad-crumb-back').first().click({ timeout: 10_000 })
+        await page.waitForFunction(() => window.__tether.ext.issues.issuesPad()?.mode !== 'detail', undefined, { timeout: 10_000 })
       })
     }
     assert.deepEqual(failures, [], `${failures.length} expectation(s) failed (every shot was still taken):\n${failures.join('\n')}`)

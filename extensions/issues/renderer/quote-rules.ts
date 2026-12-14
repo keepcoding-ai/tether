@@ -5,7 +5,7 @@ import { derivePlan } from '../plan-walk.ts'
 import { ITEM_ID_RE, listOf } from '../rules.ts'
 import type { IssueDocument, List, PlanState } from '../schema.ts'
 // One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
-import { DELIVERABLE_STATE_NAME, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
 import { coverVision } from '../vision-rules.ts'
 import { isTopicId, visionOf } from './vision-view-rules.ts'
 
@@ -91,7 +91,7 @@ const cut = (t: string): string => { const one = t.replace(/\s+/g, ' ').trim(); 
 
 /** The quote of the issue (no `item`) or of one of its items; `undefined` when the item is not in the issue. */
 export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefined {
-  const head = `#${doc.summary.number}`
+  const head = issueNo(doc.summary.number)
   if (item === undefined) return { head, text: cut(doc.summary.title), state: STAGE_NAME[doc.summary.stage], tip: doc.summary.title }
   const q = doc.questions.find((x) => x.id === item)
   if (q) return { head: `${head} · ${item}`, text: cut(q.text), state: q.state === 'open' ? 'aberta' : QUESTION_STATE.answered, tip: q.text }

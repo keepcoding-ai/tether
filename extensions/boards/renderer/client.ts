@@ -234,8 +234,8 @@ export class BoardsClient {
   /** What is chosen in the list now, for the agents' "essas": one short message per change of the choice; a failure is not the person's problem. */
   choice(id: string, ids: string[], n: number): void { this.ask('choice', { id, ids, n }).catch(() => {}) }
   /** What delivered issues that left the cut are now (read once each, for the quiet line). */
-  async handState(ids: string[]): Promise<{ id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[]> {
-    return (await this.ask<{ issues: { id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[] }>('handstate', { ids })).issues
+  async handState(ids: string[]): Promise<{ id: string; number: number; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[]> {
+    return (await this.ask<{ issues: { id: string; number: number; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[] }>('handstate', { ids })).issues
   }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
   async watch(id: string, owner: object = this): Promise<void> {

@@ -3,6 +3,7 @@
 // the node as it is. No requests: the pane gives the click.
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { issueNo, issueSpoken, issueTitled, planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -26,6 +27,7 @@ export function whenWord(iso: string, now: number): { text: string; title: strin
 export type NowKind = 'doing' | 'blocked' | 'check'
 export interface CardView {
   id: string
+  number: number
   title: string
   /** What waits for the person ("2 perguntas, 1 entrega"). */
   waits: string | undefined
@@ -46,14 +48,27 @@ export function cardView(s: Summary, now: number): CardView {
   const conf = open && s.to !== 'user' && s.delivered > 0 ? s.delivered : 0
   const doing: CardView['now'] = !open ? undefined
     : s.now ? { kind: 'doing', text: s.now }
-      : s.counts.blocked > 0 ? { kind: 'blocked', text: plural(s.counts.blocked, 'travada', 'travadas') }
+      : s.counts.blocked > 0 ? { kind: 'blocked', text: planStateCount('blocked', s.counts.blocked) }
         : conf > 0 ? { kind: 'check', text: `${s.toName} confere ${plural(conf, 'entrega', 'entregas')}` }
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono',
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono',
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
+}
+
+/**
+ * The button that opens an issue: the number first (grey, never cut), a space, the title. One inline run, so the clamp and the
+ * ellipsis cut the end of the title; the label says the issue once to a reader; the tip names it with its number.
+ */
+export function titleButton(cls: string, v: { number: number; title: string }): HTMLButtonElement {
+  const b = el('button', cls)
+  b.type = 'button'
+  b.append(el('span', 'bd-no', issueNo(v.number)), document.createTextNode(` ${v.title}`))
+  b.setAttribute('aria-label', issueSpoken(v))
+  b.title = `${issueTitled(v)}\nClique: abrir a issue`
+  return b
 }
 
 export const cardSig = (v: CardView): string => JSON.stringify(v)
@@ -63,9 +78,7 @@ export function buildCard(v: CardView): HTMLElement {
   const card = el('article', 'bd-card')
   card.dataset.open = v.id
   const h = el('h4')
-  const t = el('button', 'bd-t', v.title)
-  t.type = 'button'
-  t.title = `${v.title}\nClique: abrir a issue`
+  const t = titleButton('bd-t', v)
   h.append(t)
   card.append(h)
   if (v.waits) {

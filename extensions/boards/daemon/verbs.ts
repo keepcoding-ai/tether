@@ -8,6 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { inputSchemaOf } from '../../issues/daemon/json-schema.ts'
+import { STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, STAGES, type Filter } from '../filter-rules.ts'
 import { VERB_NS } from '../manifest.ts'
 import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
@@ -30,7 +31,6 @@ const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link. L
 const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
-const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
 const nameOfSlot = (c: ops.BoardsCtx) => (slot: string): string => c.names?.(slot) ?? slot
 const filterLine = (c: ops.BoardsCtx, b: BoardRecord): string => lineOf(b.filter, nameOfSlot(c))
 const linkOf = (id: string): string => boardUrl(id)
@@ -92,7 +92,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
     async run(c, a) {
       const b = boardOf(c, a.board)
       const counts = await ops.countsOf(c, b)
-      const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_NAME[s]} ${counts[s]}`)
+      const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_MANY[s]} ${counts[s]}`)
       const handed = await ops.handCount(c, b)
       const ch = c.focus?.chosenIn(b.id)
       const chosenText = ch && ch.n <= 20 ? await ops.chosenNumbers(c, ch.ids) : ''

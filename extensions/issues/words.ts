@@ -14,6 +14,22 @@ export const ISSUE_WORD = { one: 'issue', many: 'issues', gender: 'f' } as const
 /** "1 issue" / "3 issues". */
 export const issueCount = (n: number): string => `${n} ${n === 1 ? ISSUE_WORD.one : ISSUE_WORD.many}`
 
+/** The issue's number as the person reads it: "#16". The one place that writes it. */
+export const issueNo = (n: number): string => `#${n}`
+/** The number and the title in one plain text ("#16 Título"), where the number cannot have a look of its own (a tab, a menu, a picker, a notice). */
+export const issueTitled = (s: { number: number; title: string }): string => `${issueNo(s.number)} ${s.title}`
+/** The same for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
+export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${s.number}: ${s.title}`
+
+/** The tip of the sign on a pad's row whose issue has its tab open. */
+export const TAB_OPEN_TIP = 'Já aberta numa guia'
+/** The pad's submenu with what the issue's tab can do. */
+export const TAB_MENU_NAME = 'Guia'
+
+/** The singulars of a table of [one, many]. */
+const singulars = <K extends string>(table: Readonly<Record<K, readonly [string, string]>>): Readonly<Record<K, string>> =>
+  Object.fromEntries(Object.entries<readonly [string, string]>(table).map(([k, [one]]) => [k, one])) as Record<K, string>
+
 // ---- the moment of the issue ----------------------------------------------------------------------------------------
 
 /** The moment of an issue (its `stage`), as one issue says it. */
@@ -32,7 +48,7 @@ export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> 
   planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['travado', 'travados'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
 }
 /** The state of a plan item, in the singular. */
-export const STATE_WORD: Readonly<Record<PlanState, string>> = { planned: 'a fazer', doing: 'fazendo', blocked: 'travado', done: 'feito', parked: 'deixado de lado' }
+export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
 /** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
 export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
 
@@ -41,9 +57,7 @@ export const DELIVERY_STATE: Readonly<Record<DeliverableState, readonly [string,
   planned: ['por entregar', 'por entregar'], delivered: ['espera aval', 'esperam aval'], approved: ['aprovada', 'aprovadas'], returned: ['devolvida', 'devolvidas'],
   parked: ['deixada de lado', 'deixadas de lado'],
 }
-export const DELIVERABLE_STATE_NAME: Readonly<Record<DeliverableState, string>> = {
-  planned: 'por entregar', delivered: 'espera aval', approved: 'aprovada', returned: 'devolvida', parked: 'deixada de lado',
-}
+export const DELIVERABLE_STATE_NAME: Readonly<Record<DeliverableState, string>> = singulars(DELIVERY_STATE)
 /** The state of a deliverable agreeing with `n` ("1 entrega aprovada" is `n === 1`). */
 export const deliveryState = (state: DeliverableState, n: number): string => DELIVERY_STATE[state][n === 1 ? 0 : 1]
 /** "está aprovada", "espera aval": a sentence's way to say a deliverable's state. */

@@ -12,7 +12,7 @@ import type { IssuesClient } from './client.ts'
 import type { IssueBar } from './issue-pane.ts'
 import {
   EMPTY_LIST, editRows, GONE_NEXT, GONE_TEXT, LIST_TITLE, listEditRows, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
-  swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
+  closingRow, swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
 } from './swf-rules.ts'
 import { applyPicked } from './workflow-acts.ts'
 import { gathered, grouped } from './menu-groups.ts'
@@ -94,7 +94,8 @@ abstract class Frame {
   private barRows(paneId: string): ActMenuRow[] {
     const own = this.rows()
     const tab = this.host.tabRows?.(paneId) ?? []
-    if (tab.length === 0) return gathered(own)
+    // No tab (the pad's detail): the workflow's Apagar is the menu's close row, so "Ações rápidas…" stands before it.
+    if (tab.length === 0) return gathered(closingRow(own, SWF_ROW.remove))
     const pins = new Map(own.flatMap((r) => (r !== 'sep' && r.pin ? [[r.id, r.pin] as const] : [])))
     const keep = (rows: readonly ContextMenuEntry[]): ActMenuRow[] => rows.map((r): ActMenuRow => {
       if (r === 'sep') return r

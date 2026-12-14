@@ -11,7 +11,7 @@ import { pauseIssue } from '../../extensions/issues/rules.ts'
 import { MOMENTS, BYS, FILTER_WORD, stateWord, stateOf, chipName } from '../../extensions/issues/renderer/pad-rules.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { headerOf, layoutOf, propsOf, rowOf } from '../../extensions/issues/renderer/view-rules.ts'
-import { DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, deliveryState, planStateCount } from '../../extensions/issues/words.ts'
+import { DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
 import { PLAN_STATE_NAME } from '../../extensions/issues/plan-walk.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
@@ -76,6 +76,14 @@ function full(): Scene {
   s.issue.desk = 'd_obra'
   return s
 }
+
+describe('the number of an issue', () => {
+  test('one place writes it: alone, before a title, and as a screen reader says it', () => {
+    assert.equal(issueNo(16), '#16')
+    assert.equal(issueTitled({ number: 16, title: 'Planta' }), '#16 Planta')
+    assert.equal(issueSpoken({ number: 16, title: 'Planta' }), 'issue 16: Planta')
+  })
+})
 
 describe('the table of words', () => {
   test('one table holds the words, and the tables of the other files come from it', () => {

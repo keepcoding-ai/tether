@@ -25,6 +25,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .is-head.light .is-title { align-items: center; }
 .is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; text-wrap: balance; }
+/* The issue's number before the title, on the title's first line: quiet, and whole at any width. */
+.is-no { flex: none; margin-right: -2px; font-size: 16px; font-weight: 400; line-height: 1.35; color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.is-no:empty { display: none; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-signs, .is-signs-p { display: inline-flex; align-items: center; flex: none; }
 .is-pane .is-dsc, .is-pane .is-signs-p .ab-act { display: grid; place-items: center; width: 22px; min-width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; flex: none; }

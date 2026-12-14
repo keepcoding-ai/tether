@@ -3,6 +3,7 @@
 // pane gives `commit` (which sends `set` with the new filter) and the lists to choose from. A record that carries conditions the
 // screen does not edit keeps it whole: every change starts from the filter as it is.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
+import { PAUSE_MANY, STAGE_MANY } from '../../issues/words.ts'
 import {
   RESTS, STAGES, conds, dirName, momRests, momStages, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Rest, type Stage, type TagHow,
 } from '../filter-rules.ts'
@@ -21,7 +22,7 @@ export const ADD_TITLE = 'Só as issues…'
 export const ADD_LABEL: Record<Cond, string> = {
   me: 'que esperam por você', agent: 'de um agente', tags: 'com uma etiqueta', dir: 'de um projeto', desk: 'de uma mesa', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
 }
-export const STAGE_LABEL: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
+export const STAGE_LABEL: Record<Stage, string> = STAGE_MANY
 
 // ---- the changes -----------------------------------------------------------------------------
 
@@ -174,7 +175,7 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     for (const d of list) rows.push({ id: `boards.pin.${d.id}`, icon: 'push-pin', label: `Fixado em ${d.name}`, checked: ctx.pinned() === d.id, radio: true, dynamic: true, run: () => { ctx.pin(d.id) } })
   } else if (k === 'mom') {
     for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => momStages(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
-    for (const r of RESTS) rows.push(sw(`boards.mom.${r}`, 'pause', r, () => momRests(f()).includes(r), (on) => { ctx.commit(toggleRest(f(), r, on)) }))
+    for (const r of RESTS) rows.push(sw(`boards.mom.${r}`, 'pause', PAUSE_MANY[r], () => momRests(f()).includes(r), (on) => { ctx.commit(toggleRest(f(), r, on)) }))
   } else if (k === 'date') {
     rows.push(choice('boards.date.by', 'circle-half', 'Contando de quando foi', [{ value: 'changed', label: 'mexida' }, { value: 'opened', label: 'aberta' }], () => dateOf(f()).by, (v) => { ctx.commit(setDateBy(f(), v as 'changed' | 'opened')) }))
     const cur = f().date

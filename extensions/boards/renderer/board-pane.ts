@@ -10,6 +10,7 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
+import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
@@ -115,7 +116,7 @@ const setWait = (w: WaitSign, n: number): void => {
   w.num.textContent = String(n)
   w.root.title = `${n} com você`
 }
-const tabLabel = (stage: Stage, n: number, w: number): string => `${stage}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
+const tabLabel = (stage: Stage, n: number, w: number): string => `${STAGE_MANY[stage]}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
@@ -785,7 +786,7 @@ export class BoardPane {
     const done = (): void => { this.handAsking = false; if (!this.disposed && this.feed.visible && this.view() === 'list') this.paintLine() }
     this.host.client.handState(unknown).then((list) => {
       for (const id of unknown) this.handSeen.set(id, null)
-      for (const x of list) this.handSeen.set(x.id, { title: x.title, stage: x.stage, ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
+      for (const x of list) this.handSeen.set(x.id, { number: x.number, title: x.title, stage: x.stage, ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
       done()
     }, () => { for (const id of unknown) this.handSeen.set(id, null); done() })
   }
@@ -801,7 +802,7 @@ export class BoardPane {
       for (const [i, id] of h.ids.slice(0, MENU_MAX).entries()) {
         const l = c.look(id)
         const g = l?.stage === 'closed'
-        rows.push({ id: `boards.hand.${h.agent}.${i}`, icon: g ? 'check' : 'circle-half', label: `${l?.title ?? id}${g ? ' (já foi)' : ''}`, dynamic: true, run: () => { this.host.follow(id) } })
+        rows.push({ id: `boards.hand.${h.agent}.${i}`, icon: g ? 'check' : 'circle-half', label: `${l ? issueTitled(l) : id}${g ? ' (já foi)' : ''}`, dynamic: true, run: () => { this.host.follow(id) } })
       }
       if (h.ids.length > MENU_MAX) rows.push({ heading: `e mais ${h.ids.length - MENU_MAX}` })
     }
@@ -965,7 +966,7 @@ export class BoardPane {
     const first = all.find((s) => s.id === ids[0])
     const word = this.word.trim() !== ''
     const pos = positionText(after, ids, word)
-    const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first?.title ?? ids[0]}”`}`
+    const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first ? issueTitled(first) : ids[0]}”`}`
     const at = this.host.now()
     this.flow.dismissNote()
     this.many.dismissNote()
@@ -1326,7 +1327,7 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? issueTitled(xs[0]!) : plural(xs.length, 'issue', 'issues'),
       placeholder: p.kind === 'tag' ? 'Achar ou criar uma etiqueta' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
@@ -1559,7 +1560,7 @@ export class BoardPane {
     const xs = listOf(this.panelNow(), k)
     if (xs.length === 0) return
     const at = this.menuAt(a, e)
-    const rows: ContextMenuRow[] = xs.slice(0, MENU_MAX).map((s) => ({ id: `boards.open.${s.id}`, icon: 'circle-half', label: s.title, dynamic: true, run: () => { this.host.follow(s.id) } }))
+    const rows: ContextMenuRow[] = xs.slice(0, MENU_MAX).map((s) => ({ id: `boards.open.${s.id}`, icon: 'circle-half', label: issueTitled(s), dynamic: true, run: () => { this.host.follow(s.id) } }))
     if (xs.length > MENU_MAX) rows.push({ heading: `e mais ${xs.length - MENU_MAX}` })
     rows.push('sep', { id: 'boards.as-list', icon: 'list-bullets', label: 'Ver como lista', dynamic: true, run: () => { this.commitLayout({ view: 'list' }) } })
     this.host.menu(at.x, at.y, rows, a)
@@ -1622,15 +1623,15 @@ export class BoardPane {
     section.dataset.stage = stage
     const rail = el('button', 'bd-kr')
     rail.type = 'button'; rail.dataset.act = 'rail'; rail.dataset.stage = stage
-    rail.title = `Abrir ${stage}`
+    rail.title = `Abrir ${STAGE_MANY[stage]}`
     const railCount = el('b', '', '0')
     const rl = el('span', 'bd-rl')
-    rl.append(el('span', `bd-md ${stage}`), el('span', '', stage))
+    rl.append(el('span', `bd-md ${stage}`), el('span', '', STAGE_MANY[stage]))
     const railWait = waitSign()
     rail.append(railCount, rl, railWait.root)
     const h = el('h3', 'bd-kh')
     const count = el('span', 'bd-kn', '0')
-    h.append(el('span', `bd-md ${stage}`), stage, count)
+    h.append(el('span', `bd-md ${stage}`), STAGE_MANY[stage], count)
     const scroll = el('div', 'bd-scroll')
     const cards = el('div', 'bd-cards')
     const empty = el('p', 'bd-kz', 'nenhuma agora')
@@ -1666,7 +1667,7 @@ export class BoardPane {
     const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
-    c.section.setAttribute('aria-label', `${stage}, ${n}`)
+    c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
     const views = shown.map((s) => cardView(s, now))
     this.built += reconcile(c.cards, views, (v) => v.id, cardSig, buildCard).length
     c.empty.hidden = views.length > 0
@@ -1688,7 +1689,7 @@ export class BoardPane {
     if (said === c.said) return
     c.said = said
     setWait(c.railWait, c.w)
-    c.rail.title = `Abrir ${c.stage}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    c.rail.title = `Abrir ${STAGE_MANY[c.stage]}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
     if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 
@@ -1752,7 +1753,7 @@ export class BoardPane {
         button.setAttribute('role', 'tab')
         const count = el('span', 'bd-kn', '0')
         const wait = waitSign()
-        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', s), count, wait.root)
+        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', STAGE_MANY[s]), count, wait.root)
         c.tab = { button, count, wait }
         c.st = ''
         c.said = ''

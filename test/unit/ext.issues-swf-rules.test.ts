@@ -95,8 +95,8 @@ describe('the list and the apply pick', () => {
   test('a row is the name, the line and the count', () => {
     assert.deepEqual(listRow({ id: W.id, name: 'Entrega', line: 'Para entregar', rules: 2 }), { id: W.id, name: 'Entrega', line: 'Para entregar', count: '2 regras' })
   })
-  test('an issue to apply to: its title and number', () => {
-    assert.deepEqual(issueChoice({ id: 'i_abc1234', title: 'Ligar a faixa', number: 12 }), { value: 'i_abc1234', label: 'Ligar a faixa', detail: '#12' })
+  test('an issue to apply to: its number and title', () => {
+    assert.deepEqual(issueChoice({ id: 'i_abc1234', title: 'Ligar a faixa', number: 12 }), { value: 'i_abc1234', label: '#12 Ligar a faixa' })
   })
 })
 

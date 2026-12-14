@@ -15,7 +15,7 @@ import { presetPins } from '../../app/shared/actions/preset.ts'
 import { groupId } from '../../app/shared/actions/types.ts'
 import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
 import { DISCUSS_ROW, ITEM_PINS, LINK_ROW, OTHER_ROW, TALK_TEXT } from '../../extensions/issues/renderer/item-strip.ts'
-import { editRows, SWF_ROW, swfRows, type SwfRowSpec } from '../../extensions/issues/renderer/swf-rules.ts'
+import { closingRow, editRows, SWF_ROW, swfRows, type SwfRowSpec } from '../../extensions/issues/renderer/swf-rules.ts'
 import { MAX_LOOSE, ROW_FAMILIES, ROW_GROUPS, gathered, groupOf, grouped, headingOf, inBlocks, tabGroupOf, widestBlock } from '../../extensions/issues/renderer/menu-groups.ts'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { Scene } from './issues-screen-fixture.ts'
@@ -393,3 +393,46 @@ describe('the line over the issue\'s menus', () => {
     assert.ok(!entries().some((r) => r !== 'sep' && 'heading' in r))
   })
 })
+
+describe('the ⋯ the real bar opens, and "Ações rápidas…" before the act that ends', () => {
+  test('the header\'s ⋯ starts with the line: the host\'s bar hands the click to the pane\'s own openMenu (the rig\'s bar did, the app\'s did not)', () => {
+    const text = src('extensions/issues/renderer.ts')
+    assert.ok(!/openMenu: \(x, y, opener, rows\) => \{ ui\.menus\.context\(/.test(text), 'a host bar draws the menu itself and drops what the pane puts over it')
+    assert.equal(text.match(/openMenu: \(x, y, opener, rows\) => \{ o\.openMenu\(x, y, opener, rows as never\) \}/g)?.length, 2, 'the issue\'s bar and the workflow\'s')
+  })
+
+  /** What the core draws of a menu with this surface's marks: main.ts's closeKind and staysLast, and the quick-actions row. */
+  const drawn = (rows: readonly ContextMenuRow[]): string[] => {
+    const ops: MenuTreeOps<ContextMenuItem> = {
+      closeKind: (i) => (i.id === TAB_CLOSE_ID ? 'last' : isCloseRow(i) ? 'close' : undefined),
+      hiddenRow: (children) => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children: children as ContextMenuItem['children'], run }),
+      quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run }),
+      staysLast: (i) => i.danger === true,
+    }
+    const state = { pins: [], starred: [], hidden: [], unpinned: [] } as never
+    return idsOf(menuTree<ContextMenuItem>(rows.filter((r) => r === 'sep' || !('heading' in r)) as ContextMenuItem[], state, ops, { level: 'completo' }).rows)
+  }
+
+  test('the pad row\'s ⋯ (no tab): "Ações rápidas…" stands before "Fechar a issue", which is the last row', async () => {
+    const r = await rigOf(scene())
+    const lines = drawn(gathered(r.pane.menuRows({ tab: false }).filter((x): x is ActMenuRow => x === 'sep' || !('heading' in x))))
+    assert.equal(lines.at(-1), 'issues.close', lines.join(' '))
+    assert.ok(lines.indexOf('menu.quick-actions') > 0 && lines.indexOf('menu.quick-actions') < lines.indexOf('issues.close'), lines.join(' '))
+  })
+
+  test('on a tab the issue\'s close keeps what it was: no core close row of its own, the tab\'s Fechar stays the last', async () => {
+    const r = await rigOf(scene())
+    const close = allRows(r.pane.menuRows()).find((x) => x.id === 'issues.close')
+    assert.ok(close && close.sameAs === undefined)
+  })
+
+  test('the shared workflow\'s ⋯ in the pad (no tab): "Ações rápidas…" stands before "Apagar", the last row', () => {
+    const rows = gathered(closingRow(swfRows('ready', false, false).map((s) => grouped<ActMenuRow>({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}) })), SWF_ROW.remove))
+    const lines = drawn(rows as ContextMenuRow[])
+    assert.equal(lines.at(-1), SWF_ROW.remove, lines.join(' '))
+    assert.ok(lines.indexOf('menu.quick-actions') < lines.indexOf(SWF_ROW.remove), lines.join(' '))
+    const old = drawn(rows.map((x) => (x === 'sep' ? x : { ...x, sameAs: undefined })) as ContextMenuRow[]); assert.ok(old.indexOf('menu.quick-actions') > old.indexOf(SWF_ROW.remove), 'without the declaration it fell after (the defect): ' + old.join(' '))
+  })
+})
+
+const allRows = (rows: readonly ContextMenuRow[]): ContextMenuItem[] => rows.flatMap((r) => (isItem(r) ? [r, ...allRows(r.children ?? [])] : []))
