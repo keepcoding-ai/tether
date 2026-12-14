@@ -293,7 +293,55 @@ describe('a new version of the app', () => {
     assert.equal(settingsText(home), settings)
   })
 
-  test('the installer has nothing of ours that deletes, and its folder is apart from the home', () => {
+  /**
+   * What our customInit does over these variables: its own lines, under NSIS's rules for the few instructions it uses; any
+   * other one fails. The text and the exit code it stops with, or null when it lets the installer go on.
+   */
+  function runCustomInit(nsh: string, env: NodeJS.ProcessEnv, vars: Readonly<Record<string, string>>): { text: string; code: number } | null {
+    const macros = new Map([...nsh.matchAll(/^!macro (\w+)(?: (\w+))?\r?\n(.*?)^!macroend/gms)].map(m => [m[1]!, { param: m[2], body: m[3]! }]))
+    const state = new Map(Object.entries(vars).map(([k, v]) => [k.toLowerCase(), v])) // NSIS names ignore case
+    const value = (token: string): string => token.replace(/^"(.*)"$/s, '$1').replace(/\$\\([rn"])|\$(\w+)/g, (_, esc: string | undefined, name: string) => {
+      if (esc) return esc === 'r' ? '\r' : esc === 'n' ? '\n' : '"'
+      const v = state.get(name.toLowerCase())
+      assert.ok(v !== undefined, `$${name} has a value`)
+      return v
+    })
+    const strCpy = (s: string, max: string, from: string): string => { const rest = s.slice(Number(from)); return max === '' ? rest : rest.slice(0, Number(max)) }
+    let code = 0, text = ''
+    const run = (name: string, arg = ''): boolean => { // true: it quit
+      const macro = macros.get(name)
+      assert.ok(macro, `macro ${name}`)
+      const ifs: boolean[] = []
+      for (const line of macro.body.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'))) {
+        const [op, ...args] = (macro.param ? line.replaceAll(`\${${macro.param}}`, arg) : line).replace(/ # .*$/, '').match(/"(?:\$\\"|[^"])*"|\S+/g)!
+        if (op === '${EndIf}') { ifs.pop(); continue }
+        if (op === '${If}') {
+          assert.ok(args.length === 3 && ['==', '!='].includes(args[1]!), line)
+          ifs.push(ifs.every(Boolean) && (value(args[0]!).toLowerCase() === value(args[2]!).toLowerCase()) === (args[1] === '=='))
+          continue
+        }
+        const on = ifs.every(Boolean), set = (v: string): void => { if (on) state.set(args[0]!.slice(1).toLowerCase(), v) }
+        switch (op) {
+          case 'ReadEnvStr': set(env[args[1]!] ?? ''); break
+          case 'StrCpy': if (on) set(strCpy(value(args[1]!), value(args[2] ?? ''), value(args[3] ?? '0'))); break
+          case 'StrLen': if (on) set(String(value(args[1]!).length)); break
+          case 'MessageBox':
+            assert.deepEqual([args[0], ...args.slice(2)], ['MB_OK|MB_ICONSTOP', '/SD', 'IDOK'])
+            if (on) text = value(args[1]!)
+            break
+          case 'SetErrorLevel': if (on) code = Number(args[0]); break
+          case 'Quit': if (on) return true; break
+          case '!insertmacro': if (on && run(args[0]!, args[1])) return true; break
+          default: assert.fail(`an instruction the installer should not have: ${line}`)
+        }
+      }
+      assert.deepEqual(ifs, [], `${name} closes every If`)
+      return false
+    }
+    return run('customInit') ? { text, code } : null
+  }
+
+  test('the installer has nothing of ours that deletes, its folder is apart from the home, and it stops before an update deletes one', () => {
     const yml = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8').split(/\r?\n/)
     const start = yml.findIndex(l => /^nsis:\s*$/.test(l))
     assert.ok(start >= 0, 'electron-builder.yml has a block nsis')
@@ -301,12 +349,36 @@ describe('a new version of the app', () => {
     const nsis = new Map((end < 0 ? rest : rest.slice(0, end)).flatMap(l => { const m = /^\s+(\w+):\s*(.*?)\s*(?:#.*)?$/.exec(l); return m ? [[m[1]!, m[2]!] as const] : [] }))
     assert.equal(nsis.get('perMachine'), 'false', 'the block was read, and the install is of one user')
     assert.ok([undefined, 'false'].includes(nsis.get('deleteAppDataOnUninstall')))
-    for (const key of ['include', 'script']) assert.equal(nsis.get(key), undefined, key)
+    assert.equal(nsis.get('allowToChangeInstallationDirectory'), 'false', 'nobody picks the home as the folder') // secret-guard:allow (the name of an option)
+    assert.equal(nsis.get('include'), 'scripts/installer.nsh')
+    assert.equal(nsis.get('script'), undefined)
     // electron-builder also takes these by their name alone, from its folder of resources (`build` unless said otherwise).
     assert.ok(!yml.some(l => /^\s+buildResources:/.test(l)), 'the folder of resources is the default one')
     for (const file of ['installer.nsh', 'installer.nsi']) assert.ok(!existsSync(join(ROOT, 'build', file)), file)
 
-    const template = readFileSync(join(ROOT, 'node_modules/app-builder-lib/templates/nsis/multiUser.nsh'), 'utf8')
+    const nsh = readFileSync(join(ROOT, 'scripts/installer.nsh'), 'utf8')
+    assert.equal(nsh.replace(/^!macro .*?^!macroend/gms, '').replace(/^#.*$/gm, '').trim(), '', 'nothing outside its macros')
+    const code = nsh.replace(/^\s*#.*$/gm, '')
+    assert.doesNotMatch(code, /^\s*(?:Delete|RMDir|Rename|File|CopyFiles|CreateDirectory|SetOutPath|WriteUninstaller|Write(?:Reg|INI)\w*|Delete(?:Reg|INI)\w*|FileOpen|FileWrite\w*|Exec\w*|\w+::\w+|!(?!macro\b|macroend\b|insertmacro\b)\w+)\b/im)
+
+    // electron-builder's own order: ours runs with both folders read from the registry, and before the old uninstaller.
+    const templates = join(ROOT, 'node_modules/app-builder-lib/templates/nsis')
+    const sources = new Map(readdirSync(templates, { recursive: true, encoding: 'utf8' }).filter(f => /\.ns[hi]$/.test(f)).map(f => [f.replaceAll('\\', '/'), readFileSync(join(templates, f), 'utf8').replace(/^\s*[#;].*$/gm, '')]))
+    const having = (re: RegExp): string[] => [...sources].filter(([, s]) => re.test(s)).map(([f]) => f).sort()
+    const main = sources.get('installer.nsi')!
+    const order = ['Function .onInit', '!insertmacro initMultiUser', '!insertmacro customInit', 'FunctionEnd', 'Section "install"', '!include "installSection.nsh"', 'SectionEnd']
+    let at = -1
+    for (const line of order) { const next = main.indexOf(line, at + 1); assert.ok(next > at, `installer.nsi: ${line}, after the one before it`); at = next }
+    assert.equal(main.split('!insertmacro customInit').length, 2)
+    assert.ok(!main.slice(main.indexOf(order[0]!), main.indexOf(order[2]!)).includes('FunctionEnd'), 'both are in .onInit')
+    assert.deepEqual(having(/!insertmacro\s+uninstallOldVersion\b/i), ['installSection.nsh'])
+    assert.deepEqual(having(/\bCall\s+uninstallOldVersion\b/i), ['include/installUtil.nsh'])
+    assert.deepEqual(having(/!include\s+"?installSection\.nsh/i), ['installer.nsi'])
+    const init = /^!macro initMultiUser$.*?^!macroend$/ms.exec(sources.get('assistedInstaller.nsh')!.replaceAll('\r\n', '\n'))?.[0] ?? ''
+    for (const [name, root] of [['perMachine', 'HKLM'], ['perUser', 'HKCU']]) assert.ok(init.includes(`ReadRegStr $${name}InstallationFolder ${root} "\${INSTALL_REGISTRY_KEY}" InstallLocation`), name)
+    assert.ok(sources.get('include/installUtil.nsh')!.includes('readReg $installationDir "$rootKey" "${INSTALL_REGISTRY_KEY}" InstallLocation'), 'what it deletes is what was read there')
+
+    const template = sources.get('multiUser.nsh')!
     for (const line of ['StrCpy $0 "$LocalAppData\\Programs"', 'StrCpy $INSTDIR "$0\\${APP_FILENAME}"']) assert.ok(template.includes(line), line)
     assert.ok(yml.includes('productName: tether'), 'the name of the folder')
     const local = 'C:\\Users\\ana\\AppData\\Local'
@@ -317,6 +389,18 @@ describe('a new version of the app', () => {
       const home = defaultTetherHome(env, { platform: 'win32', homedir: 'C:\\Users\\ana' })
       assert.equal(home, `${local}\\tether`)
       assert.deepEqual([holds(folder, home), holds(home, folder)], [false, false])
+
+      const stops = (over: Readonly<Record<string, string>>) => runCustomInit(nsh, env, { PROFILE: 'C:\\Users\\ana', perUserInstallationFolder: '', perMachineInstallationFolder: '', INSTDIR: folder, ...over })
+      assert.equal(stops({}), null, 'a first install')
+      for (const name of ['perUserInstallationFolder', 'perMachineInstallationFolder', 'INSTDIR']) {
+        for (const bad of [home, `${home}\\`, home.toUpperCase(), local, `${local}\\`, 'C:\\Users\\ana', 'C:\\', 'C:']) {
+          const stop = stops({ [name]: bad })
+          assert.ok(stop, `${name} = ${bad}`)
+          assert.equal(stop.code, 2)
+          assert.ok(stop.text.includes(`:\r\n${bad}\r\n`) && stop.text.includes(`copie a pasta ${home} para`), stop.text)
+        }
+        for (const good of ['', folder, `${home}\\app`, `${home}-x`, `${local}\\teth`, 'C:\\Users\\an', 'C:\\Program Files\\tether', 'D:\\']) assert.equal(stops({ [name]: good }), null, `${name} = ${good}`)
+      }
     }
   })
 })
