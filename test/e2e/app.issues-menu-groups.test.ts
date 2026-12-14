@@ -74,7 +74,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     const desk: string = await page.evaluate(() => window.__tether.activeDesk())
     await ask(page, 'issues', 'desk', { issue: open.id, desk })
     const saved = await ask<any>(page, 'issues', 'workflow', { op: 'save', text: '# Revisão\nComo revisamos\n- Ler o diff\n- Rodar os testes' })
-    const sharedId = /w_[^"\s\\]+/.exec(JSON.stringify(saved))?.[0]
+    const sharedId = /\bw_[0-9a-z]+/.exec(JSON.stringify(saved))?.[0]
     assert.ok(sharedId, `the shared workflow's id is in the answer of save: ${JSON.stringify(saved).slice(0, 300)}`)
     await ask(page, 'issues', 'workflow', { op: 'apply', issue: open.id, shared: sharedId })
 
