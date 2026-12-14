@@ -68,6 +68,8 @@ export class FNode {
       if (s.startsWith('.')) return this.classes.includes(s.slice(1))
       const data = /^\[data-([\w-]+)\]$/.exec(s)
       if (data) return camel(data[1]!) in this.dataset
+      const typed = /^([a-z]+)\.([\w-]+)$/.exec(s)
+      if (typed) return this.tag === typed[1] && this.classes.includes(typed[2]!)
       return this.tag === s
     })
   }

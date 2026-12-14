@@ -188,7 +188,7 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.equal(r.line.quick, true)
     assert.deepEqual(Object.keys(r.receipts).sort(), ['B', 'C'])
     assert.deepEqual(delivered.map((d) => d.slot).sort(), ['B', 'C'])
-    assert.match(to('B')[0]!.msg.body, /^quem usa fable\?\n\(broadcast !avisos: responda só ao dono, em UMA linha, pela ferramenta channels_say \(canal "avisos", reply \d+\); só o dono vê a sua resposta;/)
+    assert.match(to('B')[0]!.msg.body, /^quem usa fable\?\n\(broadcast !avisos: antes de responder ou calar, carregue a skill broadcast-reply; responda só ao dono, em UMA linha, pela ferramenta channels_say \(canal "avisos", reply \d+\); só o dono vê a sua resposta;/)
     const view = await ch.round('O', bc, { seq: r.line.seq })
     assert.ok(view.ok)
     assert.deepEqual(view.round.counts, { targets: 2, delivered: 2, read: 2, thinking: 0, replied: 0 }, 'inside: its text is in the pane')

@@ -23,12 +23,15 @@ const conductors = ids.filter(id => id.startsWith('conductor-'))
 type Load = typeof import('../../src/agents/load.ts')
 const { choicesIn }: Load = await import('../../src/agents/load.ts')
 
+// `regency` is off by default, but its daemon half follows `remote` (its manifest's `daemonWhen`) while `channels`, which it
+// requires, is on.
 const CASES: [string, string, string[]][] = [
-  ['no choice', '{}', without('issues', 'efforts', 'regency')],
-  ['flat', '{ "extensions.enabled": ["efforts", 7, "Bad"], "extensions.disabled": ["soul", "pause", "for-agents"] }', without('issues', 'regency', 'soul', 'for-agents', ...conductors)],
-  ['nested', '{ "extensions": { "enabled": ["efforts", 7, "Bad"], "disabled": ["soul", "pause", "for-agents"] } }', without('issues', 'regency', 'soul', 'for-agents', ...conductors)],
+  ['no choice', '{}', without('issues', 'efforts')],
+  ['flat', '{ "extensions.enabled": ["efforts", 7, "Bad"], "extensions.disabled": ["soul", "pause", "for-agents"] }', without('issues', 'soul', 'for-agents', ...conductors)],
+  ['nested', '{ "extensions": { "enabled": ["efforts", 7, "Bad"], "disabled": ["soul", "pause", "for-agents"] } }', without('issues', 'soul', 'for-agents', ...conductors)],
   ['blocked by channels', '{ "extensions": { "enabled": ["efforts", "regency"], "disabled": ["channels"] } }', without('issues', 'efforts', 'regency', 'channels')],
-  ['malformed', '{ "extensions": { "enabled": "efforts", "disabled": { "soul": true } } }', without('issues', 'efforts', 'regency')],
+  ['remote off', '{ "extensions": { "disabled": ["remote"] } }', without('issues', 'efforts', 'regency', 'remote')],
+  ['malformed', '{ "extensions": { "enabled": "efforts", "disabled": { "soul": true } } }', without('issues', 'efforts')],
 ]
 
 describe('daemon extensions by choice', () => {

@@ -50,7 +50,6 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
   'extensions/issues/renderer/pad-rows.ts':'Issues pad: the "…" at the end of a virtual-list row (opens the issue\'s own menu through ui.menus.context in renderer.ts padMenu, the same rows as the tab\'s ⋯, the right-click and the M key; a createActionBar per row would put a ResizeObserver on each row in view)',
   'extensions/search/renderer/widget.ts':'the "…" of the search box toggles the details of the search: no menu',
   'extensions/boards/renderer/list-view.ts': 'Boards list: the "…" at the end of an issue row (opens the row\'s menu through ui.menus.context in board-pane.openRowMenu, the same as the right-click and the M key; a createActionBar per row would put a ResizeObserver on each row of the list)',
-  'app/renderer/door/picker.ts': 'the picker\'s row menu (PickSpec.rowMenu): the "…" at the end of a virtual-list row, out of the Tab order, opening the row\'s menu through the asking extension\'s ui.menus.context, the same as Shift+F10 and the right-click; a createActionBar per row would put a ResizeObserver on each row in view',
   'app/renderer/pane-tab.ts': 'an accordion bar\'s own "…" (one per tab, shown on hover only in an accordion): opens the pane\'s menu through host.showMenu, the same as the right-click; a bar per tab would put a ResizeObserver on every tab',
 }
 

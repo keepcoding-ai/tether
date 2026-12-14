@@ -15,6 +15,9 @@ export function memberSurface(strip: boolean): ContextMenuSurface {
   return { menu: MEMBER_MENU, preset: true, label: MEMBER_SURFACE_LABEL, ...(strip ? {} : { strip: false }) }
 }
 
+/** The pins that act with the members' box open: a toggle that opens nothing and that the same button takes back (the box's row shows it). */
+export const MEMBER_IN_PLACE: ReadonlySet<string> = new Set(['channels.mute', 'channels.deafen'])
+
 /** The stable row ids the bar's buttons carry (`data-id`), mapped to the `data-act` the pane and its tests know them by. */
 export const MEMBER_ACT_OF_ROW: Readonly<Record<string, string>> = {
   'channels.mute': 'mute', 'channels.deafen': 'deafen', 'channels.remove': 'remove', 'channels.talk': 'talk',
