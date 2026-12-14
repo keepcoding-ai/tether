@@ -2,11 +2,12 @@
 // holds for each state, the name a new channel takes, and what "Discutir" quotes. No DOM, no clock, no requests: the callers hand in
 // the summaries and the channels' feed, and what is drawn or asked is theirs.
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
-import { issueUrl } from '../rules.ts'
+import { issueUrl, USER } from '../rules.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
+import { itemFacts } from './quote-rules.ts'
 
-/** A channel as the issue's screen needs it: its room and whether it is closed (the feed's `list`). */
-export interface ChannelInfo { id: string; name: string; closed?: unknown }
+/** A channel as the issue's screen needs it: its room, whether it is closed and how many agents are in it (the feed's `list`). */
+export interface ChannelInfo { id: string; name: string; closed?: unknown; members?: number }
 
 /** The most letters of an item's text in a quote's label. */
 const LABEL_TEXT_MAX = 40
@@ -58,26 +59,28 @@ export function channelNameFor(s: Pick<Summary, 'number' | 'title'>): string {
 
 // ---- discuss ---------------------------------------------------------------------------------
 
-/** The text of an item of the document (a question, a deliverable, a plan item or one of the person's own), or undefined. */
-export function itemText(doc: IssueDocument, id: string): string | undefined {
-  return doc.questions.find((x) => x.id === id)?.text ?? doc.deliverables.find((x) => x.id === id)?.text
-    ?? doc.plan.find((x) => x.id === id)?.text ?? doc.yours.find((x) => x.id === id)?.text
-    ?? doc.workflow?.find((x) => x.id === id)?.text ?? doc.dev?.find((x) => x.id === id)?.text
-}
-
 const shorten = (t: string): string => { const one = t.replace(/\s+/g, ' ').trim(); return one.length > LABEL_TEXT_MAX ? `${one.slice(0, LABEL_TEXT_MAX - 1)}…` : one }
 
-/** The issue itself, quoted: `issue#12`, the address "Copiar link" gives and the title. */
-export const issueQuote = (s: Pick<Summary, 'id' | 'number' | 'title'>): OutsideQuote => ({ label: issueRef(s), link: issueUrl(s.id), text: s.title })
+/** Whom a citation speaks to by itself: the agent that runs the issue (the person's own has nobody to address). */
+const addressee = (s: Pick<Summary, 'owner'>): { to: string } | Record<string, never> => (s.owner !== undefined && s.owner !== USER ? { to: s.owner } : {})
 
-/** What "Discutir" puts in the channel's box: the issue (its title) or one of its items (its text), with the address "Copiar link" gives. */
+/** The issue itself, quoted: `issue#12`, the address "Copiar link" gives and the title. */
+export const issueQuote = (s: Pick<Summary, 'id' | 'number' | 'title' | 'owner'>, state?: { state: string; tone?: 'good' | 'warn' }): OutsideQuote =>
+  ({ label: issueRef(s), link: issueUrl(s.id), text: s.title, card: { title: s.title, part: '', ...state, ...addressee(s) } })
+
+/** What "Discutir esse assunto" puts in the channel's box: the issue or one of its items, as the document has it now, with the address "Copiar link" gives. */
 export function quoteOf(doc: IssueDocument, item?: string): OutsideQuote | undefined {
   const s = doc.summary
-  if (item === undefined) return issueQuote(s)
-  const text = itemText(doc, item)
-  if (text === undefined) return undefined
-  return { label: `${issueRef(s)} · ${shorten(text)}`, link: issueUrl(s.id, item), text }
+  const f = itemFacts(doc, item)
+  if (!f) return undefined
+  const state = { state: f.state, ...(f.tone ? { tone: f.tone } : {}) }
+  if (item === undefined) return issueQuote(s, state)
+  return { label: `${issueRef(s)} · ${shorten(f.text)}`, link: issueUrl(s.id, item), text: f.text, card: { title: s.title, part: f.part, ...state, ...addressee(s) } }
 }
+
+/** "Discutir com quem?": the open channels but the issue's own, each with how many are in it (the person is one of them). */
+export const otherChannels = (list: readonly ChannelInfo[], own: string | undefined): ChannelInfo[] => list.filter((c) => !c.closed && c.id !== own)
+export const membersWord = (agents: number): string => (agents === 0 ? '1 membro' : `${agents + 1} membros`)
 
 /** The part of the channels' feed that "Discutir" needs. */
 export interface DiscussFeed {

@@ -3,12 +3,14 @@
 // deleted) or opens the folder. Files come in by the `+` (the system's picker), by dropping them on the tab, and by an image pasted
 // into an open block. The list is the daemon's `read`; nothing here asks for it, no timer, and a tab out of sight does not draw it.
 import { icon } from '../../../app/renderer/icons.ts'
+import { attachmentItem } from '../../../app/shared/tether-url.ts'
 import { ATTACH_MAX_BYTES } from '../../efforts/paste-rules.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
 import { attachHead, attachLine, attachSummary, contentName, splitFiles, type PastedFile } from './block-rules.ts'
 import type { IssuesClient } from './client.ts'
+import type { ItemStrips } from './item-strip.ts'
 
 export interface AttachPorts {
   issue: string
@@ -21,7 +23,10 @@ export interface AttachPorts {
   open(path: string): void
   /** Opens the folder in the system's file manager. */
   openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }>
-  menu(x: number, y: number, rows: readonly ActMenuRow[]): void
+  /** Right click on a row, at page coordinates: the item's menu (`rowsOf` gives what is the file's own in it). */
+  onMenu(item: string, at: { x: number; y: number }): void
+  /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
+  strips: ItemStrips
   /** The line under the header for what was refused. */
   say(text: string | undefined): void
   now(): number
@@ -109,8 +114,10 @@ export class AttachSection {
         name.title = `Abrir ${l.name}`
         name.dataset.files = 'open'
         const meta = make('span', 'is-at-m', [l.size, l.who, l.when].filter(Boolean).join(' · '))
-        // The row's menu is the right click (or the menu key on the name): a bar per row would put an observer on each one.
-        el.append(name, meta)
+        const item = attachmentItem(l.name)
+        const strip = this.p.strips.make(item)
+        this.p.strips.tab(strip, 0)
+        el.append(name, meta, strip)
         r = { el, sig: l.sig }
         this.rows.set(l.name, r)
       }
@@ -134,6 +141,7 @@ export class AttachSection {
     const kind = t.closest<HTMLElement>('[data-files]')?.dataset.files
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'add') { void this.pick(); return }
+    if (this.p.strips.click(t)) return
     const name = this.nameOf(t)
     if (name === undefined) return
     if (kind === 'open') void this.open(name)
@@ -143,16 +151,29 @@ export class AttachSection {
     const name = this.nameOf(e.target)
     if (name === undefined) return
     e.preventDefault()
-    this.menu(name, e.clientX, e.clientY)
+    this.p.onMenu(attachmentItem(name), { x: e.clientX, y: e.clientY })
   }
 
-  private menu(name: string, x: number, y: number): void {
-    this.p.menu(x, y, [
+  /** The file's own rows in its menu. */
+  rowsOf(name: string): ActMenuRow[] {
+    return [
       { id: 'issues.attach-open', icon: 'file', label: 'Abrir', run: () => { void this.open(name) } },
       { id: 'issues.attach-folder', icon: 'folder-open', label: 'Abrir a pasta', run: () => { void this.folder() } },
-      'sep',
       { id: 'issues.attach-out', icon: 'trash', label: 'Tirar da issue', run: () => { void this.out(name) }, danger: true },
-    ])
+    ]
+  }
+
+  /** A link named this file: the section opens, its row comes into view and is flashed. False when the issue has no such file. */
+  reveal(name: string): boolean {
+    if (!this.list.some((a) => a.name === name)) return false
+    if (this.p.folded()) this.p.toggle()
+    const el = this.rows.get(name)?.el
+    if (!el) return false
+    el.scrollIntoView({ block: 'center' })
+    el.classList.remove('hit')
+    el.classList.add('hit')
+    el.addEventListener('animationend', () => { el.classList.remove('hit') }, { once: true })
+    return true
   }
 
   async open(name: string): Promise<void> {

@@ -32,6 +32,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-title:is(:hover, :focus-within) :is(.is-dsc, .is-signs-p .ab-act) { color: var(--accent); }
 .is-pane :is(.is-dsc, .is-signs-p .ab-act):hover, .is-pane .is-dsc[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
 .is-signs-p .pin-text { display: none; }
+/* The submenu pinned beside "Discutir esse assunto" is its caret: narrow, and only the arrow. */
+.is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { width: 14px; min-width: 14px; }
+.is-signs-p .ab-act[aria-haspopup="menu"] > svg:not(.pin-caret) { display: none; }
+.is-signs-p .ab-act[aria-haspopup="menu"] > svg.pin-caret { width: 9px; height: 9px; margin: 0; }
 .is-nl { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .is-nl > .is-line, .is-nl > .is-pb { flex: 1 1 0; }
 .is-right { display: flex; align-items: center; gap: 2px; flex: none; max-width: 70%; margin: -2px 0 -2px auto; }
@@ -90,10 +94,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @keyframes is-prt-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .is-prt { animation: none; } }
 .is-pnote { margin: 0; padding: 0 10px; font-size: 12px; color: var(--fg-dim); }
-/* "Discutir": one balloon per tab, at the pointer when it meets the title or an item. */
-.is-pane .is-disc { position: fixed; z-index: 5; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px color-mix(in srgb, var(--fg) 18%, transparent); }
-.is-pane .is-disc:hover { background: var(--bg-hover); }
-.is-pane .is-disc[hidden] { display: none; }
 /* The strip of an issue that rests or is closed, under the header: what it is and the button that brings it back. */
 .is-strip { display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); font-size: 12px; }
 .is-strip > svg.ph { width: 14px; height: 14px; color: var(--fg-dim); }
@@ -127,8 +127,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-empty.with-form { padding-bottom: 8px; }
 .is-fd.is-bn { margin: 0; padding: 0 16px 22px; }
 
-/* An item: its mark (an icon, or none), what it says in full, and on the right the one sign (copy link). */
-.is-it { position: relative; min-width: 0; padding: 3px 34px 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }
+/* An item: its mark (an icon, or none), what it says in full, and on the right its signs (item-strip.ts): `--is-sw` is their width, one number for the whole tab. */
+.is-it { position: relative; min-width: 0; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }
 .is-it[data-mk]::before { content: ""; position: absolute; left: 5px; top: 5px; width: 15px; height: 15px; background: var(--fg-dim); mask: var(--is-mk, none) center / contain no-repeat; -webkit-mask: var(--is-mk, none) center / contain no-repeat; }
 .is-it[data-mk="question"] { --is-mk: var(--is-mk-question); }
 .is-it[data-mk="package"] { --is-mk: var(--is-mk-package); }
@@ -151,21 +151,32 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-dm { color: var(--fg-dim); }
 .is-an { font-weight: 500; color: var(--fg); }
 .is-an::before { content: " "; }
-.is-w { position: absolute; right: 30px; top: 4px; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
+.is-w { position: absolute; right: calc(var(--is-sw, 58px) + 8px); top: 4px; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
 .is-it[data-st="doing"] > .is-w { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
 .is-it[data-st="blocked"] > .is-w { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
-.is-pane .is-lk { position: absolute; top: 3px; right: 2px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
-.is-lk:hover { background: var(--bg-hover); }
-.is-it:hover > .is-lk, .is-it:focus-within > .is-lk { color: var(--accent); }
+/* The signs of an item, always there: the block's, what the person pinned, to discuss it (with the caret) and its link. The app's are masks. */
+.is-ia { position: absolute; top: 3px; right: 2px; display: flex; align-items: center; height: 22px; }
+.is-pane .is-ia > button { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
+.is-pane .is-ia > .is-ot { width: 14px; }
+.is-ia > :is(.is-tk, .is-ot, .is-lk)::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--is-sg) center / contain no-repeat; -webkit-mask: var(--is-sg) center / contain no-repeat; }
+.is-ia > .is-tk { --is-sg: var(--is-mk-talk); }
+.is-ia > .is-ot { --is-sg: var(--is-mk-caret); }
+.is-ia > .is-ot::before { width: 9px; height: 9px; }
+.is-ia > .is-lk { --is-sg: var(--is-mk-link); }
+.is-ia > .is-lk.ok { --is-sg: var(--is-mk-check); }
+.is-pane :is(.is-it, .is-at, .pa-r):is(:hover, :focus-within) > .is-ia > button { color: var(--accent); }
+.is-pane .is-ia > button:hover { background: var(--bg-hover); }
+.is-pane .is-ia > .is-lk.ok { color: var(--ok); }
+.is-ia > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-it[data-form="full"][data-st="delivered"] > .is-ia { top: 7px; }
 .is-it:focus { outline: none; }
-.is-it:focus-visible, .is-lk:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* The full form's cards: a question that waits has the bar of the attention colour at its left; a delivery that waits has no mark and no bar. */
-.is-it[data-form="full"][data-k="question"][data-st="open"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px 34px 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
-.is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; padding: 5px 34px 10px 4px; }
-.is-it[data-form="full"]:is([data-st="open"], [data-st="delivered"]) > :not(.is-ac, .is-lk) { grid-column: 1 / -1; }
+.is-it[data-form="full"][data-k="question"][data-st="open"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px calc(var(--is-sw, 58px) + 6px) 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
+.is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; padding: 5px calc(var(--is-sw, 58px) + 6px) 10px 4px; }
+.is-it[data-form="full"]:is([data-st="open"], [data-st="delivered"]) > :not(.is-ac, .is-ia) { grid-column: 1 / -1; }
 .is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] { border-top: 1px dashed var(--border); border-radius: 0; padding-top: 9px; }
-.is-it[data-form="full"][data-st="delivered"] > .is-lk { top: 7px; }
 .is-it[data-form="full"][data-st="returned"] { padding-left: 26px; }
 .is-it[data-st="answered"] { padding-left: 22px; color: var(--fg-dim); }
 .is-it[data-st="answered"] > .is-p { display: none; }
@@ -176,19 +187,19 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fl-pk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 
 /* Where a link arrived: the animation is the clock; at its end the list takes the mark away. */
-.is-it.hit { animation: is-hit 2.4s ease-out; }
+:is(.is-it, .is-at).hit { animation: is-hit 2.4s ease-out; }
 @keyframes is-hit {
   0%, 60% { background: color-mix(in srgb, var(--accent) 16%, var(--frame-bg)); box-shadow: inset 0 0 0 1.5px var(--accent); }
   100% { box-shadow: inset 0 0 0 1.5px transparent; }
 }
-@media (prefers-reduced-motion: reduce) { .is-it.hit { animation-timing-function: step-end; } }
+@media (prefers-reduced-motion: reduce) { :is(.is-it, .is-at).hit { animation-timing-function: step-end; } }
 
 /* The light form: the weight of a todo. No heads, one column, one line per item, the acts as words in the line. */
 .is-secs.light { padding: 8px 8px 20px 10px; }
 .is-secs.light .is-sec { border-bottom: 0; }
 .is-secs.light .is-sb { padding: 0; }
 .is-secs.light .is-sec + .is-sec { margin-top: 3px; }
-.is-secs.light .is-it { padding: 3px 34px 3px 26px; }
+.is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
 .is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }
 .is-secs.light .is-p { display: inline; margin-left: 6px; }
 
@@ -289,12 +300,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-quote-miss { color: var(--fg-dim); font-size: 11px; }
 
 /* The markdown block under an item, its sign, and the editor of the block and of the description. Nothing here exists for a closed block. */
-.is-pane .is-bs { position: absolute; top: 3px; right: 26px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
+.is-pane .is-bs { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
 .is-bs:hover { background: var(--bg-hover); }
-.is-it:hover > .is-bs, .is-it:focus-within > .is-bs, .is-bs[aria-expanded="true"] { color: var(--accent); }
+.is-bs[aria-expanded="true"] { color: var(--accent); }
 .is-bs:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.is-it.has-blk { padding-right: 60px; }
-.pa-ia .is-bs { position: static; }
+.is-pane .is-it.has-blk { padding-right: calc(var(--is-sw, 58px) + 28px); }
+.is-it.has-blk > .is-w { right: calc(var(--is-sw, 58px) + 30px); }
 .pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
 .is-blk { grid-column: 1 / -1; min-width: 0; margin: 4px 0 6px 2px; padding: 4px 8px 6px 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; cursor: text; }
 .pa-t > .is-blk { margin-left: calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); }
@@ -308,6 +319,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
 .is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 26px; border-radius: 5px; }
 .is-at:hover { background: var(--bg-hover); }
+.is-at > .is-ia { position: static; flex: none; margin-left: auto; }
 .is-pane .is-at-n { flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .is-at-m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
 /* The head of the attachments is its own (the light form counts `.is-sh` to prove it draws no heads). */

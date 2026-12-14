@@ -326,7 +326,7 @@ describe('the issue tab and its channel', () => {
     const first = r.chan.quotes[0]!
     assert.equal(first.how, 'peek')
     assert.equal(first.channel, 'c_1')
-    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta' })
+    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: 'Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
     const item = scene.items.plan[0]!
     await r.pane.discuss(item.id)
     const second = r.chan.quotes[1]!
@@ -381,7 +381,7 @@ describe('the issue tab and its channel', () => {
 
   test('the quotes are the ones the rules make (the address is the one "Copiar link" gives)', () => {
     const s = sum('i_x1', { number: 12, title: 'Seletor' })
-    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor' })
+    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: 'Seletor', part: '' } })
     const calls: string[] = []
     assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return true }, peek: () => { calls.push('p'); return true } } as never, 'c', issueQuote(s)), true)
     assert.deepEqual(calls, ['p'], 'the quick view is the only door: the new tab is not opened first')

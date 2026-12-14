@@ -1,8 +1,8 @@
 // The workflow on the issue's tab: the pure rules (renderer/wf-rules.ts) and what the document rules do with rules, deviations and
-// the model's origin (doc-rules.ts, view-rules.ts hasBlock, channel-rules.ts itemText). Counts and words, never time.
+// the model's origin (doc-rules.ts, view-rules.ts hasBlock, quote-rules.ts itemFacts). Counts and words, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { itemText } from '../../extensions/issues/renderer/channel-rules.ts'
+import { itemFacts } from '../../extensions/issues/renderer/quote-rules.ts'
 import { reconcile } from '../../extensions/issues/renderer/doc-rules.ts'
 import { hasBlock } from '../../extensions/issues/renderer/view-rules.ts'
 import {
@@ -151,9 +151,9 @@ describe('rules and deviations in the document', () => {
 
   test('a rule and a deviation can be quoted in the channel by their text', () => {
     const doc = base({ workflow: [rule(1, 'testar antes')], dev: [dev(1, 'não testei', 'sem tempo')] })
-    assert.equal(itemText(doc, 'r1'), 'testar antes')
-    assert.equal(itemText(doc, 'dev1'), 'não testei')
-    assert.equal(itemText(doc, 'r9'), undefined)
+    assert.equal(itemFacts(doc, 'r1')?.text, 'testar antes')
+    assert.equal(itemFacts(doc, 'dev1')?.text, 'não testei')
+    assert.equal(itemFacts(doc, 'r9'), undefined)
   })
 
   test('a reading names the rules and deviations that changed, and keeps the objects of those that did not', () => {

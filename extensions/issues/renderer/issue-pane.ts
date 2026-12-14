@@ -9,12 +9,16 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
-import type { EmbeddedChannel } from '../../channels/renderer/embed.ts'
 import { AttachSection } from './attachments.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
-import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
-import { itemText, type ChannelInfo } from './channel-rules.ts'
+import { Acts, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
+import type { ChannelInfo } from './channel-rules.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
+import type { EmbeddedChannel, OutsideQuote } from '../../channels/renderer/embed.ts'
+import { DISCUSS_ROW, ItemStrips, LINK_ROW, OTHER_ROW, TALK_TEXT, type ItemPins } from './item-strip.ts'
+import { groupId } from '../../../app/shared/actions/types.ts'
+import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
@@ -43,9 +47,16 @@ export interface IssueHost {
   /** Copies the link of the issue (or of one item) and says so. */
   copyLink(issue: string, item: string | undefined): void
   /** The app's context menu: built when it opens. */
-  menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
+  menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
+  /** The pins of the items' menu, which are the signs of every row; absent, the app's two. */
+  itemPins?: ItemPins
+  /**
+   * A place in sight that already has the channel, other than the pane `from`: the channel's own tab, else an issue's tab turned to it.
+   * It comes forward with the quote in its box. Undefined: there is none.
+   */
+  channelInSight?(channel: string, quote: OutsideQuote, from: string): boolean | undefined
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
-  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; /** The rows a pinned submenu opens, read at the press (ActionBarOptions.groupRows). */ groupRows?(id: string): readonly ActMenuEntry[] | undefined; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuEntry[]): void }): IssueBar
   /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
   tabRows?(paneId: string): ContextMenuEntry[]
   /** The app's list picker (it asks for a typed text too). */
@@ -98,8 +109,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 }
 
 const ACTIVITY_PAGE = 30
-/** The row of the ⋯ that stands as a sign beside the title, pinned by default, and for how long it says the link was copied. */
-const LINK_ROW = 'issues.copy-link'
+/** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
+const OTHER_PIN = groupId(TALK_TEXT.other)
+/** For how long the link's sign beside the title says the link was copied. */
 const COPIED_MS = 2000
 
 /** What changed while the tab could not look. */
@@ -160,9 +172,8 @@ export class IssuePane {
   private backWatching: IDisposable | undefined
   /** The channel changed its name or closed while the tab was out of sight: the header is redone on show. */
   private headDirty = false
-  /** The "Discutir" balloon (made when first needed) and what it stands for now (`''`: the issue itself). */
-  private balloon: HTMLButtonElement | undefined
-  private balloonFor: string | undefined
+  /** The signs at the end of the items' rows, in every section. */
+  private strips!: ItemStrips
   /**
    * The flip. `visible` above is "the issue's view is in sight" (tab in sight AND the issue shown), which is what pauses its paints;
    * `tabVisible` is the tab itself. `want` is the person's wish (saved), `view` the one in force. The channel's view is mounted the first
@@ -234,6 +245,7 @@ export class IssuePane {
     this.host = host
     this.issueId = issueId
     this.element.tabIndex = -1
+    for (const [name, url] of signVars()) this.element.style.setProperty(name, url)
     this.sign.type = 'button'
     this.sign.append(icon('text-align-left'))
     this.paintSign()
@@ -289,7 +301,8 @@ export class IssuePane {
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
-      menu: (x, y, rows) => { this.host.menu(x, y, rows) },
+      menu: (x, y, rows, opener, surface) => { this.host.menu(x, y, rows, opener, surface) },
+      converse: (channel, quote) => this.converse(channel, quote),
       channels: this.host.channels,
       desks: this.host.desks,
       pick: (spec) => this.host.pick(spec),
@@ -303,7 +316,7 @@ export class IssuePane {
       changed: () => { this.paintBusy() },
       openActivity: () => { this.toggleActivity(true) },
       showDescription: () => { this.wantDescription() },
-      itemRows: (id) => this.blocks?.menuRows(id) ?? [],
+      itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
     })
@@ -311,17 +324,22 @@ export class IssuePane {
       issue: this.issueId, doc: () => this.ref?.state().doc, client: this.host.client, pick: (spec) => this.host.pick(spec),
       say: (text) => { this.host.say(text) }, note: (text) => { this.paintHeadNote(text) }, write: () => { this.writeWorkflow() }, openAll: () => { this.host.workflows?.openAll() }, disposed: () => this.disposed,
     })
+    this.strips = new ItemStrips({
+      root: this.element, visible: () => this.visible, ...(this.host.itemPins ? { pins: this.host.itemPins } : {}),
+      template: () => acts.itemTemplate(), rows: (id) => acts.itemRows(id),
+      discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => { this.host.copyLink(this.issueId, id) },
+    })
     this.makeBlocks()
     this.acts = acts
     this.sections = new Sections({
       root: this.secs, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
-      onCopyLink: (id) => { this.host.copyLink(this.issueId, id) },
+      strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
-        onCopyLink: (id) => { this.host.copyLink(this.issueId, id) }, onMenu: (id, at) => { acts.itemMenu(id, at) },
+        strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
         onRow: (row) => { this.blocks?.decorate(row) },
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
@@ -329,7 +347,7 @@ export class IssuePane {
     })
     acts.attach(this.sections)
     const paneId = p.api.id
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], homes: { [LINK_ROW]: this.links }, openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], homes: { [DISCUSS_ROW]: this.links, [OTHER_PIN]: this.links, [LINK_ROW]: this.links }, groupRows: (id) => (id === OTHER_PIN ? this.acts?.otherRows() : undefined), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
     this.right.append(this.bar.element)
     const context = (e: MouseEvent): void => {
       if (!this.host.headMenu) return
@@ -356,12 +374,7 @@ export class IssuePane {
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
     }
     this.element.addEventListener('click', click)
-    // "Discutir" shows beside the title and the items under the pointer: ONE listener for the whole tab, one balloon.
-    const over = (e: Event): void => { this.onOver(e as PointerEvent) }
-    const leave = (): void => { this.hideBalloon() }
-    this.element.addEventListener('pointerover', over)
-    this.element.addEventListener('pointerleave', leave)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click); this.element.removeEventListener('pointerover', over); this.element.removeEventListener('pointerleave', leave) } })
+    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
     this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
@@ -377,7 +390,7 @@ export class IssuePane {
     this.watching?.dispose()
     this.deskWatching?.dispose()
     this.backWatching?.dispose()
-    this.balloon?.remove()
+    this.strips.dispose()
     clearTimeout(this.copied)
     this.dropEmbed()
     this.ref?.dispose()
@@ -411,18 +424,19 @@ export class IssuePane {
   /** The issue's own acts, as the tab's menu shows them. */
   menuRows(): ActMenuRow[] {
     const rows = this.acts?.issueRows() ?? []
+    const talk = this.ref?.state().doc ? this.acts?.talkRows() ?? [] : []
     const go = otherView(this.view)
     const own: ActMenuRow[] = [
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
       // Over the channel the description has no place on the tab.
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
     ]
-    return own.length > 0 ? [...own, 'sep', ...rows] : rows
+    return [talk, own, rows].flatMap((block, i, all) => (block.length > 0 && all.slice(0, i).some((b) => b.length > 0) ? ['sep' as const, ...block] : block))
   }
 
-  /** The rows of the header's bar and of its ⋯: the same acts, the link pinned by default (its button stands beside the title). */
+  /** The rows of the header's bar and of its ⋯: the same acts; to discuss, its caret and the link are pinned by default (their buttons stand beside the title). */
   private headRows(): ActMenuRow[] {
-    return this.menuRows().map((r) => (r === 'sep' || r.id !== LINK_ROW ? r : { ...r, pin: 'icon', ...(this.copied === undefined ? {} : { icon: 'check', label: 'Link copiado' }) }))
+    return this.menuRows().map((r) => (r === 'sep' || (r.id !== LINK_ROW && r.id !== OTHER_ROW) ? r : r.id === OTHER_ROW ? { ...r, pin: 'icon' } : { ...r, pin: 'icon', ...(this.copied === undefined ? {} : { icon: 'check', label: 'Link copiado' }) }))
   }
 
   /** The link's sign says it was copied, for a moment. */
@@ -483,15 +497,16 @@ export class IssuePane {
     else if (visible) this.ackPause(this.drawn)
     this.sections?.setVisible(visible)
     this.blocks?.setVisible(visible)
-    if (visible) this.acts?.setVisible(true)
+    if (visible) { this.acts?.setVisible(true); this.strips.shown() }
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
   }
 
   private show(item: string): void {
     this.asked = undefined
-    const ok = this.sections?.reveal(item) ?? false
+    const file = attachmentName(item)
+    const ok = (file !== undefined ? this.attach?.reveal(file) : this.sections?.reveal(item)) ?? false
     this.miss.hidden = ok
-    if (!ok) this.miss.textContent = `O item ${item} não está nesta issue: pode ter sido removido, ou o link é de outra.`
+    if (!ok) this.miss.textContent = `O ${file !== undefined ? `anexo ${file}` : `item ${item}`} não está nesta issue: pode ter sido removido, ou o link é de outra.`
   }
 
   /** Pays what is pending, once. */
@@ -585,7 +600,7 @@ export class IssuePane {
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
     // The rows the ⋯ holds follow the state: a bar with one of them pinned is redone only when that moved.
-    const rows = [s.closedAt !== undefined, s.pause?.kind, s.channel !== undefined, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
+    const rows = [s.closedAt !== undefined, s.pause?.kind, s.channel, s.channel && this.host.channels.list().find((c) => c.id === s.channel)?.name, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
     if (rows !== this.barSig) { this.barSig = rows; this.bar?.changed?.() }
     this.watchChannel(s.channel)
     this.watchDesk(s.desk)
@@ -769,47 +784,31 @@ export class IssuePane {
     this.bar?.changed?.()
   }
 
-  // ---- "Discutir" ----------------------------------------------------------------------------
+  // ---- to discuss ------------------------------------------------------------------------------
 
-  /** The pointer is over something: the title or an item that can be quoted shows the balloon beside the pointer (no measuring). */
-  private onOver(e: PointerEvent): void {
-    const t = e.target as HTMLElement | null
-    if (!t || t.closest?.('.is-disc')) return
-    const doc = this.drawn
-    const item = t.closest?.('.is-t') ? '' : (t.closest?.('[data-id]') as HTMLElement | null)?.dataset.id ?? (t.closest?.('[data-key]') as HTMLElement | null)?.dataset.key
-    if (!doc || item === undefined || (item !== '' && itemText(doc, item) === undefined)) { this.hideBalloon(); return }
-    const b = this.balloon ?? this.makeBalloon()
-    // The same subject keeps the balloon where it came up, so the pointer can reach it.
-    if (this.balloonFor === item && !b.hidden) return
-    b.textContent = doc.summary.channel === undefined ? 'Ligar a um canal…' : 'Discutir'
-    b.title = doc.summary.channel === undefined ? 'Esta issue não tem canal: ligue-a a um para discutir nele' : item === '' ? 'Levar a issue ao canal' : 'Levar este item ao canal'
-    b.style.left = `${e.clientX + 12}px`
-    b.style.top = `${e.clientY + 8}px`
-    b.hidden = false
-    this.balloonFor = item
-  }
-
-  private makeBalloon(): HTMLButtonElement {
-    const b = make('button', 'is-disc')
-    b.type = 'button'
-    b.hidden = true
-    b.addEventListener('click', () => {
-      const item = this.balloonFor
-      this.hideBalloon()
-      if (item !== undefined) void this.acts?.discuss(item === '' ? undefined : item)
-    })
-    this.balloon = b
-    this.element.append(b)
-    return b
-  }
-
-  private hideBalloon(): void {
-    if (this.balloon) this.balloon.hidden = true
-    this.balloonFor = undefined
-  }
-
-  /** The "Discutir" of the issue (no item) or of an item: the same act as the balloon's. */
+  /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
   discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
+
+  /** Whether this pane is turned to this channel now. */
+  shows(channel: string): boolean { return this.view === 'channel' && this.embedFor === channel }
+
+  /** The quote in the box of the channel's view this pane has, with the keyboard there. False: it has no such view, or the box cannot take it (the view says why). */
+  quoteHere(quote: OutsideQuote): boolean { return this.embed?.quote(quote) ?? false }
+
+  /**
+   * Where the issue's channel can take the quote without opening anything: a place in sight that already has it, else this very pane,
+   * turned to the channel. Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
+   */
+  private converse(channel: string, quote: OutsideQuote): boolean | undefined {
+    const there = this.host.channelInSight?.(channel, quote, this.api?.id ?? '')
+    // It came forward: whether its box took the quote or not, the person is looking at it, and it says so.
+    if (there !== undefined) return true
+    if (!this.tabVisible || this.flipRoom?.id !== channel) return undefined
+    this.flipTo('channel')
+    if (!this.shows(channel)) return undefined
+    this.quoteHere(quote)
+    return true
+  }
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------
 
@@ -828,7 +827,7 @@ export class IssuePane {
     if (!f) return
     this.attach = new AttachSection({
       issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path) => { f.open(path) },
-      openFolder: (path) => f.openFolder(path), menu: (x, y, rows) => { h.menu(x, y, rows) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
+      openFolder: (path) => f.openFolder(path), strips: this.strips, onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
       folded: () => this.folds['s:files'] ?? true,
       toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? true) }; this.keep(); this.attach?.refold() },
     })
@@ -861,7 +860,7 @@ export class IssuePane {
     const h = this.host
     const wf = new WorkflowSection({
       linkify: (t) => h.linkify(t),
-      onCopyLink: (id) => { h.copyLink(this.issueId, id) },
+      strips: this.strips,
       onMenu: (id, at) => { this.acts?.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
       bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),

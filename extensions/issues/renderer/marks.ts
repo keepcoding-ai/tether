@@ -1,5 +1,9 @@
 // The marks of the tab: the state icons of the plan (also the ones of a deliverable still to be made) and the two the app's table
 // does not have (a package for a delivery, the question mark is the app's own). One place, so the plan and the rows draw alike.
+import caretDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
+import chatCircleDots from '@phosphor-icons/core/assets/regular/chat-circle-dots.svg'
+import check from '@phosphor-icons/core/assets/regular/check.svg'
+import linkSimple from '@phosphor-icons/core/assets/regular/link-simple.svg'
 import checkCircle from '@phosphor-icons/core/assets/regular/check-circle.svg'
 import circleDashed from '@phosphor-icons/core/assets/regular/circle-dashed.svg'
 import circleHalf from '@phosphor-icons/core/assets/regular/circle-half.svg'
@@ -39,4 +43,8 @@ export const packageMark = (): SVGSVGElement => own(packageIcon)
 export const MARKS: Record<string, string> = {
   question: questionIcon, package: packageIcon, planned: circleDashed, doing: circleHalf, blocked: warningCircle, done: checkCircle, parked: pauseCircle,
 }
-export const markVars = (): [string, string][] => Object.entries(MARKS).map(([k, src]) => [`--is-mk-${k}`, `url("data:image/svg+xml,${encodeURIComponent(src)}")`])
+/** The signs of an item's strip (item-strip.ts), masks like the marks. */
+const SIGNS: Record<string, string> = { talk: chatCircleDots, caret: caretDown, link: linkSimple, check }
+const vars = (of: Record<string, string>): [string, string][] => Object.entries(of).map(([k, src]) => [`--is-mk-${k}`, `url("data:image/svg+xml,${encodeURIComponent(src)}")`])
+export const markVars = (): [string, string][] => vars(MARKS)
+export const signVars = (): [string, string][] => vars(SIGNS)

@@ -1,7 +1,7 @@
 // The gestures of the issue's tab (acts.ts): which request each one makes and with which data; that a draft survives an event, a hide
 // and show and another item changing; that a second click while a request runs does nothing; that a refusal shows beside the line with
 // the draft kept; that an item resolved by someone else says so by the line and keeps the text; where the focus goes after an act;
-// and that the light form's items stay within 12 nodes with the acts in them. Counts and calls, never time.
+// and that the light form's items stay within 13 nodes with the acts and the three signs in them. Counts and calls, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
@@ -204,7 +204,7 @@ describe('yours: mark, add, edit, remove', () => {
     const r = await setupActs(scene)
     const y1 = yid(scene), y2 = yid(scene, 1)
     r.row(y1).fire('contextmenu', { clientX: 1, clientY: 2 })
-    assert.deepEqual(r.menuIds(), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.copy-link'])
+    assert.deepEqual(r.menuIds(), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
     r.menuRow('issues.edit').run()
     assert.equal(r.input(y1).value, 'um', 'the field starts with the text')
     assert.equal(r.pane.hasDraft(), false, 'an edit untouched is not a draft')
@@ -225,7 +225,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     const scene = busyScene()
     const r = await setupActs(scene)
     more(r)
-    assert.deepEqual(r.menuIds(), ['issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.suspend', 'issues.hibernate', '-', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
+    assert.deepEqual(r.menuIds(), ['issues.discuss', 'issues.discuss-other', '-', 'issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.suspend', 'issues.hibernate', '-', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
 
     r.picked.push({ value: 'Planta nova' })
     r.menuRow('issues.rename').run()
@@ -315,11 +315,11 @@ describe('the right click: only the acts that are valid now', () => {
     scene.act((d, st) => deliver(d, { item: 'd8', how: 'veja' }, st))
     const r = await setupActs(scene)
     const ids = (id: string): string[] => { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); return r.menuIds() }
-    assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.copy-link'])
+    assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
     r.menuRow('issues.copy-link').run()
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: qid(scene, 0) }])
-    assert.deepEqual(ids('d8'), ['issues.approve', 'issues.return', '-', 'issues.copy-link'])
-    assert.deepEqual(ids(yid(scene)), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.copy-link'])
+    assert.deepEqual(ids('d8'), ['issues.approve', 'issues.return', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
+    assert.deepEqual(ids(yid(scene)), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
   })
 })
 
@@ -558,7 +558,7 @@ describe('the focus after an act', () => {
 })
 
 describe('light form', () => {
-  test('with the acts in the line, no item of the light form passes 12 nodes', async () => {
+  test('with the acts in the line, no item of the light form passes 13 nodes', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
@@ -568,7 +568,7 @@ describe('light form', () => {
     assert.equal(r.pane.snapshot().light, true)
     const costs = r.rows().map(nodes)
     console.log(`  nodes per item with the acts (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 12, `${c} nodes`)
+    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])

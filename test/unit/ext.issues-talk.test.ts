@@ -1,0 +1,257 @@
+// "Discutir esse assunto" (with the caret "Discutir com outro canal ou agente") and "Copiar link" on everything an issue has. The
+// kinds and their states are read from the schema, never listed here: a list, a state or a required field the schema gains makes this
+// file fail until every place that draws it gives it the two acts. Then where the citation goes, and what the person's pins change.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { issueUrl, attachmentItem } from '../../app/shared/tether-url.ts'
+import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
+import { channelPaneId } from '../../extensions/channels/manifest.ts'
+import type { OutsideQuote } from '../../extensions/channels/renderer/embed.ts'
+import { ID_LETTER } from '../../extensions/issues/rules.ts'
+import { IssueDocument, LISTS, type List } from '../../extensions/issues/schema.ts'
+import type { IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
+import type { ItemPins } from '../../extensions/issues/renderer/item-strip.ts'
+import type { ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
+import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
+import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
+import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
+import { ISSUE_ID, Scene, stampOf } from './issues-screen-fixture.ts'
+
+class Still { observe(): void {} unobserve(): void {} disconnect(): void {} }
+Object.assign(globalThis, { ResizeObserver: Still, IntersectionObserver: Still })
+
+interface Case { name: string; list: List | 'attachment'; id: string; value: Record<string, unknown> }
+
+/** One item per kind and state. `unwrap` and the shape are the schema's: what it asks beyond these fields fails in the parse below. */
+interface Shape { shape: Record<string, { options?: readonly string[]; isOptional(): boolean }> }
+const elementOf = (list: List): Shape => {
+  const field = IssueDocument.shape[list] as unknown as { element?: Shape; unwrap?: () => { element: Shape } }
+  return field.element ?? field.unwrap!().element
+}
+const at = stampOf(0)
+function casesOf(): Case[] {
+  let n = 1
+  const out: Case[] = []
+  for (const list of LISTS) {
+    const { shape } = elementOf(list)
+    const states: Record<string, unknown>[] = shape.state ? shape.state.options!.map((state) => ({ state })) : shape.done ? [{ done: false }, { done: true }] : [{}]
+    for (const more of states) {
+      const id = `${ID_LETTER[list]}${n++}`
+      const value = { id, text: `texto de ${id}`, at: at.at, by: at.by, byName: at.byName, updated: at.at, ...(shape.round ? { round: 1 } : {}), ...(shape.why!.isOptional() ? {} : { why: 'porque sim' }), ...more }
+      out.push({ name: `${list} ${Object.values(more)[0] ?? ''}`.trim(), list, id, value })
+    }
+  }
+  // A step: the plan's second level, under a milestone of its own.
+  const milestone = { ...out.find((c) => c.list === 'plan')!, id: `${ID_LETTER.plan}${n++}`, name: 'plan milestone' }
+  milestone.value = { ...milestone.value, id: milestone.id, text: 'um marco' }
+  const step: Case = { name: 'plan step', list: 'plan', id: `${ID_LETTER.plan}${n++}`, value: {} }
+  step.value = { ...milestone.value, id: step.id, text: 'uma etapa', parent: milestone.id }
+  out.push(milestone, step)
+  out.push({ name: 'attachment', list: 'attachment', id: attachmentItem('planta 1.pdf'), value: { name: 'planta 1.pdf', size: 10, at: at.at, by: at.by, byName: at.byName } })
+  return out
+}
+const CASES = casesOf()
+
+function sceneOf(cases: readonly Case[], channel: string | undefined = 'c_1'): Scene {
+  const s = new Scene()
+  if (channel) s.issue.channel = channel
+  const of = (list: Case['list']): never[] => cases.filter((c) => c.list === list).map((c) => c.value) as never[]
+  s.items = { ...s.items, next: 100, ...Object.fromEntries(LISTS.map((l) => [l, of(l)])) }
+  const files = of('attachment')
+  if (files.length > 0) s.attachments = files
+  IssueDocument.parse(s.document())
+  return s
+}
+
+interface BarSeen { entries: readonly ActMenuRow[]; homes: Readonly<Record<string, HTMLElement>>; group(id: string): unknown }
+interface Talk extends ActsRig { bars: BarSeen[] }
+async function open(scene: Scene, o: { visible?: boolean; host?: Partial<IssueHost> } = {}): Promise<Talk> {
+  const bars: BarSeen[] = []
+  const r = await setupActs(scene, {
+    ...o, host: {
+      mountPlan: (options) => new PlanAccordion(options),
+      files: { pickFile: () => Promise.resolve(undefined), pathOf: () => '', open: () => {}, openFolder: () => {} } as never,
+      bar: (b) => { bars.push({ get entries() { return b.entries() }, homes: b.homes ?? {}, group: (id) => b.groupRows?.(id) }); return { element: new FNode('button') as never, dispose: () => {} } },
+      ...o.host,
+    },
+  })
+  return Object.assign(r, { bars })
+}
+/** Opens everything that is folded, as the person would. */
+function unfold(r: Talk): void {
+  for (let i = 0; i < 12; i++) {
+    const shut = r.el.all().filter((e) => e.getAttribute('aria-expanded') === 'false' && !e.hidden && (e.tag === 'button' || e.dataset.key !== undefined) && !e.classList.contains('is-dsc') && e.closest('.is-ia') === null)
+    if (shut.length === 0) return
+    for (const e of shut) (e.dataset.key === undefined ? e : e.querySelector('[data-fold]') ?? e).fire('click')
+  }
+}
+const rowOf = (r: Talk, c: Case): FNode | undefined => r.el.all().find((e) => e.dataset.id === c.id || e.dataset.key === c.id || (c.list === 'attachment' && e.dataset.name !== undefined && attachmentItem(e.dataset.name) === c.id))
+const strip = (row: FNode): FNode[] => row.querySelector('.is-ia')?.children ?? []
+const signs = (row: FNode): string[] => strip(row).flatMap((b) => (b.dataset.do ? [b.dataset.do] : []))
+const press = (row: FNode, act: string): void => { const b = strip(row).find((x) => x.dataset.do === act); assert.ok(b, act); b.fire('click') }
+const BOTH = ['issues.discuss', 'issues.discuss-other', 'issues.copy-link']
+
+function proves(r: Talk, c: Case): void {
+  const row = rowOf(r, c)
+  assert.ok(row, `${c.name} (${c.id}) has a row in the tab`)
+  assert.deepEqual(signs(row), BOTH, `${c.name}: the signs of its row`)
+  assert.deepEqual(strip(row).map((b) => [b.title, b.hidden]), [['Discutir esse assunto', false], ['Discutir com outro canal ou agente', false], ['Copiar link', false]])
+  row.fire('contextmenu', { clientX: 1, clientY: 1 })
+  const ids = r.menuIds()
+  for (const id of BOTH) assert.equal(ids.filter((x) => x === id).length, 1, `${c.name}: ${id} in its menu`)
+  assert.equal(r.menus.at(-1)!.surface, 'item')
+  assert.deepEqual([r.menuRow('issues.discuss').pin, r.menuRow('issues.copy-link').pin], ['icon', 'icon'], 'pinned by default')
+  press(row, 'issues.copy-link')
+  assert.deepEqual(r.copied.at(-1), { issue: ISSUE_ID, item: c.id })
+  press(row, 'issues.discuss')
+  const q = r.chan.quotes.at(-1)!
+  assert.deepEqual([q.channel, q.quote?.link], ['c_1', issueUrl(ISSUE_ID, c.id)], `${c.name}: its citation`)
+  const card = (q.quote as OutsideQuote).card!
+  assert.ok(card.part !== '' && card.state, `${c.name}: the part and the state word of its card`)
+  assert.equal(card.title, 'Levantar a planta')
+}
+/** This tab is never turned here: the quick view records the quote, whatever the item. */
+const elsewhere = { host: { channelInSight: () => undefined } }
+
+describe('every kind of item the schema has', () => {
+  test('the kinds of the schema are all here', () => {
+    assert.deepEqual([...new Set(CASES.map((c) => c.list))], [...LISTS, 'attachment'])
+  })
+  test('the full form: discuss, its caret and the link on every row, in every state', async () => {
+    const r = await open(sceneOf(CASES), elsewhere)
+    assert.equal(r.pane.snapshot().light, false)
+    unfold(r)
+    for (const c of CASES) proves(r, c)
+    r.pane.dispose()
+  })
+  for (const c of CASES) {
+    test(`alone in its issue: ${c.name}`, async () => {
+      const parent = c.value.parent ? CASES.filter((p) => p.id === c.value.parent) : []
+      const r = await open(sceneOf([...parent, c]), elsewhere)
+      unfold(r)
+      proves(r, c)
+      r.pane.dispose()
+    })
+  }
+  test('the issue itself: the two and the caret are pinned and stand beside the title', async () => {
+    const r = await open(sceneOf(CASES))
+    const bar = r.bars[0]!
+    const rows = bar.entries.filter((e): e is Exclude<ActMenuRow, 'sep'> => e !== 'sep' && BOTH.includes(e.id))
+    assert.deepEqual(rows.map((e) => [e.id, e.pin]), BOTH.map((id) => [id, 'icon']))
+    const homes = ['issues.discuss', 'group:Discutir com outro canal ou agente', 'issues.copy-link'].map((id) => bar.homes[id])
+    assert.ok(homes[0] && homes.every((h) => h === homes[0]), 'one place, beside the title')
+    assert.ok(Array.isArray(bar.group('group:Discutir com outro canal ou agente')), 'the pinned caret opens the live channels')
+    // As the bar resolves them, with no other channel open and with one: the caret does not come and go with the channels.
+    for (let n = 0; n < 2; n++) {
+      const drawn = barStrip(bar.entries as never, {} as never, 'ext:issues:issue').strip.map((p) => p.id)
+      assert.deepEqual(drawn.slice(0, 3), ['issues.discuss', 'group:Discutir com outro canal ou agente', 'issues.copy-link'], `${n} other channels`)
+      r.chan.list.push({ id: 'c_3', name: 'outro' })
+    }
+    r.pane.dispose()
+  })
+  test('every kind has its words in a speech too', () => {
+    const doc = sceneOf(CASES).document()
+    for (const c of CASES) {
+      assert.ok(itemFacts(doc, c.id)?.state, c.name)
+      assert.ok(quoteView(doc, c.id)?.state, c.name)
+    }
+  })
+})
+
+test('the app\'s own resolution of the pins: discuss and the link in an item\'s menu, nothing else; the person\'s come and go', async () => {
+  const r = await open(sceneOf(CASES))
+  const rows = (r.pane as unknown as { acts: { itemTemplate(): ActMenuRow[] } }).acts.itemTemplate()
+  const ids = rows.flatMap((x) => (x === 'sep' ? [] : [x.id]))
+  // Every row any item can show is in the template, or its pin would never be drawn.
+  unfold(r)
+  for (const c of CASES) { rowOf(r, c)!.fire('contextmenu', { clientX: 1, clientY: 1 }); for (const id of r.menuIds()) if (id !== '-') assert.ok(ids.includes(id), `${id} of ${c.name}`) }
+  const strip = barStrip(rows as never, {} as never, 'ext:issues:item').strip
+  assert.deepEqual(strip.map((p) => p.item.id), ['issues.discuss', 'issues.copy-link'])
+  r.pane.dispose()
+})
+
+describe('where the citation goes', () => {
+  const q = CASES[0]!
+  test('a place in sight that has the channel takes it, and the quick view is not asked', async () => {
+    const seen: unknown[] = []
+    const r = await open(sceneOf([q]), { host: { channelInSight: (channel, quote, from) => { seen.push([channel, quote.link, from]); return true } } })
+    press(rowOf(r, q)!, 'issues.discuss')
+    assert.deepEqual(seen, [['c_1', issueUrl(ISSUE_ID, q.id), `issue:${ISSUE_ID}`]])
+    assert.deepEqual(r.chan.quotes, [])
+    r.pane.dispose()
+  })
+  const embedHost = (quotes: OutsideQuote[]): Partial<IssueHost> => ({
+    mountChannel: ((_h: unknown, channel: string) => ({ element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: (x: OutsideQuote) => { quotes.push(x); return true }, dispose() {} })) as never,
+  })
+  test('else this very tab turns to the channel and its box takes the citation', async () => {
+    const quotes: OutsideQuote[] = []
+    const r = await open(sceneOf([q]), { host: embedHost(quotes) })
+    press(rowOf(r, q)!, 'issues.discuss')
+    await tick()
+    assert.equal(r.pane.shows('c_1'), true)
+    assert.deepEqual(quotes.map((x) => x.link), [issueUrl(ISSUE_ID, q.id)])
+    await r.pane.discuss()
+    assert.deepEqual(quotes.map((x) => x.link).at(-1), issueUrl(ISSUE_ID), 'from the title, already turned: the same box')
+    assert.deepEqual(r.chan.quotes, [], 'no quick view')
+    r.pane.dispose()
+  })
+  test('a tab out of sight does not turn: the quick view', async () => {
+    const quotes: OutsideQuote[] = []
+    const r = await open(sceneOf([q]), { visible: false, host: embedHost(quotes) })
+    r.show(true); r.show(false)
+    await r.pane.discuss(q.id)
+    assert.deepEqual([quotes.length, r.chan.quotes.map((x) => x.how)], [0, ['peek']])
+    r.pane.dispose()
+  })
+  test('the caret lists the other open channels with their members, and the choice goes there', async () => {
+    const r = await open(sceneOf([q]), elsewhere)
+    r.chan.list.push({ id: 'c_3', name: 'outro', members: 2 } as never)
+    press(rowOf(r, q)!, 'issues.discuss-other')
+    const rows = r.menus.at(-1)!.rows
+    assert.deepEqual(rows[0], { heading: 'Discutir com quem?' })
+    assert.deepEqual(r.menuIds(), ['issues.discuss-in:c_3', '-', 'issues.discuss-more'], 'not the issue\'s own, not the closed one')
+    assert.deepEqual([r.menuRow('issues.discuss-in:c_3').label, r.menuRow('issues.discuss-in:c_3').hint], ['#outro', '3 membros'])
+    r.menuRow('issues.discuss-in:c_3').run()
+    assert.deepEqual(r.chan.quotes.map((x) => [x.channel, x.quote?.link]), [['c_3', issueUrl(ISSUE_ID, q.id)]])
+    r.pane.dispose()
+  })
+  test('a link to an attachment opens the section and shows the file', async () => {
+    const file = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([file]))
+    r.pane.reveal(file.id)
+    assert.deepEqual(rowOf(r, file)?.scrolled, [{ block: 'center' }])
+    r.pane.dispose()
+  })
+  test('the channel\'s own tab is the one the channels extension names', () => { assert.equal(channelPaneId('c_1'), 'channel:c_1') })
+})
+
+describe('the signs are the pins of the item\'s menu', () => {
+  test('what the person pins or takes away changes every row; out of sight it waits', async () => {
+    let pins = ['issues.discuss', 'issues.copy-link']
+    let told = (): void => {}
+    let resolved = 0
+    const itemPins: ItemPins = { of: () => { resolved++; return pins }, onDidChange: (l) => { told = l; return { dispose: () => {} } } }
+    const r = await open(sceneOf(CASES), { host: { itemPins } })
+    unfold(r)
+    const yours = CASES.find((c) => c.name === 'yours false')!
+    assert.equal(resolved, 1, 'resolved once for the whole tab')
+    pins = ['issues.mark', 'issues.copy-link']
+    told()
+    assert.deepEqual(signs(rowOf(r, yours)!), ['issues.mark', 'issues.copy-link'])
+    assert.deepEqual(signs(rowOf(r, CASES[0]!)!), ['issues.copy-link'], 'a question has no such act')
+    assert.equal(resolved, 2)
+    r.show(false)
+    pins = ['issues.discuss']
+    told()
+    assert.deepEqual(signs(rowOf(r, yours)!), ['issues.mark', 'issues.copy-link'], 'hidden: only marked')
+    r.show(true)
+    assert.deepEqual(signs(rowOf(r, yours)!), ['issues.discuss', 'issues.discuss-other'])
+    r.pane.dispose()
+  })
+  test('no row and no sign listens', async () => {
+    const r = await open(sceneOf(CASES))
+    unfold(r)
+    for (const c of CASES) for (const e of rowOf(r, c)!.all()) assert.deepEqual(e.listening, {}, c.name)
+    r.pane.dispose()
+  })
+})

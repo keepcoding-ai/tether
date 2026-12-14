@@ -212,16 +212,18 @@ test('the keyboard walks the window and survives being scrolled away', () => {
   assert.equal(r.focused(), 'm0')
   assert.equal(r.key('Enter').defaultPrevented, true)
   assert.equal(r.view.folds.m0, false)
-  assert.equal(r.key('Enter', r.row('m0').find('pa-ia')[0]!.children[0]!).defaultPrevented, false, 'Enter on the sign is the sign\'s')
+  assert.equal(r.key('Enter', r.row('m0').find('is-lk')[0]!).defaultPrevented, false, 'Enter on the sign is the sign\'s')
   assert.deepEqual([r.root.getAttribute('role'), r.row('m1').getAttribute('role'), r.row('m1').getAttribute('aria-setsize'), r.row('m1').getAttribute('aria-posinset')], ['tree', 'treeitem', '40', '2'])
 })
 
-test('the sign copies, the right button asks for the menu; neither folds', () => {
+test('the signs copy and discuss, the right button asks for the menu; neither folds', () => {
   const r = mount({ folds: { m: true } })
   r.view.update(derivePlan([item('m'), item('a', 'm', 'done'), item('b', 'm', 'done'), item('c', 'm')]), [])
-  r.row('c').find('pa-ia')[0]!.children[0]!.fire('click')
-  r.row('m').find('pa-ia')[0]!.children[0]!.fire('click')
-  assert.deepEqual([r.copied, r.view.folds], [['c', 'm'], { m: true }])
+  r.row('c').find('is-lk')[0]!.fire('click')
+  r.row('m').find('is-lk')[0]!.fire('click')
+  r.row('m').find('is-tk')[0]!.fire('click')
+  assert.deepEqual([r.copied, r.talked, r.view.folds], [['c', 'm'], ['m'], { m: true }])
+  for (const b of r.row('c').find('is-ia')[0]!.children) assert.deepEqual(b.listening, [], 'no sign has a listener')
   assert.equal(r.row('c').fire('contextmenu', { clientX: 3, clientY: 4 }).defaultPrevented, true)
   assert.equal(r.row('a+').fire('contextmenu').defaultPrevented, false)
   assert.deepEqual(r.menus, [{ id: 'c', x: 3, y: 4 }])

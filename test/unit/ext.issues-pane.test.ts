@@ -61,7 +61,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     client,
     linkify: (t) => { linkified.push(t); return doc.createTextNode(t) as never },
     copyLink: (issue, item) => { copied.push({ issue, item }) },
-    menu: (_x, _y, rows) => { menus.push(rows.map((r) => (r === 'sep' ? '-' : r.id)).join(',')) },
+    menu: (_x, _y, rows) => { menus.push(rows.flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])).join(',')) },
     bar: () => ({ element: new FNode('button') as never, dispose: () => {} }),
     pick: () => Promise.resolve(undefined),
     channels: { list: () => [], create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
@@ -112,7 +112,7 @@ const did = (s: Scene, n = 0): string => s.items.deliverables[n]!.id
 const ask = (s: Scene, question: string, detail?: string): IssueEvent => s.act((d, st) => askQuestion(d, { question, ...(detail ? { detail } : {}) }, st))
 
 describe('the light form', () => {
-  test('a small issue: no heads, and no item costs more than 12 nodes', async () => {
+  test('a small issue: no heads, and no item costs more than 13 nodes, its three signs included', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
@@ -125,7 +125,7 @@ describe('the light form', () => {
     assert.deepEqual(r.rows().map((e) => e.dataset.id), [qid(scene), did(scene), yid(scene)])
     const costs = r.rows().map((e) => nodeCount(e))
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 12, `${c} nodes`)
+    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
     // What waits for the person is first, in full text.
     assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
     assert.match(r.row(did(scene)).textContent, /Como conferir:\s+abra o arquivo/)
@@ -195,7 +195,7 @@ describe('an event repaints only its row, in place', () => {
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
     const ev = r.row(qid(scene)).fire('contextmenu', { clientX: 4, clientY: 5 })
     assert.equal(ev.defaultPrevented, true)
-    assert.deepEqual(r.menus, ['issues.resolve,-,issues.copy-link'])
+    assert.deepEqual(r.menus, ['issues.resolve,-,issues.discuss,issues.discuss-other,-,issues.copy-link'])
   })
 })
 

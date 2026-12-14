@@ -26,7 +26,7 @@ Este doc mostra como uma barra de guia e o seu ⋯ ficam de acordo. A regra é u
   - `ext:browser:bar`, `ext:browser:nav`;
   - `panel-status` (terminal e agente);
   - `pane-header`;
-  - `ext:note:note-strip`, `ext:boards:board`, `ext:issues:issue`;
+  - `ext:note:note-strip`, `ext:boards:board`, `ext:issues:issue`, `ext:issues:item`;
   - `ext:channels:pane-bar`.
 - **O padrão:** enquanto a pessoa não gravou nada na superfície, valem os `pin` que as linhas declaram (`presetPins`). No menu da guia, só o **Espiar** fica fixado por padrão. **Link** (`pane.copy-link`) e **fechar** (`pane.close`, `tab.close`) não ficam, a não ser que sejam linhas próprias da barra (o link e o ✕ da barra do navegador).
 - **O gravado prevalece:** uma lista gravada vence o padrão inteiro (`stateFor`: superfície, depois `'*'`, depois o padrão). Se a pessoa tirou o Espiar, ele continua fora.

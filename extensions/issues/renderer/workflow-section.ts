@@ -6,12 +6,14 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { IssueBar } from './issue-pane.ts'
+import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { devLine, devsOf, editText, headCount, originParts, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
 
 export interface WfSectionPorts {
   linkify(text: string): Node
-  onCopyLink(id: string): void
+  /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
+  strips: ItemStrips
   /** Right click on a row (or the menu key). */
   onMenu(id: string, at: { x: number; y: number }): void
   /** A row was made or redone: the block's sign goes in here. */
@@ -46,7 +48,7 @@ export class WorkflowSection {
   private readonly head = make('button', 'is-fh')
   private readonly from = make('p', 'is-wf-from')
   private readonly body = make('div', 'is-fbd')
-  private readonly rows = new Map<string, { el: HTMLElement; copy: HTMLButtonElement; sig: string }>()
+  private readonly rows = new Map<string, { el: HTMLElement; strip: HTMLElement; sig: string }>()
   private bar: IssueBar | undefined
   private doc: IssueDocument | undefined
   private drawn: string | undefined
@@ -193,16 +195,13 @@ export class WorkflowSection {
       keep.add(l.id)
       let r = this.rows.get(l.id)
       if (!r) {
-        const copy = make('button', 'is-lk')
-        copy.type = 'button'
-        copy.title = 'Copiar link'
-        copy.setAttribute('aria-label', 'Copiar link')
-        copy.append(icon('link'))
+        const strip = this.p.strips.make(l.id)
+        this.p.strips.tab(strip, 0)
         const el = make('div', 'is-it wf-it', undefined)
-        el.append(copy)
+        el.append(strip)
         el.dataset.id = l.id
         el.tabIndex = -1
-        r = { el, copy, sig: '' }
+        r = { el, strip, sig: '' }
         this.rows.set(l.id, r)
       }
       if (r.sig !== l.sig) { r.sig = l.sig; this.fill(r, l) }
@@ -213,9 +212,10 @@ export class WorkflowSection {
   }
 
   /** What a row holds: the words of the rule, or of the deviation (who and when, what, why). What the tab owns in the row (`data-own`: the block's sign and the block) stays. */
-  private fill(r: { el: HTMLElement; copy: HTMLButtonElement }, l: Line): void {
-    const { el, copy } = r
-    for (const c of [...el.childNodes]) if (c !== copy && (c as HTMLElement).dataset?.own === undefined) c.remove()
+  private fill(r: { el: HTMLElement; strip: HTMLElement }, l: Line): void {
+    const { el, strip } = r
+    this.p.strips.update(strip, l.id)
+    for (const c of [...el.childNodes]) if ((c as HTMLElement).dataset?.own === undefined) c.remove()
     el.dataset.k = l.kind === 'rule' ? 'rule' : 'dev'
     const out: Node[] = []
     if (l.kind === 'rule') {
@@ -229,9 +229,9 @@ export class WorkflowSection {
       why.append('Porque: ', this.p.linkify(l.why))
       out.push(make('small', 'is-dv-h', l.head), text, why)
     }
-    const stop = [...el.childNodes].find((c) => c === copy || (c as HTMLElement).dataset?.own !== undefined) ?? copy
+    const stop = [...el.childNodes].find((c) => (c as HTMLElement).dataset?.own !== undefined) ?? strip
     for (const n of out) el.insertBefore(n, stop)
-    this.p.onRow({ id: l.id, element: el, actions: el, block: l.block, mount: (node) => { el.append(node) } })
+    this.p.onRow({ id: l.id, element: el, actions: strip, block: l.block, mount: (node) => { el.append(node) } })
   }
 
   // ---- gestures ----------------------------------------------------------------------------
@@ -244,10 +244,7 @@ export class WorkflowSection {
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'save') { void this.submit(); return }
     if (kind === 'cancel') { this.close(); return }
-    if (t.closest('.is-lk')) {
-      const id = t.closest<HTMLElement>('[data-id]')?.dataset.id
-      if (id) this.p.onCopyLink(id)
-    }
+    this.p.strips.click(t)
   }
 
   private onContext(e: MouseEvent): void {

@@ -14,7 +14,10 @@
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
-import { channelNameFor, channelRowIds, discussIn, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
+import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
+import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
+import { itemFacts } from './quote-rules.ts'
+import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
@@ -22,7 +25,10 @@ import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel): it takes no marks. */ dynamic?: boolean }
+/** A line of plain text naming what the rows under it are about. */
+export interface ActMenuHead { heading: string }
+export type ActMenuEntry = ActMenuRow | ActMenuHead
 
 /** The requests of the person's gestures (the client's own methods). */
 export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
@@ -49,8 +55,8 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
-  /** The app's context menu at page coordinates. */
-  menu(x: number, y: number, rows: readonly ActMenuRow[]): void
+  /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
+  menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The app's list picker, which also asks for a typed text (its `create` row). */
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
   /** The agents the person can name (owner, to). */
@@ -68,7 +74,12 @@ export interface ActsHost {
   openActivity(): void
   /** The description's panel (the sign at the title) is left open, so the person sees what she wrote. */
   showDescription(): void
-  /** The rows an item's menu adds for its markdown block. */
+  /**
+   * Takes the quote to the issue's channel where the person is: this tab turned to the channel, or a place already in sight that shows
+   * it. True when it is in a box (or the view said why not); undefined: there is no such place, and the quick view is the way.
+   */
+  converse?(channel: string, quote: OutsideQuote): boolean | undefined
+  /** The rows an item's menu adds for its markdown block (an attachment's: what is the file's own). */
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
@@ -109,8 +120,11 @@ const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
 interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
 
-/** The most open channels the menu of an issue with no channel lists itself. */
+/** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+
+/** The most letters of an item's words over its menu. */
+const HEADING_MAX = 60
 
 const OWN = 'own'
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -195,7 +209,7 @@ export class Acts implements RowActs {
 
   // ---- the row's own parts ---------------------------------------------------------------------
 
-  mount(el: HTMLElement, view: RowView, copy: HTMLElement, tab: number): void {
+  mount(el: HTMLElement, view: RowView, strip: HTMLElement, tab: number): void {
     let own = this.own.get(el)
     if (!own) { own = { links: [], linksSig: '', noteText: '' }; this.own.set(el, own) }
     const id = view.id
@@ -274,9 +288,9 @@ export class Acts implements RowActs {
       want.push(field.el)
     }
 
-    // Place: what is wanted, in order, just before the copy sign; what is not, out. Only what is out of place moves.
-    for (const c of [...el.childNodes] as HTMLElement[]) { const o = c.dataset?.own; if (o !== undefined && o !== 'box' && !want.includes(c)) c.remove() }
-    let anchor: HTMLElement = copy
+    // Place: what is wanted, in order, just before the strip; what is not, out. Only what is out of place moves.
+    for (const c of [...el.childNodes] as HTMLElement[]) { const o = c.dataset?.own; if (o !== undefined && o !== 'box' && c !== strip && !want.includes(c)) c.remove() }
+    let anchor: HTMLElement = strip
     for (let i = want.length - 1; i >= 0; i--) {
       const n = want[i]!
       if (n.nextSibling !== anchor) el.insertBefore(n, anchor)
@@ -657,10 +671,18 @@ export class Acts implements RowActs {
 
   // ---- menus -------------------------------------------------------------------------------------
 
-  /** The same acts as the row's, valid in the item's state now, and the link. Nothing else. */
+  /** The item's menu: its words on top, then its rows. */
   itemMenu(id: string, at: { x: number; y: number }): void {
     const doc = this.host.doc()
     if (!doc) return
+    const text = itemFacts(doc, id)?.text
+    this.host.menu(at.x, at.y, [...(text !== undefined ? [{ heading: text.length > HEADING_MAX ? `${text.slice(0, HEADING_MAX - 1)}…` : text }] : []), ...this.itemRows(id)], undefined, 'item')
+  }
+
+  /** The acts valid in the item's state now, to discuss it, its block, and its link: what its menu lists and its row's signs are pins of. */
+  itemRows(id: string): ActMenuRow[] {
+    const doc = this.host.doc()
+    if (!doc) return []
     const rows: ActMenuRow[] = []
     const busy = this.busy.has(id)
     const q: Question | undefined = id[0] === 'q' ? doc.questions.find((x) => x.id === id) : undefined
@@ -677,10 +699,82 @@ export class Acts implements RowActs {
       rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
     }
     const block = this.host.itemRows?.(id) ?? []
-    rows.push(...(rows.length > 0 && block.length > 0 ? ['sep' as const] : []), ...block)
-    if (rows.length > 0) rows.push('sep')
-    rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(id) } })
-    this.host.menu(at.x, at.y, rows)
+    return [...rows, ...(rows.length > 0 ? ['sep' as const] : []), ...this.talkRows(id), 'sep', ...block, ...(block.length > 0 ? ['sep' as const] : []),
+      { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => { this.host.copyLink(id) } }]
+  }
+
+  /** Every row an item's menu can have: what the pins of the items' surface are resolved against, once for the whole tab (only ids, icons and pins are read). */
+  itemTemplate(): ActMenuRow[] {
+    const row = (id: string, icon: string, label: string): ActMenuRow => ({ id, icon, label, run: () => {} })
+    return [
+      row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
+      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'),
+      row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      ...this.talkRows(''),
+      row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
+      { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
+    ]
+  }
+
+  // ---- to discuss --------------------------------------------------------------------------------
+
+  /** "Discutir esse assunto" (in the issue's channel) and "Discutir com outro canal ou agente", of an item or (none given) of the issue. */
+  talkRows(item?: string): ActMenuRow[] {
+    const channel = this.host.doc()?.summary.channel
+    const name = channel === undefined ? undefined : this.host.channels.list().find((c) => c.id === channel)?.name
+    return [
+      { id: DISCUSS_ROW, icon: 'chat-circle-dots', label: TALK_TEXT.discuss, hint: channel === undefined ? 'escolher o canal' : `#${name ?? channel}`, pin: 'icon', run: () => { void this.discuss(item) } },
+      { id: OTHER_ROW, icon: 'users', label: TALK_TEXT.other, children: this.otherRows(item), run: () => {} },
+    ]
+  }
+
+  /**
+   * "Discutir com quem?": the other open channels, each with how many are in it, and the picker that searches them all. The picker's
+   * row is always there: a submenu with a single row takes no pin (resolve.ts), and the caret beside the title is one.
+   */
+  otherRows(item?: string): ActMenuEntry[] {
+    const open = otherChannels(this.host.channels.list(), this.host.doc()?.summary.channel)
+    return [
+      { heading: TALK_TEXT.who },
+      ...(open.length === 0 ? [{ id: 'issues.discuss-none', icon: 'chats-circle', label: 'Nenhum outro canal aberto', run: () => {}, disabled: true, dynamic: true }] : []),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => ({
+        id: `issues.discuss-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(c.members !== undefined ? { hint: membersWord(c.members) } : {}), dynamic: true, run: () => { this.discussWith(c.id, item) },
+      })),
+      'sep',
+      { id: 'issues.discuss-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, run: () => { void this.pickOther(open, item) } },
+    ]
+  }
+
+  /** The caret's menu, at its sign. */
+  otherMenu(item: string | undefined, opener: HTMLElement): void {
+    const r = opener.getBoundingClientRect()
+    this.host.menu(r.left, r.bottom + 4, this.otherRows(item), opener)
+  }
+
+  private async pickOther(open: readonly ChannelInfo[], item: string | undefined): Promise<void> {
+    const chosen = await this.host.pick<string>({
+      title: TALK_TEXT.who, placeholder: 'Escolha um canal', emptyText: 'Nenhum outro canal aberto.',
+      items: open.map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle', ...(c.members !== undefined ? { detail: membersWord(c.members) } : {}) })),
+    })
+    if (chosen !== undefined && !this.disposed) this.discussWith(chosen, item)
+  }
+
+  /** Takes the issue or the item, quoted, to another channel: its tab, else the quick view. */
+  private discussWith(channel: string, item: string | undefined): void {
+    const quote = this.quoted(item)
+    if (quote && !discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal ou escolha outro.')
+  }
+
+  private quoted(item: string | undefined): OutsideQuote | undefined {
+    const doc = this.host.doc()
+    const quote = doc && quoteOf(doc, item)
+    if (doc && !quote) this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`)
+    return quote
+  }
+
+  private refused(channel: string, next: string): void {
+    const room = this.host.channels.list().find((c) => c.id === channel)
+    this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. ${next}`)
   }
 
   // ---- the issue's own acts ----------------------------------------------------------------------
@@ -706,7 +800,7 @@ export class Acts implements RowActs {
       if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
-    rows.push({ id: 'issues.copy-link', icon: 'link-simple', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })
+    rows.push({ id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, run: () => { this.host.copyLink(undefined) } })
     if (doc) {
       rows.push({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }, 'sep')
       rows.push(doc.summary.closedAt !== undefined
@@ -888,20 +982,18 @@ export class Acts implements RowActs {
   }
 
   /**
-   * "Discutir" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel (its tab, else the quick view).
-   * An issue with no channel has nobody to discuss with: the act is the one that ties it to one.
+   * "Discutir esse assunto" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel, where the person
+   * is when that is possible (`converse`), else in the quick view. An issue with no channel has nobody to discuss with: the act is the
+   * one that ties it to one.
    */
   async discuss(item?: string): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
     const channel = doc.summary.channel
     if (channel === undefined) { await this.linkChannel(); return }
-    const quote = quoteOf(doc, item)
-    if (!quote) { this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`); return }
-    if (!discussIn(this.host.channels, channel, quote)) {
-      const room = this.host.channels.list().find((c) => c.id === channel)
-      this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".`)
-    }
+    const quote = this.quoted(item)
+    if (!quote || this.host.converse?.(channel, quote)) return
+    if (!discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".')
   }
 
   async tags(): Promise<void> {
