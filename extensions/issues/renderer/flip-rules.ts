@@ -1,6 +1,8 @@
 // The tab's flip between the issue and its channel, as data and words: which view a saved tab wants, when the flip is offered, which
 // view is in force, what the person's wish becomes when the issue's channel changes, and the words of the switch and of its ⋯ row.
 // No DOM, no clock, no requests: the tab draws and mounts what these say.
+import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
+import { PEEK_ID } from '../../../app/renderer/tab-menu-basics.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 
 /** What the tab shows in its body: the issue's own sections or the channel's view. */
@@ -26,8 +28,16 @@ export const effectiveView = (want: PaneView, offered: boolean): PaneView => (of
 export const wishAfter = (want: PaneView, known: boolean, before: string | undefined, now: string | undefined): PaneView =>
   known && before !== now ? 'issue' : want
 
-/** The words of the two ends of the switch: "Issue" and "#canal". */
-export const flipWords = (channelName: string): { issue: string; channel: string } => ({ issue: 'Issue', channel: `#${channelName}` })
+/** The words of the two ends of the switch (always the same two) and their tooltips, which name the channel. */
+export const FLIP_WORD = { issue: 'issue', channel: 'canal' } as const
+export const flipTips = (channelName: string): { issue: string; channel: string } => ({ issue: 'Ver a issue', channel: `Ver o canal #${channelName}` })
+
+/**
+ * The view a tab's chip stands for, before or without its content: the saved wish, while the issue's channel still takes the flip.
+ * `summary` undefined or an empty `list`: the issue or the channels were not read yet, so the wish is believed.
+ */
+export const chipView = (params: unknown, summary: { channel?: string | undefined } | undefined, list: readonly ChannelInfo[]): PaneView =>
+  effectiveView(viewOf(params), summary === undefined || (list.length === 0 && summary.channel !== undefined) || flipChannel(summary.channel, list) !== undefined)
 
 /** The ⋯ row for the flip: it names where it goes, with a stable id. */
 export function flipRow(view: PaneView): { id: string; icon: string; label: string } {
@@ -35,6 +45,13 @@ export function flipRow(view: PaneView): { id: string; icon: string; label: stri
     ? { id: 'issues.flip', icon: 'chats-circle', label: 'Alternar para o canal' }
     : { id: 'issues.flip', icon: 'flag', label: 'Alternar para a issue' }
 }
+
+/**
+ * The tab menu's rows as the issue's header takes them: Espiar without its pin. Every guide's bar shows it by default (bar-menu-rows.ts
+ * TAB_PRESET); this header has the flip and the ⋯ alone, so it stays a row of the ⋯ until the person pins it.
+ */
+export const headTabRows = (rows: readonly ContextMenuEntry[]): ContextMenuEntry[] =>
+  rows.map((r) => { if (r === 'sep' || r.id !== PEEK_ID) return r; const { pin: _pin, ...rest } = r; return rest })
 
 /** The other view. */
 export const otherView = (v: PaneView): PaneView => (v === 'issue' ? 'channel' : 'issue')

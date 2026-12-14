@@ -13,14 +13,16 @@ describe('the desk on the bar and in the rules', () => {
   test('the word: the name, "sem mesa" without a desk, "mesa removida" when the id no longer exists', () => {
     assert.deepEqual([deskWord('d1', 'Obra'), deskWord(undefined, undefined), deskWord('d9', undefined)], ['Obra', 'sem mesa', 'mesa removida'])
     const p = propsOf(inDesk('d_obra').document().summary, undefined, (id) => (id === 'd_obra' ? 'Obra' : undefined)).find((x) => x.key === 'desk')
-    assert.deepEqual([p?.value, p?.main], [{ kind: 'desk', id: 'd_obra', word: 'Obra' }, true])
-    assert.equal((propsOf(inDesk().document().summary).find((x) => x.key === 'desk')!.value as { word: string }).word, 'sem mesa')
+    assert.deepEqual([p?.value, p?.main], [{ kind: 'desk', id: 'd_obra', word: 'Obra' }, false])
+    assert.equal(propsOf(inDesk().document().summary).some((x) => x.key === 'desk'), false, 'no desk, no row')
   })
 
-  test('the bar shows the desk\'s name, "sem mesa" or "mesa removida"', async () => {
-    assert.ok(barWords(await setupActs(inDesk('d_obra'))).includes('Obra'))
-    assert.ok(barWords(await setupActs(inDesk())).includes('sem mesa'))
-    assert.ok(barWords(await setupActs(inDesk('d_sumiu'))).includes('mesa removida'))
+  test('the open table shows the desk\'s name or "mesa removida"; folded, or in no desk, nothing', async () => {
+    const opened = async (id?: string): Promise<string[]> => { const r = await setupActs(inDesk(id)); r.el.querySelector('.is-pb-x')!.fire('click'); return barWords(r) }
+    assert.ok((await opened('d_obra')).includes('Obra'))
+    assert.ok((await opened('d_sumiu')).includes('mesa removida'))
+    assert.ok(!(await opened()).some((w) => /mesa/.test(w)))
+    assert.ok(!barWords(await setupActs(inDesk('d_obra'))).includes('Obra'), 'folded: the desk is not one of the main values')
   })
 })
 

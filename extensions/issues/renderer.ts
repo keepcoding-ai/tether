@@ -3,6 +3,7 @@
 // The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
+import { barRowsOf } from '../../app/renderer/bar-menu-rows.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
@@ -17,6 +18,8 @@ import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/wo
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { createIssue, issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
+import { chipView } from './renderer/flip-rules.ts'
+import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuRow } from './renderer/acts.ts'
 import { askPause } from './renderer/pause-flow.ts'
@@ -163,10 +166,17 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     linkify: (text) => ui.links.linkify(text),
     copyLink: copy,
+    // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
+    chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
+    chipKey: (id, name) => ownerChip(id, name, false, true).key,
+    openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
+    props: createPropMemory(),
+    chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
+    headMenu: (x, y, entries, tabRows) => { ui.menus.context(x, y, barRowsOf({ entries: () => entries, tabRows: () => tabRows }), undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     bar: (o) => createActionBar({
-      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),
@@ -329,7 +339,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ({ params: issueParams(id), api: { id: `${PAD_ID}:${id}`, title, isVisible: visible, setTitle: (t: string) => { onTitle?.(t) }, updateParameters: () => {} } }) as unknown as GroupPanelPartInitParameters
   const padDetail = (id: string, box: HTMLElement, onTitle: (t: string) => void): PadDetail => {
     const shell = document.createElement('div')
-    shell.className = 'is-shell'
+    shell.className = 'is-shell in-pad'
     const pane = new IssuePane(padIssueHost, id)
     shell.append(pane.element)
     box.append(shell)
@@ -382,7 +392,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   /** The owner's mark and name as the pad's rows draw them (the name is read by screen readers; the list shows the mark). */
-  const ownerChip: OwnerChip = (slot, name, bare) => {
+  const ownerChip = (slot: string | undefined, name: string | undefined, bare: boolean, compact = false): ReturnType<OwnerChip> => {
     if (!slot) return { key: '', build: () => undefined }
     const pane = ui.agents.get(slot)
     const shown = pane ? ui.agents.nameOf(slot) : name ?? slot
@@ -395,7 +405,7 @@ export function activate(ui: TetherUi): Disposable[] {
         const box = document.createElement('span')
         box.className = 'aid-view'
         box.title = shown
-        if (identity) box.append(identityMark(identity))
+        if (identity) box.append(identityMark(identity, { compact }))
         const label = document.createElement('span')
         label.className = bare && identity ? 'ip-vh' : 'aid-name'
         label.textContent = shown
@@ -493,7 +503,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.panes.register({
       ...ISSUE_LAYOUT, hasSlot: false, icon: 'flag', peek: 'fresh',
       create: () => new IssuePaneShell(host, live, asked) as unknown as IContentRenderer,
-      tab: issueTab({ summary: (id) => client.summary(id), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
+      tab: issueTab({ summary: (id) => client.summary(id), view: (params, summary) => chipView(params, summary, channelEmbeds.list()), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
       has: (id) => live.has(id),
       focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },
       // The same acts as the header's ⋯. A tab whose content is not alive (not read yet) has only the link.

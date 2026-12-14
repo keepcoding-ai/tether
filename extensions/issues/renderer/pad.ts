@@ -1667,6 +1667,27 @@ export class IssuesPad implements PadView {
     this.schedule()
   }
 
+  /** The pad on the issues side, in its list, with only the issues of this tag (a press on a tag in an issue). */
+  showTag(tag: string): void {
+    if (this.disposed) return
+    if (this.mode === 'detail') this.disposeDetail()
+    if (this.mode === 'closed') this.dropClosed()
+    this.stack.length = 0
+    this.mode = 'list'
+    this.side = 'issues'
+    this.q = ''
+    this.input.value = ''
+    this.filters = [{ k: 'tag', v: tag }]
+    this.list.rows.scrollTop = 0
+    this.list.rows.setScrollTop(0)
+    this.filtersChanged()
+    this.host.persist()
+    this.paintMode()
+    this.paintCrumb()
+    if (this.visible) this.focus()
+    this.schedule()
+  }
+
   /** The pad on this workflow, with "workflows" behind it (Esc and ‹ come back to the list). */
   showWorkflow(id: string): void {
     this.showWorkflows()

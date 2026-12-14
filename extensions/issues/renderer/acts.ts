@@ -22,7 +22,7 @@ import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight' }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string }
 
 /** The requests of the person's gestures (the client's own methods). */
 export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
@@ -72,6 +72,8 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The issue's channel comes into view (the flip, when it is offered); undefined: there is no way to it now. */
+  goChannel?(): (() => void) | undefined
   /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
   workflowRows?(): ActMenuRow[]
 }
@@ -106,6 +108,9 @@ interface Field {
 const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
 interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
+
+/** The most open channels the menu of an issue with no channel lists itself. */
+const CHANNELS_IN_MENU = 12
 
 const OWN = 'own'
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -701,7 +706,7 @@ export class Acts implements RowActs {
       if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
-    rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })
+    rows.push({ id: 'issues.copy-link', icon: 'link-simple', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })
     if (doc) {
       rows.push({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }, 'sep')
       rows.push(doc.summary.closedAt !== undefined
@@ -709,6 +714,33 @@ export class Acts implements RowActs {
         : { id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, disabled: this.running('close') })
     }
     return rows
+  }
+
+  /**
+   * The channel's own menu (the ▾ and the right button on the channel in the properties, or "associar ou criar canal"), at the pointer.
+   * Tied: the way to the channel, then the ⋯'s rows (swap, untie). Not tied: to create one, then the open channels themselves, one
+   * press away (at most CHANNELS_IN_MENU; with more, the picker that searches them all).
+   */
+  channelMenu(x: number, y: number): void {
+    const doc = this.host.doc()
+    if (!doc) return
+    if (doc.summary.channel !== undefined) {
+      const go = this.host.goChannel?.()
+      this.host.menu(x, y, [...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }, 'sep' as const] : []), ...this.channelRows(true)])
+      return
+    }
+    const busy = this.running('channel')
+    const open = this.host.channels.list().filter((c) => !c.closed)
+    const [link, create] = this.channelRows(false)
+    this.host.menu(x, y, [
+      create!, ...(open.length > 0 ? ['sep' as const] : []),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => ({ id: `issues.channel-tie:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, run: () => { void this.tieChannel(c.id) }, disabled: busy })),
+      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, link!] : []),
+    ])
+  }
+
+  private async tieChannel(id: string): Promise<void> {
+    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */

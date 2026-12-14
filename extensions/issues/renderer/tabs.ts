@@ -1,19 +1,20 @@
 // The issue's tab (PaneType.tab): data and actions only, the core draws it (pane-tab.ts). The flag, the pane's title and, while
-// something waits for the person, the count `withYou` of the issue's summary.
+// something waits for the person, the count `withYou` of the issue's summary. The icon follows the flip: the channel's while the tab shows it.
 import type { PaneTabSpec, PaneTabView } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
 import { issueIdOf, paneTitle } from './pane-rules.ts'
+import type { PaneView } from './flip-rules.ts'
 import { plural, tabCount, waitingPause } from './view-rules.ts'
 
 export const CLOSE_LABEL = 'Fechar painel'
 
-/** An issue's tab: the flag, the title and, when anything waits for the person, how many. */
-export function issueTabView(title: string | undefined, summary: Pick<Summary, 'withYou' | 'pause'> | undefined): PaneTabView {
+/** An issue's tab: the flag (the channel's icon while it shows the channel), the title and, when anything waits for the person, how many. */
+export function issueTabView(title: string | undefined, summary: Pick<Summary, 'withYou' | 'pause'> | undefined, view: PaneView = 'issue'): PaneTabView {
   const count = summary ? tabCount(summary) : 0
   return {
-    icon: 'flag', title: paneTitle(title),
-    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? plural(count, 'coisa espera por você', 'coisas esperam por você') }] } : {}),
+    icon: view === 'channel' ? 'chats-circle' : 'flag', title: paneTitle(title),
+    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] } : {}),
   }
 }
 
@@ -21,6 +22,8 @@ export function issueTabView(title: string | undefined, summary: Pick<Summary, '
 export interface IssueTabHost {
   /** The summary the client holds of the issue (no request). */
   summary(issue: string): Summary | undefined
+  /** The view the tab shows, from its saved params and the issue's channel (flip-rules.ts chipView). */
+  view(params: unknown, summary: Summary | undefined): PaneView
   /** `changed` runs when the issue's summary moves; ONE client listener serves every tab. */
   watch(issue: string, changed: () => void): IDisposable
   close(paneId: string): void
@@ -30,7 +33,8 @@ export function issueTab(host: IssueTabHost): PaneTabSpec {
   return {
     describe: (pane) => {
       const issue = issueIdOf(pane.params, pane.id)
-      return issueTabView(pane.title, issue ? host.summary(issue) : undefined)
+      const summary = issue ? host.summary(issue) : undefined
+      return issueTabView(pane.title, summary, host.view(pane.params, summary))
     },
     onDidChange: (id, changed) => {
       const issue = issueIdOf(undefined, id)

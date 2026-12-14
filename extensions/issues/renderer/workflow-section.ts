@@ -71,6 +71,9 @@ export class WorkflowSection {
     this.element.addEventListener('contextmenu', this.context)
   }
 
+  /** Brings the section's head into view. */
+  reveal(): void { this.element.scrollIntoView({ block: 'start' }) }
+
   /** The person has text in the field that differs from what is saved. */
   get hasDraft(): boolean { return this.edit !== undefined && this.edit.input.value !== this.edit.base }
   get editing(): boolean { return this.edit !== undefined }
