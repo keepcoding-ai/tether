@@ -46,6 +46,11 @@ export const CARD_POLL_MS = 250
 /** With the turn's start unknown (the daemon began in the middle of it), an answer written this long before its end still counts. */
 export const ANSWER_SKEW_MS = 10_000
 
+/** What an owner reads when it receives a desk: which desk, the skill to load, and the essentials in case the skill is not there. */
+export function deskReceivedBody(name: string, id: string): string {
+  return `você recebeu a mesa ${name} (${id}). Você é a regente dela: carregue a skill conduct-desk e siga-a para essa mesa. Sem a skill: responda pelas tarefas da mesa, dê cada uma a uma guia e use agents_list para ver as guias e o que você pode fazer.`
+}
+
 export const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
 
 // ---- the texts (contract 4.3) -------------------------------------------------------------------
@@ -148,6 +153,8 @@ export class Notices {
   private readonly owners = new Map<string, string>()
   /** The owners paused everywhere that were told. */
   private readonly frozenTold = new Set<string>()
+  /** owner -> the desks it received while asleep (mirror of the `welcome` keys), told when it is live again. */
+  private readonly welcomes = new Map<string, Set<string>>()
   private disposed = false
 
   private readonly cardWaitMs: number
