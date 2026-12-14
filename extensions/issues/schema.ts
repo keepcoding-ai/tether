@@ -240,7 +240,7 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.literal(2).optional(),
+  shape: z.union([z.literal(2), z.literal(3)]).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */

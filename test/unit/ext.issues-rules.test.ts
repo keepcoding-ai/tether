@@ -81,22 +81,58 @@ describe('the issue itself', () => {
 })
 
 describe('stage', () => {
-  test('planning: nothing, nothing started, only parked, or an open question', () => {
+  /** A plan plus deliverables in the given states (`planned` is added with applyItem, the others are walked to from there). */
+  const make = (outline: string, ...states: Array<'planned' | 'delivered' | 'approved' | 'returned' | 'parked'>): ItemsDoc => {
+    let doc = outline === '' ? emptyItems(ANA) : planned(outline)
+    for (const [i, state] of states.entries()) {
+      doc = applyItem(doc, { add: { section: 'deliverables', text: `D${i}` } }, ANA).doc
+      const id = doc.deliverables[doc.deliverables.length - 1]!.id
+      if (state === 'parked') doc = applyItem(doc, { ids: [id], state: 'parked' }, ANA).doc
+      if (state !== 'planned' && state !== 'parked') doc = deliver(doc, { item: id, how: 'abra' }, ANA).doc
+      if (state === 'approved') doc = approve(doc, { items: [id] }, GUGA, 'user').doc
+      if (state === 'returned') doc = returnDeliverable(doc, { item: id }, GUGA, 'user').doc
+    }
+    return doc
+  }
+  test('planning: nothing, only planned, only parked', () => {
     assert.equal(stage(emptyItems(ANA)), 'planning')
     assert.equal(stage(planned('a\n- b')), 'planning')
     assert.equal(stage(planned('- M\n  > a\n  x b')), 'planning', 'what is inside a parked branch counts as parked')
-    assert.equal(stage(askQuestion(emptyItems(ANA), { question: 'q?' }, ANA).doc), 'planning')
+    assert.equal(stage(make('', 'planned', 'parked')), 'planning')
+    assert.equal(stage(make('', 'parked')), 'planning', 'a parked deliverable is ignored')
   })
-  test('doing: a live leaf being done', () => {
+  test('doing: something started or stuck', () => {
     assert.equal(stage(planned('M\n  x a\n  > b')), 'doing')
     assert.equal(stage(planned('x a\n! b\n> c')), 'doing')
+    assert.equal(stage(planned('x a\nb')), 'doing', 'done and others planned')
+    assert.equal(stage(planned('! a')), 'doing', 'only a blocked step')
   })
-  test('presenting: work was done and nothing moves, or a deliverable waits or was approved', () => {
-    assert.equal(stage(planned('x a\nb')), 'presenting')
-    assert.equal(stage(planned('! a')), 'presenting')
-    const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
-    assert.equal(stage(doc), 'presenting')
-    assert.equal(stage(approve(doc, { items: ['d1'] }, GUGA, 'user').doc), 'presenting')
+  test('doing: only an open question (it waits for the person)', () => {
+    assert.equal(stage(askQuestion(emptyItems(ANA), { question: 'q?' }, ANA).doc), 'doing')
+  })
+  test('doing: everything done and no deliverable at all (nothing to check)', () => {
+    assert.equal(stage(planned('x a\nx b')), 'doing')
+  })
+  test('presenting: a deliverable is delivered and nothing is pending', () => {
+    assert.equal(stage(make('', 'delivered')), 'presenting')
+    assert.equal(stage(make('x a', 'delivered')), 'presenting')
+    assert.equal(stage(make('', 'approved', 'delivered')), 'presenting', 'some approved, the rest delivered')
+    assert.equal(stage(make('- a', 'delivered')), 'presenting', 'a parked step is not pending')
+    assert.equal(stage(make('', 'delivered', 'parked')), 'presenting', 'a parked deliverable is ignored')
+    assert.equal(stage(askQuestion(make('', 'delivered'), { question: 'q?' }, ANA).doc), 'presenting', 'an open question does not take it out')
+  })
+  test('doing: delivered, but something is still pending', () => {
+    assert.equal(stage(make('a', 'delivered')), 'doing', 'a plan step to do')
+    assert.equal(stage(make('> a', 'delivered')), 'doing')
+    assert.equal(stage(make('! a', 'delivered')), 'doing')
+    assert.equal(stage(make('', 'delivered', 'planned')), 'doing', 'a deliverable still planned')
+    assert.equal(stage(make('', 'delivered', 'returned')), 'doing', 'a deliverable returned')
+  })
+  test('doing: approved with one planned, all approved (nothing left to check), or returned', () => {
+    assert.equal(stage(make('', 'approved', 'planned')), 'doing')
+    assert.equal(stage(make('', 'approved')), 'doing')
+    assert.equal(stage(make('', 'approved', 'approved')), 'doing')
+    assert.equal(stage(make('', 'returned')), 'doing')
   })
   test('a returned deliverable is doing with nothing else moving: its rework parked', () => {
     let doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
@@ -105,6 +141,11 @@ describe('stage', () => {
     assert.equal(derivePlan(doc.plan).counts.doing, 0)
     assert.equal(stage(doc), 'doing')
     assert.equal(stage(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc), 'planning', 'given up on')
+  })
+  test('real cases: issue#20 rev 10, issue#20 rev 6 and 7, issue#30 and issue#32 rev 1', () => {
+    assert.equal(stage(make('x a\nx b\nc\nd', 'planned', 'planned')), 'doing', 'issue#20 rev 10: steps done, others planned, none doing, deliverables planned')
+    assert.equal(stage(make('! a\nb\nc', 'planned', 'planned')), 'doing', 'issue#20 rev 6 and 7: one blocked, the rest planned, deliverables planned')
+    assert.equal(stage(planned('! a\nb\nc')), 'doing', 'issue#30 and issue#32 rev 1: one blocked step, no deliverable')
   })
   test('closed beats everything; reopening goes back to what the items say', () => {
     const doc = planned('> a')

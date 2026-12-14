@@ -326,12 +326,22 @@ export function seePause(issue: Issue, stamp: Stamp): IssueResult {
 
 type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
 
-/** Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. */
+/**
+ * Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. In this order:
+ * 1. closed, when it has `closedAt`;
+ * 2. `presenting` only when the person can check something and nothing is pending: a deliverable is `delivered`, none is
+ *    `planned` or `returned`, and no live plan leaf is planned, doing or blocked (an open question does not take it out);
+ * 3. `doing` when anything started or is stuck: a live leaf doing, blocked or done; a deliverable delivered, approved or returned;
+ *    or an open question;
+ * 4. otherwise `planning`.
+ * Parked things count for nothing. Everything approved leaves nothing to check, so it is `doing` until the owner closes it.
+ */
 export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): Stage {
   if (issue.closedAt !== undefined) return 'closed'
   const has = (...states: DeliverableState[]): boolean => doc.deliverables.some((d) => states.includes(d.state))
-  if (view.counts.doing > 0 || has('returned')) return 'doing'
-  if (view.counts.done > 0 || view.counts.blocked > 0 || has('delivered', 'approved')) return 'presenting'
+  const { planned, doing, blocked, done } = view.counts
+  if (has('delivered') && !has('planned', 'returned') && planned + doing + blocked === 0) return 'presenting'
+  if (doing + blocked + done > 0 || has('delivered', 'approved', 'returned') || doc.questions.some((q) => q.state === 'open')) return 'doing'
   return 'planning'
 }
 
