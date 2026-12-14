@@ -119,6 +119,18 @@ describe('writing the vision', () => {
     assert.equal(changeBody(before, { description: 'só isto', vision: '' }, []).description, 'só isto')
   })
 
+  test('a description that brings only the title of the vision keeps it, like one without the block; with text it swaps the description', () => {
+    const before = `${BLOCK}\n\n## Descrição\n\nvelha`
+    const only = changeBody(before, { description: '## Visão\n' }, [])
+    assert.deepEqual([only.description, readVision(only.description)!.phrase !== ''], [`${BLOCK}\n`, true])
+    assert.ok(only.notes.some((n) => n.startsWith('A visão foi mantida')))
+    const text = changeBody(before, { description: '## Visão\n\nnova' }, [])
+    assert.equal(readVision(text.description)!.phrase, 'nova')
+    const body = changeBody(before, { description: '## Visão\n\n## Descrição\n\nnova' }, [])
+    assert.deepEqual([body.description, body.words], [`${BLOCK}\n\n## Descrição\n\nnova`, 'mudou a descrição'])
+    assert.ok(body.notes.some((n) => n.startsWith('A visão foi mantida')))
+  })
+
   test('a text with only the topics keeps the phrase and says so, with or without other paragraphs, and in a new description too', () => {
     const before = `${BLOCK}\n\n## Pedido\n\nresto\n`
     const says = /A frase da visão foi mantida, porque o texto veio sem ela; para tirá-la, tire a visão com `vision: ""` e escreva-a de novo sem a frase\./
@@ -229,8 +241,8 @@ describe('reading', () => {
     await ok('create', { title: 'A', vision: `Como Guga eu quero\n- ${long}\n- saber`, description: 'y'.repeat(500), deliverables: [{ text: 'tela', how: 'abra', why: 'para ler', topics: ['v1'] }, { text: 'solta', how: 'z' }] })
     await ok('deliver', { issue: 1, item: 'd1' })
     const r = await ok('read', { issue: 1 })
-    assert.ok(r.includes(`\nVisão: Como Guga eu quero\n  v1: ${long}\n  v2: saber\nTópicos ainda sem entregável: v2\nEntregáveis fora da visão: d2\nDescrição: ${'y'.repeat(400)}… (500 caracteres`), r)
-    assert.match(r, /d1 \[entregue, rodada 1\] tela\n {6}serve a v1\n {6}motivo: para ler\n/)
+    assert.ok(r.includes(`\nVisão: Como Guga eu quero\n  v1: ${long}\n  v2: saber\nTópicos sem entrega: v2\nEntregas fora da visão: d2\nDescrição: ${'y'.repeat(400)}… (500 caracteres`), r)
+    assert.match(r, /d1 \[espera aval, rodada 1\] tela\n {6}serve a v1\n {6}motivo: para ler\n/)
     const all = await ok('read', { issue: 1, all: true })
     assert.ok(all.includes(`  v1: ${long}\n`) && all.includes(`Descrição:\n${'y'.repeat(500)}\n`))
     assert.doesNotMatch(all, /## Visão|## Descrição/)
@@ -243,18 +255,18 @@ describe('reading', () => {
     for (const all of [false, true]) assert.match(await ok('read', { issue: 1, all }), /\nVisão: ainda não está escrita; `issues_set` com `vision` a escreve\.\nDescrição:\s?só o pedido/)
     await ok('set', { issue: 1, vision: 'f\n- a' })
     await ok('item', { issue: 1, add: { section: 'deliverables', text: 'x', topics: ['v1'] } })
-    assert.doesNotMatch(await ok('read', { issue: 1 }), /ainda sem entregável|fora da visão|ainda não está escrita/)
+    assert.doesNotMatch(await ok('read', { issue: 1 }), /sem entrega|fora da visão|ainda não está escrita/)
   })
 
   test('a topic by its id brings its deliverables; one taken away leaves a fact, and the why as it was', async () => {
     const { ok, why } = await bench()
     await ok('create', { title: 'A', vision: VISION, deliverables: [{ text: 'tela', how: 'abra', topics: ['v2'], why: 'r' }] })
-    assert.match(await ok('read', { issue: 1, item: 'v2' }), /\nv2: saber o que falta\nEntregáveis que servem a ele:\n {2}d1 \[por entregar\] tela\n/)
+    assert.match(await ok('read', { issue: 1, item: 'v2' }), /\nv2: saber o que falta\nEntregas que servem a ele:\n {2}d1 \[por entregar\] tela\n/)
     assert.match(await ok('read', { issue: 1, item: 'v1' }), /\nv1: ler inteira\nAinda sem entregável\./)
-    assert.match(await ok('read', { issue: 1, item: 'v9' }), /v9: não existe na visão da issue#1; ela tem v1, v2/)
+    assert.match(await ok('read', { issue: 1, item: 'v9' }), /v9: não existe na visão da issue #1; ela tem v1, v2/)
     assert.match(await ok('set', { issue: 1, vision: 'f\n- v1: ler inteira' }), /Saíram da visão: v2 \(d1 servia a ele\)/)
     assert.equal(await why('d1'), 'v2 | r')
-    assert.match(await ok('read', { issue: 1 }), /Entregáveis fora da visão: d1\nEntregáveis que citam um tópico que saiu da visão: d1 \(v2\)/)
+    assert.match(await ok('read', { issue: 1 }), /Entregas fora da visão: d1\nEntregas que citam um tópico que saiu da visão: d1 \(v2\)/)
     assert.match(await ok('set', { issue: 1, vision: 'f\n- v1: ler inteira\n- outro' }), /Tópicos da visão: v1, v3\./, 'v2 is not used again while a deliverable names it')
   })
 
@@ -266,7 +278,7 @@ describe('reading', () => {
     await writeFile(file('ISSUE.md'), md.slice(0, md.lastIndexOf('x')) + old)
     assert.equal((await ctx.store.get(ID)).description, old)
     const r = await ok('read', { issue: 1 })
-    assert.match(r, /Visão: Como Guga eu quero:\n {2}v1: ler\n {2}v2: ver\nTópicos ainda sem entregável: v2\nDescrição: ## O pedido/)
+    assert.match(r, /Visão: Como Guga eu quero:\n {2}v1: ler\n {2}v2: ver\nTópicos sem entrega: v2\nDescrição: ## O pedido/)
     assert.match(await ok('read', { issue: 1, item: 'd1' }), /serve a v1\n {4}motivo: porque/)
     await ok('set', { issue: 1, vision: 'Como Guga eu quero:\n- ver\n- ler\n- usar' })
     assert.equal(await body(), old.replace('- ler\r\n- ver', '- v2: ver\r\n- v1: ler\r\n- v3: usar'))
@@ -293,8 +305,8 @@ describe('the address of a topic', () => {
     const url = `tether://issue/${ID}?item=v1`
     assert.deepEqual(parseTetherUrl(url), { kind: 'issue', id: ID, item: 'v1' })
     assert.deepEqual(citedQuestions(`veja ${url} e tether://issue/${ID}?item=q2`), [`tether://issue/${ID}?item=q2`])
-    assert.deepEqual([kindOf('v1'), sectionOfId('v1')], [undefined, undefined])
+    assert.deepEqual([kindOf('v1'), sectionOfId('v1')], ['topic', undefined])
     const doc = { summary: { id: ID, number: 1, title: 'A' }, description: BLOCK, rev: 1, questions: [], plan: [], yours: [], deliverables: [] } as unknown as IssueDocument
-    assert.deepEqual([itemFacts(doc, 'v1'), quoteView(doc, 'v1')], [undefined, undefined])
+    assert.deepEqual([itemFacts(doc, 'v1'), quoteView(doc, 'v1')], [{ kind: 'topic', part: 'Visão', state: 'sem entrega', text: 'ler inteira' }, { head: '#1 · v1', state: 'sem entrega', text: 'ler inteira', tip: 'ler inteira' }])
   })
 })

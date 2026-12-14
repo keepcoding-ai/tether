@@ -2,6 +2,7 @@
 // what a deliverable says of the topics it serves, and the description without the block. No DOM, no clock. How the text is read and
 // tied to the deliverables is vision-rules.ts; here it is only put in the order and the words of the screen.
 import { coverVision, readVision, readWhy, withoutVision, type Vision } from '../vision-rules.ts'
+import { isTopicId } from '../rules.ts'
 import { outsideCount, topicCount, topicDeliveries, withoutDelivery } from '../words.ts'
 import type { Deliverable, DeliverableState, PlanState } from '../schema.ts'
 
@@ -19,8 +20,6 @@ export interface VisionRead {
   key: string
 }
 
-const TOPIC_ID_RE = /^v[1-9]\d*$/
-export const isTopicId = (id: string): boolean => TOPIC_ID_RE.test(id)
 const numberOf = (id: string): string => id.slice(1)
 
 let last: { text: string; read: VisionRead } | undefined

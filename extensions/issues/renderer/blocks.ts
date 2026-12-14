@@ -15,7 +15,7 @@ import { attachLink, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { hasBlock } from './view-rules.ts'
-import { isTopicId } from './vision-view-rules.ts'
+import { isTopicId } from '../rules.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 
 /** The editor of the app's markdown (app/renderer/md-editor), as the blocks need it. */

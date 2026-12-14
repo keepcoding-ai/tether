@@ -101,6 +101,13 @@ describe('layoutOf: the three states of the newborn screen', () => {
     assert.deepEqual([e.field, e.choose], [false, true])
     assert.match(e.line, /já está salvo.*Escolha quem vai dirigir/)
   })
+  test('no owner, only a vision written: no field, and the line says the vision is there', () => {
+    const scene = new Scene('', { owner: null })
+    scene.description = '## Visão\n\nUma frase.\n\n- um tópico'
+    const e = emptyOf(scene)
+    assert.deepEqual([e.field, e.choose], [false, true])
+    assert.equal(e.line, 'Acabou de nascer. A visão já está escrita, aqui em cima. Escolha quem vai dirigir.')
+  })
   test('owner, no description: the field and the promise of the notice', () => {
     const e = emptyOf(new Scene(''))
     assert.deepEqual([e.field, e.choose], [true, false])

@@ -97,10 +97,12 @@ export function changeBody(before: string, a: { description?: string; vision?: s
   const was = readVision(before)
   let phraseKept = false
   let after = before
-  if (a.description !== undefined) {
+  // A description that brings only the title `## Visão` brings no vision: it is a description without the block.
+  const description = a.description !== undefined && isBlankVision(readVision(a.description)) ? withoutVision(a.description) : a.description
+  if (description !== undefined) {
     // With both, the vision given is the one that counts: a block in the description is left out.
-    after = swapBody(before, a.vision === undefined ? a.description : withoutVision(a.description))
-    if (a.vision === undefined && visionText(before) !== undefined && visionText(a.description) === undefined) notes.push('A visão foi mantida, porque a descrição nova veio sem ela; para mudá-la use `vision`.')
+    after = swapBody(before, a.vision === undefined ? description : withoutVision(description))
+    if (a.vision === undefined && visionText(before) !== undefined && visionText(description) === undefined) notes.push('A visão foi mantida, porque a descrição nova veio sem ela; para mudá-la use `vision`.')
   }
   if (a.vision === undefined && lacksPhrase(was, readVision(after))) { after = writeVision(after, { phrase: was!.phrase }); phraseKept = true }
   let kept = false

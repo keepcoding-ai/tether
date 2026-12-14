@@ -14,7 +14,8 @@ import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
 import { LongAnswers } from './long-answer.ts'
 import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 import type { VisionSection } from './vision-section.ts'
-import { isTopicId, visionOf, type ServesView } from './vision-view-rules.ts'
+import { isTopicId } from '../rules.ts'
+import { visionOf, type ServesView } from './vision-view-rules.ts'
 import { OUTSIDE_VISION } from '../words.ts'
 
 /** What the sections ask of the plan's accordion. */
