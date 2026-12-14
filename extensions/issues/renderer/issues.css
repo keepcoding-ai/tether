@@ -40,7 +40,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-part svg.ph { width: 14px; height: 14px; }
 .is-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-part .aid-view, .is-pb .aid-view, .is-prt .aid-view { flex: none; gap: 8px; color: var(--fg); font-weight: 500; white-space: nowrap; }
-.is-you.aid-view { gap: 5px; }
+.is-you.aid-view > svg.ph { flex: none; width: 16px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-3); color: var(--fg); }
 .is-pane .is-wy { flex: none; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: var(--is-alert-text); font-weight: 600; cursor: pointer; }
 .is-wy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .is-wy:hover { text-decoration: underline; }
@@ -269,7 +269,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane.is-flipped > .is-head > .is-prt { position: absolute; top: calc(100% - 9px); left: 12px; right: 12px; max-height: min(46vh, 380px); margin: 0; overflow-y: auto; border-radius: 0 0 8px 8px; background: var(--bg-2); box-shadow: var(--shadow); scrollbar-width: thin; }
 .is-pane.is-flipped > .is-head.light > .is-prt { top: calc(100% - 5px); left: 14px; right: 8px; }
 .is-pane.is-flipped .is-dsc { display: none; }
-.is-pane.is-flipped > :is(.is-desc, .is-actv, .is-miss, .is-secs) { display: none !important; }
+.is-pane.is-flipped > :is(.is-desc, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
 
 /* The light form's open answer field shows the question's why and detail above it; the full form has them in the row. */

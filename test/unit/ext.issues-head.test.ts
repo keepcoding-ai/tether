@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { PropBar, type PropBarHost } from '../../extensions/issues/renderer/prop-bar.ts'
+import { IssuePane } from '../../extensions/issues/renderer/issue-pane.ts'
 import { createPropMemory, MOST_OPEN, PROPS_KEY, propKey } from '../../extensions/issues/renderer/prop-memory.ts'
 import { propsOf } from '../../extensions/issues/renderer/view-rules.ts'
 import { ISSUE_ID, Scene, stampOf } from './issues-screen-fixture.ts'
@@ -162,6 +163,11 @@ describe('what is remembered of the bar', () => {
 })
 
 describe('the header in the tab', () => {
+  test('an issue already read when the tab opens shows no empty notice box over the header', () => {
+    const el = new IssuePane({} as never, ISSUE_ID).element as unknown as FNode
+    assert.equal(one(el, '.is-notice').hidden, true)
+  })
+
   test('a new tab has the bar folded and draws no row; a press opens it', async () => {
     const r = await setupActs(scene())
     const props = (): { open: boolean; rows: number } => r.pane.snapshot().props

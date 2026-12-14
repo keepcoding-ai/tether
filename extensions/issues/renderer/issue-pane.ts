@@ -254,6 +254,7 @@ export class IssuePane {
     this.head.append(titleRow, this.nl, this.pnote, this.anote)
     this.strip.hidden = true
     this.notice.setAttribute('role', 'status')
+    this.notice.hidden = true
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
     this.desc.hidden = true
