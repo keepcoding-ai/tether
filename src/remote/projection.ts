@@ -1097,6 +1097,97 @@ export function chatsChanged(s: ChatsChanged): ChatsChanged {
   return { directs: s.directs === true, rooms: s.rooms === true }
 }
 
+// ---- the Direto from afar (tether de bolso)
+
+/** One event of an agent's conversation (src/agents/direct-log-parse.ts DirectEvent), as a device may see it. */
+export interface DirectEventBody { id: string; kind: 'me' | 'agent' | 'activity' | 'ask'; text: string; at?: string; detail?: string; turn?: 'start' | 'end'; cut?: true }
+/** The card on the screen (extensions/for-agents/conductor-api.ts Detected). */
+export interface DirectCardBody { state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'; card?: { title: string; text: string; options: { id: string; label: string }[] } }
+export interface DirectAnswerSource { answer: unknown; home?: string }
+
+/** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
+export const DIRECT_EVENT_TEXT_MAX = LAST_ANSWER_MAX_CHARS
+export const DIRECT_DETAIL_MAX = 2000
+export const DIRECT_EVENTS_MAX = 200
+const DIRECT_KINDS = ['me', 'agent', 'activity', 'ask'] as const
+const CARD_STATES = ['busy', 'idle', 'unknown', 'permission', 'question', 'dialog'] as const
+const EVENT_ID_RE = /^[\w.:#-]{1,160}$/
+const DIRECT_CURSOR_BODY_RE = /^\d{1,15}$/
+const OPTION_ID_RE = /^[\w-]{1,16}$/
+/** A refusal of the extension (`with-user`, `busy`, `no-request`, ...): its code passes as it came, by shape alone. */
+const REASON_RE = /^[a-z][a-z0-9-]{0,31}$/
+
+/** Hostile multi-line text of the conversation: the machine's paths out, the controls out, capped (a cut pair dropped). */
+function convText(v: unknown, max: number, home: string | undefined): { text: string; cut: boolean } {
+  const clean = typeof v === 'string' ? multiline(pathsOut(v, home)) : ''
+  if (clean.length <= max) return { text: clean, cut: false }
+  let text = clean.slice(0, max)
+  if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1)
+  return { text, cut: true }
+}
+
+function directEvent(v: unknown, home: string | undefined): DirectEventBody | undefined {
+  const e = rec(v)
+  const kind = oneOf(e.kind, DIRECT_KINDS)
+  if (!kind || typeof e.id !== 'string' || !EVENT_ID_RE.test(e.id)) return undefined
+  const t = convText(e.text, DIRECT_EVENT_TEXT_MAX, home)
+  const detail = e.detail === undefined ? undefined : convText(e.detail, DIRECT_DETAIL_MAX, home).text || undefined
+  return opt<DirectEventBody>({ id: e.id, kind, text: t.text }, { at: iso(e.at), detail, turn: oneOf(e.turn, ['start', 'end'] as const), cut: t.cut ? true : undefined })
+}
+
+const directEvents = (v: unknown, home: string | undefined): DirectEventBody[] =>
+  arr(v, DIRECT_EVENTS_MAX).map((e) => directEvent(e, home)).filter((e): e is DirectEventBody => e !== undefined)
+
+function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
+  const d = rec(v)
+  const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
+  if (state !== 'permission' && state !== 'question' && state !== 'dialog') return { state: state === 'busy' || state === 'idle' ? state : 'unknown' }
+  const c = rec(d.card)
+  const options = arr(c.options, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
+  return { state, card: { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options } }
+}
+
+const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>
+  ({ ok: false, reason: typeof a.reason === 'string' && REASON_RE.test(a.reason) ? a.reason : 'failed' })
+
+/** `direct.open`: whether the engine's transcript has a reader (`degraded`: none) and was found. Never who else reads. */
+function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolean } {
+  const a = rec(s.answer)
+  return { degraded: a.degraded === true, found: a.found === true }
+}
+/** `direct.read`: a page, chronological; `cursor` walks back, null at the start. */
+function directPage(s: DirectAnswerSource): { events: DirectEventBody[]; cursor: string | null; degraded: boolean } {
+  const a = rec(s.answer)
+  return { events: directEvents(a.events, s.home), cursor: typeof a.cursor === 'string' && DIRECT_CURSOR_BODY_RE.test(a.cursor) ? a.cursor : null, degraded: a.degraded === true }
+}
+const directCard = (s: DirectAnswerSource): DirectCardBody => directCardOf(s.answer, s.home)
+/** `direct.send`: typed (and whether a probe proved it), or the extension's refusal as it came. */
+function directSent(s: DirectAnswerSource): { ok: true; proven: boolean } | { ok: false; reason: string } {
+  const a = rec(s.answer)
+  return a.ok === true ? { ok: true, proven: a.proven === true } : directRefusal(a)
+}
+/** `direct.answer`: the option chosen (its label), or the refusal as it came (`no-request` with no card). */
+function directAnswered(s: DirectAnswerSource): { ok: true; card: string; proven: boolean } | { ok: false; reason: string } {
+  const a = rec(s.answer)
+  return a.ok === true ? { ok: true, card: label(a.card, 200, s.home), proven: a.proven === true } : directRefusal(a)
+}
+
+/** The feed's events, as the extension emits them (`{ slot, ... }`), with the house's home to take out. */
+export interface DirectFeedSource { payload: unknown; home?: string }
+const feedSlot = (p: Record<string, unknown>): string => (typeof p.slot === 'string' && ID_RE.test(p.slot) ? p.slot : '')
+function directEventsEvt(s: DirectFeedSource): { slot: string; events: DirectEventBody[] } {
+  const p = rec(s.payload)
+  return { slot: feedSlot(p), events: directEvents(p.events, s.home) }
+}
+function directCardEvt(s: DirectFeedSource): { slot: string; card: DirectCardBody } {
+  const p = rec(s.payload)
+  return { slot: feedSlot(p), card: directCardOf(p.card, s.home) }
+}
+function directResetEvt(s: DirectFeedSource): { slot: string; degraded: boolean } {
+  const p = rec(s.payload)
+  return { slot: feedSlot(p), degraded: p.degraded === true }
+}
+
 // ---- Web Push (step 4.4)
 
 /** The house's VAPID public key (base64url, the browser's `applicationServerKey`) and whether this device is subscribed. */
@@ -1404,6 +1495,12 @@ export const RESULTS = {
   'device.revoke': empty,
   'chats.catalog': chatsCatalog,
   'chats.list': chatsList,
+  'direct.open': directOpened,
+  'direct.close': empty,
+  'direct.read': directPage,
+  'direct.card': directCard,
+  'direct.send': directSent,
+  'direct.answer': directAnswered,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
@@ -1414,6 +1511,9 @@ export const EVENTS = {
   'peek.terminal.screen': peekScreen,
   'peek.terminal.closed': peekClosed,
   'chats.changed': chatsChanged,
+  'direct.events': directEventsEvt,
+  'direct.card': directCardEvt,
+  'direct.reset': directResetEvt,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

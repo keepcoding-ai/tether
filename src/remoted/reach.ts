@@ -15,6 +15,7 @@ import type { OpName } from '../remote/index.ts'
 import { remoteRecipeOk } from './recipe.ts'
 import { LAST_ANSWER_REQUEST, PEEK_PROC_NAME_RE } from '../remote/peek.ts'
 import { SHOT_REQUEST } from '../remote/peek-browser.ts'
+import { DIRECT_REQUEST } from '../remote/direct.ts'
 
 export type PipeType = ClientMessage['t']
 export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
@@ -120,6 +121,13 @@ export const EXT_READS = {
   'peek.browser.shot': { ext: 'regency', name: SHOT_REQUEST },
   // The pocket app's chats (M2): the channels and broadcasts of the list are the marks' rows, the same shared read.
   'chats.list': { ext: 'channels', name: 'marks' },
+  // The Direto from afar (tether de bolso): the for-agents extension's own requests, whose gate takes `app` and `remote`
+  // (extensions/for-agents/daemon/direct.ts). Opening and closing move a reader of the feed at tetherd and nothing else: the
+  // portal holds one per (device, slot) and lets it go itself (src/remoted/direct.ts).
+  'direct.open': { ext: 'for-agents', name: DIRECT_REQUEST.open },
+  'direct.close': { ext: 'for-agents', name: DIRECT_REQUEST.close },
+  'direct.read': { ext: 'for-agents', name: DIRECT_REQUEST.read },
+  'direct.card': { ext: 'for-agents', name: DIRECT_REQUEST.card },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**
@@ -157,6 +165,9 @@ export const EXT_WRITES = {
   // taken field by field by parseCreateSlot); a note or a tab the app makes, through the bridge of acts.
   'create.agent': REGENCY_CREATE, 'create.agent-unrestricted': REGENCY_CREATE, 'create.terminal': REGENCY_CREATE,
   'create.note': REGENCY_ACT, 'create.browser': REGENCY_ACT,
+  // The Direto from afar: the person's text and her answer, typed by the engine's conductor as on the machine.
+  'direct.send': { ext: 'for-agents', name: DIRECT_REQUEST.send },
+  'direct.answer': { ext: 'for-agents', name: DIRECT_REQUEST.answer },
 } as const satisfies { readonly [K in ExtWriteOp]: ExtPair }
 
 /** The pair of a read line, or undefined for a name that has none (every request outside the list stays `never`). */

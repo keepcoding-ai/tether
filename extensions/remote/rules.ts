@@ -80,6 +80,14 @@ export const SCOPE_MIGRATIONS: readonly ScopeMigration[] = [
   // The pocket app's chats (M2): a device that could see the desks and their agents gets the list of chats, as a new pairing
   // does, so the app it has loses nothing when it moves to the chats.
   { id: 'chats', apply: (s) => s.includes('regency:read') && !s.includes('chats') ? [...s, 'chats'] : [...s] },
+  // The Direto from afar: the same power the device already had over the agents' terminals. Who could see them reads the
+  // conversation (`direct`); who could type in them writes to the agent and answers it (`direct:write`).
+  { id: 'direct', apply: (s) => {
+    const out = [...s]
+    if (s.includes('peek:terminal:read') && !out.includes('direct')) out.push('direct')
+    if (s.includes('peek:terminal:write') && out.includes('direct') && !out.includes('direct:write')) out.push('direct:write')
+    return out
+  } },
 ]
 export const SCOPE_MIGRATION_IDS: readonly string[] = SCOPE_MIGRATIONS.map((m) => m.id)
 
@@ -108,6 +116,8 @@ export const SCOPE_NEEDS: Readonly<Partial<Record<ScopeFamily, ScopeFamily>>> = 
   'peek:browser:person': 'peek:browser',
   // Typing from afar without seeing what is typed into makes no sense.
   'peek:terminal:write': 'peek:terminal:read',
+  // Writing to an agent without seeing its conversation makes no sense either.
+  'direct:write': 'direct',
 }
 
 /**
@@ -400,6 +410,8 @@ export const SCOPE_WORDS: Readonly<Record<string, string>> = {
   'peek:browser': 'ver as guias do navegador dos agentes',
   'peek:browser:person': 'ver a sua guia do navegador',
   'chats': 'ver as conversas com os agentes',
+  'direct': 'ler a conversa com os agentes (Direto)',
+  'direct:write': 'escrever aos agentes e responder às perguntas deles',
 }
 /** The scopes a pairing grants (the portal's DEFAULT_SCOPES; a unit test keeps them equal). */
 export const PAIR_SCOPES: readonly string[] = Object.keys(SCOPE_WORDS)

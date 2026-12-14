@@ -133,7 +133,7 @@ async function main(): Promise<void> {
   const attention = new AttentionView()
   let feed: House | undefined // the slots and tetherd's events also feed the house's thin notices, once it exists
   client.on('state', (s) => { attention.state(s); feed?.slotsChanged(); if (slotHasEnded(s.status)) feed?.slotEnded(s.slotId) })
-  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.slotEnded(id) })
+  client.on('removed', (id) => { attention.removed(id); feed?.slotsChanged(); feed?.slotEnded(id); feed?.slotRemoved(id) })
   // The output and the size of the panes the portal observes for a device that peeks (./terminal.ts): only those reach it.
   client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
   // The record of a process (RR6 6.4): the same flow, under the key `proc:<name>` (src/remote/peek.ts).
@@ -189,6 +189,9 @@ async function main(): Promise<void> {
     // The gestures the app does (RR5 5.1): the one pair `regency/act`, on a write path of its own. No `onStuck`: tetherd
     // answers every act by its own wait for the app (APP_ACT_BRIDGE_MS), so a late one always settles.
     appActs: pipeWrites((body) => client.request(body), { log, timeoutMs: APP_ACT_PORTAL_MS }),
+    // The Direto's open and close (./direct.ts): one reader at tetherd per (device, slot), on a path of their own so a busy
+    // read path never leaves one unclosed.
+    directRequest: (body) => client.request(body),
     // The class `observe`: peeking at a terminal and typing in it (RR6 6.2), the attach's answer taken in the pipe's order.
     peek: pipePeek({
       ask: (body, done) => client.ask(body as never, done),

@@ -32,7 +32,7 @@ import { EXT_READS, FRESH_PAIR_REGISTER_MS, gate, gateEvent, type ExtReadOp, typ
 import { ReadFeeds } from './feeds.ts'
 import { DeviceLimiter, LIMITS, type Limits } from './limits.ts'
 import { ReadError, SharedRead, type PipeReads } from './reads.ts'
-import { PIPE_WRITE_TIMEOUT_MS, WriteError, type PipeWrites, type WriteOutcome } from './writes.ts'
+import { PIPE_WRITE_TIMEOUT_MS, WriteError, type PipeWrites, type WriteFlight, type WriteOutcome } from './writes.ts'
 import { ActError, PIPE_ACT_TIMEOUT_MS, type ActOutcome, type PipeActs } from './acts.ts'
 import { ACT_REFUSALS, isActRefusal, isManageOp, manageArgs, type ManageOp } from '../remote/manage.ts'
 import { APP_ACT_PORTAL_MS, APP_ACT_REFUSALS, appActArgs, isAppActOp, isAppActRefusal, type AppActOp } from '../remote/app-acts.ts'
@@ -50,6 +50,8 @@ import { decodePeekAck, peekCloseArgs, peekInputArgs, peekLastAnswerArgs, peekOp
 import { TerminalPeek, type PeekOpenRefusal, type PeekPipe, type PeekTimers } from './terminal.ts'
 import { isShotCode, peekPartArgs, peekShotArgs, shotOf, type ShotCode, type ShotRequest } from '../remote/peek-browser.ts'
 import { ShotKeeper } from './shots.ts'
+import { DirectHolds, type DirectRequestFn } from './direct.ts'
+import { DIRECT_EVENT, directArgs, type DirectOp } from '../remote/direct.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
 export const UV_REGISTER_BODY_MAX = 8 * 1024
@@ -128,6 +130,11 @@ export interface HouseDeps {
    * extension sent it at start (ipc.ts `init`). Absent: an empty catalog, so no engine is `direct` and the list has no directs.
    */
   catalog?: ChatsCatalogSource['entries']
+  /**
+   * The path of the Direto's open and close to tetherd (./direct.ts): a pipe request of the two pairs, outside the reads'
+   * shared ceiling. Absent: `direct.open` answers `not-implemented` (the reads and the writes still go by their own paths).
+   */
+  directRequest?: DirectRequestFn
   /** The person's home folder (os.homedir()): it becomes `~` in the titles and names the reads carry (projection.ts pathsOut). */
   userHome?: string
   /** The files of a speech from afar (./files.ts). Absent: the three file lines answer `not-implemented`, and a speech's `files` too. */
@@ -286,6 +293,8 @@ export class House {
   #congested = false
   /** The engines the catalog marks `direct` (M2): a live slot of one of them is a chat. Fixed for the portal's life, as the catalog. */
   readonly #direct: ReadonlySet<string>
+  /** The Diretos held open at tetherd for the devices, one per (device, slot) (./direct.ts). Absent without `directRequest`. */
+  readonly #diretos: DirectHolds | undefined
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -294,6 +303,7 @@ export class House {
     this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
+    this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
     const reads = deps.reads
     this.#marks = reads ? new SharedRead(() => reads.read('channels.marks', {}), { now: () => this.#d.now() }) : undefined
     this.#peek = deps.peek
@@ -476,6 +486,7 @@ export class House {
 
   /** An `ext-event` of tetherd: only what makes a thin notice is kept (./feeds.ts); its payload never goes to a device. */
   extEvent(ext: string, name: string, payload: unknown): void {
+    if (ext === EXT_READS['direct.open'].ext && name.startsWith('direct.')) return this.#directFeed(name, payload)
     if (ext === EXT_READS['channels.marks'].ext) this.#marks?.invalidate()
     this.#feeds.extEvent(ext, name, payload)
     if (ext === EXT_READS['channels.marks'].ext && (name === 'line' || name === 'poll') && this.#d.push && this.#d.push.devices().length > 0) {
@@ -638,11 +649,14 @@ export class House {
     // A photo scope that left the device takes its kept photo at once (which tab it was of is not known here: the safe side).
     const before = this.#devices.get(dv.deviceId)?.scopes ?? []
     for (const sc of TAB_PHOTO_SCOPES) if (before.includes(sc) && !(dv.scopes ?? []).includes(sc)) { this.#shots.drop(dv.deviceId); break }
+    // A device that lost the Direto's scope, or is no longer active, holds none open.
+    if (dv.state !== 'active' || !(dv.scopes ?? []).includes(EVT.directEvents.scope)) this.#diretos?.releaseDevice(dv.deviceId)
     this.#devices.set(dv.deviceId, dv)
     this.#d.push?.set(dv.deviceId, dv.state === 'active' ? dv.push : undefined)
   }
 
   forgetDevice(deviceId: string): void {
+    this.#diretos?.releaseDevice(deviceId)
     this.#d.push?.forget(deviceId)
     this.#peek?.forgetDevice(deviceId)
     this.#shots.forget(deviceId)
@@ -660,7 +674,8 @@ export class House {
     this.#d.push?.forget(deviceId)
     const mem = this.#mem.get(deviceId)
     if (mem) mem.revoking = true
-    // Its terminals go now, before its sessions finish closing: a revoked device sees and types nothing more.
+    // Its Diretos and its terminals go now, before its sessions finish closing: a revoked device sees and types nothing more.
+    this.#diretos?.releaseDevice(deviceId)
     this.#peek?.forgetDevice(deviceId)
     this.#shots.forget(deviceId)
     await this.#closeDevice(deviceId, CLOSE.revoked)
@@ -675,6 +690,7 @@ export class House {
   /** The remote goes off: every session gets CLOSE(0x06), the pairing in course is cancelled. */
   async shutdown(): Promise<void> {
     this.#peek?.shutdown()
+    for (const d of this.#diretos?.devices() ?? []) this.#diretos!.releaseDevice(d)
     for (const deviceId of [...this.#mem.keys()]) await this.#closeDevice(deviceId, CLOSE.remoteOff)
     if (this.#pairing && !this.#isOver(this.#pairing.view.state)) this.#pairEffects(await this.#pairing.p.cancel(this.#d.now()))
   }
@@ -953,7 +969,11 @@ export class House {
     if (this.#routes.get(s.route) === s) { this.#routes.delete(s.route); this.#queues.delete(s.route) }
     else if (!this.#mem.get(s.deviceId)?.sessions.has(s)) return // already ended: one line per session
     this.#audit('session.end', reason, s.deviceId)
-    this.#mem.get(s.deviceId)?.sessions.delete(s)
+    const left = this.#mem.get(s.deviceId)?.sessions
+    left?.delete(s)
+    // The device's last session ended (it went away, the link fell, the house closed it): its Diretos go at tetherd. A
+    // device that comes back opens them again.
+    if (!left || left.size === 0) this.#diretos?.releaseDevice(s.deviceId)
     s.session.drop('ended')
     this.#noteSessions()
   }
@@ -1154,6 +1174,8 @@ export class House {
         s.uvPending = undefined
         // A locked device looks at no terminal: its streams close now, told why.
         this.#peek?.closeDevice(s.deviceId, 'locked')
+        // Nor follows a Direto.
+        this.#diretos?.releaseDevice(s.deviceId)
         // Nor keeps a photo for its chunks.
         this.#shots.drop(s.deviceId)
         return ok(resultBody('session.lock', this.#presenceBody(s)))
@@ -1168,6 +1190,14 @@ export class House {
         s.follows.chats = true
         return ok(resultBody('chats.catalog', { entries: this.#d.catalog ?? [] }))
       case 'chats.list': return this.#chatsList(s, dv?.scopes ?? [])
+      case 'direct.open':
+      case 'direct.close':
+      case 'direct.read':
+      case 'direct.card':
+        return this.#directRead(s, line.name, body)
+      case 'direct.send':
+      case 'direct.answer':
+        return this.#directWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1191,7 +1221,7 @@ export class House {
    * read is no gesture and leaves no audit line (house.ts `audited`); its first success subscribes the session to the
    * thin notice of its family.
    */
-  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot' | 'chats.list'>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
+  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot' | 'chats.list' | DirectOp>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
     const reads = this.#d.reads
     if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     const bad: Served = { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
@@ -1289,6 +1319,138 @@ export class House {
     return chatDirectsKey(this.#d.attention.slots(), this.#direct, this.#d.userHome)
   }
 
+
+  // ---- the Direto from afar (tether de bolso) ---------------------------------------------------------------------
+
+  /** Whether the device may hold a Direto open now: active, not being revoked, holding `direct`, not locked. */
+  #mayHoldDirect(deviceId: string, nowMs: number): boolean {
+    if (this.#deviceShut(deviceId) || !this.#mem.has(deviceId)) return false
+    if (!(this.#devices.get(deviceId)?.scopes ?? []).includes(EVT.directEvents.scope)) return false
+    return this.#devicePresence(deviceId, nowMs).presence !== PRESENCE.locked
+  }
+
+  /** At each tick: a device that may no longer hold its Diretos (locked by idleness, shut) lets them go. Only the holders are looked at. */
+  #directSweep(nowMs: number): void {
+    const holds = this.#diretos
+    if (!holds) return
+    for (const d of holds.devices()) if (!this.#mayHoldDirect(d, nowMs)) holds.releaseDevice(d)
+  }
+
+  /** tetherd forgot a slot: its Direto went with it there; the holds are forgotten here (no close is sent). */
+  slotRemoved(slotId: string): void { this.#diretos?.slotGone(slotId) }
+
+  /** Readers the portal holds at tetherd, and the opens and closes it sent (a test and the status read them). */
+  directLoad(): { held: number; opens: number; closes: number } {
+    return { held: this.#diretos?.size ?? 0, opens: this.#diretos?.opens ?? 0, closes: this.#diretos?.closes ?? 0 }
+  }
+
+  /**
+   * The Direto's reads: open (one per device and slot, ./direct.ts), close, a page, the card. The arguments are rebuilt from
+   * the strict body (src/remote/direct.ts); the pair is the line's (reach.ts EXT_READS); the answer goes through the line's
+   * projector. No gesture, no audit line, as every read.
+   */
+  async #directRead(s: SessionRoute, op: 'direct.open' | 'direct.close' | 'direct.read' | 'direct.card', body: Record<string, unknown>): Promise<Served> {
+    const a = directArgs(op, body)
+    if (a === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    if (op === 'direct.close') {
+      this.#diretos?.release(s.deviceId, a.slot)
+      return { status: RES_STATUS.ok, bytes: resultBody(op, {}) }
+    }
+    let answer: unknown
+    if (op === 'direct.open') {
+      const holds = this.#diretos
+      if (!holds) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
+      if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+      const o = await holds.open(s.deviceId, a.slot, () => !this.#closedTo(s) && s.session.state === 'open' && this.#mayHoldDirect(s.deviceId, this.#d.now()))
+      if (!o.ok) {
+        if (o.why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('too-many') }
+        if (o.why === 'refused') return this.#directRefused(op, o.code)
+        if (o.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout') }
+        return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+      }
+      answer = o.answer
+    } else {
+      const reads = this.#d.reads
+      if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
+      try { answer = await reads.read(op, { ...a }) } catch (e) {
+        if (!(e instanceof ReadError)) throw e
+        if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: emptyBody() }
+        if (e.why === 'refused') return this.#directRefused(op, e.code)
+        if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout') }
+        this.#d.log(`read ${op}: ${e.message}`)
+        return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+      }
+    }
+    const bytes = resultBody(op, { answer, home: this.#d.userHome })
+    if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
+    return { status: RES_STATUS.ok, bytes }
+  }
+
+  /** A refusal of the extension by its code: a slot that is not there is 0x06; an odd argument 0x01; the extension off says so. */
+  #directRefused(op: string, code: string | undefined): Served {
+    if (code === 'unknown-slot') return { status: RES_STATUS.notFound, bytes: errorBody('unknown-slot') }
+    if (code === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    if (code === 'unknown-request') {
+      this.#d.log(`${op}: a extensão for-agents está desligada neste tether e não responde ao Direto; ligue-a em Configurações > Extensões e tente de novo`)
+      return { status: RES_STATUS.failed, bytes: errorBody('extension-off') }
+    }
+    this.#d.log(`${op}: refused ${code ?? '?'}`)
+    return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+  }
+
+  /**
+   * The person's text and her answer (EXT_WRITES): the arguments rebuilt from the strict body, the door conferred again as
+   * the write goes (RR4 B-4), then the write path, as a speech goes (#extWrite): answered by the deadline, its real outcome
+   * kept for the actId. The extension's own refusals (`with-user`, `busy`, `no-request`, ...) are its RESULT and go back as
+   * the op's result, unchanged. The audit's target is the slot; the text never goes to it.
+   */
+  async #directWrite(s: SessionRoute, op: 'direct.send' | 'direct.answer', req: Req, body: Record<string, unknown>): Promise<Served> {
+    const writes = this.#d.writes
+    if (!writes) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
+    const a = directArgs(op, body)
+    if (a === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request'), final: false }
+    const target = a.slot
+    if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
+    const outcome = (o: WriteOutcome): Served => {
+      if (o.ok) {
+        const bytes = resultBody(op, { answer: o.result, home: this.#d.userHome })
+        const r = o.result && typeof o.result === 'object' ? (o.result as { ok?: unknown; reason?: unknown }) : {}
+        return { status: RES_STATUS.ok, bytes, target, ...(r.ok === false && typeof r.reason === 'string' ? { audit: `refused:${r.reason}` } : {}) }
+      }
+      const e = o.error
+      if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('busy'), audit: 'limit:busy', target }
+      if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', target }
+      if (e.why === 'refused') return { ...this.#directRefused(op, e.code), target, audit: `refused:${e.code ?? '?'}` }
+      this.#d.log(`write ${op}: ${e.message}`)
+      return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
+    }
+    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, { ...a }), outcome)
+  }
+
+  /**
+   * The Direto's feed (`direct.events` / `direct.card` / `direct.reset` of the for-agents extension): only to the open
+   * sessions of the devices that hold that slot's Direto, each gated by its line (scope and presence). One body for all. A
+   * burst too large for one record goes as `direct.reset`: the device reads the page again.
+   */
+  #directFeed(name: string, payload: unknown): void {
+    const line: (typeof EVT)['directEvents' | 'directCard' | 'directReset'] | undefined = name === DIRECT_EVENT.events ? EVT.directEvents : name === DIRECT_EVENT.card ? EVT.directCard : name === DIRECT_EVENT.reset ? EVT.directReset : undefined
+    const slot = payload && typeof payload === 'object' ? (payload as { slot?: unknown }).slot : undefined
+    if (!line || typeof slot !== 'string') return
+    const holders = this.#diretos?.holders(slot)
+    if (!holders || holders.size === 0) return
+    let evt = this.#evt(line, { payload, home: this.#d.userHome })
+    if (evt.length > READ_BODY_MAX) evt = this.#evt(EVT.directReset, { payload: { slot, degraded: false } })
+    const nowMs = this.#d.now()
+    for (const deviceId of holders) {
+      const scopes = new Set(this.#devices.get(deviceId)?.scopes ?? [])
+      for (const r of this.#mem.get(deviceId)?.sessions ?? []) {
+        if (r.session.state !== 'open') continue
+        if (!gateEvent(line, { scopes, presence: this.#sessionPresence(r, nowMs).presence })) continue
+        this.#peekWrite(r, 'EVT', evt)
+      }
+    }
+  }
+
   /**
    * One write of a daemon extension (the pairs of EXT_WRITES: the person's speech in a channel, step 4.2a). Order: the body
    * checked field by field and the arguments rebuilt (src/remote/talk.ts), the speech's own ceiling, then the ONE pair of
@@ -1329,8 +1491,16 @@ export class House {
       // Its temporary files go once tetherd answered (it copied them, or refused); a speech never sent keeps them for a resend.
       void flight.settled.then((o) => files.settled(s.deviceId, speech, o.ok === false && o.error.why === 'limit'))
     }
+    return this.#flown(mem, req, flight, (o) => this.#written(op, o, target))
+  }
+
+  /**
+   * A write in flight (./writes.ts), as the device sees it: answered by the deadline; its real outcome kept for the actId
+   * whenever it comes (a repeat waits for it meanwhile, #pendingAct), so a resend after reconnecting never acts twice. Past
+   * the deadline the act may still happen: its real outcome gets its own audit line when it comes (RR4 B-3, M-10).
+   */
+  async #flown(mem: DeviceMem, req: Req, flight: WriteFlight, outcome: (o: WriteOutcome) => Served): Promise<Served> {
     const id = req.actId ? toHex(req.actId) : undefined
-    const outcome = (o: WriteOutcome): Served => this.#written(op, o, target)
     if (id && req.actId) {
       const actId = req.actId
       const kept = flight.settled.then((o): DoneAct => {
@@ -1898,6 +2068,8 @@ export class House {
         if (n && targets.length > 0) this.#d.push.notify(n, targets)
       }
     }
+    // The Diretos of a device that locked by idleness (or is shut, or lost the scope) go here.
+    this.#directSweep(nowMs)
     // The terminals: a stream whose session locked by idleness or lost its scope, or that nobody draws, goes here.
     this.#peek?.tick(nowMs)
     await Promise.all(jobs)

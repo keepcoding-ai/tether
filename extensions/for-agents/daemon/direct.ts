@@ -2,14 +2,15 @@
 // terminal. The conversation is the agent's transcript on disk (src/agents/direct-log.ts reads it); the acts are the engine's
 // conductor's (`send`, `answer`, `detect`), typed as the person would, never over what she is typing in the pane.
 //
-// Requests (the person's app only; any other client is refused with `app-only`):
+// Requests (the person's: her app, and the remote portal for a device that holds `direct` / `direct:write`, which reaches only
+// these pairs by src/remoted/reach.ts; any other client is refused with `app-only`):
 //   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded }      a page, newest first; `cursor` walks back
 //   direct.card   { slot }                   -> Detected                           what the screen asks now (conductor `detect`)
 //   direct.send   { slot, text }             -> { ok: true, proven } | { ok: false, reason }   reason `with-user` keeps a draft
 //   direct.answer { slot, choice }           -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card
 //   direct.open   { slot }                   -> { readers, degraded, found }       joins the feed (ref-counted per connection)
 //   direct.close  { slot }                   -> { readers }                        leaves it
-// Events (to the person's clients):
+// Events (to the person's clients, the app and the portal; the portal hands them only to the devices holding that slot open):
 //   direct.events { slot, events }   what was appended to the transcript since the last event (whole lines only); an event
 //                                    whose id was already sent replaces that one (a message of the agent written in pieces grew)
 //   direct.card   { slot, card }     the detect result changed (state or card)
@@ -32,11 +33,10 @@ import { createScreenReaders, type ScreenReaders } from '../screen/index.ts'
 import { chunksOf } from './context.ts'
 import type { WriteChunk } from './guard.ts'
 import { targetFor } from './watch.ts'
+import { DIRECT_EVENT, DIRECT_REQUEST } from '../../../src/remote/direct.ts'
 
-export const DIRECT_REQUEST = {
-  read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', open: 'direct.open', close: 'direct.close',
-} as const
-export const DIRECT_EVENT = { events: 'direct.events', card: 'direct.card', reset: 'direct.reset' } as const
+// The names are pure (src/remote/direct.ts), so the remote's reach names the same requests without loading this file.
+export { DIRECT_REQUEST, DIRECT_EVENT }
 
 export const DIRECT_MAX_LIMIT = 200
 const SLOT_ID_RE = /^[\w.:-]{1,64}$/
@@ -440,9 +440,13 @@ export class DirectService {
   }
 }
 
-/** The person's app only, in this step: no agent, no CLI, no remote reaches the Direto. */
+/**
+ * The person only: her app, or the remote portal acting for one of her devices (tetherd lets a `remote` client send only the
+ * pairs of src/remoted/reach.ts, and the portal's gate checked the device's scope). No agent and no CLI reach the Direto.
+ * The connection is the reader: the portal holds one open per (device, slot) on its own connection.
+ */
 function personOnly(ctx: ExtRequestContext): number {
-  if (ctx.client !== 'app') throw new DoorError('app-only', 'o Direto é só do app da pessoa')
+  if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('app-only', 'o Direto é só da pessoa (no app ou de longe)')
   return ctx.conn ?? -1
 }
 

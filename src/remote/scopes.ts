@@ -20,6 +20,10 @@ export const SCOPE_FAMILIES = [
   // read from tetherd's own state (the slots, the channels' marks), never from the Regency's tree. Last, so the earlier
   // families keep their bits (extensions/remote/rules.ts scopeBits).
   'chats',
+  // The Direto from afar (tether de bolso): an agent's conversation as the for-agents extension reads it from its transcript
+  // (extensions/for-agents/daemon/direct.ts). A family of its own, never bundled with `regency:read` nor `chats`: reading the
+  // conversation is `direct`; writing to the agent and answering what it asks is `direct:write`. Last, so the bits above keep.
+  'direct', 'direct:write',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
 /** The scope the portal reads to say `person` in a photo's request (src/remote/peek-browser.ts ShotRequest). */
@@ -44,7 +48,7 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   0x05: ['peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person'],
   // The devices reuse manage:destructive (spec 7.2): the wire fixes the code and the presence class, not this scope.
   0x06: ['manage:destructive'],
-  0x07: ['chats'],
+  0x07: ['chats', 'direct', 'direct:write'],
 }
 
 /** The request types of the remote protocol: name → 16-bit `op`. A name here needs a line in OP_TABLE to compile. */
@@ -151,6 +155,13 @@ export const OP_CODES = {
   // The pocket app (M2): the catalog of what reaches a remote screen, and the list of chats.
   'chats.catalog': 0x0700,
   'chats.list': 0x0701,
+  // The Direto from afar: open its feed, leave it, a page, the card on the screen; the person's text and her answer.
+  'direct.open': 0x0710,
+  'direct.close': 0x0711,
+  'direct.read': 0x0712,
+  'direct.card': 0x0713,
+  'direct.send': 0x0714,
+  'direct.answer': 0x0715,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -361,6 +372,22 @@ export const OP_TABLE = {
   // reply and the `state` / `removed` events), and, to a device that also holds `channels`, the channels and broadcasts of the
   // marks the portal already shares (EXT_READS `channels/marks`, one answer for every device).
   'chats.list': { scope: 'chats', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
+  // The Direto from afar (tether de bolso): each line reaches the pipe as the ONE `ext-request` its pair names in
+  // src/remoted/reach.ts (the for-agents extension's `direct.*`, whose gate takes `app` and `remote`). Opening joins the
+  // feed: the portal holds ONE open at tetherd per (device, slot) and lets it go when the device closes it, its last session
+  // ends, it locks, loses `direct` or is revoked (src/remoted/direct.ts). The events of a slot go only to the devices that
+  // hold it open. Reads change nothing of the house's and are no gesture; the text and the answer are the person's gestures.
+  'direct.open': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
+  'direct.close': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
+  // A page, newest first; `cursor` (the one the last page gave) walks back.
+  'direct.read': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId', 'cursor', 'limit'], pipe: ['ext-request'] },
+  // What the screen asks now, as the engine's conductor reads it.
+  'direct.card': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
+  // The person's text, typed as she would type it, never over what she is typing on the machine (`with-user`); the
+  // extension's refusals come back as the result (`{ ok: false, reason }`), unchanged.
+  'direct.send': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'text'], pipe: ['ext-request'] },
+  // Her answer to the card on the screen now (`no-request` with none).
+  'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice'], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */
@@ -396,6 +423,12 @@ export const EVT = {
   // The pocket app (M2): the list of chats changed (a direct came, went or changed its name, desk or state; a channel's
   // marks moved). Thin: which part changed, no content; the device reads `chats.list` again.
   chatsChanged: { code: 0x0700, name: 'chats.changed', scope: 'chats', presence: 'unlocked' },
+  // The Direto's feed (tether de bolso), to the devices that hold that slot's Direto open, as the for-agents extension sends
+  // it to the app: what the transcript grew by (an event whose id was sent replaces it), the card changed, the transcript
+  // changed file (read the page again).
+  directEvents: { code: 0x0710, name: 'direct.events', scope: 'direct', presence: 'unlocked' },
+  directCard: { code: 0x0711, name: 'direct.card', scope: 'direct', presence: 'unlocked' },
+  directReset: { code: 0x0712, name: 'direct.reset', scope: 'direct', presence: 'unlocked' },
   // Peeking at a terminal (RR6 6.2, fio-spec 19), in the order of the stream's BIN frames. `screen`: the pane's size, and with
   // `reset` that a new screen follows (the first one, and each one remade after the house dropped what the device did not
   // draw); its line also gates every BIN frame of a stream (rule 6). `closed`: the house ended the stream, and why; it
