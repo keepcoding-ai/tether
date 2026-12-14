@@ -279,7 +279,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(d.summary.withYou, 1, 'one thing waits for the person')
     const r = await person('resolve', { issue: 1, item: q, answer: 'html' })
     assert.equal(r.acted, true, `the person's resolve acted: ${JSON.stringify(r)}`)
-    const n = await nextNotice('alfa', 1, [/issue#1/, new RegExp(q), /html/, /issues_read/])
+    const n = await nextNotice('alfa', 1, [/#1 /, new RegExp(q), /html/, /issues_read/])
     assert.doesNotMatch(n, /Qual formato\?.*Qual formato\?/s, 'one line, said once')
     d = await doc('alfa', 1)
     assert.equal(d.questions[0].state, 'resolved')
@@ -297,7 +297,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(notices('alfa').length, 1, 'A is not told of its own delivery')
 
     await person('return', { issue: 1, item: d1, note: 'faltou o gráfico' })
-    await nextNotice('alfa', 2, [/issue#1/, new RegExp(d1), /faltou o gráfico/])
+    await nextNotice('alfa', 2, [/#1 /, new RegExp(d1), /faltou o gráfico/])
     d = await doc('alfa', 1)
     assert.equal(d.deliverables[0].state, 'returned')
     const redo = planOf(d, 'Refazer: Relatório')
@@ -313,7 +313,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(planOf(d, 'Refazer: Relatório').state, 'done', 'delivering again finishes the rework item')
 
     await person('approve', { issue: 1, items: [d1] })
-    await nextNotice('alfa', 3, [/issue#1/, new RegExp(d1), /issues_read/])
+    await nextNotice('alfa', 3, [/#1 /, new RegExp(d1), /issues_read/])
     d = await doc('alfa', 1)
     assert.equal(d.deliverables[0].state, 'approved')
 
@@ -334,7 +334,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     await agent('alfa', 'deliver', { issue: 2, item: d2 })
     d = await doc('alfa', 2)
     assert.equal(d.summary.withYou, 0, 'a delivery for an agent does not wait for the person')
-    await nextNotice('beta', 1, [/issue#2/, new RegExp(d2), /issues_read/])
+    await nextNotice('beta', 1, [/#2 /, new RegExp(d2), /issues_read/])
     assert.equal(notices('alfa').length, 3, 'A is not told of its own delivery')
 
     const own = await cli('alfa', 'approve', { issue: 2, items: [d2] })
@@ -347,7 +347,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     d = await doc('beta', 2)
     assert.equal(d.deliverables[0].state, 'approved', 'B, who the issue is for, approved')
     assert.equal(d.deliverables[0].decidedBy, panes.beta!.slotId)
-    await nextNotice('alfa', 4, [/issue#2/, new RegExp(d2), /issues_read/])
+    await nextNotice('alfa', 4, [/#2 /, new RegExp(d2), /issues_read/])
     assert.equal(notices('beta').length, 1, 'B is not told of its own approval')
 
     await agent('alfa', 'close', { issue: 2 })
@@ -401,7 +401,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
 
     // What the restart could have repeated would be in the panes by now; the next real notice comes after it in the queue.
     await person('resolve', { issue: 3, item: ids.q3, answer: 'siga' })
-    await nextNotice('alfa', 5, [/issue#3/, new RegExp(ids.q3), /siga/])
+    await nextNotice('alfa', 5, [/#3 /, new RegExp(ids.q3), /siga/])
     assert.equal(notices('beta').length, 1, 'B got nothing again')
     assert.equal(seen.alfa![seen.alfa!.length - 1]!.length, 5)
     // Every notice of A said once, none twice.
@@ -469,7 +469,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     let m = await members('obra')
     assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner of the issue joined the channel')
     assert.equal(m.owner.id, panes.beta!.slotId, "the channel's owner did not change")
-    await until(async () => (await bodies('obra')).some((b) => /^issue#6 ligada a este canal por /.test(b)), 30_000, 'the tether line of the link in the common channel')
+    await until(async () => (await bodies('obra')).some((b) => /^#6 ligada a este canal por /.test(b)), 30_000, 'the tether line of the link in the common channel')
     assert.deepEqual((await listOf({ channel: 'obra' })).issues.map((r: Json) => r.number), [6], 'list filters by the room')
     assert.match((await agent('alfa', 'read', { issue: 6 })).summary.title, /Com canal/)
     const read = await cli('alfa', 'read', { issue: 6 })
@@ -487,15 +487,15 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     m = await members(deskId)
     assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner joined the desk channel by its own join')
     assert.equal(m.owner.id, panes.beta!.slotId, "the desk channel's owner did not change")
-    await until(async () => (await bodies(deskId)).some((b) => /^issue#6 ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
-    await until(async () => (await bodies('obra')).some((b) => b === 'issue#6 saiu deste canal'), 30_000, 'the line of leaving in the channel left')
-    await waitUntil(() => notices('alfa').slice(before).some((n) => /issue#6 ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
+    await until(async () => (await bodies(deskId)).some((b) => /^#6 ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
+    await until(async () => (await bodies('obra')).some((b) => b === '#6 saiu deste canal'), 30_000, 'the line of leaving in the channel left')
+    await waitUntil(() => notices('alfa').slice(before).some((n) => /#6 ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
     assert.equal((await listOf({ channel: 'obra' })).total, 0)
 
     // Unlink: one line in the channel left, the issue keeps no channel.
     const untied = await person('channel', { issue: 6, channel: '' })
     assert.equal(untied.summary.channel, undefined)
-    await until(async () => (await bodies(deskId)).filter((b) => b === 'issue#6 saiu deste canal').length === 1, 30_000, 'the line of leaving in the desk channel')
+    await until(async () => (await bodies(deskId)).filter((b) => b === '#6 saiu deste canal').length === 1, 30_000, 'the line of leaving in the desk channel')
     assert.equal((await members('obra')).owner.id, panes.beta!.slotId)
   })
 })

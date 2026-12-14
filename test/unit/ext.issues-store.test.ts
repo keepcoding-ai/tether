@@ -397,7 +397,7 @@ describe('the index in memory', () => {
     const doing = await s.list({ stage: ['doing'], tag: 'acao', limit: 1 })
     assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, doing: 100, presenting: 0, closed: 0 }])
     assert.deepEqual([await totals({ to: 'b1', closed: true }), await totals({ owner: 'b1' }), await totals({ with_you: true })], [250, 0, 0])
-    assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: 'issue#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
+    assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: '#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
     await assert.rejects(s.list({ cursor: 'x' }), code('bad-arg', /next/))
     // No issue is read: the 9 calls that list closed issues, or filter them to count them, read closed.json once each.
     assert.deepEqual(calls, Array(9).fill('tryReadText closed.json'))

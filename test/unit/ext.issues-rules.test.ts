@@ -229,7 +229,7 @@ describe('what is computed', () => {
 describe('notices: tudo aprovado', () => {
   const two = deliver(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { text: 'Deck', how: 'y' }, ANA).doc
   const facts = (i: Issue, d: ItemsDoc): { allApproved: boolean; planLeft: number } => approvalFacts(i, d, derivePlan(d.plan))
-  const END = /; tudo aprovado: feche com issues_close \{"issue":"issue#12"\}$/
+  const END = /; tudo aprovado: feche com issues_close \{"issue":"#12"\}$/
   test('aprovar o último fecha a conta e a última linha de approve leva o aviso', () => {
     const first = approve(two, { items: ['d1'] }, GUGA, 'user')
     assert.equal(facts(issue(), first.doc).allApproved, false, 'um entre dois')
@@ -286,7 +286,7 @@ describe('notices', () => {
   test('the owner hears of a decision by somebody else: who, the text, the words and how to read it', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta\na capa' }, GUGA, 'user')
     assert.deepEqual(noticesOf(issue(), r.entries), [{
-      slot: 'a1', line: 'issue#12 "Deploy" d1: Guga devolveu "PDF": falta a capa → issues_read {"issue":"issue#12","item":"d1"}',
+      slot: 'a1', line: '#12 "Deploy" d1: Guga devolveu "PDF": falta a capa → issues_read {"issue":"#12","item":"d1"}',
     }])
     assert.deepEqual(noticesOf(issue({ owner: 'b1' }), approve(doc.doc, { items: ['d1'], said: 'Guga no canal' }, BIA, 'user').entries), [], 'never to who did it')
     assert.deepEqual(noticesOf(issue({ owner: undefined }), r.entries), [])
@@ -316,7 +316,7 @@ describe('notices', () => {
     assert.equal(wrote.entries[0]!.act, 'describe', 'its own act, so no text is read to know it')
     const told = noticesOf(wrote.issue, wrote.entries)
     assert.deepEqual(told.map((n) => n.slot), ['a1'])
-    assert.match(told[0]!.line, /Guga mudou a descrição → issues_read \{"issue":"issue#12"\}/)
+    assert.match(told[0]!.line, /Guga mudou a descrição → issues_read \{"issue":"#12"\}/)
     assert.deepEqual(noticesOf(issue(), setIssue(issue(), { description: true }, ANA).entries), [], 'never to who wrote it')
     assert.deepEqual(noticesOf(issue({ owner: undefined }), wrote.entries), [], 'nobody to tell')
     const both = setIssue(issue({ owner: undefined }), { owner: { id: 'b1', name: 'bia' }, description: true }, GUGA)
@@ -329,5 +329,19 @@ describe('notices', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'x'.repeat(3000) }, GUGA, 'user')
     assert.ok(noticesOf(issue(), r.entries)[0]!.line.length < 800)
     assert.ok(r.entries[0]!.text.length > 3000)
+  })
+})
+
+describe('how the agents are told "#N"', () => {
+  test('notices and refusals say #12, never issue#12', () => {
+    const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA)
+    const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta' }, GUGA, 'user')
+    const lines = noticesOf(issue(), r.entries).map((n) => n.line)
+    const closed = issue({ closedAt: '2026-12-12T12:00:00.000Z' })
+    const errors: string[] = []
+    for (const f of [() => closeIssue(closed, GUGA), () => reopenIssue(issue(), GUGA)]) { try { f() } catch (e) { errors.push((e as Error).message) } }
+    assert.ok(lines.length > 0 && errors.length > 0)
+    for (const text of [...lines, ...errors]) assert.ok(!text.includes('issue#'), text)
+    assert.ok(lines[0]!.includes('#12'))
   })
 })
