@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, createBoardByPlus, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
+import { ask, build, createBoardByPlus, follow, freeRamGB, launch, OPEN_CUT, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -93,8 +93,12 @@ test('boards live: create by the +, change the filter, close, reopen by the link
     assert.deepEqual(await Promise.all(Object.values(seeds).map(x => stageNow(page, x.id))), ['planning', 'planning', 'planning', 'doing', 'presenting', 'closed'], 'the issues are in their stages')
 
     // ---- 1. the `+` creates the board; it opens "em aberto" ----
-    const bid = await createBoardByPlus(page, BOARD_NAME)
+    const bid = await createBoardByPlus(page, BOARD_NAME, { asBorn: true })
     console.log(`board ${bid} created through the +`)
+    // Born where the `+` was opened: in a desk it is "desta mesa" alone, never "em aberto" with it. Then the old cut, and on as it was.
+    const born = (await ask<any>(page, 'boards', 'read', { id: bid })).board
+    assert.deepEqual(born.filter, { desk: ['here'] }, `the board is born "desta mesa" (${JSON.stringify(born.filter)})`)
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...OPEN_CUT] } })
     assert.ok(existsSync(join(home, 'boards')) && readdirSync(join(home, 'boards')).length > 0, 'the record is on disk, in the daemon\'s home')
     await page.waitForFunction(b => { const s = window.__tether.ext.boards.board(b); return s?.visible && !s.stale && Object.keys(s.stages).length > 0 }, bid)
     const first = await look(page, bid)
