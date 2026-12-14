@@ -9,7 +9,7 @@ import type { ActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
+import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from '../filter-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
@@ -1581,6 +1581,13 @@ export class BoardPane {
       const b = el('button', 'bd-btn', 'Limpar a palavra')
       b.type = 'button'; b.dataset.act = 'qoff'
       box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e etiqueta.`), b)
+    } else if (onlyThisDesk(this.filterNow())) {
+      // The desk alone holds nothing: the desk is just empty, so "tire uma das condições" would be a lie.
+      const head = el('p')
+      head.append(el('b', '', 'Esta mesa ainda não tem issues.'))
+      const b = el('button', 'bd-btn', 'Ver as de todas as mesas')
+      b.type = 'button'; b.dataset.act = 'clear'
+      box.append(icon('columns'), head, el('p', 'bd-dim', 'Quando uma chegar, ela aparece aqui sozinha.'), b)
     } else {
       const head = el('p')
       head.append(el('b', '', 'Nenhuma issue cumpre tudo isso ao mesmo tempo.'))
