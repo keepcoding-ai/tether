@@ -16,7 +16,7 @@ import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import { itemText, type ChannelInfo } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
-import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
+import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
@@ -329,12 +329,12 @@ export class IssuePane {
     })
     acts.attach(this.sections)
     const paneId = p.api.id
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], homes: { [LINK_ROW]: this.links }, openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows: () => headTabRows(this.host.tabRows?.(paneId) ?? []), homes: { [LINK_ROW]: this.links }, openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
     this.right.append(this.bar.element)
     const context = (e: MouseEvent): void => {
       if (!this.host.headMenu) return
       e.preventDefault()
-      this.host.headMenu(e.clientX, e.clientY, this.headRows(), this.host.tabRows?.(paneId) ?? [])
+      this.host.headMenu(e.clientX, e.clientY, this.headRows(), headTabRows(this.host.tabRows?.(paneId) ?? []))
     }
     this.head.addEventListener('contextmenu', context)
     this.subs.push({ dispose: () => { this.head.removeEventListener('contextmenu', context) } })

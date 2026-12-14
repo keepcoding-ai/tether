@@ -273,6 +273,8 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     assert.equal(await inView(pane.locator(`.is-it[data-id="${waiting}"]`)), true, 'the first open question is in view')
     await top()
 
+    assert.deepEqual(await head.locator('.action-bar button:visible').evaluateAll((l: any[]) => l.map(b => b.dataset.id ?? 'more')), ['more'], 'beside the flip, the ⋯ alone')
+
     // ---- 2. Propriedades folded by default: the values, no table ------------------------------------------------------------------------
     assert.equal((await snap()).props.open, false)
     assert.equal(await tableParts(), 0, 'folded: the table does not exist')

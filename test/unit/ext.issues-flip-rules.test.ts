@@ -1,7 +1,9 @@
 // The tab's flip between the issue and its channel: the pure rules (flip-rules.ts). Counts and values, never time.
+import { barRowsOf, barStrip } from '../../app/renderer/bar-menu-rows.ts'
+import { PEEK_ID } from '../../app/renderer/tab-menu-basics.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { chipView, effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, otherView, viewOf, wishAfter } from '../../extensions/issues/renderer/flip-rules.ts'
+import { chipView, effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter } from '../../extensions/issues/renderer/flip-rules.ts'
 
 const list = [{ id: 'c_a', name: 'obra' }, { id: 'c_b', name: 'velho', closed: true }]
 
@@ -33,6 +35,14 @@ describe('flip rules', () => {
     assert.equal(chipView({ view: 'channel' }, undefined, []), 'channel', 'not read yet: the wish is believed')
     assert.equal(chipView({ view: 'channel' }, { channel: 'c_a' }, []), 'channel', 'the channels were not read yet')
     assert.equal(chipView({}, { channel: 'c_a' }, list), 'issue')
+  })
+
+  test('Espiar is a row of the ⋯ and no button of the header, until the person pins it', () => {
+    const run = (): void => {}
+    const rows = barRowsOf({ entries: () => [], tabRows: () => headTabRows([{ id: 'pane.rename', icon: 'x', label: 'Renomear…', run }, 'sep', { id: PEEK_ID, icon: 'eye', label: 'Espiar', pin: 'icon', run }]) })
+    assert.ok(rows.some((r) => r !== 'sep' && r.id === PEEK_ID))
+    assert.deepEqual(barStrip(rows, { version: 1 }, 's').strip, [])
+    assert.deepEqual(barStrip(rows, { version: 1, menus: { s: { pins: [{ id: PEEK_ID }] } } }, 's').strip.map((p) => p.id), [PEEK_ID])
   })
 
   test('swapping or untying the channel takes the wish back to the issue; a first reading keeps a restored wish', () => {
