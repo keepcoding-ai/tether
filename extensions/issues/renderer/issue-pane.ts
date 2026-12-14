@@ -1,6 +1,6 @@
-// The issue's tab, in reading: the header (title and the sign of the description; the "com você" line with the flip and the ⋯; the
-// properties bar, folded, prop-bar.ts), the
-// state of the reading in words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
+// The issue's tab, in reading: the header (the title with the signs of the description and of the link; the "com você" line with the
+// flip and the ⋯; the properties bar, folded, prop-bar.ts), the strip of an issue that rests or is closed, the state of the reading in
+// words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
 // what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
 // stale and does nothing; on show it applies what is pending once. No timers, no requests of its own: the document is the client's.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
@@ -16,14 +16,15 @@ import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import { itemText, type ChannelInfo } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
-import { effectiveView, flipChannel, flipRow, flipWords, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
+import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl } from '../rules.ts'
-import { deskWord, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart } from './view-rules.ts'
+import { deskWord, firstWaiting, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { PropBar } from './prop-bar.ts'
+import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
 import { headCount, propText as workflowProp } from './wf-rules.ts'
@@ -44,7 +45,7 @@ export interface IssueHost {
   /** The app's context menu: built when it opens. */
   menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
-  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
   /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
   tabRows?(paneId: string): ContextMenuEntry[]
   /** The app's list picker (it asks for a typed text too). */
@@ -72,8 +73,16 @@ export interface IssueHost {
   editors?: { slot: EditorSlot; factory: EditorFactory }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
   files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
-  /** The identity badge of an agent and its name, as the app draws it (the issues pad's rows use the same); absent, the name alone. */
+  /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
+  headMenu?(x: number, y: number, entries: ActMenuRow[], tabRows: readonly ContextMenuEntry[]): void
+  /** The identity badge of an agent and its name, as the app draws it (compact, as the drawing's header); absent, the name alone. */
   chip?(id: string, name: string): HTMLElement
+  /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
+  chipKey?(id: string, name: string): string
+  /** The issues with this tag: the pad "Issues" filtered by it. */
+  openTag?(tag: string): void
+  /** Which issues have the properties bar open (prop-memory.ts); absent, this tab's own memory. */
+  props?: PropMemory
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -87,6 +96,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 }
 
 const ACTIVITY_PAGE = 30
+/** The row of the ⋯ that stands as a sign beside the title, pinned by default, and for how long it says the link was copied. */
+const LINK_ROW = 'issues.copy-link'
+const COPIED_MS = 2000
 
 /** What changed while the tab could not look. */
 interface Pending { all: boolean; ids: Set<string> }
@@ -102,6 +114,8 @@ export interface IssueSnapshot {
   stale: boolean
   paints: number
   description: { open: boolean; sign: boolean }
+  /** The properties bar: open, and what it drew so far (rows of the table, values of the folded bar). */
+  props: { open: boolean; rows: number; values: number }
   /** The flip: offered, the view in force, and whether the channel's view is mounted (and for which channel). */
   flip: { offered: boolean; view: PaneView; mounted: string | undefined }
   /** The blocks open (reading frames, the item being written) and the live editors in this tab; the attachments listed. */
@@ -175,10 +189,18 @@ export class IssuePane {
   private readonly sign = make('button', 'is-dsc')
   /** The properties bar (made in `init`, where the saved open state is read) and the row under the title: the line, then the flip and the ⋯. */
   private propBar: PropBar | undefined
+  private memory: PropMemory = createPropMemory(() => undefined)
   private readonly nl = make('div', 'is-nl')
   private readonly right = make('span', 'is-right')
   private readonly pnote = make('p', 'is-pnote')
   private readonly line = make('div', 'is-line')
+  private lineSig = ''
+  private stripSig = ''
+  private barSig = ''
+  /** The signs at the right of the title: the description's and, in `links`, the pins of the header's bar that live there. */
+  private readonly signs = make('span', 'is-signs')
+  private readonly links = make('span', 'is-signs-p')
+  private copied: ReturnType<typeof setTimeout> | undefined
   private readonly strip = make('div', 'is-strip')
   private readonly desc = make('div', 'is-desc')
   private readonly secs = make('div', 'is-secs')
@@ -210,16 +232,15 @@ export class IssuePane {
     this.issueId = issueId
     this.element.tabIndex = -1
     this.sign.type = 'button'
-    this.sign.title = 'Descrição'
-    this.sign.setAttribute('aria-label', 'Descrição da issue')
-    this.sign.setAttribute('aria-expanded', 'false')
-    this.sign.append(icon('file-text'))
+    this.sign.append(icon('text-align-left'))
+    this.paintSign()
     this.sign.hidden = true
     const titleRow = make('div', 'is-title')
     this.flip.setAttribute('role', 'group')
     this.flip.setAttribute('aria-label', 'Alternar entre issue e canal')
     this.flip.hidden = true
-    titleRow.append(this.title, this.sign)
+    this.signs.append(this.sign, this.links)
+    titleRow.append(this.title, this.signs)
     this.titleRow = titleRow
     this.right.append(this.flip)
     this.nl.append(this.line, this.right)
@@ -227,33 +248,38 @@ export class IssuePane {
     this.anote.setAttribute('role', 'status')
     this.actv.hidden = true
     this.pnote.hidden = true
-    this.head.append(titleRow, this.nl, this.pnote, this.anote, this.strip)
+    this.head.append(titleRow, this.nl, this.pnote, this.anote)
+    this.strip.hidden = true
     this.notice.setAttribute('role', 'status')
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
     this.desc.hidden = true
     this.head.hidden = true
     this.secs.hidden = true
-    this.element.append(this.notice, this.head, this.desc, this.actv, this.miss, this.secs)
+    this.element.append(this.notice, this.head, this.strip, this.desc, this.actv, this.miss, this.secs)
   }
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
-    const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown; props?: unknown } | undefined
+    const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown } | undefined
     this.folds = foldsOf(params?.folds)
     this.planFolds = foldsOf(params?.plan)
     this.visible = p.api.isVisible !== false
     this.tabVisible = this.visible
     this.want = viewOf(params)
     this.savedView = this.want === 'channel'
-    // Folded by default; open only when the person left it open in this tab (as the notes' bar keeps its choice per tab).
+    // Folded by default; open when the person left it open in this issue (over the channel the choice is another one).
+    if (this.host.props) this.memory = this.host.props
     this.propBar = new PropBar({
       chip: (id, name) => this.chip(id, name),
-      goChannel: () => { if (this.flipRoom) this.flipTo('channel'); else this.acts?.channelMenu(0, 0) },
+      chipKey: (id, name) => this.host.chipKey?.(id, name) ?? name,
+      goChannel: (x, y) => { if (this.flipRoom) this.flipTo('channel'); else this.acts?.channelMenu(x, y) },
       channelMenu: (x, y) => { this.acts?.channelMenu(x, y) },
-      toggled: () => { this.keep() },
+      goSection: (section) => { this.goSection(section) },
+      goTag: (tag) => { this.host.openTag?.(tag) },
+      toggled: (open) => { this.memory.set(propKey(this.issueId, this.view === 'channel'), open) },
       now: () => this.host.now(),
-    }, params?.props === true)
+    }, this.memory.isOpen(propKey(this.issueId, false)))
     this.head.insertBefore(this.propBar.bar, this.pnote)
     this.head.insertBefore(this.propBar.table, this.pnote)
     const acts = new Acts({
@@ -264,7 +290,8 @@ export class IssuePane {
       desks: this.host.desks,
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
-      copyLink: (item) => { this.host.copyLink(this.issueId, item) },
+      copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
+      goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
       say: (text) => { this.host.say(text) },
       visible: () => this.visible,
       focusPane: () => { this.element.focus({ preventScroll: true }) },
@@ -298,8 +325,16 @@ export class IssuePane {
     })
     acts.attach(this.sections)
     const paneId = p.api.id
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.menuRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.menuRows(), opener) } })
+    const tabRows = (): ContextMenuEntry[] => this.host.tabRows?.(paneId) ?? []
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows, homes: { [LINK_ROW]: this.links }, openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
     this.right.append(this.bar.element)
+    const context = (e: MouseEvent): void => {
+      if (!this.host.headMenu) return
+      e.preventDefault()
+      this.host.headMenu(e.clientX, e.clientY, this.headRows(), tabRows())
+    }
+    this.head.addEventListener('contextmenu', context)
+    this.subs.push({ dispose: () => { this.head.removeEventListener('contextmenu', context) } })
     // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
     // Reabrir, the header note's dismiss and the activity's buttons.
     const click = (e: Event): void => {
@@ -312,6 +347,7 @@ export class IssuePane {
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
       else if (t.closest('[data-reopen]')) void acts.reopen()
+      else if (t.closest('[data-resume]')) void acts.resume()
       else if (t.closest('[data-mine]')) this.toMine()
       else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
@@ -339,6 +375,7 @@ export class IssuePane {
     this.deskWatching?.dispose()
     this.backWatching?.dispose()
     this.balloon?.remove()
+    clearTimeout(this.copied)
     this.dropEmbed()
     this.ref?.dispose()
     this.blocks?.dispose()
@@ -371,9 +408,25 @@ export class IssuePane {
   /** The issue's own acts, as the tab's menu shows them. */
   menuRows(): ActMenuRow[] {
     const rows = this.acts?.issueRows() ?? []
-    if (!this.flipRoom) return rows
     const go = otherView(this.view)
-    return [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }, 'sep', ...rows]
+    const own: ActMenuRow[] = [
+      ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
+      // Over the channel the description has no place on the tab.
+      ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
+    ]
+    return own.length > 0 ? [...own, 'sep', ...rows] : rows
+  }
+
+  /** The rows of the header's bar and of its ⋯: the same acts, the link pinned by default (its button stands beside the title). */
+  private headRows(): ActMenuRow[] {
+    return this.menuRows().map((r) => (r === 'sep' || r.id !== LINK_ROW ? r : { ...r, pin: 'icon', ...(this.copied === undefined ? {} : { icon: 'check', label: 'Link copiado' }) }))
+  }
+
+  /** The link's sign says it was copied, for a moment. */
+  private markCopied(): void {
+    clearTimeout(this.copied)
+    this.copied = setTimeout(() => { this.copied = undefined; this.bar?.changed?.() }, COPIED_MS)
+    this.bar?.changed?.()
   }
 
   snapshot(): IssueSnapshot {
@@ -381,6 +434,7 @@ export class IssuePane {
       issueId: this.issueId, title: this.title.textContent ?? '', notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
       light: this.light, rows: [...this.element.querySelectorAll('.is-it')].map((e) => (e as HTMLElement).dataset.id ?? ''),
       visible: this.visible, stale: this.stale, paints: this.paintCount, description: { open: this.descOpen, sign: !this.sign.hidden },
+      props: { open: this.propBar?.open ?? false, rows: this.propBar?.drawn.rows ?? 0, values: this.propBar?.drawn.values ?? 0 },
       flip: { offered: this.flipRoom !== undefined, view: this.view, mounted: this.embedFor },
       blocks: this.blocks?.snapshot() ?? { open: [], editing: undefined, frames: 0, editors: 0 }, attachments: this.attach?.names ?? [],
       descriptionEditing: this.descEdit !== undefined && !this.descEdit.done,
@@ -391,7 +445,7 @@ export class IssuePane {
 
   private keep(): void {
     // `view` is written only once the tab has ever wanted the channel (a merge of params needs the explicit "issue" to take it back).
-    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}), ...(this.propBar?.open ? { props: true } : {}) })
+    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}) })
     this.host.saved()
   }
 
@@ -406,6 +460,7 @@ export class IssuePane {
     if (!this.visible) this.stale = true
     else this.flush()
     if (c.summary || c.first) this.syncFlip()
+    this.paintHeadOver()
   }
 
   /** The tab itself came into or went out of sight; the issue's paints follow only when the issue is the view in force. */
@@ -414,6 +469,7 @@ export class IssuePane {
     this.tabVisible = visible
     if (visible) this.syncFlip()
     this.applyVisible(visible && this.view === 'issue')
+    this.paintHeadOver()
   }
 
   /** The issue's own view comes into or goes out of sight: what was pending is paid once on show. */
@@ -446,7 +502,7 @@ export class IssuePane {
     const doc = state.doc
     const blocked = noticeOf(this.issueId, state)?.blocks ?? false
     this.head.hidden = this.secs.hidden = doc === undefined || blocked
-    if (!doc || blocked) return
+    if (!doc || blocked) { this.paintStrip(undefined); return }
     if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
     if (doc !== this.drawn) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
@@ -489,13 +545,25 @@ export class IssuePane {
 
   // ---- the header --------------------------------------------------------------------------
 
+  /** Over the channel the issue's sections rest, and the header is still in sight: it alone follows the summary. */
+  private paintHeadOver(): void {
+    if (this.disposed || !this.tabVisible || this.view !== 'channel') return
+    const state = this.ref?.state()
+    if (!state?.doc || (noticeOf(this.issueId, state)?.blocks ?? false) || (!this.headDirty && state.doc.summary === this.drawnSummary)) return
+    this.headDirty = false
+    this.head.hidden = false
+    this.paintHead(state.doc)
+    this.drawnSummary = state.doc.summary
+  }
+
   private paintHead(doc: IssueDocument): void {
-    const head = headerOf(doc)
+    const now = this.host.now()
+    const head = headerOf(doc, now)
     const s = doc.summary
     this.title.textContent = head.title
+    this.title.title = head.title
     this.sign.hidden = !head.hasDescription
-    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.sign.setAttribute('aria-expanded', 'false') }
-    const now = this.host.now()
+    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign() }
     const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
     const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id), flow)
     const desk = props.find((x) => x.key === 'desk')
@@ -508,10 +576,14 @@ export class IssuePane {
       const before = head.light ? this.right : this.propBar.table
       if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
     }
-    this.line.replaceChildren(...head.parts.map((p) => this.partEl(p)))
+    const sig = JSON.stringify(head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : '']))
+    if (sig !== this.lineSig) { this.lineSig = sig; this.line.replaceChildren(...head.parts.map((p) => this.partEl(p))) }
     this.line.hidden = head.parts.length === 0
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
+    // The rows the ⋯ holds follow the state: a bar with one of them pinned is redone only when that moved.
+    const rows = [s.closedAt !== undefined, s.pause?.kind, s.channel !== undefined, s.desk !== undefined, head.hasDescription, this.descOpen].join('|')
+    if (rows !== this.barSig) { this.barSig = rows; this.bar?.changed?.() }
     this.watchChannel(s.channel)
     this.watchDesk(s.desk)
     this.watchBack(s.pause?.canReturn === true ? undefined : s.pause?.back?.issue)
@@ -562,7 +634,7 @@ export class IssuePane {
     this.deskWatching = this.host.desks.onDidChange(() => {
       if (this.disposed || deskWord(id, this.host.desks.nameOf(id)) === this.deskWord) return
       this.headDirty = true
-      if (!this.visible) { this.stale = true; return }
+      if (!this.visible) { this.stale = true; this.paintHeadOver(); return }
       this.flush()
     })
   }
@@ -583,6 +655,7 @@ export class IssuePane {
     if (!this.visible) this.stale = true
     else this.flush()
     this.syncFlip()
+    this.paintHeadOver()
   }
 
   // ---- the flip between the issue and its channel -----------------------------------------------
@@ -636,6 +709,7 @@ export class IssuePane {
     this.view = next
     if (this.chost) this.chost.hidden = next !== 'channel'
     this.element.classList.toggle('is-flipped', next === 'channel')
+    this.propBar?.setOpen(this.memory.isOpen(propKey(this.issueId, next === 'channel')))
     this.applyVisible(this.tabVisible && next === 'issue')
     if (next === 'issue' && this.scrollKept !== undefined) { this.element.scrollTop = this.scrollKept; this.scrollKept = undefined }
     if (next === 'channel') this.embed?.focus()
@@ -678,13 +752,11 @@ export class IssuePane {
     const sig = `${room.name}|${this.view}`
     if (sig === this.flipSig) return
     this.flipSig = sig
-    const w = flipWords(room.name)
-    this.flipBtn.issue.word.textContent = w.issue
-    this.flipBtn.channel.word.textContent = w.channel
-    this.flipBtn.issue.button.title = 'Ver a issue'
-    this.flipBtn.channel.button.title = `Ver o canal ${w.channel}`
+    const tips = flipTips(room.name)
     for (const v of ['issue', 'channel'] as const) {
       const b = this.flipBtn[v].button
+      this.flipBtn[v].word.textContent = FLIP_WORD[v]
+      b.title = tips[v]
       b.classList.toggle('on', v === this.view)
       b.setAttribute('aria-pressed', String(v === this.view))
     }
@@ -856,13 +928,22 @@ export class IssuePane {
     if (this.descOpen) return
     this.descOpen = true
     this.sign.hidden = false
-    this.sign.setAttribute('aria-expanded', 'true')
+    this.paintSign()
     this.desc.hidden = false
+  }
+
+  private descWord(): string { return this.descOpen ? 'Recolher a descrição' : 'Abrir a descrição' }
+
+  private paintSign(): void {
+    const word = this.descWord()
+    this.sign.title = word
+    this.sign.setAttribute('aria-label', word)
+    this.sign.setAttribute('aria-expanded', String(this.descOpen))
   }
 
   private toggleDescription(): void {
     this.descOpen = !this.descOpen
-    this.sign.setAttribute('aria-expanded', String(this.descOpen))
+    this.paintSign()
     this.desc.hidden = !this.descOpen
     if (this.descOpen && this.drawn) this.paintDescription(this.drawn)
   }
@@ -901,24 +982,28 @@ export class IssuePane {
     this.anote.hidden = false
   }
 
-  /** The look of what is running: the ⋯ and the strip's Reabrir say so and take no second click. */
+  /** The look of what is running: the ⋯ and the strip's button say so and take no second click. */
   private paintBusy(): void {
     if (this.disposed) return
-    const run = this.acts?.running('reopen') ?? false
-    const b = this.strip.querySelector('[data-reopen]') as HTMLButtonElement | null
-    if (b) b.disabled = run
+    const b = this.strip.querySelector('button') as HTMLButtonElement | null
+    if (b) b.disabled = this.acts?.running(b.dataset.resume ? 'pause' : 'reopen') ?? false
     const any = ['rename', 'owner', 'to', 'tags', 'channel', 'close', 'reopen'].some((n) => this.acts?.running(n))
     this.bar?.element.setAttribute('aria-busy', String(any))
   }
 
-  /** The strip of a closed issue: its words and its Reabrir; built when the issue is closed. */
-  private paintStrip(strip: { text: string; act: { label: string } } | undefined): void {
+  /** The strip of an issue that is closed or rests: its words and the button that brings it back; built only then. */
+  private paintStrip(strip: StripView | undefined): void {
+    const sig = strip ? JSON.stringify(strip) : ''
+    if (sig === this.stripSig) return
+    this.stripSig = sig
     this.strip.hidden = strip === undefined
     if (!strip) { this.strip.replaceChildren(); return }
     const b = make('button', 'is-ac', strip.act.label)
     b.type = 'button'
-    b.dataset.reopen = '1'
-    this.strip.replaceChildren(make('span', 'is-strip-t', strip.text), b)
+    b.dataset[strip.act.id] = '1'
+    const text = make('p', 'is-strip-t', strip.text)
+    if (strip.more) text.append(' ', make('span', 'is-strip-m', strip.more))
+    this.strip.replaceChildren(icon(strip.icon), text, b)
     this.paintBusy()
   }
 
@@ -1007,7 +1092,7 @@ export class IssuePane {
         b.dataset.mine = '1'
         b.title = `${p.text[0]!.toUpperCase()}${p.text.slice(1)}. Clique: ir até lá`
         // The long words on a wide tab, the count on a narrow one and in the pad (issues.css picks one).
-        b.append(make('span', 'is-wide', p.text), make('span', 'is-narrow', `com você: ${p.count}`))
+        b.append(make('span', 'is-wide', p.text), make('span', 'is-short', `com você: ${p.count}`))
         return b
       }
       case 'doing': {
@@ -1015,17 +1100,23 @@ export class IssuePane {
         e.title = p.title
         if (p.whoId) { const c = this.chip(p.whoId, p.who); c.classList.add('is-tight'); e.append(c) }
         const tx = make('span', 'is-tx')
-        tx.append(make('span', 'is-wide', 'faz: '), `${p.text}${p.more > 0 ? ` +${p.more}` : ''}`)
+        tx.append(make('span', 'is-wide', 'faz: '), p.text, ...(p.more > 0 ? [make('span', 'is-dim', ` +${p.more}`)] : []))
         e.append(tx)
         return e
       }
       case 'checking': {
         const e = make('span', 'is-part is-checking')
+        e.title = p.text
         e.append(this.chip(p.whoId, p.who), make('span', 'is-tx', p.text.slice(p.who.length).trim()))
         return e
       }
       case 'idle': return make('span', 'is-part is-dim', p.text)
-      case 'closed': return make('span', 'is-part', `${p.text} ${p.aval}`)
+      case 'paused': return make('span', 'is-part is-dim', p.text)
+      case 'closed': {
+        const e = make('span', 'is-part is-dim is-closed')
+        e.append(icon('check-circle'), make('span', 'is-tx', p.who === undefined ? 'Encerrada' : 'Encerrada por'), ...(p.whoId !== undefined ? [this.chip(p.whoId, p.who ?? p.whoId)] : []), make('span', 'is-wide', p.aval))
+        return e
+      }
     }
   }
 
@@ -1038,9 +1129,20 @@ export class IssuePane {
     return e
   }
 
-  /** "com você": the first thing that waits for the person, opened and flashed. */
+  /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */
   private toMine(): void {
-    const id = this.sections?.nextWaiting('')
-    if (id !== undefined) this.sections?.reveal(id)
+    if (this.view === 'channel') this.flipTo('issue')
+    const doc = this.ref?.state().doc
+    const id = doc && firstWaiting(doc)
+    if (id !== undefined) this.reveal(id)
+  }
+
+  /** The state goes to the plan, the workflow's count to its rules: the issue's view at that section, opened. */
+  private goSection(section: 'plan' | 'workflow'): void {
+    if (this.view === 'channel') this.flipTo('issue')
+    if (section === 'plan') { this.sections?.revealSection('plan'); return }
+    if (!this.wf) return
+    if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep(); this.wf.refold() }
+    this.wf.reveal()
   }
 }

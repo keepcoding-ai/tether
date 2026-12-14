@@ -407,7 +407,7 @@ describe('folds and the tab', () => {
 
 describe('the tab strip', () => {
   test('the count is what waits for the person; none, no mark', () => {
-    assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: '2 coisas esperam por você' }])
+    assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: 'com você: 2 coisas esperam' }])
     assert.equal(issueTabView('Planta', { withYou: 0 }).marks, undefined)
     assert.equal(issueTabView(undefined, undefined).title, 'Issue')
     assert.equal(issueTabView('x', undefined).icon, 'flag')

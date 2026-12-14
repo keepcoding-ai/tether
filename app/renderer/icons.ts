@@ -116,6 +116,9 @@ import smiley from '@phosphor-icons/core/assets/regular/smiley.svg'
 import paperclip from '@phosphor-icons/core/assets/regular/paperclip.svg'
 import chartBar from '@phosphor-icons/core/assets/regular/chart-bar.svg'
 import linkIcon from '@phosphor-icons/core/assets/regular/link.svg'
+import linkSimple from '@phosphor-icons/core/assets/regular/link-simple.svg'
+import checkCircle from '@phosphor-icons/core/assets/regular/check-circle.svg'
+import pauseCircle from '@phosphor-icons/core/assets/regular/pause-circle.svg'
 import linkBreak from '@phosphor-icons/core/assets/regular/link-break.svg'
 import palette from '@phosphor-icons/core/assets/regular/palette.svg'
 import cards from '@phosphor-icons/core/assets/regular/cards.svg'
@@ -209,6 +212,9 @@ const SVG = {
   'arrow-elbow-down-left': arrowElbowDownLeft,
   'arrow-counter-clockwise': arrowCounterClockwise,
   link: linkIcon,
+  'link-simple': linkSimple,
+  'check-circle': checkCircle,
+  'pause-circle': pauseCircle,
   'link-break': linkBreak,
   'arrow-square-out': arrowSquareOut,
   'caret-down': caretDown,

@@ -129,17 +129,24 @@ describe('the form', () => {
 })
 
 describe('the tab', () => {
-  test('the bar shows the pause, "pode voltar", and the way back as a line', async () => {
+  test('the bar shows the pause and "pode voltar"; the strip its reason, age and Retomar; the way back is a line', async () => {
     const r = await setupActs(paused({ seen: true, canReturn: true, back: { phrase: 'quando o cliente responder' } }))
-    assert.ok(barWords(r).includes('suspensa · espera o contrato · há 3 dias'))
+    assert.ok(barWords(r).includes('suspended'))
     assert.ok(barWords(r).includes('pode voltar'))
+    const strip = r.el.querySelector('.is-strip')!
+    assert.equal(strip.hidden, false)
+    assert.equal(strip.querySelector('.is-strip-t')!.textContent, 'Suspensa. O dono parou onde estava. espera o contrato · há 3 dias')
+    strip.querySelector('[data-resume]')!.fire('click')
+    await tick()
+    assert.deepEqual(r.daemon.named('resume').map((c) => c.args), [{ issue: ISSUE_ID }])
     const note = r.el.querySelector('.is-pnote')!
     assert.equal(note.hidden, false)
     assert.match(note.textContent ?? '', /volta quando o cliente responder/)
   })
   test('not paused: no pause word, no line', async () => {
     const r = await setupActs(new Scene('a'))
-    assert.ok(!barWords(r).some((w) => /suspensa|hibernada|pode voltar/.test(w)))
+    assert.ok(!barWords(r).some((w) => /suspended|hibernated|pode voltar/.test(w)))
+    assert.equal(r.el.querySelector('.is-strip')!.hidden, true)
     assert.equal(r.el.querySelector('.is-pnote')!.hidden, true)
   })
   test('the rows: not paused offers both and no resume; suspended offers hibernate and resume; closed offers none', async () => {

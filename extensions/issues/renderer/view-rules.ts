@@ -55,7 +55,10 @@ export type HeaderPart =
   /** The issue is for an agent, who has deliveries to check: "Rita confere 2 entregas". */
   | { kind: 'checking'; who: string; whoId: string; text: string }
   | { kind: 'idle'; text: string }
-  | { kind: 'closed'; text: string; aval: string }
+  /** The issue rests: "Parada: ninguém mexe nela até voltar." */
+  | { kind: 'paused'; text: string }
+  /** "Encerrada por <dono> com o seu aval"; no `who`: the issue had no owner. */
+  | { kind: 'closed'; who?: string; whoId?: string; aval: string }
 
 export interface HeaderView {
   title: string
@@ -63,8 +66,18 @@ export interface HeaderView {
   hasDescription: boolean
   /** Empty in the light form: there the properties bar is all the header holds besides the title. */
   parts: HeaderPart[]
-  /** The strip of a closed issue, with the act that brings it back. */
-  strip?: { text: string; act: { id: 'reopen'; label: string } }
+  /** The strip under the header of an issue that is closed or rests, with the act that brings it back. `more`: the pause's reason and age. */
+  strip?: StripView
+}
+
+export interface StripView { icon: 'check-circle' | 'pause-circle' | 'moon'; text: string; more?: string; act: { id: 'reopen' | 'resume'; label: string } }
+
+const PAUSED_LINE: Record<PauseKind, string> = { suspended: 'Parada: ninguém mexe nela até voltar.', hibernated: 'Dormindo: ninguém mexe nela até voltar.' }
+const PAUSED_STRIP: Record<PauseKind, string> = { suspended: 'Suspensa. O dono parou onde estava.', hibernated: 'Hibernada. Fica na lista de hibernadas até você chamar.' }
+
+/** The first thing that waits for the person, as "com você" names it: the oldest open question, else the first delivery she has to check. */
+export function firstWaiting(doc: IssueDocument): string | undefined {
+  return doc.questions.find((q) => q.state === 'open')?.id ?? (doc.summary.to === USER ? doc.deliverables.find((d) => d.state === 'delivered')?.id : undefined)
 }
 
 /** What the issue is doing now, as its tab says it ("<dono> faz: <agora>", `more` the other leaves being done); undefined when nothing is. */
@@ -73,14 +86,22 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
   return { who: s.owner ? nameOf(s.owner, s.ownerName) : '', text: s.now, more: s.counts.doing - 1 }
 }
 
-export function headerOf(doc: IssueDocument): HeaderView {
+/** `now`: the moment, for the age of a pause (it comes from the caller). */
+export function headerOf(doc: IssueDocument, now: number): HeaderView {
   const s = doc.summary
   const light = isLight(doc)
   const head: HeaderView = { title: s.title, light, hasDescription: doc.description.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
-    head.strip = { text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
-    if (!light) head.parts.push({ kind: 'closed', text: 'Encerrada', aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
+    head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'reopen' } }
+    if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
     return head
+  }
+  const pause = s.pause
+  if (pause) {
+    head.strip = {
+      icon: pause.kind === 'suspended' ? 'pause-circle' : 'moon', text: PAUSED_STRIP[pause.kind],
+      more: [...(pause.reason ? [pause.reason] : []), ageWords(pause.at, now)].join(' · '), act: { id: 'resume', label: 'Retomar' },
+    }
   }
   if (light) return head
   const deliveries = s.to === USER ? s.delivered : 0
@@ -88,6 +109,7 @@ export function headerOf(doc: IssueDocument): HeaderView {
     const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
     head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
   }
+  if (pause) { head.parts.push({ kind: 'paused', text: PAUSED_LINE[pause.kind] }); return head }
   const doing = nowOf(s)
   if (doing) head.parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
   if (s.to !== USER && s.delivered > 0) {
@@ -107,10 +129,10 @@ export type PropValue =
   | { kind: 'date'; iso: string }
   /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`; no `id`: tied to none (the bar offers to tie one). */
   | { kind: 'channel'; id?: string; word: string }
-  /** The desk the issue lives in: `word` is its name, "sem mesa" (none) or "mesa removida" (the id no longer exists). */
-  | { kind: 'desk'; id?: string; word: string }
+  /** The desk the issue lives in: `word` is its name or "mesa removida" (the id no longer exists). */
+  | { kind: 'desk'; id: string; word: string }
   /** The issue's rules, counted ("3 regras, 1 desvio"). */
-  | { kind: 'text'; text: string }
+  | { kind: 'workflow'; text: string }
 
 export interface PropView {
   key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed' | 'workflow'
@@ -132,7 +154,7 @@ export function deskWord(id: string | undefined, name: string | undefined): stri
 
 /**
  * The properties of the issue, in the order the table shows them (the drawing's: state, owner, to, channel, opened-by, tags, opened,
- * changed, workflow, desk); one with no value is not there, except the channel, which offers to tie one. The folded bar shows the
+ * changed, workflow, desk); one with no value is not there (an issue in no desk has no desk row), except the channel, which offers to tie one. The folded bar shows the
  * `main` ones: state, owner, to, channel. `workflow` is the counted rules of the document, when it has any.
  */
 export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined, workflow?: string): PropView[] {
@@ -146,8 +168,8 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
   if (summary.tags.length > 0) out.push({ key: 'tags', label: 'tags', main: false, value: { kind: 'tags', tags: summary.tags } })
   out.push({ key: 'opened', label: 'opened', main: false, value: { kind: 'date', iso: summary.created } })
   out.push({ key: 'changed', label: 'changed', main: false, value: { kind: 'date', iso: summary.updated } })
-  if (workflow) out.push({ key: 'workflow', label: 'workflow', tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'text', text: workflow } })
-  out.push({ key: 'desk', label: 'desk', tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', ...(summary.desk ? { id: summary.desk } : {}), word: deskWord(summary.desk, summary.desk ? deskNameOf?.(summary.desk) : undefined) } })
+  if (workflow) out.push({ key: 'workflow', label: 'workflow', tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'workflow', text: workflow } })
+  if (summary.desk) out.push({ key: 'desk', label: 'desk', tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', id: summary.desk, word: deskWord(summary.desk, deskNameOf?.(summary.desk)) } })
   return out
 }
 

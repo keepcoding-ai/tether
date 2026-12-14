@@ -26,8 +26,16 @@ export const effectiveView = (want: PaneView, offered: boolean): PaneView => (of
 export const wishAfter = (want: PaneView, known: boolean, before: string | undefined, now: string | undefined): PaneView =>
   known && before !== now ? 'issue' : want
 
-/** The words of the two ends of the switch: "Issue" and "#canal". */
-export const flipWords = (channelName: string): { issue: string; channel: string } => ({ issue: 'Issue', channel: `#${channelName}` })
+/** The words of the two ends of the switch (always the same two) and their tooltips, which name the channel. */
+export const FLIP_WORD = { issue: 'issue', channel: 'canal' } as const
+export const flipTips = (channelName: string): { issue: string; channel: string } => ({ issue: 'Ver a issue', channel: `Ver o canal #${channelName}` })
+
+/**
+ * The view a tab's chip stands for, before or without its content: the saved wish, while the issue's channel still takes the flip.
+ * `summary` undefined: the issue was not read yet, so the wish is believed.
+ */
+export const chipView = (params: unknown, summary: { channel?: string | undefined } | undefined, list: readonly ChannelInfo[]): PaneView =>
+  effectiveView(viewOf(params), summary === undefined || flipChannel(summary.channel, list) !== undefined)
 
 /** The ⋯ row for the flip: it names where it goes, with a stable id. */
 export function flipRow(view: PaneView): { id: string; icon: string; label: string } {
