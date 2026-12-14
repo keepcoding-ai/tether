@@ -2,7 +2,7 @@
 // dialogs (app/shared/dialog.ts). The author's texts go in as plain text, one line each and cut. Pure, unit-tested.
 import type { Host } from '../../extensions/types.ts'
 import type { DialogChoice, DialogSection, DialogSpec } from '../shared/dialog.ts'
-import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult, type Question } from '../shared/extension-install.ts'
+import { NAME_MAX, PATH_MAX, plainName, plainText, TEXT_MAX, VERSION_MAX, type AlsoOn, type ExtensionCard, type InspectResult, type Question, type Woken } from '../shared/extension-install.ts'
 
 const ACCESS_LINES = 30
 const PROBLEM_LINES = 200
@@ -34,10 +34,17 @@ const capped = (lines: string[], max: number): string[] => (lines.length <= max 
 const accessLine = (text: string): string => `• ${plainText(text, TEXT_MAX)}`
 
 const TURNED_OFF: Readonly<Record<NonNullable<AlsoOn['off']>, string>> = { person: ', que você desligou', fault: ', que o Tether desligou por falha' }
-const alsoOnText = ({ id, displayName, off }: AlsoOn): string => `${plainName(displayName, id)} (${plainText(id, NAME_MAX)})${off ? TURNED_OFF[off] : ''}`
+const listed = ({ id, displayName }: Woken): string => `• ${plainName(displayName, id)} (${plainText(id, NAME_MAX)})`
 
 /** Every one of them: there are no more than the catalog has. */
-const alsoOnSections = (list: readonly AlsoOn[] = []): DialogSection[] => (list.length ? [{ title: 'Também liga:', lines: list.map(x => `• ${alsoOnText(x)}`) }] : [])
+const alsoOnSections = (list: readonly AlsoOn[] = []): DialogSection[] => (list.length ? [{ title: 'Também liga:', lines: list.map(x => `${listed(x)}${x.off ? TURNED_OFF[x.off] : ''}`) }] : [])
+const wakesSections = (list: readonly Woken[]): DialogSection[] => (list.length ? [{ title: 'Volta a rodar com ela:', lines: list.map(listed) }] : [])
+
+/** What turning on one of the product sets loose; nothing when none from outside runs again with it. */
+function wakesText(name: string, { length }: readonly Woken[]): string | undefined {
+  if (!length) return undefined
+  return `Ligar ${name} faz voltar a rodar ${length === 1 ? 'uma extensão de fora, que pode' : 'extensões de fora, que podem'} fazer neste computador tudo o que você pode.`
+}
 
 /** What an update changes in where it runs and in what its author says it uses. */
 function changesOf(card: ExtensionCard, from: NonNullable<ExtensionCard['from']>): string[] {
@@ -106,7 +113,7 @@ export function problemsSituation(r: Extract<InspectResult, { kind: 'problems' }
   }
 }
 
-/** The question before one is turned on, goes back or is taken out; the id of its yes is the act. */
+/** The question before one is turned on (from outside, or of the product with one from outside that runs again), goes back or is taken out; the id of its yes is the act. */
 export function questionSituation(displayName: string, q: Question): DialogSpec {
   const name = nameOf(displayName)
   const base = { situation: `extension-${q.act}`, tone: 'warn', defaultChoice: 'cancel', escChoice: 'cancel' } as const
@@ -114,9 +121,9 @@ export function questionSituation(displayName: string, q: Question): DialogSpec 
   switch (q.act) {
     case 'turn-on': return {
       ...base, icon: 'puzzle-piece', title: `Ligar ${name}?`,
-      message: 'Ligada, ela pode fazer neste computador tudo o que você pode.',
-      sections: alsoOnSections(q.alsoOn),
-      choices: [cancel('Ela continua desligada.'), { id: q.act, icon: 'puzzle-piece', label: 'Ligar', consequence: 'Ela entra ao reiniciar.', tone: 'neutral', realEvent: true }],
+      message: q.outside ? 'Ligada, ela pode fazer neste computador tudo o que você pode.' : wakesText(name, q.wakes),
+      sections: [...alsoOnSections(q.alsoOn), ...wakesSections(q.wakes)],
+      choices: [cancel(q.outside ? 'Ela continua desligada.' : 'Nada muda.'), { id: q.act, icon: 'puzzle-piece', label: 'Ligar', consequence: 'Ela entra ao reiniciar.', tone: 'neutral', realEvent: true }],
     }
     case 'revert': {
       const version = versionOf(q.version)

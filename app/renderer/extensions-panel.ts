@@ -2,7 +2,8 @@
 // a switch per extension that takes a choice and, when it differs from the switch, how it runs now. A change is written at once and takes effect at "Reiniciar o app" (decision 3):
 // the row says so and the screen offers the restart. Registered through the pane registry like the shortcuts screen;
 // one screen at a time. One from outside the product also says so, where it came from, and has a bar with what can be done with
-// it; "Instalar de uma pasta…" is in the header. Those acts, and turning it on, are steps of extension-install-flow.ts, and only a person starts them.
+// it; "Instalar de uma pasta…" is in the header. Those acts, turning it on, and turning on one of the product
+// that makes one from outside run again (main says so), are steps of extension-install-flow.ts, and only a person starts them.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuItem } from './ext-api.ts'
@@ -16,8 +17,8 @@ import { EXTENSIONS_TITLE } from '../shared/extensions-screen.ts'
 export interface ExtensionsHost {
   /** The rows, gathered from every host (main answers over IPC). */
   rows(): Promise<ExtensionRow[]>
-  /** The switch: on or off at the next start. One from outside is only turned off by it. */
-  setEnabled(id: string, on: boolean): Promise<void>
+  /** The switch: on or off at the next start. One from outside is only turned off by it. `asks`: nothing changed, it goes on by the question. */
+  setEnabled(id: string, on: boolean): Promise<{ asks?: true }>
   /** "Reiniciar o app" (the agents keep running). */
   relaunch(): void
   /** What the acts on the ones from outside need; the panel says itself that a folder is being checked. */
@@ -75,8 +76,9 @@ export class ExtensionsPanel implements IContentRenderer {
       const ext = sw.dataset.ext
       const on = sw.getAttribute('aria-checked') !== 'true'
       const row = this.last.find(r => r.key === ext)
-      if (on && row?.outside) void this.end(this.flow.ask('turn-on', row.id, row.displayName), row.key, '.ext-toggle')
-      else void host.setEnabled(ext, on).then(() => this.refresh(ext))
+      const ask = (r: ExtensionRow): Promise<void> => this.end(this.flow.ask('turn-on', r.id, r.displayName), r.key, '.ext-toggle')
+      if (on && row?.outside) void ask(row)
+      else void host.setEnabled(ext, on).then(({ asks }) => (asks && row ? ask(row) : this.refresh(ext)))
     })
   }
 

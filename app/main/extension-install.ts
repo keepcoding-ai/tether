@@ -4,7 +4,9 @@
 //   extensions:outside-list     what is installed on disk now, against what this app started with
 //   extensions:outside-inspect  copies a folder and answers the card of the copy with a token, or why it cannot be installed
 //   extensions:outside-ask      opens the question that turns one on, swaps it with the version before it or takes it out (its folder
-//                               to the trash, its settings and the place of its panes kept); answers a token, or why it cannot be asked
+//                               to the trash, its settings and the place of its panes kept); answers a token, or why it cannot be asked.
+//                               One of the product is turned on here only when it makes one from outside run again: its switch
+//                               (extensions:set-enabled, ext-host.ts) writes nothing then, and says it has to be asked
 //   extensions:outside-confirm  does what the card or the question of a token says; good for one use
 //   extensions:outside-cancel   drops it
 // The acts run one at a time, in the order they came. Nothing runs while nobody asks, but for the cleaning of a start.
@@ -16,8 +18,8 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { alsoOnOf, cardOf, plainName, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView, type Question, type QuestionResult } from '../shared/extension-install.ts'
-import { resolveExtensions } from '../shared/ext-state.ts'
+import { alsoOnOf, cardOf, plainName, wokenOf, type AlsoOn, type CatalogChoices, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView, type Question, type QuestionResult } from '../shared/extension-install.ts'
+import { chooseExtension, resolveExtensions } from '../shared/ext-state.ts'
 import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
 import { ExtensionFolder, InstallError, installMessage, type StagedExtension } from '../../src/core/extension-install.ts'
 import type { InstalledExtensions } from '../../src/core/installed-extensions.ts'
@@ -62,6 +64,7 @@ const HOLD_LOST = 'a ligação com o tetherd caiu'
 const CHOICES_CHANGED = 'o que está ligado ou desligado em "Extensões" mudou'
 const NOT_WRITTEN = 'Nada foi ligado: o settings.json tem erros e não pôde ser gravado. Corrija-o e tente de novo.'
 const GONE = 'Esta extensão não está mais instalada.'
+const NO_SWITCH = 'Esta extensão faz parte do Tether e não se liga nem desliga sozinha.'
 
 /** The one thing on the person's screen that waits for her answer: a card or a question. */
 interface Shown {
@@ -295,18 +298,22 @@ export class ExtensionInstall {
     return this.installed(staged.manifest, staged.digest, from === undefined, alsoOn, 'foi instalada')
   }
 
-  /** As the next start has it; the product's are not turned on here. */
+  /** As the next start has it, from outside or of the product: what goes on with it, and which ones from outside run again. */
   private turningOn(id: string): Pick<Shown, 'run'> & { question: Question } {
-    const alsoOnNow = (): AlsoOn[] => {
-      const manifest = this.taken.has(id) ? undefined : this.nextCatalog(this.deps.choices().catalog).find(m => m.id === id)
-      if (!manifest) throw new InstallError(GONE)
-      return this.wouldTurnOn(manifest)
+    const questionNow = (): Question => {
+      const now = this.deps.choices()
+      const next: ChoicesNow = { ...now, catalog: this.nextCatalog(now.catalog) }
+      if (!next.catalog.some(m => m.id === id)) throw new InstallError(GONE)
+      const { catalog, choices, product, ...ctx } = next
+      // The same choices back: it takes none (a builtin, a companion, one that is only for the source).
+      if (chooseExtension(catalog, choices, product, id, true, ctx) === choices) throw new InstallError(NO_SWITCH)
+      return { act: 'turn-on', outside: !this.taken.has(id), alsoOn: alsoOnOf(id, next), wakes: wokenOf(id, next).filter(w => !this.taken.has(w.id)) }
     }
-    const alsoOn = alsoOnNow()
+    const question = questionNow()
     return {
-      question: { act: 'turn-on', alsoOn },
+      question,
       run: async () => {
-        if (JSON.stringify(alsoOnNow()) !== JSON.stringify(alsoOn)) throw unanswered('turn-on', CHOICES_CHANGED)
+        if (JSON.stringify(questionNow()) !== JSON.stringify(question)) throw unanswered('turn-on', CHOICES_CHANGED)
         if (!this.deps.choose(id, true)) throw new InstallError(NOT_WRITTEN)
         return { ok: true }
       },

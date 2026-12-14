@@ -33,7 +33,7 @@ export class InstallFlow {
   /** From the folder it came from; when that is gone, from one she picks. */
   update(id: string): Promise<FlowEnd | undefined> { return this.alone(() => this.see({ id })) }
 
-  /** Turns it on, goes back to the version before or takes it out, when she says yes to the question of it. */
+  /** Turns it on (one of the product too), goes back to the version before or takes it out, when she says yes to the question of it. */
   ask(act: Question['act'], id: string, displayName: string): Promise<FlowEnd | undefined> {
     return this.alone(async () => {
       const asked = await this.host.api.ask({ act, id })

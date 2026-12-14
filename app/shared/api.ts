@@ -57,6 +57,9 @@ export interface ExtSettingChange { id: string; key: string; value: SettingValue
  */
 export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[]; fromSource?: boolean; external?: ExternalReport }
 
+/** The choices in force after the "Extensões" toggle. `asks`: nothing was written, for one from outside would run again: it goes by the question of `outsideExtensions.ask`. */
+export interface ExtensionSwitched extends ExtensionChoices { asks?: true }
+
 export type { Profile, ProfileInput }
 
 /** One key of an extension's object data changed (`value` undefined: deleted). */
@@ -262,8 +265,8 @@ export interface TetherApi {
   listMainExtensions(): Promise<MainExtensionsList>
   /** Installing, updating, turning on, going back and taking out the extensions from outside (app/main/extension-install.ts), for the "Extensões" screen. */
   outsideExtensions: ExtensionInstallApi
-  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here. */
-  setExtensionEnabled(id: string, on: boolean): Promise<ExtensionChoices>
+  /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here, and one that would make one from outside run again is not turned on (`asks`). */
+  setExtensionEnabled(id: string, on: boolean): Promise<ExtensionSwitched>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>

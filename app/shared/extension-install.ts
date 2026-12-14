@@ -1,13 +1,17 @@
 // Installing, updating and taking out an extension from outside, as Electron main (app/main/extension-install.ts) and the
 // "Extensões" screen tell each other. The window names a folder and gets a card of the copy main made of it; confirming sends
-// back the card's token, good for one use, never a path. Turning one on, going back and taking out are asked the same way. Pure.
+// back the card's token, good for one use, never a path. Turning one on, going back and taking out are asked the same way, and so is
+// turning on one of the product that makes one from outside run again. Pure.
 import type { ExtensionManifest, Host } from '../../extensions/types.ts'
 import type { ManifestProblem } from './ext-manifest.ts'
 import type { ProductExtensions } from './ext-product.ts'
-import { turnedOnWith, type ExtensionChoices, type ExtensionContext, type ExtensionNode } from './ext-state.ts'
+import { turnedOnWith, wokenWith, type ExtensionChoices, type ExtensionContext, type ExtensionNode } from './ext-state.ts'
 
 /** One that confirming turns on besides the one of the card. `off`: who had turned it off, the person or the tether, for a fault. */
 export interface AlsoOn { id: string; displayName: string; off?: 'person' | 'fault' }
+
+/** One from outside that is switched on already, stopped for what it lacks, and runs again when that is turned on. */
+export type Woken = Pick<AlsoOn, 'id' | 'displayName'>
 
 /** What is on and off as settings.json has it now, over a catalog. */
 export interface CatalogChoices extends ExtensionContext {
@@ -23,6 +27,11 @@ export function alsoOnOf(id: string, { catalog, choices, product, faults, ...ctx
   return turnedOnWith(catalog, choices, product, id, ctx).map(({ id: x, refused }): AlsoOn => ({
     id: x, displayName: catalog.find(m => m.id === x)!.displayName, ...(refused ? { off: faults.includes(x) ? 'fault' : 'person' } : {}),
   }))
+}
+
+/** What turning `id` on makes run again, of the product or not. */
+export function wokenOf(id: string, { catalog, choices, product, ...ctx }: CatalogChoices): Woken[] {
+  return wokenWith(catalog, choices, product, id, ctx).map(x => ({ id: x, displayName: catalog.find(m => m.id === x)!.displayName }))
 }
 
 /** What the person is asked to confirm: read from the copy, not from the folder she picked. The texts are the author's, as written. */
@@ -56,7 +65,8 @@ export type InstallOutcome = { ok: true; note?: string } | { ok: false; message:
 
 /** What she is asked besides a card, and what main says it would do. */
 export type Question =
-  | { act: 'turn-on'; /** What it turns on besides it. */ alsoOn: readonly AlsoOn[] }
+  /** `outside`: whether it is from outside itself; `alsoOn`: what it turns on besides it; `wakes`: the ones from outside that run again with it. */
+  | { act: 'turn-on'; outside: boolean; alsoOn: readonly AlsoOn[]; wakes: readonly Woken[] }
   /** `turnsOn`: a fault has it off, and it goes on with the other build. */
   | { act: 'revert'; version: string; turnsOn: boolean }
   | { act: 'remove' }
@@ -97,7 +107,7 @@ export interface ExtensionInstallApi {
   list(): Promise<OutsideList>
   /** Copies a folder and reads the copy. `id`: an update of that extension, from where it came when no folder is given. */
   inspect(ask: { folder?: string; id?: string }): Promise<InspectResult>
-  /** Before a question is shown. */
+  /** Before a question is shown. One of the product is asked about only to be turned on. */
   ask(ask: { act: Question['act']; id: string }): Promise<QuestionResult>
   /** Her yes to the card or the question of a token: what that one said is done. */
   confirm(token: string): Promise<InstallOutcome>

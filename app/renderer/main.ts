@@ -6654,7 +6654,7 @@ const extensionsHost: ExtensionsHost = {
     const next = resolveExtensions(nextCatalog(extensionCatalog(), outside), main.choices, PRODUCT_EXTENSIONS)
     return extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside)
   },
-  setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
+  setEnabled: (id, on) => window.tether.setExtensionEnabled(id, on),
   relaunch: () => window.tether.command('relaunch-app'),
   install: { api: window.tether.outsideExtensions, pickFolder: initial => window.tether.pickFolder(initial), ask: spec => askDialog(spec) },
   menu: (x, y, rows, opener, strip) => { showContextMenu(x, y, fromExtMenu(rows), opener, undefined, { ...OUTSIDE_SURFACE, strip, preset: true }) },
