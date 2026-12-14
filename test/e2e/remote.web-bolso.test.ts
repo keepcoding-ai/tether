@@ -393,9 +393,10 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     assert.ok(!items.some((n) => /^(note|channel|web|terminal)$/i.test(n)), `no raw type as a name: ${items.join(' | ')}`)
     assert.equal(new Set(items).size, items.length, 'each once')
     await shot('390-6-itens')
-    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Issues' }).click()
+    // Issues, boards and efforts open their own screens (remote.web-items); the other rows still say "em breve".
+    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Processos' }).click()
     await page.waitForSelector('.bl[data-pane="detail"] .bl-soon', { timeout: 5_000 })
-    assert.equal(await text('.bl-dt'), 'Issues')
+    assert.equal(await text('.bl-dt'), 'Processos')
     assert.match(await text('.bl-soon'), /Em breve/)
     await shot('390-7-item-em-breve')
     await page.click('.bl-back')
@@ -458,7 +459,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('1024-3-canal')
 
     await page.click('.bl-tab[data-tab="items"]')
-    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Quadros' }).click()
+    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Processos' }).click()
     await page.waitForSelector('.bl-main .bl-soon', { timeout: 5_000 })
     await shot('1024-4-itens')
 
