@@ -6,7 +6,6 @@
 // is on screen, by one listener each, routed by slot through a Map; a face out of view holds nothing (the app disposes it).
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { manifests } from '../../index.manifests.ts'
 import type { ExtensionManifest } from '../../types.ts'
 import { DirectFace, directStats } from './direct-face.ts'
 import { DIRECT_TEXT as T } from './texts.ts'
@@ -23,7 +22,7 @@ export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
 }
 
 export function direct(ui: TetherUi): Disposable[] {
-  const engines = directEngines(manifests)
+  const engines = directEngines(ui.extensions.on())
   /** The faces on screen, by slot (one face per pane; a pane is one slot). */
   const faces = new Map<string, DirectFace>()
   /** What the person left in the box of a face that went out of view. Only slots she typed in. */

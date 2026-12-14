@@ -1,7 +1,7 @@
 // Which extensions are on and what a choice writes (app/shared/ext-state.ts), over small catalogs and the real one.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chooseExtension, resolveExtensions, type ExtensionChoices, type ExtensionNode } from '../../app/shared/ext-state.ts'
+import { chooseExtension, resolveExtensions, turnedOnWith, type ExtensionChoices, type ExtensionNode } from '../../app/shared/ext-state.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { HOSTS } from '../../extensions/types.ts'
@@ -133,6 +133,17 @@ describe('chooseExtension', () => {
   test('unknown and cyclic requirements: only known ids are written, and it ends', () => {
     const c = chooseExtension([node('a', 'b', 'zz'), node('b', 'a')], choices(), product(), 'a', true)
     assert.deepEqual([...c.enabled].sort(), ['a', 'b'])
+  })
+})
+
+describe('turnedOnWith', () => {
+  const list = product({ builtin: ['core'], default: ['def'], companions: { comp: 'def' } })
+  const catalog = [node('top', 'mid', 'core', 'nowhere'), node('mid', 'def'), node('def'), node('core'), node('comp', 'def')]
+
+  test('only what was not wanted and would be, however deep; a companion, a builtin and an unknown one are not told', () => {
+    assert.deepEqual(turnedOnWith(catalog, choices([], ['def']), list, 'top'), [{ id: 'def', refused: true }, { id: 'mid', refused: false }])
+    assert.deepEqual(turnedOnWith(catalog, choices(), list, 'top'), [{ id: 'mid', refused: false }])
+    assert.deepEqual(turnedOnWith(catalog, choices(['mid']), list, 'top'), [])
   })
 })
 

@@ -413,6 +413,7 @@ function template(name: IconName): SVGSVGElement {
 
 /** A fresh inline <svg> for the icon; size and colour come from CSS (`.ph`, 1em square, currentColor). */
 export function icon(name: IconName, className?: string): SVGSVGElement {
+  if (!Object.hasOwn(SVG, name)) name = 'question' // a name from a manifest of an extension from outside is not checked
   const el = template(name).cloneNode(true) as SVGSVGElement
   if (className) el.classList.add(className)
   return el

@@ -45,7 +45,7 @@ export interface AgentContribution {
   reservedArgs: Record<string, string>
   /** Env var with args appended to every launch by the daemon (dev/E2E: `--model haiku`). */
   envArgsVar?: string
-  /** MCP servers a daemon extension offers to every AI agent (F7 C3: the Tether Bridge) reach this agent through here. */
+  /** MCP servers a daemon extension offers to every AI agent (the Tether Bridge) reach this agent through here. */
   mcp?: AgentMcp
   /**
    * How this agent takes the tether's skills (src/agents/skills.ts): its native format when it has one, else

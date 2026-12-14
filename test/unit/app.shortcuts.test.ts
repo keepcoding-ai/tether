@@ -3,7 +3,7 @@
 // to its own command; the key strings of the file format round-trip; hints read the way the user sees the keys.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chordLabel, defaultWhere, formatKeys, keysLabel, KeyTable, parseKey, parseKeys, PREFIX_COMMAND, resolvedDefaults, sameKeys, shortcutHint, shortcutOf, WHERE_ALL, type Chord, type KeyLike, type Where } from '../../app/renderer/shortcuts.ts'
+import { chordLabel, contributeKeybindings, defaultWhere, formatKeys, keysLabel, KeyTable, parseKey, parseKeys, PREFIX_COMMAND, resolvedDefaults, sameKeys, shortcutHint, shortcutOf, WHERE_ALL, type Chord, type KeyLike, type Where } from '../../app/renderer/shortcuts.ts'
 import { withNoteKeybindings } from './note-extension.ts'
 import { withQuickOpenKeybindings } from './quick-open-extension.ts'
 import { withKeybindingsScreenKeybindings } from './keybindings-screen-extension.ts'
@@ -188,4 +188,12 @@ describe('the key table', () => {
     assert.equal(shortcutOf(ev('KeyW', { ctrl: true }), false, 'terminal'), undefined)
     assert.equal(shortcutOf(ev('KeyW', { ctrl: true }), false, 'note'), 'pane.close')
   })
+})
+
+test('a contribution with a key that does not read fails alone: the next one still enters', () => {
+  assert.throws(() => contributeKeybindings([{ key: 'ctrl+nada+', command: 'probe.a' }]), /unreadable/)
+  const withdraw = contributeKeybindings([{ key: 'ctrl+alt+f9', command: 'probe.b' }])
+  assert.ok(resolvedDefaults().some(b => b.command === 'probe.b'))
+  withdraw()
+  assert.ok(!resolvedDefaults().some(b => b.command.startsWith('probe.')))
 })

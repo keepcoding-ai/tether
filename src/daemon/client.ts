@@ -1,5 +1,6 @@
 // Typed client of tetherd for the app and the CLI: connect (spawning the daemon detached when it is not
 // running), send requests and await their replies, receive `state` / `data` / `removed` events.
+import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import { execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -17,7 +18,7 @@ import { clientProof, daemonProof, isNonce, newNonce, pipeKeyPath, readPipeKey, 
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
 /** `legacy`: a tetherd before protocol 2 (no proof either way), reached only by an `open` that allows it (see OpenOptions). */
-export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: { id: string; error: string }[]; legacy?: true }
+export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string>; legacy?: true }
 
 export interface OpenOptions {
   /** This client reads hosted panes straight from tether-ptyd (see the `hello` request). */
