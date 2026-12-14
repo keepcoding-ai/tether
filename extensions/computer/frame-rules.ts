@@ -10,7 +10,7 @@ export const BATCH_RECHECK_MS = 30_000
 
 export const frameText = (name: string): string => `${name} está usando o computador`
 export const FRAME_STOP = 'Parar'
-export const frameStopTip = (shortcut: string | null): string => (shortcut ? `Pausa todos os agentes (${shortcut})` : 'Pausa todos os agentes')
+export const frameStopTip = (shortcut: string | null): string => (shortcut ? `Para só este agente (todos: ${shortcut})` : 'Para só este agente')
 
 /** What the frame shows now: nothing, or the agent that holds the turn and when (app clock) it lapses (null: a batch holds it). */
 export type FrameView = { show: false } | { show: true; slotId: string; name: string; hideAt: number | null }

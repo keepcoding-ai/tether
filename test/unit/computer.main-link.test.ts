@@ -9,8 +9,8 @@ import { NO_DAEMON } from '../../app/shared/api.ts'
 import { MainExtDaemon, MainExtRequestError } from '../../app/main/ext-daemon.ts'
 import type { ComputerState } from '../../extensions/computer/control.ts'
 import { FrameDriver } from '../../extensions/computer/frame-rules.ts'
-import { ComputerLink, isComputerState, PAUSE_FAILED_TOAST, PAUSED_TOAST } from '../../extensions/computer/main-link.ts'
-import { EVENT_STATE, REQUEST_PAUSE, REQUEST_STATUS } from '../../extensions/computer/wire.ts'
+import { ComputerLink, isComputerState, PAUSE_FAILED_TOAST, PAUSED_TOAST, STOPPED_TOAST, STOP_FAILED_TOAST } from '../../extensions/computer/main-link.ts'
+import { EVENT_STATE, REQUEST_PAUSE, REQUEST_STATUS, REQUEST_STOP_TURN } from '../../extensions/computer/wire.ts'
 
 const state = (over: Partial<ComputerState> = {}): ComputerState => ({
   control: 'agent', pausedAt: null, person: { active: false, at: null, hook: 'ok' }, turn: null, now: 1_000, ...over,
@@ -21,20 +21,23 @@ const turn = (until: number | null, name = 'Sonda') => ({ slotId: 's1', name, si
 function daemonRig() {
   let control: ComputerState = state({ turn: turn(4_000) })
   const asked: string[] = []
+  const args: unknown[] = []
   let failing = false
   let connected = false
   const ask = async (body: RequestBody): Promise<Reply> => {
     if (!connected) return { t: 'error', id: -1, code: 'bad-request', message: NO_DAEMON }
-    const b = body as { t: string; ext: string; name: string }
+    const b = body as { t: string; ext: string; name: string; args?: unknown }
     asked.push(`${b.ext}/${b.name}`)
+    args.push(b.args)
     if (failing) return { t: 'error', id: 1, code: 'bad-request', message: 'falhou' }
     if (b.name === REQUEST_PAUSE) control = { ...control, control: 'paused', pausedAt: control.now, now: control.now + 1 }
+    if (b.name === REQUEST_STOP_TURN) control = { ...control, turn: null, now: control.now + 1 }
     if (b.name === REQUEST_STATUS) return { t: 'ok', id: 1, result: { ...control, last: [{ slotId: 's1', tool: 'ComputerClick' }] } } as Reply
     return { t: 'ok', id: 1, result: control } as Reply
   }
   const ext = new MainExtDaemon(ask)
   return {
-    ext, asked,
+    ext, asked, args,
     connect() { connected = true; ext.connected() },
     drop() { connected = false; ext.lost() },
     fail(on: boolean) { failing = on },
@@ -60,7 +63,7 @@ function appRig(rig: ReturnType<typeof daemonRig>, windowOpen = false) {
     refresh: () => { void link.status() },
   })
   const link: ComputerLink = new ComputerLink({
-    request: name => api.request(name),
+    request: (name, a) => api.request(name, a),
     apply: s => driver.update(s),
     windowOpen: () => open,
     toast: title => toasts.push(title),
@@ -171,6 +174,54 @@ describe('ComputerLink: the frame and the pause live in main, with the window cl
     app.dispose()
   })
 
+  test('the shortcut tells the daemon where the pause came from', async () => {
+    const rig = daemonRig()
+    const app = appRig(rig, true)
+    rig.connect()
+    await settle()
+    await app.link.pause('shortcut')
+    assert.deepEqual(rig.args.at(-1), { via: 'shortcut' })
+    await app.link.pause('pad')
+    assert.deepEqual(rig.args.at(-1), { via: 'pad' })
+    app.dispose()
+  })
+
+  test('stopTurn asks stopTurn, never pause, and applies the snapshot: the control stays with the agents', async () => {
+    const rig = daemonRig()
+    const app = appRig(rig, true)
+    rig.connect()
+    await settle()
+    await app.link.stopTurn()
+    assert.deepEqual(rig.asked, ['computer/status', 'computer/stopTurn'])
+    assert.equal(app.driver.showing(), undefined, 'the turn ended: the frame goes')
+    assert.equal(rig.asked.includes('computer/pause'), false)
+    assert.deepEqual(app.toasts, [])
+    app.dispose()
+  })
+
+  test('stopTurn with the window closed says the agent was stopped', async () => {
+    const rig = daemonRig()
+    const app = appRig(rig, false)
+    rig.connect()
+    await settle()
+    await app.link.stopTurn()
+    assert.deepEqual(app.toasts, [STOPPED_TOAST.title])
+    app.dispose()
+  })
+
+  test('a stopTurn that fails with the window closed says so, and the control is asked again', async () => {
+    const rig = daemonRig()
+    const app = appRig(rig, false)
+    rig.connect()
+    await settle()
+    rig.fail(true)
+    await app.link.stopTurn()
+    await settle()
+    assert.deepEqual(app.toasts, [STOP_FAILED_TOAST.title])
+    assert.deepEqual(rig.asked, ['computer/status', 'computer/stopTurn', 'computer/status'])
+    app.dispose()
+  })
+
   test('a late status answer older than the last event never undoes it', async () => {
     const rig = daemonRig()
     const app = appRig(rig, false)
@@ -199,7 +250,7 @@ describe('ComputerLink: the frame and the pause live in main, with the window cl
   test('the frame keeps only the control: the status answer\'s last actions are dropped', async () => {
     const rig = daemonRig()
     const got: unknown[] = []
-    const link = new ComputerLink({ request: n => rig.ext.apiFor('computer').request(n), apply: s => got.push(s), windowOpen: () => false, toast: () => {}, log: () => {} })
+    const link = new ComputerLink({ request: (n, a) => rig.ext.apiFor('computer').request(n, a), apply: s => got.push(s), windowOpen: () => false, toast: () => {}, log: () => {} })
     rig.connect()
     await link.status()
     assert.equal(got.length, 1)

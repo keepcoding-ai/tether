@@ -4,7 +4,7 @@
 // a late `status` answer never undoes a newer event. No timer and nothing per agent: one link for the whole app.
 // Pure: main.ts gives it the daemon, the sink, whether the window is open and the system notification.
 import type { ComputerState } from './control.ts'
-import { REQUEST_PAUSE, REQUEST_STATUS } from './wire.ts'
+import { REQUEST_PAUSE, REQUEST_STATUS, REQUEST_STOP_TURN } from './wire.ts'
 
 /** What the person reads when she paused with the window closed (system notification). */
 export const PAUSED_TOAST = {
@@ -15,6 +15,17 @@ export const PAUSED_TOAST = {
 export const PAUSE_FAILED_TOAST = {
   title: 'Não consegui pausar os agentes',
   body: 'O tether não falou com o serviço. Abra o tether e use Pausar no painel Computador.',
+}
+
+/** What she reads when she stopped one agent with the window closed. */
+export const STOPPED_TOAST = {
+  title: 'Agente parado',
+  body: 'Esse agente não usa mais o mouse e o teclado até você liberar. Os outros seguem.',
+}
+/** What she reads when stopping the agent did not reach tetherd and the window is closed. */
+export const STOP_FAILED_TOAST = {
+  title: 'Não consegui parar o agente',
+  body: 'O tether não falou com o serviço. Abra o tether e use o painel Computador.',
 }
 
 /** Whether a value is a ComputerState as the frame needs it (the daemon's snapshot, never trusted blindly). */
@@ -29,7 +40,7 @@ export function isComputerState(v: unknown): v is ComputerState {
 
 export interface ComputerLinkDeps {
   /** The extension's daemon half (TetherMain.daemon.request). */
-  request(name: string): Promise<unknown>
+  request(name: string, args?: unknown): Promise<unknown>
   /** Every snapshot applied, null when there is none (no daemon, or a bad answer): the FrameDriver's `update`. */
   apply(state: ComputerState | null): void
   /** Whether the app window is open now (closed: the app sits in the tray). */
@@ -67,17 +78,33 @@ export class ComputerLink {
   }
 
   /**
-   * The frame's "Parar" or the global shortcut: every agent stops using the mouse and the keyboard (the daemon's switch is one
-   * for all). With the window closed the person is told by a system notification, whether it worked or not.
+   * The global shortcut (or the pad): every agent stops using the mouse and the keyboard (the daemon's switch is one for all);
+   * `via` tells the daemon's log where it came from. With the window closed the person is told by a system notification,
+   * whether it worked or not.
    */
-  async pause(): Promise<void> {
+  async pause(via: 'pad' | 'shortcut' = 'shortcut'): Promise<void> {
     try {
-      const s = await this.d.request(REQUEST_PAUSE)
+      const s = await this.d.request(REQUEST_PAUSE, { via })
       this.take(s)
       if (!this.d.windowOpen()) this.d.toast(PAUSED_TOAST.title, PAUSED_TOAST.body)
     } catch (e) {
       this.d.log(`pausa falhou: ${e instanceof Error ? e.message : String(e)}`)
       if (!this.d.windowOpen()) this.d.toast(PAUSE_FAILED_TOAST.title, PAUSE_FAILED_TOAST.body)
+      void this.status()
+    }
+  }
+
+  /**
+   * The frame's "Parar": only the agent that holds the turn stops (its session ends, the turn goes back); the control is not
+   * paused, so the others keep working. Same notification rule as `pause`.
+   */
+  async stopTurn(): Promise<void> {
+    try {
+      this.take(await this.d.request(REQUEST_STOP_TURN))
+      if (!this.d.windowOpen()) this.d.toast(STOPPED_TOAST.title, STOPPED_TOAST.body)
+    } catch (e) {
+      this.d.log(`parar o agente falhou: ${e instanceof Error ? e.message : String(e)}`)
+      if (!this.d.windowOpen()) this.d.toast(STOP_FAILED_TOAST.title, STOP_FAILED_TOAST.body)
       void this.status()
     }
   }

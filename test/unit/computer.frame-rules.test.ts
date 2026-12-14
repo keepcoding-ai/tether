@@ -143,7 +143,7 @@ describe('the frame page', () => {
     assert.ok(html.includes('&lt;b&gt;&quot;Eu&quot;&lt;/b&gt; está usando o computador'))
     assert.ok(!html.includes('<b>"Eu"</b>'))
     assert.ok(html.includes('>Parar</button>'))
-    assert.ok(html.includes('title="Pausa todos os agentes (Ctrl+Alt+Esc)"'))
+    assert.ok(html.includes('title="Para só este agente (todos: Ctrl+Alt+Esc)"'))
     assert.ok(html.includes("default-src 'none'"), 'a CSP with nothing from outside')
   })
 
