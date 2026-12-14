@@ -9,7 +9,9 @@
 //               casing on the web (regency.css), the Direto's face (extensions/for-agents/renderer/direct.css) and the
 //               pocket app's shell (bolso.css). The Regency's sheets stay: the channel's view on the web is sized by them.
 //   index.html  the template with the relay written into <meta name="tether-relay"> and the CSP's connect-src
-//   manifest.webmanifest, icons/  what makes it installable (icons.mjs draws the PNGs)
+//   manifest.webmanifest, icons/, apple-touch-icon*.png and favicon.ico at the root  what makes it installable (icons.mjs draws them)
+//   splash/     the launch screens of iPhone and iPad, one PNG per device and orientation, linked from index.html; not in the
+//               service worker's list and not in the signed manifest
 //   sw.js       the service worker of the shell: the list of the files above, a version (the hash of their bytes) and,
 //               with `--release-key`, the release key's public half (RELEASE.md)
 //   release.json  with `--release-key` only: the manifest of the release, which sign-release.mjs signs into release.sig
@@ -25,7 +27,7 @@ import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { paletteCss } from '../../app/shared/palette.ts'
 import { bundle, repoRoot, webDir as here } from './bundle.mjs'
-import { iconFiles } from './icons.mjs'
+import { iconFiles, startupFiles, startupLinks } from './icons.mjs'
 import { resolveOut } from './out-dir.mjs'
 import { publicKeyFrom } from './release-key.mjs'
 import { encodeManifest, RELEASE_MANIFEST, RELEASE_SIGNATURE } from './src/release.ts'
@@ -90,7 +92,7 @@ const app = await script(join(here, 'src', 'main.ts'), 'app.js')
 // The terminal of "Espiar": its own script, which app.js imports only when a peek opens (src/peek-view.ts).
 const term = await script(join(here, 'src', 'peek-term.ts'), 'term.js', undefined, { terminal: true })
 writeFileSync(join(out, 'app.css'), css)
-const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin)
+const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%STARTUP_IMAGES%', startupLinks())
 if (html.includes('%')) fail('index.html com marcador sem valor')
 writeFileSync(join(out, 'index.html'), html)
 
@@ -106,6 +108,15 @@ for (const [path, bytes] of shell) {
   writeFileSync(join(out, path), bytes)
 }
 const files = [...shell.keys()].sort()
+// The launch screens of iPhone and iPad (apple-touch-startup-image): files of the published folder, not of the shell. iOS asks
+// for them by itself when the installed app opens; the worker neither keeps nor lists them (they weigh megabytes), and the
+// release manifest does not sign them (they are pictures the page never runs).
+const splash = startupFiles()
+for (const [path, bytes] of splash) {
+  mkdirSync(dirname(join(out, path)), { recursive: true })
+  writeFileSync(join(out, path), bytes)
+}
+const splashBytes = [...splash.values()].reduce((n, b) => n + b.length, 0)
 const worker = await script(join(here, 'src', 'sw.ts'), 'sw.js', { __SHELL_FILES__: JSON.stringify(files), __SHELL_VERSION__: JSON.stringify(version), __RELEASE_KEY__: JSON.stringify(releaseKey ?? '') })
 
 // The release (debt A-5): with a release key, the manifest of this version (each file's SHA-256, and sw.js's), which
@@ -131,4 +142,4 @@ if (bench) {
   writeFileSync(join(out, 'bench.html'), readFileSync(join(here, 'bench', 'bench.html'), 'utf8'))
   benchNote = `, bancada com ${Math.round(b.js.length / 1024)} KiB de bench.js`
 }
-console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js${releaseNote}${benchNote})`)
+console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js, ${splash.size} telas de abertura com ${Math.round(splashBytes / 1024)} KiB${releaseNote}${benchNote})`)

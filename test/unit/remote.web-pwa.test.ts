@@ -32,8 +32,11 @@ describe('the service worker of the shell', () => {
   test('its list is the files of the build and nothing else (sw.js itself is the browser\'s)', () => {
     const sw = readFileSync(join(out, 'sw.js'), 'utf8')
     const files = listOf(sw)
-    assert.deepEqual([...files].sort(), walk(out).filter(f => f !== 'sw.js').sort())
-    assert.deepEqual(files, ['app.css', 'app.js', 'icons/apple-touch-icon.png', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png','icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
+    // The launch screens of iPhone and iPad (splash/) are published but never kept: megabytes iOS asks for by itself.
+    assert.deepEqual([...files].sort(), walk(out).filter(f => f !== 'sw.js' && !f.startsWith('splash/')).sort())
+    assert.deepEqual(files, ['app.css', 'app.js', 'apple-touch-icon-precomposed.png', 'apple-touch-icon.png', 'favicon.ico', 'icons/apple-touch-icon.png', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
+    assert.ok(walk(out).filter(f => f.startsWith('splash/')).length === 42, 'the launch screens are in the build')
+    assert.doesNotMatch(sw, /splash/)
     for (const f of files) assert.doesNotMatch(f, /bench|^\/|\.\./)
   })
 
@@ -105,7 +108,8 @@ describe('the manifest and the install', () => {
     assert.equal(m.theme_color, '#141418')
     const icons = m.icons as { src: string; sizes: string; type: string; purpose: string }[]
     const has = (sizes: string, purpose: string): boolean => icons.some(i => i.sizes === sizes && i.purpose === purpose && i.type === 'image/png')
-    assert.ok(has('192x192', 'any') && has('512x512', 'any') && has('512x512', 'maskable'))
+    assert.ok(has('192x192', 'any') && has('512x512', 'any') && has('192x192', 'maskable') && has('512x512', 'maskable'))
+    assert.equal(m.id, './')
     const built = new Set(walk(out))
     for (const i of icons) assert.ok(built.has(i.src), `${i.src} is in the build`)
   })
@@ -132,6 +136,8 @@ describe('the manifest and the install', () => {
     assert.doesNotMatch(csp, /unsafe-|data:|\*/)
     // Everything the page asks for is in the shell the worker keeps.
     const files = new Set(listOf(readFileSync(join(out, 'sw.js'), 'utf8')))
-    for (const href of [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(x => x[1] as string)) assert.ok(files.has(href), `${href} is in the shell`)
+    // (the launch screens' links are the one exception: they are not the shell's, see the first test)
+    for (const href of [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(x => x[1] as string).filter(h => !h.startsWith('splash/'))) assert.ok(files.has(href), `${href} is in the shell`)
+    assert.equal(html.match(/<link rel="apple-touch-startup-image" href="splash\/\d+x\d+\.png" media="[^"]+">/g)?.length, 42)
   })
 })
