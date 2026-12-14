@@ -27,7 +27,7 @@ import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string; /** The core's group the row asks for in a tab's menu (menu-groups.ts). */ group?: 'new' | 'sleep' | 'folder'; /** The core's action the row is the issue's own form of. */ sameAs?: 'pane.rename' | 'pane.move' }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string; /** The core's group the row asks for in a tab's menu (menu-groups.ts). */ group?: 'new' | 'sleep' | 'folder'; /** The core's action the row is the issue's own form of. */ sameAs?: 'pane.rename' | 'pane.move' | 'pane.close' }
 /** A line of plain text naming what the rows under it are about. */
 export interface ActMenuHead { heading: string }
 export type ActMenuEntry = ActMenuRow | ActMenuHead
@@ -940,7 +940,7 @@ export class Acts implements RowActs {
    * adds its own: `identity` (Mover…) and `set` (the description, the flip). The core adds Emblema…, Espiar, "Ações rápidas…" and
    * the close; "Novo ›", "Dormir ›" and "Pasta e link ›" are the rows' `group`, gathered there.
    */
-  issueRows(own: { identity?: readonly ActMenuRow[]; set?: readonly ActMenuRow[] } = {}): ActMenuRow[] {
+  issueRows(own: { identity?: readonly ActMenuRow[]; set?: readonly ActMenuRow[]; /** The menu has no tab (the pad's row, the held pane): the issue's close is then the menu's close row, so "Ações rápidas…" stands before it. */ noTab?: boolean } = {}): ActMenuRow[] {
     const doc = this.host.doc()
     const link: ActMenuRow = grouped({ id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, run: () => { this.host.copyLink(undefined) } })
     if (!doc) return [link]
@@ -965,7 +965,7 @@ export class Acts implements RowActs {
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
-      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
+      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
     ]
     return inBlocks(rows)
   }

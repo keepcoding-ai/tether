@@ -4,7 +4,7 @@
 // Pure: it takes the document as the screen's `read` gives it.
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, planStateCount } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
@@ -23,7 +23,6 @@ export const SECTION_LINES = 300
 export const ACTIVITY_LINES = 30
 const TEXT_MAX = 160
 
-const STAGE_NAME: Record<Stage, string> = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechada' }
 const MARK: Record<PlanState, string> = { done: 'x', doing: '>', blocked: '!', planned: '.', parked: '-' }
 
 /** An agent as `Name (slotId)`; with no name, only the id. Nobody: `ninguém`. */
@@ -59,13 +58,13 @@ const questionLine = (q: Question, full: boolean): string[] => {
 }
 
 /** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
-const yoursLine = (y: Yours): string => `${y.id}${blk(y)} [${y.done ? 'feito' : 'a fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
+const yoursLine = (y: Yours): string => `${y.id}${blk(y)} [${y.done ? 'feita' : 'por fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
   const text = full ? d.text : cut(d.text, TEXT_MAX)
   const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
-  const note = d.note ? [`    devolvido: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
+  const note = d.note ? [`    devolvida: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
   return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...how, ...note, ...decided]
 }
@@ -181,7 +180,7 @@ function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
   const s = doc.summary
   const lines = [
     `issue#${s.number} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
-    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
+    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
     ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
   const text = doc.description.trim()
@@ -233,9 +232,9 @@ function planNow(doc: IssueDocument): string[] {
   const byState = (['done', 'planned', 'parked'] as const).map((s) => [s, others.filter(({ n }) => n.state === s).length] as const).filter(([, n]) => n > 0)
   const c = view.counts
   return [
-    `Plano: ${c.doing} fazendo, ${c.blocked} travados, ${c.planned} a fazer, ${c.done} feitos, ${c.parked} parados (itens sem filhos)`,
+    `Plano: ${planStateCount('doing', c.doing)}, ${planStateCount('blocked', c.blocked)}, ${planStateCount('planned', c.planned)}, ${planStateCount('done', c.done)}, ${planStateCount('parked', c.parked)} (itens sem filhos)`,
     ...out,
-    ...byState.length > 0 ? [`  Outros no primeiro nível: ${byState.map(([s, n]) => `${n} ${PLAN_STATE_NAME[s]}${n === 1 || s === 'planned' ? '' : 's'}`).join(', ')}`] : [],
+    ...byState.length > 0 ? [`  Outros no primeiro nível: ${byState.map(([s, n]) => planStateCount(s, n)).join(', ')}`] : [],
     ...out.length > 0 ? [PLAN_LEGEND] : [],
   ]
 }
@@ -256,7 +255,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
     ...workflowLines(doc, extras),
     ...planNow(doc),
-    `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} a fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} aprovados, ${delivered.length} entregues, ${returned.length} devolvidos, ${waiting} por entregar ou parados)`,
+    `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} por fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} ${deliveryState('approved', approved)}, ${delivered.length} ${deliveryState('delivered', delivered.length)}, ${returned.length} ${deliveryState('returned', returned.length)}, ${waiting} por entregar ou deixadas de lado)`,
     ...attachmentLines(doc.attachments),
     'Ver mais com `read`: item (um id), section (questions, plan, yours, deliverables), activity, all (a issue inteira).',
   ]

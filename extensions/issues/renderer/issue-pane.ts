@@ -463,7 +463,7 @@ export class IssuePane {
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
     ]
-    return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set }) ?? [])]
+    return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set, ...(o.tab === false ? { noTab: true } : {}) }) ?? [])]
   }
 
   /** The line over the issue's menus (who runs it, for whom): the tab's right click, the header's ⋯ and right click, as the channel's own. Not a bar row: no pin. */

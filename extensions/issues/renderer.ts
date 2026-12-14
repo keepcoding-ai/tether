@@ -26,6 +26,7 @@ import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
 import { gathered } from './renderer/menu-groups.ts'
 import { tabRows } from './renderer/tab-rows.ts'
 import { askPause } from './renderer/pause-flow.ts'
+import { OpenTabs } from './renderer/open-tabs.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
@@ -82,11 +83,14 @@ class IssuePaneShell implements IContentRenderer {
   private readonly host: IssueHost
   private readonly live: Map<string, IssuePane>
   private readonly asked: Map<string, string | undefined>
+  private readonly tabs: OpenTabs
+  private issue: string | undefined
 
-  constructor(host: IssueHost, live: Map<string, IssuePane>, asked: Map<string, string | undefined>) {
+  constructor(host: IssueHost, live: Map<string, IssuePane>, asked: Map<string, string | undefined>, tabs: OpenTabs) {
     this.host = host
     this.live = live
     this.asked = asked
+    this.tabs = tabs
     this.element.className = 'is-shell'
   }
 
@@ -94,6 +98,8 @@ class IssuePaneShell implements IContentRenderer {
     const id = issueIdOf(p.params, p.api.id)
     if (!id) return
     this.pane = new IssuePane(this.host, id)
+    this.issue = id
+    this.tabs.touched(id)
     this.live.set(p.api.id, this.pane)
     this.element.append(this.pane.element)
     this.pane.init(p)
@@ -111,6 +117,7 @@ class IssuePaneShell implements IContentRenderer {
       this.pane.dispose()
     }
     this.pane = undefined
+    if (this.issue !== undefined) this.tabs.touched(this.issue)
     this.element.remove()
   }
 }
@@ -198,7 +205,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     pick: (spec) => ui.pick.list(spec),
     mountChannel: (host, channel, issue) => channelEmbeds.mount(host, channel, { within: issue }),
@@ -266,7 +274,8 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações do workflow',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
@@ -451,13 +460,17 @@ export function activate(ui: TetherUi): Disposable[] {
       },
     }
   }
+  // The quick view builds the same shell with no tab: `hasTab` decides, shells are not counted.
+  const openTabs = new OpenTabs({ hasTab: (id) => ui.panes.find(issuePaneId(id)) !== undefined, later: queueMicrotask })
   const padDeps: PadDeps = {
     client,
+    openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
     linkify,
     desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
+    beginDrag: (id, ev) => ui.panes.beginDragOf(spec(id), ev),
     menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
     create: padCreate,
     askPause: (kind, title) => askPause({
@@ -496,6 +509,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { held?.dispose(); held = undefined } },
+    { dispose: () => { openTabs.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
@@ -542,7 +556,7 @@ export function activate(ui: TetherUi): Disposable[] {
       ...ISSUE_LAYOUT, hasSlot: false, icon: 'flag', peek: 'fresh',
       // The issue's menu has blocks of its own under the identity rows (to discuss | what is set on it): the core keeps the separators.
       keepsMenuSeparators: true,
-      create: () => new IssuePaneShell(host, live, asked) as unknown as IContentRenderer,
+      create: () => new IssuePaneShell(host, live, asked, openTabs) as unknown as IContentRenderer,
       tab: issueTab({ summary: (id) => client.summary(id), view: (params, summary) => chipView(params, summary, channelEmbeds.list()), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
       has: (id) => live.has(id),
       focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },

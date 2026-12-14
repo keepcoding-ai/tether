@@ -121,7 +121,7 @@ describe('dir (the project: the folder of the owner\'s slot)', () => {
   test('phrases', () => {
     assert.equal(lineOf({ dir: ['C:\\work\\tether'] }, names), 'do projeto tether')
     assert.equal(lineOf({ dir: ['/a/tether', '/b/atrium', '/c/kai'] }, names), 'dos projetos tether, atrium ou kai')
-    assert.equal(lineOf({ me: 'any', dir: ['/a/tether'], mom: ['doing'] }, names), 'que esperam por você, do projeto tether, em doing')
+    assert.equal(lineOf({ me: 'any', dir: ['/a/tether'], mom: ['doing'] }, names), 'que esperam por você, do projeto tether, em andando')
   })
 })
 
@@ -173,11 +173,11 @@ describe('mom: the real stage decides', () => {
     assert.deepEqual(old, { mom: ['planning', 'doing'], text: 'x' })
     assert.deepEqual(readArgs('create', { name: 'Novo', filter: { mom: ['doing', 'hibernated'] } }).filter, { mom: ['doing', 'hibernated'] })
     assert.throws(() => readArgs('create', { name: 'x', filter: { mom: ['dormant'] } }))
-    assert.equal(lineOf({ mom: ['suspended'] }, names), 'em suspended')
-    assert.equal(lineOf({ mom: ['hibernated'] }, names), 'em hibernated')
-    assert.equal(lineOf({ mom: ['suspended', 'hibernated'] }, names), 'em suspended ou hibernated')
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'hibernated'] }, names), 'em aberto e hibernated')
-    assert.equal(lineOf({ mom: ['closed', 'suspended'] }, names), 'em closed ou suspended')
+    assert.equal(lineOf({ mom: ['suspended'] }, names), 'em suspensas')
+    assert.equal(lineOf({ mom: ['hibernated'] }, names), 'em hibernadas')
+    assert.equal(lineOf({ mom: ['suspended', 'hibernated'] }, names), 'em suspensas ou hibernadas')
+    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'hibernated'] }, names), 'em aberto e hibernadas')
+    assert.equal(lineOf({ mom: ['closed', 'suspended'] }, names), 'em encerradas ou suspensas')
   })
   test('stagesOf: the stages the filter lets in, or all', () => {
     assert.deepEqual(stagesOf({ mom: ['presenting', 'planning'] }), ['planning', 'presenting'])
@@ -186,9 +186,9 @@ describe('mom: the real stage decides', () => {
   test('phrases', () => {
     assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting'] }, names), 'em aberto')
     assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'closed'] }, names), 'em qualquer momento')
-    assert.equal(lineOf({ mom: ['planning', 'doing', 'closed'] }, names), 'menos presenting')
-    assert.equal(lineOf({ mom: ['doing'] }, names), 'em doing')
-    assert.equal(lineOf({ mom: ['doing', 'closed'] }, names), 'menos planning e presenting')
+    assert.equal(lineOf({ mom: ['planning', 'doing', 'closed'] }, names), 'menos apresentando')
+    assert.equal(lineOf({ mom: ['doing'] }, names), 'em andando')
+    assert.equal(lineOf({ mom: ['doing', 'closed'] }, names), 'menos planejando e apresentando')
   })
 })
 

@@ -3,6 +3,7 @@
 // the node as it is. No requests: the pane gives the click.
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
+import { planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -46,7 +47,7 @@ export function cardView(s: Summary, now: number): CardView {
   const conf = open && s.to !== 'user' && s.delivered > 0 ? s.delivered : 0
   const doing: CardView['now'] = !open ? undefined
     : s.now ? { kind: 'doing', text: s.now }
-      : s.counts.blocked > 0 ? { kind: 'blocked', text: plural(s.counts.blocked, 'travada', 'travadas') }
+      : s.counts.blocked > 0 ? { kind: 'blocked', text: planStateCount('blocked', s.counts.blocked) }
         : conf > 0 ? { kind: 'check', text: `${s.toName} confere ${plural(conf, 'entrega', 'entregas')}` }
           : undefined
   const w = whenWord(s.updated, now)

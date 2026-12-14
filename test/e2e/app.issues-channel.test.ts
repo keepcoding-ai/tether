@@ -303,7 +303,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await strip(DESK).waitFor()
     assert.equal(await strip(DESK).locator('.ch-strip-t').innerText(), 'Pintar a parede', 'the desk channel has its own strip')
     assert.equal(await strip(DESK).locator('.ch-strip-more').count(), 0, 'one issue: no +N')
-    assert.equal(await strip(DESK).locator('.ch-strip-flag-t').innerText(), 'planning')
+    assert.equal(await strip(DESK).locator('.ch-strip-flag-t').innerText(), 'planejando')
 
     // The issue's bar and its ⋯ menu, by screen: link, switch, unlink, create.
     await follow(`tether://issue/${I4.id}`)
@@ -432,13 +432,13 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const itemQuote = speech.locator('.is-quote-btn[data-item]').first()
     assert.equal(await issueQuote.locator('.is-quote-state').innerText(), 'doing', 'the issue\'s quote shows its stage now')
     assert.equal(await itemQuote.locator('.is-quote-text').innerText(), 'Tarefa a')
-    // (one source for the words: view-rules.ts, the issue tab's own)
-    assert.equal(await itemQuote.locator('.is-quote-state').innerText(), 'doing', 'the item\'s quote shows the item\'s state')
+    // (one source for the words: extensions/issues/words.ts)
+    assert.equal(await itemQuote.locator('.is-quote-state').innerText(), 'fazendo', 'the item\'s quote shows the item\'s state')
     // live: the state changes with the issue
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'done' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'done', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'feito', hz)
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'doing' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'doing', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'fazendo', hz)
     // the click: the issue's tab at the item, the milestone unfolded
     await activate(`channel:${hz}`)
     await itemQuote.click()

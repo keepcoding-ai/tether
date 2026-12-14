@@ -1,11 +1,11 @@
 // What a speech's `issue#12` and an issue or item link become in a channel: the token's reading and the quote's words. Pure: no DOM,
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
 import { attachmentName, parseTetherUrl } from '../../../app/shared/tether-url.ts'
-import { derivePlan, PLAN_STATE_NAME } from '../plan-walk.ts'
+import { derivePlan } from '../plan-walk.ts'
 import { ITEM_ID_RE, listOf } from '../rules.ts'
-import type { DeliverableState, IssueDocument, List, PlanState, Stage } from '../schema.ts'
-// One source for the state words: the issue tab's (STATE_WORD), so a quote and the tab say the same word for the same state.
-import { DELIVERABLE_STATE_NAME, SECTION_TITLE, STAGE_NAME, STATE_WORD } from './view-rules.ts'
+import type { IssueDocument, List, PlanState } from '../schema.ts'
+// One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
+import { DELIVERABLE_STATE_NAME, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, YOURS_STATE } from '../words.ts'
 
 /** `issue#12` as a word of its own: not glued to a letter, digit or `_` before, nor to a digit or letter after. */
 const TOKEN = /(?<![\p{L}\p{N}_])issue#(\d+)(?![\p{L}\p{N}_])/giu
@@ -43,28 +43,26 @@ export function kindOf(item: string | undefined): ItemKind | undefined {
 /** An item as its citation shows it: the part of the issue it is in ('' for the issue itself), its words, and its state in Portuguese. */
 export interface ItemFacts { kind: ItemKind; part: string; text: string; state: string; tone?: 'good' | 'warn' }
 
-const STAGE: Record<Stage, string> = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechada' }
-const DELIVERY: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'espera aval', approved: 'aprovada', returned: 'devolvida', parked: 'parada' }
 const PLAN_TONE: Partial<Record<PlanState, 'good' | 'warn'>> = { doing: 'good', blocked: 'warn' }
 
 type Facts = Omit<ItemFacts, 'kind'>
 const find = <T extends { id: string }>(list: readonly T[] | undefined, id: string, facts: (x: T) => Facts): Facts | undefined => { const x = list?.find((y) => y.id === id); return x && facts(x) }
 /** One reader per kind: a list the schema gains has no place here until it says its words (the table's type asks for it). */
 const FACTS: Record<ItemKind, (doc: IssueDocument, item: string) => Facts | undefined> = {
-  issue: (doc) => ({ part: '', text: doc.summary.title, state: STAGE[doc.summary.stage], ...(doc.summary.stage === 'doing' ? { tone: 'good' } : {}) }),
-  questions: (doc, id) => find(doc.questions, id, (q) => ({ part: SECTION_TITLE.needs, text: q.text, state: q.state === 'open' ? 'em aberto' : 'respondida' })),
+  issue: (doc) => ({ part: '', text: doc.summary.title, state: STAGE_NAME[doc.summary.stage], ...(doc.summary.stage === 'doing' ? { tone: 'good' } : {}) }),
+  questions: (doc, id) => find(doc.questions, id, (q) => ({ part: SECTION_TITLE.needs, text: q.text, state: q.state === 'open' ? QUESTION_STATE.open : QUESTION_STATE.answered })),
   plan: (doc, id) => find(doc.plan, id, (p) => {
     const walk = derivePlan(doc.plan)
     const state = walk.nodes[walk.at.get(id)!]?.state ?? p.state
-    return { part: SECTION_TITLE.plan, text: p.text, state: PLAN_STATE_NAME[state], ...(PLAN_TONE[state] ? { tone: PLAN_TONE[state] } : {}) }
+    return { part: SECTION_TITLE.plan, text: p.text, state: STATE_WORD[state], ...(PLAN_TONE[state] ? { tone: PLAN_TONE[state] } : {}) }
   }),
-  yours: (doc, id) => find(doc.yours, id, (y) => ({ part: SECTION_TITLE.yours, text: y.text, state: y.done ? 'feita' : 'por fazer' })),
-  deliverables: (doc, id) => find(doc.deliverables, id, (d) => ({ part: SECTION_TITLE.deliv, text: d.text, state: DELIVERY[d.state] })),
-  workflow: (doc, id) => find(doc.workflow, id, (r) => ({ part: 'workflow', text: r.text, state: 'regra' })),
-  dev: (doc, id) => find(doc.dev, id, (d) => ({ part: 'workflow', text: d.text, state: 'desvio' })),
+  yours: (doc, id) => find(doc.yours, id, (y) => ({ part: SECTION_TITLE.yours, text: y.text, state: y.done ? YOURS_STATE.done : YOURS_STATE.todo })),
+  deliverables: (doc, id) => find(doc.deliverables, id, (d) => ({ part: SECTION_TITLE.deliv, text: d.text, state: DELIVERABLE_STATE_NAME[d.state] })),
+  workflow: (doc, id) => find(doc.workflow, id, (r) => ({ part: SECTION_TITLE.workflow, text: r.text, state: 'regra' })),
+  dev: (doc, id) => find(doc.dev, id, (d) => ({ part: SECTION_TITLE.workflow, text: d.text, state: 'desvio' })),
   attachment: (doc, item) => {
     const name = attachmentName(item)
-    return doc.attachments?.some((a) => a.name === name) ? { part: 'anexos', text: name!, state: 'anexo' } : undefined
+    return doc.attachments?.some((a) => a.name === name) ? { part: SECTION_TITLE.attachments, text: name!, state: 'anexo' } : undefined
   },
 }
 
@@ -87,7 +85,7 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
   const head = `#${doc.summary.number}`
   if (item === undefined) return { head, text: cut(doc.summary.title), state: STAGE_NAME[doc.summary.stage], tip: doc.summary.title }
   const q = doc.questions.find((x) => x.id === item)
-  if (q) return { head: `${head} · ${item}`, text: cut(q.text), state: q.state === 'open' ? 'aberta' : 'respondida', tip: q.text }
+  if (q) return { head: `${head} · ${item}`, text: cut(q.text), state: q.state === 'open' ? 'aberta' : QUESTION_STATE.answered, tip: q.text }
   const p = doc.plan.find((x) => x.id === item)
   if (p) {
     const walk = derivePlan(doc.plan)
@@ -96,7 +94,7 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
   const d = doc.deliverables.find((x) => x.id === item)
   if (d) return { head: `${head} · ${item}`, text: cut(d.text), state: DELIVERABLE_STATE_NAME[d.state], tip: d.text }
   const y = doc.yours.find((x) => x.id === item)
-  if (y) return { head: `${head} · ${item}`, text: cut(y.text), state: y.done ? 'feito' : 'a fazer', tip: y.text }
+  if (y) return { head: `${head} · ${item}`, text: cut(y.text), state: y.done ? YOURS_STATE.done : YOURS_STATE.todo, tip: y.text }
   // The rest of what a citation carries: a rule or a deviation of the workflow, an attachment (its name is the words: no id to show).
   const f = itemFacts(doc, item)
   return f && { head: f.kind === 'attachment' ? head : `${head} · ${item}`, text: cut(f.text), state: f.state, tip: f.text }

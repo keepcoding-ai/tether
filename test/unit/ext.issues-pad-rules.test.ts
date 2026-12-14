@@ -45,6 +45,7 @@ test('search terms: plain words and the fields; accents and case do not count', 
   assert.deepEqual(parseTerms('Ação  #Menu dono:ana @beto mesa:Tether ※Atrium tag:x'), [
     { w: 'acao' }, { k: 'tag', w: 'menu' }, { k: 'owner', w: 'ana' }, { k: 'owner', w: 'beto' }, { k: 'desk', w: 'tether' }, { k: 'desk', w: 'atrium' }, { k: 'tag', w: 'x' },
   ])
+  assert.deepEqual(parseTerms('etiqueta:x'), [{ k: 'tag', w: 'x' }], 'the Portuguese word names the field too')
   assert.deepEqual(parseTerms('   '), [])
   const s = issue({ title: 'Menu de ações', tags: ['ui-menu'], desk: 'd1' })
   const t = (q: string): boolean => passes(s, parseTerms(q), [], names)
@@ -106,7 +107,7 @@ test('groups by owner, desk and tag: the biggest first, the nameless last; an is
   const d = groupsOf('desk', items, NOW, names)
   assert.deepEqual(d.map((x) => [x.title, x.items.length]), [['Atrium', 2], ['fora de mesa', 2]])
   const t = groupsOf('tag', items, NOW, names)
-  assert.deepEqual(t.map((x) => [x.title, x.items.length]), [['x', 2], ['y', 1], ['sem tag', 2]])
+  assert.deepEqual(t.map((x) => [x.title, x.items.length]), [['x', 2], ['y', 1], ['sem etiqueta', 2]])
   assert.deepEqual(BYS.map((b) => b[0]), ['moment', 'desk', 'owner', 'tag'])
 })
 
@@ -174,7 +175,7 @@ test('the end of a row: ago, done/live tasks, "há N" for the stale, the close d
   assert.equal(valueOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true }, updated: iso(2 * 3600_000) }), NOW).text, 'há 2 h')
   const c = valueOf(issue({ stage: 'closed', closedAt: '2026-12-10T12:00:00Z' }), NOW)
   assert.equal(c.text, '10 dez')
-  assert.equal(c.tip, 'Fechada em 10 dez')
+  assert.equal(c.tip, 'Encerrada em 10 dez')
   assert.equal(waitedFor(issue({ withYou: 1, askSince: iso(3 * 3600_000) }), NOW), 'há 3 h')
   assert.equal(ago(NOW - 90 * DAY, NOW), '3 meses')
   assert.equal(since(NOW - 10, NOW), 'agora')

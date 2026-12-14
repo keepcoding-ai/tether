@@ -73,11 +73,11 @@ describe('deliver, approve, return', () => {
   })
 
   test('the wrong transition names the state, who put it there and the verb that fits', () => {
-    assert.throws(() => deliver(delivered, { item: 'd5' }, BIA), code('bad-state', /d5 "PDF" está entregue, por ana.*`approve` ou `return`/))
+    assert.throws(() => deliver(delivered, { item: 'd5' }, BIA), code('bad-state', /d5 "PDF" espera aval, por ana.*`approve` ou `return`/))
     assert.throws(() => approve(delivered, { items: ['d5', 'd6'] }, GUGA, 'user'), code('bad-state', /d6 "Deck" está por entregar.*`deliver`/))
     assert.throws(() => returnDeliverable(base, { item: 'd5' }, GUGA, 'user'), code('bad-state', /`deliver`/))
     const approved = approve(delivered, { items: ['d5'] }, GUGA, 'user').doc
-    assert.throws(() => approve(approved, { items: ['d5'] }, GUGA, 'user'), code('bad-state', /aprovado, por Guga.*`return`/))
+    assert.throws(() => approve(approved, { items: ['d5'] }, GUGA, 'user'), code('bad-state', /aprovada, por Guga.*`return`/))
   })
 
   test('the person always decides; an agent when the issue is for it; another one only saying who did', () => {
@@ -141,10 +141,10 @@ describe('deliver, approve, return', () => {
     for (const doc of [base, delivered, returned]) {
       const parked = applyItem(doc, { ids: ['d5'], state: 'parked' }, ANA).doc
       assert.equal(parked.deliverables[0]!.state, 'parked')
-      assert.throws(() => deliver(parked, { item: 'd5' }, ANA), code('bad-state', /parado.*state planned/))
+      assert.throws(() => deliver(parked, { item: 'd5' }, ANA), code('bad-state', /deixada de lado.*state planned/))
       assert.equal(applyItem(parked, { ids: ['d5'], state: 'planned' }, ANA).doc.deliverables[0]!.state, doc.deliverables[0]!.state)
     }
-    assert.throws(() => applyItem(approve(delivered, { items: ['d5'] }, GUGA, 'user').doc, { ids: ['d5'], state: 'parked' }, ANA), code('bad-state', /aprovado/))
+    assert.throws(() => applyItem(approve(delivered, { items: ['d5'] }, GUGA, 'user').doc, { ids: ['d5'], state: 'parked' }, ANA), code('bad-state', /aprovada/))
     assert.throws(() => applyItem(delivered, { ids: ['d5'], state: 'done' }, ANA), code('bad-state', /`approve` ou `return`/))
     assert.throws(() => applyItem(delivered, { ids: ['d5'], state: 'planned' }, ANA), code('bad-state'))
   })

@@ -8,6 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { inputSchemaOf } from '../../issues/daemon/json-schema.ts'
+import { STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
 import { VERB_NS } from '../manifest.ts'
 import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
@@ -32,7 +33,6 @@ const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, 
 const BORN = 'Without a filter, a new board shows the issues of the desk you are in (or the one you pin it to), and the open ones when there is no desk.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
-const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
 const nameOfSlot = (c: ops.BoardsCtx) => (slot: string): string => c.names?.(slot) ?? slot
 const filterLine = (c: ops.BoardsCtx, b: BoardRecord): string => lineOf(b.filter, nameOfSlot(c))
 const linkOf = (id: string): string => boardUrl(id)
@@ -96,7 +96,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
     async run(c, a) {
       const b = boardOf(c, a.board)
       const counts = await ops.countsOf(c, b)
-      const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_NAME[s]} ${counts[s]}`)
+      const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_MANY[s]} ${counts[s]}`)
       const handed = await ops.handCount(c, b)
       const ch = c.focus?.chosenIn(b.id)
       const chosenText = ch && ch.n <= 20 ? await ops.chosenNumbers(c, ch.ids) : ''

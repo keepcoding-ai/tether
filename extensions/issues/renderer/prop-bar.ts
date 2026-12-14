@@ -11,7 +11,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import { FRONTMATTER_LABEL } from '../../../app/renderer/md-editor/frontmatter-label.ts'
 import { USER } from '../rules.ts'
-import { valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
+import { PAUSE_WORD, valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
 
 export interface PropBarHost {
   /** The identity badge of an agent and its name (the app's emblem or letter, the engine's mark). */
@@ -219,7 +219,7 @@ export class PropBar {
     const v = p.value
     switch (v.kind) {
       case 'state': {
-        const b = button('is-pv-b', `${v.tip}\nClique: ir para o plan`)
+        const b = button('is-pv-b', `${v.tip}\nClique: ir para o plano`)
         b.dataset.pvSec = 'plan'
         const e = make('span', 'is-pr is-state', v.word)
         e.dataset.stage = v.stage
@@ -229,7 +229,7 @@ export class PropBar {
         const s = make('span', 'is-pr is-state is-pause')
         s.dataset.pause = paused.kind
         s.title = paused.tip
-        s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), paused.kind)
+        s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), PAUSE_WORD[paused.kind])
         if (!paused.canReturn) return [b, s]
         const back = make('span', 'is-pr is-back', 'pode voltar')
         back.title = 'o que a pausa esperava já aconteceu: retome quando quiser'

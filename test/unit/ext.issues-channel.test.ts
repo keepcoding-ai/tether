@@ -85,7 +85,7 @@ describe('the strip provider', () => {
     await tick()
     assert.deepEqual(r.told, [['c1']])
     const s = r.strips.stripOf('c1')!
-    assert.equal(s.flag, 'doing')
+    assert.equal(s.flag, 'andando')
     assert.equal(s.title, 'Issue b')
     assert.equal(s.now, 'ana faz: passo 2')
     assert.deepEqual(s.others, [{ id: 'a', title: 'Issue a' }])
