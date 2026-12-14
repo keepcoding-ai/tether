@@ -67,7 +67,7 @@ export interface MemberInfo {
   id: string
   name: string
   muted: boolean
-  /** Out of the conversation (the person deafened it): it hears nothing until she calls it back. Absent: it hears. */
+  /** Out of the conversation (deafened by the person or the owner): it hears nothing until it is called back. Absent: it hears. */
   deafened?: boolean
   /** Left out of the reserved conversation that lasts (and not deafened on its own): it hears again when it ends. */
   outside?: true
@@ -474,8 +474,8 @@ export function registerChannelRequests(
       return { channel: summaryOf(done(await c.close(USER, ch.id, afar)).channel) }
     }],
 
-    // Deafen and undeafen: the person's own gestures of the app (v1: from afar only the badge, so no pair in EXT_WRITES). No
-    // agent verb: an agent never deafens, the owner included, and the deafened one never brings itself back.
+    // Deafen and undeafen through the pipe: only the app (v1: from afar only the badge, so no pair in EXT_WRITES). An agent
+    // owner does it by the verbs `channels deafen` and `channels undeafen`.
     ['deafen', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, tira um agente da conversa')
       const ch = channelOf(c, a)

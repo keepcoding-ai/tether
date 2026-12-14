@@ -76,7 +76,7 @@ import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
-  deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
+  deafenedLine, deafenedNotice, gapText, undeafenedLine, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
 
@@ -287,16 +287,16 @@ export interface Channels {
   /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
   quiet(who: Who, id: ChannelId, on: boolean, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
-   * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
-   * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
-   * event carries the mark. `muted` is left as it is. `changed: false` when it already was.
+   * The owner or the moderator puts a member out of the conversation: its window closes, what waited in the queue for it in the
+   * channel is taken out, one system line says so (outside its window), a poll it held may close without it, and it gets one
+   * notice. The others are delivered nothing. `muted` is left as it is. `changed: false` (no line) when it already was.
    */
-  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean }>>
+  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
-   * The person calls it back: a new window from the next line, one notice with the gap (`gap`, never what was said in it), then
+   * The owner or the moderator calls it back: a new window from the next line (the system line that says so), one notice with the gap (`gap`, never what was said in it), then
    * the results of its polls that closed meanwhile and the requests of the open polls that call it. `changed: false` when it was not out.
    */
-  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string }>>
+  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string; line?: Line }>>
   /**
    * The person starts a reserved conversation (only `USER`, v1): only she and `heard` hear the channel until it ends. The windows of
    * who is left out close, one line in the record that only who hears sees, and NOTHING delivered (the others learn it when they
@@ -2106,11 +2106,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         cancelWaiting(agent, id)
         const unasked = openPolls(ch).filter((p) => { const r = p.asked?.[agent]; return r !== undefined && api.delivery.cancel(r) }).map((p) => p.seq)
         if (unasked.length) await store.unask(id, agent, unasked)
+        // Written after its window closed: it never reads this line.
+        const line = await notice(ch, deafenedLine(ch.name, nameOf(agent), nameOf(who)), 'deafen', agent, who, opts)
         emitChannel(ch)
         // A poll that waited only for it closes now.
         await settlePolls(ch)
-        if (!isAway(agent)) await send(agent, noticeOf(ch, deafenedNotice(ch.name, opts?.fromAfar === true)))
-        return { ok: true as const, channel: ch, changed: true }
+        if (!isAway(agent)) await send(agent, noticeOf(ch, deafenedNotice(ch.name, nameOf(who), opts?.fromAfar === true)))
+        return { ok: true as const, channel: ch, changed: true, line }
       })
     },
 
@@ -2123,6 +2125,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const done = await store.undeafen(id, agent)
         if (!done.ok) return done
         if (!done.changed || !done.was) return { ok: true as const, channel: ch, changed: false }
+        const line = await notice(ch, undeafenedLine(ch.name, nameOf(agent), nameOf(who)), 'undeafen', agent, who, opts)
         emitChannel(ch)
         const gap = gapText(done.was.since, new Date())
         // First the gap (the next delivery it gets says it), then what it is owed: its polls' results, the open polls' requests.
@@ -2138,7 +2141,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         }
         for (const p of openPolls(ch)) await ask(ch, p, [agent])
         await deliverShares(ch, agent)
-        return { ok: true as const, channel: ch, changed: true, gap }
+        return { ok: true as const, channel: ch, changed: true, gap, line }
       })
     },
 

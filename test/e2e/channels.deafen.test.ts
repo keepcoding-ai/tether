@@ -247,7 +247,7 @@ test('channels deafen: out, B gets nothing of what is said and cannot speak; bac
   // ---- the person deafens B: one notice, and from then on nothing ----
   const out = await rig.ask('deafen', { channel: CH, agent: B })
   assert.equal(out.already, false)
-  await rig.waitFor('B told it is out', () => rig.notes(B).some((n) => n.content.includes('você está fora da conversa de #sala até ser chamado de volta')))
+  await rig.waitFor('B told it is out', () => rig.notes(B).some((n) => n.content.includes('você foi ensurdecido em #sala por ')))
   const members = await rig.ask('members', { channel: CH })
   assert.equal(members.members.find((m: { id: string }) => m.id === B).deafened, true)
   await assert.rejects(rig.ask('deafen', { channel: CH, agent: B }, rig.client), (e: unknown) => e instanceof DaemonError && (e.code as string) === 'not-moderator')
