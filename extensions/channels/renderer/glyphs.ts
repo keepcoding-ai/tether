@@ -61,6 +61,6 @@ export function glyph(name: GlyphName): SVGSVGElement {
 
 /** The icon of a system line, by the gesture it records. */
 export const NOTICE_ICON: Record<NoticeGlyph, GlyphName> = {
-  join: 'user-plus', leave: 'user-minus', remove: 'user-minus', mute: 'speaker-slash', unmute: 'speaker-high', close: 'lock',
+  join: 'user-plus', leave: 'user-minus', remove: 'user-minus', mute: 'speaker-slash', unmute: 'speaker-high', deafen: 'ear-slash', undeafen: 'ear', close: 'lock',
   reopen: 'arrow-counter-clockwise', owner: 'crown-simple', create: 'chats-circle', info: 'info',
 }

@@ -110,7 +110,7 @@ export function applyLine(t: Timeline, line: Line, quiet?: ReadonlySet<number>):
 
 // ---------- rows ----------
 
-export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner' | 'create' | 'info'
+export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'close' | 'reopen' | 'owner' | 'create' | 'info'
 
 export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
   switch (type) {
@@ -119,6 +119,8 @@ export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
     case 'remove': return 'remove'
     case 'mute': return 'mute'
     case 'unmute': return 'unmute'
+    case 'deafen': return 'deafen'
+    case 'undeafen': return 'undeafen'
     case 'close': return 'close'
     case 'reopen': return 'reopen'
     case 'create': return 'create'

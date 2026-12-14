@@ -388,7 +388,7 @@ const LONE_ZWJ_RE = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}️])‍|�
 /** Text of many lines (a line's body, an emoji): no controls but the line breaks, no bidi, no zero-width but an emoji's joiner. */
 export const multiline = (s: string): string => s.replace(BODY_CTRL_RE, '').replace(FORMAT_RE, '').replace(LONE_ZWJ_RE, '')
 const ROLES = ['owner', 'member', 'moderator', 'system'] as const
-const LINE_EVENTS = ['create', 'join', 'leave', 'remove', 'mute', 'unmute', 'close', 'reopen', 'owner-ended', 'owner-changed', 'poll-close'] as const
+const LINE_EVENTS = ['create', 'join', 'leave', 'remove', 'mute', 'unmute', 'deafen', 'undeafen', 'close', 'reopen', 'owner-ended', 'owner-changed', 'poll-close'] as const
 const FIRST_WHY = ['to-you', 'reaction-asks', 'poll-owed'] as const
 const POLL_BY = ['all-voted', 'timeout', 'author', 'channel-closed'] as const
 const MISSING_WHY = ['no-answer', 'stopped', 'asleep', 'with-user', 'left'] as const
