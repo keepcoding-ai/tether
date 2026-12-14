@@ -99,8 +99,10 @@ export function channelChoices(open: readonly ChannelSummary[], currentId: strin
   return groupChannels(open.filter(c => c.closed === undefined)).flatMap(g => g.rows).map(c => ({ name: c.name, current: c.id === currentId }))
 }
 
-/** The channels whose name holds the term anywhere (case- and accent-blind), in the order given; the current channel goes last. */
+/** The channels whose name holds the term anywhere (case- and accent-blind), in the order given; the current channel goes last.
+ * A term of digits only offers nothing: "#16" is issue 16, never a channel (no channel is named by digits alone), so the list closes and Enter sends. */
 export function filterChannelOptions(term: string, channels: readonly ChannelChoice[]): ChannelChoice[] {
+  if (/^\d+$/.test(term)) return []
   const t = plain(term)
   const kept = channels.filter(c => plain(c.name).includes(t))
   return [...kept.filter(c => !c.current), ...kept.filter(c => c.current)]

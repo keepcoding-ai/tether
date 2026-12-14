@@ -23,6 +23,8 @@ export interface WfSectionPorts {
   now(): number
   folded(): boolean
   toggle(): void
+  /** The writing of the rules ended (saved or cancelled): the pane may settle the form it held meanwhile. */
+  ended?(): void
   /** Writes the rules of the person's text; rejects with the cause in words. */
   save(text: string): Promise<void>
   /** A line for what was refused or not needed. */
@@ -129,6 +131,7 @@ export class WorkflowSection {
     this.edit = undefined
     this.drawn = undefined
     this.paint()
+    this.p.ended?.()
   }
 
   private onInput(): void {

@@ -380,6 +380,68 @@ describe('drafts', () => {
     assert.equal(r.pane.hasDraft(), false, 'emptied: the settle is free again')
   })
 
+  test('the form does not change under an open field, empty or not, and settles when it closes; the content comes in meanwhile', async () => {
+    // Light to full: the field is open (empty), six things arrive.
+    const small = new Scene('a')
+    small.ask('Qual planta?')
+    const r = await setupActs(small)
+    const q1 = qid(small)
+    assert.equal(r.pane.snapshot().light, true)
+    act(r.row(q1), 'resolve').fire('click')
+    r.push(q1, 'texto')
+    const input = r.input(q1)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(small.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.equal(r.el.querySelectorAll('.is-sh').length, 0, 'no heads yet')
+    assert.match(r.el.textContent, /seis/, 'but the new content is in')
+    assert.ok(r.input(q1) === input && input.value === 'texto' && doc.activeElement === input, 'text, element and focus where they were')
+    r.press(input, 'Escape')
+    assert.equal(r.pane.snapshot().light, false, 'closed: the right form enters')
+    assert.ok(r.el.querySelectorAll('.is-sh').length >= 2)
+    // Full to light: the empty field is open, the content shrinks.
+    const big = busyScene()
+    const f = await setupActs(big)
+    const b1 = qid(big, 0)
+    assert.equal(f.pane.snapshot().light, false)
+    act(f.row(b1), 'resolve').fire('click')
+    f.daemon.emit(big.resolve(qid(big, 1), 'x'))
+    assert.equal(f.pane.snapshot().light, false, 'held')
+    f.press(f.input(b1), 'Escape')
+    assert.equal(f.pane.snapshot().light, true, 'cancelled: the light form enters')
+  })
+
+  test('the form holds under the vision open (nothing typed yet) and settles when it is left', async () => {
+    const scene = new Scene('a')
+    scene.description = '## Visão\n\nAnotar sem perder o que eu fazia.\n\n- v1: Abro de qualquer guia\n'
+    scene.act((d, st) => addDeliverables(d, [{ text: 'Entrega', why: 'v1' }], st))
+    const r = await setupActs(scene)
+    const vision = (): FNode => r.el.querySelectorAll('.is-sec').find((e) => e.dataset.sec === 'vision')!
+    assert.equal(r.pane.snapshot().light, true)
+    vision().querySelector('.is-ve-p')!.fire('click')
+    assert.ok(vision().querySelector('.is-ve') !== null, 'the writing is open')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    vision().querySelectorAll('[data-ve]').find((b) => b.dataset.ve === 'cancel')!.fire('click')
+    assert.equal(r.pane.snapshot().light, false, 'left: the right form enters')
+  })
+
+  test('the form holds under the rules of the workflow open, and settles when they are cancelled', async () => {
+    const scene = new Scene('a')
+    scene.ask('Qual planta?')
+    const r = await setupActs(scene)
+    assert.equal(r.pane.snapshot().light, true)
+    more(r)
+    r.menuRow('issues.wf-write').run()
+    assert.equal(r.pane.workflowState().editing, true)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    r.el.querySelectorAll('[data-wf]').find((b) => b.dataset.wf === 'cancel')!.fire('click')
+    assert.equal(r.pane.workflowState().editing, false)
+    assert.equal(r.pane.snapshot().light, false, 'cancelled: the right form enters')
+  })
+
   test('a draft is not lost when the section is folded and opened again', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)

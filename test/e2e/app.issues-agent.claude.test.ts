@@ -299,6 +299,8 @@ test('issue with a real agent: the person drives on screen, the agent plans, ask
     await page.keyboard.type(TITLE)
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown[0]?.id === id, [eid, `src:issue:new:${TITLE}`] as const, { timeout: 20_000 })
     await page.keyboard.press('Enter')
+    await page.locator('dialog.is-nw[open]').waitFor()
+    await page.keyboard.press('Enter')
     mark('pessoa', `cria a issue pelo + com o título "${TITLE}"`)
     await page.waitForFunction(() => window.__tether.panelIds().some(id => id.startsWith('issue:')))
     issueId = (await page.evaluate(() => window.__tether.panelIds())).find(id => id.startsWith('issue:'))!.slice('issue:'.length)

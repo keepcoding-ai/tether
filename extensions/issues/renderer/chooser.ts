@@ -3,9 +3,9 @@
 // drops an answer for an old text. Nothing here touches the DOM or the app: `ChooserHost` is what it needs.
 import type { ChoiceResolution, ChooserPlace, ChooserSource } from '../../../app/renderer/ext-api.ts'
 import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
-import type { ArgsOf, Summary } from '../schema.ts'
-import type { ActResult, IssueListPage, ListArgs } from './client.ts'
-import { issueNo, issueTitled } from '../words.ts'
+import type { Summary } from '../schema.ts'
+import type { IssueListPage, ListArgs } from './client.ts'
+import { issueNo, issueTitled, NEW_ISSUE } from '../words.ts'
 import { fold } from './pad-rules.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
 import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
@@ -23,31 +23,26 @@ export const RETURN_ID = 'can-return'
 
 export interface ChooserHost {
   list(args: ListArgs): Promise<IssueListPage>
-  create(args: ArgsOf<'create'>): Promise<ActResult>
+  /** The dialog "Nova issue" with the title typed and the owner in: the issue made, or undefined when the person left. */
+  create(title: string | undefined, owner: string | undefined): Promise<{ id: string; number: number; title: string } | undefined>
   /** The issue of that number, whatever its state (closed and hibernated too); undefined when there is none. */
   byNumber?(number: number): Promise<Summary | undefined>
   /** The slot of the agent that pane is (a shell or a note: undefined). */
   agentOf(paneId: string): string | undefined
   /** The ids of the tabs of the pane's group, in order. */
   groupOf(paneId: string): readonly string[]
-  /** The app's picker asking for a title: the text, or undefined when the person cancelled. */
-  ask(): Promise<string | undefined>
   /** The issue has a tab open: it is brought forward. */
   reveal(issue: string): boolean
   /** The app's picker over issues (the hibernated ones, the ones that may return): the id picked, or undefined when the person leaves. */
   pickIssue(title: string, rows: readonly { id: string; label: string; detail: string }[]): Promise<string | undefined>
   /** The clock of the pause's age. */
   now(): number
-  /** The shared workflows, read only now (after the title): absent where the screen does not offer them. */
-  workflows?(): Promise<readonly SharedInfo[]>
-  /** The app's picker over `workflowRows`: the value of the row picked (NO_WORKFLOW or a name), undefined on Esc. */
-  pickWorkflow?(rows: readonly WorkflowRow[]): Promise<string | undefined>
 }
 
 export const NO_WORKFLOW = ''
 export interface WorkflowRow { value: string; label: string; detail?: string }
 
-/** The second pick of a creation: "Nenhum" first, then each shared workflow by name with its rule count; no workflows, no rows (no pick). */
+/** The rows of the dialog's workflow line: "Nenhum" first, then each shared workflow by name with its rule count; no workflows, no rows (no line). */
 export function workflowRows(shared: readonly SharedInfo[]): WorkflowRow[] {
   if (shared.length === 0) return []
   return [{ value: NO_WORKFLOW, label: 'Nenhum' }, ...shared.map((w) => ({ value: w.name, label: w.name, detail: sharedDetail(w) }))]
@@ -67,8 +62,8 @@ const words = (text: string): string[] => text.split(' ').filter((w) => w !== ''
 /** "Criar issue: <typed>" (primary) with text, "Nova issue…" without. The typed text rides in the id: the chooser opens a row by id. */
 export function createRow(typed: string): ChooserSourceItem {
   const base = { icon: 'plus', section: SECTION, keywords: ['issue', 'criar', 'nova', 'novo', ...words(typed)] }
-  if (typed === '') return { ...base, id: NEW_ID, name: 'Nova issue…', hint: 'você dá o nome; o dono é o agente ao lado, se houver', button: { verb: 'create', name: 'issue…' } }
-  return { ...base, id: `${NEW_ID}:${typed}`, name: `Criar issue: ${typed}`, hint: 'com este título; o dono é o agente ao lado, se houver', primary: true, button: { verb: 'create', name: `issue: ${typed}` } }
+  if (typed === '') return { ...base, id: NEW_ID, name: NEW_ISSUE.row, hint: NEW_ISSUE.rowHint, button: { verb: 'create', name: 'issue…' } }
+  return { ...base, id: `${NEW_ID}:${typed}`, name: NEW_ISSUE.rowTitled(typed), hint: NEW_ISSUE.rowTitledHint, primary: true, button: { verb: 'create', name: `issue: ${typed}` } }
 }
 
 /** One open issue: its number and title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
@@ -137,21 +132,6 @@ export function paneOptionsOf(issue: string, title: string | undefined): { id: s
   return { id: issuePaneId(issue), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(title), params: issueParams(issue) }
 }
 
-/**
- * The creation after the title, the one gesture of the `+` and of the pad: the workflow is asked now, only when the screen offers it
- * (Esc or "Nenhum" still creates the issue); the issue made, or the refusal in words (nothing was made).
- */
-export async function createIssue(host: Pick<ChooserHost, 'create' | 'workflows' | 'pickWorkflow'>, title: string, owner: string | undefined): Promise<{ id: string; number: number; title: string } | { error: string }> {
-  try {
-    const wfRows = host.workflows && host.pickWorkflow ? workflowRows(await host.workflows()) : []
-    const workflow = wfRows.length === 0 ? NO_WORKFLOW : (await host.pickWorkflow!(wfRows)) ?? NO_WORKFLOW
-    const r = await host.create({ title, ...(owner ? { owner } : {}), ...(workflow === NO_WORKFLOW ? {} : { workflow }) })
-    return { id: r.summary.id, number: r.summary.number, title: r.summary.title }
-  } catch (e) {
-    return { error: refusalWords(e) }
-  }
-}
-
 /** `titleOf`: the number and title of an issue the screen already knows. */
 export function issueChooser(host: ChooserHost, titleOf: (issue: string) => string | undefined): ChooserSource {
   let failure = ''
@@ -188,10 +168,11 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
     }
   }
 
-  const make = async (title: string, place: ChooserPlace): Promise<ChoiceResolution> => {
+  const make = async (title: string | undefined, place: ChooserPlace): Promise<ChoiceResolution> => {
     const owner = neighbourAgent(place.reference, place.reference ? host.groupOf(place.reference) : [], (id) => host.agentOf(id))
-    const r = await createIssue(host, title, owner)
-    return ('error' in r ? { error: r.error } : { options: paneOptionsOf(r.id, issueTitled(r)) }) as ChoiceResolution
+    const made = await host.create(title, owner)
+    // Left: nothing is created and the chooser stays as it was. A refusal is the dialog's to say.
+    return made && { options: paneOptionsOf(made.id, issueTitled(made)) } as ChoiceResolution
   }
 
   return {
@@ -211,11 +192,7 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
           return { options: paneOptionsOf(picked, found ? issueTitled(found) : titleOf(picked)) } as ChoiceResolution
         } catch (e) { return { error: `${e instanceof Error ? e.message : String(e)} Confira o tetherd e abra o + de novo.` } }
       }
-      if (id === NEW_ID) {
-        const named = await host.ask()
-        // Cancelled: nothing is created and the chooser stays as it was.
-        return named === undefined ? undefined : make(named, place)
-      }
+      if (id === NEW_ID) return make(undefined, place)
       if (id.startsWith(`${NEW_ID}:`)) return make(id.slice(NEW_ID.length + 1), place)
       if (host.reveal(id)) return { done: true }
       return { options: paneOptionsOf(id, titleOf(id)) } as ChoiceResolution

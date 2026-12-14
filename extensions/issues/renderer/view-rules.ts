@@ -33,12 +33,34 @@ export const LIGHT_MAX_ITEMS = 5
 /** The most open questions a light issue holds. */
 export const LIGHT_MAX_QUESTIONS = 1
 
-/** A small issue reads like a todo: one column, one line per item, no section heads. The vision does not count: both forms have it on top. */
+/** The most attachments a light issue holds in sight (1 or 2 stay in the light form; 3 or more give it its parts). */
+export const LIGHT_MAX_ATTACHMENTS = 2
+
+/** The issue follows a workflow: rules, deviations or a model applied. Such an issue has its parts. */
+export function hasWorkflow(doc: IssueDocument): boolean {
+  return (doc.workflow?.length ?? 0) > 0 || (doc.dev?.length ?? 0) > 0 || doc.wf !== undefined
+}
+
+/**
+ * A small issue reads like a todo: one column, one line per item, no section heads. The vision does not count: both forms have it
+ * on top. A workflow (rules or a model applied) or 3 attachments or more take it out of the light form.
+ */
 export function isLight(doc: IssueDocument): boolean {
   const open = doc.questions.reduce((n, q) => n + (q.state === 'open' ? 1 : 0), 0)
   return open <= LIGHT_MAX_QUESTIONS
     && doc.plan.every((p) => p.parent === undefined)
     && doc.plan.length + doc.deliverables.length + doc.yours.length <= LIGHT_MAX_ITEMS
+    && !hasWorkflow(doc)
+    && (doc.attachments?.length ?? 0) <= LIGHT_MAX_ATTACHMENTS
+}
+
+/**
+ * The form the screen shows: the one the document asks for (`isLight`), except while something is open for writing: then the form
+ * that was drawn stays (`held`, undefined before the first drawing), so nothing moves under the person's hands. The header and the
+ * sections both take this one value.
+ */
+export function formOf(doc: IssueDocument, held: boolean | undefined, editing: boolean): boolean {
+  return editing && held !== undefined ? held : isLight(doc)
 }
 
 // ---- header ----------------------------------------------------------------------------------
@@ -83,9 +105,8 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
 }
 
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
-export function headerOf(doc: IssueDocument, now: number): HeaderView {
+export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
-  const light = isLight(doc)
   const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
     head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
@@ -339,9 +360,8 @@ export function withHeld(layout: LayoutView, questions: readonly Question[], hel
  * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
  * light form the same sections come without `count`, `summary` and `aside` (the shell draws no heads there).
  */
-export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan)): LayoutView {
+export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan), light: boolean = isLight(doc)): LayoutView {
   const s = doc.summary
-  const light = isLight(doc)
   const closed = s.closedAt !== undefined
   const sections: SectionView[] = []
   const add = (section: SectionView): void => {
