@@ -2,7 +2,8 @@
 // (renderer.ts, main.ts, daemon.ts), each exporting `activate(api)` that returns the disposables of what it registered.
 // Discovery is static: one committed index per host (index.renderer.ts, index.main.ts, index.daemon.ts), plus the
 // catalog of every manifest (index.manifests.ts); a unit test fails when a folder's entry is missing from its index or its
-// manifest from the catalog (test/unit/ext.index.test.ts). Pure: read by all three hosts.
+// manifest from the catalog (test/unit/ext.index.test.ts). An extension installed on the computer comes from its own folder
+// instead (src/core/installed-extensions.ts), through the same hosts and API. Pure: read by all three hosts.
 //
 // The manifest mirrors the `contributes` of a VS Code extension's package.json (e.g. extensions/markdown-language-features
 // @7faf984: commands, keybindings, menus, configuration, customEditors): what the core needs to know before (or without)

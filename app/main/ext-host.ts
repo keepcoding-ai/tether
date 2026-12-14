@@ -2,6 +2,7 @@
 // that are on, app/shared/ext-state.ts) with a TetherMain each, and serves the core side of the extensions'
 // settings and listing to the renderer:
 //   extsettings:get-sync  (sendSync) the `extensions` object of settings.json, read before the renderer activates
+//   extensions:external-sync  (sendSync) the installed extensions (app/shared/external-ext.ts), as main read them at its start
 //   extsettings:set       one value `<id>.<key>`; normalized by the schema when main knows it; broadcast as tether:ext-setting
 //   extensions:list       the main-side manifests, the person's choices (now and at the activation) and what failed (here
 //                         and in tetherd), for the "Extensões" screen
@@ -11,12 +12,14 @@
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
 import { summaryOf, type ExtensionEntry, type ExtensionManifest } from '../../extensions/types.ts'
-import { activateExtensions, type ActivationResult } from '../shared/ext-activation.ts'
+import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
 import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
+import { manifestData, STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
+import type { InstalledExtension } from '../../src/core/installed-extensions.ts'
 import { ConfigurationRegistry, isValidSetting, withSetting, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { DisposableStore, toDisposable } from '../shared/vscode-lifecycle.ts'
 import type { ExtSurfaces, TetherMain } from './ext-api.ts'
@@ -30,7 +33,7 @@ import type { ObjectKind } from '../../src/daemon/protocol.ts'
 export type { ExtSettingChange, MainExtensionsList }
 
 export interface MainHostDeps {
-  /** Every extension of every host: extensions/index.manifests.ts, plus the probes in a test build. */
+  /** Every extension of every host (app/shared/ext-catalog.ts). Read each time: the installed ones join it before `activate`. */
   catalog: readonly ExtensionManifest[]
   /** Defaults to the product's list. */
   product?: ProductExtensions
@@ -99,12 +102,16 @@ export class MainExtensionHost {
   private activeChoices: ExtensionChoices | undefined
   private readonly webviewGuards = new Set<(host: WebContents) => void>()
   private readonly deps: MainHostDeps
-  private readonly list: readonly ExtensionEntry<TetherMain>[]
+  private list: readonly ExtensionEntry<TetherMain>[]
+  private installed: readonly InstalledExtension[] = []
 
   constructor(list: readonly ExtensionEntry<TetherMain>[], deps: MainHostDeps) {
     this.list = list
     this.deps = deps
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
+    deps.ipc.on('extensions:external-sync', (e: { returnValue?: unknown }) => {
+      e.returnValue = this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE) }))
+    })
     deps.ipc.on('extsettings:set', (_e, id: unknown, key: unknown, value: unknown) => { if (typeof id === 'string' && typeof key === 'string') this.setSetting(id, key, value) })
     deps.ipc.handle('extensions:list', (): MainExtensionsList => {
       const daemonFailed = deps.daemonFailed?.()
@@ -116,11 +123,16 @@ export class MainExtensionHost {
     deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => (typeof id === 'string' && typeof on === 'boolean' ? this.setEnabled(id, on) : this.choices()))
   }
 
-  /** Activates the index (called once, when the app is ready). */
-  activate(): ActivationResult {
+  /**
+   * Activates the index, then the `entries` of the `installed` extensions (called once, when the app is ready). The moves of
+   * values are the index's alone: a key the core kept is not for an extension from outside to take.
+   */
+  activate(installed: readonly InstalledExtension[] = [], entries: readonly ExtensionEntry<TetherMain>[] = []): ActivationResult {
     this.migrate()
+    this.installed = installed
+    this.list = [...this.list, ...entries]
     this.activeChoices = this.choices()
-    const states = resolveExtensions(this.deps.catalog, this.activeChoices, this.deps.product ?? PRODUCT_EXTENSIONS, { fromSource: this.fromSource })
+    const states = this.states(this.activeChoices)
     for (const e of this.list) {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
@@ -149,6 +161,15 @@ export class MainExtensionHost {
   }
 
   private get fromSource(): boolean { return this.deps.fromSource ?? true }
+
+  private states(choices: ExtensionChoices): ExtensionStates {
+    return resolveExtensions(this.deps.catalog, choices, this.deps.product ?? PRODUCT_EXTENSIONS, { fromSource: this.fromSource })
+  }
+
+  /** Whether an extension is on for someone alive: main, which keeps the choices it activated with, or a window made now, which reads the file again. */
+  isOn(id: string): boolean {
+    return [this.choices(), this.activeChoices].some(c => c !== undefined && this.states(c).get(id)?.state === 'on')
+  }
 
   /** The person's choices in settings.json now. */
   private choices(): ExtensionChoices {

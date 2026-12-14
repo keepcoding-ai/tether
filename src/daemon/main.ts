@@ -16,6 +16,14 @@ import { PerfLog } from '../exec/perf-log.ts'
 import { tetherHome } from '../core/paths.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
+import { agentRegistry } from '../agents/registry.ts'
+import { importInstalled, readInstalledExtensions, type InstalledExtension } from '../core/installed-extensions.ts'
+import { addToCatalog, extensionCatalog } from '../../app/shared/ext-catalog.ts'
+import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
+import { resolveExtensions } from '../../app/shared/ext-state.ts'
+import { externalEntries } from '../../app/shared/external-ext.ts'
+import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
+import type { TetherDaemon } from './ext-api.ts'
 import { DaemonExtensionHost } from './ext-host.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 import { DoorHost } from './door/host.ts'
@@ -100,7 +108,17 @@ async function main(): Promise<void> {
   const door = new DoorHost({ log, ask: true })
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
   const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
-  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), fromSource: runsFromSource(import.meta.dirname), profileStore, settings: userSettings, executor, door, context })
+  const choices = choicesIn(userSettings.get())
+  const fromSource = runsFromSource(import.meta.dirname)
+  // The installed extensions join the catalog and the list together; the code of one that is off is not imported.
+  const installed = await readInstalledExtensions(home, extensionCatalog().map((m) => m.id))
+  for (const f of installed.failed) log(`installed extension ${f.id}: ${f.error}`)
+  addToCatalog(installed.extensions.map((x) => x.manifest))
+  const states = resolveExtensions(extensionCatalog(), choices, PRODUCT_EXTENSIONS, { fromSource })
+  const external = externalEntries<TetherDaemon, InstalledExtension>(installed.extensions, 'daemon', (id) => states.get(id)?.state === 'on', importInstalled)
+  if (external.loaded) await external.loaded
+  agentRegistry.markLoaded() // this host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off
+  const extHost = new DaemonExtensionHost({ home, log, ...choices, extensions: [...daemonExtensions, ...external.entries], catalog: extensionCatalog(), fromSource, profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
 
   let daemon: Daemon

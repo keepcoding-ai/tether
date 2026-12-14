@@ -1,0 +1,15 @@
+{
+  "id": "external-probe",
+  "version": "1.0.0",
+  "displayName": "Sonda de fora",
+  "description": "Extensão de exemplo dos testes: uma prancheta com a resposta do app e a do tetherd.",
+  "hosts": ["renderer", "main", "daemon"],
+  "contributes": {
+    "commands": [
+      { "command": "external-probe.show", "title": "Mostrar a sonda de fora", "category": "Sonda de fora", "icon": "puzzle-piece" }
+    ],
+    "pads": [
+      { "id": "external-probe.pad", "title": "Sonda de fora", "icon": "puzzle-piece", "defaultSide": "right", "scope": "global", "order": 90 }
+    ]
+  }
+}

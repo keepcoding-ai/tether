@@ -131,9 +131,10 @@ import type { ChoiceResolution, ChooserDestination, ChooserDestinations, Chooser
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
-import { manifests } from '../../extensions/index.manifests.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
-import type { ExtensionManifest } from '../../extensions/types.ts'
+import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
+import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
+import { externalEntries, externalUrl, manifestOf, STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import { addSelfRemoving } from '../shared/store-disposable.ts'
 import { uiIpc } from '../shared/ext-ipc.ts'
@@ -5034,7 +5035,7 @@ function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement,
 
 /** The pane's menu (or the `rows` of a pinned group of an action bar) on the bar's own surface, without the strip: the bar is the strip. */
 /** An extension's name as a person reads it (its manifest's `displayName`), for the surfaces its menus declare. */
-const extDisplayName = (id: string): string => [...manifests, ...testManifests].find(e => e.id === id)?.displayName ?? 'Extensão'
+const extDisplayName = (id: string): string => extensionCatalog().find(e => e.id === id)?.displayName ?? 'Extensão'
 
 function showSlotMenuOn(surface: string, label: string, slotId: string, x: number, y: number, opener: HTMLElement, rows?: readonly ContextMenuRow[]): void {
   emblemSection = slotId
@@ -6589,7 +6590,7 @@ const extensionsHost: ExtensionsHost = {
     const main = await window.tether.listMainExtensions()
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
     // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
-    const offered = [...manifests, ...testManifests].filter(m => !m.devOnly || main.fromSource !== false)
+    const offered = extensionCatalog().filter(m => !m.devOnly || main.fromSource !== false)
     return extensionRows(offered, failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices))
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
@@ -7432,7 +7433,7 @@ const extSettingListeners = new Map<string, Set<(value: SettingValue) => void>>(
 /** The ≡ menu: the core's items and groups, plus what extensions contribute (read each time the menu opens, appMenuEntries). */
 const menuRegistry = coreMenuRegistry()
 /** Every extension's state with `choices`, as every process resolves it. */
-const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveExtensions([...manifests, ...testManifests], choices, PRODUCT_EXTENSIONS)
+const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveExtensions(extensionCatalog(), choices, PRODUCT_EXTENSIONS)
 /** The states this window activated with. */
 let runningStates: ExtensionStates = new Map()
 let rendererActivation: ActivationResult = { active: [], disabled: [], failed: [] }
@@ -7529,19 +7530,48 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
   }
 }
 
-function activateRendererExtensions(): void {
+/** This window's entries: the index, then the installed extensions with a renderer side. */
+let uiExtensions: readonly ExtensionEntry<TetherUi>[] = extensions
+
+interface InstalledInWindow { manifest: ExtensionManifest; source: WindowExtension }
+
+/** Imports a host file of an installed extension from main's scheme; its style.css goes to the page once the code loaded. */
+async function importExternal({ manifest, source }: InstalledInWindow, file: string): Promise<unknown> {
+  const mod: unknown = await import(externalUrl(manifest.id, source.digest, file))
+  if (source.style) {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = externalUrl(manifest.id, source.digest, STYLE_FILE)
+    document.head.append(link)
+  }
+  return mod
+}
+
+/**
+ * What the activation needs first: the whole catalog, the person's choices and the states they ask for. Answers the import of
+ * the installed extensions that are on, to wait for; nothing when there is none, so the start goes on in the same turn.
+ */
+function prepareRendererExtensions(): Promise<void> | undefined {
+  const installed = window.tether.externalExtensionsSync().map((source): InstalledInWindow => ({ manifest: manifestOf(source.manifest), source }))
+  addToCatalog([...testManifests, ...installed.map(x => x.manifest)])
   // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just the choices).
   extSettings = readExtensionsSettings(writeExtensionsSettings(window.tether.extSettingsSync()))
   runningStates = extensionStates(extSettings)
   window.tether.onExtSetting(onExtSetting)
-  for (const e of extensions) {
+  const { entries, loaded } = externalEntries<TetherUi, InstalledInWindow>(installed, 'renderer', id => runningStates.get(id)?.state === 'on', importExternal)
+  uiExtensions = [...extensions, ...entries]
+  return loaded
+}
+
+function activateRendererExtensions(): void {
+  for (const e of uiExtensions) {
     const settings = e.manifest.contributes?.settings
     if (settings && runningStates.get(e.manifest.id)?.state === 'on') extensionStore.add(configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
   }
   syncSettingsSchema()
   extensionStore.add(configuration.onDidChange(syncSettingsSchema))
   const apiFor = (id: string): TetherUi => {
-    const manifest = extensions.find(e => e.manifest.id === id)!.manifest
+    const manifest = uiExtensions.find(e => e.manifest.id === id)!.manifest
     const own = extensionStore.add(new DisposableStore())
     contributionStores.set(id, own)
     contributeDeclared(manifest, own)
@@ -7980,17 +8010,19 @@ function activateRendererExtensions(): void {
       },
     }
   }
-  rendererActivation = activateExtensions(extensions, apiFor, extensionStore, runningStates)
+  rendererActivation = activateExtensions(uiExtensions, apiFor, extensionStore, runningStates)
   // A failed extension takes back what it declared (its keys, ≡ items, chooser items); a disabled or failed one leaves
   // placeholders for its saved panes.
   for (const f of rendererActivation.failed) contributionStores.get(f.id)?.dispose()
-  for (const e of extensions) {
+  for (const e of uiExtensions) {
     const failed = rendererActivation.failed.some(f => f.id === e.manifest.id)
     if (failed || rendererActivation.disabled.includes(e.manifest.id)) registerPlaceholders(e.manifest, failed)
   }
 }
 
 registerCorePaneTypes()
+const externalLoaded = prepareRendererExtensions()
+if (externalLoaded) await externalLoaded
 activateRendererExtensions()
 setupDock()
 void paintGeometry()

@@ -4,7 +4,7 @@
 // renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
 // keeps every slot running whatever the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, screen, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -47,8 +47,12 @@ import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExte
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
 import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { extensions as mainExtensions } from '../../extensions/index.main.ts'
-import { manifests } from '../../extensions/index.manifests.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
+import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
+import { EXTERNAL_EXT_SCHEME, externalEntries } from '../shared/external-ext.ts'
+import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
+import { createExternalExtHandler } from './external-ext-scheme.ts'
+import type { TetherMain } from './ext-api.ts'
 import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
@@ -676,8 +680,9 @@ new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => w
 const doorObjects = new DoorObjects(body => request(body))
 /** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
 const extDaemon = new MainExtDaemon(body => request(body))
+addToCatalog(testManifests)
 const extensionHost = new MainExtensionHost(mainExtensions, {
-  catalog: [...manifests, ...testManifests],
+  get catalog() { return extensionCatalog() },
   fromSource: runsFromSource(__dirname),
   home,
   userDir: userHome,
@@ -699,6 +704,27 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   daemon: extDaemon,
   toast: (ext, title, body) => displayToast(`extension ${ext}`, title, body, () => { void openWindow() }),
 })
+
+/** Set once the extensions are active: before that no window opens (its page would find no handler of theirs). */
+let extensionsActive = false
+
+/**
+ * The start of the extensions: the installed ones join the catalog, the window's scheme serves their files, and the main.js of
+ * the ones that are on is imported before everything activates. One that does not load is a failure of its own, told in "Extensões".
+ */
+async function startExtensions(installed: InstalledExtensions): Promise<void> {
+  const list = installed.extensions
+  for (const f of installed.failed) appLog(`extensão instalada ${f.id}: ${f.error}`)
+  const isOn = (id: string): boolean => extensionHost.isOn(id)
+  if (list.length) {
+    addToCatalog(list.map(x => x.manifest))
+    protocol.handle(EXTERNAL_EXT_SCHEME, createExternalExtHandler({ extensions: list, isOn }))
+  }
+  const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled)
+  if (loaded) await loaded
+  extensionHost.activate(list, entries)
+  extensionsActive = true
+}
 
 // ---------- settings registry (the settings page's channels) ----------
 // Every editable setting is a property of the configuration registry, keyed by its storage path: the core's
@@ -1380,7 +1406,7 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   const link = argv ? tetherUrlInArgv(argv) : undefined
   if (link && isSyncNowUrl(link)) { void syncRunner.run('link'); return } // `tether sync now` from a terminal: no window comes up
   if (link) queueTetherLink(link)
-  if (!app.isReady()) return
+  if (!extensionsActive) return // the start opens the window, and the link waits for it
   // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
   // only made when there is none, the renderer being the one to follow the link). Anything else brings the window up, as ever.
   if (!(link && win && !linkBringsWindow(link))) void openWindow() // creates the window when the app is hidden in the tray
@@ -1579,12 +1605,13 @@ async function start(): Promise<void> {
   if (outcome === 'focused-other') { app.quit(); return }
   app.on('second-instance', bringToFront)
   installScrollbarLaf(c => c === win?.webContents) // the app window has it from styles.css; every other page gets it injected
+  const installed = readInstalledExtensions(home, extensionCatalog().map(m => m.id))
   await app.whenReady()
   void panelLink.start()
   void registerTetherScheme()
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'tether.png'))
   createMenu()
-  extensionHost.activate()
+  await startExtensions(await installed)
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()

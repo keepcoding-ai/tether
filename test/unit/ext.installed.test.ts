@@ -1,0 +1,138 @@
+// The registry of the installed extensions (app/shared/installed-extensions.ts) and its reader (src/core/installed-extensions.ts):
+// what is wrong is left out with a reason, the rest stays, and reading never throws.
+import { after, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readInstalledExtensions } from '../../src/core/installed-extensions.ts'
+import { EXTENSIONS_DIR, INSTALLED_FILE, isExternalId, isFilePath, parseInstalled, type InstalledEntry } from '../../app/shared/installed-extensions.ts'
+import { EXTERNAL_PROBE, installExternal } from '../install-external-ext.ts'
+
+const base = mkdtempSync(join(tmpdir(), 'tether-installed-'))
+after(() => rmSync(base, { recursive: true, force: true }))
+let homes = 0
+const newHome = (): string => { const h = join(base, `h${homes++}`); mkdirSync(h); return h }
+const SUM = 'a'.repeat(64)
+
+/** A copy of the probe whose manifest is changed (undefined takes the key away). */
+function variant(change: Record<string, unknown>, files: Record<string, string> = {}): string {
+  const dir = newHome()
+  const manifest = { id: 'other-probe', version: '1.0.0', displayName: 'Outra', hosts: ['main'], ...change }
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+  copyFileSync(join(EXTERNAL_PROBE, 'main.js'), join(dir, 'main.js'))
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+  return dir
+}
+
+describe('the registry of the installed extensions', () => {
+  test('ids and paths: what could leave the folder, or not be a host, is refused', () => {
+    for (const id of ['note', 'a', 'pomodoro-mesa', 'x1-2']) assert.ok(isExternalId(id), id)
+    for (const id of ['', '1a', '0x1', 'A', 'a_b', 'a.b', '../a', 'a/b', 'a-', '-a', 'xn--a', 'enabled', 'disabled', 'core', 'a'.repeat(64), 7, undefined]) assert.ok(!isExternalId(id), String(id))
+    for (const p of ['main.js', 'lib/a b.js', 'img/ação.svg', '.keep', 'a..b']) assert.ok(isFilePath(p), p)
+    for (const p of ['', '/a', 'a/', 'a//b', '..', '../a', 'a/../b', './a', 'a\\b', 'C:/a', 'a:b', 'a.', 'a ', 'a\u0000b', 'a*']) assert.ok(!isFilePath(p), JSON.stringify(p))
+  })
+
+  test('a file that is not a registry, or of another format, gives none and says so', () => {
+    for (const text of ['{', '[]', 'null', '{}', '{"v":2,"extensions":[]}', '{"v":1}', '{"v":1,"extensions":{}}']) {
+      const r = parseInstalled(text)
+      assert.deepEqual(r.entries, [], text)
+      assert.deepEqual(r.failed.map(f => f.id), [INSTALLED_FILE], text)
+    }
+    assert.deepEqual(parseInstalled('{"v":1,"extensions":[]}'), { entries: [], failed: [] })
+  })
+
+  test('a wrong entry is left out, the others stay', () => {
+    const good = { id: 'ok', version: '1', digest: 'b'.repeat(16), source: 'C:/x', installedAt: '', files: { 'manifest.json': SUM } }
+    const r = parseInstalled(JSON.stringify({ v: 1, extensions: [
+      good, 7, { ...good, id: '../fora' }, { ...good, id: 'a', digest: '..' }, { ...good, id: 'b', files: { '../x.js': SUM } }, { ...good, id: 'c', files: { 'x.js': 'curto' } },
+      { ...good, id: 'd', files: undefined }, { ...good, id: 'e', source: 1 }, { ...good, later: true },
+    ] }))
+    assert.deepEqual(r.entries, [good])
+    assert.deepEqual(r.failed.map(f => f.id), ['?', '../fora', 'a', 'b', 'c', 'd', 'e', 'ok'])
+    assert.equal(r.failed.at(-1)!.error, 'aparece duas vezes no registro')
+  })
+})
+
+describe('reading the installed extensions', () => {
+  const read = (home: string, taken: string[] = ['note']) => readInstalledExtensions(home, taken)
+  const errorOf = async (home: string, taken?: string[]): Promise<string> => {
+    const r = await read(home, taken)
+    assert.deepEqual(r.extensions, [])
+    assert.equal(r.failed.length, 1)
+    return r.failed[0]!.error
+  }
+
+  test('without a registry there are none, and nothing is said', async () => {
+    assert.deepEqual(await read(newHome()), { extensions: [], failed: [] })
+    assert.deepEqual(await read(join(base, 'nowhere')), { extensions: [], failed: [] })
+  })
+
+  test('a good one comes with its manifest, its folder and its files', async () => {
+    const home = newHome()
+    const { entry } = installExternal(home, EXTERNAL_PROBE)
+    const r = await read(home)
+    assert.deepEqual(r.failed, [])
+    const [x] = r.extensions
+    assert.equal(x!.manifest.id, 'external-probe')
+    assert.equal(x!.digest, entry.digest)
+    assert.ok(x!.dir.endsWith(join(EXTENSIONS_DIR, 'external-probe', entry.digest)))
+    assert.deepEqual(Object.keys(x!.files).sort(), ['daemon.js', 'lib/line.js', 'main.js', 'manifest.json', 'renderer.js', 'style.css'])
+  })
+
+  test('a malformed registry is told, never thrown', async () => {
+    const home = newHome()
+    mkdirSync(join(home, EXTENSIONS_DIR))
+    writeFileSync(join(home, EXTENSIONS_DIR, INSTALLED_FILE), '{ nada')
+    assert.match(await errorOf(home), /não é um JSON válido/)
+  })
+
+  test('an id the catalog has is refused; the other extension stays', async () => {
+    const home = newHome()
+    installExternal(home, variant({ id: 'note' }))
+    installExternal(home, variant({}))
+    const r = await read(home)
+    assert.deepEqual(r.extensions.map(x => x.manifest.id), ['other-probe'])
+    assert.deepEqual(r.failed, [{ id: 'note', error: 'este id já é de uma extensão do Tether' }])
+  })
+
+  test('a wrong manifest, another id in it, a missing host file or folder: each with its reason', async () => {
+    const cases: [string, RegExp, ((e: InstalledEntry) => InstalledEntry)?][] = [
+      [variant({ displayName: undefined }), /manifest\.json inválido: displayName/],
+      [variant({ hosts: ['main', 'daemon'] }), /falta o arquivo daemon\.js/],
+      [variant({}), /o id é other-probe/, e => ({ ...e, id: 'third-probe' })],
+      [variant({}), /arquivo ausente ou fora da pasta: sumiu\.js/, e => ({ ...e, files: { ...e.files, 'sumiu.js': SUM } })],
+      [variant({}), /a pasta instalada não existe/, e => ({ ...e, digest: 'f'.repeat(16) })],
+      [variant({}), /registro sem manifest\.json/, e => ({ ...e, files: { 'main.js': SUM } })],
+    ]
+    for (const [source, reason, change] of cases) {
+      const home = newHome()
+      const { entry, dir } = installExternal(home, source, change)
+      if (entry.id === 'third-probe') { // its own folder, so that only the manifest is wrong
+        mkdirSync(join(home, EXTENSIONS_DIR, entry.id))
+        copyVariant(dir, join(home, EXTENSIONS_DIR, entry.id, entry.digest))
+      }
+      assert.match(await errorOf(home), reason)
+    }
+  })
+
+  test('a link that leaves the folder is refused, be it inside it or the folder itself', async () => {
+    const outside = newHome()
+    writeFileSync(join(outside, 'x.js'), '')
+    const home = newHome()
+    const { dir } = installExternal(home, variant({}), e => ({ ...e, files: { ...e.files, 'out/x.js': SUM } }))
+    symlinkSync(outside, join(dir, 'out'), 'junction')
+    assert.match(await errorOf(home), /arquivo ausente ou fora da pasta: out\/x\.js/)
+
+    const other = newHome()
+    const linked = installExternal(other, variant({}), e => ({ ...e, digest: 'e'.repeat(16) }))
+    symlinkSync(linked.dir, join(other, EXTENSIONS_DIR, 'other-probe', 'e'.repeat(16)), 'junction')
+    assert.match(await errorOf(other), /a pasta instalada leva para outro lugar/)
+  })
+})
+
+/** The two files of a variant in another folder (a link to it would be refused for being one). */
+function copyVariant(from: string, to: string): void {
+  mkdirSync(to)
+  for (const f of ['manifest.json', 'main.js']) copyFileSync(join(from, f), join(to, f))
+}

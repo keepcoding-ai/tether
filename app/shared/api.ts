@@ -16,6 +16,7 @@ import type { RendererPerf, RendererReport } from './perf-renderer.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
+import type { WindowExtension } from './external-ext.ts'
 import type { PlaceMessage, ReleaseMessage, SurfaceEvent } from './surface-panel-rules.ts'
 import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-configuration-registry.ts'
 import type { SettingsError } from './settings-file.ts'
@@ -243,6 +244,8 @@ export interface TetherApi {
   windowsPtySync(): WindowsPtyOption | null
   /** settings.json's `extensions` object, read synchronously once before the renderer's extensions activate. */
   extSettingsSync(): ExtensionsSettings
+  /** The installed extensions (app/shared/external-ext.ts), on or off, read synchronously once at the same moment. */
+  externalExtensionsSync(): WindowExtension[]
   setExtSetting(id: string, key: string, value: SettingValue): void
   onExtSetting(listener: (change: ExtSettingChange) => void): () => void
   listMainExtensions(): Promise<MainExtensionsList>

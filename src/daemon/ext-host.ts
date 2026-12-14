@@ -1,7 +1,8 @@
 // tetherd's extension host (F9 slice 0c): activates extensions/index.daemon.ts before the daemon loads its slots, so
 // the agents an extension registers are known when slot metas are read. Each extension gets a TetherDaemon whose
 // registrations land in its own DisposableStore (the lifecycle the renderer and main hosts use, ported from VS Code).
-// tetherd runs .ts with Node directly, so the static index is just imported. The catalog, the person's choices and
+// tetherd runs .ts with Node directly, so the static index is just imported; the installed extensions come after it, already
+// imported by src/daemon/main.ts (no other process loads their daemon side). The catalog, the person's choices and
 // the product's list say which ones are on (app/shared/ext-state.ts). Order follows `requires`; a failing or
 // unsatisfiable extension is logged and skipped, never taking tetherd down.
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
@@ -9,7 +10,7 @@ import { activationOrder, failedRequirement } from '../../app/shared/ext-activat
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
-import { manifests } from '../../extensions/index.manifests.ts'
+import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
 import { remoteCatalog, type RemoteCatalogEntry } from '../../app/shared/remote-catalog.ts'
@@ -48,7 +49,7 @@ export interface DaemonHostOptions {
   agents?: AgentRegistry
   /** Defaults to extensions/index.daemon.ts. */
   extensions?: readonly ExtensionEntry<TetherDaemon>[]
-  /** Every extension of every host. Defaults to extensions/index.manifests.ts. */
+  /** Every extension of every host. Defaults to the process' catalog (app/shared/ext-catalog.ts). */
   catalog?: readonly ExtensionNode[]
   /** Defaults to the product's list. */
   product?: ProductExtensions
@@ -117,7 +118,7 @@ export class DaemonExtensionHost implements IDisposable {
     // tetherd's own host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off.
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
-    const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
+    const { catalog = extensionCatalog(), product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
     const chosen = resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource })
     // The catalog is the manifests by default; a test's bare nodes carry no `contributes` and add nothing.
     this.remoteCatalog = Object.freeze(remoteCatalog(catalog.filter((n) => chosen.get(n.id)?.state === 'on') as unknown as readonly ExtensionManifest[]))

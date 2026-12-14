@@ -101,6 +101,7 @@ const api: TetherApi = {
   surfaceFreeze: msg => ipcRenderer.invoke('surface:freeze', msg),
   windowsPtySync: () => ipcRenderer.sendSync('terminal:windows-pty-sync'),
   extSettingsSync: () => ipcRenderer.sendSync('extsettings:get-sync'),
+  externalExtensionsSync: () => ipcRenderer.sendSync('extensions:external-sync'),
   setExtSetting: (id, key, value) => ipcRenderer.send('extsettings:set', id, key, value),
   onExtSetting: listener => on<ExtSettingChange>('tether:ext-setting', listener),
   listMainExtensions: () => ipcRenderer.invoke('extensions:list'),
