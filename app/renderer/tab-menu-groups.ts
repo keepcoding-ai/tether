@@ -162,6 +162,12 @@ export interface PaneMenuParts<E> {
   rows: readonly E[]
   /** What the other extensions put in the menu, a provider at a time. */
   providers: readonly ProviderRows<E>[]
+  /**
+   * The type asked to keep the separators it wrote between its own rows with no group (`PaneType.keepsMenuSeparators`): they
+   * stay, after the identity rows, through the same tidying as every block (none leads, trails or doubles). Absent: the rows with
+   * no group are one block, with no separator.
+   */
+  keepSeparators?: boolean
 }
 
 /**
@@ -204,8 +210,10 @@ export function groupedPaneMenu<E>(parts: PaneMenuParts<E>, ops: PaneMenuOps<E>)
   for (const p of per) lower.push(...p.own)
 
   // The type's rows with no group are pane state, as the agent tab's "Reiniciar agente": under the identity rows, one block.
-  const state = own.filter(e => !ops.isSep(e))
-  const blocks = [tidy([...parts.top, ...headings], ops), submenu('agent'), [...identity.map(i => i.e), ...state], lower, last]
+  // A type that asked for it (`keepSeparators`) keeps the separators between those rows: blocks of its own under the identity.
+  const state = parts.keepSeparators ? own : own.filter(e => !ops.isSep(e))
+  const middle = [...identity.map(i => i.e), ...state]
+  const blocks = [tidy([...parts.top, ...headings], ops), submenu('agent'), parts.keepSeparators ? tidy(middle, ops) : middle, lower, last]
   // A heading governs the row under it: a top block of headings alone goes over the next block, with no separator between,
   // or the menu would draw it over nothing (and the tree drops a heading with no row).
   if (blocks[0]!.length > 0 && items(blocks[0]!, ops).length === 0) {

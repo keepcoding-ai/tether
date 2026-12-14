@@ -5373,6 +5373,7 @@ function typeGroupedEntries(id: string): MenuEntry[] {
     top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
     rows,
     providers: door.paneMenuSources(pane).map(p => ({ name: p.name, rows: fromExtMenu(p.rows) })),
+    ...(liveTypeOf(paneTypes, id)?.keepsMenuSeparators ? { keepSeparators: true } : {}),
   }, PANE_MENU_OPS)
 }
 
