@@ -70,7 +70,7 @@ const WHAT: Record<string, string> = {
   list: 'ler a lista de issues', read: 'ler a issue', create: 'abrir a issue', set: 'mudar a issue', item: 'mudar o item', ask: 'perguntar',
   resolve: 'resolver a pergunta', discuss: 'falar com o agente', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
-  suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
+  suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista', 'vision-seen': 'marcar a mudança da visão como vista', 'vision-restore': 'voltar a visão como estava',
   block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', 'workflow-uses': 'ler quem usa o workflow', 'workflow-rename': 'renomear o workflow compartilhado', 'workflow-duplicate': 'duplicar o workflow compartilhado', 'workflow-bring': 'trazer a mudança da cópia para o modelo', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
 }
 
@@ -404,8 +404,7 @@ export class IssuesClient {
   setChannel(issue: string, channel: string): Promise<ActResult> { return this.call('channel', issue, { issue, channel }) }
   /** Puts the issue in a desk (its id), moving it from the one it had; "" takes it out of every desk. */
   setDesk(issue: string, desk: string): Promise<ActResult> { return this.call('desk', issue, { issue, desk }) }
-  /** `description` goes in the same request, so the agent named is told with the text already there. */
-  setOwner(issue: string, owner: string, description?: string): Promise<ActResult> { return this.set(issue, { owner, ...(description !== undefined ? { description } : {}) }) }
+  setOwner(issue: string, owner: string): Promise<ActResult> { return this.set(issue, { owner }) }
   setDescription(issue: string, description: string): Promise<ActResult> { return this.set(issue, { description }) }
   setTo(issue: string, to: string): Promise<ActResult> { return this.set(issue, { to }) }
   setTags(issue: string, tags: string[]): Promise<ActResult> { return this.set(issue, { tags }) }

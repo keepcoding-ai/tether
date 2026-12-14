@@ -8,7 +8,7 @@ import { isOffline, type OfflineRetry } from '../../app/renderer/door/ext-reques
 import { NO_DAEMON } from '../../app/shared/api.ts'
 import type { ActOutcome } from '../../extensions/issues/daemon/ops.ts'
 import type { ListPage } from '../../extensions/issues/daemon/store.ts'
-import { IssueRequestError, IssuesClient, MAX_SUMMARIES, type ActResult, type DocChange, type IssueListPage, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
+import { IssueRequestError, IssuesClient, MAX_SUMMARIES, requestError, type ActResult, type DocChange, type IssueListPage, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
 import type { IssueDocument, IssueEvent, Summary } from '../../extensions/issues/schema.ts'
 import { ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
@@ -379,6 +379,12 @@ describe('failures, in words', () => {
     const err = await client.close(ISSUE_ID).then(() => undefined, (e: unknown) => e as IssueRequestError)
     assert.match(err!.message, /Não consegui fechar a issue \(i_abc1234\): o tetherd recusou sem explicar o motivo; repita e, se persistir, olhe o log do tetherd/)
     assert.equal(err!.code, 'unknown')
+  })
+
+  test('the vision acts say what was being done, not their bare name', () => {
+    const said = (act: string): string => requestError(act, ISSUE_ID, new Error('recusou')).message
+    assert.match(said('vision-seen'), /^Não consegui marcar a mudança da visão como vista \(i_abc1234\): recusou/)
+    assert.match(said('vision-restore'), /^Não consegui voltar a visão como estava \(i_abc1234\): recusou/)
   })
 
   test('a broken file on reading: the pane gets the daemon\'s words (file, field, what to do) and the document it had stays', async () => {
