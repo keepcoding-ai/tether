@@ -3,7 +3,7 @@
 // what these say. Everything is a projection of what the daemon answers; nothing here decides what the daemon decides.
 import { relayUrlAllowed } from '../../../src/remote/aud.ts'
 import {
-  codeGroups, DEVICES_MAX, liveCount, modeOf, qrPayload, relayAud, remoteIcon, webUrlAllowed,
+  acceptCurrent, codeGroups, DEVICES_MAX, KEEP_RELAY, KEEP_TERMS, liveCount, modeOf, qrPayload, relayAud, remoteIcon, webUrlAllowed,
   type DeviceRow, type PairViewInput, type RemoteStatusInput,
 } from '../rules.ts'
 
@@ -19,23 +19,31 @@ export interface ScreenState {
   text: string
   /** The dot's colour. */
   intent: 'ok' | 'warn' | 'bad' | 'off'
-  /** The server in use (or the last one, while off), by host. */
+  /** The server in use (or the last one, while off): its host, or "Relay da Keep". */
   server?: string
+  /** That server is the Keep's relay. */
+  keep?: true
   /** Paired devices (revoked ones do not count). */
   paired: number
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
+/** The Keep's relay by its name on screen, in place of its address. */
+export const KEEP_NAME = 'Relay da Keep'
+export const KEEP_LINE = 'O servidor que a Keep mantém: você não precisa configurar nada.'
+
 /** The head of the screen, from the status: never chosen a server, off, on, on without reaching it, refused. */
 export function screenState(s: ScreenStatus | undefined): ScreenState {
   if (!s) return { kind: 'unknown', title: 'Sem notícia do tether agora', text: 'O serviço do tether não respondeu. A tela tenta de novo sozinha.', intent: 'off', paired: 0 }
   const paired = s.devices.filter(d => d.state !== 'revoked').length
-  const server = s.relay ?? s.own?.relay
-  const base = { paired, ...(server ? { server } : {}) }
+  const mode = modeOf(s as RemoteStatusInput)
+  const keep = mode === 'keep' || (mode === 'off' && s.last === 'keep')
+  const server = keep ? KEEP_NAME : s.relay ?? s.own?.relay
+  const base = { paired, ...(server ? { server } : {}), ...(keep ? { keep: true as const } : {}) }
   if (!s.on) {
-    // Never on with a server of its own (nor the Keep's): the first time, with the field to type it.
-    if (modeOf(s as RemoteStatusInput) === 'off' && s.last === undefined && !s.own?.relay) {
+    // Never on with a server of its own (nor the Keep's): the first time, with the Keep's relay as the choice.
+    if (mode === 'off' && s.last === undefined && !s.own?.relay) {
       return { ...base, kind: 'first', title: 'Use este tether pelo celular', text: 'O celular chega aqui por um servidor de ponte, que só repassa dados cifrados.', intent: 'off' }
     }
     return {
@@ -52,7 +60,7 @@ export function screenState(s: ScreenStatus | undefined): ScreenState {
   if (icon.kind === 'trouble') {
     return {
       ...base, kind: 'down', title: 'Sem conexão com o servidor', intent: 'warn',
-      text: `${server ?? 'O servidor'} não responde agora. O tether tenta de novo sozinho.`,
+      text: `${keep ? `O ${KEEP_NAME}` : server ?? 'O servidor'} não responde agora. O tether tenta de novo sozinho.`,
     }
   }
   const n = liveCount(s as RemoteStatusInput)
@@ -120,6 +128,29 @@ export function serverPlan(s: ScreenStatus | undefined, d: ServerDraft): ServerP
   const paired = (s?.devices ?? []).filter(x => x.state !== 'revoked').length
   const voids = paired > 0 && s?.relay !== undefined && relayAud(url) !== s.relay
   return { voids, args: { relay: 'own', relayUrl: url, webUrl: web, ...(voids ? { confirmRelayChange: true } : {}) } }
+}
+
+/** The Keep's relay as the screen offers it: the text only while it is not accepted in its current version. */
+export interface KeepPlan {
+  terms?: string
+  label: 'Aceitar e ligar' | 'Ligar'
+  /** Going ahead leaves the paired devices out (they belong to another host): asked first. */
+  voids: boolean
+  args: Record<string, unknown>
+}
+
+/** What going on with the Keep's relay sends; nothing while it is withdrawn (`keepAvailable`: KEEP_RELAY.available). */
+export function keepPlan(s: ScreenStatus | undefined, keepAvailable: boolean = KEEP_RELAY.available): KeepPlan | undefined {
+  if (!s || !keepAvailable) return undefined
+  // The daemon says the text in force; this screen's copy is the same build's.
+  const terms = s.keepTerms ?? KEEP_TERMS
+  const stale = !acceptCurrent(s.accepted, terms.version)
+  const paired = s.devices.some(x => x.state !== 'revoked')
+  const voids = paired && s.relay !== undefined && s.relay !== relayAud(KEEP_RELAY.relayUrl)
+  return {
+    ...(stale ? { terms: terms.text } : {}), label: stale ? 'Aceitar e ligar' : 'Ligar', voids,
+    args: { relay: 'keep', ...(stale ? { accept: terms.version } : {}), ...(voids ? { confirmRelayChange: true } : {}) },
+  }
 }
 
 /** The four ways of adding a device, from the open ticket: the link (QR, browser, copy) only when the page is known. */

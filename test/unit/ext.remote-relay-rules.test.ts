@@ -46,7 +46,7 @@ describe('the config: off by default; the config of before migrates without losi
     const keep = { v: 2, mode: 'keep', last: 'keep', relayUrl: OWN, accepted, houseName: 'Casa' }
     assert.deepEqual(parseConfig(JSON.stringify(keep)), keep)
     assert.deepEqual(servedRelay(parseConfig(JSON.stringify(keep)), true), { relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl })
-    // T8-9: the Keep's relay taken down (or not up yet, as built) serves nothing, whatever the config says.
+    // T8-9: the Keep's relay taken down serves nothing, whatever the config says.
     assert.equal(servedRelay(parseConfig(JSON.stringify(keep)), false), undefined)
     assert.deepEqual(servedRelay(parseConfig(JSON.stringify(keep))), KEEP_RELAY.available ? servedRelay(parseConfig(JSON.stringify(keep)), true) : undefined)
     assert.deepEqual(servedRelay(parseConfig(JSON.stringify({ ...keep, mode: 'own', last: 'own' })), false), { relayUrl: OWN }, 'an own relay does not depend on it')
@@ -97,16 +97,16 @@ describe('the relay section of the screen', () => {
     assert.deepEqual(p.options.map((o) => o.label), ['Desligada', 'Relay da Keep', 'Relay próprio'])
   })
 
-  test('as built, the Keep\'s relay is not up: its option disabled with the sentence; picked anyway, nothing to do', () => {
-    assert.equal(KEEP_RELAY.available, false)
-    const p = relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' })
+  test('the Keep\'s relay is published; withdrawn, its option is disabled with the sentence and picking it does nothing', () => {
+    assert.equal(KEEP_RELAY.available, true)
+    const p = relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }, false)
     assert.deepEqual([p.action, p.goLabel, p.terms, p.args], ['none', undefined, undefined, undefined])
     assert.deepEqual(p.options.find((o) => o.id === 'keep'), { ...RELAY_OPTIONS[1], disabled: true, why: 'Ainda não disponível.' })
     assert.ok(p.options.filter((o) => o.id !== 'keep').every((o) => !o.disabled), 'off and own stay')
-    assert.equal(relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }, true).options[1]!.disabled, undefined, 'up: the option is there')
+    assert.equal(relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }).options[1]!.disabled, undefined, 'up: the option is there')
   })
 
-  // From here on the Keep's relay is up (the third argument): the path it will take once published.
+  // From here on the Keep's relay is up, said by the third argument.
   test('the Keep\'s relay never accepted: the terms and "Aceitar e ligar", with the version in the request', () => {
     const p = relayPanel(status(), { choice: 'keep', relayUrl: '', webUrl: '' }, true)
     assert.equal(p.action, 'accept-on')

@@ -1,9 +1,9 @@
 // E2E of "Aparelhos" WITHOUT the Regency (the remote access is the tether's, not the Regency's), proposal v3: the same bench
 // as app.remote-devices.test.ts (a tetherd in this process with the `remote` extension and its real portal, a fake relay, the
 // real app on the same pipe, hidden window), with the Regency off (the default settings). Played in order:
-//   1. the top bar's icon says "off"; a click opens the extension's own screen in the peek card: the first time, with the
-//      server's field;
-//   2. the server and the phone page typed, "Testar e ligar": on, and "Adicionar aparelho" opens by itself with the four ways
+//   1. the top bar's icon says "off"; a click opens the extension's own screen in the peek card: the first time, with
+//      "Relay da Keep" already the choice and "Aceitar e ligar" (never clicked here: no test reaches the Keep's real relay);
+//   2. "Usar servidor próprio…" opens the form (Cancelar brings the Keep's relay back); the server and the phone page typed, "Testar e ligar": on, and "Adicionar aparelho" opens by itself with the four ways
 //      (QR, browser, link, code), the QR and the link carrying `<webUrl>#pair=…`; copy puts the link in the clipboard and
 //      "Abrir" hands it to the default browser; the steps of an arrived device are not there yet;
 //   3. ✕ closes the sheet: "Seus aparelhos · 0 de até 32" and "+ Adicionar aparelho" can be clicked again;
@@ -12,7 +12,7 @@
 //   5. the command `remote.devices.show` brings the same one screen back (one at a time).
 // Run: npm run app:build && node --test --test-force-exit --test-concurrency=1 test/e2e/app.remote-devices-alone.test.ts (TETHER_* unset)
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -30,6 +30,7 @@ import { killElectron } from './electron.ts'
 type Snap = {
   kind: string; head: string; acts: string[]; count: string
   server: { open: boolean; url: string; web: string; text: string; acts: string[] }
+  keep?: { text: string; acts: string[] }
   dialog?: { title: string; text: string }
   pair?: { phase: string; code: string; qr: boolean; qrText?: string; link?: string; ways: string[]; text: string }
 }
@@ -99,10 +100,21 @@ test('remote devices without the Regency: the icon opens "Aparelhos", own relay 
     await until('"Aparelhos" on screen', async () => (await screens()).length === 1 && await page.locator(`${S} .rr-dev`).isVisible())
     assert.equal((await snap())!.kind, 'first')
     assert.equal((await snap())!.head, 'Use este tether pelo celular')
-    assert.deepEqual([(await snap())!.server.open, (await snap())!.server.acts], [true, ['server-go']], 'the field and "Testar e ligar", never a disabled button')
+    assert.equal(existsSync(join(home, 'settings.json')) && /"extensions/.test(readFileSync(join(home, 'settings.json'), 'utf8')), false, 'a clean home: no setting turned the extension on')
+    assert.deepEqual([(await snap())!.keep?.acts, (await snap())!.server.open], [['keep-go', 'server-edit'], false], 'the Keep\'s relay is the choice')
+    assert.match((await snap())!.keep!.text, /^Relay da KeepO servidor que a Keep mantém: você não precisa configurar nada\.O relay não lê o que passa por ele/)
+    const keepGo = page.locator(`${S} button[data-rr="keep-go"]`)
+    assert.equal(await keepGo.isVisible(), true)
+    assert.equal(await keepGo.innerText(), 'Aceitar e ligar') // not clicked: it would reach the Keep's real relay
 
     // ---- 2. the server and the phone page, "Testar e ligar": on, and the sheet opens by itself ----
     console.log('step 2')
+    await page.locator(`${S} button[data-rr="server-edit"]`).click()
+    await until('the own server\'s form', async () => { const s = (await snap())!; return s.server.open && s.keep === undefined })
+    assert.deepEqual((await snap())!.server.acts, ['server-go', 'server-cancel'])
+    await page.locator(`${S} button[data-rr="server-cancel"]`).click()
+    await until('the Keep\'s relay again', async () => { const s = (await snap())!; return !s.server.open && s.keep !== undefined })
+    await page.locator(`${S} button[data-rr="server-edit"]`).click()
     await page.fill(`${S} input[data-field="server-url"]`, relay.url)
     await page.locator(`${S} .rr-more-web > summary`).click()
     await page.fill(`${S} input[data-field="server-web"]`, WEB)
