@@ -222,6 +222,13 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     assert.equal(second[0], first[0], 'it moved within the same desk')
     assert.equal((await rowTexts()).length, rowsBefore, 'the row still stays in the list')
 
+    // ---- 6c. the row of an issue whose tab is open carries the discreet mark; it goes out with the tab -----------------------------
+    const marked = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('.ip-list .ip-row')].filter((r: any) => { const m = r.querySelector('.ip-tabon'); return m && !m.hidden }).map((r: any) => r.dataset.id as string))
+    await until(async () => (await marked()).includes(dragId), 10_000, 'the mark on the row of the issue with a tab')
+    assert.deepEqual(await marked(), [dragId], 'no other row has the mark')
+    await page.evaluate(i => window.__tether.closePanel(i), dragTab)
+    await until(async () => (await marked()).length === 0, 10_000, 'the mark to go out when the tab closes')
+
     // ---- 7. workflows side ---------------------------------------------------------------------------------------------------------
     const deploy = (await wf({ op: 'save', text: '# Deploy seguro\nPara publicar sem susto\n- Rodar os testes antes\n- Avisar no canal\n- Conferir o log depois' })).data.workflow.id as string
     const review = (await wf({ op: 'save', text: '# Revisão\n- Pedir revisão de um par' })).data.workflow.id as string
