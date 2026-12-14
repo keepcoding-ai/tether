@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, type Stats } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { productPaneIdentities } from '../../app/shared/ext-catalog.ts'
@@ -153,6 +153,18 @@ export interface ExtensionFolderDeps {
 /** The registry as it was read, with its own text. */
 export interface Registry extends RegistryContent { text?: string }
 
+/** Two separators in any mix open a network or device path (`\\srv\x`, `//srv/x`, `\\?\UNC\..`, `\\.\..`). */
+export function isNetworkPath(path: string): boolean {
+  return /^[\\/]{2}/.test(path)
+}
+
+const NETWORK_FOLDER = 'Esta pasta está na rede, e uma extensão só se instala de uma pasta deste computador. Copie-a para cá e escolha a cópia.'
+
+/** Refuses before any disk access: the first lstat on a network path already opens a connection and may hand over the person's credentials. `resolve` too, since a rooted or relative path becomes UNC when the working folder is. */
+function refuseNetwork(path: string): void {
+  if (isNetworkPath(path) || isNetworkPath(resolve(path))) throw new InstallError(NETWORK_FOLDER)
+}
+
 export class ExtensionFolder {
   readonly base: string
   private readonly staging: string
@@ -178,6 +190,7 @@ export class ExtensionFolder {
 
   /** Whether a path is a folder (or a link to one, which `stage` refuses with its reason). */
   async isFolder(path: string): Promise<boolean> {
+    refuseNetwork(path)
     const s = await statOf(path)
     return s !== undefined && (s.isDirectory() || s.isSymbolicLink())
   }
@@ -186,6 +199,7 @@ export class ExtensionFolder {
 
   /** Copies a folder to the staging area and checks the copy. `as`: the id it has to be of (an update). */
   async stage(source: string, as?: string): Promise<Stage> {
+    refuseNetwork(source)
     const root = await statOf(source)
     if (!root) throw new InstallError('A pasta não existe mais.')
     if (root.isSymbolicLink()) throw new InstallError('Esta pasta é um atalho que leva para outro lugar. Escolha a pasta de verdade.')
