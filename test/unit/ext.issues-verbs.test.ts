@@ -19,7 +19,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ACTIVITY_LINES, DEFAULT_DESCRIPTION, PLAN_LEGEND, SECTION_LINES } from '../../extensions/issues/daemon/read-view.ts'
 import { ISSUE_REQUESTS, registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
-import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
+import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs, SUMMARY } from '../../extensions/issues/daemon/verbs.ts'
 import { OUTLINE_HELP } from '../../extensions/issues/outline-rules.ts'
 import { ARGS, type IssueEvent } from '../../extensions/issues/schema.ts'
 
@@ -103,10 +103,11 @@ describe('the input schemas come from ARGS', () => {
     assert.doesNotMatch((await call('read', { issue: 1 })).text, /conduct-issue/)
   })
 
-  test('the door instructions say the owner is the conductor and name the skill conduct-issue before the skill issue', () => {
-    assert.match(INSTRUCTIONS, /The owner of an issue is its conductor: it answers for the issue from start to end and closes it once approved/)
-    assert.match(INSTRUCTIONS, /When you own an issue, load the skill `conduct-issue` before anything else; the skill `issue` is the manual of the tools/)
-    assert.ok(INSTRUCTIONS.indexOf('conduct-issue') < INSTRUCTIONS.lastIndexOf('`issue`'))
+  test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {
+    assert.ok(SUMMARY.length <= 200, `${SUMMARY.length} chars`)
+    assert.match(SUMMARY, /Its owner is its conductor: if you own one, load skill tether:conduct-issue first\. Tools manual: tether:issue\./)
+    assert.match(INSTRUCTIONS, /The owner answers for the issue from start to end/)
+    assert.match(INSTRUCTIONS, /closes it once approved/)
   })
 
   test('the answer of create (to its owner) and of set (giving the issue to the caller) ends with the line of the conductor; nobody else gets it', async () => {

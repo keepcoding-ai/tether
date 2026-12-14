@@ -405,18 +405,16 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
 ]
 
-/** The door's instructions for the whole namespace: short, and never pushy. */
-/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
-export const SUMMARY = 'The subject you and the person work on together (owner, questions, plan, deliverables); load skill tether:issue.'
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut): the owner's role comes first. */
+export const SUMMARY = 'A subject you and the person work on together. Its owner is its conductor: if you own one, load skill tether:conduct-issue first. Tools manual: tether:issue.'
 
+/** The door's instructions for the whole namespace, after the summaries and only while they fit: short, and never pushy. */
 export const INSTRUCTIONS = [
   'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
   'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
   'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
-  'The owner of an issue is its conductor: it answers for the issue from start to end and closes it once approved.',
-  'It writes what the person wants, the deliverables with how to check them and the plan, and hands out the work (to the panes of its desk, or to its own subagents).',
-  'It checks the work itself and keeps the issue true at every step.',
-  'When you own an issue, load the skill `conduct-issue` before anything else; the skill `issue` is the manual of the tools.',
+  'The owner answers for the issue from start to end: it writes what the person wants, the deliverables with how to check them and the plan,',
+  'hands out the work (to the panes of its desk, or to its own subagents), checks it itself, keeps the issue true at every step and closes it once approved.',
   'Never put a secret in an issue.',
 ].join('\n')
 
