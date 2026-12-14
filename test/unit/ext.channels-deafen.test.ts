@@ -18,13 +18,14 @@ describe('deafen: the pure rules', () => {
     name: 'obra', owner: { kind: 'agent', id: 'a', name: 'alfa' },
     members: { a: { name: 'alfa', deafened: { since: 'x', by: 'user' } }, b: { name: 'bravo', deafened: { since: 'x', by: 'user' }, muted: { since: 'x', by: 'user' } }, c: { name: 'charlie' } },
   } as unknown as Channel
-  test('a deafened member does not speak (deafened before muted), a deafened owner does not command, only the person deafens', () => {
+  test('a deafened member does not speak (deafened before muted), a deafened owner does not command nor bring itself back', () => {
     assert.equal(sayRefusal('b', ch), 'deafened')
     assert.equal(sayRefusal('c', ch), undefined)
     assert.equal(moderateRefusal('a', ch), 'deafened')
     assert.equal(moderateRefusal('c', ch), 'not-owner')
     assert.equal(moderateRefusal(USER, ch), undefined)
-    assert.equal(deafenRefusal('a', ch, 'a'), 'not-moderator', 'never the agent itself, owner or not')
+    assert.equal(deafenRefusal('a', ch, 'a'), 'deafened', 'a deafened owner never brings itself back')
+    assert.equal(deafenRefusal('c', ch, 'b'), 'not-owner')
     assert.equal(deafenRefusal(USER, ch, 'z'), 'not-member')
     assert.equal(deafenRefusal(USER, ch, 'b'), undefined)
   })
@@ -116,12 +117,12 @@ describe('deafen: the fan-out over the real store', () => {
     assert.ok((await ch.unmute(USER, obra, 'B')).ok)
   })
 
-  test('a deafened owner commands nothing and never brings itself back; neither does any agent nor a cli client', async () => {
+  test('a deafened owner commands nothing and never brings itself back; neither does another member nor a cli client', async () => {
     assert.ok((await ch.deafen(USER, obra, 'A')).ok)
     const back = await ch.undeafen('A', obra, 'A')
-    assert.equal(back.ok ? 'ok' : back.error, 'not-moderator')
+    assert.equal(back.ok ? 'ok' : back.error, 'deafened')
     const byOther = await ch.undeafen('C', obra, 'A')
-    assert.equal(byOther.ok ? 'ok' : byOther.error, 'not-moderator')
+    assert.equal(byOther.ok ? 'ok' : byOther.error, 'not-owner')
     for (const r of [await ch.mute('A', obra, 'C'), await ch.remove('A', obra, 'C'), await ch.close('A', obra), await ch.rename('A', obra, 'outra'), await ch.say('A', obra, { body: 'mando eu' })]) {
       assert.equal(r.ok ? 'ok' : r.error, 'deafened')
     }
@@ -196,7 +197,7 @@ describe('deafen: the fan-out over the real store', () => {
     assert.ok(cancelled.includes(lineReceipt), 'the waiting line was taken out of the queue')
     assert.ok(cancelled.includes(requestReceipt), 'and the waiting request')
     assert.equal(ch.store.get(obra)!.polls?.[String(p.line.seq)]?.asked?.Q, undefined, 'it leaves `asked`: asked again on the return')
-    assert.match(to('Q').at(-1)!.msg.body, /você está fora da conversa de #obra até ser chamado de volta/)
+    assert.match(to('Q').at(-1)!.msg.body, /você foi ensurdecido em #obra por usuário: está fora da conversa até ser chamado de volta/)
 
     const mark = to('Q').length
     for (const body of ['segredo um', 'segredo dois']) assert.ok((await ch.say(USER, obra, { body })).ok)

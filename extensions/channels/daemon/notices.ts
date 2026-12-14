@@ -82,6 +82,8 @@ export const forgottenLine = (room: string, who: string): string => `${who} saiu
 export const removedLine = (room: string, who: string): string => `${who} foi tirado de #${room}`
 export const mutedLine = (room: string, who: string, by: string): string => `${who} foi calado em #${room} por ${by}`
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
+export const deafenedLine = (room: string, who: string, by: string): string => `${who} foi ensurdecido em #${room} por ${by}`
+export const undeafenedLine = (room: string, who: string, by: string): string => `${who} voltou a ouvir em #${room}, por ${by}`
 export const quietLine = (room: string, by: string): string => `Canal calado por ${by}: só a pessoa fala.`
 export const unquietLine = (_room: string): string => 'O canal volta a aceitar falas.'
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
@@ -149,9 +151,9 @@ const afarMark = (afar: boolean): string => (afar ? AFAR_MARK : '')
 export const removedNotice = (room: string, by: string, afar = false): string => `você foi tirado de #${room} por ${by}${afarMark(afar)}`
 export const mutedNotice = (room: string, by: string, afar = false): string => `você foi calado em #${room} por ${by}${afarMark(afar)}: continua ouvindo`
 export const unmutedNotice = (room: string, afar = false): string => `você pode falar de novo em #${room}${afarMark(afar)}`
-/** To the one the person deafened, once, at that moment: nothing of the conversation comes until she calls it back. */
-export const deafenedNotice = (room: string, afar = false): string =>
-  `você está fora da conversa de #${room} até ser chamado de volta${afarMark(afar)}: não recebe nem lê o que for dito, e não fala`
+/** To the one deafened, once, at that moment, saying by whom: nothing of the conversation comes until it is called back. */
+export const deafenedNotice = (room: string, by: string, afar = false): string =>
+  `você foi ensurdecido em #${room} por ${by}${afarMark(afar)}: está fora da conversa até ser chamado de volta, não recebe nem lê o que for dito, e não fala`
 /** The gap a deafening left, `HH:MM a HH:MM` (local); the delivery's `gap` attribute carries the same text. */
 export const gapText = (since: string | Date, until: string | Date): string => `${hourOf(since)} a ${hourOf(until)}`
 /** To the one called back: the gap, and never a word of what was said in it. */
