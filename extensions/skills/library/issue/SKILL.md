@@ -11,6 +11,8 @@ Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`
 
 A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
 
+Se você é o dono desta issue, carregue antes a skill `conduct-issue`: é lá que está quem o dono é e como ele age (o regente da issue). Esta skill é o manual das ferramentas.
+
 ## As ferramentas
 
 São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. A issue se nomeia pelo número (`12`, `#12`, `issue#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.

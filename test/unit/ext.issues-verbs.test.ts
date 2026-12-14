@@ -19,7 +19,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ACTIVITY_LINES, DEFAULT_DESCRIPTION, PLAN_LEGEND, SECTION_LINES } from '../../extensions/issues/daemon/read-view.ts'
 import { ISSUE_REQUESTS, registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
-import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
+import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs, SUMMARY } from '../../extensions/issues/daemon/verbs.ts'
 import { OUTLINE_HELP } from '../../extensions/issues/outline-rules.ts'
 import { ARGS, type IssueEvent } from '../../extensions/issues/schema.ts'
 
@@ -82,14 +82,50 @@ describe('the input schemas come from ARGS', () => {
     assert.throws(() => jsonSchemaOf(z.date()), /ZodDate/)
   })
 
-  test('the plan verb carries the outline format, and the door instructions are 3 to 5 short lines that do not push', () => {
+  test('the plan verb carries the outline format, and the door instructions are a few short lines that do not push', () => {
     const plan = ISSUE_VERBS.find((v) => v.name === 'plan')!
     assert.ok(plan.description.includes(OUTLINE_HELP))
     const ls = INSTRUCTIONS.split('\n')
-    assert.ok(ls.length >= 3 && ls.length <= 5, `${ls.length} lines`)
+    assert.ok(ls.length >= 3 && ls.length <= 8, `${ls.length} lines`)
     assert.ok(ls.every((l) => l.length <= 170), 'short')
     assert.match(INSTRUCTIONS, /only when the person asks/)
     assert.doesNotMatch(INSTRUCTIONS, /WITHOUT BEING ASKED|ALWAYS|MUST/)
+  })
+
+  test('the plain read and the whole-issue read (`all`) of an open issue end with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const { call } = await bench()
+    await call('create', { title: 'A', plan: 'Marco\n  um', deliverables: [{ text: 'x', how: 'y' }] })
+    assert.equal(lines(await call('read', { issue: 1 })).at(-1), LINE)
+    assert.doesNotMatch((await call('read', { issue: 1 }, BIA)).text, /conduct-issue/)
+    assert.equal(lines(await call('read', { issue: 1, all: true })).at(-1), LINE)
+    assert.doesNotMatch((await call('read', { issue: 1, all: true }, BIA)).text, /conduct-issue/)
+    for (const args of [{ item: 'p1' }, { section: 'plan' }, { activity: true }]) assert.doesNotMatch((await call('read', { issue: 1, ...args })).text, /conduct-issue/, JSON.stringify(args))
+    await call('close', { issue: 1 })
+    assert.doesNotMatch((await call('read', { issue: 1 })).text, /conduct-issue/)
+    assert.doesNotMatch((await call('read', { issue: 1, all: true })).text, /conduct-issue/)
+  })
+
+  test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {
+    assert.ok(SUMMARY.length <= 200, `${SUMMARY.length} chars`)
+    assert.match(SUMMARY, /If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual\./)
+    assert.match(INSTRUCTIONS, /The owner answers for the issue from start to end/)
+    assert.match(INSTRUCTIONS, /closes it once approved/)
+  })
+
+  test('the answer of create (to its owner) and of set (giving the issue to the caller) ends with the line of the conductor; nobody else gets it', async () => {
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const { call } = await bench()
+    const mine = await call('create', { title: 'A' })
+    assert.equal(lines(mine).at(-1), LINE)
+    const given = await call('create', { title: 'B', owner: 'bia' })
+    assert.doesNotMatch(given.text, /conduct-issue/)
+    const toMe = await call('set', { issue: 2, owner: 'ana' })
+    assert.equal(lines(toMe).at(-1), LINE)
+    const toOther = await call('set', { issue: 1, owner: 'bia' })
+    assert.doesNotMatch(toOther.text, /conduct-issue/)
+    const retitle = await call('set', { issue: 2, title: 'B2' })
+    assert.doesNotMatch(retitle.text, /conduct-issue/)
   })
 })
 

@@ -51,10 +51,13 @@ const IDS_IN_TEXT = 8
 const IDS_IN_DATA = 50
 const ENTRIES_IN_TEXT = 4
 
+/** The last line of an answer that makes the caller the owner: the role comes with the issue. */
+const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+
 const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
 
 /** What an act answers: what changed (the activity's own words), the items it touched, the revision. */
-function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbResult {
+function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: string): VerbResult {
   const { summary: s } = o
   const items = o.items.map((i) => i.id)
   const entries = o.entries.slice(0, ENTRIES_IN_TEXT).map((e) => cut(oneLine(e.text), 200))
@@ -63,6 +66,7 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbRes
     `${named(s)} · rev ${o.rev}: ${changed}.`,
     ...items.length > 0 ? [`Itens: ${items.slice(0, IDS_IN_TEXT).join(', ')}${items.length > IDS_IN_TEXT ? ` e mais ${items.length - IDS_IN_TEXT}` : ''}.`] : [],
     ...o.removed.length > 0 ? [`Tirados: ${o.removed.join(', ')}.`] : [],
+    ...tail ? [tail] : [],
   ]
   return ok(lines.join('\n'), {
     issue: s.id, number: s.number, stage: s.stage, rev: o.rev, acted: o.acted, items: items.slice(0, IDS_IN_DATA), ...items.length > IDS_IN_DATA ? { itemsMore: items.length - IDS_IN_DATA } : {},
@@ -113,13 +117,16 @@ function listAnswer(page: ListPage): VerbResult {
   return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, hibernated: page.hibernated ?? 0, broken: page.broken })
 }
 
-async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
+/** The line that brings the role back, for the owner of an open issue, at the end of the plain read and of the whole-issue read only. */
+const conductorTail = (s: Pick<Summary, 'owner' | 'stage'>, by: Who): string => (s.owner === by.id && s.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : '')
+
+async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
   const extras = await ops.readExtras(ctx, doc.summary, doc)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
+    return ok(`${fullRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
@@ -139,7 +146,8 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
     parts.push(`Atividade (a mais nova primeiro):\n${activityText(entries)}`)
     data.activity = entries
   }
-  if (parts.length === 0) return ok(defaultRead(doc, channel, extras), data)
+  // The plain read is what an owner makes when it comes back (after a compaction): the role comes with it.
+  if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
@@ -162,7 +170,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['title'],
     async run(ctx, by, a) {
       const o = await ops.createIssue(ctx, by, a)
-      return answer(o, { url: issueUrl(o.summary.id) })
+      return answer(o, { url: issueUrl(o.summary.id) }, o.summary.owner === by.id ? CONDUCTOR_LINE : undefined)
     },
   }),
   verb({
@@ -190,7 +198,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     },
     positional: ['issue', 'item'],
     textComplete: true,
-    run: (ctx, _by, a) => readVerb(ctx, a),
+    run: (ctx, by, a) => readVerb(ctx, by, a),
   }),
   verb({
     name: 'set',
@@ -201,7 +209,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },
     positional: ['issue'],
-    async run(ctx, by, a) { return answer(await ops.setProperties(ctx, by, a)) },
+    async run(ctx, by, a) {
+      const o = await ops.setProperties(ctx, by, a)
+      return answer(o, {}, o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? CONDUCTOR_LINE : undefined)
+    },
   }),
   verb({
     name: 'channel',
@@ -397,15 +408,17 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
 ]
 
-/** The door's instructions for the whole namespace: short, and never pushy. */
-/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
-export const SUMMARY = 'The subject you and the person work on together (owner, questions, plan, deliverables); load skill tether:issue.'
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut): the owner's role comes first. */
+export const SUMMARY = 'A living work you and the person share. If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual.'
 
+/** The door's instructions for the whole namespace, after the summaries and only while they fit: short, and never pushy. */
 export const INSTRUCTIONS = [
   'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
   'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
   'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
-  'Never put a secret in an issue. The skill `issue` has the step by step.',
+  'The owner answers for the issue from start to end: it writes what the person wants, the deliverables with how to check them and the plan,',
+  'hands out the work (to the panes of its desk, or to its own subagents), checks it itself, keeps the issue true at every step and closes it once approved.',
+  'Never put a secret in an issue.',
 ].join('\n')
 
 // ---- registration ------------------------------------------------------------------------------

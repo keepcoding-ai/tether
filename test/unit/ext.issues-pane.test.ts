@@ -9,6 +9,7 @@ import { addDeliverables, askQuestion, deliver } from '../../extensions/issues/i
 import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
 import { IssuePane, type IssueHost, type MarkdownReader } from '../../extensions/issues/renderer/issue-pane.ts'
 import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules.ts'
+import { viewOf } from '../../extensions/issues/renderer/flip-rules.ts'
 import { issueTab, issueTabView, TabWatch } from '../../extensions/issues/renderer/tabs.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
 import type { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
@@ -407,10 +408,11 @@ describe('folds and the tab', () => {
 
 describe('the tab strip', () => {
   test('the count is what waits for the person; none, no mark', () => {
-    assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: '2 coisas esperam por você' }])
+    assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: 'com você: 2 coisas esperam' }])
     assert.equal(issueTabView('Planta', { withYou: 0 }).marks, undefined)
     assert.equal(issueTabView(undefined, undefined).title, 'Issue')
     assert.equal(issueTabView('x', undefined).icon, 'flag')
+    assert.equal(issueTabView('x', undefined, 'channel').icon, 'chats-circle', 'the chip follows the flip')
   })
 
   test('one client listener serves every tab: only the tabs of the issue are called', () => {
@@ -425,7 +427,8 @@ describe('the tab strip', () => {
     a.length = 0
     watch.told('i_a')
     assert.deepEqual(a, ['a2'])
-    const tab = issueTab({ summary: () => ({ withYou: 3 }) as never, watch: (id, f) => watch.watch(id, f), close: () => {} })
+    const tab = issueTab({ summary: () => ({ withYou: 3 }) as never, view: (params) => viewOf(params), watch: (id, f) => watch.watch(id, f), close: () => {} })
     assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: {} }).marks?.length, 1)
+    assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: { view: 'channel' } }).icon, 'chats-circle')
   })
 })

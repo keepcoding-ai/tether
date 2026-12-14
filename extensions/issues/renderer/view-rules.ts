@@ -51,11 +51,14 @@ export type HeaderPart =
   /** "com você: 2 perguntas, 1 entrega"; `count` is the short form for a narrow tab. */
   | { kind: 'with-you'; text: string; count: number }
   /** "<dono> faz: <agora>", `more` the other leaves being done. */
-  | { kind: 'doing'; who: string; text: string; more: number; title: string }
+  | { kind: 'doing'; who: string; whoId?: string; text: string; more: number; title: string }
   /** The issue is for an agent, who has deliveries to check: "Rita confere 2 entregas". */
-  | { kind: 'checking'; who: string; text: string }
+  | { kind: 'checking'; who: string; whoId: string; text: string }
   | { kind: 'idle'; text: string }
-  | { kind: 'closed'; text: string; aval: string }
+  /** The issue rests: "Parada: ninguém mexe nela até voltar." */
+  | { kind: 'paused'; text: string }
+  /** "Encerrada por <dono> com o seu aval"; no `who`: the issue had no owner. */
+  | { kind: 'closed'; who?: string; whoId?: string; aval: string }
 
 export interface HeaderView {
   title: string
@@ -63,8 +66,18 @@ export interface HeaderView {
   hasDescription: boolean
   /** Empty in the light form: there the properties bar is all the header holds besides the title. */
   parts: HeaderPart[]
-  /** The strip of a closed issue, with the act that brings it back. */
-  strip?: { text: string; act: { id: 'reopen'; label: string } }
+  /** The strip under the header of an issue that is closed or rests, with the act that brings it back. `more`: the pause's reason and age. */
+  strip?: StripView
+}
+
+export interface StripView { icon: 'check-circle' | 'pause-circle' | 'moon'; text: string; more?: string; act: { id: 'reopen' | 'resume'; label: string } }
+
+const PAUSED_LINE: Record<PauseKind, string> = { suspended: 'Parada: ninguém mexe nela até voltar.', hibernated: 'Dormindo: ninguém mexe nela até voltar.' }
+const PAUSED_STRIP: Record<PauseKind, string> = { suspended: 'Suspensa. O dono parou onde estava.', hibernated: 'Hibernada. Fica na lista de hibernadas até você chamar.' }
+
+/** The first thing that waits for the person, as "com você" names it: the oldest open question, else the first delivery she has to check. */
+export function firstWaiting(doc: IssueDocument): string | undefined {
+  return doc.questions.find((q) => q.state === 'open')?.id ?? (doc.summary.to === USER ? doc.deliverables.find((d) => d.state === 'delivered')?.id : undefined)
 }
 
 /** What the issue is doing now, as its tab says it ("<dono> faz: <agora>", `more` the other leaves being done); undefined when nothing is. */
@@ -73,14 +86,22 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
   return { who: s.owner ? nameOf(s.owner, s.ownerName) : '', text: s.now, more: s.counts.doing - 1 }
 }
 
-export function headerOf(doc: IssueDocument): HeaderView {
+/** `now`: the moment, for the age of a pause (it comes from the caller). */
+export function headerOf(doc: IssueDocument, now: number): HeaderView {
   const s = doc.summary
   const light = isLight(doc)
   const head: HeaderView = { title: s.title, light, hasDescription: doc.description.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
-    head.strip = { text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
-    if (!light) head.parts.push({ kind: 'closed', text: 'Encerrada', aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
+    head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'reopen' } }
+    if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
     return head
+  }
+  const pause = s.pause
+  if (pause) {
+    head.strip = {
+      icon: pause.kind === 'suspended' ? 'pause-circle' : 'moon', text: PAUSED_STRIP[pause.kind],
+      more: [...(pause.reason ? [pause.reason] : []), ageWords(pause.at, now)].join(' · '), act: { id: 'resume', label: 'Retomar' },
+    }
   }
   if (light) return head
   const deliveries = s.to === USER ? s.delivered : 0
@@ -88,11 +109,12 @@ export function headerOf(doc: IssueDocument): HeaderView {
     const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
     head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
   }
+  if (pause) { head.parts.push({ kind: 'paused', text: PAUSED_LINE[pause.kind] }); return head }
   const doing = nowOf(s)
-  if (doing) head.parts.push({ kind: 'doing', who: doing.who, text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
+  if (doing) head.parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
   if (s.to !== USER && s.delivered > 0) {
     const who = nameOf(s.to, s.toName)
-    head.parts.push({ kind: 'checking', who, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
+    head.parts.push({ kind: 'checking', who, whoId: s.to, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
   }
   if (head.parts.length === 0) head.parts.push({ kind: 'idle', text: 'Nada em curso.' })
   return head
@@ -105,13 +127,16 @@ export type PropValue =
   | { kind: 'agent'; id: string; name: string }
   | { kind: 'tags'; tags: string[] }
   | { kind: 'date'; iso: string }
-  /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`. */
-  | { kind: 'channel'; id: string; word: string }
-  /** The desk the issue lives in: `word` is its name, "sem mesa" (none) or "mesa removida" (the id no longer exists). */
-  | { kind: 'desk'; id?: string; word: string }
+  /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`; no `id`: tied to none (the bar offers to tie one). */
+  | { kind: 'channel'; id?: string; word: string }
+  /** The desk the issue lives in: `word` is its name or "mesa removida" (the id no longer exists). */
+  | { kind: 'desk'; id: string; word: string }
+  /** The issue's rules, counted ("3 regras, 1 desvio"). */
+  | { kind: 'workflow'; text: string }
 
 export interface PropView {
-  key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed'
+  key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed' | 'workflow'
+  /** The name the table gives it: the model's own (English, like the stages and the section heads). */
   label: string
   tip?: string
   /** On the bar while it is folded; the others only in the table the bar opens. */
@@ -119,26 +144,45 @@ export interface PropView {
   value: PropValue
 }
 
-/** The properties of the issue, in the order the bar and the table show them; one with no value is not there. */
+/** The word of the channel property when the issue is tied to none: the bar's way to tie one. */
+export const NO_CHANNEL_WORD = 'associar ou criar canal'
+
 /** The bar's value for the issue's desk: its name, "sem mesa" when it has none, "mesa removida" when its id is no desk any more. */
 export function deskWord(id: string | undefined, name: string | undefined): string {
   return id === undefined ? 'sem mesa' : name ?? 'mesa removida'
 }
 
-export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined): PropView[] {
-  const out: PropView[] = [{ key: 'state', label: 'estado', main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
-  if (summary.owner) out.push({ key: 'owner', label: 'dono', tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
-  out.push({ key: 'to', label: 'para', tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
-  if (summary.channel) {
-    const word = channelWord(summary.channel, channelOf?.(summary.channel))
-    out.push({ key: 'channel', label: 'canal', tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word } })
-  }
-  out.push({ key: 'desk', label: 'mesa', tip: 'a mesa em que a issue vive', main: true, value: { kind: 'desk', ...(summary.desk ? { id: summary.desk } : {}), word: deskWord(summary.desk, summary.desk ? deskNameOf?.(summary.desk) : undefined) } })
-  out.push({ key: 'openedBy', label: 'aberta por', main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
-  if (summary.tags.length > 0) out.push({ key: 'tags', label: 'etiquetas', main: false, value: { kind: 'tags', tags: summary.tags } })
-  out.push({ key: 'opened', label: 'aberta', main: false, value: { kind: 'date', iso: summary.created } })
-  out.push({ key: 'changed', label: 'alterada', main: false, value: { kind: 'date', iso: summary.updated } })
+/**
+ * The properties of the issue, in the order the table shows them (the drawing's: state, owner, to, channel, opened-by, tags, opened,
+ * changed, workflow, desk); one with no value is not there (an issue in no desk has no desk row), except the channel, which offers to tie one. The folded bar shows the
+ * `main` ones: state, owner, to, channel. `workflow` is the counted rules of the document, when it has any.
+ */
+export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined, workflow?: string): PropView[] {
+  const out: PropView[] = [{ key: 'state', label: 'state', main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
+  if (summary.owner) out.push({ key: 'owner', label: 'owner', tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
+  out.push({ key: 'to', label: 'to', tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
+  out.push(summary.channel
+    ? { key: 'channel', label: 'channel', tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word: channelWord(summary.channel, channelOf?.(summary.channel)) } }
+    : { key: 'channel', label: 'channel', tip: 'a issue não está em nenhum canal', main: true, value: { kind: 'channel', word: NO_CHANNEL_WORD } })
+  out.push({ key: 'openedBy', label: 'opened-by', main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
+  if (summary.tags.length > 0) out.push({ key: 'tags', label: 'tags', main: false, value: { kind: 'tags', tags: summary.tags } })
+  out.push({ key: 'opened', label: 'opened', main: false, value: { kind: 'date', iso: summary.created } })
+  out.push({ key: 'changed', label: 'changed', main: false, value: { kind: 'date', iso: summary.updated } })
+  if (workflow) out.push({ key: 'workflow', label: 'workflow', tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'workflow', text: workflow } })
+  if (summary.desk) out.push({ key: 'desk', label: 'desk', tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', id: summary.desk, word: deskWord(summary.desk, deskNameOf?.(summary.desk)) } })
   return out
+}
+
+/**
+ * How many of the folded bar's values fit, whole, in `room` px: they leave from the last to the first, and while any is left out the
+ * "+N" (`more` px wide) takes its place at the end. The first value always stays (it is the one that may be cut). `gap` is the bar's.
+ */
+export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number): number {
+  const total = (n: number): number => widths.slice(0, n).reduce((a, w) => a + w, 0) + Math.max(0, n - 1) * gap
+  if (total(widths.length) <= room) return widths.length
+  let n = widths.length - 1
+  while (n > 1 && total(n) + gap + more > room) n--
+  return Math.max(1, n)
 }
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']

@@ -3,6 +3,7 @@
 import { EditorSelection } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import type { WidgetKit } from './decorate.ts'
+import { FRONTMATTER_LABEL } from './frontmatter-label.ts'
 import { linkKindOf, taskToggle, type MdFrontmatterModel, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
 
 export interface WidgetHost {
@@ -208,8 +209,7 @@ class TableWidget extends WidgetType {
   }
 }
 
-/** The name the header bar gives the frontmatter. */
-export const FRONTMATTER_LABEL = 'Propriedades'
+export { FRONTMATTER_LABEL }
 
 /**
  * The frontmatter's header bar, one block widget in both states: a chevron (▸ the option folds, ▾ it does not), the

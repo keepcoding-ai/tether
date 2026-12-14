@@ -14,6 +14,7 @@ Este doc mostra **como** uma barra de guia e o seu ⋯ ficam de acordo no códig
 - `barRowsOf(o)` (`app/renderer/bar-menu-rows.ts`) monta as linhas da barra: primeiro as próprias, depois as do menu da guia, por `barMenuRows`. Uma linha da guia com o mesmo `id` de uma linha própria aparece uma vez só, no lugar da própria. As linhas da guia entram **sem** o seu `pin`, exceto o Espiar (`tab.peek`).
 - `barStrip(linhas, gravado, superfície)` resolve os alfinetes dessas linhas contra o que está gravado (`menuTree` + `stateFor`) e devolve `strip`, os botões a desenhar, e `preset`, os pré-fixados. Todo item fixado vira um botão com o ícone e o `run` da própria linha do menu.
 - `ActionBar.preset()` devolve os pré-fixados que a barra resolveu no último `refresh`.
+- `homes` leva o botão de um alfinete para outro lugar do mesmo cabeçalho, pelo id da linha. A issue usa isso para o sinal de copiar o link, ao lado do título: a linha `issues.copy-link` nasce fixada (`pin: 'icon'`), e soltar o alfinete tira o sinal. Linha, marcas, menu do alfinete e ⋯ continuam sendo os da barra.
 
 ## O menu ⋯
 
@@ -29,7 +30,7 @@ Este doc mostra **como** uma barra de guia e o seu ⋯ ficam de acordo no códig
   - `pane-header`;
   - `ext:note:note-strip`, `ext:boards:board`, `ext:issues:issue`;
   - `ext:channels:pane-bar`.
-- **O padrão:** enquanto a pessoa não gravou nada na superfície, valem os `pin` que as linhas declaram (`presetPins`). No menu da guia, só o **Espiar** fica fixado por padrão. **Link** (`pane.copy-link`) e **fechar** (`pane.close`, `tab.close`) não ficam, a não ser que sejam linhas próprias da barra (o link e o ✕ da barra do navegador).
+- **O padrão:** enquanto a pessoa não gravou nada na superfície, valem os `pin` que as linhas declaram (`presetPins`). No menu da guia, só o **Espiar** fica fixado por padrão (na barra da issue não: `headTabRows`, em `extensions/issues/renderer/flip-rules.ts`, entrega a linha sem o alfinete, e ele fica no ⋯). **Link** (`pane.copy-link`) e **fechar** (`pane.close`, `tab.close`) não ficam, a não ser que sejam linhas próprias da barra (o link e o ✕ da barra do navegador).
 - **O gravado prevalece:** os alfinetes gravados vêm primeiro, na ordem deles (`stateFor`: superfície, depois `'*'`), e depois os do padrão que a pessoa não tirou. O que ela tirou fica em `unpinned` e continua fora: se tirou o Espiar, ele não volta.
 - O nível da superfície (`fixo`, `marcar`, `ajustar`, `completo`) decide se ela aceita alfinete. Sem alfinete, vale só o padrão.
 

@@ -66,6 +66,12 @@ export interface ActionBarOptions {
   groupRows?(id: string): ContextMenuRow[] | undefined
   /** Buttons of the host that stand right before the "⋮", after the pins, and never give way (the board's pins of a tab strip). */
   beforeMore?: readonly HTMLElement[]
+  /**
+   * Pins drawn elsewhere in the same header, by id: the element the pin's button goes into (an issue's link sign, beside its title).
+   * Only the place differs: the row, the marks, the pin's menu and the "⋮" are the bar's own, and unpinning takes the button away. Such a
+   * pin takes no room of the bar and never gives way. An element given here holds nothing but these buttons.
+   */
+  homes?: Readonly<Record<string, HTMLElement>>
   /** The bar was drawn again (its buttons are new): a header that sets `room` shares the room again. */
   onRefresh?(): void
 }
@@ -147,6 +153,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   let pins: TreeStripPin<ContextMenuItem>[] = []
   let preset: Pin[] = []
   const buttons = new Map<string, HTMLButtonElement>()
+  /** The buttons that stand in a `homes` element. */
+  const housed = new Map<string, HTMLButtonElement>()
+  const homes = new Set(Object.values(o.homes ?? {}))
   const sp = document.createElement('span'); sp.className = 'ab-sp'
 
   const button = (p: TreeStripPin<ContextMenuItem>): HTMLButtonElement => {
@@ -222,7 +231,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const t0 = performance.now()
     barStats.refreshes++
     const active = document.activeElement
-    const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
+    const focusKey = active instanceof HTMLElement && (bar.contains(active) || [...homes].some(h => h.contains(active))) ? (active === more ? '' : active.dataset.id) : undefined
     barStats.entries++
     const walks = barStats.agentWalks
     const entries = barRowsOf(o)
@@ -237,10 +246,13 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const t2 = performance.now()
     noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
     barStats.noteMs += performance.now() - t2
-    const { left, right } = barLayout(resolved.strip)
+    const { left, right } = barLayout(resolved.strip.filter(p => !o.homes?.[p.id]))
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
+    housed.clear()
+    for (const p of resolved.strip) if (o.homes?.[p.id]) housed.set(p.id, button(p))
+    for (const h of homes) h.replaceChildren(...[...housed].filter(([id]) => o.homes![id] === h).map(([, b]) => b))
     bar.classList.toggle('ab-has-left', left.length > 0)
     // New buttons show whole: the marks of the last fit no longer hold (fit() sets them again when the bar is seen).
     bar.classList.remove('ab-tight')
@@ -250,7 +262,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     fit()
     barStats.fitMs += performance.now() - t3
     if (focusKey !== undefined) {
-      const target = focusKey === '' ? more : buttons.get(focusKey)
+      const target = focusKey === '' ? more : buttons.get(focusKey) ?? housed.get(focusKey)
       if (target && !target.hidden) target.focus()
     }
     barStats.refreshMs += performance.now() - t0

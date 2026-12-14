@@ -1,7 +1,7 @@
 // E2E of the issue's desk in the REAL app: a tetherd in this process on a private home and pipe with the real for-agents, channels and
 // issues daemon sides, a fake `claude` agent (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window.
 // Nothing touches the person's tether. What is proven here is what only the app shows:
-//   1. an issue the agent opens takes the desk of its pane (once); one the person opens has none ("sem mesa" on the bar);
+//   1. an issue the agent opens takes the desk of its pane (once); one the person opens has none (no desk row in Propriedades);
 //   2. the bar shows the desk's name and follows a rename; "Levar para uma mesa…" (a picker of the desks) moves the issue,
 //      "Tirar da mesa" (only while it is in one) takes it out; the daemon's record says so each time;
 //   3. the verb `desk` as the agent does the same and the bar follows; an unknown id is refused naming the id;
@@ -189,8 +189,10 @@ test('issue desk: the agent\'s default, the bar, the ⋯ rows, the verb, a renam
     await follow(`tether://issue/${personMade.summary.id}`)
     await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), personMade.summary.id)
     const pane = bar('Da pessoa')
-    await word(pane).waitFor()
-    assert.equal(await word(pane).innerText(), 'sem mesa')
+    // The desk is a row of the open table; an issue in no desk has no such row.
+    await pane.locator('.is-pb-x').click()
+    await pane.locator('.is-prr').first().waitFor()
+    assert.equal(await word(pane).count(), 0, 'no desk, no row')
     assert.deepEqual(await deskMenu(pane), ['Levar para uma mesa…'], 'no desk: only the way in')
     await page.locator('#ctx-menu li', { hasText: 'Levar para uma mesa…' }).click()
     await page.locator('dialog.picker[open]').waitFor()
@@ -208,7 +210,7 @@ test('issue desk: the agent\'s default, the bar, the ⋯ rows, the verb, a renam
     // Tirar da mesa.
     await pane.locator('.ab-more').first().click()
     await page.locator('#ctx-menu li', { hasText: 'Tirar da mesa' }).click()
-    await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-desk')?.textContent === 'sem mesa')
+    await page.waitForFunction(() => document.querySelector('.is-pane .is-prr') !== null && document.querySelector('.is-pane .is-pr.is-desk') === null)
     assert.equal(await deskOfIssue(personMade.summary.number), undefined)
     assert.deepEqual(await deskMenu(pane), ['Levar para uma mesa…'])
     await page.keyboard.press('Escape')
@@ -222,7 +224,7 @@ test('issue desk: the agent\'s default, the bar, the ⋯ rows, the verb, a renam
     assert.equal(await deskOfIssue(personMade.summary.number), desk2, 'a refused desk changes nothing')
     const out = await asDona('desk', { issue: personMade.summary.number, desk: '' })
     assert.equal(out.desk, '')
-    await until(async () => (await word(pane).innerText()) === 'sem mesa', 10_000, 'the bar to follow the verb taking it out')
+    await until(async () => (await word(pane).count()) === 0, 10_000, 'the bar to follow the verb taking it out')
     await asDona('desk', { issue: personMade.summary.number, desk: desk2 })
     await until(async () => (await word(pane).innerText()) === 'Obra velha', 10_000, 'the desk again')
     assert.equal(nameOfDesk(desk2), 'Obra velha')
