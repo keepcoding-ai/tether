@@ -46,3 +46,18 @@ Tamanhos, cantos, sombra e fundo abaixo são medidas; a coluna "Como fecha" vem 
 - **Altura do cabeçalho**: 26px (gaveta) contra 44px (cartões).
 - **Esc**: no cartão acoplado, Esc fecha só na faixa e no rodapé; no modal, em qualquer parte fora do conteúdo.
 - **Véu**: gaveta, nenhum véu (mesa de baixo visível e inerte); modal, 45%; acoplado, nenhum; visualizador, 55%.
+
+## Depois: o popup único (`popup-head.ts`, `popup.css`)
+
+Os seis agora usam o mesmo componente (`popupClose` em `app/renderer/popup-head.ts`: um botão com `<kbd>tecla</kbd>` e ✕ dentro, a tecla antes do ✕; sem tecla, só ✕) e o mesmo CSS (`app/renderer/popup.css`: `.pop-frame` com cantos de 10px, `--drawer-shadow` e `--bg-2`; `.pop-head` de 34px). O botão azul "Fechar" e o ✕ solto de 30px saíram; a tecla saiu do rodapé. Clicar no botão e apertar a tecla chamam o mesmo fechar. Capturas novas em `C:/atrium/.tmp/auditoria/popups/depois/`.
+
+| # | Popup | Usa | Tecla dentro do botão | Captura |
+|---|---|---|---|---|
+| 1 | Gaveta | `desk-set.ts` (`.popup-head.pop-head`, `.pop-frame`) | a da gaveta (F3 na captura) | `depois/01-gaveta-f3.png` |
+| 2 | Espiar slot sem guia | `peek.ts` (`.peek-head.pop-head`) | o atalho `peek.close` | `depois/04-espiar-slot-sem-guia.png` |
+| 3 | Espiar tab de terminal fora de vista | `peek.ts` | idem | `depois/02-quickview-guia-modal.png` |
+| 4 | Tela de sistema no cartão | `peek.ts` | idem | `depois/05-tela-de-sistema-no-cartao.png` |
+| 5 | Quickview acoplado | `peek.ts` (`.qv-head.pop-head`) | `Esc` (o cartão grande mostra o atalho, porque o Esc só o reduz) | `depois/03-quickview-acoplado.png` |
+| 6 | Visualizador de imagem do canal | `viewer.ts` (`.ch-vh.pop-head`, `.ch-vbox.pop-frame`) | `Esc` | sem captura; fechado pelo botão em `app.channels-attach-drop` |
+
+Fica como estava, de propósito: a pílula "‹ Mesa 1" da gaveta e os botões "Abrir nesta mesa", "Ir até a guia" e Ampliar continuam à esquerda do fechar; o rodapé do cartão grande ainda diz "Esc reduz" (o que o Esc faz, não como fechar).
