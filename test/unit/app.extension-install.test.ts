@@ -127,6 +127,13 @@ describe('the steps', () => {
     assert.deepEqual(none.did, ['pick'])
   })
 
+  test('a card that could not be shown drops the copy, and says so', async () => {
+    const f = flow({ inspect: [seen] })
+    ;(f.flow as unknown as { host: InstallFlowHost }).host.ask = () => Promise.reject(new Error('sem janela'))
+    assert.match((await f.flow.install('C:\\x'))!.text, /sem janela/)
+    assert.equal(f.did.at(-1), 'cancel t')
+  })
+
   test('a folder given beforehand only saves picking it', async () => {
     const f = flow({ inspect: [seen] })
     await f.flow.install('C:\\y')

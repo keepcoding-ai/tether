@@ -373,7 +373,7 @@ export interface DoorAttention {
 /** A question to the person as an extension asks it in-process: the card's item without its id, kind and slot. */
 export type PersonQuestion = Pick<AskWireItem, 'title' | 'body' | 'options' | 'defaultOption' | 'actions' | 'advanced'>
 
-/** The core's corner card (src/daemon/ask.ts), for an extension that asks on behalf of an agent. */
+/** The person: the core's corner card (src/daemon/ask.ts), for an extension that asks on behalf of an agent, and the decisions that are hers alone. */
 export interface DoorPerson {
   /**
    * Asks the person on behalf of `slotId` (the card draws that agent's identity) and resolves with what she did. Nothing is
@@ -381,6 +381,16 @@ export interface DoorPerson {
    * Rejects when the door has no queue (a satellite, a door without `ask`) or the agent already has too many items open.
    */
   ask(slotId: string, question: PersonQuestion): Promise<AskAnswer>
+  /**
+   * A question only the person can answer is on her screen now (the app's, e.g. installing an extension): who can act on this
+   * machine for an agent (the mouse, the keys, a control pressed by any other way) refuses every act while it is true.
+   */
+  deciding(): boolean
+  /**
+   * One is opening: `deciding()` is true already, and the question shows only after `settle` resolves, so it resolves when no
+   * act this extension started is under way. Over the core's deadline (DECISION_SETTLE_MS), or rejecting, there is no question.
+   */
+  onDeciding(settle: () => void | Promise<void>): IDisposable
 }
 
 // ---- 7. per-object data ----------------------------------------------------------------------

@@ -8,8 +8,11 @@
 //   extensions:outside-revert   swaps the version installed and the one before it
 //   extensions:outside-remove   takes it out: its folder to the trash, its settings and the place of its panes kept
 // The acts run one at a time, in the order they came. Nothing runs while nobody asks, but for the cleaning of a start.
+// Only the person answers a card: it exists under a hold (decision-hold.ts) that keeps every agent off this machine from before
+// it shows until it is answered, dropped or gone with its page. No hold, no card; a hold that fell meanwhile, no installing.
 // No Electron import: main.ts passes ipcMain and the trash in.
 import { isAbsolute, resolve } from 'node:path'
+import type { DecisionGuard, DecisionHold } from './decision-hold.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { cardOf, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
 import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
@@ -25,6 +28,8 @@ export interface ExtensionInstallDeps {
   /** The ids of the product. */
   taken: Iterable<string>
   trash(path: string): Promise<void>
+  /** Keeps the agents off this machine while a card is on screen. */
+  guard: DecisionGuard
   /** Turns it on or off for the next start as its switch does, over `nextCatalog`; answers whether it is as asked. */
   choose(id: string, on: boolean): boolean
   /**
@@ -36,6 +41,8 @@ export interface ExtensionInstallDeps {
 }
 
 const STALE = 'Esta confirmação já foi usada ou perdeu a validade. Escolha a pasta de novo.'
+const NO_HOLD = 'Não abri a confirmação: não consegui impedir que os agentes usem este computador enquanto você decide. Espere um pouco e tente de novo; se continuar, use "Reiniciar o tetherd…" no menu do app.'
+const HOLD_LOST = 'Nada foi instalado: a ligação com o tetherd caiu enquanto você decidia. Escolha a pasta de novo.'
 const STILL_OFF = 'ela ficou desligada, porque o settings.json tem erros e não pôde ser gravado. Corrija-o e ligue a extensão aqui.'
 
 export class ExtensionInstall {
@@ -46,8 +53,8 @@ export class ExtensionInstall {
   private readonly session = new Map<string, string>()
   /** What changed since: the manifest the next start will have of it, or nothing. */
   private readonly changed = new Map<string, ExtensionManifest | undefined>()
-  /** The copy on the person's screen, and the build it was compared with. */
-  private shown: { staged: StagedExtension; from?: string } | undefined
+  /** The copy on the person's screen, the build it was compared with, and what keeps the agents out meanwhile. */
+  private shown: { staged: StagedExtension; from?: string; hold: DecisionHold } | undefined
   private last: Promise<unknown> = Promise.resolve()
   private begun = false
   /** What the connected tetherd started with; null once the cleaning it was waited for is done. */
@@ -97,6 +104,9 @@ export class ExtensionInstall {
     if (!this.changed.size) return catalog
     return [...catalog.filter(m => !this.changed.has(m.id)), ...[...this.changed.values()].filter(m => m !== undefined)]
   }
+
+  /** The page that could answer the card reloaded, crashed or closed. One still being made goes as soon as it is. */
+  pageGone(): void { void this.inOrder(() => this.dropShown()).catch((e: unknown) => { this.deps.log(`extensões de fora: a cópia à espera não foi apagada: ${installMessage(e)}`) }) }
 
   /** Resolves when nothing is under way. */
   async settled(): Promise<void> { await this.last }
@@ -151,11 +161,23 @@ export class ExtensionInstall {
         return { kind: 'same', source, name: current.displayName, version: current.version }
       }
       const card = cardOf(staged.manifest, source, current && await this.builtFrom(current))
-      this.shown = { staged, ...(current ? { from: current.digest } : {}) }
+      this.shown = { staged, hold: await this.hold(), ...(current ? { from: current.digest } : {}) }
       return { kind: 'card', token: staged.token, card }
     } catch (e) {
       await this.folder.discard(staged.token)
       throw e
+    }
+  }
+
+  private async hold(): Promise<DecisionHold> {
+    try {
+      const hold = await this.deps.guard.hold()
+      if (hold.live()) return hold
+      hold.release()
+      throw new Error('a conexão com o tetherd caiu')
+    } catch (e) {
+      this.deps.log(`extensões de fora: sem confirmação, o uso do computador não foi barrado: ${e instanceof Error ? e.message : String(e)}`)
+      throw new InstallError(NO_HOLD)
     }
   }
 
@@ -169,12 +191,15 @@ export class ExtensionInstall {
       const shown = this.shown
       if (!shown || token !== shown.staged.token) throw new InstallError(STALE)
       this.shown = undefined
-      const { staged, from } = shown
+      const { staged, from, hold } = shown
       const { id, displayName, version } = staged.manifest
-      try { await this.folder.install(staged, from) } catch (e) {
+      try {
+        if (!hold.live()) throw new InstallError(HOLD_LOST)
+        await this.folder.install(staged, from)
+      } catch (e) {
         await this.folder.discard(staged.token)
         throw e
-      }
+      } finally { hold.release() }
       this.deps.log(`extensão ${id}: ${from === undefined ? 'instalada' : 'atualizada'} (${version}, ${staged.digest}), de ${staged.source}`)
       return this.installed(staged.manifest, staged.digest, from === undefined, `${displayName} foi instalada, mas ${STILL_OFF}`)
     })
@@ -227,6 +252,7 @@ export class ExtensionInstall {
   private async dropShown(): Promise<void> {
     const shown = this.shown
     this.shown = undefined
+    shown?.hold.release()
     if (shown) await this.folder.discard(shown.staged.token)
   }
 

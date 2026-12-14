@@ -52,6 +52,7 @@ import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
 import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal } from '../shared/external-ext.ts'
 import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
 import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
+import { decisionGuard } from './decision-hold.ts'
 import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
 import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { createExternalExtHandler } from './external-ext-scheme.ts'
@@ -738,6 +739,7 @@ const extensionInstall: ExtensionInstall = new ExtensionInstall({
   log: msg => appLog(msg),
   taken: extensionCatalog().map(m => m.id), // before the installed ones join it
   trash: path => shell.trashItem(path),
+  guard: decisionGuard(() => daemon),
   choose: (id, on) => {
     const { enabled, disabled } = extensionHost.setEnabled(id, on)
     if (on) externalBoot.turnedOn(enabled)
@@ -1032,12 +1034,12 @@ function createWindow(): void {
     void hideToTray()
   })
   // A new page (a reload too) asks again; an iframe loading inside the page (a preview) does not unseat what the page announced once.
-  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation') } })
+  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation'); extensionInstall.pageGone() } })
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
-  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) externalBoot.windowGone(gone.reason) })
+  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) { extensionInstall.pageGone(); externalBoot.windowGone(gone.reason) } })
   created.on('closed', () => {
-    if (win === created) externalBoot.windowClosed()
+    if (win === created) { extensionInstall.pageGone(); externalBoot.windowClosed() }
     if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })

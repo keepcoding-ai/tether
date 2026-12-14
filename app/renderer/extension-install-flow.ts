@@ -51,10 +51,10 @@ export class InstallFlow {
     }
     switch (seen.kind) {
       case 'card': {
-        const { choice } = await this.host.ask(installSituation(seen.card))
-        if (choice === 'install') return this.end(await this.host.api.confirm(seen.token))
-        await this.host.api.cancel(seen.token)
-        return undefined
+        let choice: string | undefined
+        // A card that could not be shown is cancelled too: main keeps the agents off this machine until it hears of it.
+        try { choice = (await this.host.ask(installSituation(seen.card))).choice } finally { if (choice !== 'install') await this.host.api.cancel(seen.token) }
+        return choice === 'install' ? this.end(await this.host.api.confirm(seen.token)) : undefined
       }
       case 'problems': await this.host.ask(problemsSituation(seen)); return undefined
       case 'same': return { tone: 'info', text: sameText(seen) }

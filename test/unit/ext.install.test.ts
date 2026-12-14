@@ -54,6 +54,7 @@ async function start(home: string, choices: ExtensionChoices = { enabled: [], di
   })
   const install: ExtensionInstall = new ExtensionInstall({
     home, exec, ipc: ipc as never, log: m => { lines.push(m) }, taken: [OURS.id],
+    guard: { hold: async () => ({ live: () => true, release: () => {} }) }, // what it guards: ext.install-hold.test.ts
     trash: async path => {
       if (state.refuse) throw new Error('recusado')
       const to = join(newDir(), 'lixeira')
@@ -154,6 +155,21 @@ describe('looking before confirming', () => {
     const torn = newDir()
     writeFileSync(join(torn, 'manifest.json'), '{')
     assert.match((await see(torn)).problems[0]!.cause, /JSON/)
+    assert.deepEqual(staged(home), [])
+  })
+
+  test('a reserved name of Windows, and a name the product uses, are refused with the cause, and nothing is kept', async () => {
+    const home = newHome()
+    const app = await start(home)
+    const see = async (change: Record<string, unknown>) => {
+      const r = await app.ask<InspectResult>('inspect', { folder: source(newDir(), change) })
+      assert.equal(r.kind, 'problems', JSON.stringify(r))
+      return (r as Extract<InspectResult, { kind: 'problems' }>).problems.map(p => [p.field, p.cause])
+    }
+    assert.deepEqual(await see({ id: 'con', contributes: undefined }), [['id', '"con" é um nome reservado do Windows: escolha outro']])
+    assert.deepEqual(await see({ id: 'terminal', contributes: undefined }), [['id', '"terminal" já é nome de uma guia do Tether: escolha outro']])
+    const quick = { id: 'quick', contributes: { paneTypes: [{ id: 'quick', idPrefix: 'quick-actions:', component: 'quick', tabComponent: 'quick-tab', remote: 'pc-only' }] } }
+    assert.deepEqual(await see(quick), [['contributes.paneTypes[0].idPrefix', '"quick-actions:" já é de uma guia do Tether: escolha outro']])
     assert.deepEqual(staged(home), [])
   })
 

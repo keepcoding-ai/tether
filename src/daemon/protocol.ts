@@ -283,6 +283,7 @@ export type ErrorCode =
   | 'door-denied'       // the caller's identity does not match
   | 'unknown-verb'      // no contributed verb by that namespace and name
   | 'unknown-request'   // ext-request: no handler by that extension and name
+  | 'machine-busy'      // decision-hold refused: an act on the machine did not end in time
   | 'auth-required'     // a request before the hello, or a hello without proof (a client older than protocol 2)
   | 'auth-failed'       // the hello's proof does not match this tetherd's key (or the client found no key to prove with)
   | 'daemon-outdated'   // client side: the running tetherd predates protocol 2 and cannot check who connects
@@ -434,6 +435,15 @@ export type Request =
    * when the handler returned nothing); `unknown-request` when no handler answers that pair.
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
+  /**
+   * The app shows the person a question only she can answer: until `decision-release` of the same `hold` (a name the client
+   * chose, its own), or until this connection closes, no agent acts on the machine (door/decision.ts). `ok` only after what was
+   * under way ended; `machine-busy` when it did not in time, and then no hold stands. `app-only` to any other client. Daemons
+   * before this request answer bad-request.
+   */
+  | { t: 'decision-hold'; id: number; hold: string }
+  /** Drops that hold, also one still opening. One that is not there is `ok`. */
+  | { t: 'decision-release'; id: number; hold: string }
   /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
