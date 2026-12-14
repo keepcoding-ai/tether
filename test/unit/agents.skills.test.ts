@@ -186,10 +186,10 @@ test('extension: parsed from the frontmatter; absent means always delivered', ()
   assert.equal(parseFrontmatter('---\nname: x\n---\n')?.extension, undefined)
 })
 
-test('the library declares extension for efforts, boards, issues (issue and conduct-issue), channels (channels, broadcast and broadcast-reply), for-agents and tether-dev only, and every id is in the catalog', () => {
+test('the library declares extension for efforts, boards, issues (issue and conduct-issue), channels (channels, broadcast and broadcast-reply), for-agents (for-agents and conduct-desk) and tether-dev only, and every id is in the catalog', () => {
   const skills = loadSkills(libraryDir())
   const declared = Object.fromEntries(skills.filter(s => s.extension).map(s => [s.name, s.extension]))
-  assert.deepEqual(declared, { efforts: 'efforts', board: 'boards', issue: 'issues', 'conduct-issue': 'issues', channels: 'channels', broadcast: 'channels', 'broadcast-reply': 'channels', 'for-agents': 'for-agents', 'tether-dev': 'tether-dev' })
+  assert.deepEqual(declared, { efforts: 'efforts', board: 'boards', issue: 'issues', 'conduct-issue': 'issues', channels: 'channels', broadcast: 'channels', 'broadcast-reply': 'channels', 'for-agents': 'for-agents', 'conduct-desk': 'for-agents', 'tether-dev': 'tether-dev' })
   const ids = new Set(manifests.map(m => m.id))
   for (const s of skills) if (s.extension) assert.ok(ids.has(s.extension), `${s.name} -> ${s.extension}`)
 })

@@ -129,6 +129,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-empty:empty { display: none; }
 .is-empty.with-form { padding-bottom: 8px; }
 .is-fd.is-bn { margin: 0; padding: 0 16px 22px; }
+/* Under the vision, or the line that offers to write it: the same left edge, and nearer to it. */
+.is-sec.vision ~ .is-empty { padding: 10px 4px 22px; }
+.is-sec.vision ~ .is-empty.with-form { padding-bottom: 8px; }
+.is-sec.vision ~ .is-fd.is-bn { padding: 0 4px 22px; }
 
 /* An item: its mark (an icon, or none), what it says in full, and on the right its signs (item-strip.ts): `--is-sw` is their width, one number for the whole tab. */
 .is-it { position: relative; min-width: 0; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }
@@ -229,13 +233,15 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light > .is-sec.vision { margin: -6px -8px 6px -10px; }
 .is-secs > .is-sec.vision > .is-sb { grid-template-columns: minmax(0, 1fr); gap: 5px 0; padding: 0 12px 11px 14px; }
 .is-vwho { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; font-size: 12px; color: var(--fg-dim); }
-.is-vwho .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
+:is(.is-vwho, .is-vc) .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 .is-vf { margin: 0; padding: 1px 0 2px; max-width: 60ch; font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .is-sb.solo > .is-vf { max-width: none; }
 .is-pane .is-v1 { display: block; width: 100%; margin: -3px 0 0; padding: 0 14px 9px 28px; border: 0; background: none; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .is-pane .is-v1:hover { color: var(--accent); }
 .is-vts { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; padding: 0; list-style: none; min-width: 0; }
 .is-secs > .is-sec.vision .is-it { display: flex; align-items: flex-start; gap: 8px; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 0; }
+/* The signs of a topic sit on the middle of the first line: the row has 3px of padding and the line is about 18px (13px text), so its middle is at 12px; the signs are 22px tall and sat at top 3px (middle 14px), hence top 1px. They stay put when the topic wraps. */
+.is-secs > .is-sec.vision .is-it > .is-ia { top: 1px; }
 .is-vn { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 3px; border: 1px solid color-mix(in srgb, var(--fg-dim) 60%, transparent); border-radius: 9px; color: var(--fg); font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .is-vn.no { border-style: dashed; color: var(--fg-dim); font-weight: 400; }
 .is-vn.sm { min-width: 15px; height: 15px; font-size: 10px; }
@@ -256,6 +262,65 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-vrt.is-cl { display: block; max-width: 70ch; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .is-vrt.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .is-pane :is(.is-vs, .is-vd-d, .is-v1, .is-svb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* An agent changed it (vision-change-view.ts): a neutral strip over the reading, never the attention colour; the before comes in the phrase and the topics. */
+.is-vc { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin: 0 0 4px; padding: 6px 10px 8px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12.5px; line-height: 1.45; }
+.is-vc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; }
+.is-vc-s { flex: 0 1 auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-width: 0; overflow-wrap: anywhere; }
+.is-vc-s::before, .is-vnw::before { content: ""; flex: none; box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--fg-dim); border-radius: 50%; }
+.is-vc-d { color: var(--fg-dim); white-space: nowrap; }
+.is-vc-h > .is-ve-lk { margin-left: auto; }
+.is-vc-y { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.is-vc :is(.is-vc-t, .is-vc-e) { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.is-vc-t { color: var(--fg-dim); }
+.is-vc > .is-fb { margin-top: 2px; }
+.is-vw { display: block; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; }
+:is(.is-vw, .is-vg) s { text-decoration-color: color-mix(in srgb, var(--fg-dim) 70%, transparent); }
+.is-vtag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--fg-dim); font-size: 11px; line-height: 15px; white-space: nowrap; }
+.is-vg { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 3px 6px 3px 0; color: var(--fg-dim); overflow-wrap: anywhere; }
+.is-vg-w { flex: none; font-size: 12px; }
+.is-vnw { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
+.is-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No vision yet (vision-section.ts): one line that offers to write it; the small issue has it with no head. */
+.is-v0 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 0 2px 2px 0; color: var(--fg-dim); line-height: 1.45; }
+.is-v0-t { flex: 1 1 230px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.is-secs.light > .is-sec.vision.bare { margin: 0 0 2px; border-bottom: 0; }
+.is-secs.light > .is-sec.vision.bare > .is-sb { padding: 2px 4px 4px; }
+/* The vision being written (vision-edit.ts), in the place of its reading: the fields are as tall as their text, at any width. */
+.is-sb.ed > :not(.is-ve) { display: none; }
+.is-sb > .is-ve { grid-column: 1 / -1; }
+.is-ve { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding-right: 2px; }
+.is-ve-l { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; align-content: start; min-width: 0; }
+.is-ve-h { font-size: 12px; font-weight: 600; color: var(--fg-dim); }
+.is-pane .is-ve .is-ve-f { min-height: 52px; font-size: 15px; line-height: 1.4; }
+.is-ve-ts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 0; padding: 0; list-style: none; }
+.is-ve-t { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.is-ve-t > .is-vn { margin-top: 6px; }
+.is-pane .is-ve-t > .is-in { flex: 1 1 0; width: auto; min-width: 0; min-height: 30px; padding: 5px 8px; line-height: 1.4; }
+.is-ve-mv { display: flex; flex: none; }
+.is-pane .is-ve-p { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.is-pane .is-ve-p:hover { background: var(--bg-hover); color: var(--fg); }
+.is-pane .is-ve-b { display: grid; place-items: center; width: 24px; height: 30px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.is-ve-b svg.ph { width: 13px; height: 13px; }
+.is-pane .is-ve-b:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.is-ve-b:disabled { opacity: .3; cursor: default; }
+.is-ve-add { justify-self: start; margin: 0 0 0 20px; }
+.is-ve-outs { display: grid; gap: 4px; }
+.is-ve-out { display: flex; align-items: baseline; gap: 8px; padding-left: 25px; font-size: 12px; line-height: 1.45; color: var(--fg-dim); }
+.is-ve-ot { min-width: 0; overflow-wrap: anywhere; }
+.is-pane .is-ve-lk { flex: none; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--accent); cursor: pointer; }
+.is-ve-lk:hover { text-decoration: underline; }
+.is-ve-r { display: grid; gap: 3px; min-width: 0; }
+.is-ve-rt { max-width: 70ch; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.is-ve-n { display: grid; gap: 6px; min-width: 0; padding: 6px 10px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.is-ve-n .is-tl { color: var(--fg); }
+.is-ve-n .is-tl svg.ph { color: var(--fg-dim); }
+.is-ve-nv { display: grid; gap: 5px; min-width: 0; padding-left: 18px; }
+.is-ve-nf { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.is-ve-nt { display: flex; align-items: flex-start; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.is-ve-go { align-items: center; gap: 8px; }
+.is-ve-w, .is-ve-e { flex: 1 1 14em; min-width: 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.is-ve-w { color: var(--fg-dim); }
+.is-pane :is(.is-ve-b, .is-ve-lk, .is-ve-p):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* Which topics a deliverable serves, under its name: the number at a glance, the words for who does not remember; then the rest of its reason. */
 .is-sv { display: flex; flex-wrap: wrap; gap: 1px 12px; min-width: 0; margin-top: 1px; }
 .is-pane .is-svb, .is-svo { display: inline-flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: 20px; padding: 2px 4px 2px 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; font-weight: 400; line-height: 16px; text-align: left; }
@@ -277,7 +342,14 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
   .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }
   .is-sb:not(.solo) > :is(.is-vf, .is-vr) { grid-column: 1; }
+  /* The strip takes the first row, over both columns. */
+  .is-secs > .is-sec.vision > .is-sb.marked:not(.solo) { grid-template-rows: auto auto 1fr; }
+  .is-sb.marked:not(.solo) > .is-vc { grid-row: 1; }
+  .is-sb.marked:not(.solo) > .is-vts { grid-row: 2 / span 2; }
   .is-vf { max-width: 46ch; font-size: 18px; }
+  .is-ve { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); column-gap: 26px; }
+  .is-ve > :is(.is-ve-r, .is-ve-n, .is-ve-go) { grid-column: 1 / -1; }
+  .is-pane .is-ve .is-ve-f { min-height: 84px; font-size: 18px; }
 }
 /* Narrow (and in the pad): the title in one line, the count alone, the doer's mark without the name, the flip without its words. */
 @container pane (max-width: 470px) {

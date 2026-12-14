@@ -183,6 +183,8 @@ export interface BlocksPorts {
   editor: EditorFactory
   say(text: string): void
   visible(): boolean
+  /** A block's writing ended (saved or closed): the pane may settle the form it held meanwhile. */
+  ended?(): void
   /** An image pasted into an editor, put onto the issue: its name and where it is. */
   attachImages(files: File[]): Promise<{ name: string; path: string }[]>
 }
@@ -409,9 +411,11 @@ export class Blocks {
         e.edit = undefined
         box.remove()
         e.editBox = undefined
-        if (this.entries.get(id) !== e) return
-        if ((e.text ?? '') === '') { void this.close(id); return }
-        void this.paint(e, ++e.run)
+        if (this.entries.get(id) === e) {
+          if ((e.text ?? '') === '') void this.close(id)
+          else void this.paint(e, ++e.run)
+        }
+        this.p.ended?.()
       },
     })
     await e.edit.started

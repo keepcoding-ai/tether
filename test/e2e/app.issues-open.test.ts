@@ -1,5 +1,5 @@
 // E2E of the issues' way in, in the REAL app (private home and pipe, hidden window, the app's own tetherd, no LLM):
-//   1. the `+` (Ctrl+N, then `!` and a text): "Criar issue: <typed>" is first, Enter makes the issue and its tab opens; the tab beside
+//   1. the `+` (Ctrl+N, then `!` and a text): "Criar issue: <typed>" is first, Enter opens the dialog with the title in, Enter again makes the issue and its tab opens; the tab beside
 //      is a shell (no agent), so the issue has no owner;
 //   2. after the app starts AGAIN with an issue already waiting for the person, the seal is on its owner's tab (the owner is the shell's
 //      slot: a shell stands in for an agent, there is no LLM here);
@@ -156,6 +156,9 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown[0]?.id === id, [eid, created] as const, { timeout: 20_000 })
     assert.equal(await page.locator(`${sel} .ch-item`).first().innerText().then(t => t.includes('Criar issue: Trocar o ícone da barra')), true, 'the create row is first and says what it makes')
     await page.keyboard.press('Enter')
+    // The dialog opens with the title in: Enter again creates.
+    await page.locator('dialog.is-nw[open]').waitFor()
+    await page.keyboard.press('Enter')
     await waitUntil(() => issuesOnDisk(home).length === 1, 20_000, 'the issue was created in the daemon')
     const madeId = issuesOnDisk(home)[0]!
     await page.waitForFunction(id => window.__tether.panelIds().includes(`issue:${id}`), madeId)
@@ -163,7 +166,7 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     assert.match(madeMd, /Trocar o ícone da barra/)
     assert.doesNotMatch(madeMd, /^owner:/m, 'a shell beside is no agent: no owner')
 
-    // ---- the newborn screen: write what she wants, name who runs it, in one request ----
+    // ---- the newborn screen: the offer to write the vision, and who runs it ----
     const theme = async (scheme: 'dark' | 'light'): Promise<void> => {
       await page.evaluate(sc => window.tether.setTheme(sc), scheme)
       await page.waitForFunction(sc => document.documentElement.dataset.theme === sc, scheme)
@@ -171,9 +174,10 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
       await sleep(400)
     }
     const bornPane = page.locator(`.is-pane:has(.is-bn)`).first()
-    await bornPane.locator('.is-bn textarea').waitFor()
-    assert.equal(await bornPane.locator('.is-empty').innerText(), 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.')
-    assert.deepEqual(await bornPane.locator('.is-bn button').allInnerTexts(), ['Escolher quem dirige…', 'Salvar'])
+    await bornPane.locator('.is-bn [data-fa="choose"]').waitFor()
+    assert.equal(await bornPane.locator('.is-empty').innerText(), 'Acabou de nascer. Escolha quem vai dirigir.')
+    assert.deepEqual(await bornPane.locator('.is-v0 button').allInnerTexts(), ['Escrever a visão'])
+    assert.deepEqual(await bornPane.locator('.is-bn button:visible').allInnerTexts(), ['Escolher quem dirige…'])
     for (const scheme of ['dark', 'light'] as const) {
       await theme(scheme)
       await page.screenshot({ path: join(SHOTS, `newborn-${scheme}-wide.png`) })
@@ -183,7 +187,10 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
       await bornPane.evaluate(e => { (e as HTMLElement).style.width = '' })
     }
     await theme('dark')
-    await bornPane.locator('.is-bn textarea').fill('Quero o ícone novo na barra, em duas cores.')
+    await bornPane.locator('.is-v0 [data-vision="edit"]').click()
+    await bornPane.locator('.is-ve-f').fill('Quero o ícone novo na barra, em duas cores.')
+    await bornPane.locator('[data-ve="save"]').click()
+    await bornPane.locator('.is-vf', { hasText: 'em duas cores' }).waitFor()
     await bornPane.locator('.is-bn [data-fa="choose"]').click()
     const picker = page.locator('dialog.picker[open]')
     await picker.waitFor()
@@ -194,11 +201,10 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     await page.waitForFunction(() => document.querySelector('.is-bn') === null && /dirige\. Perguntas, plano e entregas aparecem aqui/.test(document.querySelector('.is-empty')?.textContent ?? ''))
     assert.match(readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8'), /^owner:/m, 'the owner was named')
     const namedMd = readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')
-    assert.match(namedMd, /Quero o ícone novo na barra, em duas cores\./, 'the text went with the owner, in the one request')
+    assert.match(namedMd, /Quero o ícone novo na barra, em duas cores\./, 'the vision she wrote is there')
     const activity = readFileSync(join(home, 'issues', madeId, 'activity.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as { act: string })
-    assert.deepEqual(activity.map(a => a.act).filter(a => a === 'owner' || a === 'describe'), ['owner', 'describe'])
+    assert.deepEqual(activity.map(a => a.act).filter(a => a === 'owner' || a === 'describe'), ['describe', 'owner'])
     await page.waitForFunction(() => document.querySelector('.is-bn') === null && /dirige\. Perguntas, plano e entregas aparecem aqui/.test(document.querySelector('.is-empty')?.textContent ?? ''))
-    assert.equal(await page.locator('.is-dsc[aria-expanded="true"]').count(), 1, 'the description is left open at the title')
     await sleep(500)
     await page.screenshot({ path: join(SHOTS, 'newborn-owner-dark-wide.png') })
     all.push(...errors)

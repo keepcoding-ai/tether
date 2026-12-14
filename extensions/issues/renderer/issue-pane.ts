@@ -28,10 +28,11 @@ import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
-import { deskWord, firstWaiting, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
+import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { personMark, PropBar } from './prop-bar.ts'
 import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
 import { VisionSection } from './vision-section.ts'
+import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
@@ -45,7 +46,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -178,6 +179,11 @@ export class IssuePane {
   private drawnSummary: Summary | undefined
   private walk: { plan: IssueDocument['plan']; view: PlanView } | undefined
   private light = false
+  /** The form on screen is not the one the document asks for: it is held while something is open for writing. */
+  private formHeld = false
+  /** The form is to be decided again on the next drawing, even if the document is the same one. */
+  private redo = false
+  private painting = false
   private paintCount = 0
   private disposed = false
   private folds: SectionFolds = {}
@@ -251,8 +257,8 @@ export class IssuePane {
   private readerAsked = false
   private descOpen = false
   private descShown: string | undefined
-  private descWanted = false
   private sections: Sections | undefined
+  private vision: VisionSection | undefined
   private blocks: Blocks | undefined
   private attach: AttachSection | undefined
   private attachDrawn: IssueDocument['attachments']
@@ -348,11 +354,12 @@ export class IssuePane {
       focusPane: () => { this.element.focus({ preventScroll: true }) },
       headNote: (text) => { this.paintHeadNote(text) },
       changed: () => { this.paintBusy() },
+      ended: () => { this.settleForm() },
       openActivity: () => { this.toggleActivity(true) },
-      showDescription: () => { this.wantDescription() },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
+      editVision: (topic) => { this.sections?.editVision(topic) },
     })
     this.wfActs = new WorkflowActs({
       issue: this.issueId, doc: () => this.ref?.state().doc, client: this.host.client, pick: (spec) => this.host.pick(spec),
@@ -365,16 +372,14 @@ export class IssuePane {
     })
     this.makeBlocks()
     this.acts = acts
+    this.vision = this.makeVision()
     this.sections = new Sections({
       root: this.secs, scroller: this.element, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
-      vision: new VisionSection({
-        linkify: (t) => this.host.linkify(t), strips: this.strips,
-        who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
-      }),
+      vision: this.vision,
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -456,7 +461,31 @@ export class IssuePane {
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
-  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) }
+  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
+
+  /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
+  private editing(): boolean {
+    return (this.acts?.editing() ?? false) || (this.wf?.editing ?? false) || (this.blocks?.editing !== undefined) || (this.descEdit !== undefined && !this.descEdit.done) || (this.vision?.element.querySelector('.is-ve') ?? null) !== null
+  }
+
+  /** Decides the form once for the header and the sections: the document's, unless something is open for writing. True: it changed. */
+  private decideForm(doc: IssueDocument): boolean {
+    const light = formOf(doc, this.drawn === undefined ? undefined : this.light, this.editing())
+    this.formHeld = light !== isLight(doc)
+    const changed = light !== this.light
+    this.light = light
+    return changed
+  }
+
+  /** An edit ended: if the form was held meanwhile, it is decided again (the content already came in; only the form was waiting). */
+  private settleForm(): void {
+    if (!this.formHeld || this.disposed || this.editing()) return
+    this.redo = true
+    if (this.painting) return
+    this.pending.all = true
+    if (!this.visible) { this.stale = true; this.paintHeadOver(); return }
+    this.flush()
+  }
 
   /** What the tests read of the workflow's section. */
   workflowState(): { made: boolean; shown: boolean; ids: string[]; editing: boolean } {
@@ -566,8 +595,14 @@ export class IssuePane {
     if (!ok) this.miss.textContent = `O ${file !== undefined ? `anexo ${file}` : `item ${item}`} não está nesta issue: pode ter sido removido, ou o link é de outra.`
   }
 
-  /** Pays what is pending, once. */
+  /** Pays what is pending, once; then once more if a field closed during the drawing and the form it held can settle. */
   private flush(): void {
+    this.painting = true
+    try { this.flushOnce() } finally { this.painting = false }
+    if (this.redo && !this.disposed) { this.pending.all = true; this.flush() }
+  }
+
+  private flushOnce(): void {
     const pending = this.pending
     this.pending = { all: false, ids: new Set() }
     this.stale = false
@@ -583,21 +618,23 @@ export class IssuePane {
   }
 
   private paint(pending: { all: boolean; ids: Set<string> }): void {
+    const redo = this.redo
+    this.redo = false
     const state = this.ref!.state()
     this.paintNotice(state)
     const doc = state.doc
     const blocked = noticeOf(this.issueId, state)?.blocks ?? false
     this.head.hidden = this.secs.hidden = doc === undefined || blocked
     if (!doc || blocked) { this.paintStrip(undefined); return }
+    // One decision of the form for the header and the sections both.
+    if (doc !== this.drawn || redo) this.acts?.settle(doc)
+    if (this.decideForm(doc)) this.headDirty = true
     if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
-    if (doc !== this.drawn) {
+    if (doc !== this.drawn || redo) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
-      if (this.descWanted && descriptionOf(doc).trim() !== '') this.openDescription()
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
-      const layout = layoutOf(doc, this.walk.view)
-      this.light = layout.light
-      this.acts?.settle(doc)
+      const layout = layoutOf(doc, this.walk.view, this.light)
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
       this.drawn = doc
       this.drawnSummary = doc.summary
@@ -635,6 +672,7 @@ export class IssuePane {
     if (this.disposed || !this.tabVisible || this.view !== 'channel') return
     const state = this.ref?.state()
     if (!state?.doc || (noticeOf(this.issueId, state)?.blocks ?? false) || (!this.headDirty && state.doc.summary === this.drawnSummary)) return
+    this.decideForm(state.doc)
     this.headDirty = false
     this.head.hidden = false
     this.paintHead(state.doc)
@@ -643,7 +681,7 @@ export class IssuePane {
 
   private paintHead(doc: IssueDocument): void {
     const now = this.host.now()
-    const head = headerOf(doc, now)
+    const head = headerOf(doc, now, this.light)
     const s = doc.summary
     this.title.textContent = head.title
     this.no.textContent = issueNo(s.number)
@@ -863,6 +901,12 @@ export class IssuePane {
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
   discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
 
+  /** Asks the owner for a draft of the vision: the request goes written to the issue's conversation, for the person to send. `at`: where the menu that gives the issue a channel hangs. */
+  async askDraft(at: HTMLElement = this.talkAnchor(undefined)): Promise<void> {
+    const s = this.ref?.state().doc?.summary
+    if (s) await this.acts?.discuss(undefined, { draft: askDraftText(s.to, nameOf(s.to, s.toName)), at })
+  }
+
   /** Whether this pane is turned to this channel now. */
   shows(channel: string): boolean { return this.view === 'channel' && this.embedFor === channel }
 
@@ -920,7 +964,7 @@ export class IssuePane {
       this.blocks = new Blocks({
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
-        say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible,
+        say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
       })
     }
@@ -948,6 +992,28 @@ export class IssuePane {
     this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
   }
 
+  // ---- the vision ----------------------------------------------------------------------------
+
+  private makeVision(): VisionSection {
+    const { client } = this.host
+    // Refused or done, what the issue says now is read before the strip answers.
+    const andRead = async (act: Promise<unknown>): Promise<void> => { try { await act } finally { await this.ref?.reload() } }
+    return new VisionSection({
+      linkify: (t) => this.host.linkify(t), strips: this.strips,
+      who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
+      // The answer may come before the event: what was written is read before its fields go, so the old words are never on the screen again.
+      save: async (vision) => { await client.set(this.issueId, { vision }); await this.ref?.reload() },
+      changedBy: async () => takerOf(await client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
+      seen: (at) => andRead(client.seeVisionChange(this.issueId, at)),
+      restore: (at) => andRead(client.restoreVision(this.issueId, at)),
+      now: () => this.host.now(),
+      redraw: (run) => { this.sections?.redrawVision(run); this.settleForm() },
+      visible: () => this.visible,
+      alive: (id) => this.host.agents().some((a) => a.id === id && a.alive !== false),
+      askDraft: (at) => { void this.askDraft(at) },
+    })
+  }
+
   // ---- the workflow --------------------------------------------------------------------------
 
   /** Nothing is made while the issue has no rules or deviations; the section is made the first time it has, or is wanted. */
@@ -968,6 +1034,7 @@ export class IssuePane {
       now: () => h.now(),
       folded: () => this.folds['s:workflow'] ?? false,
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
+      ended: () => { this.settleForm() },
       save: (text) => this.wfActs!.write(text),
       say: (text) => { this.paintHeadNote(text) },
       openModel: (id) => { h.workflows?.open(id) },
@@ -1010,6 +1077,7 @@ export class IssuePane {
         reader.element.hidden = false
         this.descShown = undefined
         if (this.drawn) this.paintDescription(this.drawn)
+        this.settleForm()
       },
     })
   }
@@ -1023,14 +1091,7 @@ export class IssuePane {
 
   // ---- the description ---------------------------------------------------------------------
 
-  /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
-  private wantDescription(): void {
-    this.descWanted = true
-    if (this.drawn && descriptionOf(this.drawn).trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
-  }
-
   private openDescription(): void {
-    this.descWanted = false
     if (this.descOpen) return
     this.descOpen = true
     this.sign.hidden = false

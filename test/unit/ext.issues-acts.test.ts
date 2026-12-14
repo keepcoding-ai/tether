@@ -380,6 +380,68 @@ describe('drafts', () => {
     assert.equal(r.pane.hasDraft(), false, 'emptied: the settle is free again')
   })
 
+  test('the form does not change under an open field, empty or not, and settles when it closes; the content comes in meanwhile', async () => {
+    // Light to full: the field is open (empty), six things arrive.
+    const small = new Scene('a')
+    small.ask('Qual planta?')
+    const r = await setupActs(small)
+    const q1 = qid(small)
+    assert.equal(r.pane.snapshot().light, true)
+    act(r.row(q1), 'resolve').fire('click')
+    r.push(q1, 'texto')
+    const input = r.input(q1)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(small.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.equal(r.el.querySelectorAll('.is-sh').length, 0, 'no heads yet')
+    assert.match(r.el.textContent, /seis/, 'but the new content is in')
+    assert.ok(r.input(q1) === input && input.value === 'texto' && doc.activeElement === input, 'text, element and focus where they were')
+    r.press(input, 'Escape')
+    assert.equal(r.pane.snapshot().light, false, 'closed: the right form enters')
+    assert.ok(r.el.querySelectorAll('.is-sh').length >= 2)
+    // Full to light: the empty field is open, the content shrinks.
+    const big = busyScene()
+    const f = await setupActs(big)
+    const b1 = qid(big, 0)
+    assert.equal(f.pane.snapshot().light, false)
+    act(f.row(b1), 'resolve').fire('click')
+    f.daemon.emit(big.resolve(qid(big, 1), 'x'))
+    assert.equal(f.pane.snapshot().light, false, 'held')
+    f.press(f.input(b1), 'Escape')
+    assert.equal(f.pane.snapshot().light, true, 'cancelled: the light form enters')
+  })
+
+  test('the form holds under the vision open (nothing typed yet) and settles when it is left', async () => {
+    const scene = new Scene('a')
+    scene.description = '## Visão\n\nAnotar sem perder o que eu fazia.\n\n- v1: Abro de qualquer guia\n'
+    scene.act((d, st) => addDeliverables(d, [{ text: 'Entrega', why: 'v1' }], st))
+    const r = await setupActs(scene)
+    const vision = (): FNode => r.el.querySelectorAll('.is-sec').find((e) => e.dataset.sec === 'vision')!
+    assert.equal(r.pane.snapshot().light, true)
+    vision().querySelector('.is-ve-p')!.fire('click')
+    assert.ok(vision().querySelector('.is-ve') !== null, 'the writing is open')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    vision().querySelectorAll('[data-ve]').find((b) => b.dataset.ve === 'cancel')!.fire('click')
+    assert.equal(r.pane.snapshot().light, false, 'left: the right form enters')
+  })
+
+  test('the form holds under the rules of the workflow open, and settles when they are cancelled', async () => {
+    const scene = new Scene('a')
+    scene.ask('Qual planta?')
+    const r = await setupActs(scene)
+    assert.equal(r.pane.snapshot().light, true)
+    more(r)
+    r.menuRow('issues.wf-write').run()
+    assert.equal(r.pane.workflowState().editing, true)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco', 'seis']) r.daemon.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, true, 'held')
+    assert.match(r.el.textContent, /seis/, 'the new content is in')
+    r.el.querySelectorAll('[data-wf]').find((b) => b.dataset.wf === 'cancel')!.fire('click')
+    assert.equal(r.pane.workflowState().editing, false)
+    assert.equal(r.pane.snapshot().light, false, 'cancelled: the right form enters')
+  })
+
   test('a draft is not lost when the section is folded and opened again', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
@@ -892,143 +954,53 @@ describe('the description reader failing', () => {
   })
 })
 
-describe('the newborn screen: what she wants, and who runs it', () => {
+describe('the newborn screen: who runs it, under the line that offers to write the vision', () => {
   const born = (r: ActsRig): FNode | undefined => r.el.querySelectorAll('.is-bn')[0]
   const btn = (r: ActsRig, what: string): FNode => { const b = born(r)!.querySelectorAll('[data-fa]').find((x) => x.dataset.fa === what); assert.ok(b, `button ${what}`); return b }
-  const area = (r: ActsRig): FNode => born(r)!.querySelector('.is-in')!
   const lineOf = (r: ActsRig): string => r.el.querySelector('.is-empty')!.textContent
   const lonely = (): Scene => new Scene('', { owner: null })
 
-  test('with no owner: the line, the field, "Escolher quem dirige…" first and "Salvar"', async () => {
+  test('with no owner: the offer of the vision, then the line and "Escolher quem dirige…"; no field of its own', async () => {
     const r = await setupActs(lonely())
-    assert.equal(lineOf(r), 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.')
-    assert.equal(area(r).tag, 'textarea')
-    assert.equal(area(r).placeholder, 'O que você quer?')
+    assert.equal(lineOf(r), 'Acabou de nascer. Escolha quem vai dirigir.')
     assert.deepEqual([btn(r, 'choose').textContent, btn(r, 'choose').className], ['Escolher quem dirige…', 'is-ac pri'])
-    assert.deepEqual([btn(r, 'submit').textContent, btn(r, 'submit').className], ['Salvar', 'is-ac'])
+    assert.ok(!born(r)!.querySelector('.is-in'), 'no text field in the form')
+    const [first, second, third] = r.el.querySelector('.is-secs')!.children
+    assert.deepEqual([first!.dataset.sec, second!.className, third!.classList.contains('is-bn')], ['vision', 'is-empty with-form', true])
+    assert.equal(first!.querySelector('.is-v0')!.textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visão', 'nobody to ask a draft of')
     assert.equal(r.pane.hasDraft(), false)
   })
 
-  test('choosing sends the owner AND the typed text in ONE set; the description opens at the title', async () => {
+  test('choosing sends the owner alone; then the line says who runs it, and there is whom to ask a draft of', async () => {
     const scene = lonely()
     const r = await setupActs(scene)
-    area(r).value = '  Quero a planta do térreo  '
-    assert.equal(r.pane.hasDraft(), true)
     r.picked.push({ value: 'k2' })
     btn(r, 'choose').fire('click')
     await tick()
-    assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, owner: 'k2', description: 'Quero a planta do térreo' } }])
-    r.daemon.emit(scene.set({ owner: { id: 'k2', name: 'kai' }, description: true }))
+    assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, owner: 'k2' } }])
+    r.daemon.emit(scene.set({ owner: { id: 'k2', name: 'kai' } }))
     await tick()
-    assert.deepEqual(r.pane.snapshot().description, { open: true, sign: true })
-    assert.ok(born(r) === undefined, 'state 3: no field')
+    assert.ok(born(r) === undefined, 'no form')
     assert.equal(lineOf(r), 'kai dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.')
+    assert.match(r.el.querySelector('.is-v0')!.textContent, /Pedir um rascunho a kai$/)
   })
 
-  test('choosing with nothing typed is allowed and sends the owner alone', async () => {
+  test('leaving the picker asks nothing', async () => {
     const r = await setupActs(lonely())
-    r.picked.push({ value: 'a1' })
-    btn(r, 'choose').fire('click')
-    await tick()
-    assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, owner: 'a1' } }])
-  })
-
-  test('leaving the picker loses nothing typed and asks nothing', async () => {
-    const r = await setupActs(lonely())
-    area(r).value = 'ainda penso'
-    const el = area(r)
     btn(r, 'choose').fire('click')
     await tick()
     assert.equal(r.picks.length, 1)
     assert.equal(r.daemon.calls.length, 0)
-    assert.ok(area(r) === el, 'the same field')
-    assert.equal(area(r).value, 'ainda penso')
-    assert.equal(r.pane.hasDraft(), true)
   })
 
-  test('Salvar keeps only the description; with an owner still missing the choice stays, the field goes', async () => {
-    const scene = lonely()
-    const r = await setupActs(scene)
-    area(r).value = 'Quero a planta'
-    btn(r, 'submit').fire('click')
-    await tick()
-    assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, description: 'Quero a planta' } }])
-    r.daemon.emit(scene.set({ description: true }))
-    await tick()
-    assert.equal(r.pane.snapshot().description.open, true)
-    assert.equal(r.el.querySelectorAll('.is-in').filter((e) => e.tag === 'textarea' && !e.hidden).length, 0, 'no field')
-    assert.deepEqual(btn(r, 'choose').textContent, 'Escolher quem dirige…')
-    assert.match(lineOf(r), /já está salvo/)
-    assert.equal(r.pane.hasDraft(), false)
-    r.picked.push({ value: 'k2' })
-    btn(r, 'choose').fire('click')
-    await tick()
-    assert.deepEqual(r.daemon.calls[1], { name: 'set', args: { issue: ISSUE_ID, owner: 'k2' } }, 'the saved text is not sent again')
-  })
-
-  test('with an owner and no description: the owner is named in the line and Salvar is the one button', async () => {
-    const scene = new Scene('')
-    const r = await setupActs(scene)
-    assert.equal(lineOf(r), 'ana dirige. Diga o que você quer: ao salvar, ana recebe o aviso.')
-    assert.equal(btn(r, 'submit').className, 'is-ac pri')
-    assert.equal(btn(r, 'choose').hidden, true)
-    area(r).value = 'Fazer a maquete'
-    r.press(area(r), 'Enter', { shiftKey: true })
-    await tick()
-    assert.equal(r.daemon.calls.length, 0, 'Shift+Enter is a line break')
-    r.press(area(r), 'Enter')
-    await tick()
-    assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, description: 'Fazer a maquete' } }])
-    r.daemon.emit(scene.set({ description: true }))
-    await tick()
-    assert.ok(born(r) === undefined, 'it is not there')
-    assert.equal(r.pane.snapshot().description.open, true)
-  })
-
-  test('the draft, the field and the focus stay through an event and a hidden tab', async () => {
-    const scene = lonely()
-    const r = await setupActs(scene)
-    const el = area(r)
-    el.value = 'meio escrito'
-    el.focus()
-    r.daemon.emit(scene.set({ title: 'Outro título' }))
-    r.show(false)
-    r.daemon.emit(scene.set({ tags: ['x'] }))
-    r.show(true)
-    await tick()
-    assert.ok(area(r) === el, 'the same element')
-    assert.equal(el.value, 'meio escrito')
-    assert.ok(doc.activeElement === el, 'the keyboard is there')
-  })
-
-  test('a refusal shows its cause beside the form and keeps the text', async () => {
+  test('a refusal shows its cause beside the form', async () => {
     const r = await setupActs(lonely())
     r.daemon.handler = () => { throw refusal('no-agent', 'Não achei o agente k2.') }
-    area(r).value = 'quero isso'
     r.picked.push({ value: 'k2' })
     btn(r, 'choose').fire('click')
     await tick()
-    assert.match(born(r)!.querySelector('.is-ne')!.textContent, /Não achei o agente k2\. O seu texto continua aqui\./)
-    assert.equal(area(r).value, 'quero isso')
+    assert.match(born(r)!.querySelector('.is-ne')!.textContent, /Não achei o agente k2\./)
     assert.equal(btn(r, 'choose').disabled, false, 'free for another try')
-  })
-
-  test('Salvar with nothing typed says what is missing and asks nothing', async () => {
-    const r = await setupActs(lonely())
-    btn(r, 'submit').fire('click')
-    await tick()
-    assert.equal(r.daemon.calls.length, 0)
-    assert.match(born(r)!.querySelector('.is-ne')!.textContent, /Escreva o que você quer/)
-  })
-
-  test('someone else writes the description while she types: the field goes and her text goes to the header line', async () => {
-    const scene = lonely()
-    const r = await setupActs(scene)
-    area(r).value = 'o meu texto'
-    r.daemon.emit(scene.set({ description: true }, { id: 'a1', name: 'ana' }))
-    await tick()
-    assert.match(r.el.querySelector('.is-anote')!.textContent, /o meu texto/)
-    assert.equal(r.pane.hasDraft(), false)
   })
 
   test('a closed issue has no form', async () => {

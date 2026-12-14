@@ -18,7 +18,7 @@ import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } fro
 import { dropRef, insertRefs } from './file-refs.ts'
 import { holdOrSend } from './composer-rules.ts'
 import { backslashBreak } from './break-rules.ts'
-import { cleanQuote, quotedBody, REF_TEXT, type OutsideQuote, type QuoteCard, type ReplyDraft } from './speech-refs.ts'
+import { cleanQuote, quotedBody, REF_TEXT, textWithDraft, type OutsideQuote, type QuoteCard, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
 import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
@@ -1044,6 +1044,12 @@ export function createComposer(opts: ComposerOptions): Composer {
       replying = undefined
       addressQuote()
       paintReply()
+      const text = textWithDraft(field.value, q)
+      if (text !== field.value) {
+        walker.reset()
+        setText(text)
+        field.setSelectionRange(text.length, text.length)
+      }
       error.hidden = true
       field.focus()
       opts.changed?.()

@@ -46,6 +46,8 @@ export interface OutsideQuote {
   text: string
   /** What the box draws as a card: absent, the quote is the one line ("citando <label> · <text>"). */
   card?: QuoteCard
+  /** Words that go into the box with the quote, for the person to read, change and send. They are the box's text from then on: the quote kept has no copy. */
+  draft?: string
 }
 
 /**
@@ -85,6 +87,12 @@ export function quotedBody(text: string, q: OutsideQuote | undefined): string {
   const link = q.link.trim()
   if (text.includes(link)) return text
   return text.trim() === '' ? link : `${link}\n\n${text}`
+}
+
+/** The box's text once a quote comes: what she was writing stays, and the words the quote brings go after it, once. */
+export function textWithDraft(text: string, q: OutsideQuote): string {
+  if (!q.draft || text.includes(q.draft)) return text
+  return text.trim() === '' ? q.draft : `${text.trimEnd()}\n\n${q.draft}`
 }
 
 export function replyDraft(l: Pick<Line, 'seq' | 'from' | 'body' | 'files'>): ReplyDraft {

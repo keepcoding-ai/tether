@@ -222,6 +222,8 @@ test('issues turn-on: the person turns Issues on in Extensões; what each restar
     await page.keyboard.type('!Trocar o ícone da barra')
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown[0]?.id === id, [second.id, 'src:issue:new:Trocar o ícone da barra'] as const, { timeout: 20_000 })
     await page.keyboard.press('Enter')
+    await page.locator('dialog.is-nw[open]').waitFor()
+    await page.keyboard.press('Enter')
     const settled = await Promise.race([
       page.waitForFunction(() => window.__tether.panelIds().some(i => i.startsWith('issue:'))).then(() => 'tab' as const),
       sleep(8_000).then(() => 'none' as const),
@@ -237,6 +239,8 @@ test('issues turn-on: the person turns Issues on in Extensões; what each restar
     note(`console errors while the tetherd was old: ${errs.length}`)
     const oldWindow = errs.length
     const madeAfterApp = issuesOnDisk(home).length
+    // A refusal stays in the dialog, which is over the page: it leaves before the menu is pressed.
+    if (await page.locator('dialog.is-nw[open]').count() > 0) await page.locator('dialog.is-nw [data-nw="cancel"]').click()
 
     // ---- 3. "Reiniciar o tetherd…" (≡ > Ferramentas, then the dialog) ----
     await page.click('#btn-menu')
@@ -259,10 +263,12 @@ test('issues turn-on: the person turns Issues on in Extensões; what each restar
     await page.keyboard.type('!Trocar o ícone da barra')
     await page.waitForFunction(([i, id]) => window.__tether.empty(i!)?.shown[0]?.id === id, [third.id, 'src:issue:new:Trocar o ícone da barra'] as const, { timeout: 20_000 })
     await page.keyboard.press('Enter')
+    await page.locator('dialog.is-nw[open]').waitFor()
+    await page.keyboard.press('Enter')
     await waitUntil(() => issuesOnDisk(home).length === madeAfterApp + 1, 20_000, 'the issue is created by the new tetherd')
     const madeId = issuesOnDisk(home).find(n => n !== undefined && readFileSync(join(home, 'issues', n, 'ISSUE.md'), 'utf8').includes('Trocar o ícone da barra'))!
     await page.waitForFunction(id => window.__tether.panelIds().includes(`issue:${id}`), madeId, { timeout: 20_000 })
-    await page.waitForSelector('.is-pane .is-bn textarea')
+    await page.waitForSelector('.is-pane .is-v0 [data-vision="edit"]')
     await sleep(500)
     await page.screenshot({ path: join(SHOTS, 'turn-on-after-daemon-restart-dark.png') })
     errors.push(...errs.slice(oldWindow))

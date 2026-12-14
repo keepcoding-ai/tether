@@ -11,7 +11,7 @@ import { pauseIssue } from '../../extensions/issues/rules.ts'
 import { MOMENTS, BYS, FILTER_WORD, stateWord, stateOf, chipName } from '../../extensions/issues/renderer/pad-rules.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { headerOf, layoutOf, propsOf, rowOf } from '../../extensions/issues/renderer/view-rules.ts'
-import { DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
+import { DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, blockedIssuesCount, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
 import { PLAN_STATE_NAME } from '../../extensions/issues/plan-walk.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
@@ -144,6 +144,21 @@ describe('the issue tab', () => {
     }
   })
 
+  test('a vision an agent changed, or took away, says none, with its before open and folded', async () => {
+    for (const description of ['## Visão\n\nOutra.\n\n- v2: novo', '']) {
+      const scene = full()
+      scene.description = description
+      const read = scene.document.bind(scene)
+      scene.document = () => ({ ...read(), visionChange: { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z', why: 'a obra mudou', before: '## Visão\n\nUma.\n\n- v1: um\n\nresto' } })
+      const r = await setupActs(scene)
+      r.el.querySelectorAll('[data-vc]').find((b) => b.dataset.vc === 'see')!.fire('click')
+      const open = shown(r.el)
+      assert.ok(open.includes('antes: ') && open.includes('saiu'))
+      r.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'vision')!.fire('click')
+      assert.deepEqual(leaks([...open, ...shown(r.el)]), [])
+    }
+  })
+
   test('the bar, the rows and the sections come from the table, state by state', () => {
     const scene = full()
     const document = scene.document()
@@ -202,3 +217,8 @@ describe('the pad, the quote, the strip and the picker', () => {
 
 void ISSUE_ID
 void tick
+
+test('the pad group counts blocked ISSUES in the feminine, in Portuguese', () => {
+  assert.deepEqual([blockedIssuesCount(1), blockedIssuesCount(2)], ['1 travada', '2 travadas'])
+  assert.ok(!/blocked/.test(blockedIssuesCount(3)))
+})

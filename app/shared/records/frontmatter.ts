@@ -177,14 +177,17 @@ function canBlock(s: string): boolean {
   return true
 }
 
+// JSON leaves the line separators raw, and a key's line is not read past them.
+const quote = (s: string): string => JSON.stringify(s).replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`)
+
 function writeValue(key: string, v: Scalar): string {
-  if (Array.isArray(v)) return `${key}: [${v.map((x) => JSON.stringify(x)).join(', ')}]`
+  if (Array.isArray(v)) return `${key}: [${v.map(quote).join(', ')}]`
   if (canBlock(v)) {
     const keepEnd = v.endsWith('\n')
     const body = (keepEnd ? v.slice(0, -1) : v).split('\n').map((l) => (l === '' ? '' : `  ${l}`)).join('\n')
     return `${key}: |${keepEnd ? '' : '-'}\n${body}`
   }
-  return `${key}: ${JSON.stringify(v)}`
+  return `${key}: ${quote(v)}`
 }
 
 const empty = (v: Scalar | undefined): boolean => v === undefined || v === '' || (Array.isArray(v) && v.length === 0)

@@ -206,7 +206,7 @@ export class Sections implements SectionsPort {
       ['click', (e) => { this.onClick(e) }],
       ['contextmenu', (e) => { this.onContext(e as MouseEvent) }],
       ['keydown', (e) => { this.onKey(e as KeyboardEvent) }],
-      ['input', (e) => { this.o.acts?.input(e) }],
+      ['input', (e) => { this.o.vision?.input(e); this.o.acts?.input(e) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
       ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
     ]
@@ -246,7 +246,7 @@ export class Sections implements SectionsPort {
     this.steadying = true
     try {
       draw()
-      const kept = anchors.find((a) => scroller.contains(a.el) && a.el.dataset.st === a.st)
+      const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
       const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
     } finally {
@@ -301,13 +301,38 @@ export class Sections implements SectionsPort {
     if (changed) { this.o.onFolds?.({ ...this.folds }); this.render(new Set()) }
     if (found.section.key === 'plan') return this.secs.get('plan')?.plan?.reveal(id) ?? false
     const row = this.rows.get(id)
-    if (!row) return false
+    // A topic whose vision is being written is a field there.
+    if (!row) return isTopicId(id) && (this.o.vision?.focusEdit(id) ?? false)
     if (this.hit && this.hit !== id) this.rows.get(this.hit)?.el.classList.remove('hit')
     row.el.scrollIntoView({ block: 'center' })
     row.el.classList.add('hit')
     this.hit = id
     this.stopAt(id)
     return true
+  }
+
+  /** Opens the writing of the vision, at a topic or at the phrase, with the section where it is. */
+  editVision(topic?: string): void {
+    const { vision } = this.o
+    if (this.disposed || !this.last || !vision?.write(this.last.doc)) return
+    if (this.shut('vision')) { this.folds['s:vision'] = false; this.o.onFolds?.({ ...this.folds }) }
+    this.redrawVision(() => {})
+    vision.focusEdit(topic)
+  }
+
+  /** Draws after `run`, which is what ends or changes by itself: the page is held by the vision's section while it is in sight, else by what is. */
+  redrawVision(run: () => void): void {
+    if (this.disposed) return
+    const el = this.o.vision?.element
+    const box = el?.getBoundingClientRect()
+    const page = this.o.scroller.getBoundingClientRect()
+    this.steadyVision(() => { run(); if (this.last) this.draw(new Set()) }, box && box.bottom > page.top && box.top < page.bottom ? el : undefined)
+  }
+
+  /** A drawing of the vision's own: the keyboard moves only after it. */
+  private steadyVision(draw: () => void, hold: HTMLElement | undefined): void {
+    this.steady(new Set(), draw, hold)
+    if (!this.steadying) this.o.vision?.arrive()
   }
 
   /** Opens a section and brings its head into view. False when the issue does not have it. */
@@ -382,7 +407,7 @@ export class Sections implements SectionsPort {
     const els: HTMLElement[] = []
     const keep = new Set<SectionKey>()
     const { vision } = this.o
-    const withVision = vision?.update(doc, walk, this.shut('vision')) ?? false
+    const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light }) ?? false
     root.classList.toggle('has-vision', withVision)
     if (vision && withVision) {
       els.push(vision.element)
@@ -612,8 +637,9 @@ export class Sections implements SectionsPort {
     if (head) { this.toggle(`s:${head}`, false, this.secs.get(head as SectionKey)?.head ?? (target.closest('.is-sh') as HTMLElement)); return }
     const go = dataOf(target, '[data-go]')?.go
     if (go) { if (this.reveal(go)) this.rows.get(go)?.el.focus({ preventScroll: true }); return }
+    if (this.o.vision?.opens(target)) { this.editVision(); return }
     const own = this.o.vision?.press(target)
-    if (own) { this.steady(new Set(), own.draw, own.el); return }
+    if (own) { this.steadyVision(own.draw, own.el); return }
     const more = dataOf(target, '[data-more]')?.more
     if (more) { this.long.toggle(more); return }
     if (this.o.strips.click(target)) return
@@ -635,6 +661,8 @@ export class Sections implements SectionsPort {
   }
 
   private onKey(e: KeyboardEvent): void {
+    const written = this.o.vision?.key(e)
+    if (written) { this.steadyVision(written, this.o.vision!.element); return }
     if (this.o.acts?.key(e)) return
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     const from = dataOf(e.target as HTMLElement, '[data-id]')?.id

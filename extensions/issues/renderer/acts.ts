@@ -14,7 +14,7 @@
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
-import { USER } from '../rules.ts'
+import { isTopicId, USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
 import { grouped, inBlocks } from './menu-groups.ts'
@@ -24,7 +24,7 @@ import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } 
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { issueTitled } from '../words.ts'
+import { issueTitled, VISION_ACT } from '../words.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
@@ -58,6 +58,8 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
+  /** A field went away (closed, or its item left the issue): the pane may settle the form it held while the field was open. */
+  ended?(): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
@@ -79,8 +81,6 @@ export interface ActsHost {
   /** A flag of the issue's own acts moved (running or not). */
   changed(): void
   openActivity(): void
-  /** The description's panel (the sign at the title) is left open, so the person sees what she wrote. */
-  showDescription(): void
   /**
    * Takes the quote to the issue's channel where the person is: this tab turned to the channel, or a place already in sight that shows
    * it. True when it is in a box (or the view said why not); undefined: there is no such place, and the quick view is the way.
@@ -98,10 +98,14 @@ export interface ActsHost {
   goChannel?(): (() => void) | undefined
   /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
   workflowRows?(): ActMenuRow[]
+  /** Opens the writing of the vision at one of its topics; absent: the tab has none. */
+  editVision?(topic: string): void
 }
 
-/** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
-type Kind = 'a' | 'r' | 'e' | 'n' | 'd'
+/** Words that go to the conversation written and not sent, and the button that asked for them (where the menu of a channel hangs). */
+export interface TalkDraft { draft: string; at: HTMLElement }
+
+type Kind = 'a' | 'r' | 'e' | 'n'
 /** A chip is selected only while the field's text (trimmed) is its value. */
 function markChips(row: HTMLElement, text: string): void {
   const t = text.trim()
@@ -127,11 +131,10 @@ interface Field {
   talk?: HTMLButtonElement
   /** The question was resolved with this field open (settle). */
   over?: HeldView
-  /** The newborn form's own parts: the button that names who runs the issue, and the line of what was refused. */
-  choose?: HTMLButtonElement
-  note?: HTMLElement
 }
-/** The id the newborn form answers to in `busy`, `notes` and its field. */
+/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text. */
+interface Newborn { el: HTMLElement; choose: HTMLButtonElement; note?: HTMLElement }
+/** The id the newborn form answers to in `busy` and `notes`; its `data-fk`. */
 const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
 interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
@@ -164,11 +167,11 @@ const up = (e: HTMLElement, selector: string): HTMLElement | null => e.closest(s
 const quoted = (s: string): string => `“${s}”`
 const tagged = (e: HTMLElement, own: string): HTMLElement => { e.dataset.own = own; return e }
 
-const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar', d: 'Salvar' }
+const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar' }
 /** The button of an answer field once someone else answered. */
 const OVER_SUBMIT = 'Responder assim mesmo'
-const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?', d: 'O que você quer?' }
-const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua', d: 'O que você quer' }
+const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?' }
+const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua' }
 
 /** The key of the field a row can hold, by the kind of its item. */
 const fieldKeyOf = (v: RowView): string | undefined => (v.kind === 'question' ? `a:${v.id}` : v.kind === 'deliverable' ? `r:${v.id}` : v.kind === 'yours' ? `e:${v.id}` : undefined)
@@ -183,7 +186,7 @@ export class Acts implements RowActs {
   private readonly stale = new Set<string>()
   private disposed = false
   /** The newborn screen holds the field now (set by `born`): when it leaves with text in it, the text goes to the header's line. */
-  private bornText = false
+  private newborn: Newborn | undefined
 
   constructor(host: ActsHost) { this.host = host }
 
@@ -207,6 +210,9 @@ export class Acts implements RowActs {
     }
     return false
   }
+
+  /** A field is open, empty or not (the form of the screen stays while one is). */
+  editing(): boolean { return this.fields.size > 0 }
 
   /** Whether an issue-level act is running (for the strip's and the ⋯ button's own look). */
   running(name: string): boolean { return this.busy.has(`i:${name}`) }
@@ -359,23 +365,14 @@ export class Acts implements RowActs {
   // ---- the newborn screen --------------------------------------------------------------------------
 
   /**
-   * The form of the empty screen: what the person wants, and who runs it. One element made on the first need and kept, so the
-   * draft, the focus and the cursor stay through events and a hidden tab; the view only says which parts show now.
+   * The form of the empty screen: who runs it. One element made on the first need and kept, so the focus stays through events and a
+   * hidden tab; the view only says whether it shows now.
    */
   born(view: EmptyView | undefined): HTMLElement | undefined {
-    this.bornText = view?.field === true
-    if (!view || (!view.field && !view.choose)) return undefined
-    const key = `d:${BORN}`
-    let f = this.fields.get(key)
-    if (!f) { f = this.buildBorn(key); this.fields.set(key, f) }
-    const busy = this.busy.has(BORN)
-    f.input.hidden = !view.field
-    f.input.readOnly = busy
-    f.choose!.hidden = !view.choose
-    f.choose!.disabled = busy
-    f.submit.hidden = !view.field
-    f.submit.disabled = busy
-    f.submit.className = view.choose ? 'is-ac' : 'is-ac pri'
+    if (!view?.choose) return undefined
+    let f = this.newborn
+    if (!f) { f = this.buildBorn(); this.newborn = f }
+    f.choose.disabled = this.busy.has(BORN)
     const said = this.notes.get(BORN)
     if (said) {
       if (!f.note) { f.note = make('p', 'is-ne'); f.note.setAttribute('role', 'status') }
@@ -383,7 +380,7 @@ export class Acts implements RowActs {
         f.note.dataset.said = said
         const x = button('is-ne-x', '×')
         x.dataset.fa = 'dismiss'
-        x.dataset.fk = key
+        x.dataset.fk = BORN
         x.title = 'Dispensar o aviso'
         x.setAttribute('aria-label', 'Dispensar o aviso')
         f.note.replaceChildren(make('span', 'is-ne-t', said), x)
@@ -393,30 +390,19 @@ export class Acts implements RowActs {
     return f.el
   }
 
-  private buildBorn(key: string): Field {
+  private buildBorn(): Newborn {
     const el = make('div', 'is-fd is-bn')
-    el.dataset.fk = key
-    const input = make('textarea', 'is-in')
-    input.rows = 3
-    input.placeholder = PLACEHOLDER.d
-    input.setAttribute('aria-label', ARIA.d)
-    input.dataset.f = key
+    el.dataset.fk = BORN
     const choose = button('is-ac pri', 'Escolher quem dirige…')
     choose.dataset.fa = 'choose'
-    choose.dataset.fk = key
-    const submit = button('is-ac', SUBMIT.d)
-    submit.dataset.fa = 'submit'
-    submit.dataset.fk = key
+    choose.dataset.fk = BORN
     const bar = make('div', 'is-fb')
-    bar.append(choose, submit)
-    el.append(input, bar)
-    return { key, kind: 'd', id: BORN, el, input, submit, cancel: button('is-ac', 'Cancelar'), base: '', choose }
+    bar.append(choose)
+    el.append(bar)
+    return { el, choose }
   }
 
-  /** What the person typed for the description, only while the field shows. */
-  private bornDraft(f: Field): string { return this.bornText ? f.input.value.trim() : '' }
-
-  /** One request of the newborn form: its buttons lock while it runs and a refusal is the line beside the form. */
+  /** One request of the newborn form: its button locks while it runs and a refusal is the line beside the form. */
   private async bornRun<T>(fn: () => Promise<T>): Promise<T | undefined> {
     if (this.busy.has(BORN) || this.disposed) return undefined
     const p = this.run(BORN, fn)
@@ -426,32 +412,13 @@ export class Acts implements RowActs {
     return r
   }
 
-  private bornDone(f: Field, wrote: boolean): void {
-    if (wrote) { f.input.value = ''; this.host.showDescription() }
-    if (this.host.visible()) this.host.focusPane()
-  }
-
-  private async saveBorn(f: Field): Promise<void> {
-    const text = this.bornDraft(f)
-    if (text === '') {
-      this.notes.set(BORN, 'Escreva o que você quer antes de salvar: sem texto não há o que guardar.')
-      this.sections?.relayout()
-      if (this.host.visible()) f.input.focus()
-      return
-    }
-    const r = await this.bornRun(() => this.host.client.setDescription(this.host.issue, text))
-    if (r !== undefined) this.bornDone(f, true)
-  }
-
-  /** Names the owner and sends what is typed in the same request, so the agent's notice arrives with the text there. */
-  private async chooseBorn(f: Field): Promise<void> {
+  /** Names the owner alone: the agent's notice arrives when the document says so. */
+  private async chooseBorn(): Promise<void> {
     if (this.busy.has(BORN)) return
     const chosen = await this.pickAgent('owner')
     if (chosen === undefined || this.disposed) return
-    // Read after the pick: the person may have typed, or someone may have written the description, meanwhile.
-    const text = this.bornDraft(f)
-    const r = await this.bornRun(() => this.host.client.setOwner(this.host.issue, chosen, text || undefined))
-    if (r !== undefined) this.bornDone(f, text !== '')
+    const r = await this.bornRun(() => this.host.client.setOwner(this.host.issue, chosen))
+    if (r !== undefined && this.host.visible()) this.host.focusPane()
   }
 
   // ---- fields ----------------------------------------------------------------------------------
@@ -520,6 +487,7 @@ export class Acts implements RowActs {
     f.el.remove()
     if (f.kind === 'n') this.sections?.relayout()
     else { this.touch(f.id); this.sections?.relayout() }
+    this.host.ended?.()
   }
 
   // ---- the list's listeners ----------------------------------------------------------------------
@@ -529,12 +497,15 @@ export class Acts implements RowActs {
     const fa = up(target, '[data-fa]')
     if (fa) {
       const key = fa.dataset.fk ?? ''
+      if (key === BORN) {
+        if (fa.dataset.fa === 'choose') void this.chooseBorn()
+        else if (fa.dataset.fa === 'dismiss') { this.notes.delete(BORN); this.sections?.relayout() }
+        return true
+      }
       const f = this.fields.get(key)
       if (!f) return true
       switch (fa.dataset.fa) {
         case 'submit': void this.submit(f); break
-        case 'choose': void this.chooseBorn(f); break
-        case 'dismiss': this.notes.delete(BORN); this.sections?.relayout(); break
         case 'cancel': this.close(key, true); break
         case 'talk': void this.discuss(f.id); break
         case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
@@ -616,14 +587,13 @@ export class Acts implements RowActs {
       if (e.isComposing) return true
       const f = this.fields.get(inField.dataset.f ?? '')
       if (!f) return true
-      // The newborn field has nothing to close, and over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
+      // Over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (f.kind === 'd') this.host.focusPane()
-        else if (f.over?.taken === undefined) this.close(f.key, true)
+        if (f.over?.taken === undefined) this.close(f.key, true)
         else if (!this.sections?.focusRow(f.id)) this.host.focusPane()
       }
-      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
+      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
       return true
     }
     const id = up(target, '[data-id]')?.dataset.id
@@ -690,7 +660,6 @@ export class Acts implements RowActs {
 
   private async submit(f: Field): Promise<void> {
     if (this.busy.has(f.id)) return
-    if (f.kind === 'd') { await this.saveBorn(f); return }
     const { client, issue } = this.host
     const text = f.input.value.trim()
     const near = this.near(f.id)
@@ -755,14 +724,8 @@ export class Acts implements RowActs {
   /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */
   sync(doc: IssueDocument): void {
     if (this.fields.size === 0 && this.notes.size === 0) return
-    // The newborn field left the screen (someone wrote the description, or the issue got content) with text in it: the text is kept in the header's line.
-    const born = this.fields.get(`d:${BORN}`)
-    if (born && !this.bornText && born.input.value.trim() !== '') {
-      this.host.headNote(`Outra pessoa já preencheu esta issue enquanto você escrevia. O seu texto: ${quoted(born.input.value.trim())}. Copie-o se quiser.`)
-      born.input.value = ''
-    }
     const there = (kind: Kind, id: string): boolean =>
-      kind === 'n' || kind === 'd' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
+      kind === 'n' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
     for (const f of [...this.fields.values()]) {
       if (there(f.kind, f.id)) continue
       const text = f.input.value
@@ -771,6 +734,7 @@ export class Acts implements RowActs {
       this.sections?.relayout()
       if (text.trim() !== '' && text !== f.base) this.host.headNote(`O item ${f.id} saiu da issue enquanto você escrevia. O seu texto: ${quoted(text)}. Copie-o se quiser.`)
     }
+    if (this.fields.size === 0) this.host.ended?.()
     for (const id of [...this.notes.keys()]) if (id !== '' && id !== BORN && ![...doc.questions, ...doc.deliverables, ...doc.yours].some((x) => x.id === id)) this.notes.delete(id)
   }
 
@@ -803,6 +767,7 @@ export class Acts implements RowActs {
       rows.push({ id: 'issues.edit', icon: 'pencil-simple', label: 'Editar', run: () => { this.open('e', id) }, disabled: busy })
       rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
     }
+    if (isTopicId(id) && this.host.editVision && doc.summary.closedAt === undefined) rows.push({ id: 'issues.vision-edit', icon: 'pencil-simple', label: VISION_ACT.edit, run: () => { this.host.editVision!(id) } })
     const block = this.host.itemRows?.(id) ?? []
     return [...rows, ...(rows.length > 0 ? ['sep' as const] : []), ...this.talkRows(id), 'sep', ...block, ...(block.length > 0 ? ['sep' as const] : []),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => { this.host.copyLink(id) } }]
@@ -813,7 +778,7 @@ export class Acts implements RowActs {
     const row = (id: string, icon: string, label: string): ActMenuRow => ({ id, icon, label, run: () => {} })
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
-      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'),
+      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
       row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
@@ -922,11 +887,11 @@ export class Acts implements RowActs {
     if (quote && !discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal ou escolha outro.')
   }
 
-  private quoted(item: string | undefined): OutsideQuote | undefined {
+  private quoted(item: string | undefined, ask?: TalkDraft): OutsideQuote | undefined {
     const doc = this.host.doc()
     const quote = doc && quoteOf(doc, item)
     if (doc && !quote) this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`)
-    return quote
+    return quote && ask ? { ...quote, draft: ask.draft } : quote
   }
 
   private refused(channel: string, next: string): void {
@@ -1147,14 +1112,15 @@ export class Acts implements RowActs {
   /**
    * "Discutir esse assunto" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel, where the person
    * is when that is possible (`converse`), else in the quick view. An issue with no channel asks first where to talk, and goes on.
+   * `ask`: words that go written in the box, for her to send.
    */
-  async discuss(item?: string): Promise<void> {
+  async discuss(item?: string, ask?: TalkDraft): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
     const channel = doc.summary.channel
-    const quote = this.quoted(item)
+    const quote = this.quoted(item, ask)
     if (!quote) return
-    if (channel === undefined) { await this.whereToTalk(item); return }
+    if (channel === undefined) { await this.whereToTalk(item, ask); return }
     if (this.host.converse?.(channel, quote)) return
     this.quickView(channel, quote)
   }
@@ -1168,13 +1134,13 @@ export class Acts implements RowActs {
    * The issue has no channel: the menu that gives it one, at the sign of what is being discussed. To create one, then the open channels
    * with how many issues each has (at most CHANNELS_IN_MENU, then the picker). The discussion goes on by itself after the choice.
    */
-  private async whereToTalk(item: string | undefined): Promise<void> {
-    const at = this.host.talkAnchor?.(item)
+  private async whereToTalk(item: string | undefined, ask?: TalkDraft): Promise<void> {
+    const at = ask?.at ?? this.host.talkAnchor?.(item)
     const box = at?.getBoundingClientRect()
     // The counts come from the daemon's memory; without them the rows are only the names.
     const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
     if (this.disposed) return
-    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item); return }
+    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item, ask); return }
     const count = new Map<string, number>()
     for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
     const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
@@ -1182,21 +1148,21 @@ export class Acts implements RowActs {
     const busy = this.running('channel')
     this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
       { heading: TALK_TEXT.where },
-      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel()) }, disabled: busy },
+      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel(), ask) }, disabled: busy },
       ...(open.length > 0 ? ['sep' as const] : []),
       ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
         const hint = word(c.id)
-        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id)) } }
+        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id), ask) } }
       }),
-      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel()) } }] : []),
+      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel(), ask) } }] : []),
     ], at)
   }
 
   /** Ties the issue (`tie` answers the channel, or nothing when it did not) and goes on with the discussion that was waiting for one. */
-  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>): Promise<void> {
+  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>, ask?: TalkDraft): Promise<void> {
     const channel = await tie()
     if (channel === undefined || this.disposed) return
-    const quote = this.quoted(item)
+    const quote = this.quoted(item, ask)
     if (quote && !this.host.converseSoon?.(channel, quote)) this.quickView(channel, quote)
   }
 

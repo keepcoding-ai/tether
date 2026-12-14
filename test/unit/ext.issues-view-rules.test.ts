@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  firstWaiting, headerOf, heldRow, isLongAnswer, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -81,6 +81,49 @@ describe('isLight: the boundaries', () => {
   })
 
   test('an empty issue is light', () => assert.equal(isLight(new Scene().document()), true))
+
+  const files = (n: number): NonNullable<IssueDocument['attachments']> => Array.from({ length: n }, (_, i) => ({ name: `f${i + 1}.pdf`, size: 1, at: '2026-12-12T12:00:00.000Z' }))
+  const rule = { id: 'r1', text: 'Sempre testar', at: '2026-12-12T12:00:00.000Z', by: 'a1', byName: 'Ana', updated: '2026-12-12T12:00:00.000Z' }
+
+  test('attachments: one and two stay light, three bring the parts', () => {
+    const doc = new Scene('a').document()
+    assert.equal(LIGHT_MAX_ATTACHMENTS, 2)
+    assert.equal(isLight({ ...doc, attachments: files(1) }), true)
+    assert.equal(isLight({ ...doc, attachments: files(2) }), true, 'two')
+    assert.equal(isLight({ ...doc, attachments: files(3) }), false, 'three')
+    assert.equal(isLight({ ...doc, attachments: [] }), true)
+  })
+
+  test('workflow: no rules is light; rules, a deviation or a model applied are not', () => {
+    const doc = new Scene('a').document()
+    assert.equal(isLight({ ...doc, workflow: [] }), true, 'a workflow without rules')
+    assert.equal(isLight({ ...doc, workflow: [rule] }), false, 'with rules')
+    assert.equal(isLight({ ...doc, wf: { from: 'w_abcdefg' } }), false, 'a model applied')
+  })
+
+  test('the form given to the header and to the layout is the one that is used', () => {
+    const doc = new Scene('a').document()
+    assert.equal(headerOf(doc, NOW).light, true)
+    assert.equal(headerOf(doc, NOW, false).light, false)
+    assert.equal(layoutOf(doc).light, true)
+    assert.equal(layoutOf(doc, undefined, false).light, false)
+  })
+})
+
+describe('formOf: the form holds while something is open for writing', () => {
+  const small = new Scene('a').document()
+  const big = new Scene('a\nb\nc\nd\ne\nf').document()
+
+  test('nothing open: the document decides; nothing drawn yet: the document decides', () => {
+    assert.equal(formOf(small, false, false), true)
+    assert.equal(formOf(big, true, false), false)
+    assert.equal(formOf(big, undefined, true), false, 'first drawing')
+  })
+
+  test('open: the form drawn stays, light to full and full to light', () => {
+    assert.equal(formOf(big, true, true), true, 'the content grew, the light form stays')
+    assert.equal(formOf(small, false, true), false, 'the content shrank, the full form stays')
+  })
 })
 
 /** Two open questions take any issue out of the light form, so the summaries and counts are there to read. */
@@ -89,42 +132,26 @@ const section = (scene: Scene, key: string) => layoutOf(scene.document()).sectio
 
 describe('layoutOf: the three states of the newborn screen', () => {
   const emptyOf = (scene: Scene) => layoutOf(scene.document()).empty!
-  test('no owner and no description: the line, the field and the choice', () => {
-    const e = emptyOf(new Scene('', { owner: null }))
-    assert.equal(e.line, 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.')
-    assert.deepEqual([e.field, e.choose], [true, true])
+  const TEXTS = ['', 'um texto', '## Visão\n\nUma frase.\n\n- um tópico', '## Visão\n\nUma frase.\n\n## Outra\n\num texto']
+  test('no owner: one line and the choice, whatever is written; what she wants is asked by the vision', () => {
+    for (const text of TEXTS) {
+      const scene = new Scene('', { owner: null })
+      scene.description = text
+      assert.deepEqual(emptyOf(scene), { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }, text)
+    }
   })
-  test('no owner, description saved: no field, only the choice, with a line that fits', () => {
-    const scene = new Scene('', { owner: null })
-    scene.description = 'um texto'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, true])
-    assert.match(e.line, /já está salvo.*Escolha quem vai dirigir/)
-  })
-  test('no owner, only a vision written: no field, and the line says the vision is there', () => {
-    const scene = new Scene('', { owner: null })
-    scene.description = '## Visão\n\nUma frase.\n\n- um tópico'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, true])
-    assert.equal(e.line, 'Acabou de nascer. A visão já está escrita, aqui em cima. Escolha quem vai dirigir.')
-  })
-  test('owner, no description: the field and the promise of the notice', () => {
-    const e = emptyOf(new Scene(''))
-    assert.deepEqual([e.field, e.choose], [true, false])
-    assert.match(e.line, /ana dirige\. Diga o que você quer: ao salvar, ana recebe o aviso\./)
-  })
-  test('owner and description: no gesture, the line says what comes', () => {
-    const scene = new Scene('')
-    scene.description = 'um texto'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, false])
-    assert.equal(e.line, 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.')
+  test('with an owner: no gesture, the line says who runs it and what comes, whatever is written', () => {
+    for (const text of TEXTS) {
+      const scene = new Scene('')
+      scene.description = text
+      assert.deepEqual(emptyOf(scene), { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' }, text)
+    }
   })
   test('a closed issue holds no form', () => {
     const scene = new Scene('', { owner: null })
     scene.close()
     const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, false])
+    assert.deepEqual(e.choose, false)
   })
 })
 
@@ -132,7 +159,7 @@ describe('layoutOf: sections, order, emptiness', () => {
   test('a section with nothing to say does not exist; an empty issue says it was just born', () => {
     const empty = layoutOf(new Scene().document())
     assert.deepEqual(empty.sections, [])
-    assert.deepEqual(empty.empty, { line: 'ana dirige. Diga o que você quer: ao salvar, ana recebe o aviso.', field: true, choose: false, owner: 'ana' })
+    assert.deepEqual(empty.empty, { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' })
     const onlyPlan = layoutOf(new Scene('M\n  a').document())
     assert.deepEqual(onlyPlan.sections.map((s) => s.key), ['plan'])
     assert.equal(onlyPlan.empty, undefined)

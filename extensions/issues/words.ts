@@ -49,6 +49,10 @@ export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> 
 }
 /** The state of a plan item, in the singular. */
 export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
+/** "1 travada", "2 travadas": issues (feminine) that are blocked, as the pad's group counts them. */
+export const BLOCKED_ISSUES: readonly [string, string] = ['travada', 'travadas']
+export const blockedIssuesCount = (n: number): string => `${n} ${BLOCKED_ISSUES[n === 1 ? 0 : 1]}`
+
 /** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
 export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
 
@@ -85,6 +89,39 @@ export const topicDeliveries = (n: number): string => (n === 0 ? 'sem entrega' :
 export const outsideCount = (n: number): string => `${n} fora da visão`
 /** The same, under the deliverable itself. */
 export const OUTSIDE_VISION = 'fora dos tópicos da visão'
+/** "Tópico 3": a topic by its number; with none, the kind. */
+export const topicLabel = (n?: string): string => (n === undefined ? 'Tópico' : `Tópico ${n}`)
+/** The state of the section when it is not being read: no vision yet, taken away by an agent, being written, being written and folded. */
+export const VISION_STATE = { none: 'ainda não escrita', gone: 'tirada', editing: 'editando', open: 'edição aberta, ainda não salva' } as const
+/** The ways into its writing. */
+export const VISION_ACT = { write: 'Escrever a visão', edit: 'Editar a visão' } as const
+/** A vision an agent changed, until its owner says it was seen: the sign on the folded section, the gestures and the marks of before. */
+export const VISION_CHANGE = {
+  sign: 'mudou', seen: 'Entendi', restore: 'Voltar como estava', show: 'Ver o antes', hide: 'Esconder o antes', was: 'antes: ', added: 'novo', gone: 'saiu',
+} as const
+
+// ---- a new issue ------------------------------------------------------------------------------------------------------
+
+/** The dialog "Nova issue": its fields, its low lines (with the title and the empty text of each line's picker) and its foot. */
+export const NEW_ISSUE = {
+  name: `Nova ${ISSUE_WORD.one}`,
+  /** The ways in: the `+` and an agent's tab, the `+` with a text, a channel's ⋯. */
+  row: `Nova ${ISSUE_WORD.one}…`, rowTitled: (title: string): string => `Criar ${ISSUE_WORD.one}: ${title}`, rowInChannel: `Nova ${ISSUE_WORD.one} neste canal…`,
+  rowHint: 'você diz sobre o que é; o dono é o agente ao lado, se houver', rowTitledHint: 'com este título; o dono é o agente ao lado, se houver',
+  title: 'Sobre o que é?', titleHint: 'Ex.: a lista de guias some no tema claro', noTitle: 'Diga sobre o que é',
+  vision: 'A visão, se quiser',
+  ask: (owner: string): string => `Pedir um rascunho a ${owner}`,
+  /** `written`: something is in the fields of the vision, and goes with the issue. */
+  askNote: (written: boolean): string => `Ao criar, abro a conversa com o pedido escrito. Você lê e envia.${written ? ' O que você escreveu da visão vai junto.' : ''}`,
+  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar',
+  lines: {
+    owner: { label: 'Dono', hint: 'Quem dirige e cuida dela', pick: 'Dono: quem dirige e cuida dela', empty: 'Nenhum agente com esse nome.' },
+    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
+    channel: { label: 'Canal, se quiser', hint: '', pick: 'Canal, se quiser', empty: 'Nenhum canal aberto com esse nome.' },
+    workflow: { label: 'Workflow, se quiser', hint: '', pick: 'Workflow, se quiser', empty: 'Nenhum workflow com esse nome.' },
+  },
+  cancel: 'Cancelar', create: `Criar ${ISSUE_WORD.one}`, creating: 'Criando…',
+} as const
 
 // ---- the properties --------------------------------------------------------------------------------------------------
 

@@ -64,6 +64,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.mark': 'item-act',
   'issues.edit': 'item-act',
   'issues.remove': 'item-act',
+  'issues.vision-edit': 'item-act',
   'issues.block-write': 'item-block',
   'issues.block-toggle': 'item-block',
   'issues.block-edit': 'item-block',
