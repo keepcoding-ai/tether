@@ -25,7 +25,7 @@ export class VerbRegistry {
   private readonly opts: VerbRegistryOptions
   private readonly verbs = new Map<string, RegisteredVerb>()
   private readonly nsOwner = new Map<string, string>()
-  private readonly paragraphs = new Map<symbol, { ext: string; text: string }>()
+  private readonly paragraphs = new Map<symbol, { ext: string; text: string; summary?: string }>()
   private readonly changeListeners = new Set<() => void>()
 
   constructor(opts: VerbRegistryOptions) {
@@ -53,9 +53,9 @@ export class VerbRegistry {
   }
 
   /** A paragraph for the `tether` server's instructions, under the extension's header. */
-  instructions(ext: string, text: string): IDisposable {
+  instructions(ext: string, text: string, summary?: string): IDisposable {
     const id = Symbol('instructions')
-    this.paragraphs.set(id, { ext, text })
+    this.paragraphs.set(id, { ext, text, ...(summary !== undefined ? { summary } : {}) })
     this.changed()
     return toDisposable(() => { if (this.paragraphs.delete(id)) this.changed() })
   }
@@ -71,14 +71,15 @@ export class VerbRegistry {
   }
 
   /** The instruction paragraphs, grouped by extension, in registration order. */
-  instructionParagraphs(): { ext: string; texts: string[] }[] {
-    const by = new Map<string, string[]>()
+  instructionParagraphs(): { ext: string; texts: string[]; summary?: string }[] {
+    const by = new Map<string, { texts: string[]; summary?: string }>()
     for (const p of this.paragraphs.values()) {
-      const texts = by.get(p.ext) ?? []
-      texts.push(p.text)
-      by.set(p.ext, texts)
+      const e = by.get(p.ext) ?? { texts: [] }
+      e.texts.push(p.text)
+      if (p.summary !== undefined && e.summary === undefined) e.summary = p.summary
+      by.set(p.ext, e)
     }
-    return [...by].map(([ext, texts]) => ({ ext, texts }))
+    return [...by].map(([ext, e]) => ({ ext, texts: e.texts, ...(e.summary !== undefined ? { summary: e.summary } : {}) }))
   }
 
   /** The verbs or the instructions changed (the MCP server's `notifications/tools/list_changed`). */

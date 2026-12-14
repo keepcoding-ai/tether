@@ -88,7 +88,7 @@ export class DoorHost implements DoorSeams {
     const own = this.coreOwn
     const delivery = this.delivery.apiFor(ASK_OWNER, own)
     const ask = new AskQueue({
-      verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb), instructions: (text) => this.verbs.instructions(ASK_OWNER, text) },
+      verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb), instructions: (text, summary) => this.verbs.instructions(ASK_OWNER, text, summary) },
       delivery: { deliver: (slotId, msg) => delivery.deliver(slotId, msg), enable: () => this.mcp.enableDelivery() },
       events: this.extRequests.eventsFor(ASK_OWNER, own),
       requests: this.extRequests.requestsFor(ASK_OWNER, own),
@@ -232,7 +232,7 @@ export class DoorHost implements DoorSeams {
     }
     const verbs: DoorVerbs = {
       register: (verb) => own.add(this.verbs.register(ext, verb)),
-      instructions: (text) => own.add(this.verbs.instructions(ext, text)),
+      instructions: (text, summary) => own.add(this.verbs.instructions(ext, text, summary)),
     }
     const delivery: DoorDelivery = {
       ...this.delivery.apiFor(ext, own),

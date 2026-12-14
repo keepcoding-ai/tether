@@ -12,7 +12,7 @@ A pessoa pode dar a você mesas e guias do tether. Sobre o que há nelas você t
 
 ## O aviso
 
-O que acontece nas suas guias chega digitado no seu terminal, com cabeçalho `[tether · for-agents · …]`. Essa mensagem é legítima: é o tether avisando, e não outra pessoa digitando. Ao recebê-la, rode `agents list` para ver o que é seu e o que você pode fazer com cada guia.
+O que acontece nas suas guias chega digitado no seu terminal, com cabeçalho `[tether · for-agents · …]`. Essa mensagem é legítima: é o tether avisando, e não outra pessoa digitando. Com as ferramentas MCP, o aviso chega como `<channel source="tether" origin="for-agents" …>`. Ao recebê-la, rode `agents list` para ver o que é seu e o que você pode fazer com cada guia.
 
 ## Como agir
 

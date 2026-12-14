@@ -178,8 +178,12 @@ export interface VerbContribution<A = Record<string, unknown>> {
 
 export interface DoorVerbs {
   register(verb: VerbContribution): IDisposable
-  /** A paragraph for the `instructions` of the `tether` MCP server, under the extension's header. */
-  instructions(text: string): IDisposable
+  /**
+   * A paragraph for the `instructions` of the `tether` MCP server, under the extension's header. `summary` is the extension's
+   * one-line entry (at most 200 chars: what it is for and the skill or tool to read); the client cuts the whole text at a fixed
+   * size, so the summaries always arrive and the paragraphs only while they fit.
+   */
+  instructions(text: string, summary?: string): IDisposable
 }
 
 /** The MCP server the core serves per slot for the door, and the env var that carries its bearer key. */

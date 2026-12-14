@@ -11,6 +11,8 @@ Uma frente (na tela da pessoa) é um effort (nas ferramentas): um trabalho que d
 
 A pessoa acompanha o trabalho pela frente, não pela sua conversa. O que não está nela, para ela, não aconteceu.
 
+Abra ou assuma uma frente por conta própria, sem esperar o pedido, sempre que o trabalho for durar (vários passos ou mais que alguns minutos). Para resposta rápida ou tarefa de um passo, não.
+
 ## As ferramentas
 
 São as `efforts_*` do servidor `tether` (em Claude Code, `mcp__tether__efforts_list`, `..._create`, `..._set` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" efforts <verbo> …`. A frente se nomeia pelo id (`e_…`) ou pelo nome do canal dela.

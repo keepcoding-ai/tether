@@ -204,7 +204,7 @@ describe('agent door MCP server (D5)', () => {
     assert.equal(r.protocolVersion, '2025-11-25')
     assert.deepEqual(r.capabilities, { tools: { listChanged: true }, experimental: { 'claude/channel': {} } })
     assert.equal(r.serverInfo.name, DOOR_MCP_SERVER)
-    assert.equal(r.instructions, `${DOOR_INSTRUCTIONS}\n\n[ext]\nUse probe_tool to probe.`)
+    assert.equal(r.instructions, `${DOOR_INSTRUCTIONS}\n\n[ext] Use probe_tool to probe.\n\n[ext]\nUse probe_tool to probe.`)
     assert.ok(logs.includes('door: slot s1: sessão do servidor tether (era legada, protocolo 2025-11-25, cliente t 1)'))
 
     const inside = await post(url, key, { jsonrpc: '2.0', id: 2, method: 'server/discover', params: {} }, init.session)
