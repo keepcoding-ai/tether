@@ -10,7 +10,7 @@ import { RemoteService, type RemoteDeps } from './daemon/service.ts'
 export { manifest } from './manifest.ts'
 
 export function activateWith(api: TetherDaemon, extra: Partial<RemoteDeps> = {}): { service: RemoteService; disposables: IDisposable[] } {
-  const service = new RemoteService({ home: api.home, io: api.io, log: (m) => api.log(m), env: process.env, executor: agentExecutor(), ...extra })
+  const service = new RemoteService({ home: api.home, io: api.io, log: (m) => api.log(m), env: process.env, executor: agentExecutor(), catalog: () => api.extensions.remoteCatalog(), ...extra })
   const disposables: IDisposable[] = (Object.keys(ORIGIN) as RemoteRequest[]).map((name) =>
     api.requests.handle(name, (args, ctx) => service.handle(name, args, ctx)))
   disposables.push(api.onStarted(() => { void service.started() }))

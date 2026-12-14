@@ -44,6 +44,8 @@ export interface RemoteMarks extends ChannelMarks {
   firstCall?: FirstCall
   /** The ids of the agents in the channel now (the person is in every one): a remote screen lists an agent's channels by them. */
   members: string[]
+  /** Present only on a broadcast (Channel.kind): a remote screen lists it apart from the channels. */
+  kind?: 'broadcast'
 }
 
 /** The lines one board reads: both the reaction window and the lines after "seen" end at the last line. */
@@ -72,6 +74,7 @@ async function build(store: PeekStore, ch: Channel, moderator: string, polls: Po
       channel: id, name: ch.name, ...board.of(id),
       asks: board.asksOf(id).length, owed: board.owedOf(id).length, ...(call ? { firstCall: call } : {}),
       members: Object.keys(ch.members),
+      ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
     },
   }
 }

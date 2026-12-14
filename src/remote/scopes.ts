@@ -16,6 +16,10 @@ export const SCOPE_FAMILIES = [
   // this one (the person's own browser tab, the "Você" tab); the app, which alone knows whose tab it is, refuses that tab
   // without it (src/remote/peek-browser.ts ShotRequest).
   'peek:browser:person',
+  // The pocket app's chats (M2 "catálogo remoto"): what the house contributes to a remote screen and the live conversations,
+  // read from tetherd's own state (the slots, the channels' marks), never from the Regency's tree. Last, so the earlier
+  // families keep their bits (extensions/remote/rules.ts scopeBits).
+  'chats',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
 /** The scope the portal reads to say `person` in a photo's request (src/remote/peek-browser.ts ShotRequest). */
@@ -40,6 +44,7 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   0x05: ['peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person'],
   // The devices reuse manage:destructive (spec 7.2): the wire fixes the code and the presence class, not this scope.
   0x06: ['manage:destructive'],
+  0x07: ['chats'],
 }
 
 /** The request types of the remote protocol: name → 16-bit `op`. A name here needs a line in OP_TABLE to compile. */
@@ -143,6 +148,9 @@ export const OP_CODES = {
   'peek.browser.part': 0x0531,
   'device.list': 0x0600,
   'device.revoke': 0x0601,
+  // The pocket app (M2): the catalog of what reaches a remote screen, and the list of chats.
+  'chats.catalog': 0x0700,
+  'chats.list': 0x0701,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -346,6 +354,13 @@ export const OP_TABLE = {
   'peek.browser.part': { scope: 'peek:browser', presence: 'unlocked', mutates: false, gesture: false, body: ['shot', 'offset'], pipe: [] },
   'device.list': { scope: 'manage:destructive', presence: 'unlocked', mutates: false, gesture: false, pipe: [] },
   'device.revoke': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deviceId'], pipe: [] },
+  // The pocket app (M2). The catalog (app/shared/remote-catalog.ts remoteCatalog over the manifests tetherd activated, the
+  // entries that reach a remote screen): the extension sends it to the portal at start, so nothing reaches the pipe.
+  'chats.catalog': { scope: 'chats', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: [] },
+  // The chats: the live sessions of an engine the catalog marks `direct`, from the slots the portal already keeps (the `list`
+  // reply and the `state` / `removed` events), and, to a device that also holds `channels`, the channels and broadcasts of the
+  // marks the portal already shares (EXT_READS `channels/marks`, one answer for every device).
+  'chats.list': { scope: 'chats', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */
@@ -378,6 +393,9 @@ export const EVT = {
   // Thin notices (step 3.4a): which channels changed, and that the Regency's tree changed. No content: the device reads again.
   channelsChanged: { code: 0x0200, name: 'channels.changed', scope: 'channels', presence: 'unlocked' },
   regencyChanged: { code: 0x0300, name: 'regency.changed', scope: 'regency:read', presence: 'unlocked' },
+  // The pocket app (M2): the list of chats changed (a direct came, went or changed its name, desk or state; a channel's
+  // marks moved). Thin: which part changed, no content; the device reads `chats.list` again.
+  chatsChanged: { code: 0x0700, name: 'chats.changed', scope: 'chats', presence: 'unlocked' },
   // Peeking at a terminal (RR6 6.2, fio-spec 19), in the order of the stream's BIN frames. `screen`: the pane's size, and with
   // `reset` that a new screen follows (the first one, and each one remade after the house dropped what the device did not
   // draw); its line also gates every BIN frame of a stream (rule 6). `closed`: the house ended the stream, and why; it

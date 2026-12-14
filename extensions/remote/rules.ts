@@ -77,6 +77,9 @@ export interface ScopeMigration { id: string; apply(scopes: readonly string[]): 
 export const SCOPE_MIGRATIONS: readonly ScopeMigration[] = [
   // The person's own browser tab ("Você"): a device that could see the agents' tabs gets it, as a new pairing does.
   { id: 'person-tab', apply: (s) => s.includes('peek:browser') && !s.includes(PERSON_TAB_SCOPE) ? [...s, PERSON_TAB_SCOPE] : [...s] },
+  // The pocket app's chats (M2): a device that could see the desks and their agents gets the list of chats, as a new pairing
+  // does, so the app it has loses nothing when it moves to the chats.
+  { id: 'chats', apply: (s) => s.includes('regency:read') && !s.includes('chats') ? [...s, 'chats'] : [...s] },
 ]
 export const SCOPE_MIGRATION_IDS: readonly string[] = SCOPE_MIGRATIONS.map((m) => m.id)
 
@@ -396,6 +399,7 @@ export const SCOPE_WORDS: Readonly<Record<string, string>> = {
   'peek:terminal:write': 'digitar nos terminais',
   'peek:browser': 'ver as guias do navegador dos agentes',
   'peek:browser:person': 'ver a sua guia do navegador',
+  'chats': 'ver as conversas com os agentes',
 }
 /** The scopes a pairing grants (the portal's DEFAULT_SCOPES; a unit test keeps them equal). */
 export const PAIR_SCOPES: readonly string[] = Object.keys(SCOPE_WORDS)

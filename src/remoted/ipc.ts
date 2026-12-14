@@ -5,6 +5,7 @@
 // The credential is NOT on this channel: it goes on stdin, once, as fio-spec 1.5 says.
 // Pure module (no node:*): both sides import it; the messages are JSON (Node's 'json' serialization).
 import { relyingParty, type RelyingParty } from '../remote/webauthn.ts'
+import type { ChatsCatalogSource } from '../remote/projection.ts'
 
 /** A device as the portal needs it: identity, state and the tickets the deny list is made of. Hex for bytes. */
 export interface PortalDevice {
@@ -71,7 +72,9 @@ export type ToPortal =
   /** `webUrl`: the address of the phone's app; its origin is the relying party of WebAuthn. Absent: no presence credential. */
   | { t: 'init'; relayUrl: string; houseName: string; webUrl?: string; devices: PortalDevice[]; deny: DenyRow[]
       /** `webUrl` changed while no portal was up: the portal says it as `web` would (credentials of another origin). */
-      webChanged?: boolean }
+      webChanged?: boolean
+      /** The catalog of what reaches a remote screen (app/shared/remote-catalog.ts over the manifests tetherd activated; M2). */
+      catalog?: ChatsCatalogSource['entries'] }
   /** The address of the phone's app changed while the portal was up. */
   | { t: 'web'; webUrl?: string }
   | ({ t: 'cmd'; id: number } & PairCmd)

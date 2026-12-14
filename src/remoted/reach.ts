@@ -118,6 +118,8 @@ export const EXT_READS = {
   'peek.agent.last-answer': { ext: 'for-agents', name: LAST_ANSWER_REQUEST },
   // A photo of a browser tab (RR6, fio-spec 21): the Regency hands it to the app over its bridge; only an image comes back.
   'peek.browser.shot': { ext: 'regency', name: SHOT_REQUEST },
+  // The pocket app's chats (M2): the channels and broadcasts of the list are the marks' rows, the same shared read.
+  'chats.list': { ext: 'channels', name: 'marks' },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**

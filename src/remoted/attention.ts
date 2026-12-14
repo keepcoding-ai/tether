@@ -67,6 +67,9 @@ export class AttentionView {
     return out
   }
 
+  /** Every slot of the tetherd as the pipe last gave it (read only): the chats' directs are projected from these (M2). */
+  slots(): Iterable<SlotState> { return this.#slots.values() }
+
   items(): { items: AttentionItem[]; more: number } {
     const all: AttentionItem[] = []
     for (const s of this.#slots.values()) {

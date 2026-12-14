@@ -458,6 +458,8 @@ export interface ChannelsMarks { channels: MarkRow[]; more: number; moderator: {
 export interface MarkRowSource {
   channel: string; name: string; unread: number; toMe: number; seen: number; asks: number; owed: number
   firstToMe?: number; firstCall?: { why: string; text: string }; members?: readonly string[]
+  /** `broadcast` on a broadcast (extensions/channels/daemon/marks.ts); read by the chats only. */
+  kind?: string
 }
 export interface MarksSource { channels: readonly MarkRowSource[]; moderator?: { name: string } }
 
@@ -986,6 +988,115 @@ export function regencyChanged(s: RegencyChanged): RegencyChanged {
   return opt<RegencyChanged>({ live }, { sig: typeof s.sig === 'string' && SIG_RE.test(s.sig) ? s.sig : undefined, asOf: live ? undefined : int(s.asOf) })
 }
 
+// ---- chats (M2, the pocket app)
+
+/** How a contribution reaches a remote screen (extensions/types.ts RemoteUse); `pc-only` never leaves the house. */
+export const CHAT_USES = ['direct', 'chat', 'item'] as const
+export type ChatUse = (typeof CHAT_USES)[number]
+/** One entry of the catalog (app/shared/remote-catalog.ts RemoteCatalogEntry), as a device may see it. */
+export interface ChatsCatalogEntry { extension: string; kind: 'paneType' | 'feature'; id: string; use: ChatUse; title?: string; icon?: string }
+export interface ChatsCatalog { entries: ChatsCatalogEntry[] }
+/** The catalog the extension sent the portal at start (ipc.ts `init`); a RemoteCatalogEntry[] fits. */
+export interface ChatsCatalogSource { entries: readonly { extension: string; kind: string; id: string; use: string; title?: string; icon?: string }[] }
+
+export const CATALOG_MAX = 256
+const ICON_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+/** The catalog's entries that reach a remote screen, field by field: an entry `pc-only` (or of an unknown use) is dropped. */
+export function chatsCatalog(s: ChatsCatalogSource): ChatsCatalog {
+  const entries: ChatsCatalogEntry[] = []
+  for (const e0 of arr(rec(s).entries, 4 * CATALOG_MAX)) {
+    if (entries.length >= CATALOG_MAX) break
+    const e = rec(e0)
+    const use = oneOf(e.use, CHAT_USES)
+    const kind = oneOf(e.kind, ['paneType', 'feature'] as const)
+    if (!use || !kind || typeof e.extension !== 'string' || !ID_RE.test(e.extension) || typeof e.id !== 'string' || !ID_RE.test(e.id)) continue
+    entries.push(opt<ChatsCatalogEntry>({ extension: e.extension, kind, id: e.id, use }, {
+      title: name64(e.title) || undefined, icon: typeof e.icon === 'string' && ICON_RE.test(e.icon) ? e.icon : undefined,
+    }))
+  }
+  return { entries }
+}
+
+/** A live session of an engine the catalog marks `direct`. `asks`: it waits for the person; `busy`: a turn runs. */
+export interface ChatDirect { id: string; name: string; engine: string; state: 'busy' | 'idle' | 'asks'; desk?: { id: string; name: string } }
+/** A channel or a broadcast of the person's, with its counts as the marks give them. */
+export interface ChatRoom { id: string; name: string; kind: 'channel' | 'broadcast'; unread: number; toMe: number }
+/**
+ * The list of chats. `rooms` only to a device that also holds `channels` (`channels: true`); otherwise empty and `false`.
+ * `*More`: how many were left out by the caps.
+ */
+export interface ChatsList { directs: ChatDirect[]; directsMore: number; rooms: ChatRoom[]; roomsMore: number; channels: boolean }
+
+/** A slot as the portal keeps it (src/daemon/protocol.ts SlotState), only the fields the list reads. */
+export interface ChatSlotSource {
+  slotId: string; kind?: string; name?: string; title?: string; status?: string
+  turn?: string; attention?: string; desk?: { id?: string; name?: string }
+}
+export interface ChatsListSource {
+  slots: Iterable<ChatSlotSource>
+  /** The engines the catalog marks `direct`. */
+  direct: ReadonlySet<string>
+  /** The marks, when the device may read the channels; absent otherwise. */
+  marks?: MarksSource
+  home?: string
+}
+
+export const CHATS_MAX = 256
+/** The slot statuses of a live session (src/daemon/protocol.ts SlotStatus): a process runs or is about to. */
+const LIVE_STATUS: ReadonlySet<string> = new Set(['running', 'starting', 'queued'])
+
+/** A direct of a slot, or undefined for a slot that is not a live session of a `direct` engine (or has an odd id). */
+export function chatDirect(slot: ChatSlotSource, direct: ReadonlySet<string>, home?: string): ChatDirect | undefined {
+  const engine = typeof slot.kind === 'string' && KIND_RE.test(slot.kind) ? slot.kind : ''
+  if (!engine || !direct.has(engine) || typeof slot.slotId !== 'string' || !ID_RE.test(slot.slotId)) return undefined
+  if (typeof slot.status !== 'string' || !LIVE_STATUS.has(slot.status)) return undefined
+  const state = slot.attention === 'waiting' ? 'asks' : slot.turn === 'busy' ? 'busy' : 'idle'
+  const d = rec(slot.desk)
+  const desk = typeof d.id === 'string' && ID_RE.test(d.id) ? { id: d.id, name: label(d.name, 64, home) } : undefined
+  const name = label(slot.name, 64, home) || label(slot.title, 64, home) || engine
+  return opt<ChatDirect>({ id: slot.slotId, name, engine, state }, { desk })
+}
+
+const byName = (a: { name: string; id: string }, b: { name: string; id: string }): number =>
+  a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+
+/** The directs alone, ordered by name then id: the list's first half, and what the thin notice compares. */
+export function chatDirects(slots: Iterable<ChatSlotSource>, direct: ReadonlySet<string>, home?: string): ChatDirect[] {
+  const out: ChatDirect[] = []
+  for (const s of slots) { const d = chatDirect(s, direct, home); if (d) out.push(d) }
+  return out.sort(byName)
+}
+
+/** The directs as one string: what `chats.changed` compares (a direct came, went, or changed its name, desk or state). */
+export function chatDirectsKey(slots: Iterable<ChatSlotSource>, direct: ReadonlySet<string>, home?: string): string {
+  return JSON.stringify(chatDirects(slots, direct, home))
+}
+
+export function chatsList(s: ChatsListSource): ChatsList {
+  const all = chatDirects(s.slots, s.direct, s.home)
+  const directs = all.slice(0, CHATS_MAX)
+  const rooms: ChatRoom[] = []
+  let roomsMore = 0
+  if (s.marks) {
+    const given = arr(rec(s.marks).channels, 4 * CHATS_MAX)
+    for (const r0 of given) {
+      const r = rec(r0)
+      if (typeof r.channel !== 'string' || !ID_RE.test(r.channel)) continue
+      if (rooms.length >= CHATS_MAX) { roomsMore++; continue }
+      rooms.push({ id: r.channel, name: name64(r.name), kind: r.kind === 'broadcast' ? 'broadcast' : 'channel', unread: int(r.unread) ?? 0, toMe: int(r.toMe) ?? 0 })
+    }
+  }
+  return { directs, directsMore: all.length - directs.length, rooms, roomsMore, channels: s.marks !== undefined }
+}
+
+/** `chats.changed`: which half of the list changed; nothing of either. */
+export interface ChatsChanged { directs: boolean; rooms: boolean }
+
+export function chatsChanged(s: ChatsChanged): ChatsChanged {
+  return { directs: s.directs === true, rooms: s.rooms === true }
+}
+
 // ---- Web Push (step 4.4)
 
 /** The house's VAPID public key (base64url, the browser's `applicationServerKey`) and whether this device is subscribed. */
@@ -1291,6 +1402,8 @@ export const RESULTS = {
   'peek.browser.part': browserPart,
   'device.list': unbuilt,
   'device.revoke': empty,
+  'chats.catalog': chatsCatalog,
+  'chats.list': chatsList,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
@@ -1300,6 +1413,7 @@ export const EVENTS = {
   'regency.changed': regencyChanged,
   'peek.terminal.screen': peekScreen,
   'peek.terminal.closed': peekClosed,
+  'chats.changed': chatsChanged,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

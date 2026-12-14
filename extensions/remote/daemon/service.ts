@@ -30,6 +30,7 @@ import {
   SCOPE_MIGRATION_IDS, servedRelay, serializeRegistry, toPortalDevice, webUrlAllowed, withScopes, type DeviceEntry, type RelayChoice, type RemoteConfig, type RemoteRequest,
 } from '../rules.ts'
 import { makeNotice } from '../../../src/remoted/notice.ts'
+import type { RemoteCatalogEntry } from '../../../app/shared/remote-catalog.ts'
 import { AuditLog } from './audit.ts'
 import { ensureKeys, rotateTicketKey } from './keys.ts'
 import { newPortalCredential, spawnPortal, type PortalChild, type SpawnPortal } from './portal.ts'
@@ -57,6 +58,8 @@ export interface RemoteDeps {
   keepAvailable?: boolean
   /** The machine's native notice (default src/remoted/notice.ts makeNotice, the portal's own; a test passes a recorder). */
   notice?: (text: string) => void
+  /** What reaches the remote app (TetherDaemon `extensions.remoteCatalog`), handed to the portal at start. Absent: none. */
+  catalog?: () => readonly RemoteCatalogEntry[]
 }
 
 type PortalState = { kind: 'off' } | { kind: 'starting' } | { kind: 'up' } | { kind: 'refused'; reason: string } | { kind: 'down'; reason: string }
@@ -267,6 +270,7 @@ export class RemoteService {
           t: 'init', relayUrl: served?.relayUrl ?? '', houseName: this.#config.houseName,
           ...(served?.webUrl ? { webUrl: served.webUrl } : {}), ...(this.#webChanged ? { webChanged: true } : {}),
           devices: this.#devices.map(toPortalDevice), deny: denyList(this.#devices, Math.floor(this.#now / 1000)),
+          catalog: [...(this.#d.catalog?.() ?? [])],
         })
         this.#webChanged = false
         return

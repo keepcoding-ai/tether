@@ -157,6 +157,7 @@ async function main(): Promise<void> {
   const renewDenyAfterMs = knob('TETHER_TEST_REMOTE_DENY_AFTER_MS')
   const channelsGap = knob('TETHER_TEST_REMOTE_CHANNELS_GAP_MS')
   const regencyGap = knob('TETHER_TEST_REMOTE_REGENCY_GAP_MS')
+  const chatsGap = knob('TETHER_TEST_REMOTE_CHATS_GAP_MS')
   const uploadIdleMs = knob('TETHER_TEST_REMOTE_UPLOAD_IDLE_MS')
   // Bench: a smaller window and ceiling of a terminal's stream, to reach them with a short flood (./limits.ts).
   const peekKnobs = {
@@ -199,9 +200,10 @@ async function main(): Promise<void> {
     // The files of a speech from afar: read from and written to the channels' folders under tetherd's home, nowhere else.
     files: new PortalFiles({ home, now: Date.now, log }),
     ...(uploadIdleMs !== undefined ? { uploadIdleMs } : {}),
-    ...(channelsGap !== undefined || regencyGap !== undefined
-      ? { noticeGapsMs: { ...(channelsGap !== undefined ? { channels: channelsGap } : {}), ...(regencyGap !== undefined ? { regency: regencyGap } : {}) } }
+    ...(channelsGap !== undefined || regencyGap !== undefined || chatsGap !== undefined
+      ? { noticeGapsMs: { ...(channelsGap !== undefined ? { channels: channelsGap } : {}), ...(regencyGap !== undefined ? { regency: regencyGap } : {}), ...(chatsGap !== undefined ? { chats: chatsGap } : {}) } }
       : {}),
+    ...(init.catalog ? { catalog: init.catalog } : {}),
     send: (f) => link?.send(f),
     buffered: () => link?.buffered ?? 0,
     note: (n) => send({ t: 'note', ...n }),

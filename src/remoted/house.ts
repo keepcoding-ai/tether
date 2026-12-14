@@ -37,7 +37,7 @@ import { ActError, PIPE_ACT_TIMEOUT_MS, type ActOutcome, type PipeActs } from '.
 import { ACT_REFUSALS, isActRefusal, isManageOp, manageArgs, type ManageOp } from '../remote/manage.ts'
 import { APP_ACT_PORTAL_MS, APP_ACT_REFUSALS, appActArgs, isAppActOp, isAppActRefusal, type AppActOp } from '../remote/app-acts.ts'
 import { CREATE_REFUSALS, createSlotAnswer, createSlotArgs, isCreateRefusal, isCreateSlotOp, type CreateSlotOp } from '../remote/create.ts'
-import { inUseBody, secretEnvBody } from '../remote/projection.ts'
+import { chatDirectsKey, inUseBody, secretEnvBody, type ChatsCatalogSource } from '../remote/projection.ts'
 import { procNewArgs } from './recipe.ts'
 import { folderPathOf } from '../remote/create.ts'
 import { linePathOf, type PortalFiles } from './files.ts'
@@ -122,7 +122,12 @@ export interface HouseDeps {
   /** How long a repeat of a write still in flight waits for its outcome (the write path's deadline; a bench lowers both). */
   writeTimeoutMs?: number
   /** Bench: shorter gaps between the thin notices (./feeds.ts). */
-  noticeGapsMs?: Partial<{ channels: number; regency: number }>
+  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number }>
+  /**
+   * The catalog of what reaches a remote screen (app/shared/remote-catalog.ts, over the manifests tetherd activated), as the
+   * extension sent it at start (ipc.ts `init`). Absent: an empty catalog, so no engine is `direct` and the list has no directs.
+   */
+  catalog?: ChatsCatalogSource['entries']
   /** The person's home folder (os.homedir()): it becomes `~` in the titles and names the reads carry (projection.ts pathsOut). */
   userHome?: string
   /** The files of a speech from afar (./files.ts). Absent: the three file lines answer `not-implemented`, and a speech's `files` too. */
@@ -220,8 +225,8 @@ interface SessionRoute {
   watching: boolean
   /** The page is on the person's screen (session.visible; true until it says otherwise): no push goes to its device. */
   visible: boolean
-  /** Subscribed to channels.changed / regency.changed: set by the first read of that family this session served. */
-  follows: { channels: boolean; regency: boolean }
+  /** Subscribed to channels.changed / regency.changed / chats.changed: set by the first read of that family this session served. */
+  follows: { channels: boolean; regency: boolean; chats: boolean }
   /** The counter of the last presence challenge of this session, and the one pending (spec 7.4 point 6). */
   uvCtr: number
   uvPending?: PendingChallenge
@@ -279,6 +284,8 @@ export class House {
   readonly #feeds: ReadFeeds
   /** The relay's socket was over `relaySoftBytes` at the last tick: when it drains, the held streams are resumed at once. */
   #congested = false
+  /** The engines the catalog marks `direct` (M2): a live slot of one of them is a chat. Fixed for the portal's life, as the catalog. */
+  readonly #direct: ReadonlySet<string>
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -286,6 +293,7 @@ export class House {
     this.#rp = deps.rp
     this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
+    this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     const reads = deps.reads
     this.#marks = reads ? new SharedRead(() => reads.read('channels.marks', {}), { now: () => this.#d.now() }) : undefined
     this.#peek = deps.peek
@@ -880,7 +888,7 @@ export class House {
 
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false }, uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -1156,6 +1164,10 @@ export class House {
       case 'peek.proc.close': return this.#peekClose(s, body, 'peek.proc.close')
       case 'peek.browser.shot': return this.#browserShot(s, body)
       case 'peek.browser.part': return this.#browserPart(s, body)
+      case 'chats.catalog':
+        s.follows.chats = true
+        return ok(resultBody('chats.catalog', { entries: this.#d.catalog ?? [] }))
+      case 'chats.list': return this.#chatsList(s, dv?.scopes ?? [])
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1179,7 +1191,7 @@ export class House {
    * read is no gesture and leaves no audit line (house.ts `audited`); its first success subscribes the session to the
    * thin notice of its family.
    */
-  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot'>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
+  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot' | 'chats.list'>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
     const reads = this.#d.reads
     if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     const bad: Served = { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
@@ -1243,6 +1255,38 @@ export class House {
     if (op === 'regency.tree') s.follows.regency = true
     else if (op !== 'create.options' && op !== 'peek.agent.last-answer') s.follows.channels = true
     return { status: RES_STATUS.ok, bytes }
+  }
+
+  /**
+   * `chats.list` (M2): the directs from the slots the portal keeps (AttentionView, fed by the pipe's `list` and events), and,
+   * to a device that also holds `channels`, the rooms from the marks every device shares (#marks: one answer for all, kept
+   * until the next `channels` event). Nothing else is read, and nothing of the Regency. Its first success subscribes the
+   * session to `chats.changed`.
+   */
+  async #chatsList(s: SessionRoute, scopes: readonly string[]): Promise<Served> {
+    let marks: MarksSource | undefined
+    if (scopes.includes(opByName('channels.marks')!.scope) && this.#marks) {
+      try {
+        marks = await this.#marks.get() as MarksSource
+        this.#sawModerator(marks)
+      } catch (e) {
+        if (!(e instanceof ReadError)) throw e
+        if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: emptyBody() }
+        // The channels are off or failed: the list goes with its directs, and says it has no rooms (`channels: false`).
+        if (e.why !== 'refused' || e.code !== 'unknown-request') this.#d.log(`read chats.list: ${e.message}`)
+      }
+    }
+    const home = this.#d.userHome
+    const bytes = resultBody('chats.list', { slots: this.#d.attention.slots(), direct: this.#direct, ...(marks ? { marks } : {}), ...(home ? { home } : {}) })
+    if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
+    this.#feeds.sawDirects(this.#directsKey())
+    s.follows.chats = true
+    return { status: RES_STATUS.ok, bytes }
+  }
+
+  /** The directs as a device sees them, as one string: what `chats.changed` compares. One pass over the kept slots. */
+  #directsKey(): string {
+    return chatDirectsKey(this.#d.attention.slots(), this.#direct, this.#d.userHome)
   }
 
   /**
@@ -1866,6 +1910,16 @@ export class House {
     if (channels) jobs.push(this.#pushEvent(EVT.channelsChanged, channels, (r) => r.follows.channels))
     const regency = this.#feeds.takeRegency(nowMs)
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
+    // The chats' key is one pass over the slots: only while some session follows the list.
+    if (this.#anyFollows((r) => r.follows.chats)) {
+      const chats = this.#feeds.takeChats(nowMs, () => this.#directsKey())
+      if (chats) jobs.push(this.#pushEvent(EVT.chatsChanged, chats, (r) => r.follows.chats))
+    }
+  }
+
+  #anyFollows(follows: (r: SessionRoute) => boolean): boolean {
+    for (const r of this.#routes.values()) if (r.kind === 'session' && r.session.state === 'open' && follows(r)) return true
+    return false
   }
 
   /** The step of the relay's socket by its `bufferedAmount` (limits.ts `relaySoftBytes`, `relayHardBytes`). Read, never kept. */

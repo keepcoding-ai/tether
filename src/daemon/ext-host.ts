@@ -11,7 +11,8 @@ import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
-import type { ExtensionEntry } from '../../extensions/types.ts'
+import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
+import { remoteCatalog, type RemoteCatalogEntry } from '../../app/shared/remote-catalog.ts'
 import { agentRegistry, type AgentRegistry } from '../agents/registry.ts'
 import type { LaunchPlan } from '../agents/types.ts'
 import type { SlotMeta } from '../core/event.ts'
@@ -95,6 +96,11 @@ export class DaemonExtensionHost implements IDisposable {
   readonly traceSources: TraceSource[] = []
   readonly activated: string[] = []
   readonly failed: { id: string; error: string }[] = []
+  /**
+   * What reaches the remote app (app/shared/remote-catalog.ts) from the manifests of the extensions the person has on (her
+   * choice, not the daemon-only `daemonWhen` lift): fixed at `activate`, as the activated extensions are. Empty before it.
+   */
+  remoteCatalog: readonly RemoteCatalogEntry[] = []
   private readonly opts: DaemonHostOptions
   /** The agent door behind each extension's door services; inert unless tetherd's daemon attached its port. */
   readonly door: DoorHost
@@ -112,7 +118,10 @@ export class DaemonExtensionHost implements IDisposable {
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
     const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
-    const states = daemonStates(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource }))
+    const chosen = resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource })
+    // The catalog is the manifests by default; a test's bare nodes carry no `contributes` and add nothing.
+    this.remoteCatalog = Object.freeze(remoteCatalog(catalog.filter((n) => chosen.get(n.id)?.state === 'on') as unknown as readonly ExtensionManifest[]))
+    const states = daemonStates(list, chosen)
     const { ordered, failed } = activationOrder(list, states)
     const fail = (id: string, error: string): void => {
       this.failed.push({ id, error })
@@ -219,7 +228,7 @@ export class DaemonExtensionHost implements IDisposable {
       launch: { use: (mw) => { const step: LaunchStep = { id, mw: perf.wrap(`ext:${id}:plan`, mw) }; this.middlewares.push(step); return own.add(removing(this.middlewares, step)) } },
       doctor: { register: (check) => { this.checks.push(check); return own.add(removing(this.checks, check)) } },
       traces: { register: (source) => { this.traceSources.push(source); return own.add(removing(this.traceSources, source)) } },
-      extensions: { isActive: (extId) => this.activated.includes(extId) },
+      extensions: { isActive: (extId) => this.activated.includes(extId), remoteCatalog: () => this.remoteCatalog },
       settings: { get: <T>(key: string): T | undefined => treeValueAt(this.userSettings.get(), key) as T | undefined },
       profiles: {
         get: (pid) => this.profileStore.profiles().find((p) => p.id === pid),
