@@ -2,9 +2,10 @@
 // the agents an extension registers are known when slot metas are read. Each extension gets a TetherDaemon whose
 // registrations land in its own DisposableStore (the lifecycle the renderer and main hosts use, ported from VS Code).
 // tetherd runs .ts with Node directly, so the static index is just imported; the installed extensions come after it, already
-// imported by src/daemon/main.ts (no other process loads their daemon side). The catalog, the person's choices and
+// imported by src/daemon/external-boot.ts (no other process loads their daemon side). The catalog, the person's choices and
 // the product's list say which ones are on (app/shared/ext-state.ts). Order follows `requires`; a failing or
-// unsatisfiable extension is logged and skipped, never taking tetherd down.
+// unsatisfiable extension is logged and skipped, never taking tetherd down. An extension from outside gets the same API, minus
+// what the CLI and Electron main also read by activating this list (agent engines, doctor checks, trace logs): its code does not run there.
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
@@ -13,6 +14,7 @@ import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts
 import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
+import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import { remoteCatalog, type RemoteCatalogEntry } from '../../app/shared/remote-catalog.ts'
 import { agentRegistry, type AgentRegistry } from '../agents/registry.ts'
 import type { LaunchPlan } from '../agents/types.ts'
@@ -51,6 +53,8 @@ export interface DaemonHostOptions {
   extensions?: readonly ExtensionEntry<TetherDaemon>[]
   /** Every extension of every host. Defaults to the process' catalog (app/shared/ext-catalog.ts). */
   catalog?: readonly ExtensionNode[]
+  /** The ids of the extensions from outside. Default: none. */
+  external?: ReadonlySet<string>
   /** Defaults to the product's list. */
   product?: ProductExtensions
   /** The person's choices (settings.json `extensions.enabled` and `extensions.disabled`). Default: none. */
@@ -96,7 +100,9 @@ export class DaemonExtensionHost implements IDisposable {
   readonly checks: Array<() => Promise<DaemonCheck>> = []
   readonly traceSources: TraceSource[] = []
   readonly activated: string[] = []
-  readonly failed: { id: string; error: string }[] = []
+  readonly failed: ReportedFailure[] = []
+  /** What each active extension registered. */
+  private readonly owned = new Map<string, DisposableStore>()
   /**
    * What reaches the remote app (app/shared/remote-catalog.ts) from the manifests of the extensions the person has on (her
    * choice, not the daemon-only `daemonWhen` lift): fixed at `activate`, as the activated extensions are. Empty before it.
@@ -143,8 +149,20 @@ export class DaemonExtensionHost implements IDisposable {
         continue
       }
       this.store.add(own)
+      this.owned.set(id, own)
       this.activated.push(id)
     }
+  }
+
+  /** Takes back what an active extension registered, and counts it as failed from now on. */
+  discard(failure: ReportedFailure): void {
+    const own = this.owned.get(failure.id)
+    if (!own) return
+    this.owned.delete(failure.id)
+    this.activated.splice(this.activated.indexOf(failure.id), 1)
+    this.failed.push(failure)
+    this.opts.log(`extension ${failure.id}: ${failure.error}; what it registered was taken back`)
+    try { this.store.delete(own) } catch (e) { this.opts.log(`extension ${failure.id}: taking it back failed: ${(e as Error).message}`) }
   }
 
   /**
@@ -204,6 +222,8 @@ export class DaemonExtensionHost implements IDisposable {
       if (i >= 0) list.splice(i, 1)
     })
     const doorApi = this.door.apiFor(id, own)
+    const external = this.opts.external?.has(id) === true
+    const productOnly = (what: string): void => { if (external) throw new Error(`uma extensão de fora ainda não pode registrar ${what}`) }
     const currentName = (slotId: string): string | undefined => {
       try {
         const s = doorApi.slots.get(slotId)
@@ -216,7 +236,7 @@ export class DaemonExtensionHost implements IDisposable {
       brand: BRAND,
       home,
       agents: {
-        register: (agent) => own.add(agents.register(agent)),
+        register: (agent) => { productOnly('um agente (agents.register)'); return own.add(agents.register(agent)) },
         get: (name) => agents.get(name),
         nameOf: (slotId) => this.names.nameOf(slotId, currentName(slotId)),
       },
@@ -227,8 +247,8 @@ export class DaemonExtensionHost implements IDisposable {
       },
       // perf.wrap times the synchronous part, the one that holds the loop; a promise's wait is the ceiling's business.
       launch: { use: (mw) => { const step: LaunchStep = { id, mw: perf.wrap(`ext:${id}:plan`, mw) }; this.middlewares.push(step); return own.add(removing(this.middlewares, step)) } },
-      doctor: { register: (check) => { this.checks.push(check); return own.add(removing(this.checks, check)) } },
-      traces: { register: (source) => { this.traceSources.push(source); return own.add(removing(this.traceSources, source)) } },
+      doctor: { register: (check) => { productOnly('uma checagem do doctor (doctor.register)'); this.checks.push(check); return own.add(removing(this.checks, check)) } },
+      traces: { register: (source) => { productOnly('um registro do trace (traces.register)'); this.traceSources.push(source); return own.add(removing(this.traceSources, source)) } },
       extensions: { isActive: (extId) => this.activated.includes(extId), remoteCatalog: () => this.remoteCatalog },
       settings: { get: <T>(key: string): T | undefined => treeValueAt(this.userSettings.get(), key) as T | undefined },
       profiles: {

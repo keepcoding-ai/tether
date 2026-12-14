@@ -1,5 +1,5 @@
 // The registry of the installed extensions (app/shared/installed-extensions.ts) and its reader (src/core/installed-extensions.ts):
-// what is wrong is left out with a reason, the rest stays, and reading never throws.
+// what is wrong is left out, or blocked, with a reason, the rest stays, and reading never throws.
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -18,7 +18,7 @@ const SUM = 'a'.repeat(64)
 /** A copy of the probe whose manifest is changed (undefined takes the key away). */
 function variant(change: Record<string, unknown>, files: Record<string, string> = {}): string {
   const dir = newHome()
-  const manifest = { id: 'other-probe', version: '1.0.0', displayName: 'Outra', hosts: ['main'], ...change }
+  const manifest = { id: 'other-probe', version: '1.0.0', displayName: 'Outra', hosts: ['main'], engines: { tether: '^1.0' }, access: ['nada'], ...change }
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
   copyFileSync(join(EXTERNAL_PROBE, 'main.js'), join(dir, 'main.js'))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
@@ -43,13 +43,16 @@ describe('the registry of the installed extensions', () => {
   })
 
   test('a wrong entry is left out, the others stay', () => {
-    const good = { id: 'ok', version: '1', digest: 'b'.repeat(16), source: 'C:/x', installedAt: '', files: { 'manifest.json': SUM } }
+    const good = { id: 'ok', version: '1', displayName: 'Ok', hosts: ['main'], paneTypes: [{ id: 'ok-pane', idPrefix: 'ok:', component: 'ok', tabComponent: 'ok-tab' }], digest: 'b'.repeat(16), source: 'C:/x', installedAt: '', files: { 'manifest.json': SUM } }
     const r = parseInstalled(JSON.stringify({ v: 1, extensions: [
       good, 7, { ...good, id: '../fora' }, { ...good, id: 'a', digest: '..' }, { ...good, id: 'b', files: { '../x.js': SUM } }, { ...good, id: 'c', files: { 'x.js': 'curto' } },
-      { ...good, id: 'd', files: undefined }, { ...good, id: 'e', source: 1 }, { ...good, later: true },
+      { ...good, id: 'd', files: undefined }, { ...good, id: 'e', source: 1 }, { ...good, displayName: undefined, id: 'f' }, { ...good, id: 'g', hosts: ['janela'] }, { ...good, id: 'h', paneTypes: undefined },
+      { ...good, id: 'i' }, { ...good, later: true },
     ] }))
     assert.deepEqual(r.entries, [good])
-    assert.deepEqual(r.failed.map(f => f.id), ['?', '../fora', 'a', 'b', 'c', 'd', 'e', 'ok'])
+    assert.deepEqual(r.failed.map(f => f.id), ['?', '../fora', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'ok'])
+    assert.match(r.failed.find(f => f.id === 'i')!.error, /guia inválida no registro: id precisa ser "i"/, 'a pane that is not its own')
+    assert.equal(r.failed.at(-1)!.displayName, 'Ok', 'its row can be named')
     assert.equal(r.failed.at(-1)!.error, 'aparece duas vezes no registro')
   })
 })
@@ -61,6 +64,15 @@ describe('reading the installed extensions', () => {
     assert.deepEqual(r.extensions, [])
     assert.equal(r.failed.length, 1)
     return r.failed[0]!.error
+  }
+  /** Why the one installed is kept in the catalog with nothing to run; its manifest comes from the registry. */
+  const blockedOf = async (home: string): Promise<string> => {
+    const r = await read(home)
+    assert.deepEqual(r.failed, [])
+    assert.equal(r.extensions.length, 1)
+    const [x] = r.extensions
+    assert.deepEqual([x!.dir, x!.files, Object.keys(x!.manifest.contributes!)], ['', {}, ['paneTypes']])
+    return x!.blocked!
   }
 
   test('without a registry there are none, and nothing is said', async () => {
@@ -93,12 +105,13 @@ describe('reading the installed extensions', () => {
     installExternal(home, variant({}))
     const r = await read(home)
     assert.deepEqual(r.extensions.map(x => x.manifest.id), ['other-probe'])
-    assert.deepEqual(r.failed, [{ id: 'note', error: 'este id já é de uma extensão do Tether' }])
+    assert.deepEqual(r.failed, [{ id: 'note', error: 'este id já é de uma extensão do Tether', displayName: 'Outra' }])
   })
 
   test('a wrong manifest, another id in it, a missing host file or folder: each with its reason', async () => {
     const cases: [string, RegExp, ((e: InstalledEntry) => InstalledEntry)?][] = [
-      [variant({ displayName: undefined }), /manifest\.json inválido: displayName/],
+      [variant({ displayName: undefined }), /manifest\.json inválido: displayName: precisa de um texto$/],
+      [variant({ engines: { tether: '^2.0' } }), /engines\.tether: ela foi feita para a versão 2\.0 das extensões, e este Tether tem a 1\.0/],
       [variant({ hosts: ['main', 'daemon'] }), /falta o arquivo daemon\.js/],
       [variant({}), /o id é other-probe/, e => ({ ...e, id: 'third-probe' })],
       [variant({}), /arquivo ausente ou fora da pasta: sumiu\.js/, e => ({ ...e, files: { ...e.files, 'sumiu.js': SUM } })],
@@ -112,8 +125,29 @@ describe('reading the installed extensions', () => {
         mkdirSync(join(home, EXTENSIONS_DIR, entry.id))
         copyVariant(dir, join(home, EXTENSIONS_DIR, entry.id, entry.digest))
       }
-      assert.match(await errorOf(home), reason)
+      assert.match(await blockedOf(home), reason)
     }
+  })
+
+  test('a file changed after the install: nothing of it is used, and its name, hosts and panes come from the registry', async () => {
+    const home = newHome()
+    const type = { id: 'other-probe-pane', idPrefix: 'other-probe:', component: 'other-probe', tabComponent: 'other-probe-tab', remote: 'pc-only' }
+    const { dir } = installExternal(home, variant({ contributes: { paneTypes: [type] } }))
+    assert.equal((await read(home)).extensions[0]!.blocked, undefined)
+    writeFileSync(join(dir, 'main.js'), 'export const activate = () => {}\n')
+    writeFileSync(join(dir, 'manifest.json'), '{}')
+    assert.match(await blockedOf(home), /^mudou desde que foi instalada \((main\.js|manifest\.json)\)$/)
+    const { manifest } = (await read(home)).extensions[0]!
+    assert.deepEqual([manifest.id, manifest.displayName, manifest.hosts], ['other-probe', 'Outra', ['main']])
+    const { optionsOf: _optionsOf, ...pane } = manifest.contributes!.paneTypes![0]!
+    assert.deepEqual(pane, type)
+  })
+
+  test('opened without the ones from outside: all blocked by that reason, and no file of theirs is read', async () => {
+    const home = newHome()
+    installExternal(home, variant({}), e => ({ ...e, digest: 'f'.repeat(16) })) // a folder that is not there
+    const r = await readInstalledExtensions(home, [], 'sem as de fora')
+    assert.deepEqual(r.extensions.map(x => x.blocked), ['sem as de fora'])
   })
 
   test('a link that leaves the folder is refused, be it inside it or the folder itself', async () => {
@@ -122,12 +156,12 @@ describe('reading the installed extensions', () => {
     const home = newHome()
     const { dir } = installExternal(home, variant({}), e => ({ ...e, files: { ...e.files, 'out/x.js': SUM } }))
     symlinkSync(outside, join(dir, 'out'), 'junction')
-    assert.match(await errorOf(home), /arquivo ausente ou fora da pasta: out\/x\.js/)
+    assert.match(await blockedOf(home), /arquivo ausente ou fora da pasta: out\/x\.js/)
 
     const other = newHome()
     const linked = installExternal(other, variant({}), e => ({ ...e, digest: 'e'.repeat(16) }))
     symlinkSync(linked.dir, join(other, EXTENSIONS_DIR, 'other-probe', 'e'.repeat(16)), 'junction')
-    assert.match(await errorOf(other), /a pasta instalada leva para outro lugar/)
+    assert.match(await blockedOf(other), /a pasta instalada leva para outro lugar/)
   })
 })
 

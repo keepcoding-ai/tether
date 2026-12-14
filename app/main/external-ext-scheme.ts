@@ -1,9 +1,10 @@
 // What the window reads of the installed extensions: `tether-ext://<id>/<digest>/<file>`, Request in, Response out, as
 // `protocol.handle` wants it but with no Electron here. Only a file the registry lists is served, of an extension that is on,
-// under the digest installed now, and whose real path is inside the extension's folder. Anything else is the same empty 404.
+// under the digest installed now, whose real path is inside the extension's folder and whose content is the one installed.
+// Anything else is the same empty 404.
 import { readFile } from 'node:fs/promises'
 import { EXTERNAL_EXT_SCHEME } from '../shared/external-ext.ts'
-import { realFileIn, type InstalledExtension } from '../../src/core/installed-extensions.ts'
+import { isContent, realFileIn, type InstalledExtension } from '../../src/core/installed-extensions.ts'
 import { mimeOf } from './local-page/headers.ts'
 
 /**
@@ -28,7 +29,7 @@ export function createExternalExtHandler(deps: ExternalExtHandlerDeps): (request
   const byId = new Map(deps.extensions.map(x => [x.manifest.id, x]))
 
   /** The real path an address may read, and the name it was asked by. */
-  const resolve = async (url: string): Promise<{ path: string; file: string } | undefined> => {
+  const resolve = async (url: string): Promise<{ path: string; file: string; sha256: string } | undefined> => {
     const m = ADDRESS.exec(url)
     if (!m) return undefined
     const ext = byId.get(m[1]!)
@@ -36,7 +37,7 @@ export function createExternalExtHandler(deps: ExternalExtHandlerDeps): (request
     const file = decodeURIComponent(m[3]!)
     if (!Object.hasOwn(ext.files, file)) return undefined
     const path = await realFileIn(ext.dir, file)
-    return path === undefined ? undefined : { path, file }
+    return path === undefined ? undefined : { path, file, sha256: ext.files[file]! }
   }
 
   return async request => {
@@ -46,6 +47,7 @@ export function createExternalExtHandler(deps: ExternalExtHandlerDeps): (request
       const found = await resolve(request.url)
       if (!found) return refuse(404)
       const body = await readFile(found.path)
+      if (!isContent(body, found.sha256)) return refuse(404)
       return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), { status: 200, headers: { ...BASE_HEADERS, 'content-type': mimeOf(found.file), 'content-length': String(body.length) } })
     } catch {
       return refuse(404) // a name that does not decode, a folder, a file gone meanwhile

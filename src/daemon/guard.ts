@@ -1,6 +1,8 @@
 // The policy behind tetherd's `uncaughtException` / `unhandledRejection` handlers (pure; main.ts wires it to
 // the process): log with the stack, keep serving while the state is consistent (server still listening, not
-// closing, errors rare), otherwise say why and exit so the next client starts a fresh daemon.
+// closing, errors rare), otherwise say why and exit so the next client starts a fresh daemon. An error of an extension from
+// outside is that extension's (app/shared/external-errors.ts): it never counts towards the storm that ends tetherd.
+import type { ExternalErrors } from '../../app/shared/external-errors.ts'
 
 /** Uncaught errors tolerated inside UNCAUGHT_WINDOW_MS while the server keeps listening; beyond that the daemon
  *  exits (a storm of errors means the state is no longer trustworthy). */
@@ -13,13 +15,15 @@ export interface Guard {
   unhandled(reason: unknown): void
 }
 
-export function createGuard(opts: { log: (msg: string) => void; healthy: () => boolean; now?: () => number }): Guard {
+export function createGuard(opts: { log: (msg: string) => void; healthy: () => boolean; now?: () => number; external?: ExternalErrors }): Guard {
   const now = opts.now ?? Date.now
   const recent: number[] = []
   const describe = (e: unknown): string => (e instanceof Error ? e.stack ?? e.message : String(e))
   return {
     uncaught(e) {
-      opts.log(`uncaught exception: ${describe(e)}`)
+      const external = opts.external?.take(e, 'uncaught exception') === true
+      if (external && opts.healthy()) return false
+      if (!external) opts.log(`uncaught exception: ${describe(e)}`)
       const t = now()
       recent.push(t)
       while (recent.length && recent[0]! < t - UNCAUGHT_WINDOW_MS) recent.shift()
@@ -35,6 +39,7 @@ export function createGuard(opts: { log: (msg: string) => void; healthy: () => b
       return false
     },
     unhandled(reason) {
+      if (opts.external?.take(reason, 'unhandled rejection')) return
       opts.log(`unhandled rejection: ${describe(reason)}`)
     },
   }

@@ -6,6 +6,7 @@ import { parseSlotExt } from '../core/slot-ext.ts'
 import type { AgentNames } from '../core/agent-names.ts'
 import { chosenHue } from '../../app/shared/agent-color.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
+import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { SlotEventKind } from './ext-api.ts'
 import { chmod, mkdir, readFile, stat as statAsync } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
@@ -187,8 +188,8 @@ export interface DaemonOptions {
   transformPlan?: (plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>
   /** Slot lifecycle for daemon extensions (TetherDaemon.onSlot). */
   onSlot?: (kind: SlotEventKind, slot: SlotState) => void
-  /** The extensions that failed to activate: the hello answers them to the app. */
-  extFailed?: { id: string; error: string }[]
+  /** The extensions that failed, read at each hello: the app gets them. */
+  extFailed?: ReportedFailure[]
   /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
   agentNames?: AgentNames
   /** Overrides READY_FALLBACK_MS (tests). */

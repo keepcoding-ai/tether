@@ -1,12 +1,13 @@
-// The extensions from outside in the three hosts: the manifest made whole from its data (app/shared/external-ext.ts), the entries
-// that import only what is on, the window's scheme (app/main/external-ext-scheme.ts), and main's and tetherd's hosts with the
+// The extensions from outside in the three hosts: the manifest made whole from its data (app/shared/ext-manifest.ts; its validation
+// is in ext.manifest.test.ts), the entries that import only what is on (app/shared/external-ext.ts), one at a time, the window's scheme (app/main/external-ext-scheme.ts), and main's and tetherd's hosts with the
 // installed ones after their own index.
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { externalEntries, externalUrl, manifestData, manifestOf } from '../../app/shared/external-ext.ts'
+import { manifestData, manifestOf, registeredManifest, wholeManifest } from '../../app/shared/ext-manifest.ts'
+import { externalEntries, externalUrl, opensWithoutExternal, ownFaults, stuckReason, type Blockable, type LoadSteps } from '../../app/shared/external-ext.ts'
 import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import { readExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import { createExternalExtHandler } from '../../app/main/external-ext-scheme.ts'
@@ -20,10 +21,9 @@ import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.t
 import { EXTERNAL_PROBE, installExternal } from '../install-external-ext.ts'
 
 const DATA = {
-  id: 'probe', version: '1.0.0', displayName: 'Sonda', hosts: ['renderer'],
+  id: 'probe', version: '1.0.0', displayName: 'Sonda', hosts: ['renderer'], engines: { tether: '^1.0' }, access: ['nada'],
   contributes: { paneTypes: [{ id: 'probe-pane', idPrefix: 'probe:', component: 'probe', tabComponent: 'probe-tab', remote: 'pc-only', owns: 'x' }] },
 }
-const withType = (change: Record<string, unknown>) => ({ ...DATA, contributes: { paneTypes: [{ ...DATA.contributes.paneTypes[0], ...change }] } })
 
 describe('the manifest of a manifest.json', () => {
   test('a pane type gets its options from its names; a saved title and params stay', () => {
@@ -38,22 +38,24 @@ describe('the manifest of a manifest.json', () => {
     assert.equal(there.contributes!.paneTypes![0]!.optionsOf({ id: 'probe:2' }).component, 'probe')
   })
 
-  test('a shape the processes would trip on before any activation is refused, naming the field', () => {
-    const cases: [unknown, RegExp][] = [
-      [null, /formato/], [[], /formato/], [{ ...DATA, version: 1 }, /version/], [{ ...DATA, hosts: [] }, /hosts/], [{ ...DATA, hosts: ['janela'] }, /hosts/],
-      [{ ...DATA, requires: 'note' }, /requires/], [{ ...DATA, contributes: [] }, /contributes/], [{ ...DATA, contributes: { pads: {} } }, /contributes\.pads/],
-      [{ ...DATA, contributes: { remote: [null] } }, /contributes\.remote/], [{ ...DATA, contributes: { settings: { a: 1 } } }, /contributes\.settings/],
-      [{ ...DATA, contributes: { chooser: {} } }, /contributes\.chooser/], [withType({ idPrefix: '' }), /paneTypes: idPrefix/], [withType({ remote: undefined }), /paneTypes: remote/],
-    ]
-    for (const [data, reason] of cases) assert.throws(() => manifestOf(data), reason, JSON.stringify(data))
+  test('the window takes as it is what main already checked, the manifest of a registry included', () => {
+    const entry = { id: 'probe', version: '1.0.0', displayName: 'Sonda', hosts: ['renderer'] as const, paneTypes: [{ id: 'probe-pane', idPrefix: 'probe:', component: 'probe', tabComponent: 'probe-tab' }] }
+    const there = wholeManifest(structuredClone(manifestData(registeredManifest(entry))))
+    assert.deepEqual([there.id, there.displayName, there.hosts, Object.keys(there.contributes!)], ['probe', 'Sonda', ['renderer'], ['paneTypes']])
+    assert.equal(there.contributes!.paneTypes![0]!.optionsOf({ id: 'probe:2' }).component, 'probe')
   })
 })
 
 describe('the entries of the installed extensions', () => {
-  const ext = (id: string, hosts: string[] = ['main']) => ({ manifest: manifestOf({ id, version: '1', displayName: id, hosts }) })
+  const ext = (id: string, hosts: string[] = ['main'], more: Partial<Blockable> & { requires?: string[] } = {}): Blockable => {
+    const { requires, ...rest } = more
+    return { manifest: manifestOf({ id, version: '1', displayName: id, hosts, engines: { tether: '^1.0' }, access: ['nada'], ...(requires ? { requires } : {}) }), ...rest }
+  }
+  const good = async (): Promise<unknown> => ({ activate: () => {} })
+  const never = (): Promise<unknown> => new Promise(() => {})
 
   test('nothing on: nothing imported, and nothing to wait for', () => {
-    const r = externalEntries<string, ReturnType<typeof ext>>([ext('a'), ext('b', ['renderer'])], 'main', () => false, () => assert.fail('imported'))
+    const r = externalEntries<string, Blockable>([ext('a'), ext('b', ['renderer'])], 'main', () => false, () => assert.fail('imported'))
     assert.deepEqual(r.entries.map(e => e.manifest.id), ['a'])
     assert.ok(!('loaded' in r))
     assert.throws(() => r.entries[0]!.activate('api'), /main\.js não foi carregado/)
@@ -66,7 +68,7 @@ describe('the entries of the installed extensions', () => {
       bad: async () => { throw new Error('sintaxe') },
       empty: async () => ({}),
     }
-    const r = externalEntries<string, ReturnType<typeof ext>>([ext('ok'), ext('bad'), ext('empty'), ext('off')], 'main', id => id !== 'off', (x, file) => { asked.push(`${x.manifest.id}/${file}`); return mods[x.manifest.id]!() })
+    const r = externalEntries<string, Blockable>([ext('ok'), ext('bad'), ext('empty'), ext('off')], 'main', id => id !== 'off', (x, file) => { asked.push(`${x.manifest.id}/${file}`); return mods[x.manifest.id]!() })
     await r.loaded
     assert.deepEqual(asked, ['ok/main.js', 'bad/main.js', 'empty/main.js'])
     r.entries[0]!.activate('api')
@@ -74,6 +76,62 @@ describe('the entries of the installed extensions', () => {
     assert.deepEqual(asked.slice(3), ['on api', 'off'])
     assert.throws(() => r.entries[1]!.activate('api'), /main\.js não carregou: sintaxe/)
     assert.throws(() => r.entries[2]!.activate('api'), /main\.js não exporta activate/)
+  })
+
+  test('one import at a time; one that does not answer in time is left behind, and the next goes on', async () => {
+    const order: string[] = []
+    const load = (x: Blockable): Promise<unknown> => {
+      order.push(`+${x.manifest.id}`)
+      return x.manifest.id === 'slow' ? never() : good().finally(() => { order.push(`-${x.manifest.id}`) })
+    }
+    const r = externalEntries<string, Blockable>([ext('a'), ext('slow'), ext('b')], 'main', () => true, load, { timeoutMs: 30 })
+    await r.loaded
+    assert.deepEqual(order, ['+a', '-a', '+slow', '+b', '-b'])
+    assert.throws(() => r.entries[1]!.activate('api'), /main\.js não carregou: passou de 0\.03 s/)
+    r.entries[2]!.activate('api')
+  })
+
+  test('a step is waited for before each import and before the activation, which names the ones that loaded; a step that fails stops nothing', async () => {
+    const order: string[] = []
+    const steps: LoadSteps = {
+      step: async (phase, ids) => { await null; order.push(`${phase} ${ids.join(',')}`); throw new Error('disco cheio') },
+      activating: id => { order.push(`activating ${id}`) },
+    }
+    const load = async (x: Blockable): Promise<unknown> => { order.push(`load ${x.manifest.id}`); if (x.manifest.id === 'bad') throw new Error('x'); return good() }
+    const r = externalEntries<string, Blockable>([ext('a'), ext('bad'), ext('b')], 'main', () => true, load, steps)
+    await r.loaded
+    r.entries[0]!.activate('api')
+    assert.throws(() => r.entries[1]!.activate('api'))
+    assert.deepEqual(order, ['import a', 'load a', 'import bad', 'load bad', 'import b', 'load b', 'activate a,b', 'activating a'])
+  })
+
+  test('a blocked one is never imported; its activation fails with the reason', () => {
+    const r = externalEntries<string, Blockable>([ext('a', ['main'], { blocked: 'mudou' })], 'main', () => true, () => assert.fail('imported'))
+    assert.ok(!('loaded' in r))
+    assert.throws(() => r.entries[0]!.activate('api'), /^Error: mudou$/)
+  })
+
+  test('what activate gives back is a list of what it registered, or nothing', async () => {
+    const answers: Record<string, unknown> = { nada: undefined, lista: [{ dispose: () => {} }, undefined], promessa: Promise.reject(new Error('tarde')), texto: 'oi' }
+    const ids = Object.keys(answers)
+    const r = externalEntries<string, Blockable>(ids.map(id => ext(id)), 'main', () => true, async x => ({ activate: () => answers[x.manifest.id] }))
+    await r.loaded
+    r.entries[0]!.activate('api')
+    assert.equal((r.entries[1]!.activate('api') as unknown[]).length, 2)
+    assert.throws(() => r.entries[2]!.activate('api'), /não pode ser assíncrona/)
+    assert.throws(() => r.entries[3]!.activate('api'), /precisa devolver uma lista/)
+  })
+
+  test('a failure is an extension\'s own when it is on, not blocked, and nothing it requires failed', () => {
+    const list = [ext('a'), ext('needs-a', ['main'], { requires: ['a'] }), ext('kept', ['main'], { blocked: 'mudou' }), ext('off')]
+    const failed = ['a', 'needs-a', 'kept', 'off', 'ours'].map(id => ({ id, error: 'x' }))
+    assert.deepEqual(ownFaults(list, id => id !== 'off', failed).map(f => f.id), ['a'])
+  })
+
+  test('the texts: alone it is named, with others nothing tells which; the variable is exactly 1', () => {
+    assert.equal(stuckReason(1), 'o tether travou ao carregar esta extensão')
+    assert.match(stuckReason(2), /ligue uma por vez/)
+    assert.deepEqual([{ TETHER_NO_EXTERNAL: '1' }, { TETHER_NO_EXTERNAL: '0' }, {}].map(opensWithoutExternal), [true, false, false])
   })
 })
 
@@ -121,6 +179,8 @@ describe('installed on disk', () => {
       const r = await serve({ url, method: 'GET' } as Request)
       assert.deepEqual([r.status, await r.text()], [404, ''], url)
     }
+    const changed = createExternalExtHandler({ extensions: [{ ...probe, files: { ...probe.files, 'renderer.js': 'a'.repeat(64) } }], isOn: () => true })
+    assert.equal((await changed(new Request(externalUrl('external-probe', d, 'renderer.js')))).status, 404, 'changed after the start')
     const off = createExternalExtHandler({ extensions: [probe], isOn: () => false })
     assert.equal((await off(new Request(externalUrl('external-probe', d, 'renderer.js')))).status, 404, 'off')
   })
@@ -170,6 +230,30 @@ describe('installed on disk', () => {
     assert.deepEqual(host.failed.map(f => f.id), ['broken-probe'])
     assert.match(host.failed[0]!.error, /daemon\.js não carregou/)
     host.dispose()
+  })
+
+  test('tetherd: an extension from outside registers no agent, doctor check nor trace log; ours do. What one registered is taken back by discard', () => {
+    const entry = (id: string, activate: (api: TetherDaemon) => void | { dispose(): void }[]): ExtensionEntry<TetherDaemon> => ({ manifest: { id, version: '1', displayName: id, hosts: ['daemon'] }, activate })
+    const check = { id: 'x', run: () => ({ ok: true }) } as never
+    let gone = 0
+    const list = [
+      entry('own', api => { api.doctor.register(check) }),
+      entry('a', api => { api.agents.register({} as never) }), entry('b', api => { api.doctor.register(check) }), entry('c', api => { api.traces.register({} as never) }),
+      entry('d', () => [{ dispose: () => { gone++ } }]),
+    ]
+    const lines: string[] = []
+    const host = new DaemonExtensionHost({ home: base, log: m => { lines.push(m) }, agents: new AgentRegistry(), extensions: list, catalog: list.map(e => e.manifest), product: { builtin: ['own'], default: [], companions: {} }, enabled: ['a', 'b', 'c', 'd'], external: new Set(['a', 'b', 'c', 'd']) })
+    host.activate()
+    assert.deepEqual(host.activated, ['own', 'd'])
+    for (const f of host.failed) assert.match(f.error, /uma extensão de fora ainda não pode registrar/, f.id)
+    assert.deepEqual(host.failed.map(f => f.id), ['a', 'b', 'c'])
+    const fault = { id: 'd', error: 'deu erros', digest: 'x', at: 'y' }
+    host.discard(fault)
+    host.discard(fault)
+    assert.equal(gone, 1)
+    assert.deepEqual([host.activated, host.failed.at(-1), host.failed.length], [['own'], fault, 4])
+    host.dispose()
+    assert.equal(gone, 1)
   })
 })
 

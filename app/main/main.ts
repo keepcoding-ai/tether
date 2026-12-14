@@ -49,7 +49,9 @@ import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { extensions as mainExtensions } from '../../extensions/index.main.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
-import { EXTERNAL_EXT_SCHEME, externalEntries } from '../shared/external-ext.ts'
+import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal } from '../shared/external-ext.ts'
+import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
+import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
 import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { createExternalExtHandler } from './external-ext-scheme.ts'
 import type { TetherMain } from './ext-api.ts'
@@ -227,7 +229,7 @@ async function drainDisk(ms = 2000): Promise<void> {
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { syncRunner.stop(); externalBoot.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -352,6 +354,7 @@ function connectDaemon(): Promise<void> {
       if (recoverTimer) { clearTimeout(recoverTimer); recoverTimer = undefined }
       sendConnection(connectionState())
       extDaemon.connected()
+      externalBoot.daemonTold(client.hello.extFailed)
       void syncSlots(client)
       void syncPause(client)
       void doorObjects.reload()
@@ -681,6 +684,24 @@ const doorObjects = new DoorObjects(body => request(body))
 /** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
 const extDaemon = new MainExtDaemon(body => request(body))
 addToCatalog(testManifests)
+/** The care of the extensions from outside (app/main/external-boot.ts): what fails is turned off, and the app opens. */
+const externalBoot: ExternalBoot = new ExternalBoot({
+  home,
+  exec: mainExec,
+  ipc: ipcMain as unknown as ExternalBootDeps['ipc'],
+  log: msg => appLog(msg),
+  isOn: id => extensionHost.isOnNext(id),
+  turnOff: id => { extensionHost.setEnabled(id, false) },
+  discard: (id, error) => extensionHost.discard(id, error),
+  settled: () => settingsStore.flush(),
+  // Out of the event that told it: the page's process may still be going away.
+  reloadWindow: stuck => setImmediate(() => {
+    if (!win || win.isDestroyed()) return
+    if (stuck) win.webContents.forcefullyCrashRenderer() // a page that loops forever never gets to a reload
+    win.webContents.reload()
+  }),
+})
+extDaemon.apiFor('core').onEvent(EXT_FAULT_EVENT, failure => externalBoot.daemonTold([failure]))
 const extensionHost = new MainExtensionHost(mainExtensions, {
   get catalog() { return extensionCatalog() },
   fromSource: runsFromSource(__dirname),
@@ -696,6 +717,7 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
+  external: externalBoot,
   trash: path => shell.trashItem(path),
   surfaces: owner => surfaces.forOwner(owner),
   agents: agentTracker,
@@ -715,14 +737,18 @@ let extensionsActive = false
 async function startExtensions(installed: InstalledExtensions): Promise<void> {
   const list = installed.extensions
   for (const f of installed.failed) appLog(`extensão instalada ${f.id}: ${f.error}`)
+  for (const x of list) if (x.blocked !== undefined) appLog(`extensão instalada ${x.manifest.id}: ${x.blocked}`)
   const isOn = (id: string): boolean => extensionHost.isOn(id)
+  if (list.length) addToCatalog(list.map(x => x.manifest))
+  if (list.length || installed.failed.length) await externalBoot.begin(installed)
   if (list.length) {
-    addToCatalog(list.map(x => x.manifest))
+    externalBoot.guardProcess(process as unknown as ErrorSource)
     protocol.handle(EXTERNAL_EXT_SCHEME, createExternalExtHandler({ extensions: list, isOn }))
   }
-  const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled)
+  const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled, { step: externalBoot.step })
   if (loaded) await loaded
-  extensionHost.activate(list, entries)
+  const { failed } = extensionHost.activate(list, entries)
+  if (list.length) externalBoot.activated(failed)
   extensionsActive = true
 }
 
@@ -989,7 +1015,9 @@ function createWindow(): void {
   created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation') } })
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
+  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) externalBoot.windowGone(gone.reason) })
   created.on('closed', () => {
+    if (win === created) externalBoot.windowClosed()
     if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
@@ -1605,7 +1633,7 @@ async function start(): Promise<void> {
   if (outcome === 'focused-other') { app.quit(); return }
   app.on('second-instance', bringToFront)
   installScrollbarLaf(c => c === win?.webContents) // the app window has it from styles.css; every other page gets it injected
-  const installed = readInstalledExtensions(home, extensionCatalog().map(m => m.id))
+  const installed = readInstalledExtensions(home, extensionCatalog().map(m => m.id), opensWithoutExternal(process.env) ? NO_EXTERNAL : undefined)
   await app.whenReady()
   void panelLink.start()
   void registerTetherScheme()

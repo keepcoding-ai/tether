@@ -2,6 +2,7 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
+import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
@@ -551,8 +552,8 @@ export type Reply =
       id: number
       /** `exec`: the executable the daemon runs as (tetherd.exe, or the plain node when the copy failed). */
       /** `client`: the kind this connection was granted (a `remote` without its credential is `cli`). Absent on older daemons. */
-      /** `extFailed`: the extensions that failed to activate in tetherd, told only to the app. Absent on older daemons: not known. */
-      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: { id: string; error: string }[] }
+      /** `extFailed`: the extensions that failed in tetherd, told only to the app (one that fails later on: the core event EXT_FAULT_EVENT). Absent on older daemons: not known. */
+      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[] }
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]

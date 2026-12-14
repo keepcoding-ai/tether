@@ -324,7 +324,8 @@ export function keybindingEntries(list: readonly KeybindingContribution[]): Defa
 }
 export function contributeKeybindings(entries: readonly DefaultEntry[]): () => void {
   contributedKeybindings.push(entries)
-  active = new KeyTable(resolvedDefaults())
+  // An unreadable key fails its own contribution: left in the list, it would fail every later one too.
+  try { active = new KeyTable(resolvedDefaults()) } catch (e) { contributedKeybindings.pop(); throw e }
   return () => {
     const i = contributedKeybindings.indexOf(entries)
     if (i !== -1) contributedKeybindings.splice(i, 1)

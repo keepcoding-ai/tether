@@ -17,14 +17,11 @@ import { tetherHome } from '../core/paths.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
 import { agentRegistry } from '../agents/registry.ts'
-import { importInstalled, readInstalledExtensions, type InstalledExtension } from '../core/installed-extensions.ts'
-import { addToCatalog, extensionCatalog } from '../../app/shared/ext-catalog.ts'
-import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
-import { resolveExtensions } from '../../app/shared/ext-state.ts'
-import { externalEntries } from '../../app/shared/external-ext.ts'
+import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
+import { EXT_FAULT_EVENT } from '../../app/shared/external-faults.ts'
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
-import type { TetherDaemon } from './ext-api.ts'
 import { DaemonExtensionHost } from './ext-host.ts'
+import { startExternals, type TetherdExternals } from './external-boot.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 import { DoorHost } from './door/host.ts'
 import { ProfileStore } from '../core/profile.ts'
@@ -67,10 +64,11 @@ async function main(): Promise<void> {
     emergency,
     sample: () => (daemonRef ? { slots: daemonRef.slotCounts() } : {}),
   })
+  let external: TetherdExternals | undefined
   // Flushes both batches and stops the workers, never waiting more than 2 s (a stuck disk must not hold the exit).
   const finish = async (code: number): Promise<never> => {
     await Promise.race([
-      perfLog.stop().then(() => logBatch.close()).then(() => executor.close()),
+      (external?.clear() ?? Promise.resolve()).then(() => perfLog.stop()).then(() => logBatch.close()).then(() => executor.close()),
       new Promise((r) => setTimeout(r, 2000)),
     ]).catch(() => {})
     return process.exit(code)
@@ -111,15 +109,16 @@ async function main(): Promise<void> {
   const choices = choicesIn(userSettings.get())
   const fromSource = runsFromSource(import.meta.dirname)
   // The installed extensions join the catalog and the list together; the code of one that is off is not imported.
-  const installed = await readInstalledExtensions(home, extensionCatalog().map((m) => m.id))
-  for (const f of installed.failed) log(`installed extension ${f.id}: ${f.error}`)
-  addToCatalog(installed.extensions.map((x) => x.manifest))
-  const states = resolveExtensions(extensionCatalog(), choices, PRODUCT_EXTENSIONS, { fromSource })
-  const external = externalEntries<TetherDaemon, InstalledExtension>(installed.extensions, 'daemon', (id) => states.get(id)?.state === 'on', importInstalled)
-  if (external.loaded) await external.loaded
+  external = await startExternals({ home, exec: executor, log, choices, fromSource, env: process.env, answered: async () => (await pingDaemon(pipe, home)) !== undefined })
+  if (!external) {
+    log(`another tetherd took ${pipe} while this one was starting; exiting`)
+    process.stdout.write(`tetherd já está em execução em ${pipe}\n`)
+    return void await finish(0)
+  }
   agentRegistry.markLoaded() // this host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off
-  const extHost = new DaemonExtensionHost({ home, log, ...choices, extensions: [...daemonExtensions, ...external.entries], catalog: extensionCatalog(), fromSource, profileStore, settings: userSettings, executor, door, context })
+  const extHost = new DaemonExtensionHost({ home, log, ...external.choices, extensions: [...daemonExtensions, ...external.entries], external: external.ids, catalog: extensionCatalog(), fromSource, profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
+  external.activated(extHost)
 
   let daemon: Daemon
   try {
@@ -151,6 +150,7 @@ async function main(): Promise<void> {
   await door.releaseInactive(extHost.activated)
   // Only the owner of the pipe gets here: the extensions' startup side effects (files, helper processes) run now.
   extHost.emitStarted()
+  external.alive()
   perfLog.start()
 
   const shutdown = (reason: string, code = 0): void => {
@@ -163,7 +163,13 @@ async function main(): Promise<void> {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
     process.on(sig, () => shutdown(`signal ${sig}`))
   }
-  const guard = createGuard({ log, healthy: () => daemon.listening() })
+  const guard = createGuard({
+    log, healthy: () => daemon.listening(),
+    external: external.errors(extHost, (f) => {
+      door.tellPerson(EXT_FAULT_EVENT, f)
+      void door.releaseInactive(extHost.activated) // what it held has no keeper now
+    }),
+  })
   process.on('uncaughtException', (e) => { if (guard.uncaught(e)) shutdown('uncaught exception with inconsistent state', 1) })
   process.on('unhandledRejection', (r) => guard.unhandled(r))
   process.on('exit', (code) => { log(`process exit ${code}`); logBatch.emergencySync(); perfLog.batch.emergencySync() })

@@ -98,6 +98,9 @@ export class DoorHost implements DoorSeams {
     return ask
   }
 
+  /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
+  tellPerson(name: string, payload: unknown): void { this.extRequests.eventsFor(ASK_OWNER, this.coreOwn).emit(name, payload, { to: 'person' }) }
+
   /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run. */
   async closing(): Promise<void> { await this.ask?.dispose() }
 

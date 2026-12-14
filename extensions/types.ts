@@ -292,6 +292,13 @@ export interface ExtensionManifest {
    * hosts follow its state as usual. The Regency's daemon half serves the remote screen's tree for `remote`.
    */
   daemonWhen?: string
+  /**
+   * The version of the extension API it was made for (app/shared/ext-manifest.ts EXTENSION_API): '^1.0' loads with the same major
+   * and a minor that is not newer. Required of an extension from outside; the product's are built with the API.
+   */
+  engines?: { tether: string }
+  /** What its author says it uses, and why, one short line each: shown to the person, never enforced. Required of an extension from outside. */
+  access?: readonly string[]
   /** What the core needs before activation. */
   contributes?: {
     /** Pane types this extension registers: the layout knows they exist, even with the extension off. */

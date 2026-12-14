@@ -1,7 +1,8 @@
 // E2E of an extension from outside the product (test/fixtures/external-ext, installed in the test home by its registry) against
 // the real tetherd on a private home/pipe, hidden window:
 //   1. on: its command is in the palette and opens its pad, which shows main's answer (the bus) and tetherd's (its request);
-//      its style.css applies; "Extensões" lists it. Another one, whose renderer.js does not parse, fails alone, with the reason;
+//      its style.css applies; "Extensões" lists it. Another one, whose renderer.js does not parse, fails alone
+//      and is turned off, with the reason (what else may go wrong: app.ext-external-faults.test.ts);
 //   2. turned off on the screen, after the app and tetherd start again: none of its files is imported, its command, its pad
 //      and its request are gone, and the screen still lists it.
 // Every kill goes through test/kill.ts (pid + creation time).
@@ -84,7 +85,7 @@ test('app external extension: loads in the window, the app and tetherd; off → 
   installExternal(home, EXTERNAL_PROBE)
   const broken = join(home, 'broken-source')
   mkdirSync(broken)
-  writeFileSync(join(broken, 'manifest.json'), JSON.stringify({ id: 'broken-probe', version: '1.0.0', displayName: 'Sonda quebrada', hosts: ['renderer'] }))
+  writeFileSync(join(broken, 'manifest.json'), JSON.stringify({ id: 'broken-probe', version: '1.0.0', displayName: 'Sonda quebrada', hosts: ['renderer'], engines: { tether: '^1.0' }, access: ['nada'] }))
   writeFileSync(join(broken, 'renderer.js'), 'export const = 1\n')
   installExternal(home, broken)
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['external-probe', 'broken-probe'], disabled: isolated } }))
@@ -112,7 +113,8 @@ test('app external extension: loads in the window, the app and tetherd; off → 
     assert.equal(await row.getAttribute('data-state'), 'enabled')
     assert.match(await row.locator('.ext-meta').innerText(), /janela, app, tetherd/)
     const bad = page.locator('.ext-row[data-ext="broken-probe"]')
-    assert.equal(await bad.getAttribute('data-state'), 'failed')
+    assert.equal(await bad.getAttribute('data-state'), 'fault', 'it fails by itself: the app turned it off')
+    assert.equal(await bad.locator('.ext-toggle').getAttribute('aria-checked'), 'false')
     assert.match(await bad.locator('.ext-reason').innerText(), /renderer\.js não carregou/)
     await row.locator('.ext-toggle').click()
     await page.waitForSelector('.ext-row[data-ext="external-probe"] .ext-toggle[aria-checked="false"]')

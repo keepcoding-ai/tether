@@ -1,9 +1,9 @@
-// The extensions from outside the product (installed-extensions.ts), as the three hosts take them: the manifest made whole
-// from its data, the address the window imports them by, and the entries a host adds to its own index, with only the code of
-// the ones that are on imported. Pure: each host brings its `load`.
-import type { ExtensionEntry, ExtensionManifest, Host, PaneTypeContribution, RemoteUse } from '../../extensions/types.ts'
-import { HOSTS } from '../../extensions/types.ts'
-import { isPlainObject } from './installed-extensions.ts'
+// The extensions from outside the product (installed-extensions.ts), as the three hosts take them: the address the window imports
+// them by, the entries a host adds to its own index, with only the code of the ones that are on imported, one at a time and
+// within a ceiling, and which of the failures are an extension's own. Pure: each host brings its `load`.
+import type { ExtensionEntry, ExtensionManifest, Host } from '../../extensions/types.ts'
+import { failedRequirement } from './ext-activation.ts'
+import type { IDisposable } from './vscode-lifecycle.ts'
 
 /** The file of each host, in the extension's folder: ESM that exports `activate(api)` and, if it wants, `deactivate()`. */
 export const HOST_FILE: Readonly<Record<Host, string>> = { renderer: 'renderer.js', main: 'main.js', daemon: 'daemon.js' }
@@ -23,85 +23,111 @@ export interface WindowExtension {
   digest: string
   /** It has a style.css. */
   style: boolean
+  /** Why none of its code runs (Blockable). */
+  blocked?: string
 }
 
-const REMOTE_USES: readonly RemoteUse[] = ['direct', 'chat', 'item', 'pc-only']
-/** The `contributes` that are lists of objects. */
-const LISTS = ['paneTypes', 'commands', 'keybindings', 'migrations', 'pads', 'status', 'systemDesks', 'panePills', 'procRecipes', 'remote'] as const
+/** An extension that stays in the catalog, with the manifest of its registry, and runs nothing: `blocked` says why. */
+export interface Blockable { manifest: ExtensionManifest; blocked?: string }
 
-const objects = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.every(isPlainObject))
-const isText = (v: unknown): v is string => typeof v === 'string' && v !== ''
+/** TETHER_NO_EXTERNAL=1: this process runs no code from outside. The choices in settings.json stay. */
+export const NO_EXTERNAL = 'o tether foi aberto sem as extensões de fora'
+export const opensWithoutExternal = (env: Readonly<Record<string, string | undefined>>): boolean => env.TETHER_NO_EXTERNAL === '1'
 
-/** The shape every process reads before any `activate` (outside what isolates a failure), so a wrong one must not get that far. */
-function shapeProblem(m: Record<string, unknown>): string | undefined {
-  for (const k of ['id', 'version', 'displayName'] as const) if (!isText(m[k])) return k
-  if (m.description !== undefined && typeof m.description !== 'string') return 'description'
-  if (!Array.isArray(m.hosts) || m.hosts.length === 0 || !m.hosts.every(h => HOSTS.includes(h as Host))) return 'hosts'
-  if (m.requires !== undefined && !(Array.isArray(m.requires) && m.requires.every(isText))) return 'requires'
-  if (m.contributes === undefined) return undefined
-  const c = m.contributes
-  if (!isPlainObject(c)) return 'contributes'
-  for (const k of LISTS) if (!objects(c[k])) return `contributes.${k}`
-  if (c.settings !== undefined && !(isPlainObject(c.settings) && Object.values(c.settings).every(isPlainObject))) return 'contributes.settings'
-  if (c.menus !== undefined && !(isPlainObject(c.menus) && objects(c.menus.app))) return 'contributes.menus'
-  if (c.chooser !== undefined && !(isPlainObject(c.chooser) && Array.isArray(c.chooser.groups) && objects(c.chooser.groups) && Array.isArray(c.chooser.items) && objects(c.chooser.items))) return 'contributes.chooser'
-  for (const t of (c.paneTypes ?? []) as Record<string, unknown>[]) {
-    for (const k of ['id', 'idPrefix', 'component', 'tabComponent'] as const) if (!isText(t[k])) return `contributes.paneTypes: ${k}`
-    if (!REMOTE_USES.includes(t.remote as RemoteUse)) return 'contributes.paneTypes: remote'
-  }
-  return undefined
+/** How long one host file may take to load. */
+export const IMPORT_TIMEOUT_MS = 5_000
+
+/** What a start is about to run: one file ('import'), or the `activate` of every one that loaded. */
+export type LoadPhase = 'import' | 'activate'
+
+export interface LoadSteps {
+  /** Waited for before the code of `ids` runs. One that fails is the caller's to tell: the start goes on. */
+  step?(phase: LoadPhase, ids: readonly string[]): Promise<void>
+  /** Called right before the `activate` of `id`. */
+  activating?(id: string): void
+  timeoutMs?: number
 }
-
-/** A pane type from its data: its options are its names plus what layout.json saved. A type that is not data only (`owns`, `fileOfParams`) has no say from outside. */
-function paneTypeOf(data: PaneTypeContribution, displayName: string): PaneTypeContribution {
-  const { owns: _owns, optionsOf: _optionsOf, fileOfParams: _fileOfParams, ...type } = data
-  const { component, tabComponent } = type
-  return { ...type, optionsOf: p => ({ id: p.id, component, tabComponent, title: p.title ?? displayName, params: p.params ?? {} }) }
-}
-
-/** The manifest of a manifest.json: the same `ExtensionManifest`, with the functions deduced from its data. Throws naming the field that is wrong. */
-export function manifestOf(data: unknown): ExtensionManifest {
-  const problem = isPlainObject(data) ? shapeProblem(data) : 'formato'
-  if (problem) throw new Error(`manifest.json inválido: ${problem}`)
-  const m = data as unknown as ExtensionManifest
-  const paneTypes = m.contributes?.paneTypes
-  return paneTypes ? { ...m, contributes: { ...m.contributes, paneTypes: paneTypes.map(t => paneTypeOf(t, m.displayName)) } } : m
-}
-
-/** The manifest without its functions: what crosses to another process, which makes it whole again with `manifestOf`. */
-export function manifestData(m: ExtensionManifest): unknown { return JSON.parse(JSON.stringify(m)) }
 
 /** What a host file exports, as far as it is known before looking. */
 interface HostModule<Api> { activate?: ExtensionEntry<Api>['activate']; deactivate?: () => void }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+/** `p`, or a rejection after `ms`; what it answers later is dropped. */
+function within<T>(p: Promise<T>, ms: number, late: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(late)), ms)
+    p.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+}
+
+/** What `activate` gave back, when it is what a host can keep. A promise is refused: hosts activate in order, in one go. */
+function registrations(made: unknown, file: string): IDisposable[] | undefined {
+  if (made === undefined || made === null) return undefined
+  if (typeof (made as PromiseLike<unknown>).then === 'function') {
+    (made as PromiseLike<unknown>).then(undefined, () => { /* the refusal below already tells */ })
+    throw new Error(`${file}: activate não pode ser assíncrona`)
+  }
+  if (!Array.isArray(made) || !made.every(d => !d || typeof (d as IDisposable).dispose === 'function')) throw new Error(`${file}: activate precisa devolver uma lista do que registrou, ou nada`)
+  return made as IDisposable[]
+}
+
 /**
  * One host's entries of the installed extensions, to go after its own index. `load` imports the host's file only of the ones
- * that are on; the others are listed (the host tells them off) and never run. A file that does not load, or exports no
- * `activate`, makes an entry whose activation fails with the reason: it is told where every failed activation is.
- * `loaded` never rejects and is absent when there is nothing to import, so a start without one waits for nothing.
+ * that are on; the others are listed (the host tells them off) and never run. A file that does not load in time, or exports no
+ * `activate`, makes an entry whose activation fails with the reason: it is told where every failed activation is. So does a
+ * blocked one. `loaded` never rejects and is absent when there is nothing to import, so a start without one waits for nothing.
  */
-export function externalEntries<Api, X extends { manifest: ExtensionManifest }>(list: readonly X[], host: Host, isOn: (id: string) => boolean, load: (ext: X, file: string) => Promise<unknown>): { entries: ExtensionEntry<Api>[]; loaded?: Promise<void> } {
+export function externalEntries<Api, X extends Blockable>(list: readonly X[], host: Host, isOn: (id: string) => boolean, load: (ext: X, file: string) => Promise<unknown>, steps: LoadSteps = {}): { entries: ExtensionEntry<Api>[]; loaded?: Promise<void> } {
   const file = HOST_FILE[host]
-  const loading: Promise<void>[] = []
+  const seconds = (steps.timeoutMs ?? IMPORT_TIMEOUT_MS) / 1000
+  const step = async (phase: LoadPhase, ids: readonly string[]): Promise<void> => { try { await steps.step?.(phase, ids) } catch { /* the caller's to tell */ } }
+  const loads: { id: string; run(): Promise<boolean> }[] = []
   const entries = list.filter(x => x.manifest.hosts.includes(host)).map((x): ExtensionEntry<Api> => {
+    const id = x.manifest.id
     let mod: HostModule<Api> | undefined
-    let problem = `${file} não foi carregado`
-    if (isOn(x.manifest.id)) {
-      loading.push(load(x, file).then(m => {
-        mod = m as HostModule<Api>
-        if (typeof mod.activate !== 'function') problem = `${file} não exporta activate`
-      }, (e: unknown) => { problem = `${file} não carregou: ${messageOf(e)}` }))
+    let problem = x.blocked ?? `${file} não foi carregado`
+    if (x.blocked === undefined && isOn(id)) {
+      loads.push({ id, run: async () => {
+        try {
+          const m = await within(load(x, file), seconds * 1000, `passou de ${seconds} s`) as HostModule<Api>
+          if (typeof m.activate === 'function') mod = m
+          else problem = `${file} não exporta activate`
+        } catch (e) { problem = `${file} não carregou: ${messageOf(e)}` }
+        return mod !== undefined
+      } })
     }
     return {
       manifest: x.manifest,
       activate: api => {
-        if (typeof mod?.activate !== 'function') throw new Error(problem)
-        return mod.activate(api)
+        if (!mod) throw new Error(problem)
+        steps.activating?.(id)
+        return registrations(mod.activate!(api), file)
       },
       deactivate: () => { mod?.deactivate?.() },
     }
   })
-  return loading.length ? { entries, loaded: Promise.all(loading).then(() => {}) } : { entries }
+  if (!loads.length) return { entries }
+  const loaded = (async () => {
+    const ready: string[] = []
+    for (const { id, run } of loads) {
+      await step('import', [id])
+      if (await run()) ready.push(id)
+    }
+    if (ready.length) await step('activate', ready)
+  })()
+  return { entries, loaded }
+}
+
+/** The failures of an activation that are an extension's own doing: not of a blocked one, nor of one whose requirement failed. */
+export function ownFaults<F extends { id: string; error: string }>(list: readonly Blockable[], isOn: (id: string) => boolean, failed: readonly F[]): F[] {
+  return failed.filter(f => {
+    const x = list.find(e => e.manifest.id === f.id)
+    return x !== undefined && x.blocked === undefined && isOn(f.id) && failedRequirement(x.manifest.requires, failed) === undefined
+  })
+}
+
+/** Why an extension named by the mark of a start that never ended goes off. With more than one, nothing tells which it was. */
+export function stuckReason(together: number): string {
+  return together > 1 ? 'o tether travou ao ativar esta extensão junto com outras; ligue uma por vez para achar a culpada' : 'o tether travou ao carregar esta extensão'
 }

@@ -2,10 +2,11 @@
 // that are on, app/shared/ext-state.ts) with a TetherMain each, and serves the core side of the extensions'
 // settings and listing to the renderer:
 //   extsettings:get-sync  (sendSync) the `extensions` object of settings.json, read before the renderer activates
-//   extensions:external-sync  (sendSync) the installed extensions (app/shared/external-ext.ts), as main read them at its start
+//   extensions:external-sync  (sendSync) the installed extensions (app/shared/external-ext.ts), as main read them at its start;
+//                         the window's start of them counts from here (app/main/external-boot.ts)
 //   extsettings:set       one value `<id>.<key>`; normalized by the schema when main knows it; broadcast as tether:ext-setting
 //   extensions:list       the main-side manifests, the person's choices (now and at the activation) and what failed (here
-//                         and in tetherd), for the "Extensões" screen
+//                         and in tetherd, and why one from outside is off), for the "Extensões" screen
 //   extensions:set-enabled  the screen's toggle: the choices after turning an id on or off (chooseExtension; takes effect
 //                           at the next start, decision 3); answers the choices in force
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
@@ -18,7 +19,9 @@ import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../sh
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
 import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
-import { manifestData, STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
+import { manifestData } from '../shared/ext-manifest.ts'
+import { STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
+import type { ExternalBoot } from './external-boot.ts'
 import type { InstalledExtension } from '../../src/core/installed-extensions.ts'
 import { ConfigurationRegistry, isValidSetting, withSetting, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { DisposableStore, toDisposable } from '../shared/vscode-lifecycle.ts'
@@ -54,6 +57,8 @@ export interface MainHostDeps {
   log(msg: string): void
   /** What failed to activate in the connected tetherd; undefined: not known. */
   daemonFailed?(): MainExtensionsList['daemonFailed']
+  /** The care of the extensions from outside; absent in the unit tests. */
+  external?: Pick<ExternalBoot, 'windowAsked' | 'turnedOn' | 'report'>
   /** Moves a path to the system's trash (shell.trashItem); absent in the unit tests. */
   trash?(path: string): Promise<void>
   /** One extension's native surfaces (app/main/surfaces.ts); absent in the unit tests. */
@@ -98,6 +103,8 @@ export class MainExtensionHost {
   readonly configuration = new ConfigurationRegistry()
   private readonly listeners = new Map<string, Set<(value: SettingValue) => void>>()
   private result: ActivationResult = { active: [], disabled: [], failed: [] }
+  /** What each active extension registered. */
+  private readonly owned = new Map<string, DisposableStore>()
   /** The choices main activated with, its own while it lives (a window made again reads the file again). */
   private activeChoices: ExtensionChoices | undefined
   private readonly webviewGuards = new Set<(host: WebContents) => void>()
@@ -110,17 +117,24 @@ export class MainExtensionHost {
     this.deps = deps
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extensions:external-sync', (e: { returnValue?: unknown }) => {
-      e.returnValue = this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE) }))
+      e.returnValue = this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}) }))
+      deps.external?.windowAsked()
     })
     deps.ipc.on('extsettings:set', (_e, id: unknown, key: unknown, value: unknown) => { if (typeof id === 'string' && typeof key === 'string') this.setSetting(id, key, value) })
     deps.ipc.handle('extensions:list', (): MainExtensionsList => {
       const daemonFailed = deps.daemonFailed?.()
+      const external = deps.external?.report()
       return {
         manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed, fromSource: this.fromSource,
-        ...(this.activeChoices ? { activeChoices: this.activeChoices } : {}), ...(daemonFailed ? { daemonFailed } : {}),
+        ...(this.activeChoices ? { activeChoices: this.activeChoices } : {}), ...(daemonFailed ? { daemonFailed } : {}), ...(external ? { external } : {}),
       }
     })
-    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => (typeof id === 'string' && typeof on === 'boolean' ? this.setEnabled(id, on) : this.choices()))
+    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => {
+      if (typeof id !== 'string' || typeof on !== 'boolean') return this.choices()
+      const after = this.setEnabled(id, on)
+      if (on) deps.external?.turnedOn(after.enabled)
+      return after
+    })
   }
 
   /**
@@ -137,9 +151,18 @@ export class MainExtensionHost {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
     }
-    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states)
+    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned)
     if (this.result.active.length || this.result.failed.length) this.deps.log(`extensões (main): ativas ${this.result.active.join(', ') || '—'}; falharam ${this.result.failed.map(f => `${f.id} (${f.error})`).join(', ') || '—'}`)
     return this.result
+  }
+
+  /** Takes back what an active extension registered, and counts it as failed from now on. */
+  discard(id: string, error: string): void {
+    const own = this.owned.get(id)
+    if (!own) return
+    this.owned.delete(id)
+    this.result = { ...this.result, active: this.result.active.filter(x => x !== id), failed: [...this.result.failed, { id, error }] }
+    try { this.store.delete(own) } catch (e) { this.deps.log(`extensões: ${id} não devolveu tudo o que registrou: ${e instanceof Error ? e.message : String(e)}`) }
   }
 
   /** The manifests' one-time moves of values the core kept (every extension of the index, enabled or not). */
@@ -170,6 +193,9 @@ export class MainExtensionHost {
   isOn(id: string): boolean {
     return [this.choices(), this.activeChoices].some(c => c !== undefined && this.states(c).get(id)?.state === 'on')
   }
+
+  /** Whether it is on by settings.json as it is now: for the next process, or window, that reads it. */
+  isOnNext(id: string): boolean { return this.states(this.choices()).get(id)?.state === 'on' }
 
   /** The person's choices in settings.json now. */
   private choices(): ExtensionChoices {

@@ -134,7 +134,9 @@ import { extensions } from '../../extensions/index.renderer.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import type { ExtensionEntry, ExtensionManifest } from '../../extensions/types.ts'
 import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
-import { externalEntries, externalUrl, manifestOf, STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
+import { wholeManifest } from '../shared/ext-manifest.ts'
+import { externalEntries, externalUrl, EXTERNAL_EXT_SCHEME, ownFaults, STYLE_FILE, type Blockable, type WindowExtension } from '../shared/external-ext.ts'
+import { createExternalErrors } from '../shared/external-errors.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import { addSelfRemoving } from '../shared/store-disposable.ts'
 import { uiIpc } from '../shared/ext-ipc.ts'
@@ -6591,7 +6593,7 @@ const extensionsHost: ExtensionsHost = {
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
     // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
     const offered = extensionCatalog().filter(m => !m.devOnly || main.fromSource !== false)
-    return extensionRows(offered, failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices))
+    return extensionRows(offered, failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external)
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),
@@ -7533,7 +7535,10 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
 /** This window's entries: the index, then the installed extensions with a renderer side. */
 let uiExtensions: readonly ExtensionEntry<TetherUi>[] = extensions
 
-interface InstalledInWindow { manifest: ExtensionManifest; source: WindowExtension }
+interface InstalledInWindow extends Blockable { source: WindowExtension }
+/** The installed extensions, on or off, as main read them. */
+let installedExtensions: readonly InstalledInWindow[] = []
+const runsHere = (id: string): boolean => runningStates.get(id)?.state === 'on'
 
 /** Imports a host file of an installed extension from main's scheme; its style.css goes to the page once the code loaded. */
 async function importExternal({ manifest, source }: InstalledInWindow, file: string): Promise<unknown> {
@@ -7552,15 +7557,31 @@ async function importExternal({ manifest, source }: InstalledInWindow, file: str
  * the installed extensions that are on, to wait for; nothing when there is none, so the start goes on in the same turn.
  */
 function prepareRendererExtensions(): Promise<void> | undefined {
-  const installed = window.tether.externalExtensionsSync().map((source): InstalledInWindow => ({ manifest: manifestOf(source.manifest), source }))
+  const installed = window.tether.externalExtensionsSync().map((source): InstalledInWindow => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
+  installedExtensions = installed
   addToCatalog([...testManifests, ...installed.map(x => x.manifest)])
   // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just the choices).
   extSettings = readExtensionsSettings(writeExtensionsSettings(window.tether.extSettingsSync()))
   runningStates = extensionStates(extSettings)
   window.tether.onExtSetting(onExtSetting)
-  const { entries, loaded } = externalEntries<TetherUi, InstalledInWindow>(installed, 'renderer', id => runningStates.get(id)?.state === 'on', importExternal)
+  // main gives this start a time to end, and blames the extension named last when it does not (app/main/external-boot.ts).
+  const { entries, loaded } = externalEntries<TetherUi, InstalledInWindow>(installed, 'renderer', runsHere, importExternal, {
+    step: (phase, ids) => window.tether.externalStep(phase, ids),
+    activating: id => { void window.tether.externalStep('activate', [id]) },
+  })
   uiExtensions = [...extensions, ...entries]
+  if (loaded) logExternalErrors()
   return loaded
+}
+
+/** The loose errors of the installed extensions go to main's log, with their name. */
+function logExternalErrors(): void {
+  const errors = createExternalErrors({
+    places: installedExtensions.filter(x => runsHere(x.manifest.id)).map(x => ({ id: x.manifest.id, at: `${EXTERNAL_EXT_SCHEME}://${x.manifest.id}/` })),
+    log: text => window.tether.externalError(text),
+  })
+  window.addEventListener('error', e => { errors.take(e.error, 'uncaught exception') })
+  window.addEventListener('unhandledrejection', e => { errors.take(e.reason, 'unhandled rejection') })
 }
 
 function activateRendererExtensions(): void {
@@ -8024,6 +8045,7 @@ registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
 activateRendererExtensions()
+if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
 void paintGeometry()
 manager = new ProfileManager({

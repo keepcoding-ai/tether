@@ -16,7 +16,8 @@ import type { RendererPerf, RendererReport } from './perf-renderer.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
-import type { WindowExtension } from './external-ext.ts'
+import type { LoadPhase, WindowExtension } from './external-ext.ts'
+import type { ExternalReport } from './external-faults.ts'
 import type { PlaceMessage, ReleaseMessage, SurfaceEvent } from './surface-panel-rules.ts'
 import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-configuration-registry.ts'
 import type { SettingsError } from './settings-file.ts'
@@ -49,8 +50,11 @@ export interface ExtSettingChange { id: string; key: string; value: SettingValue
  * the ones main activated with (absent before that), what failed to activate there, and what failed in the connected
  * tetherd (absent: not known; no tetherd, or an older one).
  */
-/** `fromSource`: the app runs from a clone of the source; false hides the dev-only extensions (ExtensionManifest.devOnly). */
-export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[]; fromSource?: boolean }
+/**
+ * `fromSource`: the app runs from a clone of the source; false hides the dev-only extensions (ExtensionManifest.devOnly).
+ * `external`: what stopped the extensions from outside; absent with none installed.
+ */
+export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[]; fromSource?: boolean; external?: ExternalReport }
 
 export type { Profile, ProfileInput }
 
@@ -246,6 +250,12 @@ export interface TetherApi {
   extSettingsSync(): ExtensionsSettings
   /** The installed extensions (app/shared/external-ext.ts), on or off, read synchronously once at the same moment. */
   externalExtensionsSync(): WindowExtension[]
+  /** The window is about to run the code of these installed extensions; resolves once main has it on disk (app/main/external-boot.ts). */
+  externalStep(phase: LoadPhase, ids: readonly string[]): Promise<void>
+  /** They are active in the window, but for the ones that failed. */
+  externalReady(failed: { id: string; error: string }[]): void
+  /** A loose error of one of them, for main's log. */
+  externalError(text: string): void
   setExtSetting(id: string, key: string, value: SettingValue): void
   onExtSetting(listener: (change: ExtSettingChange) => void): () => void
   listMainExtensions(): Promise<MainExtensionsList>

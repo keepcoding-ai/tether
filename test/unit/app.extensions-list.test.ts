@@ -2,6 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { extensionRows, pendingLabel, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
+import type { ExternalReport } from '../../app/shared/external-faults.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -32,6 +33,8 @@ describe('the text of how an extension runs now', () => {
     ['enabled', false, 'Ainda em execução'],
     ['failed', true, 'Falhou ao ativar'],
     ['failed', false, 'Falhou ao ativar'],
+    ['unloaded', true, 'Não carregou'],
+    ['fault', false, 'Desligada por falha'],
   ] as const) test(`${state}, ${wanted ? 'wanted' : 'not wanted'}: ${text ?? 'no text'}`, () => assert.equal(stateText({ state, wanted }), text))
 })
 
@@ -134,5 +137,44 @@ describe('pendingLabel', () => {
   test('without a daemon part the text is the app restart only', () => {
     assert.equal(pendingLabel('on', ['renderer', 'main']), LATER_ON)
     assert.equal(pendingLabel('error', ['main']), 'Vai falhar ao ligar depois de "Reiniciar o app".')
+  })
+})
+
+describe('the extensions from outside', () => {
+  const list = [manifest('whole', { hosts: ['renderer', 'daemon'] }), manifest('part', { hosts: ['renderer'] }), manifest('user', { hosts: ['renderer'], requires: ['part'] })]
+  const at = (...enabled: string[]) => resolveExtensions(list, { enabled, disabled: [] }, { builtin: [], default: [], companions: {} })
+  const report = (change: Partial<ExternalReport> = {}): ExternalReport => ({ ids: ['whole', 'part', 'user'], blocked: [], faults: [], apart: [], ...change })
+  const row = (id: string, failed: Failed, now: string[], then: string[], external: ExternalReport) => says(extensionRows(list, failed, at(...now), at(...then), at(...then), external).find(r => r.id === id))
+
+  test('one that cannot run as it is installed says why, on or off', () => {
+    const external = report({ blocked: [{ id: 'part', error: 'mudou desde que foi instalada' }] })
+    const failed = [{ id: 'part', error: 'falhou ao ativar: mudou' }]
+    assert.deepEqual(row('part', failed, ['part'], ['part'], external), ['unloaded', true, undefined, 'Motivo: mudou desde que foi instalada'])
+    assert.deepEqual(row('part', [], [], [], external), ['disabled', false, undefined, 'Motivo: mudou desde que foi instalada'])
+  })
+
+  test('one the tether turned off says so now and after a restart; what still runs of it is said', () => {
+    const external = report({ faults: [{ id: 'whole', error: 'caiu' }, { id: 'part', error: 'caiu' }] })
+    const failed = [{ id: 'whole', error: 'x' }, { id: 'part', error: 'x' }]
+    assert.deepEqual(row('part', failed, [], ['part'], external), ['fault', false, undefined, 'Motivo: caiu'])
+    assert.deepEqual(row('part', [], [], [], external), ['fault', false, undefined, 'Motivo: caiu'])
+    assert.deepEqual(row('whole', failed, [], ['whole'], external), ['fault', false, 'O que resta dela para depois de "Reiniciar o tetherd…" e "Reiniciar o app".', 'Motivo: caiu'])
+  })
+
+  test('turned on again in the same run, it waits for the restart', () => {
+    assert.deepEqual(row('part', [{ id: 'part', error: 'x' }], ['part'], ['part'], report()), ['failed', true, LATER_ON, 'Motivo: x'])
+  })
+
+  test('one that needs a faulted one says what it lacks', () => {
+    const [state, , , reason] = row('user', [], ['user'], [], report({ faults: [{ id: 'part', error: 'caiu' }] }))!
+    assert.deepEqual([state, reason], ['disabled', 'Precisa de PART, que está desligada.'])
+  })
+
+  test('one out of the catalog has a row of its own, with no switch, beside ours of the same id', () => {
+    const rows = extensionRows(list, [], at('part'), at('part'), at('part'), report({ apart: [{ id: 'part', error: 'este id já é de uma extensão do Tether', displayName: 'Outra' }, { id: '?', error: 'x' }] }))
+    assert.equal(new Set(rows.map(r => r.key)).size, rows.length)
+    const [ours, theirs] = rows.filter(r => r.id === 'part').sort(r => (r.choosable ? -1 : 1))
+    assert.deepEqual(says(ours), ['enabled', true, undefined, undefined])
+    assert.deepEqual([theirs!.displayName, theirs!.choosable, theirs!.reason, stateText(theirs!)], ['Outra', false, 'Motivo: este id já é de uma extensão do Tether', 'Não carregou'])
   })
 })

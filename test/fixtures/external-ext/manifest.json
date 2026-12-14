@@ -4,6 +4,8 @@
   "displayName": "Sonda de fora",
   "description": "Extensão de exemplo dos testes: uma prancheta com a resposta do app e a do tetherd.",
   "hosts": ["renderer", "main", "daemon"],
+  "engines": { "tether": "^1.0" },
+  "access": ["Grava um arquivo de marcas, só quando o teste pede"],
   "contributes": {
     "commands": [
       { "command": "external-probe.show", "title": "Mostrar a sonda de fora", "category": "Sonda de fora", "icon": "puzzle-piece" }
