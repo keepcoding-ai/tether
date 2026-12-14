@@ -6,7 +6,9 @@ import { oneLine } from '../../../app/shared/records/ids.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, planStateCount } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
-import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
+import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
+import { bodyOf } from '../vision-acts.ts'
+import { servesLines, topicText, visionLines } from './vision-view.ts'
 import type { ActivityRead } from './store.ts'
 import type { Deliverable, Deviation, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
 
@@ -66,7 +68,7 @@ const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
   const note = d.note ? [`    devolvida: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
-  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...how, ...note, ...decided]
+  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...servesLines(d, full), ...how, ...note, ...decided]
 }
 
 const ruleLine = (r: WfRule): string => `${r.id}${blk(r)} ${r.text}`
@@ -135,6 +137,7 @@ export function sectionText(doc: IssueDocument, section: List, all = false): str
 
 /** One item, whole; a plan item that has a branch brings it. */
 export function itemText(doc: IssueDocument, id: string): string {
+  if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
   const q = doc.questions.find((i) => i.id === id)
   if (q) return questionLine(q, true).join('\n')
   const y = doc.yours.find((i) => i.id === id)
@@ -183,7 +186,8 @@ function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
     `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
     ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
-  const text = doc.description.trim()
+  lines.push(...visionLines(doc))
+  const text = bodyOf(doc.description).trim()
   if (text !== '') lines.push(`Descrição: ${text.length > DEFAULT_DESCRIPTION ? `${text.slice(0, DEFAULT_DESCRIPTION).trimEnd()}… (${text.length} caracteres; \`read\` com \`all\` traz inteira)` : text}`)
   return lines
 }
@@ -265,10 +269,10 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
 /** The whole document as text (`all`). */
 export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const s = doc.summary
-  const text = doc.description.trim()
+  const text = bodyOf(doc.description).trim()
   const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true)}`
   return [
-    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...text !== '' ? [`Descrição:\n${text}`] : [],
+    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...visionLines(doc, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),

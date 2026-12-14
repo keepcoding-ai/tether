@@ -287,14 +287,17 @@ const place = { under: z.string().optional(), before: z.string().optional(), aft
 export const Move = z.object(place).strict()
 const ItemState = z.enum(PLAN_STATES)
 
+/** The topics of the vision a deliverable serves; they are kept at the start of its `why`, never in a field of their own. */
+const Topics = z.array(z.string().regex(/^v[1-9]\d*$/, 'id de tópico da visão, como v1')).optional()
+
 const AddItem = z.object({
   section: z.enum(SECTIONS), text: z.string(), why: z.string().optional(),
-  how: z.string().optional(), milestone: z.string().optional(),
+  how: z.string().optional(), milestone: z.string().optional(), topics: Topics,
   state: ItemState.optional(), ...place,
   detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
 }).strict()
 
-const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional() }).strict()
+const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict()
 
 /**
  * What narrows a list; the acts that take a filter take exactly these. `pause`: a hibernated issue is out of sight unless asked for,
@@ -318,14 +321,15 @@ export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 
 /** The arguments of each verb, by its name. */
 export const ARGS = {
   create: z.object({
-    title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
+    title: z.string(), vision: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
     tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(), desk: z.string().optional(),
     /** A shared workflow (name or id): the new issue starts with its rules. */
     workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
   read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
-  set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
+  /** `vision`: the whole vision ("" takes it away); `why`: why it changed. */
+  set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
   channel: z.object({ issue: Ref, channel: z.string() }).strict(),
   /** The desk the issue lives in: a desk id; "" takes it out of every desk. */
@@ -333,12 +337,12 @@ export const ARGS = {
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
     issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
-    milestone: z.string().optional(), done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
+    milestone: z.string().optional(), topics: Topics, done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
-  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional() }).strict(),
+  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),

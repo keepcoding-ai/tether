@@ -2,12 +2,12 @@
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
 import { attachmentName, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { ITEM_ID_RE, listOf } from '../rules.ts'
+import { isTopicId, ITEM_ID_RE, listOf } from '../rules.ts'
 import type { IssueDocument, List, PlanState } from '../schema.ts'
 // One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
 import { DELIVERABLE_STATE_NAME, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
 import { coverVision } from '../vision-rules.ts'
-import { isTopicId, visionOf } from './vision-view-rules.ts'
+import { visionOf } from './vision-view-rules.ts'
 
 /** `issue#12` as a word of its own: not glued to a letter, digit or `_` before, nor to a digit or letter after. */
 const TOKEN = /(?<![\p{L}\p{N}_])issue#(\d+)(?![\p{L}\p{N}_])/giu

@@ -5,14 +5,14 @@ import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import type { DeliveryReceipt } from '../../../src/daemon/door/types.ts'
 import { linkify } from '../../../app/shared/linkify.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
-import { IssueError, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
+import { IssueError, isTopicId, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
 /** The questions a line links to, as a citation carries them. */
 const questionsIn = (line: string): { id: string; item: string }[] =>
   !line.includes('tether://issue/') ? [] : linkify(line, { os: 'windows', find: ['url'] }).flatMap((p) =>
-    (p.kind === 'link' && p.target.kind === 'issue' && p.target.item !== undefined && ITEM_ID_RE.test(p.target.item) && listOf(p.target.item) === 'questions' ? [{ id: p.target.id, item: p.target.item }] : []))
+    (p.kind === 'link' && p.target.kind === 'issue' && p.target.item !== undefined && ITEM_ID_RE.test(p.target.item) && !isTopicId(p.target.item) && listOf(p.target.item) === 'questions' ? [{ id: p.target.id, item: p.target.item }] : []))
 /** The most questions of one speech that get their note. */
 const MOST_NOTED = 3
 

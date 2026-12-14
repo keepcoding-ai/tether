@@ -98,9 +98,9 @@ export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: st
 export type ActivityRead = ActivityEntry & { n: number }
 export interface BrokenFolder { id: string; reason: string }
 
-export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue) => ActResult
+export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue, description: string) => ActResult
 /** `description`: the new body, when the act changes it. */
-export type IssueRule = (cur: { issue: Issue; description: string }, stamp: Stamp) => IssueResult & { description?: string }
+export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc }, stamp: Stamp) => IssueResult & { description?: string }
 
 export interface IssuesStore {
   ready: Promise<void>
@@ -614,12 +614,12 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     }),
 
     actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
-      const r = rule(doc, stampOf(who), issue)
+      const r = rule(doc, stampOf(who), issue, description)
       return r.doc === doc ? undefined : { issue, description, ...r, file: 'items', write: () => writeItems(id, r.doc) }
     }),
 
     actOnIssue: (id, who, rule) => act(id, ({ issue, description, doc }) => {
-      const r = rule({ issue, description }, stampOf(who))
+      const r = rule({ issue, description, doc }, stampOf(who))
       if (r.entries.length === 0) return undefined
       const body = r.description ?? description
       return {
