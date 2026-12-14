@@ -40,6 +40,8 @@ export type IssueErrorCode =
   | 'no-desk'
   /** Pausing: an agent gave no reason; a filter that would take every issue, or both an issue and a filter; nothing paused to resume. */
   | 'no-reason' | 'bad-filter' | 'not-paused'
+  /** The vision changed again after the change the person was looking at. */
+  | 'vision-changed-again'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */

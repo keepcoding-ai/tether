@@ -248,7 +248,7 @@ export class Sections implements SectionsPort {
     this.steadying = true
     try {
       draw()
-      const kept = anchors.find((a) => scroller.contains(a.el) && a.el.dataset.st === a.st)
+      const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
       const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
     } finally {
@@ -412,7 +412,7 @@ export class Sections implements SectionsPort {
     const els: HTMLElement[] = []
     const keep = new Set<SectionKey>()
     const { vision } = this.o
-    const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light, asked: layout.empty?.field === true }) ?? false
+    const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light }) ?? false
     root.classList.toggle('has-vision', withVision)
     if (vision && withVision) {
       els.push(vision.element)

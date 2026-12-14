@@ -161,7 +161,7 @@ test('issues live: the extension off, reduced motion, the pane\'s width with 300
     const openIssue = async (id: string, item?: string): Promise<void> => {
       await follow(`tether://issue/${id}${item ? `?item=${item}` : ''}`)
       await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), id)
-      await page.waitForFunction(i => (window.__tether.ext.issues.issue(i)?.rows.length ?? 0) > 0 || document.querySelector('.is-bn') !== null, id)
+      await page.waitForFunction(i => (window.__tether.ext.issues.issue(i)?.rows.length ?? 0) > 0 || document.querySelector('.is-empty') !== null, id)
     }
     const row = (id: string): ReturnType<Page['locator']> => page.locator(`.is-pane .is-it[data-id="${id}"]`)
     const planRows = (): Promise<number> => page.evaluate(() => document.querySelectorAll('.is-pane .pa-r').length)
@@ -340,7 +340,7 @@ test('issues live: the extension off, reduced motion, the pane\'s width with 300
     await themeRound('narrow')
     // The newborn screen, in that pane.
     await openIssue(NEWB)
-    await page.waitForSelector('.is-pane .is-bn textarea')
+    await page.waitForSelector('.is-pane .is-v0 [data-vision="edit"]')
     for (const scheme of ['dark', 'light'] as const) {
       await setTheme(scheme)
       await page.screenshot({ path: join(SHOTS, `newborn-${scheme}-narrow.png`) })

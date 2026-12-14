@@ -1,16 +1,18 @@
 // The issue's vision on its tab, the first section: the phrase, the topics with the deliverables that serve each one, and whatever else
 // its text says. The pencil puts its writing there instead (vision-edit.ts), and an issue with no vision has a line that offers to write
-// it or to ask the owner for a draft. The list (sections.ts) holds it: it draws it inside its own steady(), counts its topics among the rows
-// (focus, links, the signs of an item) and hands it the presses. This file makes the elements and touches only what changed: a topic
-// keeps its element while its id is there, and opening one redoes that topic alone.
+// it or to ask the owner for a draft. A change an agent made is told over the reading (vision-change-view.ts). The list
+// (sections.ts) holds it: it draws it inside its own steady(), counts its topics among the rows (focus, links, the signs of an item)
+// and hands it the presses. This file makes the elements and touches only what changed: a topic keeps its element while its id is
+// there, and opening one redoes that topic alone.
 import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { Deliverable, IssueDocument } from '../schema.ts'
-import { SECTION_TITLE, VISION_ACT, VISION_STATE } from '../words.ts'
+import { SECTION_TITLE, VISION_ACT, VISION_CHANGE, VISION_STATE } from '../words.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { LongAnswers } from './long-answer.ts'
 import { packageMark, STATE_ICON } from './marks.ts'
 import { deliverableState, nameOf } from './view-rules.ts'
+import { VisionChangeView, type VisionChangePorts } from './vision-change-view.ts'
 import { VisionEdit, type VisionEditPorts, type VisionNow } from './vision-edit.ts'
 import { topicHint, wantLine } from './vision-edit-rules.ts'
 import { visionOf, visionView, type ShownState, type TopicDelivery, type TopicView } from './vision-view-rules.ts'
@@ -21,8 +23,12 @@ export interface VisionPorts {
   strips: ItemStrips
   /** Whose vision it is: the badge the tab draws for a person or an agent. `key` changes when the badge does. */
   who(id: string, name: string): { key: string; build(): HTMLElement }
-  save: VisionEditPorts['save']
-  changedBy: VisionEditPorts['changedBy']
+  save: NonNullable<VisionEditPorts['save']>
+  changedBy: NonNullable<VisionEditPorts['changedBy']>
+  /** The answers to a change an agent made, for the mark of that instant, and the clock its time is told by. */
+  seen: VisionChangePorts['seen']
+  restore: VisionChangePorts['restore']
+  now(): number
   /** The list draws again after `run`, the page held by this section: what ended or failed by itself, with no press to draw it. */
   redraw(run: () => void): void
   visible(): boolean
@@ -33,7 +39,7 @@ export interface VisionPorts {
 }
 
 /** What the list knows of the issue's form. */
-export interface VisionForm { /** The small issue, with no heads. */ light: boolean; /** The newborn screen already asks what the person wants. */ asked: boolean }
+export interface VisionForm { /** The small issue, with no heads. */ light: boolean }
 
 /** A topic in the page, as the list keeps its rows. */
 export interface VisionRow { id: string; el: HTMLElement; strip: HTMLElement; sig: string }
@@ -87,6 +93,7 @@ export class VisionSection {
   /** There while the issue has no vision. */
   private readonly offer = make('div', 'is-v0')
   private offerSig = ''
+  private readonly change: VisionChangeView
   private edit: VisionEdit | undefined
   private shut = false
   /** The reading was hidden behind the writing: it is drawn again whatever changed. */
@@ -96,7 +103,7 @@ export class VisionSection {
   private readonly topics = new Map<string, Topic>()
   private readonly opened = new Set<string>()
   /** What the section was drawn with. */
-  private drawn: { description: string; deliverables: readonly Deliverable[]; walk: PlanView; shut: boolean } | undefined
+  private drawn: { description: string; deliverables: readonly Deliverable[]; walk: PlanView; shut: boolean; mark: string; summary: string } | undefined
   private headSig = ''
   private whoSig = ''
   private shown: { phrase?: string; line?: string; rest?: string } = {}
@@ -105,6 +112,10 @@ export class VisionSection {
   constructor(p: VisionPorts) {
     this.p = p
     this.long = new LongAnswers((t) => p.linkify(t), { more: 'mais', less: 'menos' })
+    this.change = new VisionChangeView({
+      who: (id, name) => p.who(id, name), long: this.long, now: () => p.now(), seen: (at) => p.seen(at), restore: (at) => p.restore(at),
+      redraw: (run) => { p.redraw(() => { const to = run(); if (to) this.next = to === 'title' ? this.head : to }) },
+    })
     this.element.dataset.sec = 'vision'
     this.head.dataset.sec = 'vision'
     this.line.dataset.fold = 's:vision'
@@ -116,7 +127,7 @@ export class VisionSection {
     this.pencil.title = VISION_ACT.edit
     this.pencil.setAttribute('aria-label', VISION_ACT.edit)
     this.offer.hidden = this.line.hidden = this.phrase.hidden = this.list.hidden = this.rest.hidden = true
-    this.body.append(this.phrase, this.list, this.rest, this.offer)
+    this.body.append(this.change.element, this.phrase, this.list, this.rest, this.offer)
     this.bar = make('div', 'is-shd', this.head, this.who, this.pencil)
     this.element.append(this.bar, this.line, this.body)
   }
@@ -134,7 +145,7 @@ export class VisionSection {
     return [...(this.phrase.hidden ? [] : [this.phrase]), ...this.order.map((t) => t.li)]
   }
 
-  /** The document as it is now; false: there is nothing to show (no vision, and nobody to offer its writing to). Only what changed is written. */
+  /** The document as it is now; false: there is nothing to show (no vision, and a closed issue offers no writing). Only what changed is written. */
   update(doc: IssueDocument, walk: PlanView, shut: boolean, form: VisionForm): boolean {
     this.shut = shut
     const { vision } = visionOf(doc.description)
@@ -143,10 +154,13 @@ export class VisionSection {
     if (this.edit && closed && !this.edit.dirty && !this.edit.busy) this.leave()
     this.body.classList.toggle('ed', this.edit !== undefined)
     const writing = this.edit !== undefined
+    this.change.update(doc.visionChange, vision, closed, writing)
+    const { shown } = this.change
+    this.body.classList.toggle('marked', shown)
     this.pencil.hidden = writing || closed || !vision
     this.who.hidden = writing || !vision
-    const offers = !writing && !vision
-    const bare = offers && form.light
+    const offers = !writing && !vision && !closed
+    const bare = offers && form.light && !shown
     if (bare) this.bar.remove()
     else if (this.bar.parentElement !== this.element) this.element.insertBefore(this.bar, this.line)
     this.offer.hidden = !offers
@@ -160,31 +174,36 @@ export class VisionSection {
     }
     if (!vision) {
       this.clear()
-      if (closed || form.asked) return false
+      if (closed && !shown) return false
       // With no head there is nothing to open it by.
-      this.body.hidden = shut && !form.light
+      this.body.hidden = shut && !bare
       this.body.classList.add('solo')
-      this.paintHead(VISION_STATE.none, shut)
-      this.paintOffer(doc)
+      this.paintHead(this.change.on ? VISION_STATE.gone : VISION_STATE.none, shut)
+      if (offers) this.paintOffer(doc)
+      this.paintMarks()
       return true
     }
     this.paintWho(doc)
     const d = this.stale ? undefined : this.drawn
     this.stale = false
-    if (d && d.description === doc.description && d.deliverables === doc.deliverables && d.walk === walk && d.shut === shut) return true
-    this.drawn = { description: doc.description, deliverables: doc.deliverables, walk, shut }
+    if (d && d.description === doc.description && d.deliverables === doc.deliverables && d.walk === walk && d.shut === shut && d.mark === this.change.key) {
+      this.paintHead(d.summary, shut)
+      return true
+    }
+    this.drawn = { description: doc.description, deliverables: doc.deliverables, walk, shut, mark: this.change.key, summary: '' }
     for (const id of [...this.opened]) if (!vision.topics.some((t) => t.id === id)) this.opened.delete(id)
     const view = visionView(vision, doc.deliverables, this.opened, (x) => deliverableState(x, walk))
+    this.drawn.summary = view.summary
     this.paintHead(view.summary, shut)
     this.body.hidden = shut
     this.paintLine(view.phrase, shut)
     if (shut) return true
     // One column when there is nothing to put beside: no topics, or only topics.
     this.body.classList.toggle('solo', view.topics.length === 0 || (view.phrase === '' && view.rest === ''))
-    this.phrase.hidden = view.phrase === ''
     if (this.shown.phrase !== view.phrase) { this.shown.phrase = view.phrase; this.phrase.replaceChildren(this.p.linkify(view.phrase)) }
     this.paintTopics(view.topics)
     this.paintRest(view.rest)
+    this.paintMarks()
     return true
   }
 
@@ -192,6 +211,8 @@ export class VisionSection {
   press(target: HTMLElement): { el: HTMLElement; draw(): void } | undefined {
     const written = this.edit?.press(target)
     if (written) return { el: this.element, draw: written }
+    const changed = this.change.press(target)
+    if (changed) return { el: changed.el ?? this.element, draw: () => { changed.draw(); this.paintMarks() } }
     const ask = target.closest('[data-vision]') as HTMLElement | null
     // The conversation may take the place of this view, so it opens before anything is measured.
     if (ask?.dataset.vision === 'ask') { this.p.askDraft(ask); return { el: ask, draw: () => {} } }
@@ -233,7 +254,8 @@ export class VisionSection {
 
   /** The drawing is done and the page is held: the keyboard goes where it was asked to, which moves the page only when that is out of sight. */
   arrive(): void {
-    const el = this.next as HTMLTextAreaElement | undefined
+    // The small issue with no vision has no title: its line that offers takes the keyboard.
+    const el = (this.next === this.head && !this.element.contains(this.head) ? this.offer.querySelector('[data-vision]') : this.next) as HTMLTextAreaElement | null | undefined
     this.next = undefined
     if (!el || !this.p.visible()) return
     el.focus({ preventScroll: true })
@@ -274,6 +296,7 @@ export class VisionSection {
     this.topics.clear()
     this.order = []
     this.shown = {}
+    this.phrase.replaceChildren()
     this.list.replaceChildren()
     this.rest.replaceChildren()
     this.line.hidden = this.phrase.hidden = this.list.hidden = this.rest.hidden = true
@@ -323,13 +346,26 @@ export class VisionSection {
     this.who.replaceChildren('de ', who.build())
   }
 
+  /** The before in the phrase and in the topics, while she has it open; what is hidden for being empty shows when there is something of before in it. */
+  private paintMarks(): void {
+    const has = this.change.mark({ phrase: this.phrase, list: this.list, topics: this.order })
+    this.phrase.hidden = (this.shown.phrase ?? '') === '' && !has.phrase
+    this.list.hidden = this.order.length === 0 && !has.list
+    if (this.drawn) this.drawn.mark = this.change.key
+  }
+
+  /** Folded, the head says that somebody changed it: the name is heard, and is in the tip. */
   private paintHead(summary: string, shut: boolean): void {
-    const sig = `${shut}|${summary}`
+    const { who, did } = this.change
+    const sign = shut && !this.edit && this.change.on
+    const sig = JSON.stringify([shut, summary, sign ? [who, did] : 0])
     if (sig === this.headSig) return
     this.headSig = sig
     this.head.setAttribute('aria-expanded', String(!shut))
+    const news = sign ? [make('span', 'is-vnw', make('span', 'is-vh', `${who} `), VISION_CHANGE.sign)] : []
+    for (const n of news) n.title = `${who} ${did}`
     this.head.replaceChildren(
-      icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', SECTION_TITLE.vision),
+      icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', SECTION_TITLE.vision), ...news,
       ...(summary ? [make('span', 'is-sum', make('span', 'is-sum-t', summary))] : []),
     )
   }
@@ -342,7 +378,6 @@ export class VisionSection {
   }
 
   private paintTopics(views: readonly TopicView[]): void {
-    this.list.hidden = views.length === 0
     const order = views.map((v) => {
       const t = this.topics.get(v.id) ?? this.makeTopic(v)
       this.fill(t, v)

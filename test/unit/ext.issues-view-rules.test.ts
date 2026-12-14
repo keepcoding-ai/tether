@@ -132,42 +132,26 @@ const section = (scene: Scene, key: string) => layoutOf(scene.document()).sectio
 
 describe('layoutOf: the three states of the newborn screen', () => {
   const emptyOf = (scene: Scene) => layoutOf(scene.document()).empty!
-  test('no owner and no description: the line, the field and the choice', () => {
-    const e = emptyOf(new Scene('', { owner: null }))
-    assert.equal(e.line, 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.')
-    assert.deepEqual([e.field, e.choose], [true, true])
+  const TEXTS = ['', 'um texto', '## Visão\n\nUma frase.\n\n- um tópico', '## Visão\n\nUma frase.\n\n## Outra\n\num texto']
+  test('no owner: one line and the choice, whatever is written; what she wants is asked by the vision', () => {
+    for (const text of TEXTS) {
+      const scene = new Scene('', { owner: null })
+      scene.description = text
+      assert.deepEqual(emptyOf(scene), { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }, text)
+    }
   })
-  test('no owner, description saved: no field, only the choice, with a line that fits', () => {
-    const scene = new Scene('', { owner: null })
-    scene.description = 'um texto'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, true])
-    assert.match(e.line, /já está salvo.*Escolha quem vai dirigir/)
-  })
-  test('no owner, only a vision written: no field, and the line says the vision is there', () => {
-    const scene = new Scene('', { owner: null })
-    scene.description = '## Visão\n\nUma frase.\n\n- um tópico'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, true])
-    assert.equal(e.line, 'Acabou de nascer. A visão já está escrita, aqui em cima. Escolha quem vai dirigir.')
-  })
-  test('owner, no description: the field and the promise of the notice', () => {
-    const e = emptyOf(new Scene(''))
-    assert.deepEqual([e.field, e.choose], [true, false])
-    assert.match(e.line, /ana dirige\. Diga o que você quer: ao salvar, ana recebe o aviso\./)
-  })
-  test('owner and description: no gesture, the line says what comes', () => {
-    const scene = new Scene('')
-    scene.description = 'um texto'
-    const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, false])
-    assert.equal(e.line, 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.')
+  test('with an owner: no gesture, the line says who runs it and what comes, whatever is written', () => {
+    for (const text of TEXTS) {
+      const scene = new Scene('')
+      scene.description = text
+      assert.deepEqual(emptyOf(scene), { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' }, text)
+    }
   })
   test('a closed issue holds no form', () => {
     const scene = new Scene('', { owner: null })
     scene.close()
     const e = emptyOf(scene)
-    assert.deepEqual([e.field, e.choose], [false, false])
+    assert.deepEqual(e.choose, false)
   })
 })
 
@@ -175,7 +159,7 @@ describe('layoutOf: sections, order, emptiness', () => {
   test('a section with nothing to say does not exist; an empty issue says it was just born', () => {
     const empty = layoutOf(new Scene().document())
     assert.deepEqual(empty.sections, [])
-    assert.deepEqual(empty.empty, { line: 'ana dirige. Diga o que você quer: ao salvar, ana recebe o aviso.', field: true, choose: false, owner: 'ana' })
+    assert.deepEqual(empty.empty, { line: 'ana dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.', choose: false, owner: 'ana' })
     const onlyPlan = layoutOf(new Scene('M\n  a').document())
     assert.deepEqual(onlyPlan.sections.map((s) => s.key), ['plan'])
     assert.equal(onlyPlan.empty, undefined)

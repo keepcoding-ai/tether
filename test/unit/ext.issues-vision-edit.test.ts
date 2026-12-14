@@ -297,7 +297,7 @@ describe('nothing she writes is lost', () => {
   test('somebody changed the vision: it says who, the fields stay, and the new one may be read', async () => {
     const r = await clash()
     const note = edit(r)!.querySelector('.is-ve-n')!
-    assert.equal(note.textContent, 'mudada por kai enquanto você escrevia')
+    assert.equal(note.textContent, 'kai mudou a visão enquanto você escrevia. Se você salvar, vale a sua.')
     assert.deepEqual([phrase(r).value, values(r)], ['A minha', ['Abro de qualquer guia', 'Acho depois']])
     assert.ok(doc.activeElement === phrase(r))
     assert.equal(r.daemon.named('activity').length, 1)
@@ -386,11 +386,14 @@ describe('an issue with no vision', () => {
     assert.equal(offer(r).textContent, 'O que kai quer ver quando isto estiver pronto?Escrever a visão')
   })
 
-  test('a closed issue offers nothing, and a newborn one asks only once', async () => {
+  test('a closed issue offers nothing; a newborn one offers it once, with no head', async () => {
     const closed = ready('# Pedido\n\nx')
     closed.close()
     assert.equal(vision(await setupActs(closed)), undefined)
-    assert.equal(vision(await setupActs(new Scene())), undefined)
+    const newborn = await setupActs(new Scene())
+    assert.equal(vision(newborn).querySelector('.is-shd'), null)
+    assert.equal(offer(newborn).textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visãoPedir um rascunho a ana')
+    assert.equal(newborn.el.textContent.split('O que você quer').length, 2, 'one question')
   })
 
   test('"Pedir um rascunho" takes the request, written, to the channel of the issue; nothing is sent', async () => {
@@ -432,10 +435,10 @@ describe('the rules', () => {
 
   test('who changed it, in the words of an answered question', () => {
     const [none, some] = [cleanDraft({ phrase: '', topics: [] }), cleanDraft({ phrase: 'a', topics: [] })]
-    assert.equal(takenLine(some, some, undefined), 'mudada enquanto você escrevia')
-    assert.equal(takenLine(some, some, 'nobody'), 'mudada por alguém enquanto você escrevia')
-    assert.equal(takenLine(some, none, { by: 'a1', byName: 'ana' }), 'tirada por ana enquanto você escrevia')
-    assert.equal(takenLine(none, some, { by: PERSON.id, byName: 'Guga' }), 'escrita por você noutra guia')
+    assert.equal(takenLine(some, some, undefined), 'A visão foi mudada enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(some, some, 'nobody'), 'Alguém mudou a visão enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(some, none, { by: 'a1', byName: 'ana' }), 'ana tirou a visão enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(none, some, { by: PERSON.id, byName: 'Guga' }), 'Você escreveu a visão noutra guia. Se salvar aqui, vale esta.')
     assert.equal(takerOf([{ by: 'a1', byName: 'ana', act: 'set', text: 'mudou o título para visão' }]), undefined)
   })
 })
@@ -493,7 +496,7 @@ describe('as a field of another screen (no save, no end, no changedBy)', () => {
 
   test('written(): the text for the verb; blank is ""', () => {
     const { ve } = bare()
-    assert.deepEqual(ve.written(), { text: writeDraft(cleanDraft({ phrase: 'Anotar sem perder o que eu fazia.', topics: [{ id: 'v1', text: 'Abro de qualquer guia' }, { id: 'v3', text: 'Acho depois' }] })).text })
+    assert.deepEqual(ve.written(), { text: (writeDraft(cleanDraft({ phrase: 'Anotar sem perder o que eu fazia.', topics: [{ id: 'v1', text: 'Abro de qualquer guia' }, { id: 'v3', text: 'Acho depois' }] })) as { text: string }).text })
     const blank = new VisionEdit({ want: 'O que?', hint: 'Um tópico', steady: (d) => { d() }, focus: () => {} }, { vision: undefined, deliverables: [], closed: false })
     assert.deepEqual(blank.written(), { text: '' })
   })

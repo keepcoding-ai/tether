@@ -48,7 +48,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -263,7 +263,6 @@ export class IssuePane {
   private readerAsked = false
   private descOpen = false
   private descShown: string | undefined
-  private descWanted = false
   private sections: Sections | undefined
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
@@ -370,7 +369,6 @@ export class IssuePane {
       changed: () => { this.paintBusy() },
       ended: () => { this.settleForm() },
       openActivity: () => { this.toggleActivity(true) },
-      showDescription: () => { this.wantDescription() },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() }, openFolderWindow: () => { this.openFolderWindow() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
@@ -656,7 +654,6 @@ export class IssuePane {
     if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
     if (doc !== this.drawn || redo) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
-      if (this.descWanted && descriptionOf(doc).trim() !== '') this.openDescription()
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
@@ -1014,12 +1011,17 @@ export class IssuePane {
 
   private makeVision(): VisionSection {
     const { client } = this.host
+    // Refused or done, what the issue says now is read before the strip answers.
+    const andRead = async (act: Promise<unknown>): Promise<void> => { try { await act } finally { await this.ref?.reload() } }
     return new VisionSection({
       linkify: (t) => this.host.linkify(t), strips: this.strips,
       who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
       // The answer may come before the event: what was written is read before its fields go, so the old words are never on the screen again.
       save: async (vision) => { await client.set(this.issueId, { vision }); await this.ref?.reload() },
       changedBy: async () => takerOf(await client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
+      seen: (at) => andRead(client.seeVisionChange(this.issueId, at)),
+      restore: (at) => andRead(client.restoreVision(this.issueId, at)),
+      now: () => this.host.now(),
       redraw: (run) => { this.sections?.redrawVision(run); this.settleForm() },
       visible: () => this.visible,
       alive: (id) => this.host.agents().some((a) => a.id === id && a.alive !== false),
@@ -1120,14 +1122,7 @@ export class IssuePane {
 
   // ---- the description ---------------------------------------------------------------------
 
-  /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
-  private wantDescription(): void {
-    this.descWanted = true
-    if (this.drawn && descriptionOf(this.drawn).trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
-  }
-
   private openDescription(): void {
-    this.descWanted = false
     if (this.descOpen) return
     this.descOpen = true
     this.sign.hidden = false

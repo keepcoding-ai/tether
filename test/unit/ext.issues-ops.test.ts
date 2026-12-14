@@ -46,14 +46,14 @@ function fakeDelivery() {
 /** The channels as the issues use them: a few rooms, the owners' joins and the tether's lines, recorded. */
 function fakeChannels(rooms: Record<string, { name: string; closed?: boolean }>) {
   const joins: string[] = []
-  const said: { id: string; body: string; to?: string }[] = []
+  const said: { id: string; body: string; to?: string; forAgent?: string }[] = []
   const refuse = { join: undefined as string | undefined }
   const chan = (id: string): Channel | undefined => (rooms[id] ? ({ id, name: rooms[id]!.name, ...(rooms[id]!.closed ? { closed: { at: '' } } : {}) } as unknown as Channel) : undefined)
   const port = {
     nameOf: () => 'Guga',
     store: { get: chan, findOpen: (name: string) => chan(Object.keys(rooms).find((id) => rooms[id]!.name === name && !rooms[id]!.closed) ?? '') },
     join: async (who: string, id: string) => (refuse.join ? { ok: false, error: refuse.join } : (joins.push(`${who}@${id}`), { ok: true })),
-    system: { say: async (id: string, i: { body: string; to?: string }) => { said.push({ id, body: i.body, ...(i.to ? { to: i.to } : {}) }); return { ok: true } } },
+    system: { say: async (id: string, i: { body: string; to?: string; forAgent?: string }) => { said.push({ id, body: i.body, ...(i.to ? { to: i.to } : {}), ...(i.forAgent ? { forAgent: i.forAgent } : {}) }); return { ok: true } } },
   } as unknown as ops.ChannelsPort
   return { port, joins, said, refuse }
 }
@@ -248,12 +248,15 @@ describe('the issue and the channel', () => {
     assert.equal(own.summary.channel, 'c_obra')
     assert.deepEqual(fc.joins, ['a1@c_obra'])
     assert.equal(fc.said.length, 1)
-    assert.match(fc.said[0]!.body, /^#1 ligada a este canal por ana\. Leia com issues_read\.$/)
+    assert.match(fc.said[0]!.body, /^#1 ligada a este canal por ana\.$/)
+    assert.equal(fc.said[0]!.forAgent, undefined, 'the owner is the one who acted: nothing extra')
     assert.equal(fc.said[0]!.to, undefined, 'the owner did it itself: no delivery')
 
     await ops.createIssue(ctx, GUGA, { title: 'Outra', owner: 'bia', channel: 'c_mesa' })
     assert.deepEqual(fc.joins, ['a1@c_obra', 'b1@c_mesa'])
     assert.equal(fc.said[1]!.to, 'b1')
+    assert.equal(fc.said[1]!.body, '#2 ligada a este canal por Guga.')
+    assert.equal(fc.said[1]!.forAgent, 'Leia com issues_read.')
     assert.equal(fc.said[1]!.id, 'c_mesa')
   })
 

@@ -81,8 +81,6 @@ export interface ActsHost {
   /** A flag of the issue's own acts moved (running or not). */
   changed(): void
   openActivity(): void
-  /** The description's panel (the sign at the title) is left open, so the person sees what she wrote. */
-  showDescription(): void
   /**
    * Takes the quote to the issue's channel where the person is: this tab turned to the channel, or a place already in sight that shows
    * it. True when it is in a box (or the view said why not); undefined: there is no such place, and the quick view is the way.
@@ -111,8 +109,7 @@ export interface ActsHost {
 /** Words that go to the conversation written and not sent, and the button that asked for them (where the menu of a channel hangs). */
 export interface TalkDraft { draft: string; at: HTMLElement }
 
-/** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
-type Kind = 'a' | 'r' | 'e' | 'n' | 'd'
+type Kind = 'a' | 'r' | 'e' | 'n'
 /** A chip is selected only while the field's text (trimmed) is its value. */
 function markChips(row: HTMLElement, text: string): void {
   const t = text.trim()
@@ -138,11 +135,10 @@ interface Field {
   talk?: HTMLButtonElement
   /** The question was resolved with this field open (settle). */
   over?: HeldView
-  /** The newborn form's own parts: the button that names who runs the issue, and the line of what was refused. */
-  choose?: HTMLButtonElement
-  note?: HTMLElement
 }
-/** The id the newborn form answers to in `busy`, `notes` and its field. */
+/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text. */
+interface Newborn { el: HTMLElement; choose: HTMLButtonElement; note?: HTMLElement }
+/** The id the newborn form answers to in `busy` and `notes`; its `data-fk`. */
 const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
 interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
@@ -177,11 +173,11 @@ const up = (e: HTMLElement, selector: string): HTMLElement | null => e.closest(s
 const quoted = (s: string): string => `“${s}”`
 const tagged = (e: HTMLElement, own: string): HTMLElement => { e.dataset.own = own; return e }
 
-const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar', d: 'Salvar' }
+const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar' }
 /** The button of an answer field once someone else answered. */
 const OVER_SUBMIT = 'Responder assim mesmo'
-const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?', d: 'O que você quer?' }
-const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua', d: 'O que você quer' }
+const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?' }
+const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua' }
 
 /** The key of the field a row can hold, by the kind of its item. */
 const fieldKeyOf = (v: RowView): string | undefined => (v.kind === 'question' ? `a:${v.id}` : v.kind === 'deliverable' ? `r:${v.id}` : v.kind === 'yours' ? `e:${v.id}` : undefined)
@@ -196,7 +192,7 @@ export class Acts implements RowActs {
   private readonly stale = new Set<string>()
   private disposed = false
   /** The newborn screen holds the field now (set by `born`): when it leaves with text in it, the text goes to the header's line. */
-  private bornText = false
+  private newborn: Newborn | undefined
 
   constructor(host: ActsHost) { this.host = host }
 
@@ -375,23 +371,14 @@ export class Acts implements RowActs {
   // ---- the newborn screen --------------------------------------------------------------------------
 
   /**
-   * The form of the empty screen: what the person wants, and who runs it. One element made on the first need and kept, so the
-   * draft, the focus and the cursor stay through events and a hidden tab; the view only says which parts show now.
+   * The form of the empty screen: who runs it. One element made on the first need and kept, so the focus stays through events and a
+   * hidden tab; the view only says whether it shows now.
    */
   born(view: EmptyView | undefined): HTMLElement | undefined {
-    this.bornText = view?.field === true
-    if (!view || (!view.field && !view.choose)) return undefined
-    const key = `d:${BORN}`
-    let f = this.fields.get(key)
-    if (!f) { f = this.buildBorn(key); this.fields.set(key, f) }
-    const busy = this.busy.has(BORN)
-    f.input.hidden = !view.field
-    f.input.readOnly = busy
-    f.choose!.hidden = !view.choose
-    f.choose!.disabled = busy
-    f.submit.hidden = !view.field
-    f.submit.disabled = busy
-    f.submit.className = view.choose ? 'is-ac' : 'is-ac pri'
+    if (!view?.choose) return undefined
+    let f = this.newborn
+    if (!f) { f = this.buildBorn(); this.newborn = f }
+    f.choose.disabled = this.busy.has(BORN)
     const said = this.notes.get(BORN)
     if (said) {
       if (!f.note) { f.note = make('p', 'is-ne'); f.note.setAttribute('role', 'status') }
@@ -399,7 +386,7 @@ export class Acts implements RowActs {
         f.note.dataset.said = said
         const x = button('is-ne-x', '×')
         x.dataset.fa = 'dismiss'
-        x.dataset.fk = key
+        x.dataset.fk = BORN
         x.title = 'Dispensar o aviso'
         x.setAttribute('aria-label', 'Dispensar o aviso')
         f.note.replaceChildren(make('span', 'is-ne-t', said), x)
@@ -409,30 +396,19 @@ export class Acts implements RowActs {
     return f.el
   }
 
-  private buildBorn(key: string): Field {
+  private buildBorn(): Newborn {
     const el = make('div', 'is-fd is-bn')
-    el.dataset.fk = key
-    const input = make('textarea', 'is-in')
-    input.rows = 3
-    input.placeholder = PLACEHOLDER.d
-    input.setAttribute('aria-label', ARIA.d)
-    input.dataset.f = key
+    el.dataset.fk = BORN
     const choose = button('is-ac pri', 'Escolher quem dirige…')
     choose.dataset.fa = 'choose'
-    choose.dataset.fk = key
-    const submit = button('is-ac', SUBMIT.d)
-    submit.dataset.fa = 'submit'
-    submit.dataset.fk = key
+    choose.dataset.fk = BORN
     const bar = make('div', 'is-fb')
-    bar.append(choose, submit)
-    el.append(input, bar)
-    return { key, kind: 'd', id: BORN, el, input, submit, cancel: button('is-ac', 'Cancelar'), base: '', choose }
+    bar.append(choose)
+    el.append(bar)
+    return { el, choose }
   }
 
-  /** What the person typed for the description, only while the field shows. */
-  private bornDraft(f: Field): string { return this.bornText ? f.input.value.trim() : '' }
-
-  /** One request of the newborn form: its buttons lock while it runs and a refusal is the line beside the form. */
+  /** One request of the newborn form: its button locks while it runs and a refusal is the line beside the form. */
   private async bornRun<T>(fn: () => Promise<T>): Promise<T | undefined> {
     if (this.busy.has(BORN) || this.disposed) return undefined
     const p = this.run(BORN, fn)
@@ -442,32 +418,13 @@ export class Acts implements RowActs {
     return r
   }
 
-  private bornDone(f: Field, wrote: boolean): void {
-    if (wrote) { f.input.value = ''; this.host.showDescription() }
-    if (this.host.visible()) this.host.focusPane()
-  }
-
-  private async saveBorn(f: Field): Promise<void> {
-    const text = this.bornDraft(f)
-    if (text === '') {
-      this.notes.set(BORN, 'Escreva o que você quer antes de salvar: sem texto não há o que guardar.')
-      this.sections?.relayout()
-      if (this.host.visible()) f.input.focus()
-      return
-    }
-    const r = await this.bornRun(() => this.host.client.setDescription(this.host.issue, text))
-    if (r !== undefined) this.bornDone(f, true)
-  }
-
-  /** Names the owner and sends what is typed in the same request, so the agent's notice arrives with the text there. */
-  private async chooseBorn(f: Field): Promise<void> {
+  /** Names the owner alone: the agent's notice arrives when the document says so. */
+  private async chooseBorn(): Promise<void> {
     if (this.busy.has(BORN)) return
     const chosen = await this.pickAgent('owner')
     if (chosen === undefined || this.disposed) return
-    // Read after the pick: the person may have typed, or someone may have written the description, meanwhile.
-    const text = this.bornDraft(f)
-    const r = await this.bornRun(() => this.host.client.setOwner(this.host.issue, chosen, text || undefined))
-    if (r !== undefined) this.bornDone(f, text !== '')
+    const r = await this.bornRun(() => this.host.client.setOwner(this.host.issue, chosen))
+    if (r !== undefined && this.host.visible()) this.host.focusPane()
   }
 
   // ---- fields ----------------------------------------------------------------------------------
@@ -546,12 +503,15 @@ export class Acts implements RowActs {
     const fa = up(target, '[data-fa]')
     if (fa) {
       const key = fa.dataset.fk ?? ''
+      if (key === BORN) {
+        if (fa.dataset.fa === 'choose') void this.chooseBorn()
+        else if (fa.dataset.fa === 'dismiss') { this.notes.delete(BORN); this.sections?.relayout() }
+        return true
+      }
       const f = this.fields.get(key)
       if (!f) return true
       switch (fa.dataset.fa) {
         case 'submit': void this.submit(f); break
-        case 'choose': void this.chooseBorn(f); break
-        case 'dismiss': this.notes.delete(BORN); this.sections?.relayout(); break
         case 'cancel': this.close(key, true); break
         case 'talk': void this.discuss(f.id); break
         case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
@@ -633,14 +593,13 @@ export class Acts implements RowActs {
       if (e.isComposing) return true
       const f = this.fields.get(inField.dataset.f ?? '')
       if (!f) return true
-      // The newborn field has nothing to close, and over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
+      // Over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
       if (e.key === 'Escape') {
         e.preventDefault()
-        if (f.kind === 'd') this.host.focusPane()
-        else if (f.over?.taken === undefined) this.close(f.key, true)
+        if (f.over?.taken === undefined) this.close(f.key, true)
         else if (!this.sections?.focusRow(f.id)) this.host.focusPane()
       }
-      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
+      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
       return true
     }
     const id = up(target, '[data-id]')?.dataset.id
@@ -707,7 +666,6 @@ export class Acts implements RowActs {
 
   private async submit(f: Field): Promise<void> {
     if (this.busy.has(f.id)) return
-    if (f.kind === 'd') { await this.saveBorn(f); return }
     const { client, issue } = this.host
     const text = f.input.value.trim()
     const near = this.near(f.id)
@@ -772,14 +730,8 @@ export class Acts implements RowActs {
   /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */
   sync(doc: IssueDocument): void {
     if (this.fields.size === 0 && this.notes.size === 0) return
-    // The newborn field left the screen (someone wrote the description, or the issue got content) with text in it: the text is kept in the header's line.
-    const born = this.fields.get(`d:${BORN}`)
-    if (born && !this.bornText && born.input.value.trim() !== '') {
-      this.host.headNote(`Outra pessoa já preencheu esta issue enquanto você escrevia. O seu texto: ${quoted(born.input.value.trim())}. Copie-o se quiser.`)
-      born.input.value = ''
-    }
     const there = (kind: Kind, id: string): boolean =>
-      kind === 'n' || kind === 'd' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
+      kind === 'n' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
     for (const f of [...this.fields.values()]) {
       if (there(f.kind, f.id)) continue
       const text = f.input.value

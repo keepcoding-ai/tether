@@ -42,13 +42,24 @@ Só se nenhuma cobre, e a pessoa pediu:
 ```
 issues_create {
   "title": "Relatório de vendas de novembro",
-  "description": "## Visão\nComo Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda\n\nO pedido, como foi feito, e o que a pessoa espera receber.",
+  "vision": "Como Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda",
+  "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
-  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "why": "v1"}]
+  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "topics": ["v1"]}]
 }
 ```
 
 O dono é você (`owner`) e a issue é para a pessoa (`to`), a menos que você diga outra coisa. Título curto, do que será entregue.
+
+**A visão** é de quem está em `to`, nas palavras dessa pessoa: uma frase e os tópicos (`v1`, `v2`…). `issues_read` a traz inteira e diz qual tópico ainda está sem entrega e qual entrega está fora dela.
+
+```
+issues_set  {"issue": 12, "vision": "Como Ana eu quero …:\n- v1: …\n- v2: …\n- …", "why": "ela pediu no canal para ver também por vendedor"}
+issues_item {"issue": 12, "ids": ["d2"], "topics": ["v1", "v2"]}      # a que a entrega serve; [] desliga
+issues_read {"issue": 12, "item": "v1"}                                # um tópico e as entregas dele
+```
+
+Mande sempre a visão inteira: o tópico que fica de fora sai, o que muda de texto mantém o `v1:`, e o novo vai sem rótulo. Ao mudar a visão de outro, `why` é obrigatório; ela vale na hora e fica marcada para o dono, que pode voltar como estava. Trocar a `description` mantém a visão.
 
 ## 2. Ler sem gastar
 
@@ -127,7 +138,7 @@ Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora 
 Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_suspend`** é para o que continua à vista: um impedimento (falta acesso, falta uma resposta de fora), uma urgência que passou na frente, ou simplesmente nada a fazer agora. A issue segue na lista e nas contagens de "em aberto", marcada como suspensa, e nada dela é cobrado da pessoa. **`issues_hibernate`** é para o que saiu de vista: não há demanda de verdade, ou uma parte foi entregue e o resto ninguém quer agora. A hibernada some da lista e das contagens padrão; `issues_list` com `pause: "hibernated"` (ou `"any"`) a mostra. Hibernar uma suspensa troca a pausa.
 
 - **Diga o motivo, sempre.** `reason` é uma linha. Para a pessoa é opcional; **para você, agente, é obrigatório**: sem ele a pausa é recusada. E a pessoa é avisada de que você pausou (a linha vai na atividade, marcada para ela), então escreva o motivo de modo que ela entenda sem abrir mais nada.
-- **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando o Guga voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.
+- **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando a pessoa voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.
 - **Em lote, por filtro.** Em vez de `issue`, passe `filter` (o mesmo de `issues_list`, com ao menos um critério: `tag`, `owner`, `desk`…). A resposta diz quantas tomou e todas dividem um mesmo `batch`. Quem já estava nesse tipo de pausa fica como estava.
 - **Retomar.** `issues_resume` com uma `issue`, um `filter` ou um `batch`. O lote devolve só o que ainda está pausado com aquele lote: a issue que alguém pausou de novo, por outro motivo, mantém a pausa dela. Issue fechada ou que não está pausada é recusada, com o próximo passo (`issues_reopen`).
 - Se a issue é de outro agente, ele é avisado (um aviso só por lote) e nunca é parado: a pausa é da issue, não do painel dele.

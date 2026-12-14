@@ -304,15 +304,16 @@ test('issue with a real agent: the person drives on screen, the agent plans, ask
     mark('pessoa', `cria a issue pelo + com o título "${TITLE}"`)
     await page.waitForFunction(() => window.__tether.panelIds().some(id => id.startsWith('issue:')))
     issueId = (await page.evaluate(() => window.__tether.panelIds())).find(id => id.startsWith('issue:'))!.slice('issue:'.length)
-    const born = page.locator('.is-pane:has(.is-bn)').first()
-    await born.locator('.is-bn textarea').waitFor()
-    await born.locator('.is-bn textarea').fill(DESCRIPTION)
-    mark('pessoa', 'escreve a descrição na guia nascida')
-    const choose = born.locator('.is-bn [data-fa="choose"]')
+    const born = page.locator('.is-pane:has(.is-v0)').first()
+    await born.locator('.is-v0 [data-vision="edit"]').click()
+    await page.locator('.is-pane .is-ve-f').fill(DESCRIPTION)
+    await page.locator('.is-pane [data-ve="save"]').click()
+    await page.locator('.is-pane .is-vf:visible').waitFor()
+    mark('pessoa', 'escreve a visão na guia nascida')
+    const choose = page.locator('.is-pane .is-bn [data-fa="choose"]')
     const ownerAlready = (await choose.count()) === 0 || !(await choose.isVisible())
     if (ownerAlready) {
-      mark('tela', 'o agente vizinho já veio como dono; só falta Salvar')
-      await born.locator('.is-bn [data-fa="submit"]').click()
+      mark('tela', 'o agente vizinho já veio como dono')
     } else {
       await choose.click()
       const picker = page.locator('dialog.picker[open]')
@@ -325,7 +326,7 @@ test('issue with a real agent: the person drives on screen, the agent plans, ask
     await page.waitForFunction(() => document.querySelector('.is-bn') === null, undefined, { timeout: 30_000 })
     const born1 = await readDoc()
     assert.equal(born1.summary.owner, slotId, `the owner must be the Claude tab ${slotId}; it is ${born1.summary.owner} (${born1.summary.ownerName})`)
-    assert.equal(born1.description.trim(), DESCRIPTION, 'the description was saved as typed')
+    assert.equal(born1.description.trim(), `## Visão\n\n${DESCRIPTION}`, 'the vision was saved as typed')
     await sizeTo(1200)
 
     // ---- 3. the person's side of the conversation, by facts ----
@@ -417,7 +418,7 @@ test('issue with a real agent: the person drives on screen, the agent plans, ask
           await row(d.id).waitFor({ state: 'attached', timeout: 20_000 })
           await page.evaluate(id => document.querySelector(`.is-pane .is-it[data-id="${id}"]`)?.scrollIntoView({ block: 'center' }), d.id)
           await row(d.id).getByRole('button', { name: 'Aprovar' }).click()
-          await taken(`approve ${d.id}`, d.id, 'approved')
+          await taken(`approve ${d.id}`, d.id, undefined) // the approved group is folded: the row leaves the page
           approved.add(`${d.id}:${d.round}`)
           mark('pessoa', `aprova ${d.id} (rodada ${d.round}) na tela`)
         }

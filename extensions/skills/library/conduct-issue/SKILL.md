@@ -44,11 +44,11 @@ Como <o PO> eu quero <o que ele vê, numa frase>:
 
 Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que você já imagina.
 
-**Na visão entra só o que o PO disse.** Ele falou algo que a muda: escreva no mesmo turno, nas palavras dele, e diga o que mudou e por quê. Se é você quem acha que ela deveria ser outra, leve a ideia a ele e deixe a visão como está até ele responder.
+**Na visão entra só o que o PO disse.** Ele falou algo que a muda: escreva no mesmo turno, nas palavras dele, com `issues_set`, `vision` e o porquê em `why`. A mudança vale na hora e fica marcada para ele, que pode voltar como estava. Se é você quem acha que ela deveria ser outra, leve a ideia a ele e deixe a visão como está até ele responder.
 
 **Dela sai tudo o mais.** A pergunta que guia você é: **quais entregáveis realizam a visão do PO?**
 - O entregável tem a forma que a visão pedir: um programa, um texto, uma resposta, uma pergunta, uma decisão.
-- Cada entregável diz a qual ponto serve (`why`: "v2"). Ponto da visão sem entregável é algo que o PO quer e ninguém vai fazer. Entregável sem ponto é trabalho que ninguém pediu.
+- Cada entregável diz a qual ponto serve (`topics`: `["v2"]`), e `why` fica para o motivo. Ponto da visão sem entregável é algo que o PO quer e ninguém vai fazer. Entregável sem ponto é trabalho que ninguém pediu.
 - O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca sem nota?": se o PO quer responder a um freguês, o entregável é a resposta. Se ele vê uma loja em que trocar é fácil, o entregável é a troca sem nota passar a existir, e "hoje não aceita" é só o ponto de partida.
 
 **Se você não conhece a visão**, descubra antes de escrever entregáveis: leia o que há na issue e na conversa de onde ela veio, e pergunte ao PO, ou a quem lhe passou a issue, o que ele está vendo. Um título e uma lista de tarefas ainda não são a visão.
@@ -92,7 +92,7 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 **A abertura.** Faça estes cinco passos antes de qualquer parte do trabalho, mesmo quando ele parece caber num passo só. O trabalho começa quando os cinco estão na issue:
 1. **Leia** a issue com `issues_read`. Se há um workflow, ele diz como esta issue se executa e vale sobre esta skill.
 2. **Veja a sua orquestra** com `agents_list`: você é dono de uma mesa, com outras guias? Então o trabalho se divide com elas (§4).
-3. **Escreva a visão** (§2) no começo da descrição, com `issues_set`. O que só o PO sabe (data, lugar, nome, preferência) vira pergunta com `issues_ask`, com a sua sugestão.
+3. **Escreva a visão** (§2) com `issues_set` e `vision`. O que só o PO sabe (data, lugar, nome, preferência) vira pergunta com `issues_ask`, com a sua sugestão.
 4. **Escreva os entregáveis que realizam a visão, e depois o plano que os faz** (`issues_item` e `issues_plan`): marcos no primeiro nível, passos dentro. Um trabalho pequeno tem um marco e dois passos, e ainda assim tem plano.
 5. **Apresente-se à pessoa**, em poucas linhas: que você é o regente desta issue, o que vai entregar e por onde começa. Se ela pediu para aprovar antes, espere; senão, comece.
 

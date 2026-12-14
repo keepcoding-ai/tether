@@ -49,7 +49,7 @@ describe('the vision as the screen reads it', () => {
 describe('what a deliverable says of the vision', () => {
   test('its topics and the rest of its reason; only a topic that left, or none, is outside', () => {
     const d = scene(VISION, ['v3, v1 | dá para usar já', 'v9 | era do tópico que saiu', undefined]).document()
-    assert.deepEqual(serves(d, 0), { topics: [{ id: 'v3', n: '3', text: 'Acho depois' }, { id: 'v1', n: '1', text: 'Abro de qualquer guia' }], reason: 'dá para usar já' })
+    assert.deepEqual(serves(d, 0), { topics: [{ id: 'v1', n: '1', text: 'Abro de qualquer guia' }, { id: 'v3', n: '3', text: 'Acho depois' }], reason: 'dá para usar já' })
     assert.deepEqual(serves(d, 1), { topics: [], reason: 'era do tópico que saiu' })
     assert.deepEqual(serves(d, 2), { topics: [] })
     // The same three again make the issue big enough to have counts.
@@ -64,6 +64,11 @@ describe('what a deliverable says of the vision', () => {
       assert.equal(deliv(d)?.summary, '0 de 6 aprovadas')
     }
     assert.equal(servesOf(visionOf(''), 'v1'), undefined)
+  })
+
+  test('the topics of a deliverable come in the order of the vision, not of the why', () => {
+    const read = visionOf('## Visão\n\nFrase.\n\n- v1: a\n- v2: b\n- v3: c\n')
+    assert.deepEqual(servesOf(read, 'v3, v2')?.topics.map((t) => t.n), ['2', '3'])
   })
 })
 

@@ -21,6 +21,7 @@ import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDoc
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
+import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
@@ -124,11 +125,11 @@ type SectionKey = (typeof LISTS)[number]
 
 export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocument & { item?: string }> {
   const { id, item } = await resolveIssue(ctx, ref)
-  const { summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf } } = await ctx.store.get(id)
+  const { issue: { visionChange }, summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf } } = await ctx.store.get(id)
   const attachments = await ctx.store.attachments(id)
   const origins = asList(wf?.from)
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
-  return { summary, description, rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -258,8 +259,8 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
     const joined = await ownerJoins(ctx, channels, s, channelId)
     const owner = agentOwnerOf(s)
     const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
-    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}. Leia com issues_read.`
-    const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to }), by: by.id })
+    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}.`
+    const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to, forAgent: 'Leia com issues_read.' }), by: by.id })
     // An owner that cannot hear now (muted, deaf): the line stays in the record.
     if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })
   } catch (e) {
@@ -375,7 +376,9 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
   const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => {
     const body = changeBody(cur.description, a, cur.doc.deliverables, by.id === USER)
     notes = body.notes
-    return { ...setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp), description: body.description }
+    const change = visionChangeAfter(cur.issue, cur.description, body.description, a.why, stamp)
+    const r = setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp)
+    return { issue: withVisionChange(r.issue, change), entries: r.entries, description: body.description }
   })
   // A new owner of an issue tied to a channel joins it (the old one stays).
   if (r.summary.channel && r.entries.some((e) => e.act === 'owner')) {
@@ -530,6 +533,18 @@ export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; w
 export async function seePauseOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'seen'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seePause(issue, stamp)))
+}
+
+/** The owner of the vision has seen the change an agent made (request only). */
+export async function seeVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-seen'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seeVisionChange(issue, a.at, stamp)))
+}
+
+/** The owner of the vision puts it back as it was before the change (request only); the issue's owner is told. */
+export async function restoreVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-restore'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue, description }, stamp) => restoreVision(issue, description, a.at, stamp)))
 }
 
 // ---- blocks and attachments ----------------------------------------------------------------------

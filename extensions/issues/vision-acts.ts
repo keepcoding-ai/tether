@@ -7,7 +7,7 @@ import { readVision, readWhy, swapDescription, swapVisionText, visionText, witho
 const bad = (why: string): IssueError => new IssueError('bad-arg', `${why}. Nada foi gravado.`)
 const numberOf = (id: string): number => Number(id.slice(1))
 /** The same text whatever its line ends, the blank ones after it and how many blank lines part it. */
-const same = (a: string, b: string): boolean => { const plain = (t: string): string => t.replace(/\r\n/g, '\n').replace(/\n(?:[ \t]*\n)+/g, '\n\n').trim(); return plain(a) === plain(b) }
+export const same = (a: string, b: string): boolean => { const plain = (t: string): string => t.replace(/\r\n/g, '\n').replace(/\n(?:[ \t]*\n)+/g, '\n\n').trim(); return plain(a) === plain(b) }
 
 /** Nothing of a vision is written: no block, or only its title. */
 export const isBlankVision = (v: Vision | undefined): boolean => v === undefined || (v.phrase === '' && v.topics.length === 0 && v.rest === '')

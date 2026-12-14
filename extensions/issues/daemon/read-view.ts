@@ -9,6 +9,7 @@ import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCo
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
 import { bodyOf } from '../vision-acts.ts'
+import { visionChangeLines } from '../vision-change.ts'
 import { servesLines, topicText, visionLines } from './vision-view.ts'
 import type { ActivityRead } from './store.ts'
 import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
@@ -192,7 +193,7 @@ function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
     `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
     ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
-  lines.push(...visionLines(doc))
+  lines.push(...visionLines(doc), ...visionChangeLines(doc.visionChange, s.toName))
   const text = bodyOf(doc.description).trim()
   if (text !== '') lines.push(`Descrição: ${text.length > DEFAULT_DESCRIPTION ? `${text.slice(0, DEFAULT_DESCRIPTION).trimEnd()}… (${text.length} caracteres; \`read\` com \`all\` traz inteira)` : text}`)
   return lines
@@ -278,7 +279,7 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
   const text = bodyOf(doc.description).trim()
   const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true)}`
   return [
-    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...visionLines(doc, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
+    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...visionLines(doc, true), ...visionChangeLines(doc.visionChange, s.toName, true), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...workflowLines(doc, extras, true),

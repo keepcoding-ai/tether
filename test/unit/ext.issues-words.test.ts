@@ -144,6 +144,21 @@ describe('the issue tab', () => {
     }
   })
 
+  test('a vision an agent changed, or took away, says none, with its before open and folded', async () => {
+    for (const description of ['## Visão\n\nOutra.\n\n- v2: novo', '']) {
+      const scene = full()
+      scene.description = description
+      const read = scene.document.bind(scene)
+      scene.document = () => ({ ...read(), visionChange: { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z', why: 'a obra mudou', before: '## Visão\n\nUma.\n\n- v1: um\n\nresto' } })
+      const r = await setupActs(scene)
+      r.el.querySelectorAll('[data-vc]').find((b) => b.dataset.vc === 'see')!.fire('click')
+      const open = shown(r.el)
+      assert.ok(open.includes('antes: ') && open.includes('saiu'))
+      r.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'vision')!.fire('click')
+      assert.deepEqual(leaks([...open, ...shown(r.el)]), [])
+    }
+  })
+
   test('the bar, the rows and the sections come from the table, state by state', () => {
     const scene = full()
     const document = scene.document()

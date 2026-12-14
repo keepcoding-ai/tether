@@ -65,6 +65,9 @@ export function formOf(doc: IssueDocument, held: boolean | undefined, editing: b
 
 // ---- header ----------------------------------------------------------------------------------
 
+/** A header part of an open issue: every HeaderPart but the closed one. */
+export type OpenPart = Exclude<HeaderPart, { kind: 'closed' }>
+
 export type HeaderPart =
   /** "com você: 2 perguntas, 1 entrega"; `count` is the short form for a narrow tab. */
   | { kind: 'with-you'; text: string; count: number }
@@ -105,8 +108,8 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
 }
 
 /** The parts of an open issue's header, from its Summary alone ("com você", what is done or the pause, who checks, or "Nada em curso."); the header and the channel strip both say this. */
-export function openPartsOf(s: Summary): HeaderPart[] {
-  const parts: HeaderPart[] = []
+export function openPartsOf(s: Summary): OpenPart[] {
+  const parts: OpenPart[] = []
   const deliveries = s.to === USER ? s.delivered : 0
   if (s.withYou > 0) {
     const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
@@ -336,10 +339,10 @@ export interface LayoutView {
 }
 
 /**
- * The screen of an issue with nothing in it yet: the line it says and the gestures it holds. `field`: the person can write what
- * she wants; `choose`: she can name who runs it (sending what she wrote with the name); `owner`: who runs it now, for the field's words.
+ * The screen of an issue with nothing in it yet: the line it says and the gestures it holds. `choose`: she can name who runs it;
+ * `owner`: who runs it now. What she wants is asked by the vision's own section.
  */
-export interface EmptyView { line: string; field: boolean; choose: boolean; owner?: string }
+export interface EmptyView { line: string; choose: boolean; owner?: string }
 
 /** The questions that wait (and the ones held among them, in their own places), then the answered, folded in one line. */
 function questionGroups(questions: readonly Question[], held: ReadonlyMap<string, HeldView>): GroupView[] {
@@ -424,21 +427,15 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({ key: 'yours', title: SECTION_TITLE.yours, groups: [{ kind: 'items', ids: doc.yours.map((y) => y.id) }], summary: left > 0 ? `${left} por fazer` : 'tudo feito' })
   }
 
-  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, visionOf(doc.description).body.trim() !== '', visionOf(doc.description).vision !== undefined) } : {}) }
+  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s) } : {}) }
 }
 
-export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, hasDescription: boolean, hasVision = false): EmptyView {
-  if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', field: false, choose: false }
-  if (!s.owner) {
-    if (!hasDescription && hasVision) return { line: 'Acabou de nascer. A visão já está escrita, aqui em cima. Escolha quem vai dirigir.', field: false, choose: true }
-    return hasDescription
-      ? { line: 'Acabou de nascer. O que você quer já está salvo (no sinal ao lado do título). Escolha quem vai dirigir.', field: false, choose: true }
-      : { line: 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.', field: true, choose: true }
-  }
+/** The line over an issue with nothing in it yet. What the person wants is asked by the vision's own section, above it. */
+export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>): EmptyView {
+  if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', choose: false }
+  if (!s.owner) return { line: 'Acabou de nascer. Escolha quem vai dirigir.', choose: true }
   const who = nameOf(s.owner, s.ownerName)
-  return hasDescription || hasVision
-    ? { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, field: false, choose: false, owner: who }
-    : { line: `${who} dirige. Diga o que você quer: ao salvar, ${who} recebe o aviso.`, field: true, choose: false, owner: who }
+  return { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, choose: false, owner: who }
 }
 
 /** The row of one item, as the sections draw it. Plan rows show the item's own state: the accordion passes the derived one to `planRow`. */

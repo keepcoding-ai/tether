@@ -20,12 +20,12 @@ function rig(o: { pages?: { issues: Summary[]; next?: string }[]; focus?: Summar
   const host: ChannelMenuHost = {
     channels: () => [{ id: 'c_1', name: 'obra' }, { id: 'c_2', name: 'velho', closed: true }, { id: 'c_3', name: 'outro' }],
     agents: () => [], agentOf: () => undefined, make: () => undefined,
-    list: (args) => { log.lists.push(args); const p = pages[log.lists.length - 1] ?? { issues: [] }; return Promise.resolve(p) },
+    list: (args: Parameters<ChannelMenuHost['list']>[0]) => { log.lists.push(args); const p = pages[log.lists.length - 1] ?? { issues: [] }; return Promise.resolve(p) },
     holds: () => o.holds?.() ?? true,
     focus: () => { log.focusReads++; return typeof o.focus === 'function' ? o.focus() : o.focus },
-    pick: (spec) => { const items = spec.items as { label: string; detail?: string; value: Summary }[]; log.picks.push({ title: spec.title, emptyText: spec.emptyText, items } as never); return Promise.resolve(o.pick?.(items)) },
-    setChannel: (i, c) => { log.sets.push([i, c]); return o.set ? o.set() : Promise.resolve({}) },
-    say: (t) => { log.said.push(t) },
+    pick: (spec: Parameters<ChannelMenuHost['pick']>[0]) => { const items = spec.items as { label: string; detail?: string; value: Summary }[]; log.picks.push({ title: spec.title, emptyText: spec.emptyText, items } as never); return Promise.resolve(o.pick?.(items)) },
+    setChannel: (i: string, c: string) => { log.sets.push([i, c]); return o.set ? o.set() : Promise.resolve({}) },
+    say: (t: string) => { log.said.push(t) },
   } as never
   const rows = (pane: string) => channelMenuRows({ id: pane }, host).filter((r): r is Exclude<typeof r, string | { heading: string }> => typeof r !== 'string' && !('heading' in r))
   return { log, rows }
