@@ -92,10 +92,14 @@ export const ID_LETTER: Record<List, string> = { questions: 'q', plan: 'p', your
 const LIST_OF: Record<string, List> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables', r: 'workflow', dev: 'dev' }
 export const SECTION_NAME: Record<List, string> = { questions: 'perguntas', plan: 'plano', yours: 'seus itens', deliverables: 'entregáveis', workflow: 'regras do workflow', dev: 'desvios do workflow' }
 
+/** A topic of the vision (v1, v2…): it has an address like an item, but it lives in the description and is in no list. */
+export const isTopicId = (id: string): boolean => /^v[1-9]\d*$/.test(id)
+
 /** The list (a section, or the workflow's rules or deviations) an item id belongs to: its letters say it. */
 export function listOf(id: string): List {
   const m = ITEM_ID_RE.exec(id)
   if (!m) throw new IssueError('no-item', `item "${id}" não é um id de item; use q3 (pergunta), p3 (plano), y3 (seu), d3 (entregável), r3 (regra do workflow) ou dev3 (desvio), como \`read\` mostra`)
+  if (isTopicId(id)) throw new IssueError('bad-arg', `${id} é um tópico da visão, não um item das listas; ele muda pela visão: use \`set\` com \`vision\``)
   return LIST_OF[m[1]!]!
 }
 
@@ -175,8 +179,8 @@ export function openIssue(
   return { issue, entries }
 }
 
-/** The fields `set` changes. `owner: null` leaves it with nobody; `description: true` says the body (kept by the store) changed. */
-export interface IssuePatch { title?: string; owner?: Who | null; to?: Who; tags?: readonly string[]; description?: boolean }
+/** The fields `set` changes. `owner: null` leaves it with nobody; `description: true` says the body (kept by the store) changed; a text, how the activity says it. */
+export interface IssuePatch { title?: string; owner?: Who | null; to?: Who; tags?: readonly string[]; description?: boolean | string }
 
 /** Changes what the patch says; what is already so counts as nothing, and with nothing left the same issue comes back, no entries. */
 export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueResult {
@@ -198,7 +202,7 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
     const tags = tagsOf(patch.tags)
     if (tags.join('\n') !== issue.tags.join('\n')) { next.tags = tags; entries.push(entryOf(stamp, 'set', tags.length > 0 ? `mudou as etiquetas para ${tags.join(', ')}` : 'tirou as etiquetas')) }
   }
-  if (patch.description) entries.push(entryOf(stamp, 'describe', 'mudou a descrição'))
+  if (patch.description) entries.push(entryOf(stamp, 'describe', typeof patch.description === 'string' ? patch.description : 'mudou a descrição'))
   return entries.length > 0 ? { issue: next, entries } : { issue, entries }
 }
 

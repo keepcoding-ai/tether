@@ -47,7 +47,7 @@ const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/
 
 /** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable, `r`ule of the workflow, `dev`iation + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^(dev|[qpydr])([1-9]\d*)$/
+export const ITEM_ID_RE = /^(dev|[qpydrv])([1-9]\d*)$/
 /**
  * An attachment of an issue has no id: where an item is named, it is `file:<name>` (a name alone, never a path). In the link it is a
  * parameter of its own, so whoever only knows the items still reads the issue.

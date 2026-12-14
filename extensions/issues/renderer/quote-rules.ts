@@ -2,7 +2,7 @@
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
 import { attachmentName, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import { derivePlan, PLAN_STATE_NAME } from '../plan-walk.ts'
-import { ITEM_ID_RE, listOf } from '../rules.ts'
+import { isTopicId, ITEM_ID_RE, listOf } from '../rules.ts'
 import type { DeliverableState, IssueDocument, List, PlanState, Stage } from '../schema.ts'
 // One source for the state words: the issue tab's (STATE_WORD), so a quote and the tab say the same word for the same state.
 import { DELIVERABLE_STATE_NAME, SECTION_TITLE, STAGE_NAME, STATE_WORD } from './view-rules.ts'
@@ -33,11 +33,11 @@ export function quoteRef(token: string): QuoteRef | undefined {
 
 /** What can be quoted: the issue, an item of one of its lists, or an attachment (which the document keeps by name). */
 export type ItemKind = 'issue' | List | 'attachment'
-/** The kind a key names: no key is the issue, `file:<name>` an attachment, an id its list. Undefined: not a key of an item. */
+/** The kind a key names: no key is the issue, `file:<name>` an attachment, an id its list. Undefined: not a key of an item (a topic of the vision is in no list). */
 export function kindOf(item: string | undefined): ItemKind | undefined {
   if (item === undefined) return 'issue'
   if (attachmentName(item) !== undefined) return 'attachment'
-  return ITEM_ID_RE.test(item) ? listOf(item) : undefined
+  return ITEM_ID_RE.test(item) && !isTopicId(item) ? listOf(item) : undefined
 }
 
 /** An item as its citation shows it: the part of the issue it is in ('' for the issue itself), its words, and its state in Portuguese. */
