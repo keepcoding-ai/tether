@@ -334,13 +334,15 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
     await page.emulateMedia({ colorScheme: null })
   })
 
-  test('reloading the page reconnects without pairing again: admission with the stored ticket, straight to the Regency', async () => {
+  test('reloading the page reconnects without pairing again: admission with the stored ticket, straight to Conversas', async () => {
     const admitsBefore = spy.count('device', 'up', 0x02)
     await page.reload()
-    // The device only reads (no offer is open after a reload): the screen after the admission is the Regency, not the list.
-    // (This bench has no Regency keeper, so the casing stays "lendo a casa…": the session is up, the house is not read.)
-    await view('regency')
-    await page.waitForSelector('.rr:not([data-link="offline"])', { timeout: 20_000 })
+    // The device only reads (no offer is open after a reload): the screen after the admission is the house's shell on
+    // "Conversas", not the list of who waits.
+    await view('home')
+    await page.waitForSelector('.bl[data-link="live"]', { timeout: 20_000 })
+    assert.equal(await page.textContent('.bl-tab[aria-selected="true"]'), 'Conversas')
+    assert.equal(await page.locator('.rr-top, .rg-tree').count(), 0, 'nothing of the Regency')
     assert.equal(await page.locator('[data-screen="pair"], #pair-code').count(), 0, 'no pairing screen')
     assert.equal(spy.count('device', 'up', 0x02), admitsBefore + 1, 'one D_ADMIT, no D_PAIR')
     const state = await page.evaluate(async () => {
@@ -354,13 +356,14 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
 
   test('the portal goes off: the page says the tether is offline, and comes back by itself when it is on again', async () => {
     await ext(cli, 'remote.off')
-    await page.waitForSelector('.rr[data-link="offline"] .rr-off', { timeout: 20_000 })
-    assert.match((await page.textContent('.rr-off'))!, /Seu tether está offline/)
+    await page.waitForSelector('.bl[data-link="offline"] .bl-off:not([hidden])', { timeout: 20_000 })
+    assert.match((await page.textContent('.bl-off'))!, /Seu tether está offline/)
+    assert.equal(await page.isVisible('.bl-body'), false, 'nothing of the house under the notice')
     await shot('offline-390')
     await ext(app, 'remote.on', { relayUrl: `${relayUrl}/v1/house` })
     // By itself: nobody taps "Tentar agora".
-    await view('regency', 60_000)
-    await page.waitForSelector('.rr:not([data-link="offline"])', { timeout: 5_000 })
+    await view('home', 60_000)
+    await page.waitForSelector('.bl[data-link="live"]', { timeout: 60_000 })
   })
 
   test('the spy between the page and the relay: no frame in clear carries the canary, the device name, deviceId or pub_D', () => {
