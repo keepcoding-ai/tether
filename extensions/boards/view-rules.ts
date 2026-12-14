@@ -5,6 +5,7 @@
 // `owner`, `tags`, `updated`. Desk and folder are not in it yet (slice Q3), so no rule here speaks of them.
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
+import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
 
 /** An open issue untouched for this many days or more is "parada" (the list's tidy group and the panel's number). */
 export const STALE_DAYS = 5
@@ -33,6 +34,8 @@ export const isStill = (s: Summary, now: number): boolean => isStale(s, now) || 
 /** The tokens of the "momento" column, in the order a person reads them; a resting issue shows its rest. */
 export const TOKENS = ['planning', 'doing', 'presenting', 'closed', 'suspended', 'hibernated'] as const
 export type Token = (typeof TOKENS)[number]
+/** The word for a token as one issue says it ("andando", "suspensa"). */
+export const tokenName = (t: Token): string => (t === 'suspended' || t === 'hibernated' ? PAUSE_NAME[t] : STAGE_NAME[t])
 export const tokenOf = (s: Pick<Summary, 'stage' | 'rest'>): Token => (s.stage !== 'closed' && s.rest ? s.rest : s.stage)
 
 // ---- the panel -------------------------------------------------------------------------------

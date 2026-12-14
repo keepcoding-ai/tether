@@ -3,10 +3,12 @@
 // opens its issue. A number is rebuilt when its value changes, a line when its words change; the rest stays. Only what the summaries say:
 // the first open question, the count of blocked leaves, the current task, the owner; nothing is asked of the daemon.
 import { icon } from '../../../app/renderer/icons.ts'
+
 import type { Summary } from '../../issues/schema.ts'
+import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
-import { PANEL_FIRST, MORE_STEP, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
-import { whenWord } from './card.ts'
+import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
+import { titleButton, whenWord } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -19,7 +21,7 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -27,15 +29,15 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
     { key: 'me', n: p.me.length, label: 'com você', cls: 'me', stage: undefined },
     { key: 'stop', n: p.stop.length, label: 'paradas', cls: 'st', stage: undefined },
   ]
-  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: 'blocked', cls: 'st', stage: undefined })
-  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: 'suspended', cls: 'st', stage: undefined })
-  for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: s, cls: '', stage: s })
+  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: PLAN_STATE.blocked[1], cls: 'st', stage: undefined })
+  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: PAUSE_MANY.suspended, cls: 'st', stage: undefined })
+  for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: STAGE_MANY[s], cls: '', stage: s })
   return out
 }
 
 function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   const w = whenWord(s.updated, now)
-  const base = { id: s.id, title: s.title, when: w.text, whenTitle: w.title }
+  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title }
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
@@ -43,9 +45,9 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   }
   if (sec === 's-stop') {
     const y = whyStill(s, now)
-    return y.kind === 'blocked' ? { ...base, icon: 'question', text: plural(y.n, 'travada', 'travadas'), dim: '' }
-      : y.kind === 'suspended' ? { ...base, icon: 'pause', text: 'suspended', dim: '' }
-        : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${y.token}`, dim: '' }
+    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', y.n), dim: '' }
+      : y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
+        : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
   }
   return { ...base, icon: 'robot', text: s.now ?? s.ownerName ?? '', dim: '' }
 }
@@ -53,9 +55,7 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
 const buildLine = (v: LineView): HTMLElement => {
   const row = el('div', 'bd-pr')
   row.dataset.open = v.id
-  const t = el('button', 'bd-lt', v.title)
-  t.type = 'button'
-  t.title = `${v.title}\nClique: abrir a issue`
+  const t = titleButton('bd-lt', v)
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   const x = el('span', 'bd-pr-x')
@@ -158,7 +158,7 @@ export class PanelView {
         const row = el('div', 'bd-po')
         const who = el('span', 'bd-who')
         who.append(icon('robot'), el('span', '', o.name))
-        const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${m}`).join(', ')
+        const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
         row.append(who, el('span', 'bd-dim', by))
         return row
       }))

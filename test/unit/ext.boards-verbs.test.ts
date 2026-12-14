@@ -142,7 +142,7 @@ describe('create, list, read, set', () => {
       const r = await t.call('read', { board: ref })
       assert.ok(!r.isError, ref)
       assert.match(r.text, /quadro b_0000000 "Tudo" · kanban · fixado na mesa dk · rev 1/)
-      assert.match(r.text, /planejando 1, fazendo 2, fechadas 1/)
+      assert.match(r.text, /planejando 1, andando 2, encerradas 1/)
       assert.match(r.text, /Link: tether:\/\/board\/b_0000000/)
       assert.deepEqual(data(r).counts, { planning: 1, doing: 2, closed: 1 })
       assert.equal(data(r).group, 'none')

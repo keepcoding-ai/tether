@@ -155,3 +155,11 @@ export function removeDialog(name: string): DialogSpec {
     defaultChoice: REMOVE_KEEP,
   }
 }
+
+/**
+ * The rows of a menu that has no tab around it (the pad's detail), with the one that ends the act declared as the menu's close row
+ * (`sameAs`, the way the core already understands): "Ações rápidas…" then stands before it, as it does before the tab's own close.
+ */
+export function closingRow<R extends 'sep' | { id: string }>(rows: readonly R[], id: string): (R | (R & { sameAs: 'pane.close' }))[] {
+  return rows.map((r) => (r !== 'sep' && (r as { id: string }).id === id ? { ...(r as object), sameAs: 'pane.close' as const } as R & { sameAs: 'pane.close' } : r))
+}
