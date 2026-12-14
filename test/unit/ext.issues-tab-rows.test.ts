@@ -64,8 +64,7 @@ describe('the "Guia" submenu of an issue\'s row', () => {
     const have = new Set([...allIds(out), ...allIds(below)])
     const submenus = new Set(allIds(tab).filter((id) => tab.some((r) => isItem(r) && r.id === id && r.children)))
     const lost = allIds(tab).filter((id) => !have.has(id) && !submenus.has(id))
-    // The tab's own "Renomear…" is the issue's rename (same act): the row below stands for it.
-    assert.deepEqual(lost.filter((id) => id !== 'issues.rename'), [])
+    assert.deepEqual(lost, [])
     assert.ok(allIds(out).includes('other.thing'), 'a row of an unknown extension is kept')
   })
 })
