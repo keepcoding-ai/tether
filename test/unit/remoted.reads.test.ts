@@ -270,6 +270,8 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   'peek.agent.last-answer': { text: `feito em C:\\Users\\${MARKER}\\obra`, at: ISO, source: 'claude', stale: false, ...later() },
   // A photo of a browser tab (RR6, fio-spec 21): proved in remote.peek-browser.test.ts; here only so the table is whole.
   'peek.browser.shot': { jpeg: '', ...later() },
+  // The chats read the same shared marks (M2); this table answers by op, so the line has its own entry.
+  'chats.list': { channels: [], moderator: { name: 'Guga' } },
 }
 
 describe('the three reads through a real House', () => {

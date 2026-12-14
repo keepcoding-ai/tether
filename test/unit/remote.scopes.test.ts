@@ -129,7 +129,7 @@ describe('the table of remote operations is total', () => {
   test('the scope families are those of the plan, and a device gets all of them at pairing', () => {
     assert.deepEqual([...SCOPE_FAMILIES], [
       'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
-      'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person',
+      'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person', 'chats',
     ])
     assert.deepEqual([...DEFAULT_SCOPES], [...SCOPE_FAMILIES])
     for (const l of OPS) assert.ok(l.scope === 'session' || ALL.has(l.scope), l.name)
@@ -168,7 +168,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     const emitters = OPS.filter(l => l.pipe.includes('ext-request' as never)).map(l => l.name).sort()
     assert.deepEqual([...Object.keys(EXT_READS), ...Object.keys(EXT_WRITES)].sort(), emitters, 'one pair per line that emits ext-request, and no pair without one')
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
-    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
+    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
       'channels.remove', 'channels.rename', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.star', 'channels.unmute', 'channels.vote',
@@ -245,6 +245,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'create.options': { ext: 'regency', name: 'create.options' },
       'peek.agent.last-answer': { ext: 'for-agents', name: 'last-answer' },
       'peek.browser.shot': { ext: 'regency', name: 'shot' },
+      'chats.list': { ext: 'channels', name: 'marks' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'star', 'tree.publish']
@@ -294,6 +295,20 @@ describe('the gate decides by the table alone', () => {
       const without = new Set([...ALL].filter(s => s !== l.scope))
       assert.equal(status(gate(req(l.code), ctx({ scopes: without }))), l.scope === 'session' ? (l.presence === 'per-act' ? RES_STATUS.presenceRequired : RES_STATUS.ok) : RES_STATUS.noScope, l.name)
     }
+  })
+
+  test('the chats (M2): both lines of the chats family, read only, unlocked; refused 0x03 without it, whatever else the device holds', () => {
+    for (const n of ['chats.catalog', 'chats.list'] as const) {
+      const l = OP_TABLE[n]
+      assert.deepEqual([l.scope, l.presence, l.mutates, l.gesture], ['chats', 'unlocked', false, false], n)
+      assert.equal(OP_CODES[n] >>> 8, 0x07, `${n}: the chats' range`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx())), RES_STATUS.ok, `${n}: passes with every scope`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set([...ALL].filter(s => s !== 'chats')) }))), RES_STATUS.noScope, `${n}: needs chats`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['regency:read', 'channels']) }))), RES_STATUS.noScope, `${n}: the desks' or channels' scope opens nothing`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ presence: PRESENCE.locked }))), RES_STATUS.locked, `${n}: never to a locked session`)
+    }
+    assert.deepEqual(OP_TABLE['chats.catalog'].pipe, [], 'the catalog comes from the init: nothing reaches the pipe')
+    assert.equal(EVT.chatsChanged.scope, 'chats')
   })
 
   test('locked: only the lines of class none or fresh-pair pass; the others answer by their class', () => {

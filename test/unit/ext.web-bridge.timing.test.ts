@@ -433,7 +433,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
       doctor: { register: c => { checks.push(c); return toDisposable(() => {}) } },
       traces: { register: () => toDisposable(() => {}) },
       onStarted: l => { started.push(l); return toDisposable(() => {}) },
-      extensions: { isActive: () => true },
+      extensions: { isActive: () => true, remoteCatalog: () => [] },
       settings: { get: () => undefined },
       profiles: { get: () => undefined, defaultFor: () => undefined, list: () => [] },
       io: fsIo,

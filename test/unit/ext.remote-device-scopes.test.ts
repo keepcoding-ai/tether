@@ -95,16 +95,16 @@ describe('the scope migration runs when the service loads the registry', () => {
     let reg = registry(home)
     assert.equal(reg.v, 1)
     const by = (id: string): DeviceEntry & Record<string, unknown> => reg.devices.find((d) => d.deviceId === id)!
-    assert.deepEqual([by(A).scopes, by(A).scopeMigrations, by(A).futureField], [[...OLD, 'peek:browser:person'], ['person-tab'], 'kept'])
-    assert.deepEqual([by(B).scopes, by(B).scopeMigrations], [['attention'], ['person-tab']])
-    assert.deepEqual([by(C).scopes, by(C).scopeMigrations], [OLD, ['person-tab']], 'marked without the scope: stays without')
-    assert.ok(logs.some((l) => /scopes of 2 devices migrated/.test(l)), logs.join('\n'))
+    assert.deepEqual([by(A).scopes, by(A).scopeMigrations, by(A).futureField], [[...OLD, 'peek:browser:person', 'chats'], ['person-tab', 'chats'], 'kept'])
+    assert.deepEqual([by(B).scopes, by(B).scopeMigrations], [['attention'], ['person-tab', 'chats']])
+    assert.deepEqual([by(C).scopes, by(C).scopeMigrations], [[...OLD, 'chats'], ['person-tab', 'chats']], 'marked without the person\'s tab: stays without it, and gets the chats (M2) by regency:read')
+    assert.ok(logs.some((l) => /scopes of 3 devices migrated/.test(l)), logs.join('\n'))
 
     await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, { client: 'app', conn: 1 })
     portal()({ t: 'want-init' })
     const init = toPortal.find((m) => m.t === 'init') as { devices: PortalDevice[] } | undefined
-    assert.deepEqual(init?.devices.find((d) => d.deviceId === A)?.scopes, [...OLD, 'peek:browser:person'])
-    assert.deepEqual(init?.devices.find((d) => d.deviceId === C)?.scopes, OLD)
+    assert.deepEqual(init?.devices.find((d) => d.deviceId === A)?.scopes, [...OLD, 'peek:browser:person', 'chats'])
+    assert.deepEqual(init?.devices.find((d) => d.deviceId === C)?.scopes, [...OLD, 'chats'])
     await svc.handle('remote.off', {}, { client: 'cli', conn: 1 })
 
     // A second load (tetherd starting again) changes nothing and writes nothing.

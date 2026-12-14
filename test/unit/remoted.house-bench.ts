@@ -4,7 +4,7 @@
 // and the notes are kept. For tests that need to see what the house says about a request.
 import { buildHouseAuth, relyingParty, toHex, type RelyingParty } from '../../src/remote/index.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
-import { DEFAULT_SCOPES, House } from '../../src/remoted/house.ts'
+import { DEFAULT_SCOPES, House, type HouseDeps } from '../../src/remoted/house.ts'
 import type { PortalAsk, PortalDevice, PortalNote } from '../../src/remoted/ipc.ts'
 import { loadKeys, loadVapidKey } from '../../src/remoted/keyfiles.ts'
 import { PortalPush, type PushSend } from '../../src/remoted/push.ts'
@@ -43,7 +43,9 @@ export interface HouseBenchOptions {
   /** The gestures the app does (RR5 5.1): the write path to `regency/act`; absent, those lines answer not-implemented. */
   appActs?: PipeWrites
   appActTimeoutMs?: number
-  noticeGapsMs?: Partial<{ channels: number; regency: number }>
+  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number }>
+  /** The catalog the extension sends the portal at start (M2, the chats); absent, none. */
+  catalog?: HouseDeps['catalog']
   /** The files of a speech from afar (src/remoted/files.ts); absent, the file lines answer not-implemented. */
   files?: PortalFiles
   /** Web Push (src/remoted/push.ts) with this sender instead of fetch; absent, the push lines answer not-implemented. */
@@ -180,6 +182,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.appActs ? { appActs: o.appActs } : {}), ...(o.appActTimeoutMs ? { appActTimeoutMs: o.appActTimeoutMs } : {}),
       ...(o.files ? { files: o.files } : {}),
       ...(o.peek ? { peek: o.peek } : {}),
+      ...(o.catalog ? { catalog: o.catalog } : {}),
     })
     await house.init(devices, [])
     current = house

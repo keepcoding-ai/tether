@@ -112,6 +112,8 @@ describe('remote operations registry', () => {
       [0x0531, 'peek.browser.part', 'peek:browser', 'unlocked', false, false],
       [0x0600, 'device.list', 'manage:destructive', 'unlocked', false, false],
       [0x0601, 'device.revoke', 'manage:destructive', 'per-act', true, true],
+      [0x0700, 'chats.catalog', 'chats', 'unlocked', false, false],
+      [0x0701, 'chats.list', 'chats', 'unlocked', false, false],
     ])
   })
 
@@ -132,7 +134,7 @@ describe('remote operations registry', () => {
       else if (family === 5) assert.deepEqual([l.scope, l.presence], l.name === 'peek.terminal.input' ? ['peek:terminal:write', 'window'] : l.name.startsWith('peek.browser.') ? ['peek:browser', 'unlocked'] : ['peek:terminal:read', 'unlocked'], l.name)
       // Closing a channel from afar destroys (RR5, fio-spec 18): the channels' range reuses manage:destructive for it alone.
       else if (l.name === 'channels.close') assert.deepEqual([l.scope, l.presence], ['manage:destructive', 'per-act'])
-      else assert.equal(l.scope, family === 0 ? 'session' : family === 1 ? 'attention' : family === 2 ? 'channels' : family === 3 ? 'regency:read' : 'manage:destructive', l.name)
+      else assert.equal(l.scope, family === 0 ? 'session' : family === 1 ? 'attention' : family === 2 ? 'channels' : family === 3 ? 'regency:read' : family === 7 ? 'chats' : 'manage:destructive', l.name)
       // What destroys is manage:destructive with a proof per act (RR5 5.2); the one other act with a proof is running a new
       // command on the machine ("Novo processo", RR5 5.5), of manage:procs, and an agent born "sem restrições" (RR5 M-3).
       if (family === 4) assert.equal(l.presence === 'per-act', l.scope === 'manage:destructive' || l.name === 'procs.new' || l.name === 'create.agent-unrestricted', l.name)
