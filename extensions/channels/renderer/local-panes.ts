@@ -21,6 +21,13 @@ import type { Marks } from './marks.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { FIVE } from './reactions.ts'
 
+/** The menu of a channel's members, as its view has it. */
+export interface MemberMenuSource {
+  rows(memberId: string, at?: { x: number; y: number }): ContextMenuRow[] | undefined
+  /** The view has the members anew (someone was muted, came in, left). */
+  onDidChange(listener: () => void): Disposable
+}
+
 export interface ChannelPanes {
   disposables: Disposable[]
   /** Opens the channel's pane, or brings the one that exists forward (P3). */
@@ -44,9 +51,9 @@ export interface ChannelPanes {
   peek(channel: string, quote?: OutsideQuote): boolean
   /**
    * The member's menu of a channel's view, for the rows of its members' box: found once per box (the view of the channel, tab
-   * first), then asked per row. Undefined when the channel has no view here (the box then draws no "⋯").
+   * first), then asked per row in view. Undefined when the channel has no view here (the box then draws no bar).
    */
-  memberMenu(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
+  memberMenu(channelId: string): MemberMenuSource | undefined
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -251,7 +258,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     peek: (channel, quote) => views.peek(channel, quote, id => ui.panes.find(channelPaneId(id)) !== undefined, peekView),
     memberMenu: channelId => {
       const view = paneOf(channelId)
-      return view ? (memberId, at) => view.memberMenuRows(memberId, at) : undefined
+      return view ? { rows: (memberId, at) => view.memberMenuRows(memberId, at), onDidChange: listener => view.onDidChangeMembers(listener) } : undefined
     },
   }
 }
