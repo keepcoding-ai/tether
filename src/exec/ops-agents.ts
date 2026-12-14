@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import type { ExeName } from '../core/exe.ts'
 import { ensureRenamedNode as ensureRenamedNodeSync, fileSig, isNodeExecutable, isRenamedNode } from '../core/exe-sync.ts'
 import { parseTopLevelNotify, type CodexCommand } from '../agents/codex.ts'
-import { parseFrontmatter, type TetherSkill } from '../agents/skills.ts'
+import { parseFrontmatter, parseSkillAgent, type SkillAgent, type TetherSkill } from '../agents/skills.ts'
 import { defaultShell, findOnPath } from '../agents/shell-sync.ts'
 import { ENV_SOUL_CMD, fromMsysPath, splitCommandLine, type Command } from '../agents/soul.ts'
 import type { EnvMap, MaterializeSpec, RenamedNodeReply, SkillsLoad } from './protocol.ts'
@@ -388,7 +388,23 @@ export function loadSkills(libraryDir: string, log: (msg: string) => void = () =
     const text = readFileSync(file, 'utf8')
     const meta = parseFrontmatter(text)
     if (!meta || meta.name !== entry) { log(`skill ${entry} ignorada: o SKILL.md precisa de "name: ${entry}" no cabeçalho`); continue }
-    out.push({ name: meta.name, description: meta.description, ...(meta.agents ? { agents: meta.agents } : {}), ...(meta.extension ? { extension: meta.extension } : {}), dir, text })
+    const subagents = loadSkillAgents(dir, (m) => log(`skill ${entry}: ${m}`))
+    out.push({ name: meta.name, description: meta.description, ...(meta.agents ? { agents: meta.agents } : {}), ...(meta.extension ? { extension: meta.extension } : {}), ...(subagents.length ? { subagents } : {}), dir, text })
+  }
+  return out
+}
+
+/** The agents of a skill folder (`agents/*.md`, in order); a file without a frontmatter `name` equal to its own name is skipped and reported. */
+function loadSkillAgents(skillDir: string, log: (msg: string) => void): SkillAgent[] {
+  let files: string[]
+  try { files = readdirSync(join(skillDir, 'agents')).filter(f => f.endsWith('.md')).sort() } catch { return [] }
+  const out: SkillAgent[] = []
+  for (const f of files) {
+    const base = f.slice(0, -3)
+    const text = readFileSync(join(skillDir, 'agents', f), 'utf8')
+    const meta = parseSkillAgent(text)
+    if (!meta || meta.name !== base) { log(`agente ${f} ignorado: precisa de "name: ${base}" no cabeçalho`); continue }
+    out.push({ ...meta, text })
   }
   return out
 }
@@ -423,7 +439,9 @@ const materialized = new Map<string, { version: string; sig: string }>()
  * (same version, same size and mtime) is trusted with one stat instead of a read.
  */
 export function materializeSkills(spec: MaterializeSpec): string {
-  const { target, version } = spec
+  const { target } = spec
+  // The agents' shape is part of the stamp: an older copy written without them (same skills version) must be rewritten.
+  const version = spec.agents && spec.layout === 'shared' ? `${spec.version}\nagents=${spec.agents}` : spec.version
   const stamp = join(target, '.tether-version')
   const known = materialized.get(target)
   if (known?.version === version && known.sig === fileSig(stamp)) return target
@@ -449,7 +467,10 @@ export function materializeSkills(spec: MaterializeSpec): string {
     // go to the plugin's agents/ folder in the claude-plugin layout, and stay out of the skill's own copy everywhere.
     const own = join(s.dir, 'agents')
     cpSync(s.dir, join(skillsDir, s.name), { recursive: true, filter: (src) => src !== own })
-    if (spec.layout !== 'claude-plugin') continue
+    if (spec.layout !== 'claude-plugin') {
+      if (spec.agents) writeSubagents(own, s.subagents ?? [], agentsDir, spec.agents)
+      continue
+    }
     let files: string[] = []
     try { files = readdirSync(own).filter(f => f.endsWith('.md')) } catch { /* no agents */ }
     if (!files.length) continue
@@ -462,6 +483,15 @@ export function materializeSkills(spec: MaterializeSpec): string {
   const sig = fileSig(stamp)
   if (sig) materialized.set(target, { version, sig })
   return target
+}
+
+/** Copies the named agent files of `from` into `to`: `<name>.md` (files) or `<name>/AGENT.md` (folders). */
+function writeSubagents(from: string, names: readonly string[], to: string, format: 'files' | 'folders'): void {
+  for (const n of names) {
+    const dest = format === 'files' ? join(to, `${n}.md`) : join(to, n, 'AGENT.md')
+    mkdirSync(dirname(dest), { recursive: true })
+    cpSync(join(from, `${n}.md`), dest)
+  }
 }
 
 export const agentOps = {

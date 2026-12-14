@@ -84,3 +84,34 @@ describe('cli-kit skills', () => {
     assert.equal((await deliverFolder(plan({ E: 'old' }), 'D', { env: 'E' })).env.E, 'D')
   })
 })
+
+describe('cli-kit skills: the skills own agents', () => {
+  const withAgent = () => {
+    const lib = library()
+    mkdirSync(join(lib, 'todo', 'agents'))
+    writeFileSync(join(lib, 'todo', 'agents', 'helper.md'), '---\nname: helper\ndescription: h\n---\nHelp.\n')
+    const skills = loadSkills(lib)
+    return { skills, home: mkdtempSync(join(tmpdir(), 'clikit-home-')), version: skillsVersion(skills), exec } as SkillBundle
+  }
+
+  test('skillsDirSkills with subagents: agents/<name>.md in the root, the root handed over too, the skills folder as before', async () => {
+    const b = withAgent()
+    const out = await skillsDirSkills({ agent: 'x', deliver: { flag: '--skill', leading: false }, subagents: { format: 'files', deliver: { flag: '-e', leading: false } } }).inject(plan(), b)
+    const root = join(b.home, 'skills', 'x')
+    assert.deepEqual(out.args, ['--x', 'hello', '--skill', join(root, 'skills'), '-e', root])
+    assert.ok(existsSync(join(root, 'agents', 'helper.md')))
+    assert.ok(!existsSync(join(root, 'skills', 'todo', 'agents')))
+  })
+
+  test('without a skill bringing agents the root is not handed over; without the option no agents are written', async () => {
+    const opts = { agent: 'x', deliver: { flag: '--skill', leading: false }, subagents: { format: 'files' as const, deliver: { flag: '-e', leading: false } } }
+    const out = await skillsDirSkills(opts).inject(plan(), bundle())
+    assert.deepEqual(out.args, ['--x', 'hello', '--skill', join(out.args[3]!)])
+    const b = withAgent()
+    const plain = await skillsDirSkills({ agent: 'x', deliver: { flag: '--skill', leading: false } }).inject(plan(), b)
+    assert.equal(plain.args.length, 4)
+    assert.ok(!existsSync(join(b.home, 'skills', 'x', 'agents')))
+    const shared = await sharedFolderSkills({ agent: 'y', deliver: { env: 'E' } }).inject(plan(), b)
+    assert.ok(!existsSync(join(shared.env.E!, 'agents')))
+  })
+})
