@@ -158,6 +158,9 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
 ]
 
 /** The door's instructions for the whole namespace: short, and never pushy. */
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
+export const SUMMARY = 'Saved cuts of the issues (name, filter, view) the person opens on her screen; load skill tether:board.'
+
 export const INSTRUCTIONS = [
   'Boards are saved cuts of the issues (a name, a filter, a way of looking) that the person opens on her screen.',
   'Make one only when she asks; `boards_list` first. The answers carry the link; open it with `tether focus <link> --pad desk|panel|global`.',
@@ -185,6 +188,6 @@ export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
       },
     }))
   }
-  out.push(api.verbs.instructions(INSTRUCTIONS))
+  out.push(api.verbs.instructions(INSTRUCTIONS, SUMMARY))
   return out
 }

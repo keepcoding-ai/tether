@@ -61,7 +61,6 @@ export function toolNameOf(verb: { ns: string; name: string }): string {
   return `${verb.ns}_${verb.name}`.replace(/-/g, '_')
 }
 
-/** The `instructions` of one `initialize`: the core's text, then each extension's paragraphs under `[<ext>]`, in registration order. */
 /**
  * The `tools/call` result of a verb. Claude Code shows the model only `structuredContent` when it is present, so
  * it goes only with a declared outputSchema; otherwise the text comes first and the data, when it adds anything,
@@ -78,8 +77,31 @@ export function toolResultOf(r: { text: string; data?: unknown; isError?: boolea
   }
 }
 
-export function doorInstructions(paragraphs: readonly { ext: string; texts: readonly string[] }[]): string {
-  return [DOOR_INSTRUCTIONS, ...paragraphs.map((p) => [`[${p.ext}]`, ...p.texts].join('\n'))].join('\n\n')
+/** Where Claude Code cuts the server's `instructions` (measured: the cut fell at index 4095 of the assembled text). */
+export const DOOR_INSTRUCTIONS_MAX = 4096
+const SUMMARY_MAX = 200
+
+/**
+ * The `instructions` of one `initialize`, never longer than DOOR_INSTRUCTIONS_MAX: the core's text, then one summary line per
+ * extension (`[<ext>] <summary>`, all of them before any detail), then each extension's paragraphs under `[<ext>]` in
+ * registration order, each whole and only while the total still fits; what does not fit is left out whole.
+ */
+export function doorInstructions(paragraphs: readonly { ext: string; texts: readonly string[]; summary?: string }[]): string {
+  const clip = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1)).trimEnd()}…`)
+  const firstSentence = (s: string): string => clip(/^.*?[.!?](?=\s|$)/s.exec(s.trim())?.[0] ?? s.trim(), SUMMARY_MAX)
+  let lines = paragraphs.map((p) => `[${p.ext}] ${clip(p.summary ?? firstSentence(p.texts[0] ?? ''), SUMMARY_MAX)}`)
+  // Core plus the summaries must fit by themselves; if they do not, the longest summaries are cut first.
+  const head = (): string => [DOOR_INSTRUCTIONS, lines.join('\n')].join('\n\n')
+  while (head().length > DOOR_INSTRUCTIONS_MAX && lines.some((l) => l.length > 60)) {
+    const longest = lines.reduce((a, l, i) => (l.length > lines[a]!.length ? i : a), 0)
+    lines = lines.map((l, i) => (i === longest ? clip(l, Math.max(60, l.length - 40)) : l))
+  }
+  let out = lines.length > 0 ? head() : DOOR_INSTRUCTIONS
+  for (const p of paragraphs) {
+    const block = [`[${p.ext}]`, ...p.texts].join('\n')
+    if (out.length + 2 + block.length <= DOOR_INSTRUCTIONS_MAX) out += `\n\n${block}`
+  }
+  return out.length <= DOOR_INSTRUCTIONS_MAX ? out : out.slice(0, DOOR_INSTRUCTIONS_MAX)
 }
 
 type Id = string | number

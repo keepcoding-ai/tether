@@ -50,6 +50,9 @@ export const AGENT_VERBS: readonly VerbDef[] = [
   typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb, compactVerb, requestVerb,
 ]
 
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
+export const SUMMARY = 'Desks and panes the person gave you: list, hibernate, suspend, compact, move, read and command them; start with `agents_list`; load skill tether:for-agents.'
+
 export const INSTRUCTIONS = [
   'You can own desks and panes of the tether: the person gives them to you, and over what is in them you have the power she has.',
   '`agents list` shows what is yours and what you may do with each pane; run it to find your way again after compacting.',
@@ -99,6 +102,6 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
   }
   // The last answer as a read of the portal (RR6 6.4): one request beside the verbs, reached only through EXT_READS.
   out.push(api.requests.handle(LAST_ANSWER_REQUEST, (args) => readLastAnswer(deps, args)))
-  out.push(api.verbs.instructions(INSTRUCTIONS))
+  out.push(api.verbs.instructions(INSTRUCTIONS, SUMMARY))
   return out
 }
