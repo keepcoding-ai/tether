@@ -2,7 +2,7 @@
 
 > Os caminhos de código citados aqui (`app/`, `src/`, `extensions/`, `test/`, `docs/`) são do repositório do tether: só com o clone. Sem ele, use a API e as regras, e não procure os arquivos.
 
-Este doc mostra como uma barra de guia e o seu ⋯ ficam de acordo. A regra é uma só, para todo tipo de guia: **a barra desenha os alfinetes contra a mesma lista que o ⋯ mostra**. Quando a barra e o ⋯ leem listas diferentes, um item fixado acende o alfinete e nunca vira botão.
+Este doc mostra **como** uma barra de guia e o seu ⋯ ficam de acordo no código do tether. O conceito, e quando usar barra ou menu, está em [menu-e-barra-conceito.md](./menu-e-barra-conceito.md): leia-o primeiro. A regra é uma só, para todo tipo de guia: **a barra desenha os alfinetes contra a mesma lista que o ⋯ mostra**. Quando a barra e o ⋯ leem listas diferentes, um item fixado acende o alfinete e nunca vira botão.
 
 ## A barra
 
@@ -30,13 +30,13 @@ Este doc mostra como uma barra de guia e o seu ⋯ ficam de acordo. A regra é u
   - `ext:note:note-strip`, `ext:boards:board`, `ext:issues:issue`;
   - `ext:channels:pane-bar`.
 - **O padrão:** enquanto a pessoa não gravou nada na superfície, valem os `pin` que as linhas declaram (`presetPins`). No menu da guia, só o **Espiar** fica fixado por padrão. **Link** (`pane.copy-link`) e **fechar** (`pane.close`, `tab.close`) não ficam, a não ser que sejam linhas próprias da barra (o link e o ✕ da barra do navegador).
-- **O gravado prevalece:** uma lista gravada vence o padrão inteiro (`stateFor`: superfície, depois `'*'`, depois o padrão). Se a pessoa tirou o Espiar, ele continua fora.
+- **O gravado prevalece:** os alfinetes gravados vêm primeiro, na ordem deles (`stateFor`: superfície, depois `'*'`), e depois os do padrão que a pessoa não tirou. O que ela tirou fica em `unpinned` e continua fora: se tirou o Espiar, ele não volta.
 - O nível da superfície (`fixo`, `marcar`, `ajustar`, `completo`) decide se ela aceita alfinete. Sem alfinete, vale só o padrão.
 
 ## A estrela
 
 - A estrela (`starred`, gravada por superfície como o alfinete) leva a linha para as **linhas rápidas no topo do próprio menu**, logo abaixo da faixa (`menu-tree.ts`: faixa, estrelas, corpo, ajustes, fechar).
-- **Diferença:** o alfinete tira a ação do menu e a põe na barra (ou na faixa do menu de clique direito); a estrela não cria botão e deixa a ação dentro do menu, só que no alto. A estrela não tem padrão declarado pelo tipo. As linhas de fechar só aceitam alfinete: nunca são ocultadas nem estreladas.
+- **Diferença:** o alfinete acrescenta um botão na barra (ou na faixa do menu de clique direito) e deixa a ação no seu lugar do menu; a estrela não cria botão e leva a ação para o alto do menu. A estrela não tem padrão declarado pelo tipo. As linhas de fechar só aceitam alfinete: nunca são ocultadas nem estreladas.
 
 ## Quem declara o quê
 

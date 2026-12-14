@@ -32,7 +32,8 @@ Never edit or add files in the tether's installation folder, and never present a
 
 1. `references/core.md`: what the core offers with zero extensions on (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API of each piece. Section 0 is the extension model.
 2. The delicate concepts, every one the feature touches:
-   - `references/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
+   - `references/menu-e-barra-conceito.md`: when to use a bar and when a menu, and what each one is. Read it for every interface with an action, however small (a button on a row counts).
+   - `references/barras-e-menus.md`: how a tab bar and its ⋯ menu are wired, the pin and the star.
    - `references/como-fazer-uma-guia.md`: how a tab (pane type) is made.
    - `references/como-fazer-uma-prancheta.md`: how a pad is made.
    - `references/pranchetas-de-gestao.md`: the pads that manage resources with a deadline (tabs, computer, processes).
