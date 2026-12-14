@@ -355,6 +355,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     console.log('step 1')
     await discuss(A)
     await cited(A, issueUrl(A), titles[A]!, '')
+    assert.equal(await issuePane(A).locator('.ch-strip').count(), 0, 'the issue is in the header of its tab: the channel inside it does not show it again')
     await send(A, room, issueUrl(A), 'por onde a gente começa')
     await speech(A, 'por onde a gente começa').locator('.is-quote-btn').waitFor()
     assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn').innerText(), /Seletor de nova guia/)
@@ -432,6 +433,10 @@ test('talking about an issue: the title and the items, a question closed by talk
     }
     await shoot('menu', where, closeMenu)
     await where()
+    const lit = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role^=menuitem]')].filter((l: any) => getComputedStyle(l).backgroundColor !== 'rgba(0, 0, 0, 0)').map((l: any) => l.dataset.rowId))
+    assert.equal((await lit()).length, 1, 'one lit row, wherever the pointer rests')
+    await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${kai}"]`).hover()
+    assert.deepEqual(await lit(), [`issues.discuss-agent:${kai}`], 'and it goes with the pointer')
     const agents = await page.locator('#ctx-menu li[data-row-id^="issues.discuss-agent:"]').allInnerTexts()
     assert.match(agents[0]!.replace(/\s+/g, ' '), /god.*dono/, 'who runs the issue first')
     await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${kai}"]`).click()
@@ -457,6 +462,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'needs-you', /kai/)
       await send(C, room, issueUrl(C, qc), words)
     }
+    assert.equal(await issuePane(C).locator('.ch-strip-t').innerText(), titles[A], 'another issue of the channel still shows')
     const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
     assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
     assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
