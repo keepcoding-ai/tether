@@ -5,6 +5,7 @@
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import { PANE_STATE_TEXT } from '../../app/shared/pane-state.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
+import { isNumberName, NUMBER_NAME_TEXT } from '../channels/rules.ts'
 import { safeName, type RegencyInput } from './model.ts'
 import type { SlotExt } from '../../src/core/slot-ext.ts'
 import { EXT_ID as COMPUTER_EXT } from '../computer/manifest.ts'
@@ -231,6 +232,7 @@ export function stepError(step: CreateStep, draft: CreateDraft, fixed: CreateFix
     const name = channelNameOf(draft.channel?.name ?? '')
     if (name === '') return 'Dê um nome ao canal.'
     if (!CHANNEL_NAME_RE.test(name)) return `O nome do canal usa letras minúsculas sem acento, números e hífen, até ${MAX_CHANNEL_NAME}.`
+    if (isNumberName(name)) return NUMBER_NAME_TEXT
     if (ctx.channels?.some(c => c.name === name && c.closed === undefined)) return 'Já existe um canal aberto com esse nome.'
   }
   if (what === 'desk' || what === 'desk-for') {

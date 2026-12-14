@@ -219,3 +219,58 @@ describe('withSubmenuBeforeLast', () => {
     assert.deepEqual(show(withSubmenuBeforeLast([item('A')], pad, 'sep', isLast)), ['A', '—', show([pad])[0]!])
   })
 })
+
+describe('groupedPaneMenu with keepSeparators (PaneType.keepsMenuSeparators)', () => {
+  interface Row extends Item { id?: string; danger?: boolean }
+  const row = (id: string, label: string, extra: Partial<Row> = {}): Row => ({ id, label, ...extra })
+  const paneOps: PaneMenuOps<E> = {
+    ...ops,
+    identityOf: e => {
+      const id = e !== 'sep' && 'label' in e ? (e as Row).id : undefined
+      return id === 'pane.rename' ? 'rename' : id === 'tab.peek' ? 'peek' : id === 'pane.move' ? 'move' : undefined
+    },
+    isLink: e => e !== 'sep' && 'label' in e && (e as Row).id === 'pane.copy-link',
+    isLast: e => e !== 'sep' && 'label' in e && ((e as Row).id === 'tab.close' || (e as Row).danger === true),
+  }
+  const floor: E[] = [row('tab.peek', 'Espiar'), SEP, row('pane.copy-link', 'Copiar link do painel'), row('tab.close', 'Fechar')]
+  const own = (...parts: E[]): E[] => [row('pane.rename', 'Renomear…'), row('pane.move', 'Mover…'), ...parts, ...floor]
+  const withFlag = (rows: E[]): string[] => show(groupedPaneMenu({ top: [], rows, providers: [], keepSeparators: true }, paneOps))
+  const without = (rows: E[]): string[] => show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps))
+
+  test('without the flag the rows with no group are one block, the separators between them gone (as before)', () => {
+    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas…'), item('Pessoas'))
+    assert.deepEqual(without(rows), ['Renomear…', 'Espiar', 'Mover…', 'Discutir', 'Etiquetas…', 'Pessoas', '—', 'Copiar link do painel', '—', 'Fechar'])
+    // the flag says "false" the same: nothing changes
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [], keepSeparators: false }, paneOps)), without(rows))
+  })
+
+  test('with the flag the separators stay: blocks under the identity, the groups and the close after them, in the same order', () => {
+    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas…'), item('Pessoas'), SEP, item('Nova tarefa', 'new'), item('Anexar', 'new'), row('x.close', 'Fechar a issue', { danger: true }))
+    assert.deepEqual(withFlag(rows), [
+      'Renomear…', 'Espiar', 'Mover…', '—', 'Discutir', '—', 'Etiquetas…', 'Pessoas', '—',
+      'Novo[Nova tarefa, Anexar]', 'Copiar link do painel', '—', 'Fechar a issue', 'Fechar',
+    ])
+  })
+
+  test('no separator leads, trails or doubles, also when state empties a whole block', () => {
+    // The type wrote a separator around each block unconditionally; a state left the middle block empty.
+    const rows = own(SEP, item('Discutir'), SEP, SEP, SEP, item('Pessoas'), SEP)
+    const lines = withFlag(rows)
+    assert.deepEqual(lines.slice(0, 7), ['Renomear…', 'Espiar', 'Mover…', '—', 'Discutir', '—', 'Pessoas'])
+    for (const l of [withFlag(own(SEP, SEP)), withFlag(own()), lines]) {
+      assert.notEqual(l[0], '—')
+      assert.notEqual(l[l.length - 1], '—')
+      assert.ok(!l.some((x, i) => x === '—' && l[i - 1] === '—'))
+    }
+    // No identity row at all and a block that opens with a separator: it does not lead.
+    const bare = withFlag([SEP, item('A'), SEP, item('B'), ...floor])
+    assert.equal(bare[0], 'Espiar')
+    assert.notEqual(bare[bare.length - 1], '—')
+  })
+
+  test('the close row stays the very last, with the type\'s danger row before it', () => {
+    const lines = withFlag(own(SEP, item('A'), SEP, item('B'), row('x.close', 'Fechar a issue', { danger: true })))
+    assert.deepEqual(lines.slice(-2), ['Fechar a issue', 'Fechar'])
+    assert.equal(lines[lines.length - 1], 'Fechar')
+  })
+})

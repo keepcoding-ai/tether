@@ -11,7 +11,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import { FRONTMATTER_LABEL } from '../../../app/renderer/md-editor/frontmatter-label.ts'
 import { USER } from '../rules.ts'
-import { valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
+import { PAUSE_WORD, valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
 
 export interface PropBarHost {
   /** The identity badge of an agent and its name (the app's emblem or letter, the engine's mark). */
@@ -58,6 +58,14 @@ function place(parent: HTMLElement, els: readonly HTMLElement[]): boolean {
   for (const c of [...parent.children]) if (!wanted.has(c)) { c.remove(); moved = true }
   els.forEach((e, i) => { const at = parent.children[i]; if (at !== e) { parent.insertBefore(e, at ?? null); moved = true } })
   return moved
+}
+
+/** The person herself: "você" with her own mark. */
+export function personMark(name: string): HTMLElement {
+  const e = make('span', 'aid-view is-you')
+  e.title = 'você'
+  e.append(icon('user'), make('span', 'aid-name', name))
+  return e
 }
 
 export class PropBar {
@@ -219,7 +227,7 @@ export class PropBar {
     const v = p.value
     switch (v.kind) {
       case 'state': {
-        const b = button('is-pv-b', `${v.tip}\nClique: ir para o plan`)
+        const b = button('is-pv-b', `${v.tip}\nClique: ir para o plano`)
         b.dataset.pvSec = 'plan'
         const e = make('span', 'is-pr is-state', v.word)
         e.dataset.stage = v.stage
@@ -229,7 +237,7 @@ export class PropBar {
         const s = make('span', 'is-pr is-state is-pause')
         s.dataset.pause = paused.kind
         s.title = paused.tip
-        s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), paused.kind)
+        s.append(icon(paused.kind === 'suspended' ? 'pause' : 'moon'), PAUSE_WORD[paused.kind])
         if (!paused.canReturn) return [b, s]
         const back = make('span', 'is-pr is-back', 'pode voltar')
         back.title = 'o que a pausa esperava já aconteceu: retome quando quiser'
@@ -264,11 +272,7 @@ export class PropBar {
 
   /** The person is "você" with her own mark; an agent is its identity badge. */
   private agent(id: string, name: string): HTMLElement {
-    if (id !== USER) return this.host.chip(id, name)
-    const e = make('span', 'aid-view is-you')
-    e.title = 'você'
-    e.append(icon('user'), make('span', 'aid-name', name))
-    return e
+    return id === USER ? personMark(name) : this.host.chip(id, name)
   }
 
   // ---- the fit of the folded bar ------------------------------------------------------------------

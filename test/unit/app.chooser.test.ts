@@ -7,7 +7,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
-import { chooserHints, HINTS_SHORT, HINTS_TIGHT, visibleHints, chooserItems, chooserRows, effectiveFolder, EMPTY_ITEM, escLayer, filterFolders, itemForDigit, matchItem, contributeChooser, chooserItemOf, openLabel, profileItem, rememberProfile, rowItems } from '../../app/renderer/chooser-rules.ts'
+import { chooserHints, HINTS_SHORT, HINTS_TIGHT, visibleHints, chooserItems, chooserRows, effectiveFolder, EMPTY_ITEM, escLayer, filterFolders, itemForDigit, matchItem, contributeChooser, chooserItemOf, openLabel, profileItem, rememberProfile, rowItems, withoutDigits } from '../../app/renderer/chooser-rules.ts'
 import { CommandRegistry, type CommandContext } from '../../app/renderer/commands.ts'
 import { shortcutOf, type KeyLike } from '../../app/renderer/shortcuts.ts'
 import { emptyOrigin, emptyParams, withEmpty } from '../../app/shared/empty.ts'
@@ -110,6 +110,12 @@ describe('rows', () => {
     const dev = chooserRows(ITEMS, 'dev', [])
     assert.deepEqual(ids(dev), ['claude-dev'])
     assert.equal(ids(chooserRows(ITEMS, 'nota', []))[0], NOTE_NEW_ITEM.id)
+  })
+
+  test('withoutDigits: where a digit is text to search, no row has one to be opened by', () => {
+    const rows = withoutDigits(chooserRows(ITEMS, '', []))
+    assert.equal(itemForDigit(rows, '1'), undefined)
+    assert.equal(rowItems(rows).length, rowItems(chooserRows(ITEMS, '', [])).length)
   })
 
   test('only the first nine get a number; the digit opens the item shown with it', () => {

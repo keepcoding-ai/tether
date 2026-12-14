@@ -7,7 +7,14 @@ description: >-
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição, e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+
+- Apresentando: todos os entregáveis estão prontos e nada está pendente.
+- Fazendo: há um passo em `doing`, uma entrega devolvida ou uma pergunta aberta.
+- Planejando: todo o resto, o que falta começar ou está parado, mesmo com metade pronta.
+- Issue suspensa ou hibernada nunca está fazendo: ninguém a toca.
+
+Por isso marque `doing` só no que está sendo tocado agora, e tire a marca quando parar. Um passo `blocked` sem pergunta aberta conta como parado: se espera a pessoa, pergunte com `issues_ask`.
 
 A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
 
@@ -15,7 +22,7 @@ Se você é o dono desta issue, carregue antes a skill `conduct-issue`: é lá q
 
 ## As ferramentas
 
-São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. A issue se nomeia pelo número (`12`, `#12`, `issue#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.
+São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. Ao falar com a pessoa, cite a issue como `#16`; `#nome` é canal. A issue se nomeia pelo número (`12`, `#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.
 
 ## 1. Quando abrir, quando assumir
 
@@ -28,16 +35,16 @@ issues_read {"issue": 12}                      # leitura curta; veja o passo 2
 issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
 ```
 
-**Recebeu uma issue?** Leia-a e, antes de começar ou de perguntar, escreva o plano com `issues_plan`, mesmo que sejam dois passos: é por ele que a pessoa vê o que você entendeu. Depois pergunte o que trava e toque o resto, marcando cada passo.
+**Recebeu uma issue?** Leia-a. Se a visão não está escrita, descubra-a antes de escrever entregáveis: na conversa de onde a issue veio, ou perguntando com `issues_ask`. Com a visão, escreva os entregáveis que a realizam e depois o plano com `issues_plan`: é por ele que a pessoa vê o que você entendeu. Pergunte o que trava e toque o resto, marcando cada passo.
 
 Só se nenhuma cobre, e a pessoa pediu:
 
 ```
 issues_create {
   "title": "Relatório de vendas de novembro",
-  "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
+  "description": "## Visão\nComo Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda\n\nO pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
-  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página"}]
+  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "why": "v1"}]
 }
 ```
 
@@ -107,7 +114,7 @@ O tether avisa você, num aviso curto com o número da issue, o item, quem fez e
 
 ## 5. A issue e o canal
 
-Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether com `issue#N` (vira o chip com o título vivo) e o aviso para ler com `issues_read`. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
+Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether com `#N` (vira o chip com o título vivo) e o aviso para ler com `issues_read`. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
 
 ## 6. A issue e a mesa
 

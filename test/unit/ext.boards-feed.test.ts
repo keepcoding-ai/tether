@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { BoardRequestError, type BoardIssueEvent, type BoardView, type IssuesAnswer, type MoreAnswer } from '../../extensions/boards/renderer/client.ts'
 import { BoardFeed, type FeedChange, type FeedClient } from '../../extensions/boards/renderer/feed.ts'
+import { seenWide } from '../../extensions/boards/renderer/pane-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
 const sum = (n: number, o: Partial<Summary> = {}): Summary => ({
@@ -238,6 +239,25 @@ describe('wide: the list and the panel need the whole cut', () => {
     assert.equal(w.feed.data.left('doing'), 0)
     assert.equal(w.feed.data.all().length, 4)
     assert.equal(w.feed.draws, 1, 'one drawing of everything; the pages are drawn as stages')
+  })
+
+  test('a kanban with a desk cut reads wide and a card of the later page shows; without the desk cut it asks one small page', async () => {
+    const mine = (s: Summary): boolean => s.id === sum(4).id
+    const deskCut = build(() => seenWide('kanban', { desk: ['here'] }))
+    deskCut.feed.setVisible(true)
+    deskCut.client.gates[0]!.resolve({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 4, next: 'x' }] })
+    for (let i = 0; i < 4; i++) await flush()
+    assert.deepEqual(deskCut.client.pers, [200])
+    deskCut.feed.data.deskPass = mine
+    assert.deepEqual(deskCut.feed.data.shown('doing', '', 0).map((s) => s.id), [sum(4).id], 'the card of the last page is in the kanban of the desk')
+    assert.equal(deskCut.feed.data.isEmpty(0, 2000), false)
+
+    const plain = build(() => seenWide('kanban', {}))
+    plain.feed.setVisible(true)
+    plain.client.gates[0]!.resolve({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 4, next: 'x' }] })
+    for (let i = 0; i < 4; i++) await flush()
+    assert.deepEqual(plain.client.pers, [undefined])
+    assert.equal(plain.client.calls.filter((c) => c.startsWith('more')).length, 0)
   })
 
   test('hidden: widen asks nothing', async () => {

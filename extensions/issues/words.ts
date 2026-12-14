@@ -1,0 +1,103 @@
+// The words of the issues, in Portuguese, in ONE table: what the person reads on the issue's tab (wide, narrow and light), on the
+// pad, on the channel's strip and a speech's quote, in the new-tab picker, on the board's cards and in the daemon's notices and
+// answers. Pure: no DOM, no import at run time (types only), so the daemon, the renderer and the other extensions all load it.
+// The model's keys (`planning`, `needs`, `owner`...), the tool names, the ids and the CLI stay English; only what is SHOWN comes from here.
+//
+// This replaces the old decision to show the model's English names (it is gone from view-rules.ts too).
+import type { DeliverableState, PauseKind, PlanState, Stage } from './schema.ts'
+
+// ---- the word "issue" itself (the person may still rename it: change it here and nowhere else) --------------------------
+
+/** The word "issue", its plural and its gender (`f`: "a issue", "aberta", "encerrada"; `m` would turn them to "o", "aberto"...). */
+export const ISSUE_WORD = { one: 'issue', many: 'issues', gender: 'f' } as const
+
+/** "1 issue" / "3 issues". */
+export const issueCount = (n: number): string => `${n} ${n === 1 ? ISSUE_WORD.one : ISSUE_WORD.many}`
+
+/** The issue's number as the person reads it: "#16". The one place that writes it. */
+export const issueNo = (n: number): string => `#${n}`
+/** The number and the title in one plain text ("#16 Título"), where the number cannot have a look of its own (a tab, a menu, a picker, a notice). */
+export const issueTitled = (s: { number: number; title: string }): string => `${issueNo(s.number)} ${s.title}`
+/** The same for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
+export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${s.number}: ${s.title}`
+
+/** The tip of the sign on a pad's row whose issue has its tab open. */
+export const TAB_OPEN_TIP = 'Já aberta numa guia'
+/** The pad's submenu with what the issue's tab can do. */
+export const TAB_MENU_NAME = 'Guia'
+
+/** The singulars of a table of [one, many]. */
+const singulars = <K extends string>(table: Readonly<Record<K, readonly [string, string]>>): Readonly<Record<K, string>> =>
+  Object.fromEntries(Object.entries<readonly [string, string]>(table).map(([k, [one]]) => [k, one])) as Record<K, string>
+
+// ---- the moment of the issue ----------------------------------------------------------------------------------------
+
+/** The moment of an issue (its `stage`), as one issue says it. */
+export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
+/** The same, for many issues (a group's head, a count). */
+export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
+
+/** An issue's pause, as the issue says it. */
+export const PAUSE_NAME: Readonly<Record<PauseKind, string>> = { suspended: 'suspensa', hibernated: 'hibernada' }
+export const PAUSE_MANY: Readonly<Record<PauseKind, string>> = { suspended: 'suspensas', hibernated: 'hibernadas' }
+
+// ---- the items --------------------------------------------------------------------------------------------------------
+
+/** The state of a plan item (a step: masculine): [one, many]. */
+export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> = {
+  planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['travado', 'travados'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
+}
+/** The state of a plan item, in the singular. */
+export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
+/** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
+export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
+
+/** The state of a deliverable (an "entrega": feminine): [one, many]. */
+export const DELIVERY_STATE: Readonly<Record<DeliverableState, readonly [string, string]>> = {
+  planned: ['por entregar', 'por entregar'], delivered: ['espera aval', 'esperam aval'], approved: ['aprovada', 'aprovadas'], returned: ['devolvida', 'devolvidas'],
+  parked: ['deixada de lado', 'deixadas de lado'],
+}
+export const DELIVERABLE_STATE_NAME: Readonly<Record<DeliverableState, string>> = singulars(DELIVERY_STATE)
+/** The state of a deliverable agreeing with `n` ("1 entrega aprovada" is `n === 1`). */
+export const deliveryState = (state: DeliverableState, n: number): string => DELIVERY_STATE[state][n === 1 ? 0 : 1]
+/** "está aprovada", "espera aval": a sentence's way to say a deliverable's state. */
+export const deliverySays = (state: DeliverableState): string => (state === 'delivered' ? DELIVERABLE_STATE_NAME.delivered : `está ${DELIVERABLE_STATE_NAME[state]}`)
+
+/** A question's state. */
+export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resolved: 'resolvida' } as const
+/** A task of the person ("tarefa": feminine). */
+export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
+
+// ---- the sections -----------------------------------------------------------------------------------------------------
+
+export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
+export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+
+// ---- the vision -------------------------------------------------------------------------------------------------------
+
+/** "1 tópico" / "5 tópicos" of the vision. */
+export const topicCount = (n: number): string => `${n} ${n === 1 ? 'tópico' : 'tópicos'}`
+/** "1 sem entrega": the topics no deliverable serves. */
+export const withoutDelivery = (n: number): string => `${n} sem entrega`
+/** What one topic says of its deliverables: "2 entregas", "sem entrega". */
+export const topicDeliveries = (n: number): string => (n === 0 ? 'sem entrega' : `${n} ${n === 1 ? 'entrega' : 'entregas'}`)
+/** "1 fora da visão": the deliverables that serve no topic. */
+export const outsideCount = (n: number): string => `${n} fora da visão`
+/** The same, under the deliverable itself. */
+export const OUTSIDE_VISION = 'fora dos tópicos da visão'
+
+// ---- the properties --------------------------------------------------------------------------------------------------
+
+/** The names of the issue's properties (the model's keys on the left; `openedBy` is `opened-by` in the file). */
+export const PROP_LABEL = {
+  state: 'momento', owner: 'dono', to: 'para', channel: 'canal', openedBy: 'aberta por', tags: 'etiquetas', opened: 'aberta em', changed: 'mudou em',
+  priority: 'prioridade', desk: 'mesa', dependsOn: 'depende de', workflow: 'workflow',
+} as const
+
+/** The word "tag" ("etiqueta"): [one, many]. */
+export const TAG_WORD = { one: 'etiqueta', many: 'etiquetas' } as const
+
+// ---- counts -----------------------------------------------------------------------------------------------------------
+
+/** "1 marco" / "3 marcos". */
+export const milestoneCount = (n: number): string => `${n} ${n === 1 ? 'marco' : 'marcos'}`

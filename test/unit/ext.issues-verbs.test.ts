@@ -93,7 +93,7 @@ describe('the input schemas come from ARGS', () => {
   })
 
   test('the plain read and the whole-issue read (`all`) of an open issue end with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
-    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
     const { call } = await bench()
     await call('create', { title: 'A', plan: 'Marco\n  um', deliverables: [{ text: 'x', how: 'y' }] })
     assert.equal(lines(await call('read', { issue: 1 })).at(-1), LINE)
@@ -106,6 +106,13 @@ describe('the input schemas come from ARGS', () => {
     assert.doesNotMatch((await call('read', { issue: 1, all: true })).text, /conduct-issue/)
   })
 
+  test('create puts the vision of whom the issue is for at the start of the description, and the deliverables serve it', () => {
+    const create = ISSUE_VERBS.find((v) => v.name === 'create')!
+    assert.match(create.description, /vision of whom the issue is for/)
+    assert.match(JSON.stringify(create.docs), /## Visão/)
+    assert.match(JSON.stringify(create.docs), /serves/)
+  })
+
   test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {
     assert.ok(SUMMARY.length <= 200, `${SUMMARY.length} chars`)
     assert.match(SUMMARY, /If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual\./)
@@ -114,7 +121,7 @@ describe('the input schemas come from ARGS', () => {
   })
 
   test('the answer of create (to its owner) and of set (giving the issue to the caller) ends with the line of the conductor; nobody else gets it', async () => {
-    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
     const { call } = await bench()
     const mine = await call('create', { title: 'A' })
     assert.equal(lines(mine).at(-1), LINE)
@@ -134,7 +141,7 @@ describe('the acts answer briefly and refuse with a code', () => {
     const { call } = await bench()
     const created = await call('create', { title: 'Relatório', description: 'o pedido', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'o pdf', how: 'abra' }] })
     assert.equal(created.isError, undefined)
-    assert.match(created.text, /^issue#1 \(i_0000000\) · rev 1: abriu a issue "Relatório"/)
+    assert.match(created.text, /^#1 \(i_0000000\) · rev 1: abriu a issue "Relatório"/)
     assert.deepEqual([data(created).number, data(created).issue, data(created).url], [1, 'i_0000000', 'tether://issue/i_0000000'])
 
     const planned = await call('plan', { issue: 1, outline: 'Outro marco\n  a\n  b | por quê' })
@@ -146,7 +153,7 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.deepEqual([data(doing).items, data(doing).stage], [['p2', 'p3'], 'doing'])
     assert.equal(lines(doing).length, 2)
     const again = await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
-    assert.deepEqual([again.text, data(again).acted], ['issue#1 (i_0000000) · rev 3: nada mudou; já estava assim.', false])
+    assert.deepEqual([again.text, data(again).acted], ['#1 (i_0000000) · rev 3: nada mudou; já estava assim.', false])
 
     assert.deepEqual(data(await call('ask', { issue: 1, question: 'qual?', options: ['a', 'b'] })).items, ['q8'])
     assert.equal(data(await call('deliver', { issue: 1, item: 'd9', how: 'abra o pdf' })).error, 'no-item')
@@ -164,7 +171,7 @@ describe('the acts answer briefly and refuse with a code', () => {
     await call('create', { title: 'A', deliverables: [{ text: 'x', how: 'y' }] })
     const noIssue = await call('read', { issue: 9 })
     assert.deepEqual([noIssue.isError, data(noIssue).error], [true, 'no-issue'])
-    assert.match(noIssue.text, /^no-issue: não existe issue#9; veja as que existem com `list`/)
+    assert.match(noIssue.text, /^no-issue: não existe a issue #9; veja as que existem com `list`/)
     const badState = await call('approve', { issue: 1, items: ['d1'], said: 'Guga, no chat' })
     assert.equal(data(badState).error, 'bad-state')
     assert.match(badState.text, /d1 "x" está por entregar.*entregue com `deliver`/)
@@ -211,7 +218,7 @@ describe('read', () => {
     assert.ok(dataBytes < 2_000, `data is ${dataBytes}`)
     assert.ok(lines(r).length < 100)
     assert.match(r.text, /p502 ! passo B0/, 'what is blocked comes before what only waits')
-    assert.match(r.text, /^issue#1 "Grande" \(i_0000000\) · fazendo · rev \d+\n/)
+    assert.match(r.text, /^#1 "Grande" \(i_0000000\) · andando · rev \d+\n/)
     assert.match(r.text, new RegExp(`Descrição: x{${DEFAULT_DESCRIPTION}}… \\(5000 caracteres`))
     assert.match(r.text, /Espera pela pessoa \(perguntas\):[\s\S]*… e mais 20/)
     assert.match(r.text, /… e mais \d+ linhas aqui; `read` com `item` p1 mostra o ramo/)
@@ -229,12 +236,12 @@ describe('read', () => {
     await call('create', { title: 'A', plan: 'Marco\n  um | porque', deliverables: [{ text: 'o pdf', how: 'abra' }] })
     await call('ask', { issue: 1, question: 'qual?', detail: 'mais', options: ['a', 'b'] })
     assert.match((await call('read', { issue: 1, item: 'q4' })).text, /q4 \[em aberto\] qual\?\n {4}detalhe: mais\n {4}opções: a \| b/)
-    assert.match((await call('read', { issue: 1, section: 'plan' })).text, /^issue#1 "A" \(i_0000000\) · rev 2\nplan:\np1 \. Marco\n {2}p2 \. um \| porque/)
+    assert.match((await call('read', { issue: 1, section: 'plan' })).text, /^#1 "A" \(i_0000000\) · rev 2\nplan:\np1 \. Marco\n {2}p2 \. um \| porque/)
     const act = await call('read', { issue: 1, activity: true })
     assert.match(act.text, /Atividade \(a mais nova primeiro\):\n.* ana q4: perguntou "qual\?"/)
     assert.ok(data(act).activity.length <= ACTIVITY_LINES)
     assert.match((await call('read', { issue: 'tether://issue/i_0000000?item=d3' })).text, /d3 \[por entregar\] o pdf\n {4}como conferir: abra/)
-    assert.match((await call('read', { issue: 1, item: 'p9' })).text, /p9: não existe na issue#1/)
+    assert.match((await call('read', { issue: 1, item: 'p9' })).text, /p9: não existe na issue #1/)
     assert.equal(data(await call('link', { issue: 1, item: 'p2' })).url, 'tether://issue/i_0000000?item=p2')
   })
 })
@@ -296,7 +303,7 @@ describe('list', () => {
     assert.deepEqual(a.ids, c.ids)
     const page = await b.call('list', { closed: true })
     assert.equal(lines(page).length, 1 + 50 + 1, 'the default page is 50 lines, the total and the way on')
-    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, fazendo \d+, apresentando \d+, fechadas 250\./)
+    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, andando \d+, apresentando \d+, encerradas 250\./)
     assert.match(lines(page).at(-1)!, /^Há mais: repita com cursor "/)
   })
 
@@ -380,7 +387,7 @@ describe('the requests of the screen', () => {
 })
 
 describe('the text is all the agent sees (textComplete)', () => {
-  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - parado'
+  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - deixado de lado'
 
   test('only list and read leave the data out of the MCP door; an act keeps text and JSON', async () => {
     const b = await bench()
@@ -404,9 +411,9 @@ describe('the text is all the agent sees (textComplete)', () => {
     await b.call('ask', { issue: 3, question: 'qual?' })
     await b.call('set', { issue: 2, owner: '' })
     const r = await b.call('list', { limit: 2 })
-    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 3, fazendo 0/)
-    assert.match(r.text, /issue#3 \(i_0000002\) "T2" · planejando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
-    assert.match(r.text, /issue#2 \(i_0000001\) "T1" · planejando · dono ninguém · para bia \(b1\)/)
+    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 2, andando 1/)
+    assert.match(r.text, /#3 \(i_0000002\) "T2" · andando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
+    assert.match(r.text, /#2 \(i_0000001\) "T1" · planejando · dono ninguém · para bia \(b1\)/)
     assert.match(r.text, new RegExp(`Há mais: repita com cursor "${data(r).next}"`))
     const noName = await b.call('list', {})
     assert.doesNotMatch(noName.text, /ana \(a1\) \(a1\)/)
@@ -428,7 +435,7 @@ describe('the text is all the agent sees (textComplete)', () => {
     const yoursId = (data(await call('read', { issue: 1, section: 'yours' })).yours[0] as { id: string }).id
     for (const args of [{ item: yoursId }, { section: 'yours' }, { all: true }]) {
       const r = await call('read', { issue: 1, ...args })
-      assert.ok(r.text.includes(`${yoursId} [a fazer] ${long} | ${long}`), `yours whole in ${JSON.stringify(args)}`)
+      assert.ok(r.text.includes(`${yoursId} [por fazer] ${long} | ${long}`), `yours whole in ${JSON.stringify(args)}`)
     }
     const qs = await call('read', { issue: 1, section: 'questions' })
     assert.match(qs.text, /… e mais 5 perguntas; peça um item pelo id \(`item`\) para ver o resto, ou `all`/)

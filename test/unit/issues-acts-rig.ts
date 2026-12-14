@@ -11,6 +11,8 @@ import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
 import type { IssueEvent } from '../../extensions/issues/schema.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
 
+/** The rows with the rows of every submenu laid out after it. */
+const withKids = (rows: readonly ActMenuEntry[]): ActMenuEntry[] => rows.flatMap((r): ActMenuEntry[] => (r !== 'sep' && 'children' in r && r.children && r.id !== 'issues.discuss-other' ? [r, ...withKids(r.children)] : [r]))
 export const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -139,8 +141,9 @@ export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Par
     show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
     rows: () => el.querySelectorAll('.is-it'),
     row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },
-    menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = m.rows.find((x): x is Exclude<ActMenuRow, 'sep'> => x !== 'sep' && 'id' in x && x.id === id); assert.ok(r, `menu row ${id}`); return r },
-    menuIds: () => (menus[menus.length - 1]?.rows ?? []).flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])),
+    // The menu's rows by id, the rows inside a submenu (Canal ›, Mesa ›, Dormir ›…) included, in the order a person would reach them.
+    menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = withKids(m.rows).find((x): x is Exclude<ActMenuRow, 'sep'> => x !== 'sep' && 'id' in x && x.id === id); assert.ok(r, `menu row ${id}`); return r },
+    menuIds: () => withKids(menus[menus.length - 1]?.rows ?? []).flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])),
     field: (id) => el.querySelectorAll('.is-fd').find((f) => f.dataset.fk?.endsWith(`:${id}`)),
     input: (id) => { const f = rig.field(id); assert.ok(f, `field of ${id}`); return f.querySelector('.is-in')! },
     push: (id, text) => { rig.input(id).value = text },

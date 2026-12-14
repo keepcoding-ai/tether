@@ -48,3 +48,15 @@ export function searchArgs(words: readonly string[], filters: readonly { k: stri
     ...(filters.some((f) => f.k === 'ask') ? { with_you: true as const } : {}),
   }
 }
+
+/**
+ * How much the rows in sight moved (px) when the list was made again: what the scroll takes so that they stay where they were. `seen`: what
+ * was in sight, from the top, with where each was. One row may have gone to another place of its group by itself: the move is the one of the
+ * first row that another row shares; with none shared nothing is followed, unless it is the only one left (or what she pressed).
+ */
+export function movedBy(seen: readonly (readonly [key: string, top: number])[], topOf: (key: string) => number | undefined): number {
+  const moves: number[] = []
+  for (const [key, top] of seen) { const now = topOf(key); if (now !== undefined) moves.push(now - top) }
+  if (moves.length === 1) return moves[0]!
+  return moves.find((m, i) => moves.indexOf(m, i + 1) >= 0) ?? 0
+}

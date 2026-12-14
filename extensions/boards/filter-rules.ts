@@ -6,6 +6,7 @@
 // screen ("esta mesa" is the place's), so `passes` lets it through and the screen applies desk-rules.ts `passesDesk` on what it shows.
 import type { Summary } from '../issues/schema.ts'
 import { HERE, NONE } from './desk-rules.ts'
+import { PAUSE_MANY, STAGE_MANY, TAG_WORD } from '../issues/words.ts'
 
 export type Stage = Summary['stage']
 /** The columns, in the order a person reads them. */
@@ -59,6 +60,14 @@ export function dirName(path: string): string {
 export const emptyFilter = (): Filter => ({})
 /** The filter of a new board: "em aberto". */
 export const defaultFilter = (): Filter => ({ mom: [...OPEN_STAGES] })
+/** The filter of a new board at birth: "desta mesa" alone when it is born in a desk (not "em aberto" too), "em aberto" outside one. Only birth reads it: a stored board never changes. */
+export const newBoardFilter = (inDesk: boolean): Filter => (inDesk ? { desk: [HERE] } : defaultFilter())
+
+/** The desk of the place is the only condition (what a board born in a desk holds). */
+export const onlyThisDesk = (f: Filter): boolean => {
+  const held = conds(f)
+  return held.length === 1 && held[0] === 'desk' && f.desk?.length === 1 && f.desk[0] === HERE
+}
 
 /** Lower case, no accents, no edge space: what the word search compares. */
 export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
@@ -148,20 +157,21 @@ const SAY: { [K in Cond]: Say<K> } = {
       ? { any: 'sem ', owner: 'não dirigidas por ', to: 'que não são para ', opened: 'não abertas por ' }[v.role] + n
       : { any: 'com ', owner: 'dirigidas por ', to: 'para ', opened: 'abertas por ' }[v.role] + n
   },
-  tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as etiquetas ' : 'a etiqueta '}${(v.how === 'all' ? both : alt)(v.v)}`,
+  tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? `as ${TAG_WORD.many} ` : `a ${TAG_WORD.one} `}${(v.how === 'all' ? both : alt)(v.v)}`,
   dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}`,
   desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskName(d)}`))),
   date: (v) => (v.k === 'range'
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),
   mom: (v) => {
+    const word = (t: Moment): string => (t === 'suspended' || t === 'hibernated' ? PAUSE_MANY[t] : STAGE_MANY[t])
     const rests = RESTS.filter((r) => v.includes(r))
     const on = STAGES.filter((t) => v.includes(t)), off = STAGES.filter((t) => !v.includes(t))
     if (rests.length > 0) {
-      if (on.length === 0) return `em ${alt(rests)}`
-      return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? `em aberto e ${both(rests)}` : `em ${alt([...on, ...rests])}`
+      if (on.length === 0) return `em ${alt(rests.map(word))}`
+      return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? `em aberto e ${both(rests.map(word))}` : `em ${alt([...on, ...rests].map(word))}`
     }
-    return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off)}` : `em ${alt(on)}`
+    return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off.map(word))}` : `em ${alt(on.map(word))}`
   },
   text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,
 }

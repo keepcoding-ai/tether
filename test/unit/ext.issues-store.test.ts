@@ -12,7 +12,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
-import { closeIssue, IssueError, reopenIssue, setIssue } from '../../extensions/issues/rules.ts'
+import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
 import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -216,6 +216,53 @@ describe('after a restart', () => {
     await b.s.dispose()
   })
 
+  test('pausing and resuming recompute the stage of the summary, the index and the event', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um')
+    await askIn(a.s, one.issue.id, 'quando?')
+    assert.equal((await a.s.get(one.issue.id)).summary.stage, 'doing')
+    const paused = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
+    assert.equal(paused.summary.stage, 'planning', 'paused: nobody works on it')
+    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the index follows')
+    const back = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => resumeIssue(issue, undefined, stamp))
+    assert.equal(back.summary.stage, 'doing', 'resumed')
+    await a.s.dispose()
+  })
+  test('an index of shape 2 reads its open issues again once, with the right stage, and keeps nextNumber; a closed entry of shape 2 is not read again', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um')
+    const two = await create(a.s, 'dois')
+    await askIn(a.s, one.issue.id, 'quando?')
+    await a.s.actOnIssue(two.issue.id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.flush()
+    await a.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const closedFile = join(home, 'issues', 'closed.json')
+    const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
+    assert.ok(old.issues.every((e) => e.shape === 3), 'written as shape 3')
+    for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
+    await fsIo.writeTextAtomic(index, JSON.stringify(old))
+    const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
+    for (const e of closed.issues) e.shape = 2
+    await fsIo.writeTextAtomic(closedFile, JSON.stringify(closed))
+    const b = open(home)
+    const listed = await sorted(b.s)
+    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['doing'], 'the open issue has the stage of the new rule')
+    assert.equal(count(b.calls, 'tryReadText items.json'), 1, 'only the open one is read again')
+    await b.s.flush()
+    await b.s.dispose()
+    const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[3, 'doing']]])
+    const c = open(home)
+    await sorted(c.s)
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')
+    assert.equal(((await c.s.list({ stage: ['closed'] })).issues).length, 1, 'the closed one is still listed')
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'nor does listing the closed one')
+    await c.s.dispose()
+  })
+
   test('only what changed after the last write of the index is read again; what is new comes in, what is gone goes out', async () => {
     const home = await newHome()
     const a = open(home)
@@ -350,7 +397,7 @@ describe('the index in memory', () => {
     const doing = await s.list({ stage: ['doing'], tag: 'acao', limit: 1 })
     assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, doing: 100, presenting: 0, closed: 0 }])
     assert.deepEqual([await totals({ to: 'b1', closed: true }), await totals({ owner: 'b1' }), await totals({ with_you: true })], [250, 0, 0])
-    assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: 'issue#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
+    assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: '#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
     await assert.rejects(s.list({ cursor: 'x' }), code('bad-arg', /next/))
     // No issue is read: the 9 calls that list closed issues, or filter them to count them, read closed.json once each.
     assert.deepEqual(calls, Array(9).fill('tryReadText closed.json'))

@@ -393,11 +393,15 @@ test('createRow: the typed text makes the row "Criar #nome"; the rule shows whil
   assert.equal(bad.value, 'Nova Sala!', 'the daemon judges: it goes as typed')
   assert.match(bad.detail!, /minúsculas, números e hífen/)
   assert.equal(createRow('a'.repeat(41))!.detail !== undefined, true)
+  assert.equal(createRow('#16')!.detail, 'Um canal não pode ter só números no nome: #16 é a issue 16.')
+  assert.equal(renameRow('16')!.detail, createRow('16')!.detail)
 })
 
 test('failedDialog: the daemon\'s own message is told with the words', () => {
   assert.match(failedDialog('Criar canal', 'bad-name', 'recusado: bad-name').message!, /letras minúsculas.*O tetherd respondeu: recusado: bad-name/)
   assert.doesNotMatch(failedDialog('Criar canal', 'bad-name').message!, /tetherd respondeu/)
+  const digits = createRow('16')!.detail!
+  assert.equal(failedDialog('Criar canal', 'bad-name', digits).message, digits, 'digits alone: that reason, and only it')
 })
 
 test('failedDialog: a refusal in plain words, an unknown code still says something', () => {

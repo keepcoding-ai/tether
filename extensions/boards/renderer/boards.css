@@ -139,6 +139,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-t::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
 .bd-pane .bd-t:focus-visible { outline: none; }
 .bd-t:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -1px; }
+.bd-no { font-weight: 400; color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bd-cm { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--bd-alert-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-dotm { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); }
 .bd-cn { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-dim); }

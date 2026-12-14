@@ -11,7 +11,7 @@ import { ID_LETTER } from '../../extensions/issues/rules.ts'
 import { IssueDocument, LISTS, type List } from '../../extensions/issues/schema.ts'
 import type { IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
 import type { ItemPins } from '../../extensions/issues/renderer/item-strip.ts'
-import type { ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
+import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
@@ -108,7 +108,7 @@ function proves(r: Talk, c: Case): void {
   assert.deepEqual([q.channel, q.quote?.link], ['c_1', issueUrl(ISSUE_ID, c.id)], `${c.name}: its citation`)
   const card = (q.quote as OutsideQuote).card!
   assert.ok(card.part !== '' && card.state, `${c.name}: the part and the state word of its card`)
-  assert.equal(card.title, 'Levantar a planta')
+  assert.equal(card.title, '#1 Levantar a planta')
 }
 /** This tab is never turned here: the quick view records the quote, whatever the item. */
 const elsewhere = { host: { channelInSight: () => undefined } }
@@ -136,7 +136,9 @@ describe('every kind of item the schema has', () => {
   test('the issue itself: the two and the caret are pinned and stand beside the title', async () => {
     const r = await open(sceneOf(CASES))
     const bar = r.bars[0]!
-    const rows = bar.entries.filter((e): e is Exclude<ActMenuRow, 'sep'> => e !== 'sep' && BOTH.includes(e.id))
+    // The link stands in "Pasta e link ›" now: a pin is found in a submenu too.
+    const flat = (list: readonly ActMenuEntry[]): ActMenuEntry[] => list.flatMap((e) => (e !== 'sep' && 'children' in e && e.children && e.id !== 'issues.discuss-other' ? [e, ...flat(e.children)] : [e]))
+    const rows = flat(bar.entries).filter((e): e is Exclude<ActMenuRow, 'sep'> => e !== 'sep' && 'id' in e && BOTH.includes(e.id))
     assert.deepEqual(rows.map((e) => [e.id, e.pin]), BOTH.map((id) => [id, 'icon']))
     const homes = ['issues.discuss', 'group:Discutir com outro canal ou agente', 'issues.copy-link'].map((id) => bar.homes[id])
     assert.ok(homes[0] && homes.every((h) => h === homes[0]), 'one place, beside the title')

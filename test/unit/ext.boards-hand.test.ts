@@ -76,7 +76,7 @@ describe('the record', () => {
 
 describe('the quiet line', () => {
   const hand = (agent: string, ids: string[]): Hand => ({ id: `h_${agent}`, agent, name: agent, ids, had: ids, at: '2026-12-12T10:00:00.000Z', moved: [] })
-  const lookOf = (m: Record<string, Partial<Summary>>) => (id: string) => (m[id] ? { title: `T ${id}`, stage: 'doing' as const, withYou: 0, paused: false, ...m[id] } : undefined)
+  const lookOf = (m: Record<string, Partial<Summary>>) => (id: string) => (m[id] ? { title: `T ${id}`, stage: 'doing' as const, withYou: 0, paused: false, ...m[id], number: m[id].number ?? 1 } : undefined)
   test('"Com knot: 2 de 7 já foram", the ones that left the cut still counted', () => {
     const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
     const say = handLine([hand('knot', ids)], lookOf({ a: { stage: 'closed' }, b: { stage: 'closed' }, c: { owner: 'knot' }, d: {} }), 0, nm)!

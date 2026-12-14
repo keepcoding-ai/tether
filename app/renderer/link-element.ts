@@ -61,7 +61,8 @@ export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): 
     void Promise.resolve(opts.before(act)).catch(() => false).then(ok => { if (ok) go() })
   }
   const on = (ev: MouseEvent): void => {
-    const plan = linkEventPlan(ev, gesture)
+    const picked = opts.plainOpens ? window.getSelection() : null
+    const plan = linkEventPlan(ev, { ...gesture, selecting: picked !== null && !picked.isCollapsed && picked.containsNode(a, true) })
     if (!plan.take || !plan.act) return
     ev.preventDefault()
     run(plan.act, ev.clientX, ev.clientY, plan.plain === true)

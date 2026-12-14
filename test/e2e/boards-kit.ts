@@ -119,7 +119,13 @@ export function seedIssue(home: string, n: number, title: string, stage: StageNa
   const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
-  if (stage === 'presenting') sc.item({ ids: [step], state: 'done' })
+  if (stage === 'presenting') { // all done and every deliverable approved: ready, nothing pending, and nothing waits for the person
+    sc.item({ ids: [step], state: 'done' })
+    sc.deliverables({ text: 'Entrega pronta', how: 'Já conferida' })
+    const d = sc.items.deliverables.at(-1)!.id
+    sc.deliver(d)
+    sc.approve(d)
+  }
   for (const a of extra.asks ?? []) sc.act((d, st) => askQuestion(d, a, st))
   for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()
@@ -150,8 +156,20 @@ export async function plusTab(page: Page): Promise<{ sel: string; id: string }> 
   return { sel, id }
 }
 
-/** Creates a board the way a person does: the `+`, the `*` prefix, a name, Enter. Returns the board's id once its tab is open. */
-export async function createBoardByPlus(page: Page, name: string): Promise<string> {
+/** The cut every board had at birth before "desta mesa": the seeded issues are in no desk, so a board born in a desk would be empty for them. */
+export const OPEN_CUT = ['planning', 'doing', 'presenting'] as const
+
+/**
+ * Creates a board the way a person does: the `+`, the `*` prefix, a name, Enter. Returns the board's id once its tab is open.
+ * The board is then put back on the old cut ("em aberto") through the same door the tests use, unless `asBorn` asks for it as it was born.
+ */
+export async function createBoardByPlus(page: Page, name: string, opts: { asBorn?: boolean } = {}): Promise<string> {
+  const id = await bornByPlus(page, name)
+  if (!opts.asBorn) await ask(page, 'boards', 'set', { id, filter: { mom: [...OPEN_CUT] } })
+  return id
+}
+
+async function bornByPlus(page: Page, name: string): Promise<string> {
   const before = await page.evaluate(() => (window as any).__tether.panelIds() as string[])
   const { sel, id: eid } = await plusTab(page)
   await page.keyboard.type('*')

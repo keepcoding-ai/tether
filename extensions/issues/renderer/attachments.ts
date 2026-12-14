@@ -11,6 +11,7 @@ import type { ActMenuRow } from './acts.ts'
 import { attachHead, attachLine, attachSummary, contentName, splitFiles, type PastedFile } from './block-rules.ts'
 import type { IssuesClient } from './client.ts'
 import type { ItemStrips } from './item-strip.ts'
+import { SECTION_TITLE } from '../words.ts'
 
 export interface AttachPorts {
   issue: string
@@ -98,7 +99,7 @@ export class AttachSection {
     this.drawn = sig
     this.element.hidden = this.list.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'Anexos'), make('span', 'is-fh-n', attachHead(this.list.length)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     const keep = new Set<string>()

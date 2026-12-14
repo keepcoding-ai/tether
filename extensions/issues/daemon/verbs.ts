@@ -3,7 +3,7 @@
 // namespaces: a refusal with a `code` is the verb's error result, the same on both exits; a caller without the proof of identity
 // runs the same and leaves marked `proven: false`. The arguments are `ARGS` of schema.ts: the input schema is derived from it
 // (json-schema.ts), and each call is read by `readArgs`, so no argument is defined twice. Each act answers briefly: what changed,
-// issue#N and the ids it touched, never the plan.
+// #N and the ids it touched, never the plan.
 import { slotTitle } from '../../../app/shared/agent-info.ts'
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -11,6 +11,7 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
+import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
@@ -35,13 +36,14 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
   run(ctx: ops.IssuesCtx, by: Who, args: ArgsOf<N>): Promise<VerbResult>
 }
 
-const REF = 'The issue: its number (`12`, `#12`, `issue#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
+const REF = 'The issue: its number (`12`, `#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
 const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable) and a number.'
 const PAUSE_DOCS = {
   issue: REF, filter: 'Instead of one issue: the same filter as `issues_list` (at least one criterion). All it matches are paused and share one batch.',
   reason: 'One line: why. Required when you are an agent; optional for the person.',
   back: 'When it may come back: `{issue?, date?, phrase?}`: another issue (it may come back when that one closes), a date (`2026-12-20`) or words (shown, never computed).',
 }
+const TOPICS = 'Deliverable: the topics of the vision it serves, `["v1", "v3"]`; kept with its reason; `[]` unlinks it.'
 const PLAN_ORDER ='Plan items are written by agents only; the person talks about them with the agent.'
 
 // ---- what an act answers -----------------------------------------------------------------------
@@ -52,9 +54,9 @@ const IDS_IN_DATA = 50
 const ENTRIES_IN_TEXT = 4
 
 /** The last line of an answer that makes the caller the owner: the role comes with the issue. */
-const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
 
-const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
+const named = (s: Pick<Summary, 'number' | 'id'>): string => `${issueNo(s.number)} (${s.id})`
 
 /** What an act answers: what changed (the activity's own words), the items it touched, the revision. */
 function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: string): VerbResult {
@@ -78,11 +80,11 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: s
 function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
   const only = o.outcomes.length === 1 && o.batch === undefined && o.refused.length === 0 ? o.outcomes[0]! : undefined
   if (only) return answer(only, { took: o.took })
-  const taken = o.outcomes.filter((x) => x.acted).map((x) => `issue#${x.summary.number}`)
+  const taken = o.outcomes.filter((x) => x.acted).map((x) => `${issueNo(x.summary.number)}`)
   const lines = [
     `${o.took} ${o.took === 1 ? 'issue' : 'issues'} ${done}${o.batch ? ` no lote ${o.batch}` : ''}${taken.length > 0 ? `: ${taken.slice(0, IDS_IN_TEXT).join(', ')}${taken.length > IDS_IN_TEXT ? ` e mais ${taken.length - IDS_IN_TEXT}` : ''}` : ''}.`,
     ...o.skipped > 0 ? [`${o.skipped} já estavam assim e ficaram como estavam.`] : [],
-    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `issue#${r.number}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
+    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `${issueNo(r.number)}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
     ...o.batch ? [`Para desfazer o lote: issues_resume ${JSON.stringify({ batch: o.batch })}.`] : [],
   ]
   return ok(lines.join('\n'), {
@@ -93,22 +95,20 @@ function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
 
 // ---- reading verbs -----------------------------------------------------------------------------
 
-const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
-
 const rowOf = (s: Summary): Record<string, unknown> => ({
   id: s.id, number: s.number, title: s.title, stage: s.stage, owner: s.owner, ownerName: s.ownerName, to: s.to, toName: s.toName, withYou: s.withYou, tags: s.tags, updated: s.updated,
   ...s.pause ? { pause: s.pause } : {},
 })
 
 function listLine(s: Summary): string {
-  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
-  return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
+  const bits = [STAGE_NAME[s.stage], `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  return `${issueNo(s.number)} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
 function listAnswer(page: ListPage): VerbResult {
   const c = page.counts
   const lines = [
-    `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_NAME[k]} ${c[k]}`).join(', ')}.`,
+    `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_MANY[k]} ${c[k]}`).join(', ')}.`,
     ...page.issues.map(listLine),
     ...page.next ? [`Há mais: repita com cursor "${page.next}".`] : [],
     ...(page.hibernated ?? 0) > 0 ? [`${page.hibernated} hibernada(s) fora desta lista; veja com pause "hibernated" (ou "any" para todas as pausadas).`] : [],
@@ -149,7 +149,7 @@ async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise
   // The plain read is what an owner makes when it comes back (after a compaction): the role comes with it.
   if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
-  return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
+  return ok(`${issueNo(doc.summary.number)} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
 
 // ---- the verbs ---------------------------------------------------------------------------------
@@ -160,12 +160,13 @@ const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as 
 export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
-    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
-    help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`vision\` is the vision of whom the issue is for (\`to\`), in that person's own words: whoever receives the issue knows only what is written, and the deliverables are what realizes it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    help: 'Abre uma issue: <título> (--vision, --description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
     docs: {
-      title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',
+      title: 'One line, what the issue is about.', vision: 'One line with what the PO sees ("Como <PO> eu quero …:") and the topics in lines `- …` (`- v1: …`), in the PO\'s words, without the solution. Kept at the start of the description, under `## Visão`.',
+      description: 'Markdown: the rest of what is wanted and why.',
       owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?, topics?}]`; `how` says how to check it; `topics` says which topics of the vision it serves (`["v2"]`).',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -180,7 +181,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: {
       pause: 'Only paused ones: `suspended`, `hibernated` or `any` (both). Hibernated issues are left out of the default list and counts; this asks for them.', batch: 'Only the ones a single call with a filter paused: the batch id it answered.',
       canReturn: 'true: only paused ones that may come back now (the issue they wait for closed, or their date passed); false: paused ones that may not.',
-      text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
+      text: 'Words that all appear in the title, tags, owner or number (`#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
       owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.', desk: 'Only those that live in this desk: its id.', workflow: 'Only those that follow this shared workflow: its id (open and closed ones).',
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
     },
@@ -193,7 +194,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS}`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -202,16 +203,17 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'set',
-    description: 'Change the issue itself: title, description, owner, who it is for, tags. What you leave out stays. A new owner is told.',
-    help: 'Muda a issue: <issue> (--title, --description, --owner, --to, --tags).',
+    description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables.',
+    help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags).',
     docs: {
-      issue: REF, title: 'The new title.', description: 'The new description: it replaces the whole text.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
+      issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
+      description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },
     positional: ['issue'],
     async run(ctx, by, a) {
       const o = await ops.setProperties(ctx, by, a)
-      return answer(o, {}, o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? CONDUCTOR_LINE : undefined)
+      return answer(o, {}, [...o.notes, ...o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? [CONDUCTOR_LINE] : []].join('\n'))
     },
   }),
   verb({
@@ -246,11 +248,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'item',
-    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
-    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --done, --move JSON, --add JSON, --remove).',
+    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
+    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
       issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
-      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', done: 'The person\'s item: true or false.',
+      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
     },
@@ -278,10 +280,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'deliver',
     description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
-    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone).',
+    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone, --topics).',
     docs: {
       issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
-      milestone: 'The plan item it belongs to.',
+      milestone: 'The plan item it belongs to.', topics: TOPICS,
     },
     positional: ['issue'],
     async run(ctx, by, a) { return answer(await ops.deliverItem(ctx, by, a)) },
@@ -399,11 +401,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     name: 'link',
     description: 'The address of an issue, or of one of its items (checked to exist): `tether://issue/<id>?item=<item>`, which any agent reads with `issues_read` and the person opens on her screen.',
     help: 'Dá o endereço de uma issue ou item: <issue> [item].',
-    docs: { issue: REF, item: IDS },
+    docs: { issue: REF, item: `${IDS} Or a topic of the vision: v1.` },
     positional: ['issue', 'item'],
     async run(ctx, _by, a) {
       const l = await ops.linkTo(ctx, a)
-      return ok(`${l.url} (issue#${l.number}${l.item ? ` ${l.item}` : ''})`, l)
+      return ok(`${l.url} (${issueNo(l.number)}${l.item ? ` ${l.item}` : ''})`, l)
     },
   }),
 ]
@@ -418,7 +420,7 @@ export const INSTRUCTIONS = [
   'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
   'The owner answers for the issue from start to end: it writes what the person wants, the deliverables with how to check them and the plan,',
   'hands out the work (to the panes of its desk, or to its own subagents), checks it itself, keeps the issue true at every step and closes it once approved.',
-  'Never put a secret in an issue.',
+  'Say `#16` to the person. Never put a secret in an issue.',
 ].join('\n')
 
 // ---- registration ------------------------------------------------------------------------------

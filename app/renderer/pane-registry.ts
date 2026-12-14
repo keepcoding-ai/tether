@@ -90,6 +90,13 @@ export interface PaneType extends PaneLayout {
   searchTextOf?(id: string): string | undefined
   /** The tab's menu (right-click, the strip's "⋯"); the core activates the pane first. */
   tabMenu?(id: string, x: number, y: number): void
+  /**
+   * The separators the type wrote between its own rows with no group stay in the tab's menu. By default the core gathers those rows
+   * in one block under the identity rows and drops the separators between them; a type whose menu has blocks of its own there
+   * (a subject, then a set of properties) asks to keep them. The blocks still go through the core's tidying: none leads, trails
+   * or doubles, and the order of the menu's blocks and the close row last do not change.
+   */
+  keepsMenuSeparators?: boolean
   /** The tab strip's "prévia ao lado" button: shown while `canPreviewSide` holds. */
   canPreviewSide?(id: string): boolean
   previewSide?(id: string): void

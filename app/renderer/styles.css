@@ -1929,6 +1929,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-actions { display: flex; align-items: center; gap: 8px; }
 .ch-hints { display: flex; align-items: center; gap: 10px; color: var(--fg-dim); font-size: 11px; opacity: .9; min-width: 0; overflow: hidden; white-space: nowrap; }
 .ch-hints span { display: inline-flex; align-items: center; gap: 4px; }
+.ch-hints [hidden] { display: none; }
 .ch-hints .sm { display: none; }
 .ch-actions .sp { flex: 1; }
 .ch .btn { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); border-radius: 5px; padding: 5px 12px; font: inherit; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; min-height: 30px; cursor: pointer; }

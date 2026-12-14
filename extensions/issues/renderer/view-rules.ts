@@ -8,24 +8,20 @@
 import { pauseWaits, USER } from '../rules.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
+import { DELIVERABLE_STATE_NAME, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
+import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
 
 export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-// The names the screen shows are the ones of the model (English, by the person's decision): stages, states and section heads.
-// The sentences around them stay in Portuguese, and so do the daemon's own (plan-walk's PLAN_STATE_NAME, the notices).
-export const STAGE_NAME: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
-/** The state of a plan item, as the screen says it. */
-export const STATE_WORD: Record<PlanState, string> = { planned: 'planned', doing: 'doing', blocked: 'blocked', done: 'done', parked: 'parked' }
+// The words the screen shows (stages, states, section heads, property names) come from words.ts, the one table of them, in Portuguese;
+// the daemon's own sentences read it too. They are re-exported here for the screen's files.
+export { STAGE_NAME, STATE_WORD, DELIVERABLE_STATE_NAME, SECTION_TITLE, type SectionKey }
 export const STAGE_TIP: Record<Stage, string> = {
-  planning: 'ainda se decide o que fazer', doing: 'tem algo sendo feito', presenting: 'nada sendo feito: está na mão de quem recebe', closed: 'acabou',
+  planning: 'por começar, ou parada', doing: 'alguém está tocando, ou espera uma resposta', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
 }
-export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'planned', delivered: 'delivered', approved: 'approved', returned: 'returned', parked: 'parked' }
-
-export const SECTION_TITLE = { needs: 'needs-you', deliv: 'deliverables', plan: 'plan', yours: 'yours' } as const
-export type SectionKey = keyof typeof SECTION_TITLE
 
 /** How a person is named: the person herself is "você". */
 export const nameOf = (id: string | undefined, name: string | undefined): string => (id === USER ? 'você' : name || id || '')
@@ -37,7 +33,7 @@ export const LIGHT_MAX_ITEMS = 5
 /** The most open questions a light issue holds. */
 export const LIGHT_MAX_QUESTIONS = 1
 
-/** A small issue reads like a todo: one column, one line per item, no section heads. */
+/** A small issue reads like a todo: one column, one line per item, no section heads. The vision does not count: both forms have it on top. */
 export function isLight(doc: IssueDocument): boolean {
   const open = doc.questions.reduce((n, q) => n + (q.state === 'open' ? 1 : 0), 0)
   return open <= LIGHT_MAX_QUESTIONS
@@ -90,9 +86,9 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
 export function headerOf(doc: IssueDocument, now: number): HeaderView {
   const s = doc.summary
   const light = isLight(doc)
-  const head: HeaderView = { title: s.title, light, hasDescription: doc.description.trim() !== '', parts: [] }
+  const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
-    head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'reopen' } }
+    head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
     if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
     return head
   }
@@ -136,7 +132,7 @@ export type PropValue =
 
 export interface PropView {
   key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed' | 'workflow'
-  /** The name the table gives it: the model's own (English, like the stages and the section heads). */
+  /** The name the table gives it (words.ts). */
   label: string
   tip?: string
   /** On the bar while it is folded; the others only in the table the bar opens. */
@@ -158,18 +154,18 @@ export function deskWord(id: string | undefined, name: string | undefined): stri
  * `main` ones: state, owner, to, channel. `workflow` is the counted rules of the document, when it has any.
  */
 export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined, workflow?: string): PropView[] {
-  const out: PropView[] = [{ key: 'state', label: 'state', main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
-  if (summary.owner) out.push({ key: 'owner', label: 'owner', tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
-  out.push({ key: 'to', label: 'to', tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
+  const out: PropView[] = [{ key: 'state', label: PROP_LABEL.state, main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
+  if (summary.owner) out.push({ key: 'owner', label: PROP_LABEL.owner, tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
+  out.push({ key: 'to', label: PROP_LABEL.to, tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
   out.push(summary.channel
-    ? { key: 'channel', label: 'channel', tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word: channelWord(summary.channel, channelOf?.(summary.channel)) } }
-    : { key: 'channel', label: 'channel', tip: 'a issue não está em nenhum canal', main: true, value: { kind: 'channel', word: NO_CHANNEL_WORD } })
-  out.push({ key: 'openedBy', label: 'opened-by', main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
-  if (summary.tags.length > 0) out.push({ key: 'tags', label: 'tags', main: false, value: { kind: 'tags', tags: summary.tags } })
-  out.push({ key: 'opened', label: 'opened', main: false, value: { kind: 'date', iso: summary.created } })
-  out.push({ key: 'changed', label: 'changed', main: false, value: { kind: 'date', iso: summary.updated } })
-  if (workflow) out.push({ key: 'workflow', label: 'workflow', tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'workflow', text: workflow } })
-  if (summary.desk) out.push({ key: 'desk', label: 'desk', tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', id: summary.desk, word: deskWord(summary.desk, deskNameOf?.(summary.desk)) } })
+    ? { key: 'channel', label: PROP_LABEL.channel, tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word: channelWord(summary.channel, channelOf?.(summary.channel)) } }
+    : { key: 'channel', label: PROP_LABEL.channel, tip: 'a issue não está em nenhum canal', main: true, value: { kind: 'channel', word: NO_CHANNEL_WORD } })
+  out.push({ key: 'openedBy', label: PROP_LABEL.openedBy, main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
+  if (summary.tags.length > 0) out.push({ key: 'tags', label: PROP_LABEL.tags, main: false, value: { kind: 'tags', tags: summary.tags } })
+  out.push({ key: 'opened', label: PROP_LABEL.opened, main: false, value: { kind: 'date', iso: summary.created } })
+  out.push({ key: 'changed', label: PROP_LABEL.changed, main: false, value: { kind: 'date', iso: summary.updated } })
+  if (workflow) out.push({ key: 'workflow', label: PROP_LABEL.workflow, tip: 'as regras de como esta issue deve ser feita', main: false, value: { kind: 'workflow', text: workflow } })
+  if (summary.desk) out.push({ key: 'desk', label: PROP_LABEL.desk, tip: 'a mesa em que a issue vive', main: false, value: { kind: 'desk', id: summary.desk, word: deskWord(summary.desk, deskNameOf?.(summary.desk)) } })
   return out
 }
 
@@ -209,7 +205,7 @@ export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; prim
 export type RowView = RowBody & { block?: true }
 type RowBody =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
 
@@ -258,14 +254,20 @@ function shownState(d: Deliverable, walk: PlanView): DeliverableState | PlanStat
   return state === 'done' ? 'doing' : state
 }
 
-export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean): RowView {
+/** The state of a deliverable and its word, always said (a row leaves the word out where the rest of it says the state). */
+export function deliverableState(d: Deliverable, walk: PlanView): { state: DeliverableState | PlanState; word: string } {
   const state = shownState(d, walk)
+  return { state, word: d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state] }
+}
+
+export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean, serves?: ServesView): RowView {
+  const { state, word: said } = deliverableState(d, walk)
   const waiting = d.state === 'delivered'
   // What is not waiting is one line: its state word (a returned one says it in its note) and the way to check, in the tooltip.
-  const word = waiting || d.state === 'returned' ? '' : d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state]
+  const word = waiting || d.state === 'returned' ? '' : said
   const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
-    kind: 'deliverable', id: d.id, text: d.text, state, word,
+    kind: 'deliverable', id: d.id, text: d.text, state, word, ...(serves ? { serves } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
     ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `Devolvida antes: “${d.note}”${stop(d.note)}` } : {}),
@@ -367,7 +369,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !closed ? waiting.length : 0,
-      summary: s.deliverables > 0 ? `${s.approved} de ${s.deliverables} done` : '',
+      summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
       ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
     })
   }
@@ -380,12 +382,12 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     if (milestones) {
       const done = top.filter((n) => n.state === 'done').length
       const blocked = top.filter((n) => n.state === 'blocked').length
-      summary = `${done} de ${top.length} ${top.length === 1 ? 'marco' : 'marcos'} done${blocked > 0 ? `, ${blocked} blocked` : ''}`
+      summary = `${done} de ${milestoneCount(top.length)} ${done === 1 && top.length === 1 ? 'feito' : 'feitos'}${blocked > 0 ? `, ${planStateCount('blocked', blocked)}` : ''}`
       bar = { done, doing: top.filter((n) => n.state === 'doing').length, blocked, all: top.length }
     } else {
       const c = walk.counts
       const live = c.planned + c.doing + c.blocked + c.done
-      summary = `${c.done} de ${live} done${c.blocked > 0 ? `, ${c.blocked} blocked` : ''}${c.parked > 0 ? `, ${c.parked} parked` : ''}`
+      summary = `${c.done} de ${live} ${live === 1 ? 'feito' : 'feitos'}${c.blocked > 0 ? `, ${planStateCount('blocked', c.blocked)}` : ''}${c.parked > 0 ? `, ${planStateCount('parked', c.parked)}` : ''}`
     }
     add({ key: 'plan', title: SECTION_TITLE.plan, groups: [{ kind: 'items', ids: doc.plan.map((p) => p.id) }], summary, ...(bar ? { bar } : {}) })
   }
@@ -395,18 +397,19 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({ key: 'yours', title: SECTION_TITLE.yours, groups: [{ kind: 'items', ids: doc.yours.map((y) => y.id) }], summary: left > 0 ? `${left} por fazer` : 'tudo feito' })
   }
 
-  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, doc.description.trim() !== '') } : {}) }
+  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, visionOf(doc.description).body.trim() !== '', visionOf(doc.description).vision !== undefined) } : {}) }
 }
 
-export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, hasDescription: boolean): EmptyView {
-  if (s.closedAt !== undefined) return { line: 'Issue fechada, sem perguntas, plano nem entregas.', field: false, choose: false }
+export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, hasDescription: boolean, hasVision = false): EmptyView {
+  if (s.closedAt !== undefined) return { line: 'Issue encerrada, sem perguntas, plano nem entregas.', field: false, choose: false }
   if (!s.owner) {
+    if (!hasDescription && hasVision) return { line: 'Acabou de nascer. A visão já está escrita, aqui em cima. Escolha quem vai dirigir.', field: false, choose: true }
     return hasDescription
       ? { line: 'Acabou de nascer. O que você quer já está salvo (no sinal ao lado do título). Escolha quem vai dirigir.', field: false, choose: true }
       : { line: 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.', field: true, choose: true }
   }
   const who = nameOf(s.owner, s.ownerName)
-  return hasDescription
+  return hasDescription || hasVision
     ? { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, field: false, choose: false, owner: who }
     : { line: `${who} dirige. Diga o que você quer: ao salvar, ${who} recebe o aviso.`, field: true, choose: false, owner: who }
 }
@@ -433,7 +436,7 @@ function bodyOf(doc: IssueDocument, id: string, walk?: PlanView): RowBody | unde
     case 'd': {
       const d = doc.deliverables.find((x) => x.id === id)
       // Only a deliverable still to be made reads the plan, and only through its milestone.
-      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER)
+      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER, servesOf(visionOf(doc.description), d.why))
     }
     default: return undefined
   }
@@ -446,7 +449,7 @@ export const tabCount = (summary: Pick<Summary, 'withYou'>): number => summary.w
 
 // ---- pauses ----------------------------------------------------------------------------------
 
-export const PAUSE_WORD: Record<PauseKind, string> = { suspended: 'suspensa', hibernated: 'hibernada' }
+export const PAUSE_WORD = PAUSE_NAME
 const PAUSE_DID: Record<PauseKind, string> = { suspended: 'suspendeu', hibernated: 'hibernou' }
 
 /** "hoje" or "há 3 dias": whole days since `at`; `now` comes from the caller. */

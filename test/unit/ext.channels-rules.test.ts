@@ -193,8 +193,8 @@ describe('channels: joining, closing and reopening', () => {
 
 describe('channels: room names', () => {
   test('isRoomName: lowercase letters, digits and hyphens, 1 to 40, no hyphen at the ends', () => {
-    for (const ok of ['obra', 'a', 'mesa-cena', 'canal-2', '42', 'a'.repeat(40)]) assert.equal(isRoomName(ok), true, ok)
-    for (const bad of ['', 'Obra', 'obra cena', 'ação', '-obra', 'obra-', 'obra_cena', '#obra', 'a'.repeat(41), 'obra\n']) assert.equal(isRoomName(bad), false, JSON.stringify(bad))
+    for (const ok of ['obra', 'a', 'mesa-cena', 'canal-2', '2-3', 'v16', 'a'.repeat(40)]) assert.equal(isRoomName(ok), true, ok)
+    for (const bad of ['', 'Obra', 'obra cena', 'ação', '-obra', 'obra-', 'obra_cena', '#obra', 'a'.repeat(41), 'obra\n', '42', '16', '0']) assert.equal(isRoomName(bad), false, JSON.stringify(bad))
   })
 
   test('slugOf: accents dropped, spaces and symbols one hyphen, lowercase, cut to 40', () => {
@@ -206,6 +206,9 @@ describe('channels: room names', () => {
       ['Mesa—Cena #2!', 'mesa-cena-2'],
       ['ÇÃÕ', 'cao'],
       ['', 'canal'],
+      ['2026', 'canal-2026'],
+      ['#16', 'canal-16'],
+      ['9'.repeat(50), 'canal-' + '9'.repeat(34)],
       ['···', 'canal'],
       ['x'.repeat(39) + ' y', 'x'.repeat(39)],
     ]

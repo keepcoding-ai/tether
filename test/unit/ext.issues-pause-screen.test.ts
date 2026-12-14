@@ -69,7 +69,7 @@ describe('what waits for the person (the daemon\'s rule the screen reads)', () =
     assert.deepEqual(tab.marks, [{ kind: 'count', count: 1, tip: 'ana suspendeu: espera o contrato' }])
     const w = waitingOf(s)!
     assert.equal(w.owner, 'a1')
-    assert.equal(sealMessage(w), 'Levantar a planta: ana suspendeu: espera o contrato')
+    assert.equal(sealMessage(w), '#1 Levantar a planta: ana suspendeu: espera o contrato')
     assert.equal(waitingOf({ ...s, withYou: 0 }), undefined)
   })
 })
@@ -100,6 +100,7 @@ describe('the list marks', () => {
     const r = await source.open!(HIBERNATED_ID, { cwd: '' } as never)
     assert.deepEqual(lists.at(-1), { pause: 'hibernated', limit: 50 })
     assert.equal(picks[0]!.title, 'Issues hibernadas')
+    assert.match((picks[0]!.rows[0] as { label: string }).label, /^#\d+ Velha$/)
     assert.match((r as { options: { id: string } }).options.id, /i_h/)
   })
 })
@@ -107,7 +108,7 @@ describe('the list marks', () => {
 describe('the form', () => {
   const host = (answers: unknown[]): PauseFlowHost & { titles: string[] } => {
     const titles: string[] = []
-    return { titles, pick: async (spec) => { titles.push(spec.title); return answers.shift() as never }, issues: async () => [{ id: 'i_2', label: 'Outra', detail: '#2' }] }
+    return { titles, pick: async (spec) => { titles.push(spec.title); return answers.shift() as never }, issues: async () => [{ id: 'i_2', label: '#2 Outra' }] }
   }
   test('reason and way back, all optional: "Sem motivo" and "Pronto" ask for nothing', async () => {
     const none = (askPause as (h: PauseFlowHost, k: 'suspended', t: string) => Promise<unknown>)
@@ -131,7 +132,7 @@ describe('the form', () => {
 describe('the tab', () => {
   test('the bar shows the pause and "pode voltar"; the strip its reason, age and Retomar; the way back is a line', async () => {
     const r = await setupActs(paused({ seen: true, canReturn: true, back: { phrase: 'quando o cliente responder' } }))
-    assert.ok(barWords(r).includes('suspended'))
+    assert.ok(barWords(r).includes('suspensa'))
     assert.ok(barWords(r).includes('pode voltar'))
     const strip = r.el.querySelector('.is-strip')!
     assert.equal(strip.hidden, false)
@@ -145,7 +146,7 @@ describe('the tab', () => {
   })
   test('not paused: no pause word, no line', async () => {
     const r = await setupActs(new Scene('a'))
-    assert.ok(!barWords(r).some((w) => /suspended|hibernated|pode voltar/.test(w)))
+    assert.ok(!barWords(r).some((w) => /suspensa|hibernada|pode voltar/.test(w)))
     assert.equal(r.el.querySelector('.is-strip')!.hidden, true)
     assert.equal(r.el.querySelector('.is-pnote')!.hidden, true)
   })

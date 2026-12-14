@@ -187,6 +187,22 @@ export function pagerFail(s: PagerState, gen: number): { state: PagerState; fres
   return { state: { ...rest, started: true, done: true }, fresh: true }
 }
 
+/**
+ * Reads the pages of a list again, from the first, until `want` rows came (or the list ended): the rows and where the next page
+ * starts. Undefined when the answer no longer counts (`current` says no: the text or the chips changed, or the box closed).
+ */
+export async function rereadPages<T>(page: NonNullable<PickSpec<T>['page']>, q: { query: string; tags: string[] }, want: number, current: () => boolean): Promise<{ items: PickItem<T>[]; next?: string } | undefined> {
+  const items: PickItem<T>[] = []
+  let next: string | undefined
+  do {
+    const got = await page({ ...q, ...(next !== undefined ? { cursor: next } : {}) })
+    if (!current()) return undefined
+    items.push(...got.items)
+    next = got.next
+  } while (next !== undefined && items.length < want)
+  return { items, ...(next !== undefined ? { next } : {}) }
+}
+
 export interface PickRow<T> {
   item: PickItem<T>
   /** The row on top, apart from the rest. */

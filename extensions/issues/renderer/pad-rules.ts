@@ -3,7 +3,9 @@
 // No DOM, no clock (`now` comes in), no requests; the names and words are the ones of the validated page (tether-issue-concept).
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
 import type { Summary } from '../schema.ts'
+import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
+import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -43,10 +45,11 @@ export const waitAt = (s: Pick<Summary, 'askSince' | 'updated'>): number => Date
 
 // ---- the moment ----------------------------------------------------------------------------
 
+const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1)
 export type Moment = 'you' | 'doing' | 'presenting' | 'stale' | 'planning' | 'suspended' | 'hibernated'
 /** The groups of "momento", in the page's order. */
 export const MOMENTS: readonly (readonly [Moment, string])[] = [
-  ['you', 'Esperam você'], ['doing', 'Andando'], ['presenting', 'Apresentando'], ['stale', 'Paradas'], ['planning', 'Planejando'], ['suspended', 'Suspensas'], ['hibernated', 'Hibernadas'],
+  ['you', 'Esperam você'], ['doing', cap(STAGE_MANY.doing)], ['presenting', cap(STAGE_MANY.presenting)], ['stale', 'Paradas'], ['planning', cap(STAGE_MANY.planning)], ['suspended', cap(PAUSE_MANY.suspended)], ['hibernated', cap(PAUSE_MANY.hibernated)],
 ]
 /** Groups that start folded while nothing is searched. */
 export const SHUT: ReadonlySet<string> = new Set(['suspended', 'hibernated'])
@@ -57,6 +60,13 @@ export function momentOf(s: Summary, now: number): Moment {
   if (s.pause) return s.pause.kind
   if (now - touchedAt(s) >= STALE_DAYS * DAY) return 'stale'
   return s.stage === 'closed' ? 'planning' : s.stage
+}
+
+/** The word of a `stateOf` key, as the pad shows it ("travada" when everything left is blocked). */
+export function stateWord(state: string): string {
+  if (state === 'blocked') return 'travada'
+  if (state === 'suspended' || state === 'hibernated') return PAUSE_NAME[state]
+  return STAGE_NAME[state as keyof typeof STAGE_NAME] ?? state
 }
 
 /** The state word beside the title: "blocked" when everything left is blocked, a pause, else the stage. */
@@ -70,32 +80,45 @@ export const isBlocked = (s: Summary): boolean => stateOf(s) === 'blocked'
 // ---- search terms and filters --------------------------------------------------------------
 
 export type TermKind = 'tag' | 'owner' | 'desk'
-export interface Term { k?: TermKind; w: string }
-const PREFIX: Record<string, TermKind> = { tag: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
-/** The words of the search; `tag:x`, `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. */
+/** A word of the search: in any field, in one (`k`), or `no`, the number of one issue (`#16`). */
+export interface Term { k?: TermKind | 'no'; w: string }
+const PREFIX: Record<string, TermKind> = { tag: 'tag', etiqueta: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
+/** The words of the search; `etiqueta:x` (and `tag:x`, still), `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. `#16`, digits alone, is the issue 16: a tag of that name is `etiqueta:16`. */
 export function parseTerms(q: string): Term[] {
   return fold(q).split(/\s+/).filter(Boolean).map((w) => {
-    const m = /^(tag:|dono:|mesa:|[#@※])(.+)$/.exec(w)
+    const no = /^#(\d+)$/.exec(w)
+    if (no) return { k: 'no', w: no[1]! }
+    const m = /^(tag:|etiqueta:|dono:|mesa:|[#@※])(.+)$/.exec(w)
     return m ? { k: PREFIX[m[1]!.replace(':', '')]!, w: m[2]! } : { w }
   })
+}
+
+/** The words the daemon searches for these terms: the plain ones, and a number as the daemon has it ("#16"). */
+export const daemonWords = (terms: readonly Term[]): string[] => terms.flatMap((t) => (t.k === undefined ? [t.w] : t.k === 'no' ? [`#${t.w}`] : []))
+
+/** The number of the one issue the search names with `#16`; undefined when it names none. */
+export function numberAsked(terms: readonly Term[]): number | undefined {
+  const t = terms.find((x) => x.k === 'no')
+  return t && Number(t.w)
 }
 
 /** What the rules need to know of the world: the name of a desk (`''` or absent: out of every desk). */
 export interface Names { desk(id: string | undefined): string }
 const ownerName = (s: Summary): string => s.ownerName ?? ''
 
-/** Does the term hold for the issue? A term with no field looks at title, owner, tags and desk. */
+/** Does the term hold for the issue? A term with no field looks at the number (whole), title, owner, tags and desk. */
 export function hit(s: Summary, t: Term, names: Names): boolean {
   const o = fold(ownerName(s)), d = fold(names.desk(s.desk)), g = s.tags.map(fold)
   if (t.k === 'tag') return g.some((x) => x.startsWith(t.w))
   if (t.k === 'owner') return o.includes(t.w)
   if (t.k === 'desk') return d.startsWith(t.w)
-  return fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
+  if (t.k === 'no') return s.number === Number(t.w)
+  return String(s.number) === t.w || fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
 }
 
 export type FilterKind = TermKind | 'ask' | 'blocked'
 export interface Filter { k: FilterKind; v: string }
-export const FILTER_WORD: Record<FilterKind, string> = { tag: 'tag', owner: 'dono', desk: 'mesa', ask: '', blocked: '' }
+export const FILTER_WORD: Record<FilterKind, string> = { tag: TAG_WORD.one, owner: PROP_LABEL.owner, desk: PROP_LABEL.desk, ask: '', blocked: '' }
 
 export function filterHolds(s: Summary, f: Filter): boolean {
   if (f.k === 'tag') return s.tags.includes(f.v)
@@ -111,6 +134,23 @@ export function passes(s: Summary, terms: readonly Term[], filters: readonly Fil
   for (const k of kinds) if (!filters.some((f) => f.k === k && filterHolds(s, f))) return false
   return true
 }
+
+/** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
+export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
+  if (got.number !== number) return held
+  return held?.id !== got.id || newerSummary(held, got) ? got : held
+}
+
+/**
+ * Where the named issue goes, given the open ones the list already shows: with them (it is hibernated, or not among the held ones), alone as
+ * the closed one, or nowhere (already there, or a term or a chip leaves it out). `uncounted`: it is one the totals leave out (hibernated).
+ */
+export function placeNamed(named: Summary | undefined, listed: readonly Summary[], terms: readonly Term[], filters: readonly Filter[], names: Names): { open: readonly Summary[]; closed: Summary | undefined; uncounted: number } {
+  if (!named || numberAsked(terms) === undefined || !passes(named, terms, filters, names) || listed.some((s) => s.id === named.id)) return { open: listed, closed: undefined, uncounted: 0 }
+  if (named.stage === 'closed') return { open: listed, closed: named, uncounted: 0 }
+  return { open: [...listed, named], closed: undefined, uncounted: named.pause?.kind === 'hibernated' ? 1 : 0 }
+}
+
 export const isFiltering = (q: string, filters: readonly Filter[]): boolean => q.trim() !== '' || filters.length > 0
 
 /** The words on a chip. */
@@ -118,7 +158,7 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'owner') return names.owner(f.v)
   if (f.k === 'desk') return names.desk(f.v) || 'fora de mesa'
   if (f.k === 'ask') return 'espera você'
-  if (f.k === 'blocked') return 'blocked'
+  if (f.k === 'blocked') return 'travadas'
   return f.v
 }
 
@@ -166,7 +206,7 @@ export function highlight(title: string, terms: readonly Term[]): { text: string
 // ---- groups and order ----------------------------------------------------------------------
 
 export type By = 'moment' | 'desk' | 'owner' | 'tag'
-export const BYS: readonly (readonly [By, string])[] = [['moment', 'momento'], ['desk', 'mesa'], ['owner', 'dono'], ['tag', 'tag']]
+export const BYS: readonly (readonly [By, string])[] = [['moment', PROP_LABEL.state], ['desk', PROP_LABEL.desk], ['owner', PROP_LABEL.owner], ['tag', TAG_WORD.one]]
 export type Order = 'ask' | 'recent' | 'old' | 'name'
 export const ORDERS: readonly (readonly [Order, string])[] = [['ask', 'O que espera você primeiro'], ['recent', 'Mexidas há pouco'], ['old', 'Paradas há mais tempo'], ['name', 'Nome']]
 
@@ -181,7 +221,7 @@ export function groupsOf(by: By, items: readonly Summary[], now: number, names: 
     if (by === 'tag') { if (s.tags.length > 0) for (const t of s.tags) put(t, s); else put('', s) }
     else put(by === 'desk' ? s.desk ?? '' : s.owner ?? '', s)
   }
-  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || 'sem tag' : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
+  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || `sem ${TAG_WORD.one}` : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
   return [...m].map(([key, list]) => ({ key, title: title(key, list), items: list }))
     .sort((a, b) => Number(a.key === '') - Number(b.key === '') || b.items.length - a.items.length || a.title.localeCompare(b.title, 'pt'))
 }
@@ -197,6 +237,15 @@ export function sortGroup(by: By, key: string, items: Summary[], order: Order): 
   if (by === 'moment' && key === 'you') return items.sort((a, b) => waitAt(a) - waitAt(b))
   if (by === 'moment' && key === 'stale' && order === 'ask') return items.sort((a, b) => Number(b.withYou > 0) - Number(a.withYou > 0) || touchedAt(a) - touchedAt(b))
   return items.sort(ORDER[order])
+}
+
+/** A search of digits alone ("16") names an issue: it goes first in its group, and its group before the others. Any other search changes nothing. */
+export function numberFirst(groups: readonly Group[], terms: readonly Term[]): readonly Group[] {
+  const w = terms.length === 1 && !terms[0]!.k ? terms[0]!.w : ''
+  if (!/^\d+$/.test(w)) return groups
+  const named = (s: Summary): boolean => String(s.number) === w
+  const first = <T>(list: readonly T[], is: (x: T) => boolean): T[] => [...list.filter(is), ...list.filter((x) => !is(x))]
+  return first(groups.map((g) => ({ ...g, items: first(g.items, named) })), (g) => g.items[0] !== undefined && named(g.items[0]))
 }
 
 /** Is the group open? The person's fold wins; else a shut group starts folded, unless the list is searched. */
@@ -254,7 +303,7 @@ export function nowOf(s: Summary): string {
 /** The end of a row: when it closed, or "há N" for a stale or paused one, or "done/live" tasks, else how long ago it moved. */
 export function valueOf(s: Summary, now: number): { text: string; tip: string } {
   const at = touchedAt(s)
-  if (s.stage === 'closed') { const c = s.closedAt ? Date.parse(s.closedAt) : at; return { text: dayWords(c), tip: `Fechada em ${dayWords(c)}` } }
+  if (s.stage === 'closed') { const c = s.closedAt ? Date.parse(s.closedAt) : at; return { text: dayWords(c), tip: `Encerrada em ${dayWords(c)}` } }
   const live = s.counts.done + s.counts.doing + s.counts.blocked + s.counts.planned
   const old = momentOf(s, now) === 'stale' || s.pause !== undefined
   const tasks = s.counts.done > 0 && !old ? ` ${s.counts.done} de ${live} tarefas feitas` : ''

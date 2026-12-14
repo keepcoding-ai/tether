@@ -17,6 +17,13 @@ export function boardIdOf(params: unknown, paneId: string): string | undefined {
 /** What a tab saves of itself: the board, nothing else (the board is read again). */
 export const boardParams = (board: string): Record<string, unknown> => ({ boardId: board })
 
+/**
+ * The feed reads big pages and goes on to the end: a list and a panel always, and a kanban whose cut holds a desk condition (the
+ * daemon pages for every desk and the screen filters after, so the first small page may hold none of this desk's cards).
+ * Any other kanban asks one small page per stage.
+ */
+export const seenWide = (view: string, filter: { desk?: readonly string[] | undefined }): boolean => view !== 'kanban' || (filter.desk?.length ?? 0) > 0
+
 /** The tab's title while the board has not been read (or has no name). */
 export const boardTitle = (name: string | undefined): string => name?.trim() || 'Quadro'
 

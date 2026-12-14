@@ -3,7 +3,7 @@
 // The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
-import { barRowsOf, barStrip } from '../../app/renderer/bar-menu-rows.ts'
+import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
@@ -21,9 +21,13 @@ import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { createIssue, issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
+import { issueTitled, TAB_MENU_NAME } from './words.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
-import type { ActMenuRow } from './renderer/acts.ts'
+import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
+import { gathered } from './renderer/menu-groups.ts'
+import { tabRows } from './renderer/tab-rows.ts'
 import { askPause } from './renderer/pause-flow.ts'
+import { OpenTabs } from './renderer/open-tabs.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
@@ -80,11 +84,14 @@ class IssuePaneShell implements IContentRenderer {
   private readonly host: IssueHost
   private readonly live: Map<string, IssuePane>
   private readonly asked: Map<string, string | undefined>
+  private readonly tabs: OpenTabs
+  private issue: string | undefined
 
-  constructor(host: IssueHost, live: Map<string, IssuePane>, asked: Map<string, string | undefined>) {
+  constructor(host: IssueHost, live: Map<string, IssuePane>, asked: Map<string, string | undefined>, tabs: OpenTabs) {
     this.host = host
     this.live = live
     this.asked = asked
+    this.tabs = tabs
     this.element.className = 'is-shell'
   }
 
@@ -92,6 +99,8 @@ class IssuePaneShell implements IContentRenderer {
     const id = issueIdOf(p.params, p.api.id)
     if (!id) return
     this.pane = new IssuePane(this.host, id)
+    this.issue = id
+    this.tabs.touched(id)
     this.live.set(p.api.id, this.pane)
     this.element.append(this.pane.element)
     this.pane.init(p)
@@ -109,6 +118,7 @@ class IssuePaneShell implements IContentRenderer {
       this.pane.dispose()
     }
     this.pane = undefined
+    if (this.issue !== undefined) this.tabs.touched(this.issue)
     this.element.remove()
   }
 }
@@ -167,9 +177,11 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.shell.writeClipboard(issueUrl(issue, item))
     ui.toast.show({ text: 'Link copiado', ms: 2500 })
   }
+  // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
+  const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   const host: IssueHost = {
     client,
-    linkify: (text) => ui.links.linkify(text),
+    linkify,
     copyLink: copy,
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
@@ -177,8 +189,9 @@ export function activate(ui: TetherUi): Disposable[] {
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
-    headMenu: (x, y, entries, tabRows) => { ui.menus.context(x, y, barRowsOf({ entries: () => entries, tabRows: () => tabRows }), undefined, { ...ISSUE_MENU, strip: true }) },
+    headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows] as ContextMenuRow[], undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
+    move: (paneId) => { ui.panes.move(paneId) },
     menu: (x, y, rows, opener, surface) => { ui.menus.context(x, y, rows, opener, surface === 'item' ? ITEM_MENU : opener ? ISSUE_MENU : undefined) },
     itemPins: {
       of: (rows) => barStrip(rows as ContextMenuEntry[], getMenuState(), ITEM_SURFACE).strip.map((p) => p.item.id ?? p.id),
@@ -193,7 +206,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     pick: (spec) => ui.pick.list(spec),
     mountChannel: (host, channel, issue) => channelEmbeds.mount(host, channel, { within: issue }),
@@ -233,8 +247,10 @@ export function activate(ui: TetherUi): Disposable[] {
     now: () => Date.now(),
   }
 
+  /** "#16 Título" of an issue the client holds. */
+  const titledOf = (id: string): string | undefined => { const s = client.summary(id); return s && issueTitled(s) }
   const spec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
-    ({ id: issuePaneId(id), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(client.summary(id)?.title), params: issueParams(id) })
+    ({ id: issuePaneId(id), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(titledOf(id)), params: issueParams(id) })
 
   /** Opens the issue's tab (or brings it forward). */
   const openIssue = (id: string): void => {
@@ -261,7 +277,8 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações do workflow',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
@@ -321,7 +338,7 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const stripHandle = channelEmbeds.provideStrip(strips)
 
-  // `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
+  // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
   // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
   const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
     open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
@@ -333,6 +350,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
   const chooserHost: ChooserHost = {
     list: (args) => client.list(args),
+    byNumber: (n) => client.readNumber(n),
     create: (args) => client.create(args),
     agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
     groupOf: (paneId) => ui.panes.find(paneId)?.group.panels.map((p) => p.id) ?? [],
@@ -349,7 +367,7 @@ export function activate(ui: TetherUi): Disposable[] {
     pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
     now: () => Date.now(),
   }
-  const chooser = ui.chooser.source('issue', issueChooser(chooserHost, (id) => client.summary(id)?.title))
+  const chooser = ui.chooser.source('issue', issueChooser(chooserHost, titledOf))
 
   // ---- the pad "Issues": the list on the left bar, an issue inside the pad (renderer/pad.ts) ------------
 
@@ -364,7 +382,7 @@ export function activate(ui: TetherUi): Disposable[] {
     const pane = new IssuePane(padIssueHost, id)
     shell.append(pane.element)
     box.append(shell)
-    pane.init(paneInit(id, true, paneTitle(client.summary(id)?.title), onTitle))
+    pane.init(paneInit(id, true, paneTitle(titledOf(id)), onTitle))
     return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
   }
 
@@ -385,20 +403,31 @@ export function activate(ui: TetherUi): Disposable[] {
   // The issue's menu from a row of the list: the tab's own rows when the issue has a tab; else an unseen pane (no DOM drawn) built from the
   // document the daemon sends, kept until the next menu so an act that is still asking is not cut off.
   let held: IssuePane | undefined
-  const heldRows = async (id: string): Promise<ActMenuRow[]> => {
+  const heldRows = async (id: string): Promise<ActMenuEntry[]> => {
     const ref = client.open(id)
     try {
       const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'
       if (!ready()) await new Promise<void>((resolve) => { const sub = ref.onDidChange(() => { if (ready()) { sub.dispose(); resolve() } }) })
       held?.dispose()
       held = new IssuePane(padIssueHost, id)
-      held.init(paneInit(id, false, paneTitle(client.summary(id)?.title)))
-      return held.menuRows()
+      held.init(paneInit(id, false, paneTitle(titledOf(id))))
+      return held.menuRows({ tab: false })
     } finally { ref.dispose() }
   }
   const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
-    const rows = live.get(issuePaneId(id))?.menuRows() ?? await heldRows(id)
-    host.menu(x, y, [...extra, ...rows], opener)
+    // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
+    // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
+    const all = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
+    const below = [...extra, ...gathered(all)]
+    // "Guia ›": what the issue's tab can do, read now (the tab's menu changes with its state), minus the acts already below. No tab: no rows, the core draws it dimmed.
+    const tab: ActMenuRow = {
+      id: 'issues.pad-tab', icon: 'sliders-horizontal', label: TAB_MENU_NAME, run: () => {},
+      children: live.has(issuePaneId(id)) ? tabRows(ui.panes.tabMenuEntries(issuePaneId(id)), below as readonly ContextMenuRow[]) as unknown as ActMenuEntry[] : [],
+    }
+    const at = extra.findIndex((e) => e !== 'sep' && e.id === 'issues.pad-open-tab')
+    const top = at < 0 ? [...extra, tab] : [...extra.slice(0, at + 1), tab, ...extra.slice(at + 1)]
+    host.menu(x, y, [...top, ...gathered(own)], opener)
   }
 
   /** "Nova issue" from the pad: the same gesture as the `+`'s (the title, the workflow, the request), the owner the agent beside the active pane. */
@@ -435,17 +464,23 @@ export function activate(ui: TetherUi): Disposable[] {
       },
     }
   }
+  // The quick view builds the same shell with no tab: `hasTab` decides, shells are not counted.
+  // OpenTabs calls `later` as a method of its deps: called as `this.deps.later`, the browser refuses the native queueMicrotask ("Illegal invocation"), so it gets a plain arrow.
+  const openTabs = new OpenTabs({ hasTab: (id) => ui.panes.find(issuePaneId(id)) !== undefined, later: (fn) => queueMicrotask(fn) })
   const padDeps: PadDeps = {
     client,
+    openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
+    linkify,
     desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
+    beginDrag: (id, ev) => ui.panes.beginDragOf(spec(id), ev),
     menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
     create: padCreate,
     askPause: (kind, title) => askPause({
       pick: (spec) => ui.pick.list(spec),
-      issues: async () => (await client.list({ limit: 50 })).issues.map((i) => ({ id: i.id, label: i.title, detail: `#${i.number}` })),
+      issues: async () => (await client.list({ limit: 50 })).issues.map((i) => ({ id: i.id, label: issueTitled(i) })),
     }, kind, title),
     menuAt: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, ISSUE_MENU) },
     detail: padDetail,
@@ -479,6 +514,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { held?.dispose(); held = undefined } },
+    { dispose: () => { openTabs.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
@@ -518,12 +554,14 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       pane: (id) => { const s = spec(id); return { type: ISSUE_TYPE, id: s.id, title: s.title, params: s.params } },
       reveal,
-      label: (id) => client.summary(id)?.title,
+      label: titledOf,
       copy: (id) => issueUrl(id),
     }),
     ui.panes.register({
       ...ISSUE_LAYOUT, hasSlot: false, icon: 'flag', peek: 'fresh',
-      create: () => new IssuePaneShell(host, live, asked) as unknown as IContentRenderer,
+      // The issue's menu has blocks of its own under the identity rows (to discuss | what is set on it): the core keeps the separators.
+      keepsMenuSeparators: true,
+      create: () => new IssuePaneShell(host, live, asked, openTabs) as unknown as IContentRenderer,
       tab: issueTab({ summary: (id) => client.summary(id), view: (params, summary) => chipView(params, summary, channelEmbeds.list()), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
       has: (id) => live.has(id),
       focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },

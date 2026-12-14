@@ -72,9 +72,25 @@ describe('the token and the link', () => {
     assert.deepEqual(findIssueTokens('sem nada'), [])
   })
 
+  test('#N: what is an issue and what is not', () => {
+    const found = (t: string): string[] => findIssueTokens(t).map((r) => t.slice(r.start, r.end))
+    const yes: Array<[string, string[]]> = [
+      ['#16', ['#16']], ['veja a #16', ['#16']], ['(#16)', ['#16']], ['#16, e depois', ['#16']], ['foi a #16.', ['#16']], ['#16: pronto', ['#16']], ['#16?', ['#16']],
+      ['#4 e #24', ['#4', '#24']], ['#4,#24', ['#4', '#24']], ['issue:#16', ['#16']], ['“#16”', ['#16']], ['#16 - #17', ['#16', '#17']], ['issue#3 e #4', ['issue#3', '#4']], ['a issue #16\n#17', ['#16', '#17']],
+    ]
+    for (const [t, want] of yes) assert.deepEqual(found(t), want, t)
+    const no = [
+      'sem nada', '#regencia', '#', '# 16', 'relay#170', 'tether-dev#285', 'a_#16', '##16', '#16a', '#16-b', '#16_b', '#16#2', '#16.5', '#0', '#016', '#1234567890',
+      'https://x/y#16', 'https://x/#16', 'tether://channel/x#16', 'C:/x/y.ts#16', '?a=#16', '&#16;', 'x.#16', '@#16', '-#16', 'C:\\x\\#16',
+    ]
+    for (const t of no) assert.deepEqual(found(t), [], t)
+  })
+
   test('reads a number, a link with an item and a link without; refuses what is not an issue', () => {
     assert.deepEqual(quoteRef('issue#12'), { key: '#12', ref: 12, fromLink: false })
+    assert.deepEqual(quoteRef('#12'), { key: '#12', ref: 12, fromLink: false, bare: true }, 'the same key: one reading for the two ways to write it')
     assert.equal(quoteRef('issue#0'), undefined)
+    assert.equal(quoteRef('#regencia'), undefined)
     assert.deepEqual(quoteRef('tether://issue/i_abc1234?item=p3'), { key: 'i_abc1234', ref: 'i_abc1234', item: 'p3', fromLink: true })
     assert.deepEqual(quoteRef('tether://issue/i_abc1234'), { key: 'i_abc1234', ref: 'i_abc1234', fromLink: true })
     assert.equal(quoteRef('tether://issue/xyz'), undefined, 'not an issue id')
@@ -85,11 +101,11 @@ describe('the token and the link', () => {
 
   test('the words: the issue says title and stage; an item says its text and state (a group by its leaves)', () => {
     const d = docOf({ questions: [{ id: 'q1', text: 'Qual canal?', state: 'open', ...common } as never], yours: [{ id: 'y1', text: 'Conferir', done: true, ...common } as never] })
-    assert.deepEqual(quoteView(d), { head: '#12', text: 'Ligar a faixa ao canal', state: 'doing', tip: 'Ligar a faixa ao canal' })
-    assert.deepEqual(quoteView(d, 'p2'), { head: '#12 · p2', text: 'Escrever o teste', state: 'doing', tip: 'Escrever o teste' })
-    assert.equal(quoteView(d, 'p1')?.state, 'doing', 'the milestone shows what its leaf does')
+    assert.deepEqual(quoteView(d), { head: '#12', text: 'Ligar a faixa ao canal', state: 'andando', tip: 'Ligar a faixa ao canal' })
+    assert.deepEqual(quoteView(d, 'p2'), { head: '#12 · p2', text: 'Escrever o teste', state: 'fazendo', tip: 'Escrever o teste' })
+    assert.equal(quoteView(d, 'p1')?.state, 'fazendo', 'the milestone shows what its leaf does')
     assert.equal(quoteView(d, 'q1')?.state, 'aberta')
-    assert.equal(quoteView(d, 'y1')?.state, 'feito')
+    assert.equal(quoteView(d, 'y1')?.state, 'feita')
     assert.equal(quoteView(d, 'p9'), undefined)
   })
 })
@@ -105,7 +121,8 @@ describe('the live quote', () => {
     r.see(a); r.see(b)
     await tick()
     assert.deepEqual(r.reads, [12], 'one reading for both')
-    assert.match(text(a), /#12.*Ligar a faixa ao canal.*doing/)
+    assert.match(text(a), /#12.*Ligar a faixa ao canal.*andando/)
+    assert.equal(text(a).split('#12').length, 2, 'the number once')
     assert.equal(text(a), text(b))
   })
 
@@ -119,12 +136,12 @@ describe('the live quote', () => {
     r.event('i_abc1234', summary({ stage: 'presenting' }))
     await tick()
     assert.deepEqual(r.reads, [12, 12], 'one new reading, for the one in view')
-    assert.match(text(shown), /Faixa ligada.*presenting/)
-    assert.match(text(away), /Ligar a faixa ao canal.*doing/, 'out of view it keeps what it had')
+    assert.match(text(shown), /Faixa ligada.*apresentando/)
+    assert.match(text(away), /Ligar a faixa ao canal.*andando/, 'out of view it keeps what it had')
     r.see(away)
     await tick()
     assert.deepEqual(r.reads, [12, 12], 'back in view: the cache answers, no third reading')
-    assert.match(text(away), /Faixa ligada.*presenting/)
+    assert.match(text(away), /Faixa ligada.*apresentando/)
   })
 
   test('an event of another issue costs nothing, and none is heard while no quote is alive', async () => {
@@ -148,11 +165,11 @@ describe('the live quote', () => {
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p2')
     r.see(a); await tick()
-    assert.match(text(a), /#12 · p2.*Escrever o teste.*doing/)
+    assert.match(text(a), /#12 · p2.*Escrever o teste.*fazendo/)
     r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'done', 'p1')] }))
     r.event('i_abc1234', summary())
     await tick()
-    assert.match(text(a), /Escrever o teste.*done/)
+    assert.match(text(a), /Escrever o teste.*feito/)
   })
 
   test('an event during a reading asks for another, so the answer is not older than the event', async () => {
@@ -197,7 +214,7 @@ describe('a question cited in a speech', () => {
     assert.deepEqual(r.opened, [], 'and the issue does not open')
     r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved', answer: 'o da obra' })] }))
     r.event('i_abc1234', summary()); await tick()
-    assert.equal(act(s), null)
+    assert.ok(act(s) === null, 'it is not there')
     assert.equal(text(s.querySelector('.is-quote-done')!), 'resolvida: o da obra')
     r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved' })] }))
     r.event('i_abc1234', summary()); await tick()
@@ -220,7 +237,7 @@ describe('a question cited in a speech', () => {
     for (const [token, inLine] of [[LINK, true], ['tether://issue/i_abc1234?item=p2', false], ['tether://issue/i_abc1234', false], ['issue#12', false]] as const) {
       const s = await shown(r, d, token, inLine)
       assert.equal(s.dataset.state, 'found', token)
-      assert.equal(s.querySelector('.is-quote-acts'), null, token)
+      assert.ok(s.querySelector('.is-quote-acts') === null, token)
     }
   })
 })
@@ -235,6 +252,35 @@ describe('not found and failures', () => {
     assert.equal(n.querySelectorAll('button').length, 0, 'a number names no issue: nothing to open')
     assert.equal(text(l), 'tether://issue/i_zzzzzzz não encontrada')
     assert.equal(l.querySelectorAll('button').length, 1)
+  })
+
+  test('a #N with no such issue is plain text, before and after the reading: no mark, one question for all of them; born later, it is a quote', async () => {
+    const r = new Rig()
+    const slots = Array.from({ length: 30 }, () => r.slot('#99'))
+    const before = slots.map((s) => s.children.length)
+    for (const s of slots) r.see(s)
+    await tick()
+    assert.deepEqual(r.reads, [99])
+    assert.ok(slots.every((s) => text(s) === '#99' && s.dataset.state === 'plain' && s.querySelectorAll('button, span').length === 0))
+    assert.deepEqual(slots.map((s) => s.children.length), before)
+    r.docs.set(99, docOf({ summary: summary({ id: 'i_new9999', number: 99 }) }))
+    r.event('i_new9999', summary({ id: 'i_new9999', number: 99 }))
+    await tick()
+    assert.deepEqual(r.reads, [99, 99])
+    assert.match(text(slots[0]!), /#99.*Ligar a faixa.*andando/)
+  })
+
+  test('#12 and issue#12 are one quote: one reading, the same words, live with the issue', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf())
+    const a = r.slot('#12'), b = r.slot('issue#12')
+    assert.equal(text(a), '#12')
+    r.see(a); r.see(b); await tick()
+    assert.deepEqual(r.reads, [12])
+    assert.equal(text(a), text(b))
+    r.docs.set(12, docOf({ summary: summary({ stage: 'presenting' }) }))
+    r.event('i_abc1234', summary()); await tick()
+    assert.match(text(a), /apresentando/)
   })
 
   test('an item the issue does not hold is the same mark', async () => {
@@ -253,7 +299,7 @@ describe('not found and failures', () => {
     r.docs.set(12, docOf())
     r.event('i_abc1234', summary())
     await tick()
-    assert.match(text(a), /Ligar a faixa.*doing/)
+    assert.match(text(a), /Ligar a faixa.*andando/)
   })
 
   test('a failure that is not "does not exist" (offline) shows the plain token with no mark, keeps nothing and asks again when seen again', async () => {
