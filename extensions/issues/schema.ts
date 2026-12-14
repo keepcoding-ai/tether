@@ -373,9 +373,9 @@ export const ARGS = {
   resume: z.object({ issue: Ref.optional(), filter: ListFilter.optional(), batch: z.string().optional(), note: z.string().optional() }).strict(),
   /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
   seen: z.object({ issue: Ref }).strict(),
-  /** Request only: the person saw that an agent changed the vision, or puts it back as it was. */
-  'vision-seen': z.object({ issue: Ref }).strict(),
-  'vision-restore': z.object({ issue: Ref }).strict(),
+  /** Request only: the person saw that an agent changed the vision, or puts it back as it was. `at`: the `visionChange.at` she was looking at. */
+  'vision-seen': z.object({ issue: Ref, at: At }).strict(),
+  'vision-restore': z.object({ issue: Ref, at: At }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),

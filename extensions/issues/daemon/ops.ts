@@ -452,13 +452,13 @@ export async function seePauseOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'seen'>): Pr
 /** The owner of the vision has seen the change an agent made (request only). */
 export async function seeVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-seen'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
-  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seeVisionChange(issue, stamp)))
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seeVisionChange(issue, a.at, stamp)))
 }
 
 /** The owner of the vision puts it back as it was before the change (request only); the issue's owner is told. */
 export async function restoreVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision-restore'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
-  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue, description }, stamp) => restoreVision(issue, description, stamp)))
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue, description }, stamp) => restoreVision(issue, description, a.at, stamp)))
 }
 
 // ---- blocks and attachments ----------------------------------------------------------------------

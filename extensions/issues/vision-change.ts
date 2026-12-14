@@ -43,18 +43,25 @@ function wantOwner(issue: Issue, stamp: Stamp): void {
   if (!ownsVision(issue, stamp.by)) throw new IssueError('not-to', `a visão da ${issueNo(issue.number)} é de ${issue.toName}: só ${issue.to === USER ? 'a pessoa' : 'a pessoa ou esse agente'} diz que viu a mudança ou a volta como estava. Nada foi gravado.`)
 }
 
-/** The owner of the vision has seen the change: the mark goes. With no mark nothing happens. */
-export function seeVisionChange(issue: Issue, stamp: Stamp): IssueResult {
+/** The act is about the change its author was looking at (`at`): one made since then is not settled unseen. */
+function wantSame(issue: Issue, change: VisionChange, at: string): void {
+  if (Date.parse(change.at) !== Date.parse(at)) throw new IssueError('vision-changed-again', `a visão da ${issueNo(issue.number)} mudou de novo, por ${change.byName}, depois da mudança que estava na tela; veja a nova e repita. Nada foi gravado.`)
+}
+
+/** The owner of the vision has seen the change made `at`: the mark goes. With no mark nothing happens. */
+export function seeVisionChange(issue: Issue, at: string, stamp: Stamp): IssueResult {
   wantOwner(issue, stamp)
   if (issue.visionChange === undefined) return { issue, entries: [] }
+  wantSame(issue, issue.visionChange, at)
   return { issue: { ...withVisionChange(issue, undefined), updated: stamp.at }, entries: [entryOf(stamp, 'seen', 'viu a mudança da visão')] }
 }
 
-/** Puts the vision back as it was before the change, in the description as it is now; the rest of it stays. */
-export function restoreVision(issue: Issue, description: string, stamp: Stamp): IssueResult & { description: string } {
+/** Puts the vision back as it was before the change made `at`, in the description as it is now; the rest of it stays. */
+export function restoreVision(issue: Issue, description: string, at: string, stamp: Stamp): IssueResult & { description: string } {
   wantOwner(issue, stamp)
   const change = issue.visionChange
   if (change === undefined) throw new IssueError('bad-state', `a visão da ${issueNo(issue.number)} não tem mudança por ver, então não há texto de antes para voltar. Nada foi gravado.`)
+  wantSame(issue, change, at)
   return {
     issue: { ...withVisionChange(issue, undefined), updated: stamp.at }, description: swapVisionText(description, change.before),
     entries: [entryOf(stamp, 'describe', 'voltou a visão como estava')],

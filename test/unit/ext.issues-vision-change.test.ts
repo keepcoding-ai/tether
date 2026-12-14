@@ -56,9 +56,11 @@ async function bench(create: Record<string, unknown> = { vision: VISION, descrip
   const client = new IssuesClient({ request: (name: string, args: unknown) => handlers.get(name)!(args, { client: 'app' }), onEvent: () => ({ dispose: () => {} }) } as never)
   const read = (): Promise<IssueDocument> => client.readOnce(ID)
   const set = (patch: Record<string, unknown>, who = ANA): Promise<string> => ok('set', { issue: 1, ...patch }, who)
+  /** The moment of the mark the screen shows now. */
+  const at = async (): Promise<string> => (await read()).visionChange!.at
   const acts = async () => (await ctx.store.activity(ID)).map((e) => `${e.act}: ${e.text}`)
   await ok('create', { title: 'A', ...create })
-  return { ctx, open, call, ok, set, client, read, acts, events, delivered, notifier, file: () => readFile(join(home, 'issues', ID, 'ISSUE.md'), 'utf8'), items: () => readFile(join(home, 'issues', ID, 'items.json'), 'utf8') }
+  return { ctx, open, call, ok, set, client, read, at, acts, events, delivered, notifier, file: () => readFile(join(home, 'issues', ID, 'ISSUE.md'), 'utf8'), items: () => readFile(join(home, 'issues', ID, 'items.json'), 'utf8') }
 }
 
 describe('when the mark is made', () => {
@@ -150,13 +152,14 @@ describe('changes in a row, and when it goes', () => {
     await b.set({ vision: 'um', why: 'w' }, BIA)
     await b.notifier.settled()
     const told = b.delivered.length
-    await b.client.seeVisionChange(ID)
+    const at = await b.at()
+    await b.client.seeVisionChange(ID, at)
     await b.notifier.settled()
     const doc = await b.read()
     assert.deepEqual([doc.visionChange, readVision(doc.description)?.phrase, (await b.acts())[0], b.delivered.length], [undefined, 'um', 'seen: viu a mudança da visão', told])
     assert.equal(b.events.at(-1)!.description, true)
     const lines = (await b.acts()).length
-    await b.client.seeVisionChange(ID)
+    await b.client.seeVisionChange(ID, at)
     assert.equal((await b.acts()).length, lines)
   })
 })
@@ -165,20 +168,21 @@ describe('back as it was', () => {
   test('the text of before in the description of now, with the same ids; the activity says it and the owner is told', async () => {
     const b = await bench()
     await b.set({ vision: 'um\n- outro', description: 'pedido novo\n\n## Notas\n\nficam', why: 'w' }, BIA)
-    await b.client.restoreVision(ID)
+    const at = await b.at()
+    await b.client.restoreVision(ID, at)
     await b.notifier.settled()
     const doc = await b.read()
     assert.equal(doc.description, `${BLOCK}\n\n## Descrição\n\npedido novo\n\n## Notas\n\nficam`)
     assert.deepEqual([doc.visionChange, readVision(doc.description)!.topics.map((t) => t.id), (await b.acts())[0]], [undefined, ['v1', 'v2'], 'describe: voltou a visão como estava'])
     assert.deepEqual([b.delivered.at(-1)!.slot, /Guga voltou a visão como estava → issues_read/.test(b.delivered.at(-1)!.body)], ['a1', true])
-    await assert.rejects(b.client.restoreVision(ID), (e: Error & { code?: string }) => e.code === 'bad-state' && /não tem mudança por ver.*Nada foi gravado/.test(e.message))
+    await assert.rejects(b.client.restoreVision(ID, at), (e: Error & { code?: string }) => e.code === 'bad-state' && /não tem mudança por ver.*Nada foi gravado/.test(e.message))
   })
 
   test('a vision taken away comes back above the rest', async () => {
     const b = await bench()
     const was = (await b.read()).description
     await b.set({ vision: '', why: 'w' }, BIA)
-    await b.client.restoreVision(ID)
+    await b.client.restoreVision(ID, await b.at())
     assert.equal((await b.read()).description, was)
   })
 
@@ -188,10 +192,27 @@ describe('back as it was', () => {
       const b = await bench({ vision: VISION, to: 'caio' })
       await b.set({ vision: '', why: 'w' }, BIA)
       await b.set({ vision: 'um', why: 'w' }, BIA)
-      await assert.rejects(act(b.ctx, bia, { issue: 1 }), (e: unknown) => e instanceof IssueError && e.code === 'not-to' && /é de caio: só a pessoa ou esse agente/.test(e.message))
+      await assert.rejects(act(b.ctx, bia, { issue: 1, at: await b.at() }), (e: unknown) => e instanceof IssueError && e.code === 'not-to' && /é de caio: só a pessoa ou esse agente/.test(e.message))
       assert.ok((await b.read()).visionChange)
-      await act(b.ctx, caio, { issue: 1 })
+      await act(b.ctx, caio, { issue: 1, at: await b.at() })
       assert.deepEqual([(await b.read()).visionChange, visionText((await b.read()).description)], [undefined, left])
+    }
+  })
+})
+
+describe('the vision changed again after what the person saw', () => {
+  test('"vi" and "voltar" are refused, naming who changed it, and write nothing; with the new moment they pass', async () => {
+    for (const act of ['seeVisionChange', 'restoreVision'] as const) {
+      const b = await bench()
+      await b.set({ vision: 'um', why: 'w1' }, BIA)
+      const at = await b.at()
+      await b.set({ vision: 'dois', why: 'w2' }, CAIO)
+      const [file, lines] = [await b.file(), await b.acts()]
+      await assert.rejects(b.client[act](ID, at), (e: Error & { code?: string }) => e.code === 'vision-changed-again' && /a visão da #1 mudou de novo, por caio.*Nada foi gravado/.test(e.message))
+      assert.deepEqual([await b.file(), await b.acts()], [file, lines])
+      await b.client[act](ID, await b.at())
+      const doc = await b.read()
+      assert.deepEqual([doc.visionChange, visionText(doc.description)], [undefined, act === 'restoreVision' ? BLOCK : '## Visão\n\ndois'])
     }
   })
 })
@@ -242,7 +263,7 @@ describe('on disk', () => {
     const b = await bench({ description })
     await b.set({ vision: 'um', why: 'w' }, BIA)
     assert.equal((await b.open().get(ID)).issue.visionChange!.before, BLOCK.replace(/\n/g, '\r\n'))
-    await b.client.restoreVision(ID)
+    await b.client.restoreVision(ID, await b.at())
     assert.equal((await b.read()).description, description)
   })
 })
@@ -258,7 +279,7 @@ describe('what an agent reads', () => {
     assert.doesNotMatch(short, /saber|Como a visão era/)
     assert.doesNotMatch(JSON.stringify((await b.call('read', { issue: 1 })).data), /saber/)
     assert.match(all, /\nComo a visão era antes:\n {2}## Visão\n\n {2}Como Guga eu quero:\n {2}- v1: ler\n/)
-    await b.client.seeVisionChange(ID)
+    await b.client.seeVisionChange(ID, await b.at())
     assert.doesNotMatch(await b.ok('read', { issue: 1 }), /mudada por/)
   })
 })
