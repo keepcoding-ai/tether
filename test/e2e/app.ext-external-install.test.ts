@@ -5,7 +5,9 @@
 //      nothing; a real click installs, and the row waits for the restart;
 //   2. after a restart it runs, and its pane is saved with the layout;
 //   3. update from the same folder, then back to the version before, each after a restart;
-//   4. taken out, its saved pane keeps its place; installed again, the pane opens as it was.
+//   4. taken out, its saved pane keeps its place; installed again, the pane opens as it was;
+//   5. the "contador" example of the tether-dev skill (read from its .md): installed, its pad counts from the bar, and the count
+//      survives a restart (written to settings.json).
 // Every kill goes through test/kill.ts (pid + creation time).
 // With EXT_INSTALL_SHOTS_DIR set (and only then) it also photographs the window at the key questions and screens into that folder.
 import { test } from 'node:test'
@@ -16,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { writeDocExample } from '../doc-example.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
@@ -249,6 +252,40 @@ test('app external extension, by the screen alone: install, use, update, go back
     page = await restart()
     await shows(page, '3.0.0')
     assert.equal(registry().removed, undefined)
+
+    // ---------- 5. the example of the skill: install, count, restart, still counted ----------
+    const example = join(home, 'feitas', 'contador')
+    writeDocExample(example)
+    const COUNTER = '.ext-row[data-ext="contador"]'
+    const total = (p: Page) => p.locator('.contador output')
+    const countSaved = async (): Promise<void> => {
+      const file = join(home, 'settings.json')
+      const value = (): unknown => {
+        try { return ((JSON.parse(readFileSync(file, 'utf8')) as { extensions?: { contador?: { total?: unknown } } }).extensions?.contador)?.total } catch { return undefined }
+      }
+      for (let i = 0; i < 100 && value() !== 1; i++) await sleep(100)
+      assert.equal(value(), 1, 'settings.json holds the count')
+    }
+    await screen(page)
+    await page.evaluate(f => { window.__tether.proposeExtension(f) }, example)
+    await card.waitFor()
+    await choose(page, 'extension-install', 'install')
+    await page.locator(COUNTER).waitFor()
+    assert.deepEqual(run!.errors, [], 'no page errors before the restart that turns the example on')
+    page = await restart()
+    await page.waitForFunction(() => window.__tether.commands().some(c => c.id === 'pad.toggle.contador.pad'))
+    await page.evaluate(() => window.__tether.runCommand('pad.toggle.contador.pad'))
+    await total(page).waitFor()
+    assert.equal(await total(page).innerText(), '0')
+    await page.locator('.contador .ab-act[data-id="contador.add"]').click()
+    await page.locator('.contador output', { hasText: '1' }).waitFor()
+    await countSaved()
+    assert.deepEqual(run!.errors, [], 'no page errors before the last restart')
+    page = await restart()
+    // The side bars are restored with the app: toggle the pad only if it did not come back open.
+    const open = await total(page).waitFor({ timeout: 5_000 }).then(() => true, () => false)
+    if (!open) await page.evaluate(() => window.__tether.runCommand('pad.toggle.contador.pad'))
+    await page.locator('.contador output', { hasText: '1' }).waitFor()
     assert.deepEqual(run!.errors, [], 'no page errors')
   } finally {
     await stop().catch(e => console.error(String(e)))
