@@ -351,6 +351,17 @@ test('a long issue: approving, returning, answering, marking and folding keep th
           await placeRow(m.id)
           await keyboardOn(withKeyboard ? m.id : undefined)
           const at = await topOf(m.id), w = await waits()
+          // Every frame painted meanwhile: two corrections of one move (ours and the browser's) would show as a jump that comes back.
+          await page.evaluate(([p, i]: [string, string]) => {
+            const seen: number[] = window.__seen = []
+            const pane = document.querySelector(p)
+            const look = (): void => {
+              if (window.__seen !== seen) return
+              seen.push(pane.querySelector(`.is-it[data-id="${i}"]`).getBoundingClientRect().top - pane.getBoundingClientRect().top)
+              window.requestAnimationFrame(look)
+            }
+            window.requestAnimationFrame(look)
+          }, [PAGE, m.id] as [string, string])
           for (const [what, id] of [['the first', w[0]!], ['the ninth', w[8]!], ['the one right above', m.before], ['the next', m.next], ['the last', w[w.length - 1]!]] as const) {
             await rewrite(id, withKeyboard ? 4 : 2)
             await settled()
@@ -359,6 +370,10 @@ test('a long issue: approving, returning, answering, marking and folding keep th
           await ask('approve', { issue: it.id, items: w.slice(1, 5) })
           await settled()
           near(await topOf(m.id), at, 'four above approved somewhere else')
+          const seen: number[] = await page.evaluate(() => { const s = window.__seen; window.__seen = undefined; return s })
+          assert.ok(seen.length > 0, 'the frames were looked at')
+          near(Math.min(...seen), at, 'the highest it was in any frame')
+          near(Math.max(...seen), at, 'the lowest it was in any frame')
           assert.equal((await rows()).focus, withKeyboard ? m.id : undefined, 'the keyboard is where it was')
         })
       }

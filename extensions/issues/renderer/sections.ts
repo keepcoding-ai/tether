@@ -212,12 +212,21 @@ export class Sections implements SectionsPort {
   steady(dirty: ReadonlySet<string> | 'all', draw: () => void, hold?: HTMLElement): void {
     const { scroller } = this.o
     if (this.steadying || !this.visible || !(scroller.scrollTop > 0)) { draw(); return }
+    // Chromium's own anchoring answers at the end of the frame, and a scroll written here calls it off; but when nothing is to be written, it
+    // would still follow the anchor IT chose (the first row in sight, even the one that changed). So it is off for this drawing, and on again
+    // for what grows later by itself (a block that loads).
+    scroller.style.overflowAnchor = 'none'
     const anchors = hold ? [{ el: hold, top: hold.getBoundingClientRect().top, st: hold.dataset.st }] : this.inSight(dirty)
     this.steadying = true
-    try { draw() } finally { this.steadying = false }
-    const kept = anchors.find((a) => scroller.contains(a.el) && a.el.dataset.st === a.st)
-    const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
-    if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
+    try {
+      draw()
+      const kept = anchors.find((a) => scroller.contains(a.el) && a.el.dataset.st === a.st)
+      const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
+      if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
+    } finally {
+      this.steadying = false
+      scroller.style.overflowAnchor = ''
+    }
   }
 
   /** What is in sight, from the top: first what did not change, then what did, then the heads. */
