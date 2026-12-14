@@ -536,6 +536,12 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** The quote's card: its source (the flag, the record's title and the part of it), the words and the state's word. */
   const paintCite = (card: QuoteCard | undefined, text: string): void => {
     replyBar.classList.toggle('cite', card !== undefined)
+    if (compact) {
+      // The card stands in the same box as the words, over them; the one-line answer stays over the head.
+      inline.classList.toggle('cited', card !== undefined)
+      const place = card ? inline : element
+      if (replyBar.parentNode !== place) place.insertBefore(replyBar, card ? inline.firstChild : editBar)
+    }
     if (!card) { cite?.remove(); return }
     if (!cite) cite = el('span', 'ch-cite')
     const src = el('span', 'ch-cite-src')

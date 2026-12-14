@@ -778,7 +778,10 @@ describe('a citation of an issue in the box', () => {
   })
   type Where = { element: FakeElement }
   const who = (v: Where): string => at(v, '.ch-dsel').value
-  const drop = (v: Where): void => { at(v, '.ch-reply-x').click() }
+  // The bar of a citation is the one that is not the edit's: each has its own x.
+  const barOf = (v: Where): FakeElement => v.element.querySelectorAll('.ch-reply').find(b => !b.classList.contains('ch-editbar'))!
+  const dropButton = (v: Where): FakeElement => barOf(v).querySelector('.ch-reply-x')!
+  const drop = (v: Where): void => { dropButton(v).click() }
   const cite = (v: View, q: OutsideQuote): boolean => (v as unknown as { quoteIn(q: OutsideQuote): boolean }).quoteIn(q)
   beforeEach(() => { page.activeElement = null })
 
@@ -789,10 +792,14 @@ describe('a citation of an issue in the box', () => {
     assert.equal(at(v, '.ch-cite-pt').textContent, 'plano')
     assert.equal(at(v, '.ch-cite-q').textContent, 'texto de p1')
     assert.equal(at(v, '.ch-cite-st').textContent, 'fazendo')
-    assert.equal((at(v, '.ch-reply-x') as unknown as HTMLElement).title, 'Tirar a citação')
+    assert.equal((dropButton(v) as unknown as HTMLElement).title, 'Tirar a citação')
     assert.equal((at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder, 'O que você quer dizer sobre isso?')
     assert.equal(page.activeElement, at(v, '.ch-field'))
     assert.equal(who(v), 'ana')
+    const box = at(v, '.ch-say-in'), bar = barOf(v)
+    assert.deepEqual([bar.parentNode === box, box.classList.contains('cited')], [true, true], 'the card is in the same box as the words')
+    drop(v)
+    assert.deepEqual([bar.parentNode === box, box.classList.contains('cited'), bar.hidden], [false, false, true])
   })
 
   test('dropped, the recipient is what the person had; one she picks during the citation stays', async () => {
@@ -803,7 +810,7 @@ describe('a citation of an issue in the box', () => {
     cite(v, card('p2'))
     assert.equal(who(v), 'ana', 'another item of the same issue')
     drop(v)
-    assert.deepEqual([who(v), at(v, '.ch-reply').hidden, (at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder], ['bia', true, 'Escreva para o canal…'])
+    assert.deepEqual([who(v), barOf(v).hidden, (at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder], ['bia', true, 'Escreva para o canal…'])
     const w = await open()
     cite(w, card('p1'))
     address(w, 'bia')
@@ -852,7 +859,7 @@ describe('a citation of an issue in the box', () => {
     assert.deepEqual([said.args.text, said.args.to], ['tether://issue/i_abc1234?item=p1', ['ana']])
     said.resolve({})
     await tick()
-    assert.deepEqual([who(v), at(v, '.ch-reply').hidden], ['', true])
+    assert.deepEqual([who(v), barOf(v).hidden], ['', true])
   })
 
   test('a closed channel takes no citation', async () => {
