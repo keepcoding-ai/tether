@@ -448,7 +448,13 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (dbody.hidden !== !d) dbody.hidden = !d
     if (empty.hidden !== !!d) empty.hidden = !!d
     set(main, 'kind', d?.open.kind ?? 'none')
-    if (!d) return
+    if (!d) {
+      // Nothing open: the head keeps no name of what was (offline, nothing of the house stays in the page).
+      if (dtitle.textContent !== '') dtitle.textContent = ''
+      if (dsub.textContent !== '') dsub.textContent = ''
+      if (dmark.dataset.said !== '') { dmark.dataset.said = ''; dmark.replaceChildren() }
+      return
+    }
     const chats = up?.chats
     let title = ''
     let sub = ''
@@ -660,6 +666,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     link = 'offline'
     for (const d of drawn.values()) d.element.remove()
     drawn.clear()
+    callsBadge.textContent = ''
+    callsBadge.hidden = true
     body.hidden = true
     off.hidden = false
     paintTop()
