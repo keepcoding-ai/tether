@@ -86,7 +86,7 @@ export class FNode {
   removeEventListener(type: string, fn: Fn): void { this.listeners.get(type)?.delete(fn) }
   /** How many listeners of each type sit on this node. */
   get listening(): Record<string, number> { return Object.fromEntries([...this.listeners].filter(([, s]) => s.size > 0).map(([t, s]) => [t, s.size])) }
-  focus(): void { doc.activeElement = this }
+  focus(_options?: { preventScroll?: boolean }): void { doc.activeElement = this }
   select(): void {}
   getBoundingClientRect(): { left: number; top: number; bottom: number; height: number } { return { left: 0, top: 0, bottom: 20, height: 20 } }
   scrollIntoView(o: { block: string }): void { this.scrolled.push(o) }

@@ -225,7 +225,7 @@ async function bar(s: Scene): Promise<{ entries(): ContextMenuEntry[]; r: ActsRi
   let r!: ActsRig
   r = await rigOf(s, {
     tabRows: () => tabEntries(r.pane.menuRows()),
-    bar: (o) => { entries = () => o.entries() as ContextMenuEntry[]; return { element: new FNode('button') as never, dispose: run } },
+    bar: (o: { entries(): unknown[] }) => { entries = () => o.entries() as ContextMenuEntry[]; return { element: new FNode('button') as never, dispose: run } },
   } as never)
   return { entries: () => entries(), r }
 }
