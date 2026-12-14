@@ -129,6 +129,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-empty:empty { display: none; }
 .is-empty.with-form { padding-bottom: 8px; }
 .is-fd.is-bn { margin: 0; padding: 0 16px 22px; }
+/* Under the vision, or the line that offers to write it: the same left edge, and nearer to it. */
+.is-sec.vision ~ .is-empty { padding: 10px 4px 22px; }
+.is-sec.vision ~ .is-empty.with-form { padding-bottom: 8px; }
+.is-sec.vision ~ .is-fd.is-bn { padding: 0 4px 22px; }
 
 /* An item: its mark (an icon, or none), what it says in full, and on the right its signs (item-strip.ts): `--is-sw` is their width, one number for the whole tab. */
 .is-it { position: relative; min-width: 0; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }

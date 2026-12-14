@@ -386,11 +386,14 @@ describe('an issue with no vision', () => {
     assert.equal(offer(r).textContent, 'O que kai quer ver quando isto estiver pronto?Escrever a visão')
   })
 
-  test('a closed issue offers nothing, and a newborn one asks only once', async () => {
+  test('a closed issue offers nothing; a newborn one offers it once, with no head', async () => {
     const closed = ready('# Pedido\n\nx')
     closed.close()
     assert.equal(vision(await setupActs(closed)), undefined)
-    assert.equal(vision(await setupActs(new Scene())), undefined)
+    const newborn = await setupActs(new Scene())
+    assert.equal(vision(newborn).querySelector('.is-shd'), null)
+    assert.equal(offer(newborn).textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visãoPedir um rascunho a ana')
+    assert.equal(newborn.el.textContent.split('O que você quer').length, 2, 'one question')
   })
 
   test('"Pedir um rascunho" takes the request, written, to the channel of the issue; nothing is sent', async () => {

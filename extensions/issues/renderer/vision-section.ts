@@ -33,7 +33,7 @@ export interface VisionPorts {
 }
 
 /** What the list knows of the issue's form. */
-export interface VisionForm { /** The small issue, with no heads. */ light: boolean; /** The newborn screen already asks what the person wants. */ asked: boolean }
+export interface VisionForm { /** The small issue, with no heads. */ light: boolean }
 
 /** A topic in the page, as the list keeps its rows. */
 export interface VisionRow { id: string; el: HTMLElement; strip: HTMLElement; sig: string }
@@ -134,7 +134,7 @@ export class VisionSection {
     return [...(this.phrase.hidden ? [] : [this.phrase]), ...this.order.map((t) => t.li)]
   }
 
-  /** The document as it is now; false: there is nothing to show (no vision, and nobody to offer its writing to). Only what changed is written. */
+  /** The document as it is now; false: there is nothing to show (no vision, and a closed issue offers no writing). Only what changed is written. */
   update(doc: IssueDocument, walk: PlanView, shut: boolean, form: VisionForm): boolean {
     this.shut = shut
     const { vision } = visionOf(doc.description)
@@ -160,7 +160,7 @@ export class VisionSection {
     }
     if (!vision) {
       this.clear()
-      if (closed || form.asked) return false
+      if (closed) return false
       // With no head there is nothing to open it by.
       this.body.hidden = shut && !form.light
       this.body.classList.add('solo')

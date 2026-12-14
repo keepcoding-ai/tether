@@ -262,7 +262,7 @@ test('issues turn-on: the person turns Issues on in Extensões; what each restar
     await waitUntil(() => issuesOnDisk(home).length === madeAfterApp + 1, 20_000, 'the issue is created by the new tetherd')
     const madeId = issuesOnDisk(home).find(n => n !== undefined && readFileSync(join(home, 'issues', n, 'ISSUE.md'), 'utf8').includes('Trocar o ícone da barra'))!
     await page.waitForFunction(id => window.__tether.panelIds().includes(`issue:${id}`), madeId, { timeout: 20_000 })
-    await page.waitForSelector('.is-pane .is-bn textarea')
+    await page.waitForSelector('.is-pane .is-v0 [data-vision="edit"]')
     await sleep(500)
     await page.screenshot({ path: join(SHOTS, 'turn-on-after-daemon-restart-dark.png') })
     errors.push(...errs.slice(oldWindow))

@@ -407,7 +407,7 @@ export class Sections implements SectionsPort {
     const els: HTMLElement[] = []
     const keep = new Set<SectionKey>()
     const { vision } = this.o
-    const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light, asked: layout.empty?.field === true }) ?? false
+    const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light }) ?? false
     root.classList.toggle('has-vision', withVision)
     if (vision && withVision) {
       els.push(vision.element)
