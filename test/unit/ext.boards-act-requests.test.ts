@@ -119,4 +119,26 @@ describe('peek and act', () => {
     await assert.rejects(old.ask('act', { issue: 'x', do: 'close' }), (e: { message: string }) => /não traz os atos/.test(e.message))
     for (const d of [...t.disposables, ...old.disposables]) d.dispose()
   })
+
+  test('from afar (remote) only close, reopen, answer, approve, return and tags; the rest is refused before the door; the app is unaffected', async () => {
+    const t = await setup(true)
+    const remote = { client: 'remote', conn: 2 }
+    await t.ask('act', { issue: 'i_0000001', do: 'close' }, remote)
+    await t.ask('act', { issue: 'i_0000001', do: 'reopen' }, remote)
+    await t.ask('act', { issue: 'i_0000001', do: 'answer', item: 'q1', text: 'azul' }, remote)
+    await t.ask('act', { issue: 'i_0000001', do: 'approve', item: 'd1' }, remote)
+    await t.ask('act', { issue: 'i_0000001', do: 'return', item: 'd1', text: 'refaz' }, remote)
+    await t.ask('act', { issue: 'i_0000001', do: 'tags', tags: ['a'] }, remote)
+    assert.deepEqual(t.calls.map((c) => c[0]), ['close', 'reopen', 'resolve', 'approve', 'returnItem', 'set'])
+    t.calls.length = 0
+    const refused = (e: { code?: string; message?: string }): boolean => e.code === 'bad-arg' && /de longe só/.test(e.message ?? '')
+    for (const a of [{ do: 'desk', desk: 'd_1' }, { do: 'owner', owner: 'slot1' }, { do: 'suspend' }, { do: 'resume' }, { do: 'unanswer', item: 'q1' }, { do: 'hibernate' }, {}])
+      await assert.rejects(t.ask('act', { issue: 'i_0000001', ...a }, remote), refused, JSON.stringify(a))
+    assert.deepEqual(t.calls, [], 'nothing reached the door')
+    await t.ask('act', { issue: 'i_0000001', do: 'owner', owner: 'slot1' })
+    await t.ask('act', { issue: 'i_0000001', do: 'unanswer', item: 'q1' })
+    await t.ask('act', { issue: 'i_0000001', do: 'suspend' })
+    assert.deepEqual(t.calls.map((c) => c[0]), ['set', 'resolve', 'suspend'], 'the app still does them all')
+    for (const d of t.disposables) d.dispose()
+  })
 })

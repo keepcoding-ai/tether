@@ -1,6 +1,6 @@
 // Issues, boards and efforts from afar end to end (tether de bolso, item 5): a paired device, through the REAL relay and the
 // real portal, lists issues and reads one; sets a field and answers a question, gets `items.changed` and reads the change;
-// reads a board; lists and reads efforts and answers a decision. Taken `items:write`, the same device is refused 0x03 on an
+// reads a board and moves a card (close, reopen; `owner` refused); lists and reads efforts and answers a decision. Taken `items:write`, the same device is refused 0x03 on an
 // act and still reads. A tetherd of the bench in this process (own home and pipe, the issues, boards and efforts on, the
 // remote's bench switches) and a test device holding a software presence credential. No agent runs.
 // Run alone: node --import ./test/svg-hook.mjs --test --test-concurrency=1 test/e2e/remote.items.test.ts
@@ -235,7 +235,7 @@ describe('issues, boards and efforts from afar end to end, through the real rela
     assert.ok(changes(from, 'issue', issueId) <= 2, `coalesced: ${changes(from, 'issue', issueId)}`)
   })
 
-  test('3. it lists and reads a board and its stages', async () => {
+  test('3. it reads a board and its stages, moves a card by an act and is refused an act of the machine', async () => {
     const boards = await s.request(OP('boards.list'), {})
     assert.equal(boards.status, RES_STATUS.ok, JSON.stringify(boards.body))
     assert.ok((boards.body.boards as { id: string }[]).some((b) => b.id === boardId))
@@ -245,6 +245,22 @@ describe('issues, boards and efforts from afar end to end, through the real rela
     assert.equal(stages.status, RES_STATUS.ok, JSON.stringify(stages.body))
     const all = (stages.body.stages as { issues: { id: string }[] }[]).flatMap((p) => p.issues.map((x) => x.id))
     assert.ok(all.includes(issueId), JSON.stringify(stages.body))
+
+    // The card moves: closed from the board, then back; each move is an items.changed of the issue.
+    const stageNow = async (): Promise<string> => ((await s.request(OP('issues.read'), { issue: issueId })).body.summary as { stage: string }).stage
+    const before = await stageNow()
+    let from = s.events.length
+    const closed = await s.request(OP('boards.act'), { issue: issueId, do: 'close' }, { actId: actId() })
+    assert.deepEqual([closed.status, closed.body.stage], [RES_STATUS.ok, 'closed'], JSON.stringify(closed.body))
+    await until(() => changes(from, 'issue', issueId) >= 1 || undefined, 10_000, 'items.changed of the closed card')
+    assert.equal(await stageNow(), 'closed')
+    from = s.events.length
+    const back = await s.request(OP('boards.act'), { issue: issueId, do: 'reopen' }, { actId: actId() })
+    assert.deepEqual([back.status, back.body.stage], [RES_STATUS.ok, before], JSON.stringify(back.body))
+    await until(() => changes(from, 'issue', issueId) >= 1 || undefined, 10_000, 'items.changed of the reopened card')
+    // Who owns it stays at the machine: refused, and nothing changed.
+    assert.equal((await s.request(OP('boards.act'), { issue: issueId, do: 'owner' }, { actId: actId() })).status, RES_STATUS.badRequest)
+    assert.equal(await stageNow(), before)
   })
 
   test('4. it lists and reads the efforts and answers a decision', async () => {

@@ -179,15 +179,16 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
-    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|issues|efforts)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
-    // Issues and efforts from afar: the person's acts, each the extension's own request of the same name.
-    assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|efforts)\./.test(n))), {
+    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|issues|boards|efforts)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
+    // Issues, boards and efforts from afar: the person's acts, each the extension's own request of the same name.
+    assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|boards|efforts)\./.test(n))), {
       'issues.set': { ext: 'issues', name: 'set' },
       'issues.resolve': { ext: 'issues', name: 'resolve' },
       'issues.approve': { ext: 'issues', name: 'approve' },
       'issues.return': { ext: 'issues', name: 'return' },
       'issues.close': { ext: 'issues', name: 'close' },
       'issues.reopen': { ext: 'issues', name: 'reopen' },
+      'boards.act': { ext: 'boards', name: 'act' },
       'efforts.answer': { ext: 'efforts', name: 'answer' },
     })
     // The Direto from afar: the person's text and her answer, the for-agents extension's own two writes.
@@ -362,7 +363,7 @@ describe('the gate decides by the table alone', () => {
 
   test('issues, boards and efforts (tether de bolso, item 5): items reads, items:write acts, range 0x08, no other family opens them', () => {
     const reads = ['issues.list', 'issues.read', 'issues.activity', 'boards.list', 'boards.read', 'boards.issues', 'boards.more', 'efforts.list', 'efforts.read', 'efforts.activity'] as const
-    const writes = ['issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'efforts.answer'] as const
+    const writes = ['issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'boards.act', 'efforts.answer'] as const
     assert.deepEqual(RANGE_SCOPES[0x08], ['items', 'items:write'])
     const all = OPS.filter(l => l.code >>> 8 === 0x08).map(l => l.name).sort()
     assert.deepEqual(all, [...reads, ...writes].sort(), 'the range holds these lines and no other')
@@ -384,13 +385,13 @@ describe('the gate decides by the table alone', () => {
   test('issues, boards and efforts: no request that creates, removes, takes or gives a path, or holds the screen is reachable', () => {
     const excluded: Record<string, readonly string[]> = {
       issues: ['create', 'attach', 'detach', 'path', 'workflow', 'link', 'desk', 'channel', 'hibernate', 'suspend', 'resume', 'seen', 'plan', 'item', 'ask', 'deliver', 'block'],
-      boards: ['create', 'remove', 'set', 'folders', 'watch', 'unwatch', 'peek', 'act', 'hand', 'hands', 'handstate', 'choice'],
+      boards: ['create', 'remove', 'set', 'folders', 'watch', 'unwatch', 'peek', 'hand', 'hands', 'handstate', 'choice'],
       efforts: ['create', 'set', 'write', 'owner', 'close', 'reopen', 'tag', 'ask', 'edit_decision', 'unanswer', 'note', 'labels', 'label', 'unlabel', 'attach', 'rename_attachment', 'path', 'detach', 'code_add', 'code_set', 'code_remove', 'code', 'code_probe', 'code_many', 'check'],
     }
     for (const [ext, names] of Object.entries(excluded)) for (const name of names) assert.equal(remoteMayRequest(ext, name), false, `${ext}/${name}: never from afar`)
     const reached = REMOTE_EXT_PAIRS.filter(p => p.ext === 'issues' || p.ext === 'boards' || p.ext === 'efforts').map(p => `${p.ext}/${p.name}`).sort()
     assert.deepEqual(reached, [
-      'boards/issues', 'boards/list', 'boards/more', 'boards/read',
+      'boards/act', 'boards/issues', 'boards/list', 'boards/more', 'boards/read',
       'efforts/activity', 'efforts/answer', 'efforts/list', 'efforts/read',
       'issues/activity', 'issues/approve', 'issues/close', 'issues/list', 'issues/read', 'issues/reopen', 'issues/resolve', 'issues/return', 'issues/set',
     ])
