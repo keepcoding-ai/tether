@@ -80,7 +80,9 @@ export function panesOfLayout(n: MiniNode): MiniPane[] {
 // ---------- the tree ----------
 
 export interface TreeInput {
-  drawer: { frames: { id: string; view: FrameViewJSON }[] }
+  drawer: { name?: string; frames: { id: string; view: FrameViewJSON }[] }
+  /** The other drawers (each is a desk of its own, by its desk id), after the first. */
+  moreDrawers?: { id: string; name: string; frames: { id: string; view: FrameViewJSON }[] }[]
   /** The frames pads offered as destinations (the current desk's desk pad, the global pad). */
   pads?: { id: string; name: string; icon: string; frames: { id: string; view: FrameViewJSON }[] }[]
   desks: { id: string; name: string; color: DeskHue; frames: { id: string; view: FrameViewJSON }[] }[]
@@ -96,7 +98,8 @@ export function buildTree(input: TreeInput): ScopeModel[] {
     return { id: f.id, name: `Quadro ${i + 1}`, layout, panes: panesOfLayout(layout) }
   }).filter(f => f.panes.length > 0) // an empty desk's placeholder frame is no destination: the desk's edges are
   return [
-    { id: DRAWER_SCOPE, kind: 'drawer', name: 'Gaveta', current: input.currentDesk === DRAWER_SCOPE, frames: frames(input.drawer.frames) },
+    { id: DRAWER_SCOPE, kind: 'drawer', name: input.drawer.name ?? 'Gaveta', current: input.currentDesk === DRAWER_SCOPE, frames: frames(input.drawer.frames) },
+    ...(input.moreDrawers ?? []).map(d => ({ id: d.id, kind: 'drawer' as const, name: d.name, current: d.id === input.currentDesk, frames: frames(d.frames) })),
     ...(input.pads ?? []).map(p => ({ id: p.id, kind: 'pad' as const, name: p.name, icon: p.icon, current: false, frames: frames(p.frames) })),
     ...input.desks.map(d => ({ id: d.id, kind: 'desk' as const, name: d.name, color: d.color, current: d.id === input.currentDesk, frames: frames(d.frames) })),
   ]
@@ -170,12 +173,12 @@ export interface TreeStart { sel: { scope: string; frameId: string | undefined }
 /**
  * Opened from a menu: the source's frame selected, everything expanded while the tree is short, else the source's scope
  * and the current desk. Opened by dropping a pane on a desk of the strip (`target`): that desk alone, expanded, its first
- * frame selected (the desk itself when it has none); the full tree, when asked for, has it expanded too. A target that is
- * not a desk of the tree opens the usual way.
+ * frame selected (the desk itself when it has none); the full tree, when asked for, has it expanded too. The target is any
+ * desk of the tree (a queue desk, a drawer, a system desk such as the Browser); a pad's scope opens the usual way.
  */
 export function treeStart(scopes: readonly ScopeModel[], source: MoveSource, target?: string): TreeStart {
   const open = scopes.reduce((n, s) => n + s.frames.length, 0) <= OPEN_ALL_FRAMES ? scopes.map(s => s.id) : [source.scope, ...scopes.filter(s => s.current).map(s => s.id)]
-  const desk = target === undefined ? undefined : scopes.find(s => s.id === target && s.kind === 'desk')
+  const desk = target === undefined ? undefined : scopes.find(s => s.id === target && s.kind !== 'pad')
   if (!desk) return { sel: { scope: source.scope, frameId: source.frameId }, open, focus: undefined }
   return { sel: { scope: desk.id, frameId: desk.frames[0]?.id }, open: open.includes(desk.id) ? open : [...open, desk.id], focus: desk.id }
 }
