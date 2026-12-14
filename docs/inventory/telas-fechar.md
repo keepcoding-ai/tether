@@ -7,6 +7,7 @@ Levantamento em `app/renderer` e `extensions/*` (todo `<dialog>`, cartão e caix
 | Tela | Arquivo | X | Atalho |
 |---|---|---|---|
 | Paleta de comandos e "Ir para…" (quick-open) | `app/renderer/index.html` (`#palette-close`), `palette.ts` | sim (era só o chip; `.pal-x` agora) | Esc, Ctrl+P, Ctrl+Shift+P |
+| Gavetas e mesas de sistema (popup com o chip da tecla, ex.: F3) | `app/renderer/desk-set.ts` (`.popup-x`), `main.ts` (`popupCloseIcon`) | sim (era só o chip e o "‹ voltar"; o ✕ fica ao lado do chip e fecha pelo mesmo caminho do voltar) | a tecla do chip (F1…F4, Ctrl+`), Esc |
 | Seletor da porta (juntar ao canal, dar a guia…) | `app/renderer/door/picker.ts` (`.pk-x`) | sim (era só o chip; fecha o cartão todo, como a margem) | Esc volta um passo e, no fim, fecha |
 | Cartão do quickview / Espiar (grande e acoplado) | `app/renderer/peek.ts` (`peek-close`, `qv-close`) | sim | Esc (no terminal, o Esc é do agente), Ctrl+` |
 | Novo painel | `app/renderer/index.html` (`btn-new-close`) | sim | Esc |
@@ -29,4 +30,4 @@ Levantamento em `app/renderer` e `extensions/*` (todo `<dialog>`, cartão e caix
 
 Fora da lista de propósito: a dica da segunda tecla do acorde (`chord-pill.ts`, "Esc cancela") não é tela, é uma pílula que some sozinha; os menus de contexto e o `quick-menu.ts` são popovers que fecham ao clicar fora.
 
-Prova: `test/e2e/app.close-buttons.test.ts` abre a paleta (Ctrl+P e Ctrl+Shift+P) e o cartão do quickview e fecha cada um pelo X; `test/e2e/app.door-picker.test.ts` fecha o seletor pelo `.pk-x`.
+Prova: `test/e2e/app.close-buttons.test.ts` abre a paleta (Ctrl+P e Ctrl+Shift+P), a gaveta (popup do chip da tecla) e o cartão do quickview e fecha cada um pelo X; `test/e2e/app.door-picker.test.ts` fecha o seletor pelo `.pk-x`.
