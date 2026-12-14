@@ -3,7 +3,7 @@
 // namespaces: a refusal with a `code` is the verb's error result, the same on both exits; a caller without the proof of identity
 // runs the same and leaves marked `proven: false`. The arguments are `ARGS` of schema.ts: the input schema is derived from it
 // (json-schema.ts), and each call is read by `readArgs`, so no argument is defined twice. Each act answers briefly: what changed,
-// issue#N and the ids it touched, never the plan.
+// #N and the ids it touched, never the plan.
 import { slotTitle } from '../../../app/shared/agent-info.ts'
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -11,7 +11,7 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
-import { STAGE_MANY, STAGE_NAME } from '../words.ts'
+import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
@@ -36,7 +36,7 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
   run(ctx: ops.IssuesCtx, by: Who, args: ArgsOf<N>): Promise<VerbResult>
 }
 
-const REF = 'The issue: its number (`12`, `#12`, `issue#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
+const REF = 'The issue: its number (`12`, `#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
 const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable) and a number.'
 const PAUSE_DOCS = {
   issue: REF, filter: 'Instead of one issue: the same filter as `issues_list` (at least one criterion). All it matches are paused and share one batch.',
@@ -55,7 +55,7 @@ const ENTRIES_IN_TEXT = 4
 /** The last line of an answer that makes the caller the owner: the role comes with the issue. */
 const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
 
-const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
+const named = (s: Pick<Summary, 'number' | 'id'>): string => `${issueNo(s.number)} (${s.id})`
 
 /** What an act answers: what changed (the activity's own words), the items it touched, the revision. */
 function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: string): VerbResult {
@@ -79,11 +79,11 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: s
 function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
   const only = o.outcomes.length === 1 && o.batch === undefined && o.refused.length === 0 ? o.outcomes[0]! : undefined
   if (only) return answer(only, { took: o.took })
-  const taken = o.outcomes.filter((x) => x.acted).map((x) => `issue#${x.summary.number}`)
+  const taken = o.outcomes.filter((x) => x.acted).map((x) => `${issueNo(x.summary.number)}`)
   const lines = [
     `${o.took} ${o.took === 1 ? 'issue' : 'issues'} ${done}${o.batch ? ` no lote ${o.batch}` : ''}${taken.length > 0 ? `: ${taken.slice(0, IDS_IN_TEXT).join(', ')}${taken.length > IDS_IN_TEXT ? ` e mais ${taken.length - IDS_IN_TEXT}` : ''}` : ''}.`,
     ...o.skipped > 0 ? [`${o.skipped} já estavam assim e ficaram como estavam.`] : [],
-    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `issue#${r.number}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
+    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `${issueNo(r.number)}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
     ...o.batch ? [`Para desfazer o lote: issues_resume ${JSON.stringify({ batch: o.batch })}.`] : [],
   ]
   return ok(lines.join('\n'), {
@@ -101,7 +101,7 @@ const rowOf = (s: Summary): Record<string, unknown> => ({
 
 function listLine(s: Summary): string {
   const bits = [STAGE_NAME[s.stage], `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
-  return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
+  return `${issueNo(s.number)} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
 function listAnswer(page: ListPage): VerbResult {
@@ -148,7 +148,7 @@ async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise
   // The plain read is what an owner makes when it comes back (after a compaction): the role comes with it.
   if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
-  return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
+  return ok(`${issueNo(doc.summary.number)} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
 
 // ---- the verbs ---------------------------------------------------------------------------------
@@ -179,7 +179,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: {
       pause: 'Only paused ones: `suspended`, `hibernated` or `any` (both). Hibernated issues are left out of the default list and counts; this asks for them.', batch: 'Only the ones a single call with a filter paused: the batch id it answered.',
       canReturn: 'true: only paused ones that may come back now (the issue they wait for closed, or their date passed); false: paused ones that may not.',
-      text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
+      text: 'Words that all appear in the title, tags, owner or number (`#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
       owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.', desk: 'Only those that live in this desk: its id.', workflow: 'Only those that follow this shared workflow: its id (open and closed ones).',
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
     },
@@ -402,7 +402,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['issue', 'item'],
     async run(ctx, _by, a) {
       const l = await ops.linkTo(ctx, a)
-      return ok(`${l.url} (issue#${l.number}${l.item ? ` ${l.item}` : ''})`, l)
+      return ok(`${l.url} (${issueNo(l.number)}${l.item ? ` ${l.item}` : ''})`, l)
     },
   }),
 ]
@@ -417,7 +417,7 @@ export const INSTRUCTIONS = [
   'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
   'The owner answers for the issue from start to end: it writes what the person wants, the deliverables with how to check them and the plan,',
   'hands out the work (to the panes of its desk, or to its own subagents), checks it itself, keeps the issue true at every step and closes it once approved.',
-  'Never put a secret in an issue.',
+  'Say `#16` to the person. Never put a secret in an issue.',
 ].join('\n')
 
 // ---- registration ------------------------------------------------------------------------------

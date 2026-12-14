@@ -4,7 +4,7 @@
 // Pure: it takes the document as the screen's `read` gives it.
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, planStateCount } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
@@ -147,7 +147,7 @@ export function itemText(doc: IssueDocument, id: string): string {
   if (v) return `${devLine(v)}\npor ${v.byName} em ${day(v.at)}`
   const view = derivePlan(doc.plan)
   const at = view.at.get(id)
-  if (at === undefined) return `${id}: não existe na issue#${doc.summary.number}; veja os ids com \`read\``
+  if (at === undefined) return `${id}: não existe na issue ${issueNo(doc.summary.number)}; veja os ids com \`read\``
   const n = view.nodes[at]!
   const where = n.item.parent ? ` · dentro de ${n.item.parent}` : ''
   return `${planBranch(view, at, n.end, n.depth, SECTION_LINES, true).join('\n')}\n(${PLAN_STATE_NAME[n.state]}${where}; por ${n.item.byName} em ${day(n.item.at)})`
@@ -166,7 +166,7 @@ export interface ReadExtras { desk?: string; pause?: string; /** "modelo X. Mudo
 
 const DAY_MS = 86_400_000
 
-/** "suspensa por Ana há 3 dias: motivo; volta quando issue#5 fechar; pode voltar". `backIssue` is how the issue it waits for is named (its number). */
+/** "suspensa por Ana há 3 dias: motivo; volta quando #5 fechar; pode voltar". `backIssue` is how the issue it waits for is named (its number). */
 export function pauseLine(pause: NonNullable<Summary['pause']>, backIssue: string | undefined, now: number): string {
   const days = Math.max(0, Math.floor((now - Date.parse(pause.at)) / DAY_MS))
   const ago = days === 0 ? 'hoje' : `há ${say(days, 'dia', 'dias')}`
@@ -179,7 +179,7 @@ export function pauseLine(pause: NonNullable<Summary['pause']>, backIssue: strin
 function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
   const s = doc.summary
   const lines = [
-    `issue#${s.number} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
+    `${issueNo(s.number)} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
     `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · encerrada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
     ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
@@ -274,7 +274,7 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
     ...workflowLines(doc, extras, true),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
     ...attachmentLines(doc.attachments),
-    `(issue#${s.number}, rev ${doc.rev})`,
+    `(${issueNo(s.number)}, rev ${doc.rev})`,
   ].join('\n')
 }
 

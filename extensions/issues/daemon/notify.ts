@@ -8,6 +8,7 @@ import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import type { DeliveryMessage, DoorDelivery } from '../../../src/daemon/door/types.ts'
 import { noticesOf, type NoticeFacts } from '../rules.ts'
 import type { ActivityEntry, Issue } from '../schema.ts'
+import { issueNo } from '../words.ts'
 
 export type DeliveryPort = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
 
@@ -61,10 +62,10 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
       const body = [...all.dropped > 0 ? [droppedLine(all.dropped)] : [], ...all.lines].join('\n')
       const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body })
       if (receipt.state === 'queued') waiting.set(slot, { ...all, receipt: receipt.id })
-      else if (receipt.state === 'dropped') log(`issues: o aviso da issue#${issue.number} (${issue.id}) não chegou ao painel ${slot}: ele não existe mais`)
+      else if (receipt.state === 'dropped') log(`issues: o aviso da ${issueNo(issue.number)} (${issue.id}) não chegou ao painel ${slot}: ele não existe mais`)
     } catch (e) {
       waiting.set(slot, all)
-      log(`issues: o aviso da issue#${issue.number} (${issue.id}) ao painel ${slot} falhou: ${(e as Error | null)?.message ?? String(e)}; as linhas vão com o próximo aviso dele`)
+      log(`issues: o aviso da ${issueNo(issue.number)} (${issue.id}) ao painel ${slot} falhou: ${(e as Error | null)?.message ?? String(e)}; as linhas vão com o próximo aviso dele`)
     }
   }
 
