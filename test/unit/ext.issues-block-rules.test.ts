@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  attachHead, attachLine, attachLink, attachSummary, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -55,6 +55,51 @@ describe('where the cursor is and what a pasted image becomes', () => {
   })
 })
 
+describe('the attachments: order, "mais N", the gestures and the tip', () => {
+  const at = (name: string, day: number) => ({ name, size: 1, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00` })
+  const ev = (init: object = {}) => ({ button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init })
+
+  test('the newest first; a file with no readable time goes last; equals keep the folder order', () => {
+    const list = [at('a', 3), { name: 'z', size: 1, at: 'x' }, at('b', 9), at('c', 3)]
+    assert.deepEqual(attachOrder(list).map((a) => a.name), ['b', 'a', 'c', 'z'])
+  })
+
+  test('up to six all show; seven or more show five and "mais N"; opened, all show', () => {
+    assert.deepEqual(attachSplit(6, false), { shown: 6, hidden: 0 })
+    assert.deepEqual(attachSplit(7, false), { shown: 5, hidden: 2 })
+    assert.deepEqual(attachSplit(12, false), { shown: 5, hidden: 7 })
+    assert.deepEqual(attachSplit(7, true), { shown: 7, hidden: 0 })
+    assert.equal(attachMoreText(2, false), 'mais 2')
+    assert.equal(attachMoreText(0, true), 'Só os mais recentes')
+  })
+
+  test('the gestures are the app\'s table, and the plain click peeks', () => {
+    assert.equal(attachGesture(ev(), false), 'peek')
+    assert.equal(attachGesture(ev({ ctrlKey: true }), false), 'open')
+    assert.equal(attachGesture(ev({ ctrlKey: true, altKey: true }), false), 'peek')
+    assert.equal(attachGesture(ev({ ctrlKey: true, shiftKey: true }), false), 'view')
+    assert.equal(attachGesture(ev({ button: 1 }), false), 'external')
+    assert.equal(attachGesture(ev({ metaKey: true }), true), 'open', 'Cmd on a Mac')
+    assert.equal(attachGesture(ev({ ctrlKey: true }), true), undefined, 'Ctrl on a Mac is the right click')
+    assert.equal(attachGesture(ev({ shiftKey: true }), false), undefined)
+    assert.equal(attachGesture(ev({ button: 2 }), false), undefined)
+  })
+
+  test('what has no preview opens through the app\'s plain open; the rest keeps the gesture', () => {
+    assert.deepEqual(['a.zip', 'dados.XLSX', 'a.pdf'].map(hasPreview), [false, false, false])
+    assert.deepEqual(['a.md', 'print.png', 'Makefile', 'x.ts'].map(hasPreview), [true, true, true, true])
+    assert.equal(howFor('peek', false), 'open')
+    assert.equal(howFor('external', false), 'open')
+    assert.equal(howFor('peek', true), 'peek')
+  })
+
+  test('the tip: name and size, then a line per gesture; with no preview, two lines', () => {
+    assert.equal(attachTip('r.md', '2 KB', false), 'r.md · 2 KB\nClique: espiar\nCtrl+clique: abrir em guia\nCtrl+Shift+clique: visualizar\nbotão do meio: abrir fora do tether')
+    assert.match(attachTip('r.md', '2 KB', true), /Cmd\+clique: abrir em guia\nCmd\+Shift\+clique: visualizar/)
+    assert.equal(attachTip('a.zip', '1 MB', false), 'a.zip · 1 MB\nSem prévia no tether\nClique: abrir fora do tether')
+  })
+})
+
 describe('the attachments as the section reads them', () => {
   test('a row: name, size, who and when; the signature changes with any of them', () => {
     const now = Date.parse('2026-12-12T15:00:00')
@@ -65,8 +110,8 @@ describe('the attachments as the section reads them', () => {
   })
 
   test('the head counts, and a refusal says its sentence after what went in', () => {
-    assert.equal(attachHead(1), '1 arquivo')
-    assert.equal(attachHead(3), '3 arquivos')
+    assert.equal(attachHead(1), '1')
+    assert.equal(attachHead(3), '3')
     assert.equal(attachSummary(2, []), undefined)
     assert.equal(attachSummary(1, ['.env: arquivo com nome de segredo.']), '1 anexado. .env: arquivo com nome de segredo.')
     assert.equal(attachSummary(0, ['a: x', 'b: y']), 'a: x b: y')

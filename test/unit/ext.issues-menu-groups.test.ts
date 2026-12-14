@@ -33,7 +33,7 @@ const TODAYS_IDS = [
   'issues.desk-move', 'issues.desk-out', 'issues.suspend', 'issues.hibernate', 'issues.resume', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', 'issues.attach',
   'issues.copy-link', 'issues.activity', 'issues.close', 'issues.reopen', 'issues.discuss', 'issues.discuss-other', 'issues.flip', 'issues.description',
   'issues.channel-go', 'issues.channel-tie:c1', 'issues.discuss-in:c1', 'issues.discuss-agent:a1', 'issues.discuss-none', 'issues.discuss-more', 'issues.discuss-agents',
-  'issues.resolve', 'issues.approve', 'issues.return', 'issues.mark', 'issues.edit', 'issues.remove', 'issues.attach-open', 'issues.attach-folder', 'issues.attach-out',
+  'issues.resolve', 'issues.approve', 'issues.return', 'issues.mark', 'issues.edit', 'issues.remove', 'issues.attach-peek', 'issues.attach-open', 'issues.attach-view', 'issues.attach-external', 'issues.attach-folder', 'issues.attach-out',
   'issues.block-write', 'issues.block-toggle', 'issues.block-edit', 'issues.talk-create', 'issues.talk-more', 'issues.talk-in:c1',
   'issues.pad-answer', 'issues.pad-reopen', 'issues.pad-open-tab', 'issues.pad-new', 'issues.pad-wf-new', 'issues.pad-wf-rename', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove',
   'issues.wf-row-apply', 'issues.batch-desk-none', 'issues.batch-desk-d1', 'issues.list', 'issues.pad-by-x', 'issues.pad-order-x',

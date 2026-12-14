@@ -3,6 +3,7 @@
 import { sizeLabel } from '../../channels/attachments.ts'
 import { contentName, isImageType } from '../../efforts/paste-rules.ts'
 import type { IssueAttachment } from '../schema.ts'
+import { EXTERNAL_HINT, linkGesture, openHint, viewHint, type LinkGestureEvent, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { whenText } from './view-rules.ts'
 
 /** The sign on a row that has a block: its words say what the next press does. */
@@ -70,15 +71,68 @@ export function attachSummary(done: number, refused: readonly string[]): string 
   return `${done > 0 ? `${done} anexado${done > 1 ? 's' : ''}. ` : ''}${refused.join(' ')}`
 }
 
-export interface AttachLine { name: string; size: string; who: string; when: string; sig: string }
+export interface AttachLine { name: string; size: string; who: string; whoId: string; when: string; whenShort: string; sig: string }
+
+/** The short time of a row: the hour for today, else the day ("ontem", "12 dez"). */
+const shortWhen = (when: string): string => (/^hoje/.test(when) ? when.slice(6) : (when.split(',')[0] ?? when))
 
 /** One attachment as its row reads: name, size, who put it (empty for a file put there by hand), and when. */
 export function attachLine(a: IssueAttachment, now: number): AttachLine {
   const who = a.byName ?? ''
+  const whoId = a.by ?? ''
   const size = sizeLabel(a.size)
   const when = whenText(a.at, now)
-  return { name: a.name, size, who, when, sig: `${a.name}|${a.size}|${a.at}|${who}` }
+  return { name: a.name, size, who, whoId, when, whenShort: shortWhen(when), sig: `${a.name}|${a.size}|${a.at}|${whoId}|${who}|${when}` }
 }
 
-/** The head's count and words for the attachments section. */
-export const attachHead = (count: number): string => (count === 1 ? '1 arquivo' : `${count} arquivos`)
+/** The head's count: the number alone ("Anexos" is the title). */
+export const attachHead = (count: number): string => String(count)
+
+/** The newest first (a file with no readable time goes last, the folder's order kept among equals). */
+export function attachOrder(list: readonly IssueAttachment[]): IssueAttachment[] {
+  const t = (a: IssueAttachment): number => { const n = Date.parse(a.at); return Number.isNaN(n) ? -Infinity : n }
+  return list.map((a, i) => ({ a, i })).sort((x, y) => (t(y.a) === t(x.a) ? x.i - y.i : t(y.a) > t(x.a) ? 1 : -1)).map((x) => x.a)
+}
+
+/** Up to ATTACH_SHOWN + 1 attachments all show; one more and the list shows ATTACH_SHOWN and a "mais N" line. */
+export const ATTACH_SHOWN = 5
+
+/** How many rows are drawn and how many wait behind "mais N" (0 when all show: few, or the list was opened). */
+export function attachSplit(count: number, all: boolean): { shown: number; hidden: number } {
+  if (all || count <= ATTACH_SHOWN + 1) return { shown: count, hidden: 0 }
+  return { shown: ATTACH_SHOWN, hidden: count - ATTACH_SHOWN }
+}
+
+/** The words of the "mais N" line. */
+export const attachMoreText = (hidden: number, all: boolean): string => (all ? 'Só os mais recentes' : `mais ${hidden}`)
+
+// ---- what a click on a name does --------------------------------------------------------------
+
+/** Kinds the app opens only outside the tether (it shows text and images; the rest goes to the system's program, which refuses what would run). */
+const NO_PREVIEW = new Set(['pdf', 'zip', '7z', 'gz', 'tgz', 'tar', 'rar', 'xlsx', 'xls', 'xlsm', 'docx', 'doc', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'exe', 'msi', 'dll', 'bin', 'iso', 'dmg', 'mp3', 'wav', 'mp4', 'mov', 'avi', 'mkv', 'webm', 'ttf', 'otf', 'woff', 'woff2', 'sqlite', 'db'])
+
+/** Whether the app shows this file in a quick view or a tab (text and images); false means it opens outside the tether. */
+export function hasPreview(name: string): boolean {
+  const i = name.lastIndexOf('.')
+  return i < 0 || !NO_PREVIEW.has(name.slice(i + 1).toLowerCase())
+}
+
+/** The app's way of opening for a gesture on a file: with no preview there is one thing to ask, the app's `open` (it hands the file to the system's program and refuses what would run). */
+export function howFor(how: LinkHow, preview: boolean): LinkHow { return preview ? how : 'open' }
+
+/** What a mouse event on the name asks for: the app's table, plus the plain click that peeks. Undefined when the event is no gesture of ours. */
+export function attachGesture(ev: LinkGestureEvent, mac: boolean): LinkHow | undefined {
+  const act = linkGesture(ev, { mac })
+  if (act === 'menu') return undefined
+  if (act !== undefined) return act
+  const plain = ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey
+  return plain ? 'peek' : undefined
+}
+
+/** The tooltip of the name: the file and its size, then one line per gesture. */
+export function attachTip(name: string, size: string, mac: boolean): string {
+  const head = size ? `${name} · ${size}` : name
+  return hasPreview(name)
+    ? [head, 'Clique: espiar', `${openHint(mac)}: abrir em guia`, `${viewHint(mac)}: visualizar`, `${EXTERNAL_HINT}: abrir fora do tether`].join('\n')
+    : [head, 'Sem prévia no tether', 'Clique: abrir fora do tether'].join('\n')
+}

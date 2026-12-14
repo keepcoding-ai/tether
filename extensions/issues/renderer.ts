@@ -5,7 +5,7 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
-import { openLink } from '../../app/renderer/link-open.ts'
+import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -249,7 +249,8 @@ export function activate(ui: TetherUi): Disposable[] {
     files: {
       pickFile: () => window.tether.pickFile(),
       pathOf: (file) => window.tether.pathForFile(file),
-      open: (path) => { openLink({ kind: 'file', path, isDirectory: false }, { how: 'open' }) },
+      mac: IS_MAC,
+      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how }) },
       openFolder: (path) => ui.shell.openPath(path),
     },
     saved: () => { ui.layout.scheduleSave() },

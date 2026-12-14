@@ -9,7 +9,8 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
-import { AttachSection } from './attachments.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { AttachSection, trackFileDrag } from './attachments.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
@@ -92,7 +93,7 @@ export interface IssueHost {
   /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
   editors?: { slot: EditorSlot; factory: EditorFactory }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
-  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
+  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string, how: LinkHow): void; mac?: boolean; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
   headMenu?(x: number, y: number, rows: readonly ActMenuEntry[]): void
   /** The app's "Mover…" of a pane (`ui.panes.move`); absent, the menu has no such row. */
@@ -981,25 +982,16 @@ export class IssuePane {
     const f = h.files
     if (!f) return
     this.attach = new AttachSection({
-      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path) => { f.open(path) },
+      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path, how) => { f.open(path, how) }, mac: f.mac === true,
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
       openFolder: (path) => f.openFolder(path), strips: this.strips, onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
-      folded: () => this.folds['s:files'] ?? true,
-      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? true) }; this.keep(); this.attach?.refold() },
+      folded: () => this.folds['s:files'] ?? false,
+      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold() },
     })
     this.element.append(this.attach.element)
-    // Files dropped on the tab are attached; one listener of each kind for the whole tab.
-    const isFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-    const over = (e: Event): void => { if (isFiles(e as DragEvent)) e.preventDefault() }
-    const drop = (e: Event): void => {
-      const ev = e as DragEvent
-      if (!isFiles(ev)) return
-      ev.preventDefault()
-      ev.stopPropagation()
-      void this.attach?.take(Array.from(ev.dataTransfer?.files ?? []))
-    }
-    this.element.addEventListener('dragover', over)
-    this.element.addEventListener('drop', drop)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+    // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
+    const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
+    this.subs.push({ dispose: untrack })
   }
 
   // ---- the vision ----------------------------------------------------------------------------
