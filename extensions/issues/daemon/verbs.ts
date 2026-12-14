@@ -51,10 +51,13 @@ const IDS_IN_TEXT = 8
 const IDS_IN_DATA = 50
 const ENTRIES_IN_TEXT = 4
 
+/** The last line of an answer that makes the caller the owner: the role comes with the issue. */
+const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+
 const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
 
 /** What an act answers: what changed (the activity's own words), the items it touched, the revision. */
-function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbResult {
+function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: string): VerbResult {
   const { summary: s } = o
   const items = o.items.map((i) => i.id)
   const entries = o.entries.slice(0, ENTRIES_IN_TEXT).map((e) => cut(oneLine(e.text), 200))
@@ -63,6 +66,7 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbRes
     `${named(s)} · rev ${o.rev}: ${changed}.`,
     ...items.length > 0 ? [`Itens: ${items.slice(0, IDS_IN_TEXT).join(', ')}${items.length > IDS_IN_TEXT ? ` e mais ${items.length - IDS_IN_TEXT}` : ''}.`] : [],
     ...o.removed.length > 0 ? [`Tirados: ${o.removed.join(', ')}.`] : [],
+    ...tail ? [tail] : [],
   ]
   return ok(lines.join('\n'), {
     issue: s.id, number: s.number, stage: s.stage, rev: o.rev, acted: o.acted, items: items.slice(0, IDS_IN_DATA), ...items.length > IDS_IN_DATA ? { itemsMore: items.length - IDS_IN_DATA } : {},
@@ -162,7 +166,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['title'],
     async run(ctx, by, a) {
       const o = await ops.createIssue(ctx, by, a)
-      return answer(o, { url: issueUrl(o.summary.id) })
+      return answer(o, { url: issueUrl(o.summary.id) }, o.summary.owner === by.id ? CONDUCTOR_LINE : undefined)
     },
   }),
   verb({
@@ -201,7 +205,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },
     positional: ['issue'],
-    async run(ctx, by, a) { return answer(await ops.setProperties(ctx, by, a)) },
+    async run(ctx, by, a) {
+      const o = await ops.setProperties(ctx, by, a)
+      return answer(o, {}, o.summary.owner === by.id && o.entries.some((e) => e.act === 'owner') ? CONDUCTOR_LINE : undefined)
+    },
   }),
   verb({
     name: 'channel',
@@ -402,7 +409,11 @@ export const INSTRUCTIONS = [
   'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
   'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
   'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
-  'Never put a secret in an issue. The skill `issue` has the step by step.',
+  'The owner of an issue is its conductor: it answers for the issue from start to end and closes it once approved.',
+  'It writes what the person wants, the deliverables with how to check them and the plan, and hands out the work (to the panes of its desk, or to its own subagents).',
+  'It checks the work itself and keeps the issue true at every step.',
+  'When you own an issue, load the skill `conduct-issue` before anything else; the skill `issue` is the manual of the tools.',
+  'Never put a secret in an issue.',
 ].join('\n')
 
 // ---- registration ------------------------------------------------------------------------------

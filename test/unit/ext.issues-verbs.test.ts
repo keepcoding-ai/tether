@@ -82,14 +82,35 @@ describe('the input schemas come from ARGS', () => {
     assert.throws(() => jsonSchemaOf(z.date()), /ZodDate/)
   })
 
-  test('the plan verb carries the outline format, and the door instructions are 3 to 5 short lines that do not push', () => {
+  test('the plan verb carries the outline format, and the door instructions are a few short lines that do not push', () => {
     const plan = ISSUE_VERBS.find((v) => v.name === 'plan')!
     assert.ok(plan.description.includes(OUTLINE_HELP))
     const ls = INSTRUCTIONS.split('\n')
-    assert.ok(ls.length >= 3 && ls.length <= 5, `${ls.length} lines`)
+    assert.ok(ls.length >= 3 && ls.length <= 8, `${ls.length} lines`)
     assert.ok(ls.every((l) => l.length <= 170), 'short')
     assert.match(INSTRUCTIONS, /only when the person asks/)
     assert.doesNotMatch(INSTRUCTIONS, /WITHOUT BEING ASKED|ALWAYS|MUST/)
+  })
+
+  test('the door instructions say the owner is the conductor and name the skill conduct-issue before the skill issue', () => {
+    assert.match(INSTRUCTIONS, /The owner of an issue is its conductor: it answers for the issue from start to end and closes it once approved/)
+    assert.match(INSTRUCTIONS, /When you own an issue, load the skill `conduct-issue` before anything else; the skill `issue` is the manual of the tools/)
+    assert.ok(INSTRUCTIONS.indexOf('conduct-issue') < INSTRUCTIONS.lastIndexOf('`issue`'))
+  })
+
+  test('the answer of create (to its owner) and of set (giving the issue to the caller) ends with the line of the conductor; nobody else gets it', async () => {
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const { call } = await bench()
+    const mine = await call('create', { title: 'A' })
+    assert.equal(lines(mine).at(-1), LINE)
+    const given = await call('create', { title: 'B', owner: 'bia' })
+    assert.doesNotMatch(given.text, /conduct-issue/)
+    const toMe = await call('set', { issue: 2, owner: 'ana' })
+    assert.equal(lines(toMe).at(-1), LINE)
+    const toOther = await call('set', { issue: 1, owner: 'bia' })
+    assert.doesNotMatch(toOther.text, /conduct-issue/)
+    const retitle = await call('set', { issue: 2, title: 'B2' })
+    assert.doesNotMatch(retitle.text, /conduct-issue/)
   })
 })
 
