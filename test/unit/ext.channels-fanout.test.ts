@@ -677,4 +677,22 @@ describe('channels fan-out (H2)', () => {
     await doorApi.attention.unroute(g)
     await doorApi.slots.forget(g)
   })
+
+  test('system.say forAgent: the record keeps the body alone, the agent addressed gets the instruction after it, no `to` adds nothing', async () => {
+    const o = await running('fora-sis-dono')
+    const a = await running('fora-sis-par')
+    const id = await channel(o, 'sistema')
+    await addMember(id, a)
+    const said = await ch.system.say(id, { body: '#9 ligada a este canal por ana.', to: a, forAgent: 'Leia com issues_read.', by: USER })
+    assert.ok(said.ok, JSON.stringify(said))
+    assert.equal(said.line.body, '#9 ligada a este canal por ana.')
+    assert.ok((await ch.store.history(id)).some((l) => l.body === '#9 ligada a este canal por ana.'), 'the record is clean')
+    assert.ok(!(await ch.store.history(id)).some((l) => l.body.includes('issues_read')), 'the instruction is never recorded')
+    const got = (await inbox(a)).find((m) => m.body.startsWith('#9 ligada'))!
+    assert.ok(got.body.startsWith('#9 ligada a este canal por ana. Leia com issues_read.'), got.body)
+    const bare = await ch.system.say(id, { body: '#9 saiu', forAgent: 'Leia com issues_read.', by: USER })
+    assert.ok(bare.ok && bare.receipt === undefined)
+    assert.ok(!(await inbox(a)).some((m) => m.body.includes('#9 saiu') && m.body.includes('issues_read')), 'no `to`: ignored')
+    assert.ok(!(await ch.store.history(id)).some((l) => l.body.includes('issues_read')))
+  })
 })

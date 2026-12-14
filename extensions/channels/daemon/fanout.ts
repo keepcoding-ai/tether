@@ -393,9 +393,10 @@ export interface SystemGestures {
   /**
    * One line spoken by the tether itself (from `tether`, role `system`, a `message`). With `to` (a member: 'not-member') it is
    * addressed to it and delivered to it alone; without, it is only in the channel's record. A closed channel: 'closed'.
-   * `by` is who did the act (not shown; the body names them).
+   * `by` is who did the act (not shown; the body names them). `forAgent` is text for the delivery to `to` alone (never in the
+   * record or the tallies; a merged notice or an agent away loses it); without `to` it is ignored.
    */
-  say(id: ChannelId, input: { body: string; to?: AgentId; by: Who }): Promise<Outcome<{ line: Line; receipt?: LineReceipt }>>
+  say(id: ChannelId, input: { body: string; to?: AgentId; by: Who; forAgent?: string }): Promise<Outcome<{ line: Line; receipt?: LineReceipt }>>
 }
 
 /**
@@ -735,7 +736,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return sent
   }
 
-  async function deliverLine(agent: AgentId, ch: Channel, line: Line, tail?: () => Promise<Line[]>): Promise<LineReceipt> {
+  async function deliverLine(agent: AgentId, ch: Channel, line: Line, tail?: () => Promise<Line[]>, forAgent?: string): Promise<LineReceipt> {
     if (isAway(agent)) { remember(agent, ch.id, line); return 'away' }
     const key = keyOf(agent, ch.id)
     const cursor = cursorOf(ch, agent)
@@ -757,7 +758,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return receiptState(r)
     }
     const tools = api.delivery.hasTools(agent)
-    const msg = await withEdits(agent, line, envelopeOf(ch, line, api.delivery.routeOf(agent), tools), tools)
+    // `forAgent` goes only into the copy the envelope is made from (before the reply hint), never into the record's line.
+    const shown = forAgent ? { ...line, body: `${line.body} ${forAgent}` } : line
+    const msg = await withEdits(agent, line, envelopeOf(ch, shown, api.delivery.routeOf(agent), tools), tools)
     const got = tail ? await ride(agent, msg, cursor, tail) : undefined
     const gone = withGap(agent, ch, msg)
     const r = await send(agent, msg)
@@ -1635,7 +1638,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         }
         const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, ...(to !== undefined ? { to: [nameOf(to)] } : {}) })
         if (to === undefined) return { ok: true as const, line }
-        return { ok: true as const, line, receipt: await deliverLine(to, ch, line) }
+        return { ok: true as const, line, receipt: await deliverLine(to, ch, line, undefined, input.forAgent) }
       })
     },
   }
