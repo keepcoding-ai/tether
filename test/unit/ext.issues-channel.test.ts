@@ -80,6 +80,21 @@ describe('the strip provider', () => {
     }
   }
 
+  test('focusOf says the issue in focus without reading, without touching the order of the held channels, and follows "+N"', async () => {
+    const a = sum('a', { channel: 'c1', updated: at(1) }), b = sum('b', { channel: 'c1', updated: at(5) })
+    const r = rig({ c1: [a, b], c2: [sum('c', { channel: 'c2' })] })
+    assert.equal(r.strips.focusOf('c1'), undefined, 'not read yet')
+    assert.deepEqual(r.asked, [], 'asking focus reads nothing')
+    r.strips.stripOf('c1'); await tick(); r.strips.stripOf('c2'); await tick()
+    const order = (): string[] => [...(r.strips as unknown as { held: Map<string, unknown> }).held.keys()]
+    assert.deepEqual(order(), ['c1', 'c2'])
+    assert.equal(r.strips.focusOf('c1')?.id, 'b')
+    assert.deepEqual(order(), ['c1', 'c2'], 'c1 did not become the most recent')
+    r.strips.stripOf('c1')!.switchTo?.('a')
+    assert.equal(r.strips.focusOf('c1')?.id, 'a')
+    assert.equal(r.asked.length, 2)
+  })
+
   test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
     const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2, questions: 2 })
     const r = rig({ c1: [a, b] })

@@ -99,6 +99,15 @@ export class ChannelStrips implements ChannelStripProvider {
     }
   }
 
+  /**
+   * The issue the channel's strip shows now, or undefined (not read yet, or nothing open). Reads nothing and leaves the order of the
+   * held channels alone: a menu asks it, and a menu must not make a channel look recently used.
+   */
+  focusOf(channelId: string): Summary | undefined {
+    const issues = this.held.get(channelId)
+    return issues ? currentOf([...issues.values()], this.chosen.get(channelId))?.current : undefined
+  }
+
   // ---- the reading -----------------------------------------------------------------------------
 
   private read(channel: string): void {

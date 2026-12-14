@@ -20,7 +20,7 @@ import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
-import { newIssueRows } from './renderer/new-issue-menu.ts'
+import { channelMenuRows } from './renderer/channel-menu.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -473,7 +473,12 @@ export function activate(ui: TetherUi): Disposable[] {
 
   // "Nova issue…" in the ⋯ of a channel and of an agent's tab: the issue opens by the pane it was asked from, at the right of a channel
   // (which stays in sight) and as a tab beside an agent's.
-  const newIssueMenu = ui.panes.tabMenu((pane) => newIssueRows(pane, {
+  const newIssueMenu = ui.panes.tabMenu((pane) => channelMenuRows(pane, {
+    list: (args) => client.list(args, { keep: false }),
+    focus: (channel) => strips.focusOf(channel),
+    pick: (spec) => ui.pick.list(spec),
+    setChannel: (issue, channel) => client.setChannel(issue, channel),
+    say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     channels: () => channelEmbeds.list(),
     agents: () => host.agents(),
     agentOf: (id) => chooserHost.agentOf(id),
