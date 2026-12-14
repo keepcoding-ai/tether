@@ -8,6 +8,7 @@ export const muteVerb: VerbDef = {
   help: 'Cala membros de um canal seu (continuam ouvindo).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agents: AGENTS_PROP }, required: ['canal', 'agents'] },
   positional: ['canal', 'agents'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     return runBatch(deps, caller.slotId, ch, args, {

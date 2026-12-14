@@ -8,6 +8,7 @@ export const listVerb: VerbDef = {
   description: 'List the channels you are in: id, name, owner, your role, who spoke last. `all` adds the open channels you are not in; `closed` adds the closed ones. Run it to find your way again after compacting.',
   help: 'Lista os canais em que você está (all: também os abertos em que não está; closed: também os encerrados).',
   input: { type: 'object', properties: { all: { type: 'boolean' }, closed: { type: 'boolean' } } },
+  manages: false,
   async run(deps, caller, args) {
     const all = optFlag(args, 'all')
     const closed = optFlag(args, 'closed')

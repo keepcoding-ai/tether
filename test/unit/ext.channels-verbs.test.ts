@@ -105,8 +105,10 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     return door.verbs.run(entry, { slotId: caller, state: doorApi.slots.get(caller)!, via: 'mcp', proven: o.proven ?? true }, args)
   }
   /** The CLI exit: the pipe's `verb` request (no slot key: the identity is not proven). */
-  const cli = async (caller: string, name: string, args: Record<string, unknown> = {}): Promise<VerbResult> =>
-    ((await rec.client.request({ t: 'verb', ns: 'channels', name, slotId: caller, args })) as unknown as { verb: VerbResult }).verb
+  const cli = async (caller: string, name: string, args: Record<string, unknown> = {}, key?: string): Promise<VerbResult> =>
+    ((await rec.client.request({ t: 'verb', ns: 'channels', name, slotId: caller, args, ...(key ? { key } : {}) })) as unknown as { verb: VerbResult }).verb
+  /** The CLI exit with the slot's key, as a pane runs it: what manages a channel asks for it. */
+  const provenCli = (caller: string, name: string, args: Record<string, unknown> = {}): Promise<VerbResult> => cli(caller, name, args, door.slotKeys.issue(caller))
 
   let A: string, B: string, C: string, D: string
   let obra: string
@@ -299,7 +301,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal(data(same).changed, false)
     assert.equal(await lastSeq(), before, 'the same name: no line')
 
-    const r = await cli(A, 'rename', { canal: 'antes', name: 'depois' })
+    const r = await provenCli(A, 'rename', { canal: 'antes', name: 'depois' })
     assert.equal(r.isError, undefined, r.text)
     assert.deepEqual(data(r).channel, { id, name: 'depois' })
     assert.equal(data(r).was, 'antes')
@@ -345,7 +347,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     const same = await call(A, 'give', { canal: id, to: A })
     assert.equal(data(same).changed, false)
     const before = await lastSeq()
-    const r = await cli(A, 'give', { canal: 'doacao', to: B })
+    const r = await provenCli(A, 'give', { canal: 'doacao', to: B })
     assert.equal(r.isError, undefined, r.text)
     assert.equal(data(r).changed, true)
     const owner = ch.store.get(id)!.owner
@@ -390,7 +392,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal(data(viaPipe).proven, false, 'no slot key on the pipe')
     assert.deepEqual(clean(viaPipe), clean(mcp))
 
-    const err = await cli(C, 'close', { canal: obra })
+    const err = await provenCli(C, 'close', { canal: obra })
     assert.equal(err.isError, true)
     assert.equal(codeOf(err), 'not-owner')
     assert.equal(codeOf(await call(C, 'close', { canal: obra })), 'not-owner', 'the same code on the other exit')
@@ -601,13 +603,13 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
 
       assert.equal(codeOf(await cli(F, 'say', { canal: id, text: 'x', to: ['ninguem'] })), 'unknown-member')
       assert.equal(codeOf(await call(F, 'say', { canal: id, text: 'x', to: ['ninguem'] })), 'unknown-member')
-      assert.equal(codeOf(await cli(F, 'remove', { canal: id, agent: E })), 'not-owner')
-      assert.equal(codeOf(await cli(F, 'mute', { canal: id, agent: E })), 'not-owner')
-      assert.equal(codeOf(await cli(F, 'join', { canal: id, agent: G })), 'not-owner')
-      const muted = await cli(E, 'mute', { canal: id, agent: F })
+      assert.equal(codeOf(await provenCli(F, 'remove', { canal: id, agent: E })), 'not-owner')
+      assert.equal(codeOf(await provenCli(F, 'mute', { canal: id, agent: E })), 'not-owner')
+      assert.equal(codeOf(await provenCli(F, 'join', { canal: id, agent: G })), 'not-owner')
+      const muted = await provenCli(E, 'mute', { canal: id, agent: F })
       assert.deepEqual([data(muted).changed, data(muted).already], [[{ id: F, name: 'h-fala' }], []])
-      assert.deepEqual(clean(await cli(E, 'mute', { canal: id, agent: F })), { ...(clean(await call(E, 'mute', { canal: id, agent: F })) as object) })
-      assert.deepEqual(clean(await cli(E, 'unmute', { canal: id, agent: F })), { channel: { id, name: 'duas-saidas' }, changed: [{ id: F, name: 'h-fala' }], already: [], failed: [], proven: undefined })
+      assert.deepEqual(clean(await provenCli(E, 'mute', { canal: id, agent: F })), { ...(clean(await call(E, 'mute', { canal: id, agent: F })) as object) })
+      assert.deepEqual(clean(await provenCli(E, 'unmute', { canal: id, agent: F })), { channel: { id, name: 'duas-saidas' }, changed: [{ id: F, name: 'h-fala' }], already: [], failed: [], proven: undefined })
       assert.deepEqual(clean(await cli(F, 'leave', { canal: id })), { channel: { id, name: 'duas-saidas' }, left: true, proven: undefined })
       assert.equal(codeOf(await cli(F, 'leave', { canal: id })), 'not-member')
       assert.equal(data(await cli(F, 'join', { canal: id })).already, false)

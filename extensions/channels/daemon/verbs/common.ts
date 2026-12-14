@@ -25,6 +25,12 @@ export interface VerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
+  /**
+   * Whether the call manages the channel (its members, its state, its ownership, what only its owner sees): such a call is refused
+   * without the caller's proof of identity (verbs.ts). Required, so a new verb has to say it; a function decides by the call and
+   * may throw the verb's own refusal (a channel that does not exist).
+   */
+  manages: boolean | ((deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>) => boolean)
   run(deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult>
 }
 

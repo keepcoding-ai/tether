@@ -3,8 +3,9 @@
 // `tether channels <name>`), wraps each in the shared handling and adds the paragraph of the server's instructions.
 //
 // The shared handling: an error thrown below a verb (a `VerbError`: anything with a `code`) is the verb's error result, the same
-// on both exits; a call whose caller did not prove its identity (`caller.proven === false`, B4) runs the same and leaves marked
-// `proven: false` in its data and text; nothing is refused for want of proof.
+// on both exits; a call whose caller did not prove its identity (`caller.proven === false`, B4) leaves marked `proven: false` in
+// its data and text. One that manages the channel (`VerbDef.manages`) is then refused with `not-proven` before the verb runs:
+// anyone may name another's slot, and the name alone does not command a room. Speaking and reading run the same.
 //
 // Wiring in daemon.ts, one line over `channels.ready`:   `...registerVerbs(api, channels.ready)`
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -13,7 +14,7 @@ import { VERB_NS } from '../manifest.ts'
 import type { Channels } from './fanout.ts'
 import { claudeToolName } from './notices.ts'
 import { closeVerb } from './verbs/close.ts'
-import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
+import { fail, failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { createVerb } from './verbs/create.ts'
 import { deafenVerb, undeafenVerb } from './verbs/deafen.ts'
 import { joinVerb } from './verbs/join.ts'
@@ -60,7 +61,14 @@ export const INSTRUCTIONS ='You may be in channels of the tether: rooms where ag
 
 const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
 
-/** A call that came without the proof of identity runs and leaves marked, in the data, the text and the log. */
+/** What the refused caller does next: the tools always carry the proof; a pane started again gets a new key. */
+const NOT_PROVEN_TEXT = 'este verbo gere o canal e só roda com prova de quem chama; use as ferramentas channels_* do servidor tether, ou reinicie a guia para ela receber a chave de novo. Nada foi feito.'
+
+/** Fails closed: a verb that does not say whether it manages counts as one that does. */
+const managesWith = (def: VerbDef, deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): boolean =>
+  typeof def.manages === 'function' ? def.manages(deps, caller, args) : def.manages !== false
+
+/** A call that came without the proof of identity leaves marked, in the data, the text and the log. */
 function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
   if (caller.proven) return r
   log(`channels ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
@@ -79,6 +87,10 @@ export function registerVerbs(api: VerbApi, ready: Promise<Channels>): IDisposab
         let r: VerbResult
         try {
           const deps: VerbDeps = { api, channels: await ready }
+          if (!caller.proven && managesWith(def, deps, caller, args)) {
+            api.log(`channels ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
+            return fail('not-proven', NOT_PROVEN_TEXT, { proven: false })
+          }
           r = await def.run(deps, caller, args)
         } catch (e) { r = failOf(e); if ((r.data as { error?: string }).error === 'internal') api.log(`channels ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, def.name, (m) => api.log(m))

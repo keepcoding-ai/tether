@@ -13,6 +13,7 @@ export const giveVerb: VerbDef = {
     required: ['canal', 'to'],
   },
   positional: ['canal', 'to'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const ref = wantString(args, 'to')

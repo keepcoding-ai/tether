@@ -7,6 +7,7 @@ const verb = (name: 'deafen' | 'undeafen', description: string, help: string, te
   name, description, help,
   input: { type: 'object', properties: { canal: CANAL_PROP, agents: AGENTS_PROP }, required: ['canal', 'agents'] },
   positional: ['canal', 'agents'],
+  manages: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     return runBatch(deps, caller.slotId, ch, args, {

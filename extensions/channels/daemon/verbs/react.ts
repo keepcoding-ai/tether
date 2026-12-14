@@ -18,6 +18,7 @@ export const reactVerb: VerbDef = {
     required: ['canal', 'seq', 'reaction'],
   },
   positional: ['canal', 'seq', 'reaction'],
+  manages: false,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const seq = optInt(args, 'seq')
