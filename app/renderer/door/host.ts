@@ -26,6 +26,8 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
   layout(): Layout
   /** The type a pane of that component reports in the desk map ('terminal' for a slot's pane). */
   paneType(component: string): string
+  /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOf`); undefined for any other. */
+  paneFile?(component: string, params: unknown): string | undefined
   systemDeskName(deskId: string): string | undefined
   sendDeskMap(map: DeskMap): void
   /** Marks the slot's pane asleep (`asleepPanes` and `deskSleptPanes`), saving the layout when that changed something. Its process is not touched. */
@@ -178,7 +180,7 @@ export class DoorHost {
 
   private sendMap(force = false): void {
     const port = this.port
-    if (port) this.mapSender!.offer(deskMapOf(port.layout(), port.paneType, port.systemDeskName), force)
+    if (port) this.mapSender!.offer(deskMapOf(port.layout(), port.paneType, port.systemDeskName, port.paneFile), force)
   }
 
   /** layout.json was just handed to main (the save timer fired, after the layout was restored). */

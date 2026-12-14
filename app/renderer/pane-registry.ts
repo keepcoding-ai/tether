@@ -47,6 +47,8 @@ export interface PaneLayout {
   owns?(pane: SavedPane): boolean
   /** The dockview options of a pane from its saved state (moving a pane between desks rebuilds it from these). */
   optionsOf(pane: SavedPane): AddPanelOptions
+  /** The file a pane of this type shows, read off its params (the desk map tells tetherd; extensions/note/layouts.ts). */
+  fileOf?(params: unknown): string | undefined
 }
 
 /** What "reopen the last closed pane" keeps: `key` dedupes; `reopen` returns false when it no longer makes sense. */

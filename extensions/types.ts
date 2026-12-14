@@ -119,6 +119,11 @@ export interface PaneTypeContribution {
   affinity?: 'desk'
   /** How its panes reach the remote app (RemoteUse). Required: a new type answers before it compiles. */
   remote: RemoteUse
+  /**
+   * The file a pane of this type shows, read off its saved params: the app tells tetherd in the desk map (DeskMapPane `file`),
+   * where it stays. Absent: the type shows no file.
+   */
+  fileOf?(params: unknown): string | undefined
 }
 
 /** A group of the chooser (the "Novo painel" list and the empty pane): a heading with its items. */

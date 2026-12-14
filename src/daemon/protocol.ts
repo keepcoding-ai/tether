@@ -226,7 +226,17 @@ export interface DeskMapDesk {
    */
   panes: DeskMapPane[]
 }
-export interface DeskMapPane { id: string; type: string; asleep?: true; suspended?: true; noSuspend?: true }
+export interface DeskMapPane {
+  id: string; type: string; asleep?: true; suspended?: true; noSuspend?: true
+  /** What the pane's tab shows (its dockview title); absent when the layout keeps none. */
+  title?: string
+  /**
+   * The file the pane shows, absolute: only the note's and the previews' panes (`note`, `md-preview`, `html-preview`,
+   * `image-preview`), read off their params by the app (extensions/note/layouts.ts `fileOf`). It stays in tetherd: the note's
+   * daemon half reaches only the files of open panes by it, and no answer to a device ever carries it.
+   */
+  file?: string
+}
 export interface DeskMap {
   desks: DeskMapDesk[]
   /** The drawer, which is not a desk. */

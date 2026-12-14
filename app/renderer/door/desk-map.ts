@@ -5,17 +5,30 @@ import type { DeskLayout, DrawerLayout, Layout } from '../layout.ts'
 
 /** The type a pane reports: 'terminal' for a slot's pane, else the id of its pane type. */
 export type PaneTypeOf = (component: string) => string
+/** The file a pane shows, read off its params by its type (PaneLayout `fileOf`: the note's and the previews'); else undefined. */
+export type PaneFileOf = (component: string, params: unknown) => string | undefined
 
-interface FramePanels { panels?: Record<string, { contentComponent?: string } | undefined> }
+interface FramePanels { panels?: Record<string, { contentComponent?: string; title?: unknown; params?: unknown } | undefined> }
 
 const byId = (a: { id: string }, b: { id: string }): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-/** Every pane of a desk's (or the drawer's) frames, in a stable order (by id), so the same panes always make the same text. */
-function panesOf(frames: DeskLayout['frames'] | DrawerLayout['frames'] | undefined, typeOf: PaneTypeOf): { id: string; type: string }[] {
-  const out: { id: string; type: string }[] = []
+/** How a pane of the layout is told: its type, and the file it shows. */
+interface PaneInfo { typeOf: PaneTypeOf; fileOf: PaneFileOf }
+
+/**
+ * Every pane of a desk's (or the drawer's) frames, in a stable order (by id), so the same panes always make the same text.
+ * Each says its tab's title (when the layout keeps one) and, for a type that shows a file, the file.
+ */
+function panesOf(frames: DeskLayout['frames'] | DrawerLayout['frames'] | undefined, info: PaneInfo): DeskMapPane[] {
+  const out: DeskMapPane[] = []
   for (const view of Object.values(frames?.views ?? {})) {
     const panels = (view as FramePanels | undefined)?.panels ?? {}
-    for (const [id, p] of Object.entries(panels)) out.push({ id, type: typeOf(p?.contentComponent ?? 'terminal') })
+    for (const [id, p] of Object.entries(panels)) {
+      const component = p?.contentComponent ?? 'terminal'
+      const title = typeof p?.title === 'string' && p.title !== '' ? p.title : undefined
+      const file = info.fileOf(component, p?.params)
+      out.push({ id, type: info.typeOf(component), ...(title !== undefined ? { title } : {}), ...(file ? { file } : {}) })
+    }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
@@ -30,12 +43,12 @@ function padFrames(state: unknown): DrawerLayout['frames'] | undefined {
  * The panes a desk holds in its pads: those of its desk pads, and those of the panel pads of its panels (a guide of a pad belongs to
  * the desk of its panel). Panel pads are saved with the side bars, under `<pad id>@<panel id>`.
  */
-function padPanesOf(desk: { pads?: Record<string, unknown>; frames?: DeskLayout['frames'] }, layout: Layout, typeOf: PaneTypeOf): { id: string; type: string }[] {
-  const out = Object.values(desk.pads ?? {}).flatMap(state => panesOf(padFrames(state), typeOf))
-  const own = new Set(panesOf(desk.frames, typeOf).map(p => p.id))
+function padPanesOf(desk: { pads?: Record<string, unknown>; frames?: DeskLayout['frames'] }, layout: Layout, info: PaneInfo): DeskMapPane[] {
+  const out = Object.values(desk.pads ?? {}).flatMap(state => panesOf(padFrames(state), info))
+  const own = new Set(panesOf(desk.frames, info).map(p => p.id))
   for (const [key, state] of Object.entries(layout.sidebars?.pads ?? {})) {
     const at = key.lastIndexOf('@')
-    if (at > 0 && own.has(key.slice(at + 1))) out.push(...panesOf(padFrames(state), typeOf))
+    if (at > 0 && own.has(key.slice(at + 1))) out.push(...panesOf(padFrames(state), info))
   }
   return out
 }
@@ -44,7 +57,8 @@ function padPanesOf(desk: { pads?: Record<string, unknown>; frames?: DeskLayout[
  * The map of a layout: the queue desks, then the system desks, then the drawer. `nameOf` names a system desk (the layout
  * keeps no name for it); a desk with no name falls back to its id.
  */
-export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDeskId: string) => string | undefined = () => undefined): DeskMap {
+export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDeskId: string) => string | undefined = () => undefined, fileOf: PaneFileOf = () => undefined): DeskMap {
+  const info: PaneInfo = { typeOf, fileOf }
   // A hibernated pane (layout `asleepPanes`) says so in the map: the daemon has no other way to know.
   // A suspended pane (layout `suspendedPanes`) too: whatever needs it from outside resumes it first.
   const asleep = new Set(layout.asleepPanes ?? [])
@@ -60,12 +74,12 @@ export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDes
     name: d.name || d.id,
     kind: 'queue' as const,
     ...(d.asleep === true ? { asleep: true as const } : {}),
-    panes: mark([...panesOf(d.frames, typeOf), ...padPanesOf(d, layout, typeOf)].sort(byId)),
+    panes: mark([...panesOf(d.frames, info), ...padPanesOf(d, layout, info)].sort(byId)),
   }))
   for (const [id, sd] of Object.entries(layout.systemDesks ?? {})) {
-    desks.push({ id, name: nameOf(id) || id, kind: 'system', panes: mark([...panesOf(sd.frames, typeOf), ...padPanesOf(sd, layout, typeOf)].sort(byId)) })
+    desks.push({ id, name: nameOf(id) || id, kind: 'system', panes: mark([...panesOf(sd.frames, info), ...padPanesOf(sd, layout, info)].sort(byId)) })
   }
-  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, typeOf)) : [], ...(layout.activeDesk ? { onScreen: layout.activeDesk } : {}) }
+  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, info)) : [], ...(layout.activeDesk ? { onScreen: layout.activeDesk } : {}) }
 }
 
 /** The text two maps are compared by. */

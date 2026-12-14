@@ -25,8 +25,30 @@ export function desksPath(home: string): string {
 const isPane = (p: unknown): p is { id: string; type: string } =>
   typeof p === 'object' && p !== null && typeof (p as { id?: unknown }).id === 'string' && typeof (p as { type?: unknown }).type === 'string'
 
-/** A pane of the map, normalised: `asleep`, `suspended` and `noSuspend` kept only when they are `true`. */
-const paneOf = (p: DeskMapPane): DeskMapPane => ({ id: p.id, type: p.type, ...(p.asleep === true ? { asleep: true as const } : {}), ...(p.suspended === true ? { suspended: true as const } : {}), ...(p.noSuspend === true ? { noSuspend: true as const } : {}) })
+/** The longest title and file path a pane of the map keeps (anything longer is not kept). */
+const PANE_TITLE_MAX = 400
+const PANE_FILE_MAX = 4096
+const text = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v !== '' && v.length <= max ? v : undefined)
+
+/**
+ * A pane of the map, normalised: `asleep`, `suspended` and `noSuspend` kept only when they are `true`; `title` and `file`
+ * only when they are non-empty text within their ceilings.
+ */
+const paneOf = (p: DeskMapPane): DeskMapPane => {
+  const title = text(p.title, PANE_TITLE_MAX)
+  const file = text(p.file, PANE_FILE_MAX)
+  return { id: p.id, type: p.type, ...(p.asleep === true ? { asleep: true as const } : {}), ...(p.suspended === true ? { suspended: true as const } : {}), ...(p.noSuspend === true ? { noSuspend: true as const } : {}), ...(title !== undefined ? { title } : {}), ...(file !== undefined ? { file } : {}) }
+}
+
+/**
+ * What decides whether the map changed for its listeners: the map without `onScreen` and without each pane's `title` and
+ * `file`. A tab's title follows its agent's session (it changes while the agent works) and a note's file follows a rename:
+ * neither moves a pane, so neither wakes the listeners nor the broadcast; the new map is still kept, and written to disk.
+ */
+const structureOf = (map: DeskMap): string => {
+  const bare = (p: DeskMapPane): DeskMapPane => { const { title: _t, file: _f, ...rest } = p; return rest }
+  return JSON.stringify({ desks: map.desks.map((d) => ({ ...d, panes: d.panes.map(bare) })), drawer: map.drawer.map(bare) })
+}
 
 /** Validates and normalises what the app sent (or what the disk holds); undefined when it is not a desk map. */
 export function parseDeskMap(raw: unknown): DeskMap | undefined {
@@ -61,8 +83,10 @@ export class DeskService implements DoorDesks {
   private port: SlotPort | undefined
   private current: DeskMap | undefined
   private currentText: string | undefined
-  /** The map's text without `onScreen`: what decides whether the map changed. */
+  /** The map's text without `onScreen`: what decides whether the map changed at all. */
   private bodyText: string | undefined
+  /** The map's text without `onScreen`, titles and files (structureOf): what decides whether the listeners hear of it. */
+  private structureText: string | undefined
   private byPane = new Map<string, DeskMapDesk>()
   /** The slots whose terminal pane sits in a desk. */
   private shownSlots = new Set<string>()
@@ -239,7 +263,9 @@ export class DeskService implements DoorDesks {
     const port = this.live()
     await this.ready
     const before = this.snapshot()
-    if (this.adopt(map)) {
+    const change = this.adopt(map)
+    if (change === 'labels') this.persist(port.home)
+    if (change === 'changed') {
       this.persist(port.home)
       this.habits.prune(map).catch((e: unknown) => this.log(`door: hábitos não podados: ${(e as Error).message}`))
       port.broadcast({ t: 'desks', map })
@@ -347,15 +373,24 @@ ${d.name}` : 'n' }
    * Takes the map as the current one; false when it is the same as before. A map that differs only in `onScreen` (the person
    * switched desks) is kept for `onScreen()` and reported as unchanged: nothing is persisted, broadcast or heard.
    */
-  private adopt(map: DeskMap): boolean {
+  private adopt(map: DeskMap): 'same' | 'labels' | 'changed' {
     const { onScreen: screen, ...body } = map
     if (screen && map.desks.some((d) => d.id === screen && d.kind === 'queue')) this.lastQueue = screen
     const bodyText = JSON.stringify(body)
     if (bodyText === this.bodyText) {
       this.current = map
-      return false
+      return 'same'
     }
     const text = JSON.stringify(map)
+    const structure = structureOf(map)
+    if (structure === this.structureText) {
+      // Only a title or a file changed: the panes sit where they sat, so the indexes below stay as they are.
+      this.bodyText = bodyText
+      this.current = map
+      this.currentText = text
+      return 'labels'
+    }
+    this.structureText = structure
     this.bodyText = bodyText
     this.current = map
     this.currentText = text
@@ -365,7 +400,7 @@ ${d.name}` : 'n' }
     this.suspendedPanes = new Set()
     for (const d of map.desks) for (const p of d.panes) { this.byPane.set(p.id, d); if (p.type === 'terminal') this.shownSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
     for (const p of map.drawer) { if (p.type === 'terminal') this.drawerSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
-    return true
+    return 'changed'
   }
 
   /** Whole file, temp + rename, one write at a time (the last map wins). */
