@@ -292,6 +292,9 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   'efforts.list': { efforts: [], ...later() },
   'efforts.read': {},
   'efforts.activity': [],
+  // The notes open in a pane: proved in remoted.items.test.ts too.
+  'notes.list': { notes: [{ paneId: 'note:abc', type: 'note', title: 'n.md', file: `C:/Users/${MARKER}/n.md`, ...later() }], total: 1, ...later() },
+  'notes.read': { paneId: 'note:abc', type: 'note', title: 'n.md', kind: 'text', text: 'oi', base: '0'.repeat(64), size: 2, file: `C:/Users/${MARKER}/n.md`, ...later() },
 }
 
 describe('the three reads through a real House', () => {

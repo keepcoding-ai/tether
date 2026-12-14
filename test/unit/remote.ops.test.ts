@@ -138,6 +138,9 @@ describe('remote operations registry', () => {
       [0x0821, 'efforts.read', 'items', 'unlocked', false, false],
       [0x0822, 'efforts.activity', 'items', 'unlocked', false, false],
       [0x0823, 'efforts.answer', 'items:write', 'unlocked', true, true],
+      [0x0830, 'notes.list', 'items', 'unlocked', false, false],
+      [0x0831, 'notes.read', 'items', 'unlocked', false, false],
+      [0x0832, 'notes.write', 'items:write', 'unlocked', true, true],
     ])
   })
 
@@ -180,7 +183,7 @@ describe('remote operations registry', () => {
       'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
       'device.revoke',
       'direct.send', 'direct.answer',
-      'issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'boards.act', 'efforts.answer',
+      'issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'boards.act', 'efforts.answer', 'notes.write',
     ])
     assert.deepEqual(OPS.filter(l => l.allowedWithoutCredential).map(l => l.name), ['house.key-rotate.ack'])
     for (const l of OPS) if (l.gesture) assert.equal(l.mutates, true, `${l.name}: a gesture changes state`)

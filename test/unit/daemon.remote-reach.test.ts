@@ -41,6 +41,8 @@ const HANDLERS: Record<string, readonly string[]> = {
   issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate'],
   boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders'],
   efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label'],
+  // The notes open in a pane (tether de bolso, item 6): list, read and write by pane; `saved` is the app's alone.
+  note: ['list', 'read', 'write', 'saved'],
 }
 const NEVER = Object.entries(PIPE_REACH).filter(([, r]) => r === 'never').map(([t]) => t as PipeType)
 const KEYSTROKES: readonly PipeType[] = ['input', 'typed']

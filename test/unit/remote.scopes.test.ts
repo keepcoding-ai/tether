@@ -171,7 +171,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     assert.deepEqual(Object.keys(EXT_READS).sort(), [
       'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options',
       'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'issues.activity', 'issues.list', 'issues.read',
-      'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
+      'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
     ])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
@@ -179,9 +179,9 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
-    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|issues|boards|efforts)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
+    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !/^(channels|direct|issues|boards|efforts|notes)\./.test(n)).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
     // Issues, boards and efforts from afar: the person's acts, each the extension's own request of the same name.
-    assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|boards|efforts)\./.test(n))), {
+    assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => /^(issues|boards|efforts|notes)\./.test(n))), {
       'issues.set': { ext: 'issues', name: 'set' },
       'issues.resolve': { ext: 'issues', name: 'resolve' },
       'issues.approve': { ext: 'issues', name: 'approve' },
@@ -190,6 +190,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'issues.reopen': { ext: 'issues', name: 'reopen' },
       'boards.act': { ext: 'boards', name: 'act' },
       'efforts.answer': { ext: 'efforts', name: 'answer' },
+      'notes.write': { ext: 'note', name: 'write' },
     })
     // The Direto from afar: the person's text and her answer, the for-agents extension's own two writes.
     assert.deepEqual([EXT_WRITES['direct.send'], EXT_WRITES['direct.answer']], [{ ext: 'for-agents', name: 'direct.send' }, { ext: 'for-agents', name: 'direct.answer' }])
@@ -277,6 +278,8 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'efforts.list': { ext: 'efforts', name: 'list' },
       'efforts.read': { ext: 'efforts', name: 'read' },
       'efforts.activity': { ext: 'efforts', name: 'activity' },
+      'notes.list': { ext: 'note', name: 'list' },
+      'notes.read': { ext: 'note', name: 'read' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'star', 'tree.publish']
@@ -362,8 +365,8 @@ describe('the gate decides by the table alone', () => {
   })
 
   test('issues, boards and efforts (tether de bolso, item 5): items reads, items:write acts, range 0x08, no other family opens them', () => {
-    const reads = ['issues.list', 'issues.read', 'issues.activity', 'boards.list', 'boards.read', 'boards.issues', 'boards.more', 'efforts.list', 'efforts.read', 'efforts.activity'] as const
-    const writes = ['issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'boards.act', 'efforts.answer'] as const
+    const reads = ['issues.list', 'issues.read', 'issues.activity', 'boards.list', 'boards.read', 'boards.issues', 'boards.more', 'efforts.list', 'efforts.read', 'efforts.activity', 'notes.list', 'notes.read'] as const
+    const writes = ['issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'boards.act', 'efforts.answer', 'notes.write'] as const
     assert.deepEqual(RANGE_SCOPES[0x08], ['items', 'items:write'])
     const all = OPS.filter(l => l.code >>> 8 === 0x08).map(l => l.name).sort()
     assert.deepEqual(all, [...reads, ...writes].sort(), 'the range holds these lines and no other')
