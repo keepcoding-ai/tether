@@ -46,6 +46,8 @@ export interface HouseBenchOptions {
   noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number }>
   /** The catalog the extension sends the portal at start (M2, the chats); absent, none. */
   catalog?: HouseDeps['catalog']
+  /** The Direto's open and close to tetherd (src/remoted/direct.ts); absent, `direct.open` answers not-implemented. */
+  directRequest?: HouseDeps['directRequest']
   /** The files of a speech from afar (src/remoted/files.ts); absent, the file lines answer not-implemented. */
   files?: PortalFiles
   /** Web Push (src/remoted/push.ts) with this sender instead of fetch; absent, the push lines answer not-implemented. */
@@ -183,6 +185,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.files ? { files: o.files } : {}),
       ...(o.peek ? { peek: o.peek } : {}),
       ...(o.catalog ? { catalog: o.catalog } : {}),
+      ...(o.directRequest ? { directRequest: o.directRequest } : {}),
     })
     await house.init(devices, [])
     current = house

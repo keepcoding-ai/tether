@@ -95,16 +95,16 @@ describe('the scope migration runs when the service loads the registry', () => {
     let reg = registry(home)
     assert.equal(reg.v, 1)
     const by = (id: string): DeviceEntry & Record<string, unknown> => reg.devices.find((d) => d.deviceId === id)!
-    assert.deepEqual([by(A).scopes, by(A).scopeMigrations, by(A).futureField], [[...OLD, 'peek:browser:person', 'chats'], ['person-tab', 'chats'], 'kept'])
-    assert.deepEqual([by(B).scopes, by(B).scopeMigrations], [['attention'], ['person-tab', 'chats']])
-    assert.deepEqual([by(C).scopes, by(C).scopeMigrations], [[...OLD, 'chats'], ['person-tab', 'chats']], 'marked without the person\'s tab: stays without it, and gets the chats (M2) by regency:read')
+    assert.deepEqual([by(A).scopes, by(A).scopeMigrations, by(A).futureField], [[...OLD, 'peek:browser:person', 'chats', 'direct'], ['person-tab', 'chats', 'direct'], 'kept'])
+    assert.deepEqual([by(B).scopes, by(B).scopeMigrations], [['attention'], ['person-tab', 'chats', 'direct']])
+    assert.deepEqual([by(C).scopes, by(C).scopeMigrations], [[...OLD, 'chats', 'direct'], ['person-tab', 'chats', 'direct']], 'marked without the person\'s tab: stays without it, and gets the chats (M2) by regency:read and the Direto by peek:terminal:read')
     assert.ok(logs.some((l) => /scopes of 3 devices migrated/.test(l)), logs.join('\n'))
 
     await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, { client: 'app', conn: 1 })
     portal()({ t: 'want-init' })
     const init = toPortal.find((m) => m.t === 'init') as { devices: PortalDevice[] } | undefined
-    assert.deepEqual(init?.devices.find((d) => d.deviceId === A)?.scopes, [...OLD, 'peek:browser:person', 'chats'])
-    assert.deepEqual(init?.devices.find((d) => d.deviceId === C)?.scopes, [...OLD, 'chats'])
+    assert.deepEqual(init?.devices.find((d) => d.deviceId === A)?.scopes, [...OLD, 'peek:browser:person', 'chats', 'direct'])
+    assert.deepEqual(init?.devices.find((d) => d.deviceId === C)?.scopes, [...OLD, 'chats', 'direct'])
     await svc.handle('remote.off', {}, { client: 'cli', conn: 1 })
 
     // A second load (tetherd starting again) changes nothing and writes nothing.

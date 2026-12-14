@@ -126,10 +126,14 @@ describe('pipeReads: the one place of the portal that sends ext-request', () => 
     assert.equal(await flaky.get(), 'ok', 'a failure is not kept')
   })
 
-  test("no other file of the portal names ext-request: the class has two doors, the reads and the writes", async () => {
+  test("no other file of the portal names ext-request: the class has three doors, the reads, the writes and the Direto's open/close", async () => {
+    // direct.ts holds the Direto's readers at tetherd (one per device and slot): it sends only the two pairs of EXT_READS
+    // `direct.open` / `direct.close`, on a path of its own so a busy read path never leaves a reader unclosed.
+    const direct = (await readFile(join(ROOT, 'src', 'remoted', 'direct.ts'), 'utf8')).replace(/\/\/.*$/gm, '')
+    assert.deepEqual([...direct.matchAll(/EXT_READS\['([^']+)'\]/g)].map((m) => m[1]).sort(), ['direct.close', 'direct.open'])
     for (const f of await readdir(join(ROOT, 'src', 'remoted'))) {
       // reach.ts classifies ext-request (the table tetherd enforces too); it sends nothing.
-      if (!f.endsWith('.ts') || f === 'reads.ts' || f === 'writes.ts' || f === 'gate.ts' || f === 'reach.ts') continue
+      if (!f.endsWith('.ts') || f === 'reads.ts' || f === 'writes.ts' || f === 'gate.ts' || f === 'reach.ts' || f === 'direct.ts') continue
       const src = (await readFile(join(ROOT, 'src', 'remoted', f), 'utf8')).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
       assert.equal(/ext-request/.test(src), false, `${f} names ext-request`)
     }
@@ -272,6 +276,11 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   'peek.browser.shot': { jpeg: '', ...later() },
   // The chats read the same shared marks (M2); this table answers by op, so the line has its own entry.
   'chats.list': { channels: [], moderator: { name: 'Guga' } },
+  // The Direto from afar: proved in remoted.direct.test.ts; here only so the table is whole.
+  'direct.open': { degraded: false, found: true, ...later() },
+  'direct.close': { readers: 0 },
+  'direct.read': { events: [{ id: 'u1', kind: 'me', text: `em C:\\Users\\${MARKER}`, ...later() }], cursor: null, degraded: false, ...later() },
+  'direct.card': { state: 'idle', ...later() },
 }
 
 describe('the three reads through a real House', () => {

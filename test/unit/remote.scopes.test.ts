@@ -129,7 +129,7 @@ describe('the table of remote operations is total', () => {
   test('the scope families are those of the plan, and a device gets all of them at pairing', () => {
     assert.deepEqual([...SCOPE_FAMILIES], [
       'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
-      'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person', 'chats',
+      'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person', 'chats', 'direct', 'direct:write',
     ])
     assert.deepEqual([...DEFAULT_SCOPES], [...SCOPE_FAMILIES])
     for (const l of OPS) assert.ok(l.scope === 'session' || ALL.has(l.scope), l.name)
@@ -168,14 +168,16 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     const emitters = OPS.filter(l => l.pipe.includes('ext-request' as never)).map(l => l.name).sort()
     assert.deepEqual([...Object.keys(EXT_READS), ...Object.keys(EXT_WRITES)].sort(), emitters, 'one pair per line that emits ext-request, and no pair without one')
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
-    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
+    assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options', 'direct.card', 'direct.close', 'direct.open', 'direct.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
       'channels.remove', 'channels.rename', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.star', 'channels.unmute', 'channels.vote',
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
-    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !n.startsWith('channels.')).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
+    assert.deepEqual(Object.keys(EXT_WRITES).filter(n => !n.startsWith('channels.') && !n.startsWith('direct.')).sort(), [...Object.keys(APP_ACT_FIELDS), 'create.agent', 'create.agent-unrestricted', 'create.terminal'].sort())
+    // The Direto from afar: the person's text and her answer, the for-agents extension's own two writes.
+    assert.deepEqual([EXT_WRITES['direct.send'], EXT_WRITES['direct.answer']], [{ ext: 'for-agents', name: 'direct.send' }, { ext: 'for-agents', name: 'direct.answer' }])
     assert.deepEqual([EXT_WRITES['create.agent'], EXT_WRITES['create.agent-unrestricted'], EXT_WRITES['create.terminal']], [{ ext: 'regency', name: 'create' }, { ext: 'regency', name: 'create' }, { ext: 'regency', name: 'create' }])
   })
 
@@ -246,6 +248,10 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'peek.agent.last-answer': { ext: 'for-agents', name: 'last-answer' },
       'peek.browser.shot': { ext: 'regency', name: 'shot' },
       'chats.list': { ext: 'channels', name: 'marks' },
+      'direct.open': { ext: 'for-agents', name: 'direct.open' },
+      'direct.close': { ext: 'for-agents', name: 'direct.close' },
+      'direct.read': { ext: 'for-agents', name: 'direct.read' },
+      'direct.card': { ext: 'for-agents', name: 'direct.card' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
     const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'star', 'tree.publish']
@@ -309,6 +315,25 @@ describe('the gate decides by the table alone', () => {
     }
     assert.deepEqual(OP_TABLE['chats.catalog'].pipe, [], 'the catalog comes from the init: nothing reaches the pipe')
     assert.equal(EVT.chatsChanged.scope, 'chats')
+  })
+
+  test('the Direto (tether de bolso): its own two families, never opened by chats, regency:read nor the terminals', () => {
+    const reads = ['direct.open', 'direct.close', 'direct.read', 'direct.card'] as const
+    const writes = ['direct.send', 'direct.answer'] as const
+    for (const n of [...reads, ...writes]) {
+      const l = OP_TABLE[n]
+      assert.equal(OP_CODES[n] >>> 8, 0x07, `${n}: the chats' range`)
+      assert.equal(l.presence, 'unlocked', n)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx())), RES_STATUS.ok, `${n}: passes with every scope`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['chats', 'regency:read', 'peek:terminal:read', 'peek:terminal:write']) }))), RES_STATUS.noScope, `${n}: no other family opens it`)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ presence: PRESENCE.locked }))), RES_STATUS.locked, `${n}: never to a locked session`)
+    }
+    for (const n of reads) assert.deepEqual([OP_TABLE[n].scope, OP_TABLE[n].mutates, OP_TABLE[n].gesture], ['direct', false, false], n)
+    for (const n of writes) {
+      assert.deepEqual([OP_TABLE[n].scope, OP_TABLE[n].mutates, OP_TABLE[n].gesture], ['direct:write', true, true], n)
+      assert.equal(status(gate(req(OP_CODES[n]), ctx({ scopes: new Set(['direct']) }))), RES_STATUS.noScope, `${n}: reading is not writing`)
+    }
+    for (const e of [EVT.directEvents, EVT.directCard, EVT.directReset]) assert.deepEqual([e.scope, e.presence, e.code >>> 8], ['direct', 'unlocked', 0x07], e.name)
   })
 
   test('locked: only the lines of class none or fresh-pair pass; the others answer by their class', () => {
