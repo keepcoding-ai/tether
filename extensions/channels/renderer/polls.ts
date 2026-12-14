@@ -112,7 +112,7 @@ export function pollRefusalText(code: string | undefined): string {
     case 'too-long': return `O motivo passa de ${POLL_REASON_MAX} caracteres.`
     case 'slow-down': return 'Você já trocou o voto vezes demais nesta enquete.'
     case 'closed': return 'O canal foi encerrado: nada mais entra.'
-    case 'not-author': return 'Só o autor da enquete e você podem encerrá-la.'
+    case 'not-author': return 'Só quem abriu a enquete, o dono do canal e você podem encerrá-la.'
     case 'unknown-channel': return 'Este canal não existe mais.'
     default: return 'O voto não entrou.'
   }
