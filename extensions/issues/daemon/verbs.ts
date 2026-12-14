@@ -292,7 +292,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     name: 'approve',
     description: 'Approve delivered deliverables. Whom the issue is for decides (the person, by default): any other agent must say in `said` who approved and where, which goes to the activity.',
     help: 'Aprova entregáveis: <issue> <d...> (--said "quem aprovou e onde").',
-    docs: { issue: REF, items: 'The deliverables: d1, d2…', said: 'Who approved and where (e.g. "Guga, no chat, 14h"). Needed when you are not whom the issue is for.' },
+    docs: { issue: REF, items: 'The deliverables: d1, d2…', said: 'Who approved and where (e.g. "a pessoa, no chat, 14h"). Needed when you are not whom the issue is for.' },
     positional: ['issue', 'items'],
     async run(ctx, by, a) { return answer(await ops.approveItems(ctx, by, a)) },
   }),
