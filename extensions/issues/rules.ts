@@ -449,7 +449,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     if (e.act === 'describe' && handed) continue
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
-    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; siga a skill issue' : ''}`
+    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue' : ''}`
     const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
     out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
