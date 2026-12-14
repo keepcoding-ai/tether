@@ -41,6 +41,7 @@ import { mountNote, mountPreview } from './notes-view.ts'
 import { PROCS_TEXT, procSub } from './procs-rules.ts'
 import { mountProc } from './procs-view.ts'
 import { mountDirect, type DirectAfar, type DirectSession } from './direct-afar.ts'
+import { brandMark } from './brand-mark.ts'
 import { remoteFiles } from './files.ts'
 import { EVT } from '../../../src/remote/index.ts'
 import { bindHouseHues, RemoteHouse, remoteChannelHost, type RemoteSource } from './host.ts'
@@ -181,7 +182,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
 
   const top = el('header', 'bl-top')
   const brand = el(o.onSignOut ? 'button' : 'span', 'bl-brand')
-  brand.append(glyph('chats-circle'))
+  brand.append(brandMark())
   if (brand instanceof HTMLButtonElement) {
     brand.type = 'button'
     brand.title = SIGN_OUT_TEXT.menu

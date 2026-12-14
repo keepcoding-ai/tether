@@ -28,7 +28,10 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   flex: none; display: inline-grid; place-items: center; width: var(--target); height: var(--target); padding: 0;
   border: 0; border-radius: 50%; background: none; color: var(--fg); font: inherit; font-size: 1.25rem; cursor: pointer;
 }
-.bl-brand { color: var(--accent); }
+.bl-brand { color: var(--fg); }
+.bl-brand svg { display: block; width: 1.625rem; height: auto; overflow: visible; }
+.bl-brand [fill="#1b1b1f"] { fill: currentColor; }
+.bl-brand [stroke="#1b1b1f"] { stroke: currentColor; }
 @media (hover: hover) { :is(button.bl-brand, .bl-ib, .bl-row):hover { background: var(--bg-hover); } }
 :is(button.bl-brand, .bl-ib, .bl-row, .bl-tab, .bl-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bl-push[data-state="on"] { color: var(--accent); }
