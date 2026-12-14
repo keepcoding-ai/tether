@@ -105,7 +105,7 @@ describe('the input schemas come from ARGS', () => {
 
   test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {
     assert.ok(SUMMARY.length <= 200, `${SUMMARY.length} chars`)
-    assert.match(SUMMARY, /Its owner is its conductor: if you own one, load skill tether:conduct-issue first\. Tools manual: tether:issue\./)
+    assert.match(SUMMARY, /If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual\./)
     assert.match(INSTRUCTIONS, /The owner answers for the issue from start to end/)
     assert.match(INSTRUCTIONS, /closes it once approved/)
   })

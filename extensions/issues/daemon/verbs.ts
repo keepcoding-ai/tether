@@ -406,7 +406,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
 ]
 
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut): the owner's role comes first. */
-export const SUMMARY = 'A subject you and the person work on together. Its owner is its conductor: if you own one, load skill tether:conduct-issue first. Tools manual: tether:issue.'
+export const SUMMARY = 'A living work you and the person share. If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual.'
 
 /** The door's instructions for the whole namespace, after the summaries and only while they fit: short, and never pushy. */
 export const INSTRUCTIONS = [
