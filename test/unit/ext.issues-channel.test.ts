@@ -330,20 +330,20 @@ describe('the issue tab and its channel', () => {
     assert.match(bad.el.querySelector('.is-ne-t')?.textContent ?? '', /Já existe um canal com esse nome.*Ligar a um canal/)
   })
 
-  test('Discutir on the issue takes `issue#N`, its link and its title to the channel by the door; on an item, the item and its link', async () => {
+  test('Discutir on the issue takes `#N`, its link and its title to the channel by the door; on an item, the item and its link', async () => {
     const scene = tied()
     const r = await setupActs(scene)
     await r.pane.discuss()
     const first = r.chan.quotes[0]!
     assert.equal(first.how, 'peek')
     assert.equal(first.channel, 'c_1')
-    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: '#1 Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
+    assert.deepEqual(first.quote, { label: '#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: '#1 Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
     const item = scene.items.plan[0]!
     await r.pane.discuss(item.id)
     const second = r.chan.quotes[1]!
     assert.equal(second.quote?.link, `tether://issue/${ISSUE_ID}?item=${item.id}`)
     assert.equal(second.quote?.text, item.text)
-    assert.match(second.quote?.label ?? '', /^issue#1 · /)
+    assert.match(second.quote?.label ?? '', /^#1 · /)
     assert.equal(r.chan.quotes.length, 2, 'the quick view took both: no new tab')
   })
 
@@ -413,7 +413,7 @@ describe('the issue tab and its channel', () => {
 
   test('the quotes are the ones the rules make (the address is the one "Copiar link" gives)', () => {
     const s = sum('i_x1', { number: 12, title: 'Seletor' })
-    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: '#12 Seletor', part: '' } })
+    assert.deepEqual(issueQuote(s), { label: '#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: '#12 Seletor', part: '' } })
     const calls: string[] = []
     assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return true }, peek: () => { calls.push('p'); return true } } as never, 'c', issueQuote(s)), true)
     assert.deepEqual(calls, ['p'], 'the quick view is the only door: the new tab is not opened first')

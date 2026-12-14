@@ -141,5 +141,16 @@ export class BoardData {
   /** The mesa condition is on: the daemon's totals count what the place does not know. */
   get byDesk(): boolean { return this.deskPass !== undefined }
 
+  /**
+   * The board has nothing to show and nothing more is coming. Without the desk cut it is the daemon's total (none at all). With it the
+   * totals count every desk, so it is empty when nothing loaded passes the desk AND each stage is read whole (or reached `cap`):
+   * while pages are still coming it is not empty yet, so the words never flash.
+   */
+  isEmpty(now: number, cap: number): boolean {
+    if (!this.byDesk) return this.totalAll() === 0
+    if (this.shownAll('', now).length > 0) return false
+    return this.stages.every((s) => this.left(s) === 0 || (this.by.get(s)?.issues.length ?? 0) >= cap)
+  }
+
   hits(word: string, now: number): number { return this.stages.reduce((n, s) => n + this.shown(s, word, now).length, 0) }
 }

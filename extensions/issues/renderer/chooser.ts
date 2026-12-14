@@ -24,6 +24,8 @@ export const RETURN_ID = 'can-return'
 export interface ChooserHost {
   list(args: ListArgs): Promise<IssueListPage>
   create(args: ArgsOf<'create'>): Promise<ActResult>
+  /** The issue of that number, whatever its state (closed and hibernated too); undefined when there is none. */
+  byNumber?(number: number): Promise<Summary | undefined>
   /** The slot of the agent that pane is (a shell or a note: undefined). */
   agentOf(paneId: string): string | undefined
   /** The ids of the tabs of the pane's group, in order. */
@@ -54,6 +56,12 @@ export function workflowRows(shared: readonly SharedInfo[]): WorkflowRow[] {
 /** The words the person types, as one trimmed line (the daemon folds the rest). */
 export const typedOf = (query: string | undefined): string => (query ?? '').trim().replace(/\s+/g, ' ')
 
+/** The issue number the text is, alone ("16", "#16"); undefined for any other text. */
+export function numberOf(typed: string): number | undefined {
+  const m = /^#?([1-9]\d{0,8})$/.exec(typed)
+  return m ? Number(m[1]) : undefined
+}
+
 const words = (text: string): string[] => text.split(' ').filter((w) => w !== '')
 
 /** "Criar issue: <typed>" (primary) with text, "Nova issue…" without. The typed text rides in the id: the chooser opens a row by id. */
@@ -73,6 +81,7 @@ export function issueRow(s: Summary, typed: string, now: number = Date.now()): C
     // A paused issue says so in its hint: what the person waits for is the pause an agent made and she has not seen.
     hint: pause ? `${hint} · ${waitingPause(s) ?? pause.text}${pause.canReturn ? ' · pode voltar' : ''}` : hint,
     keywords: [issueNo(s.number), String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
+    exact: [issueNo(s.number), String(s.number)],
     ...(s.withYou > 0 ? { badge: String(s.withYou) } : {}),
     button: { verb: 'open', name: issueTitled(s) },
   }
@@ -149,18 +158,23 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
   const rows = async (query: string | undefined): Promise<readonly ChooserSourceItem[]> => {
     const typed = typedOf(query)
     const text = typed === '' ? {} : { text: typed }
+    const number = numberOf(typed)
     try {
-      const [waiting, rest] = await Promise.all([
+      // A number is also asked for by itself: the list leaves out the closed and the hibernated, and may be cut before it. That
+      // reading failing (its file is broken) takes nothing from the list, which has its own failure.
+      const [named, waiting, rest] = await Promise.all([
+        number === undefined ? undefined : host.byNumber?.(number).catch(() => undefined),
         host.list({ ...text, with_you: true, limit: ROWS_MAX }),
         host.list({ ...text, limit: 2 * ROWS_MAX }),
       ])
       failure = ''
       const now = host.now()
-      const ordered = orderIssues(waiting.issues, rest.issues)
+      const ordered = orderIssues(waiting.issues, rest.issues).filter((s) => s.id !== named?.id)
       // The name starts with the number, so the chooser ranks a title that starts with the text as high as the create row: the order given here keeps it first.
       const starts = (s: Summary): boolean => typed !== '' && fold(s.title).startsWith(fold(typed))
       const back = ordered.filter((s) => s.pause?.canReturn === true).length
       return [
+        ...(named ? [issueRow(named, typed, now)] : []),
         ...ordered.filter(starts).map((s) => issueRow(s, typed, now)), createRow(typed), ...ordered.filter((s) => !starts(s)).map((s) => issueRow(s, typed, now)),
         ...(back > 0 ? [returnRow(back, typed)] : []), ...((rest.hibernated ?? 0) > 0 ? [hibernatedRow(rest.hibernated!, typed)] : []),
       ]

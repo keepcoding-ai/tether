@@ -59,7 +59,7 @@ export interface RowEnv {
   summary(id: string): Summary | undefined
   now(): number
   terms(): readonly Term[]
-  /** The list is not grouped by moment: every row says its state. */
+  /** The list is not grouped by moment, or the search names one issue (`#16`): every open row says its state. */
   loose(): boolean
   /** The agent's mark and name as the list draws it; `key` says when it must be drawn again. */
   chip(slot: string | undefined, name: string | undefined, bare: boolean): { key: string; build(): HTMLElement | undefined }
@@ -278,7 +278,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const value = item.closed ? valueOf(s, now) : item.you ? { text: waitedFor(s, now), tip: `Espera você ${waitedFor(s, now)}` } : valueOf(s, now)
   const state = stateOf(s)
   const owner = env.chip(s.owner, s.ownerName, true)
-  // The state word shows for a blocked issue, and for every row when the list is not grouped by moment (the group no longer says it).
+  // The state word shows for a blocked issue, and for every row when the list is not grouped by moment (the group no longer says it) or the search names an issue.
   const showState = item.closed ? false : state === 'blocked' || env.loose()
   const picked = env.picked(item.id)
   const resolving = env.box(item.id) !== undefined

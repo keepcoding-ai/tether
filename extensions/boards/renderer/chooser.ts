@@ -1,10 +1,10 @@
 // The `+` (the chooser's type "Quadros", prefix `*`): rows, order and the way a board is created or opened from it. The rows come
 // from the client's cache (complete once `list` ran; the events keep it so), so typing asks nobody. Nothing here touches the DOM or
 // the app: `ChooserHost` is what it needs.
-import type { ChoiceResolution, ChooserSource } from '../../../app/renderer/ext-api.ts'
+import type { ChoiceResolution, ChooserPlace, ChooserSource } from '../../../app/renderer/ext-api.ts'
 import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
 import { BOARD_COMPONENT, BOARD_TAB } from '../manifest.ts'
-import { defaultFilter, lineOf } from '../filter-rules.ts'
+import { lineOf, newBoardFilter, type Filter } from '../filter-rules.ts'
 import type { BoardView } from './client.ts'
 import { boardPaneId, boardParams, boardTitle } from './pane-rules.ts'
 
@@ -15,7 +15,9 @@ export const FAILED_ID = 'unavailable'
 export interface ChooserHost {
   /** The boards, newest first; reads the daemon only when the list is not complete yet. */
   boards(): Promise<BoardView[]>
-  create(args: { name: string; filter: ReturnType<typeof defaultFilter> }): Promise<BoardView>
+  create(args: { name: string; filter: Filter }): Promise<BoardView>
+  /** The board is born in a desk with issues (not a drawer, not a system desk): its first filter is "desta mesa". */
+  inDesk(place: ChooserPlace): boolean
   /** The app's picker asking for a name: the text, or undefined when the person cancelled. */
   ask(): Promise<string | undefined>
   /** The board has a tab open: it is brought forward. */
@@ -29,8 +31,9 @@ const words = (text: string): string[] => text.split(' ').filter((w) => w !== ''
 /** "Criar quadro: <typed>" (primary) with text, "Novo quadro…" without. The typed text rides in the id: the chooser opens a row by id. */
 export function createRow(typed: string): ChooserSourceItem {
   const base = { icon: 'plus', section: SECTION, keywords: ['quadro', 'criar', 'novo', 'nova', ...words(typed)] }
-  if (typed === '') return { ...base, id: NEW_ID, name: 'Novo quadro…', hint: 'você dá o nome; ele começa mostrando o que está em aberto', button: { verb: 'create', name: 'quadro…' } }
-  return { ...base, id: `${NEW_ID}:${typed}`, name: `Criar quadro: ${typed}`, hint: 'mostra o que está em aberto; o filtro você muda no quadro', primary: true, button: { verb: 'create', name: `quadro: ${typed}` } }
+  // `items` is not told the place, and the popup's place can differ from the active pane: the sentence holds in both cases.
+  if (typed === '') return { ...base, id: NEW_ID, name: 'Novo quadro…', hint: 'você dá o nome; começa com as issues desta mesa; fora de uma mesa, com as em aberto', button: { verb: 'create', name: 'quadro…' } }
+  return { ...base, id: `${NEW_ID}:${typed}`, name: `Criar quadro: ${typed}`, hint: 'começa com as issues desta mesa; fora de uma mesa, com as em aberto', primary: true, button: { verb: 'create', name: `quadro: ${typed}` } }
 }
 
 /** One board: its name, and what it shows said as one sentence. */
@@ -68,9 +71,9 @@ export function boardChooser(host: ChooserHost, nameOf: (board: string) => strin
     }
   }
 
-  const make = async (name: string): Promise<ChoiceResolution> => {
+  const make = async (name: string, place: ChooserPlace): Promise<ChoiceResolution> => {
     try {
-      const b = await host.create({ name, filter: defaultFilter() })
+      const b = await host.create({ name, filter: newBoardFilter(host.inDesk(place)) })
       return { options: paneOptionsOf(b.id, b.name) } as ChoiceResolution
     } catch (e) {
       return { error: refusalWords(e) }
@@ -80,13 +83,13 @@ export function boardChooser(host: ChooserHost, nameOf: (board: string) => strin
   return {
     remote: true,
     items: (query) => rows(query),
-    open: async (id) => {
+    open: async (id, place) => {
       if (id === FAILED_ID) return { error: `${failure || 'Não consegui ler os quadros.'} Confira o tetherd e abra o + de novo.` }
       if (id === NEW_ID) {
         const named = await host.ask()
-        return named === undefined ? undefined : make(named)
+        return named === undefined ? undefined : make(named, place)
       }
-      if (id.startsWith(`${NEW_ID}:`)) return make(id.slice(NEW_ID.length + 1))
+      if (id.startsWith(`${NEW_ID}:`)) return make(id.slice(NEW_ID.length + 1), place)
       if (host.reveal(id)) return { done: true }
       return { options: paneOptionsOf(id, nameOf(id)) } as ChoiceResolution
     },

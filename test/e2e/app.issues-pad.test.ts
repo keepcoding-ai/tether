@@ -213,13 +213,13 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     const places = (): Promise<(string | undefined)[]> => page.evaluate(id => window.__tether.panelIds().filter((x: string) => x === id).map(() => window.__tether.deskOf(id)), dragTab)
     assert.deepEqual(await places(), [], 'the issue has no tab yet')
     await dragRow(await at(0.5, 0.5))
-    const first = await places()
-    assert.equal(first.length, 1, 'one tab of the issue, where it was dropped')
+    const firstPlace = await places()
+    assert.equal(firstPlace.length, 1, 'one tab of the issue, where it was dropped')
     assert.equal((await rowTexts()).length, rowsBefore, 'the row stays in the list')
     await dragRow(await at(0.94, 0.5))
     const second = await places()
     assert.equal(second.length, 1, 'the same single tab moved, never a second')
-    assert.equal(second[0], first[0], 'it moved within the same desk')
+    assert.equal(second[0], firstPlace[0], 'it moved within the same desk')
     assert.equal((await rowTexts()).length, rowsBefore, 'the row still stays in the list')
 
     // ---- 6c. the row of an issue whose tab is open carries the discreet mark; it goes out with the tab -----------------------------

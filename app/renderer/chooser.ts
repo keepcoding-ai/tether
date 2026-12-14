@@ -11,7 +11,7 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
+import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow, withoutDigits } from './chooser-rules.ts'
 import { SourceFeed, type FeedEntry } from './chooser-feed.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
 import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
@@ -24,7 +24,7 @@ import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
-import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
 
 const ICON_SET = new Set<string>(ICON_NAMES)
 const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
@@ -171,6 +171,8 @@ export class Chooser {
   private readonly destLoading = new Set<string>()
   /** A `fixed` option's folder, once asked. */
   private readonly fixedFolders = new Map<string, string>()
+  /** "1–9 seleciona" in the hint line: out of sight where a digit is text. */
+  private digitsHint: HTMLElement | undefined
   /** The type on the rail and its live hint: one state, changed only through applyType (chooser-types.ts setType). */
   private type: TypeState
   /** The types on this chooser's rail, fixed when it opens: a source registered or withdrawn later shows from the next opening. */
@@ -334,7 +336,9 @@ export class Chooser {
     const hints = el('div', 'ch-hints', ...hintLine.map(h => {
       const keys: (Node | string)[] = h.id === 'digits' ? [kbd('1'), '–', kbd('9')] : h.lead ? [h.lead] : h.keys.map(k => kbd(k))
       const cls = `${h.kind === 'action' ? 'act' : 'info'}${h.shortOnly ? ' sm' : h.wideOnly ? ' lg' : ' norm'}`
-      return el('span', cls, ...keys, ...(h.text ? [h.shortOnly ? h.text : el('span', 'lt', h.text)] : []))
+      const hint = el('span', cls, ...keys, ...(h.text ? [h.shortOnly ? h.text : el('span', 'lt', h.text)] : []))
+      if (h.id === 'digits') this.digitsHint = hint
+      return hint
     }), el('span', 'adj', kbd('↵'), el('span', 'lt', ' abre com ajuste')), el('span', 'adj', kbd('Esc'), el('span', 'lt', ' volta')))
     const actions = el('div', 'ch-actions')
     const hasCancel = !(opts.mode === 'pane' && opts.origin === 'layout')
@@ -463,6 +467,7 @@ export class Chooser {
   /** The rail's selection, the chip in the field and the live hint. */
   private paintType(): void {
     const scope = this.type.scope
+    if (this.digitsHint) this.digitsHint.hidden = digitsAreText(scope)
     for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.setAttribute('aria-selected', String(b.dataset.scope === scope))
     if (this.adjust) {
       const name = this.host.profiles().find(p => p.id === this.adjust!.itemId)?.name ?? ''
@@ -655,7 +660,8 @@ export class Chooser {
     const word = query.trim()
     const detected: Detected | undefined = detectPaste(query) ?? (scope === 'web' && word && !/\s/.test(word) ? { type: 'web', url: word } : undefined)
     this.paintDetected(detected)
-    this.rows = withDetectedRow(chooserRows(all, query, recentIds), soon ? undefined : detectedItem(detected, scope))
+    const rows = withDetectedRow(chooserRows(all, query, recentIds), soon ? undefined : detectedItem(detected, scope))
+    this.rows = digitsAreText(scope) ? withoutDigits(rows) : rows
     this.items = rowItems(this.rows)
     this.list.dataset.scope = scope
     if (!this.state.highlight && !this.state.query) {
@@ -1067,7 +1073,7 @@ export class Chooser {
         return
       default:
     }
-    if (inSearch && /^[1-9]$/.test(ev.key)) {
+    if (inSearch && !digitsAreText(this.type.scope) && /^[1-9]$/.test(ev.key)) {
       const item = itemForDigit(this.rows, ev.key)
       if (item) { ev.preventDefault(); ev.stopPropagation(); this.state.highlight = item.id; this.paintHighlight() }
       return

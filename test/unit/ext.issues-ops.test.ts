@@ -93,7 +93,7 @@ describe('who and which', () => {
     assert.equal((await ops.readDocument(ctx, `tether://issue/${id}?item=p1`)).item, 'p1')
     assert.deepEqual(await ops.linkTo(ctx, { issue: 1, item: 'p1' }), { id, number: 1, item: 'p1', url: `tether://issue/${id}?item=p1` })
     await assert.rejects(ops.linkTo(ctx, { issue: 1, item: 'p9' }), code('no-item'))
-    await assert.rejects(ops.readDocument(ctx, 7), code('no-issue', /issue#7/))
+    await assert.rejects(ops.readDocument(ctx, 7), code('no-issue', /a issue #7/))
     await assert.rejects(ops.readDocument(ctx, 'i_zzzzzzz'), code('no-issue'))
     await assert.rejects(ops.readActivity(ctx, { issue: 'i_zzzzzzz' }), code('no-issue'))
   })
@@ -136,7 +136,7 @@ describe('the notices', () => {
     const { ctx, delivery, notifier } = await bench()
     const told = async (): Promise<string[][]> => { await notifier.settled(); return words(delivery.waiting()) }
     await ops.createIssue(ctx, GUGA, { title: 'Deploy', owner: 'ana' })
-    assert.match((await told())[0]![0]!, /^issue#1 "Deploy": Guga passou a issue para você → issues_read/)
+    assert.match((await told())[0]![0]!, /^#1 "Deploy": Guga passou a issue para você → issues_read/)
     delivery.arrive()
 
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?' })
@@ -176,7 +176,7 @@ describe('the notices', () => {
     assert.deepEqual([r.rev, r.entries.length], [before + 1, 1])
     await notifier.settled()
     assert.equal(delivery.sent.length, 1)
-    assert.match(delivery.sent[0]!.msg.body, /^issue#1 "Deploy" q1: Guga respondeu de novo a pergunta "onde\?", no lugar da resposta de ana: lá → [^\n]*$/)
+    assert.match(delivery.sent[0]!.msg.body, /^#1 "Deploy" q1: Guga respondeu de novo a pergunta "onde\?", no lugar da resposta de ana: lá → [^\n]*$/)
     assert.equal((await ops.readDocument(ctx, 1)).questions[0]!.answer, 'lá')
     await assert.rejects(ops.resolve(ctx, ANA, { issue: 1, item: 'q1', answer: 'x', reopen: true }), /se contradizem/)
   })
@@ -202,7 +202,7 @@ describe('the notices', () => {
     delivery.fails.next = true
     assert.equal((await ops.close(ctx, GUGA, { issue: 1 })).summary.stage, 'closed')
     await notifier.settled()
-    assert.match(logs[0]!, /issue#1 \(i_0000000\).*a1.*porta fechada/)
+    assert.match(logs[0]!, /#1 \(i_0000000\).*a1.*porta fechada/)
     await ops.reopen(ctx, GUGA, { issue: 1 })
     await notifier.settled()
     assert.deepEqual(words(delivery.waiting()).map((l) => l.length), [2])
@@ -248,7 +248,7 @@ describe('the issue and the channel', () => {
     assert.equal(own.summary.channel, 'c_obra')
     assert.deepEqual(fc.joins, ['a1@c_obra'])
     assert.equal(fc.said.length, 1)
-    assert.match(fc.said[0]!.body, /^issue#1 ligada a este canal por ana\. Leia com issues_read\.$/)
+    assert.match(fc.said[0]!.body, /^#1 ligada a este canal por ana\. Leia com issues_read\.$/)
     assert.equal(fc.said[0]!.to, undefined, 'the owner did it itself: no delivery')
 
     await ops.createIssue(ctx, GUGA, { title: 'Outra', owner: 'bia', channel: 'c_mesa' })
@@ -281,7 +281,7 @@ describe('the issue and the channel', () => {
 
     const moved = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'mesa-x' })
     assert.equal(moved.entries[0]!.text, 'trocou a issue do canal #obra para #mesa-x')
-    assert.deepEqual(fc.said.slice(1).map((s) => [s.id, s.body.startsWith('issue#1 saiu deste canal') ? 'left' : 'tied']), [['c_obra', 'left'], ['c_mesa', 'tied']])
+    assert.deepEqual(fc.said.slice(1).map((s) => [s.id, s.body.startsWith('#1 saiu deste canal') ? 'left' : 'tied']), [['c_obra', 'left'], ['c_mesa', 'tied']])
     assert.equal(fc.said[1]!.to, undefined, 'leaving is told to nobody')
     assert.deepEqual((await ops.listIssues(ctx, { channel: 'mesa-x' })).issues.map((s) => s.number), [1])
     assert.equal((await ops.listIssues(ctx, { channel: 'obra' })).total, 0)

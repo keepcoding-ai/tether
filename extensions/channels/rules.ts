@@ -1090,9 +1090,13 @@ export function deliveryRoleOf(role: ChannelRole | 'system'): 'member' | 'modera
   return role === 'owner' ? 'member' : role
 }
 
-/** A room name: lowercase letters, digits and hyphens, 1 to 40, starting and ending with a letter or a digit. */
+/** A name of digits alone: `#16` is the issue 16, so no channel takes one (a channel that already has one keeps it and works as ever). */
+export const isNumberName = (name: string): boolean => /^[0-9]+$/.test(name)
+export const NUMBER_NAME_TEXT = 'Um canal não pode ter só números no nome: #16 é a issue 16.'
+
+/** A name a channel may TAKE (created or renamed): lowercase letters, digits and hyphens, 1 to 40, starting and ending with a letter or a digit, not digits alone. Never asked of a name a channel already has. */
 export function isRoomName(name: string): boolean {
-  return name.length <= ROOM_NAME_MAX && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)
+  return !isNumberName(name) && name.length <= ROOM_NAME_MAX && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name)
 }
 
 const trimHyphens = (s: string): string => s.replace(/^-+|-+$/g, '')
@@ -1114,10 +1118,11 @@ function freeName(base: string, taken?: { has(name: string): boolean }): string 
 
 /**
  * The room name for a free text (a desk's name, a title): accents dropped, lowercase, every run of other characters one
- * hyphen, at most 40. Empty after that: 'canal'. When `taken` has it, the first free of `-2`, `-3`… (the base cut to fit).
+ * hyphen, at most 40. Empty after that: 'canal'; digits alone: `canal-<digits>`. When `taken` has it, the first free of `-2`, `-3`… (the base cut to fit).
  */
 export function slugOf(text: string, taken?: { has(name: string): boolean }): string {
-  return freeName(slugBase(text), taken)
+  const base = slugBase(text)
+  return freeName(isNumberName(base) ? `canal-${base}`.slice(0, ROOM_NAME_MAX) : base, taken)
 }
 
 /** What a desk channel's room ends with, so it rarely collides with an agent, a common channel or a subject of the same name. */

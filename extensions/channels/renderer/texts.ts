@@ -7,7 +7,7 @@ import { PANE_STATE_TEXT, paneStateOf, type PaneState, type PaneStateFacts } fro
 import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
-import { isRoomName } from '../rules.ts'
+import { isNumberName, isRoomName, NUMBER_NAME_TEXT } from '../rules.ts'
 import { flipRows } from './flip-rules.ts'
 import { compareNamed } from './names.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
@@ -484,6 +484,8 @@ export const refusalWords = (code: string): string => REFUSALS[code] ?? `Não fo
 
 /** `reason` is the daemon's own message, told together with the plain words. */
 export function failedDialog(what: string, code: string, reason?: string): DialogSpec {
+  // Digits alone: the daemon's message is the whole reason, in the person's words.
+  if (code === 'bad-name' && reason === NUMBER_NAME_TEXT) return refusedDialog(what, reason)
   const words = refusalWords(code)
   return refusedDialog(what, reason !== undefined && reason !== '' ? `${words} O tetherd respondeu: ${reason}` : words)
 }
@@ -526,6 +528,10 @@ export function joinResultDialog(outcomes: readonly JoinOutcome[]): DialogSpec {
   }
 }
 
+/** What is wrong with the name of a channel to be, in words; undefined when it may be taken. */
+export const roomNameProblem = (name: string): string | undefined =>
+  isRoomName(name) ? undefined : isNumberName(name) ? NUMBER_NAME_TEXT : 'Só letras minúsculas, números e hífen (1 a 40)'
+
 /** The picker that asks for the name of a new channel: the row is made by the typed text (PickSpec.create). */
 export const NAME_PICK = { title: 'Criar canal', placeholder: 'Nome do canal (ex.: conferencia)', empty: 'Digite o nome do novo canal.' } as const
 
@@ -540,18 +546,20 @@ export const RENAME_NAME_PICK = (channel: string) => ({ title: `Novo nome de #${
 export function renameRow(query: string): PickItem<string> | undefined {
   const name = query.trim().replace(/^#/, '')
   if (name === '') return undefined
+  const wrong = roomNameProblem(name)
   return {
     value: name, label: `Renomear para #${name}`, icon: ICON.channel,
-    ...(isRoomName(name) ? {} : { detail: 'Só letras minúsculas, números e hífen (1 a 40)' }),
+    ...(wrong ? { detail: wrong } : {}),
   }
 }
 
 export function createRow(query: string): PickItem<string> | undefined {
   const name = query.trim().replace(/^#/, '')
   if (name === '') return undefined
+  const wrong = roomNameProblem(name)
   return {
     value: name, label: `Criar #${name}`, icon: ICON.channel,
-    ...(isRoomName(name) ? {} : { detail: 'Só letras minúsculas, números e hífen (1 a 40)' }),
+    ...(wrong ? { detail: wrong } : {}),
   }
 }
 
@@ -647,15 +655,6 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
       : { id: 'deafen' as const, icon: ICON.deafen, label: PANE_TEXT.deafen }] : []),
     { id: 'remove', icon: ICON.remove, label: PANE_TEXT.remove, danger: true, pin: 'icon' },
   ]
-}
-
-/**
- * The rows the member's action bar may show (the bar is the menu's strip of pins): only acts, no way to the pane, no identity block.
- * Taking the owner out keeps its dialog (it tells that he gives up the channel), so the bar never offers it for him.
- */
-export function memberBarEntries(m: MemberMenuInput): MemberMenuEntry[] {
-  return memberMenu(m).filter((e): e is Exclude<MemberMenuEntry, 'sep' | { heading: string }> =>
-    e !== 'sep' && !('heading' in e) && (e.id === 'talk' || e.id === 'mute' || e.id === 'unmute' || e.id === 'deafen' || e.id === 'undeafen' || (e.id === 'remove' && !m.owner)))
 }
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */

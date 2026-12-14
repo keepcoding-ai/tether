@@ -22,7 +22,7 @@ Se você é o dono desta issue, carregue antes a skill `conduct-issue`: é lá q
 
 ## As ferramentas
 
-São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. A issue se nomeia pelo número (`12`, `#12`, `issue#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.
+São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. Ao falar com a pessoa, cite a issue como `#16`; `#nome` é canal. A issue se nomeia pelo número (`12`, `#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.
 
 ## 1. Quando abrir, quando assumir
 
@@ -114,7 +114,7 @@ O tether avisa você, num aviso curto com o número da issue, o item, quem fez e
 
 ## 5. A issue e o canal
 
-Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether com `issue#N` (vira o chip com o título vivo) e o aviso para ler com `issues_read`. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
+Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether com `#N` (vira o chip com o título vivo) e o aviso para ler com `issues_read`. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
 
 ## 6. A issue e a mesa
 

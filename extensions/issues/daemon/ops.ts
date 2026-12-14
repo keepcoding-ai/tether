@@ -16,6 +16,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
+import { issueNo } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import type { Notifier } from './notify.ts'
@@ -88,8 +89,8 @@ type Ref = string | number
 export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: string; item?: string }> {
   const r = parseIssueRef(ref)
   await ctx.store.ready
-  const id = r.id ?? ctx.store.idOfNumber(r.number)
-  if (id === undefined) throw new IssueError('no-issue', `não existe issue#${r.number}; veja as que existem com \`list\` (com closed, também as fechadas)`)
+  const id = r.id ?? ctx.store.idOfNumber(r.number!)
+  if (id === undefined) throw new IssueError('no-issue', `não existe a issue ${issueNo(r.number!)}; veja as que existem com \`list\` (com closed, também as fechadas)`)
   return { id, ...(r.item === undefined ? {} : { item: r.item }) }
 }
 
@@ -138,8 +139,8 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
   const item = a.item ?? ref.item
   const { issue, doc, description } = await ctx.store.get(ref.id)
   if (item !== undefined && isTopicId(item)) {
-    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue#${issue.number}; veja os tópicos com \`read\``)
-  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue#${issue.number}; veja os ids com \`read\``)
+    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue ${issueNo(issue.number)}; veja os tópicos com \`read\``)
+  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue ${issueNo(issue.number)}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 
@@ -253,7 +254,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
     const joined = await ownerJoins(ctx, channels, s, channelId)
     const owner = agentOwnerOf(s)
     const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
-    const body = `issue#${s.number} ligada a este canal por ${by.name}. Leia com issues_read.`
+    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}. Leia com issues_read.`
     const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to }), by: by.id })
     // An owner that cannot hear now (muted, deaf): the line stays in the record.
     if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })
@@ -265,7 +266,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
 /** The issue left `channelId`: one line there, delivered to nobody. A channel that is gone or closed has nobody to tell. */
 async function leaveChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
   try {
-    await (await ctx.channels())?.system.say(channelId, { body: `issue#${s.number} saiu deste canal`, by: by.id })
+    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal`, by: by.id })
   } catch (e) {
     await noteFailure(ctx, s.id, `a linha da saída não foi dita no canal: ${reasonOf(e)}`)
   }
@@ -543,7 +544,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
         return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
       }))
       const closed = found.closed ?? 0
-      const lines = open.map((u) => `issue#${u.number} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)
+      const lines = open.map((u) => `${issueNo(u.number)} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)
       return { text: `${w.name} (${w.id}): ${open.length} ${open.length === 1 ? 'issue aberta usa' : 'issues abertas usam'}, ${closed} ${closed === 1 ? 'fechada usou' : 'fechadas usaram'}${lines.length > 0 ? `\n${lines.join('\n')}` : ''}`, data: { workflow: w.id, open, closed } }
     }
     case 'rename': {
@@ -641,7 +642,7 @@ async function bringToModel(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>): Pro
   }
   const { id } = await resolveIssue(ctx, a.issue!)
   const { issue, doc } = await ctx.store.get(id)
-  const refuse = (cause: string, next: string): IssueError => new IssueError('bad-workflow', `workflow bring: issue#${issue.number} ${cause}; ${next}`)
+  const refuse = (cause: string, next: string): IssueError => new IssueError('bad-workflow', `workflow bring: ${issueNo(issue.number)} ${cause}; ${next}`)
   if (issue.closedAt !== undefined) throw refuse('está fechada', 'só uma issue aberta traz mudanças ao modelo; reabra-a com `reopen` ou salve as regras dela com workflow op save')
   const from = asList(doc.wf?.from)
   if (from.length !== 1) throw refuse(from.length === 0 ? 'não segue nenhum modelo compartilhado' : `segue ${from.length} modelos (${from.join(', ')}) e não há um só para receber a mudança`, 'salve as regras dela como modelo com workflow op save (issue e name)')

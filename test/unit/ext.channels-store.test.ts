@@ -62,6 +62,7 @@ describe('index and structure', () => {
     assert.equal(made.channel.title, 'Geral')
     assert.deepEqual(await store.create({ name: 'geral', owner: { kind: 'user' }, createdBy: USER }), { ok: false, error: 'name-taken' })
     assert.deepEqual(await store.create({ name: 'Geral!', owner: { kind: 'user' }, createdBy: USER }), { ok: false, error: 'bad-name' })
+    assert.deepEqual(await store.create({ name: '16', owner: { kind: 'user' }, createdBy: USER }), { ok: false, error: 'bad-name' }, '#16 is the issue 16')
     assert.equal(store.findOpen('geral')?.id, made.channel.id)
   })
 

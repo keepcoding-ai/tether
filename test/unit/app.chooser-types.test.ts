@@ -4,7 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
-import { ALL_TYPE, BOARD_TYPE, CHOOSER_TYPES, chipOf, cycleType, INITIAL_TYPE, ISSUE_TYPE, isSoon, prefixOf, presentTypes, typeCycle, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
+import { ALL_TYPE, BOARD_TYPE, CHOOSER_TYPES, chipOf, cycleType, digitsAreText, INITIAL_TYPE, ISSUE_TYPE, isSoon, prefixOf, presentTypes, typeCycle, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
 import { chooserItemOf, chooserItems, contributeChooser, EMPTY_ITEM, escLayer, profileItem } from '../../app/renderer/chooser-rules.ts'
 import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
@@ -199,6 +199,16 @@ describe('what each type lists', () => {
     assert.ok(scopeItems(items, 'note').every(i => i.group === 'note') && scopeItems(items, 'note').length === noteChooser.items.length)
     assert.equal(scopeItems(items, 'all').length, items.length)
     assert.deepEqual(scopeItems(items, 'web'), [])
+  })
+})
+
+describe('a number after the prefix', () => {
+  test('a row that names the whole text ("#16") is listed in Canais too; digits are text only there', () => {
+    const issue = { ...EMPTY_ITEM, id: 'src:issue:i_1', kind: 'src:issue', group: 'src:issue:Issues', name: '#16 Faixa', exact: ['#16', '16'] }
+    for (const q of ['16', '#16', ' 16 ']) assert.deepEqual(scopeItems([issue], 'channel', q), [issue], q)
+    for (const q of ['', '1', '161', 'faixa']) assert.deepEqual(scopeItems([issue], 'channel', q), [], q)
+    assert.deepEqual(scopeItems([issue], 'file', '16'), [], 'another prefix names nothing')
+    assert.deepEqual(TYPE_CYCLE.filter(digitsAreText), ['channel'])
   })
 })
 

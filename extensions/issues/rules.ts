@@ -7,7 +7,7 @@ import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
-import { PAUSE_NAME } from './words.ts'
+import { PAUSE_NAME, issueNo } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
@@ -235,7 +235,7 @@ export function setDesk(issue: Issue, desk: string | undefined, names: (id: stri
 
 /** Closes the issue, whatever is still open in it (`openWork` tells what). */
 export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
-  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} já está fechada, por ${issue.closedByName ?? issue.closedBy ?? 'alguém'} em ${issue.closedAt}; para voltar a ela use \`reopen\``)
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} já está fechada, por ${issue.closedByName ?? issue.closedBy ?? 'alguém'} em ${issue.closedAt}; para voltar a ela use \`reopen\``)
   const words = longText(note, 'note')
   // A closed issue is not paused: closing settles it.
   const { pause: _paused, ...kept } = issue
@@ -247,7 +247,7 @@ export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp)
 }
 
 export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
-  if (issue.closedAt === undefined) throw new IssueError('bad-state', `issue#${issue.number} já está aberta; para encerrá-la use \`close\``)
+  if (issue.closedAt === undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} já está aberta; para encerrá-la use \`close\``)
   const words = longText(note, 'note')
   const { closedAt: _at, closedBy: _by, closedByName: _name, closedNote: _note, ...open } = issue
   return { issue: { ...open, updated: stamp.at }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
@@ -271,11 +271,11 @@ export function wantBackDate(raw: string): string {
   return text
 }
 
-/** "volta quando issue#5 fechar; a partir de 2026-12-20; <frase>": the words of the conditions that were given. */
+/** "volta quando #5 fechar; a partir de 2026-12-20; <frase>": the words of the conditions that were given. */
 export function backWords(back: { issue?: string | number; date?: string; phrase?: string } | undefined): string {
   if (!back) return ''
   const parts = [
-    ...(back.issue === undefined ? [] : [`quando issue#${back.issue} fechar`]), ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
+    ...(back.issue === undefined ? [] : [`quando ${typeof back.issue === 'number' || /^\d+$/.test(back.issue) ? issueNo(Number(back.issue)) : back.issue} fechar`]), ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
     ...(back.phrase === undefined ? [] : [back.phrase]),
   ]
   return parts.length === 0 ? '' : `volta ${parts.join('; ')}`
@@ -295,13 +295,13 @@ export function canReturn(pause: Pick<Pause, 'back'>, closed: (id: string) => bo
  */
 export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; back?: BackIn; batch?: string }, stamp: Stamp): IssueResult {
   const verb = PAUSE_VERB[kind]
-  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} está fechada e não se pausa; abra-a de novo com \`reopen\` se ainda há o que fazer`)
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} está fechada e não se pausa; abra-a de novo com \`reopen\` se ainda há o que fazer`)
   const reason = o.reason === undefined || o.reason.trim() === '' ? undefined : wantLine(o.reason, 'reason')
   const byAgent = stamp.by !== USER
-  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para issue#${issue.number}`)
+  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para ${issueNo(issue.number)}`)
   const phrase = o.back?.phrase === undefined || o.back.phrase.trim() === '' ? undefined : wantLine(o.back.phrase, 'back.phrase')
   const date = o.back?.date === undefined || o.back.date.trim() === '' ? undefined : wantBackDate(o.back.date)
-  if (o.back?.issue !== undefined && o.back.issue.id === issue.id) throw new IssueError('bad-arg', `back.issue: issue#${issue.number} não pode esperar por ela mesma; diga outra issue, uma data ou uma frase`)
+  if (o.back?.issue !== undefined && o.back.issue.id === issue.id) throw new IssueError('bad-arg', `back.issue: ${issueNo(issue.number)} não pode esperar por ela mesma; diga outra issue, uma data ou uma frase`)
   const back = { ...(o.back?.issue ? { issue: o.back.issue.id } : {}), ...(date ? { date } : {}), ...(phrase ? { phrase } : {}) }
   const pause: Pause = {
     kind, ...(reason ? { reason } : {}), ...(Object.keys(back).length > 0 ? { back } : {}),
@@ -316,8 +316,8 @@ export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; 
 
 /** Takes the pause off. Closed or not paused: a refusal that says what to do. */
 export function resumeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
-  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} está fechada, não pausada; para voltar a ela use \`reopen\``)
-  if (!issue.pause) throw new IssueError('not-paused', `issue#${issue.number} não está pausada; veja as pausadas com \`list\` e \`pause: "any"\``)
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} está fechada, não pausada; para voltar a ela use \`reopen\``)
+  if (!issue.pause) throw new IssueError('not-paused', `${issueNo(issue.number)} não está pausada; veja as pausadas com \`list\` e \`pause: "any"\``)
   const words = longText(note, 'note')
   const { pause: _was, ...rest } = issue
   return { issue: { ...rest, updated: stamp.at }, entries: [entryOf(stamp, 'resume', `retomou a issue (estava ${PAUSE_NAME[issue.pause.kind]})${words ? `: ${words}` : ''}`)] }
@@ -466,14 +466,14 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     if (e.act === 'describe' && handed) continue
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
-    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
+    const read = `issues_read ${JSON.stringify({ issue: `${issueNo(issue.number)}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
     const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
-    out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
+    out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
   }
   if (facts?.allApproved && lastApprove >= 0) {
     const n = out[lastApprove]!
-    out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `issue#${issue.number}` })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
+    out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `${issueNo(issue.number)}` })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
   }
   return out
 }

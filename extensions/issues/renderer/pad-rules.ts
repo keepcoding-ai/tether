@@ -3,6 +3,7 @@
 // No DOM, no clock (`now` comes in), no requests; the names and words are the ones of the validated page (tether-issue-concept).
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
 import type { Summary } from '../schema.ts'
+import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
 import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
@@ -79,27 +80,40 @@ export const isBlocked = (s: Summary): boolean => stateOf(s) === 'blocked'
 // ---- search terms and filters --------------------------------------------------------------
 
 export type TermKind = 'tag' | 'owner' | 'desk'
-export interface Term { k?: TermKind; w: string }
+/** A word of the search: in any field, in one (`k`), or `no`, the number of one issue (`#16`). */
+export interface Term { k?: TermKind | 'no'; w: string }
 const PREFIX: Record<string, TermKind> = { tag: 'tag', etiqueta: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
-/** The words of the search; `etiqueta:x` (and `tag:x`, still), `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. */
+/** The words of the search; `etiqueta:x` (and `tag:x`, still), `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. `#16`, digits alone, is the issue 16: a tag of that name is `etiqueta:16`. */
 export function parseTerms(q: string): Term[] {
   return fold(q).split(/\s+/).filter(Boolean).map((w) => {
+    const no = /^#(\d+)$/.exec(w)
+    if (no) return { k: 'no', w: no[1]! }
     const m = /^(tag:|etiqueta:|dono:|mesa:|[#@※])(.+)$/.exec(w)
     return m ? { k: PREFIX[m[1]!.replace(':', '')]!, w: m[2]! } : { w }
   })
+}
+
+/** The words the daemon searches for these terms: the plain ones, and a number as the daemon has it ("#16"). */
+export const daemonWords = (terms: readonly Term[]): string[] => terms.flatMap((t) => (t.k === undefined ? [t.w] : t.k === 'no' ? [`#${t.w}`] : []))
+
+/** The number of the one issue the search names with `#16`; undefined when it names none. */
+export function numberAsked(terms: readonly Term[]): number | undefined {
+  const t = terms.find((x) => x.k === 'no')
+  return t && Number(t.w)
 }
 
 /** What the rules need to know of the world: the name of a desk (`''` or absent: out of every desk). */
 export interface Names { desk(id: string | undefined): string }
 const ownerName = (s: Summary): string => s.ownerName ?? ''
 
-/** Does the term hold for the issue? A term with no field looks at title, owner, tags and desk. */
+/** Does the term hold for the issue? A term with no field looks at the number (whole), title, owner, tags and desk. */
 export function hit(s: Summary, t: Term, names: Names): boolean {
   const o = fold(ownerName(s)), d = fold(names.desk(s.desk)), g = s.tags.map(fold)
   if (t.k === 'tag') return g.some((x) => x.startsWith(t.w))
   if (t.k === 'owner') return o.includes(t.w)
   if (t.k === 'desk') return d.startsWith(t.w)
-  return fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
+  if (t.k === 'no') return s.number === Number(t.w)
+  return String(s.number) === t.w || fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
 }
 
 export type FilterKind = TermKind | 'ask' | 'blocked'
@@ -120,6 +134,23 @@ export function passes(s: Summary, terms: readonly Term[], filters: readonly Fil
   for (const k of kinds) if (!filters.some((f) => f.k === k && filterHolds(s, f))) return false
   return true
 }
+
+/** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
+export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
+  if (got.number !== number) return held
+  return held?.id !== got.id || newerSummary(held, got) ? got : held
+}
+
+/**
+ * Where the named issue goes, given the open ones the list already shows: with them (it is hibernated, or not among the held ones), alone as
+ * the closed one, or nowhere (already there, or a term or a chip leaves it out). `uncounted`: it is one the totals leave out (hibernated).
+ */
+export function placeNamed(named: Summary | undefined, listed: readonly Summary[], terms: readonly Term[], filters: readonly Filter[], names: Names): { open: readonly Summary[]; closed: Summary | undefined; uncounted: number } {
+  if (!named || numberAsked(terms) === undefined || !passes(named, terms, filters, names) || listed.some((s) => s.id === named.id)) return { open: listed, closed: undefined, uncounted: 0 }
+  if (named.stage === 'closed') return { open: listed, closed: named, uncounted: 0 }
+  return { open: [...listed, named], closed: undefined, uncounted: named.pause?.kind === 'hibernated' ? 1 : 0 }
+}
+
 export const isFiltering = (q: string, filters: readonly Filter[]): boolean => q.trim() !== '' || filters.length > 0
 
 /** The words on a chip. */
@@ -206,6 +237,15 @@ export function sortGroup(by: By, key: string, items: Summary[], order: Order): 
   if (by === 'moment' && key === 'you') return items.sort((a, b) => waitAt(a) - waitAt(b))
   if (by === 'moment' && key === 'stale' && order === 'ask') return items.sort((a, b) => Number(b.withYou > 0) - Number(a.withYou > 0) || touchedAt(a) - touchedAt(b))
   return items.sort(ORDER[order])
+}
+
+/** A search of digits alone ("16") names an issue: it goes first in its group, and its group before the others. Any other search changes nothing. */
+export function numberFirst(groups: readonly Group[], terms: readonly Term[]): readonly Group[] {
+  const w = terms.length === 1 && !terms[0]!.k ? terms[0]!.w : ''
+  if (!/^\d+$/.test(w)) return groups
+  const named = (s: Summary): boolean => String(s.number) === w
+  const first = <T>(list: readonly T[], is: (x: T) => boolean): T[] => [...list.filter(is), ...list.filter((x) => !is(x))]
+  return first(groups.map((g) => ({ ...g, items: first(g.items, named) })), (g) => g.items[0] !== undefined && named(g.items[0]))
 }
 
 /** Is the group open? The person's fold wins; else a shut group starts folded, unless the list is searched. */
