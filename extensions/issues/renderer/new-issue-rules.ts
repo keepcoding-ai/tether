@@ -9,8 +9,8 @@ import type { ChannelInfo } from './channel-rules.ts'
 /** What is known before the dialog opens: the fields start with it. */
 export interface NewIssueGiven { title?: string | undefined; owner?: string | undefined; to?: string | undefined; channel?: string | undefined; workflow?: string | undefined }
 
-/** What the dialog holds when the person creates. `vision`: as `VisionEdit.written` gives it; `asking`: she asked the owner for a draft. */
-export interface NewIssueChoice { title: string; vision: string; asking: boolean; owner: string; to: string; channel: string; workflow: string }
+/** What the dialog holds when the person creates. `vision`: as `VisionEdit.written` gives it. */
+export interface NewIssueChoice { title: string; vision: string; owner: string; to: string; channel: string; workflow: string }
 
 export interface NewIssueAgent { id: string; name: string; kind: string; /** False: it is not running. */ alive?: boolean }
 
@@ -19,11 +19,11 @@ export const NOTHING = ''
 
 export const titleOf = (typed: string): string => typed.replace(/\s+/g, ' ').trim()
 
-/** The request: only what was chosen. The person is who an issue is for when nobody is named; a draft being asked leaves the vision for the owner to write. */
+/** The request: only what was chosen. The person is who an issue is for when nobody is named. What was written of the vision goes even when a draft is asked. */
 export function createArgs(c: NewIssueChoice): ArgsOf<'create'> {
   return {
     title: titleOf(c.title),
-    ...(c.vision === '' || c.asking ? {} : { vision: c.vision }),
+    ...(c.vision === '' ? {} : { vision: c.vision }),
     ...(c.owner === NOTHING ? {} : { owner: c.owner }),
     ...(c.to === USER ? {} : { to: c.to }),
     ...(c.channel === NOTHING ? {} : { channel: c.channel }),

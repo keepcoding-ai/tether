@@ -69,11 +69,10 @@ const focused = (): string => `${doc.activeElement.tag}.${doc.activeElement.clas
 afterEach(() => { closeNewIssue(); body.replaceChildren() })
 
 describe('the rules', () => {
-  const base: NewIssueChoice = { title: ' a  lista\nsome ', vision: '', asking: false, owner: '', to: 'user', channel: '', workflow: '' }
+  const base: NewIssueChoice = { title: ' a  lista\nsome ', vision: '', owner: '', to: 'user', channel: '', workflow: '' }
   test('the request has only what was chosen', () => {
     assert.deepEqual(createArgs(base), { title: 'a lista some' })
     assert.deepEqual(createArgs({ ...base, vision: 'Ver.', owner: 'a1', to: 'k2', channel: 'c_1', workflow: 'obra' }), { title: 'a lista some', vision: 'Ver.', owner: 'a1', to: 'k2', channel: 'c_1', workflow: 'obra' })
-    assert.deepEqual(createArgs({ ...base, vision: 'Ver.', owner: 'a1', asking: true }), { title: 'a lista some', owner: 'a1' })
   })
   test('the rows: nobody or the person first, then who is alive; the channels that are open', () => {
     assert.deepEqual(agentRows('owner', AGENTS, 'a1').map((x) => [x.label, x.detail]), [['Ninguém', undefined], ['ana', 'atual'], ['kai', undefined]])
@@ -208,8 +207,40 @@ describe('the dialog', () => {
     r.act('ask').fire('click')
     r.press(r.title, 'Enter')
     await tick()
-    assert.deepEqual(r.created, [{ title: 'T', owner: 'a1' }])
+    assert.deepEqual(r.created, [{ title: 'T', vision: 'Ver.', owner: 'a1' }], 'what was written goes with it')
     assert.deepEqual(r.asked.map((a) => [a.issue, a.at.className]), [['i_1', 'opener']])
+  })
+
+  test('the line says that the writing goes along only when there is some; empty fields send no vision', async () => {
+    const r = await open({ title: 'T', owner: 'a1' })
+    const along = 'O que você escreveu da visão vai junto.'
+    r.act('ask').fire('click')
+    assert.equal(r.shown(along), false)
+    r.act('ask').fire('click')
+    type(phrase(r), 'Ver.')
+    r.act('ask').fire('click')
+    assert.equal(r.shown('Ao criar, abro a conversa com o pedido escrito. Você lê e envia. ' + along), true)
+    r.act('ask').fire('click')
+    type(phrase(r), '')
+    r.act('ask').fire('click')
+    r.press(r.title, 'Enter')
+    await tick()
+    assert.deepEqual([r.created, r.asked.length], [[{ title: 'T', owner: 'a1' }], 1])
+  })
+
+  test('a refused mark under the request brings the fields back with the error; mended, both go', async () => {
+    const r = await open({ title: 'T', owner: 'a1' })
+    type(phrase(r), '# Título')
+    r.act('ask').fire('click')
+    r.press(r.title, 'Enter')
+    await tick()
+    assert.deepEqual([r.created.length, r.el.querySelector('.is-ve')!.hidden, r.act('ask').getAttribute('aria-pressed')], [0, false, 'true'])
+    assert.match(r.el.querySelector('.is-ve-go')!.textContent, /^A frase tem uma marca/)
+    assert.equal(doc.activeElement.getAttribute('aria-label'), 'A frase da visão')
+    type(phrase(r), 'Ver.')
+    r.press(phrase(r), 'Enter', { ctrlKey: true })
+    await tick()
+    assert.deepEqual([r.created, r.asked.length], [[{ title: 'T', vision: 'Ver.', owner: 'a1' }], 1])
   })
 
   test('with no owner, or one that is not alive, there is nobody to ask: the fields are back', async () => {

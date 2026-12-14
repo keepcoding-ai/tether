@@ -60,7 +60,7 @@ class NewIssueDialog {
   private readonly title = make('input', 'is-in is-nw-t')
   private readonly titleError = make('p', 'is-nw-e')
   private readonly ask = button('ask', 'is-ac is-nw-ask')
-  private readonly askNote = make('p', 'is-nw-n', NEW_ISSUE.askNote)
+  private readonly askNote = make('p', 'is-nw-n')
   private readonly ports: VisionEditPorts
   private readonly edit: VisionEdit
   private readonly lines: Record<Line, { el: HTMLElement; button: HTMLButtonElement }>
@@ -76,6 +76,8 @@ class NewIssueDialog {
   /** The field the writing of the vision wants the keyboard in, once its drawing is done. */
   private next: HTMLElement | undefined
   private asking = false
+  /** With a draft asked, the fields are in sight all the same: what is in them was refused. */
+  private unfolded = false
   private busy = false
   /** A picker is over the dialog. */
   private picking = false
@@ -172,7 +174,7 @@ class NewIssueDialog {
     switch (act) {
       case 'cancel': this.close(undefined); return
       case 'create': void this.submit(); return
-      case 'ask': this.asking = !this.asking; this.paintAsk(); return
+      case 'ask': this.asking = !this.asking; this.unfolded = false; this.paintAsk(); return
       case 'owner': case 'to': case 'channel': case 'workflow': void this.choose(act); return
     }
     const draw = this.edit.press(target)
@@ -182,7 +184,7 @@ class NewIssueDialog {
   private typed(target: HTMLElement): void {
     this.failure.hidden = true
     if (target === this.title) this.wrongTitle(false)
-    else this.edit.input()
+    else { this.edit.input(); this.paintNote() }
   }
 
   /** The person wrote something that closing would lose. */
@@ -194,6 +196,7 @@ class NewIssueDialog {
   /** A drawing of the vision's writing, then the keyboard where it asked. */
   private draw(run: () => void): void {
     run()
+    this.paintNote()
     const el = this.next as HTMLTextAreaElement | undefined
     this.next = undefined
     if (!el) return
@@ -246,7 +249,14 @@ class NewIssueDialog {
     this.ask.replaceChildren(icon('chat-circle-dots'), NEW_ISSUE.ask(name ?? ''))
     this.ask.setAttribute('aria-pressed', String(this.asking))
     this.askNote.hidden = !this.asking
-    this.edit.element.hidden = this.asking
+    this.edit.element.hidden = this.asking && !this.unfolded
+    this.paintNote()
+  }
+
+  /** What happens on creating with a draft asked: said again only when it changes, since it is read aloud. */
+  private paintNote(): void {
+    const text = NEW_ISSUE.askNote(this.edit.dirty)
+    if (this.askNote.textContent !== text) this.askNote.textContent = text
   }
 
   private async choose(which: Line): Promise<void> {
@@ -279,18 +289,16 @@ class NewIssueDialog {
     const title = titleOf(this.title.value)
     this.wrongTitle(title === '')
     if (title === '') { this.title.focus(); return }
-    let vision = ''
-    if (!this.asking) {
-      const w = this.edit.written()
-      this.draw(() => {})
-      if ('wrong' in w) return
-      vision = w.text
-    }
+    const w = this.edit.written()
+    // Refused under the request for a draft: the fields come back, for the keyboard to have where to go.
+    if ('wrong' in w && this.asking) { this.unfolded = true; this.paintAsk() }
+    this.draw(() => {})
+    if ('wrong' in w) return
     const at = document.activeElement as HTMLElement | null
     this.lock(true)
     let made: NewIssue
     try {
-      const { summary } = await this.host.create(createArgs({ title, vision, asking: this.asking, ...this.chosen }))
+      const { summary } = await this.host.create(createArgs({ title, vision: w.text, ...this.chosen }))
       made = { id: summary.id, number: summary.number, title: summary.title }
     } catch (e) {
       if (this.done) return

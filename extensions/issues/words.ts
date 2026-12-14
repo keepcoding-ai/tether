@@ -101,10 +101,14 @@ export const VISION_ACT = { write: 'Escrever a visão', edit: 'Editar a visão' 
 /** The dialog "Nova issue": its fields, its low lines (with the title and the empty text of each line's picker) and its foot. */
 export const NEW_ISSUE = {
   name: `Nova ${ISSUE_WORD.one}`,
+  /** The ways in: the `+` and an agent's tab, the `+` with a text, a channel's ⋯. */
+  row: `Nova ${ISSUE_WORD.one}…`, rowTitled: (title: string): string => `Criar ${ISSUE_WORD.one}: ${title}`, rowInChannel: `Nova ${ISSUE_WORD.one} neste canal…`,
+  rowHint: 'você diz sobre o que é; o dono é o agente ao lado, se houver', rowTitledHint: 'com este título; o dono é o agente ao lado, se houver',
   title: 'Sobre o que é?', titleHint: 'Ex.: a lista de guias some no tema claro', noTitle: 'Diga sobre o que é',
   vision: 'A visão, se quiser',
   ask: (owner: string): string => `Pedir um rascunho a ${owner}`,
-  askNote: 'Ao criar, abro a conversa com o pedido escrito. Você lê e envia.',
+  /** `written`: something is in the fields of the vision, and goes with the issue. */
+  askNote: (written: boolean): string => `Ao criar, abro a conversa com o pedido escrito. Você lê e envia.${written ? ' O que você escreveu da visão vai junto.' : ''}`,
   nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar',
   lines: {
     owner: { label: 'Dono', hint: 'Quem dirige e cuida dela', pick: 'Dono: quem dirige e cuida dela', empty: 'Nenhum agente com esse nome.' },
