@@ -24,6 +24,7 @@ import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
 import { gathered } from './renderer/menu-groups.ts'
+import { tabRows } from './renderer/tab-rows.ts'
 import { askPause } from './renderer/pause-flow.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
@@ -403,8 +404,17 @@ export function activate(ui: TetherUi): Disposable[] {
   const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
-    const own = (live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)).filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
-    host.menu(x, y, [...extra, ...gathered(own)], opener)
+    const all = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
+    const below = [...extra, ...gathered(all)]
+    // "Guia ›": what the issue's tab can do, read now (the tab's menu changes with its state), minus the acts already below. No tab: no rows, the core draws it dimmed.
+    const tab: ActMenuRow = {
+      id: 'issues.pad-tab', icon: 'sliders-horizontal', label: 'Guia', run: () => {},
+      children: live.has(issuePaneId(id)) ? tabRows(ui.panes.tabMenuEntries(issuePaneId(id)), below as readonly ContextMenuRow[]) as unknown as ActMenuEntry[] : [],
+    }
+    const at = extra.findIndex((e) => e !== 'sep' && e.id === 'issues.pad-open-tab')
+    const top = at < 0 ? [...extra, tab] : [...extra.slice(0, at + 1), tab, ...extra.slice(at + 1)]
+    host.menu(x, y, [...top, ...gathered(own)], opener)
   }
 
   /** "Nova issue" from the pad: the same gesture as the `+`'s (the title, the workflow, the request), the owner the agent beside the active pane. */

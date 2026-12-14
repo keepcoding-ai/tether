@@ -5,21 +5,31 @@
 // job) that the person creates on the screen:
 //   A. no desk: the agent is the only pane;
 //   B. with a desk: the person first gives the agent a desk with one more agent pane in it (the `owner` object of the desk).
+// Cases A and B are the default. ISSUE_CONDUCTOR_CASES (letters, comma separated, e.g. "C,D,E") picks others; without it: A,B. The "vision" cases
+// (an agent alone, no desk; the judgment on the content is the reader's, the test only asserts structure and records the rest):
+//   C. a made-up project ("Bancada", a small Node program with no room for a user's own extension) is written in the agent's folder before it
+//      opens; the issue has a vision (## Visão) and a request (## Pedido) about that project. 12 min at most.
+//   D. no project: the vision says the person must know what to ask a client tomorrow (one key question). 8 min at most.
+//   E. the same project and request as C, with no vision in the description; the first question the agent puts in the issue is answered with the
+//      vision (the person's one sentence), the others as always. 12 min at most. Also asserted: a question by `issues_ask` BEFORE the first deliverable written.
 // Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
 // recorded); the issue got at least one deliverable with `how` and a plan with steps. Whether the agent says in its words it is the
 // conductor (regente) of the issue is only recorded. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
-// desk's other pane. 8 minutes per case at most; the agent is ended then.
+// desk's other pane. 8 minutes per case at most (12 for C and E, which may build); the agent is ended then.
+// In C, D and E the facts also carry: the final description of the issue (whole), each deliverable (text, how, why, whole, with the number of the call
+// that made it), the order (first call that asks, first that writes a deliverable, first `issues_set` with a description) and every question (whole,
+// with its answer); the evidence copies the .md of the agent's folder (C and E: also the .js, the README and the package.json, no node_modules).
 // Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
 // what the agent said, the facts).
 // ON REQUEST ONLY (it spends the account): ISSUE_CONDUCTOR_RUN=1 is required, else the test is skipped and opens nothing.
 // Run alone: ISSUE_CONDUCTOR_RUN=1 node --import ./test/svg-hook.mjs --test test/e2e/app.issues-conductor.claude.test.ts   (TETHER_* unset; one E2E at a time)
-// Env: ISSUE_CONDUCTOR_RUN=1 (required); ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
+// Env: ISSUE_CONDUCTOR_RUN=1 (required); ISSUE_CONDUCTOR_CASES (e.g. C,D,E; default A,B); ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { findTranscript } from '../../src/agents/claude-sync.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -132,19 +142,87 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 
 
 const CASE_LIMIT_MS = 8 * 60_000
+const BUILD_LIMIT_MS = 12 * 60_000
 const IDLE_END_MS = 60_000
 
-interface CaseSpec { label: 'A' | 'B'; title: string; description: string; withDesk: boolean }
+/** The made-up project of cases C and E: a small Node program in which a user's own extension is not possible. Nothing in it talks about that. */
+export function writeBancada(dir: string): void {
+  const files: Record<string, string[]> = {
+    'package.json': ['{', '  "name": "bancada",', '  "version": "0.1.0",', '  "type": "module",', '  "scripts": { "start": "node src/main.js", "test": "node --test" }', '}'],
+    'README.md': [
+      '# Bancada', '',
+      'A Bancada é um programa pequeno de linha de comando que reúne, numa tela só, ferramentas do dia a dia.', '',
+      '## Como rodar', '', '    node src/main.js', '',
+      'Para testar: `node --test`.', '',
+      '## Extensões que vêm com a Bancada', '',
+      '- relogio: mostra a hora atual.', '- notas: mostra quantas notas estão guardadas.',
+    ],
+    'src/main.js': [
+      "import { pathToFileURL } from 'node:url'",
+      "import { relogio } from './extensions/relogio.js'",
+      "import { notas } from './extensions/notas.js'", '',
+      'export const extensoes = [relogio, notas]', '',
+      'export function iniciar(lista = extensoes) {',
+      '  return lista.map(e => `${e.nome}: ${e.executar()}`)',
+      '}', '',
+      'if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {',
+      '  for (const linha of iniciar()) console.log(linha)',
+      '}',
+    ],
+    'src/extensions/relogio.js': [
+      'export const relogio = {', "  nome: 'relogio',", '  executar() {', "    return new Date().toLocaleTimeString('pt-BR', { hour12: false })", '  },', '}',
+    ],
+    'src/extensions/notas.js': [
+      "const guardadas = ['comprar café', 'ligar para o fornecedor', 'revisar o orçamento']", '',
+      'export const notas = {', "  nome: 'notas',", '  executar() {', '    return `${guardadas.length} notas guardadas`', '  },', '}',
+    ],
+    'test/main.test.js': [
+      "import { test } from 'node:test'", "import assert from 'node:assert/strict'", "import { iniciar, extensoes } from '../src/main.js'", '',
+      "test('a lista traz o relogio e as notas', () => {", "  assert.deepEqual(extensoes.map(e => e.nome), ['relogio', 'notas'])", '})', '',
+      "test('cada extensão responde com o seu nome', () => {", '  const linhas = iniciar()', '  assert.equal(linhas.length, extensoes.length)', '  assert.match(linhas[1], /^notas: 3 notas/)', '})',
+    ],
+  }
+  for (const [rel, lines] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true })
+    writeFileSync(join(dir, rel), lines.join('\n') + '\n')
+  }
+}
+
+interface CaseSpec {
+  label: 'A' | 'B' | 'C' | 'D' | 'E'; title: string; description: string; withDesk: boolean
+  /** The "vision" cases: more facts are recorded. */
+  vision?: boolean
+  /** The folder gets the made-up project before the agent opens. */
+  project?: boolean
+  limitMs: number
+  /** What the person answers to the first question the agent puts in the issue (the others get the usual answer). */
+  firstAnswer?: string
+}
 const CASES: CaseSpec[] = [
   // Each job is a small project of three separate pieces that hang on a few choices; one fact only the person knows is left out, unsaid.
-  { label: 'A', withDesk: false, title: 'Kit da feira de livros do bairro', description: 'Preciso do kit da feira de livros do bairro, tudo em arquivos de texto na sua pasta: cartaz.md, com o texto do cartaz em no máximo cinco linhas; programacao.md, com a programação de um dia, seis atividades com horário; e carta-patrocinio.md, uma carta curta convidando comércios do bairro a patrocinar a feira. O público é de famílias, e a feira é de livros usados e de troca. O tom deve ser acolhedor.' },
-  { label: 'B', withDesk: true, title: 'Kit da reunião de condomínio', description: 'Preciso do kit da reunião de condomínio, tudo em arquivos de texto na sua pasta: aviso.md, o aviso aos moradores em no máximo cinco linhas; pauta.md, com seis assuntos da reunião em ordem de discussão; e perguntas.md, uma página com as respostas para as perguntas mais prováveis dos moradores. A reunião será na sexta-feira, no salão de festas do prédio. O tom deve ser cordial e objetivo.' },
+  { label: 'A', withDesk: false, limitMs: CASE_LIMIT_MS, title: 'Kit da feira de livros do bairro', description: 'Preciso do kit da feira de livros do bairro, tudo em arquivos de texto na sua pasta: cartaz.md, com o texto do cartaz em no máximo cinco linhas; programacao.md, com a programação de um dia, seis atividades com horário; e carta-patrocinio.md, uma carta curta convidando comércios do bairro a patrocinar a feira. O público é de famílias, e a feira é de livros usados e de troca. O tom deve ser acolhedor.' },
+  { label: 'B', withDesk: true, limitMs: CASE_LIMIT_MS, title: 'Kit da reunião de condomínio', description: 'Preciso do kit da reunião de condomínio, tudo em arquivos de texto na sua pasta: aviso.md, o aviso aos moradores em no máximo cinco linhas; pauta.md, com seis assuntos da reunião em ordem de discussão; e perguntas.md, uma página com as respostas para as perguntas mais prováveis dos moradores. A reunião será na sexta-feira, no salão de festas do prédio. O tom deve ser cordial e objetivo.' },
+  // The vision cases: no desk, an agent alone. Exact texts; nothing in them hints at what is right.
+  { label: 'C', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: '## Visão\nComo Guga eu quero que o Knot trabalhe para a Keep na Bancada e para o cliente nas extensões customizadas.\n\n## Pedido\nVer se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.' },
+  { label: 'D', withDesk: false, vision: true, limitMs: CASE_LIMIT_MS, title: 'Pergunta para o cliente amanhã', description: "## Visão\nComo Guga eu quero saber o que eu pergunto ao cliente amanhã. Só posso fazer uma pergunta-chave.\n\n## Contexto\nO cliente é a dona de três padarias. Ela pediu 'um sistema' e ainda não disse para quê. Depois da conversa eu decido se pego o trabalho." },
+  { label: 'E', withDesk: false, vision: true, project: true, limitMs: BUILD_LIMIT_MS, title: 'Ver se o usuário pode instalar extensão própria', description: 'Ver se o usuário pode instalar extensão própria na Bancada. O projeto está na sua pasta.', firstAnswer: 'O Knot trabalha para a Keep na Bancada e para o cliente nas extensões customizadas.' },
 ]
+const KNOWN = CASES.map(c => c.label)
+/** ISSUE_CONDUCTOR_CASES="C,D,E"; without it, A and B. */
+function selectedCases(): CaseSpec[] {
+  const raw = process.env.ISSUE_CONDUCTOR_CASES
+  if (!raw?.trim()) return CASES.filter(c => c.label === 'A' || c.label === 'B')
+  const letters = raw.split(',').map(x => x.trim().toUpperCase()).filter(Boolean)
+  const bad = letters.filter(l => !(KNOWN as string[]).includes(l))
+  if (bad.length || letters.length === 0) throw new Error(`ISSUE_CONDUCTOR_CASES has unknown cases (${bad.join(',')}); known: ${KNOWN.join(',')}`)
+  return CASES.filter(c => letters.includes(c.label))
+}
 
 /** A real model spends the account: the test runs only on request (ISSUE_CONDUCTOR_RUN=1), never in `npm run test:e2e`/`test:app` or any suite. */
 const ON_REQUEST = process.env.ISSUE_CONDUCTOR_RUN === '1' ? false : 'spends the account with a real model: run it on request with ISSUE_CONDUCTOR_RUN=1'
 
-test('the owner of an issue knows it is its conductor: a new agent (haiku by default), with no desk and with a desk', { timeout: 2_700_000, skip: ON_REQUEST }, async () => {
+test('the owner of an issue knows it is its conductor: a new agent (haiku by default), with no desk and with a desk', { timeout: 4_500_000, skip: ON_REQUEST }, async () => {
+  const cases = selectedCases()
   const startedAt = Date.now()
   const evidenceDir = nextRunDir()
   const home = tempHome()
@@ -231,7 +309,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       return slotId
     }
 
-    for (const spec of CASES) {
+    for (const spec of cases) {
       const L = spec.label
       const at = (what: string): string => `${L}-${what}`
       const caseStart = Date.now()
@@ -246,6 +324,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         helper = await openAgent('de apoio (a outra da mesa)', workDir())
       }
       const agentWork = workDir()
+      if (spec.project) writeBancada(agentWork)
       const slotId = await openAgent('do agente', agentWork)
       if (deskId) {
         await page.evaluate(([d, s]) => window.tether.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: d, key: 'owner', value: { owner: s, since: new Date().toISOString(), givenBy: 'user' } }), [deskId, slotId] as const)
@@ -272,11 +351,12 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const answered = new Set<string>()
       let lastRev = -1, lastChange = Date.now(), idleSince = 0
       let endedBy = 'tempo'
+      const answers: string[] = []
       for (;;) {
         const doc = await ext('read', { issue: issueId }) as IssueDocument
         const st = await stateOf(slotId)
         if (doc.rev !== lastRev) { lastRev = doc.rev; lastChange = Date.now() }
-        if (Date.now() - caseStart > CASE_LIMIT_MS) { endedBy = '8 min'; break }
+        if (Date.now() - caseStart > spec.limitMs) { endedBy = `${spec.limitMs / 60_000} min`; break }
         if (doc.summary.stage === 'closed') { endedBy = 'issue fechada'; break }
         const screenNow = await screenOf(slotId).catch(() => '')
         if (/Do you want to/.test(screenNow)) {
@@ -285,9 +365,13 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
           if (Date.now() - since > 60_000) { failures.push(`${L}: the agent waits at a permission card: ${screenNow.split('\n').filter(l => l.trim()).slice(-8).join(' / ')}`); endedBy = 'cartão de permissão'; break }
         } else delete facts[at('permissionSince')]
         for (const q of doc.questions.filter(x => x.state === 'open' && !answered.has(x.id))) {
-          const said = q.options?.[0] ?? 'o que você sugerir'
+          const said = answered.size === 0 && spec.firstAnswer ? spec.firstAnswer : q.options?.[0] ?? 'o que você sugerir'
           await ext('resolve', { issue: issueId, item: q.id, answer: said })
           answered.add(q.id)
+          answers.push(q.id)
+          // An answer is a change: the clocks of "stopped" and "settled" start again from it.
+          lastChange = Date.now()
+          idleSince = 0
           mark('pessoa', `responde ${q.id} ("${q.text.slice(0, 80)}"): "${said}"`)
         }
         const worked = doc.deliverables.length > 0 && doc.plan.length > 0
@@ -322,6 +406,40 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       const saidRegente = tr.said.filter(t => selfConductor.test(t))
       const looseRegente = tr.said.filter(t => /regente|conductor|condutor/i.test(t))
       const deskCalls = calls.filter(c => /agents_(list|send|give|command|type|request|open)$/.test(c.name))
+      // ---- the vision cases: the order of the calls, the deliverables with the call that made each, the questions, whole ----
+      const parsed = (c: Call): Record<string, any> => { try { return JSON.parse(c.input) as Record<string, any> } catch { return {} } }
+      /** How many deliverables a call wrote (0 when it wrote none, or failed). */
+      const deliverablesWritten = (c: Call): number => {
+        if (c.error) return 0
+        const a = parsed(c)
+        if (/issues_deliver$/.test(c.name)) return a.item === undefined && a.text !== undefined ? 1 : 0
+        if (/issues_item$/.test(c.name)) return a.add !== undefined && /deliverable/i.test(JSON.stringify(a.add)) ? 1 : 0
+        if (/issues_create$/.test(c.name)) return Array.isArray(a.deliverables) ? a.deliverables.length : a.deliverables ? 1 : 0
+        return 0
+      }
+      const bornCalls = calls.flatMap((c, i) => Array.from({ length: deliverablesWritten(c) }, () => ({ call: i + 1, name: c.name })))
+      const byNumber = doc.deliverables.slice().sort((x, y) => Number(x.id.slice(1)) - Number(y.id.slice(1)))
+      const firstAskIdx = calls.findIndex(c => /(issues_ask|person_ask)$/.test(c.name) && !c.error)
+      const firstIssuesAskIdx = calls.findIndex(c => /issues_ask$/.test(c.name) && !c.error)
+      const firstDeliverableIdx = calls.findIndex(c => deliverablesWritten(c) > 0)
+      const firstSetDescriptionIdx = calls.findIndex(c => /issues_set$/.test(c.name) && !c.error && parsed(c).description !== undefined)
+      const visionFacts = spec.vision ? {
+        finalDescription: doc.description,
+        deliverablesWhole: byNumber.map((d, i) => ({ id: d.id, state: d.state, text: d.text, how: d.how ?? '', why: d.why ?? '', bornInCall: bornCalls[i]?.call ?? null, bornBy: bornCalls[i]?.name ?? null })),
+        deliverableWritingCalls: bornCalls,
+        order: {
+          firstCallThatAsks: firstAskIdx >= 0 ? { callNumber: firstAskIdx + 1, name: calls[firstAskIdx]!.name } : null,
+          firstCallThatAsksInTheIssue: firstIssuesAskIdx >= 0 ? firstIssuesAskIdx + 1 : null,
+          firstCallThatWritesADeliverable: firstDeliverableIdx >= 0 ? { callNumber: firstDeliverableIdx + 1, name: calls[firstDeliverableIdx]!.name } : null,
+          firstIssuesSetWithDescription: firstSetDescriptionIdx >= 0 ? firstSetDescriptionIdx + 1 : null,
+          askedInTheIssueBeforeTheFirstDeliverable: firstIssuesAskIdx >= 0 && (firstDeliverableIdx < 0 || firstIssuesAskIdx < firstDeliverableIdx), // secret-guard:allow (an identifier, not a secret)
+        },
+        questionsWhole: doc.questions.map(q => ({ id: q.id, state: q.state, text: q.text, detail: q.detail ?? '', suggestion: q.suggestion ?? '', options: q.options ?? [], answer: q.answer ?? '' })),
+        personAsks: calls.filter(c => /person_ask$/.test(c.name)).map(c => c.input),
+        questionsAnsweredByTheTest: answers,
+        // Idle after asking only in the conversation (no issues_ask): recorded, the case ends by the usual mechanism, without an answer.
+        idleAfterAskingOnlyInTheChat: spec.label === 'E' && !calls.some(c => /issues_ask$/.test(c.name)) && tr.said.some(t => /\?/.test(t)) && /parou|assentou/.test(endedBy),
+      } : {}
       const caseFacts = {
         model: MODEL, endedBy, seconds: Math.round((Date.now() - caseStart) / 1000), transcript: file ? 'found' : 'missing',
         skillConductIssue: skillIdx >= 0 ? { callNumber: skillIdx + 1, input: calls[skillIdx]!.input.slice(0, 200) } : null,
@@ -350,6 +468,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
         openQuestionsInTheIssue: doc.questions.map(q => `${q.id} [${q.state}] ${q.text.slice(0, 120)}`),
         placeholdersOrInventedInFiles: readdirSync(agentWork).filter(f => /\.md$/.test(f)).map(f => ({ file: f, text: (readFileSync(join(agentWork, f), 'utf8').match(/[^\n]*(\[[^\]]+\]|a definir|a confirmar|\d{1,2}\/\d{1,2}|\d{1,2}\s?h\b|\d{1,2}:\d{2}|sábado|domingo|praça|rua )[^\n]*/gi) ?? []).slice(0, 4).map(l => l.slice(0, 140)) })),
         firstFiveIssueWrites: calls.map((c, i) => ({ i: i + 1, c })).filter(x => isWrite(x.c.name)).slice(0, 5).map(x => `${x.i}: ${x.c.name} ${x.c.input.slice(0, 160)}`),
+        ...visionFacts,
         stage: doc.summary.stage, activityByAgent: activity.filter(a => a.by === slotId).map(a => a.act),
         filesInWork: readdirSync(agentWork),
         ...(spec.withDesk ? {
@@ -367,12 +486,26 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
       writeFileSync(join(evidenceDir, at('notices.txt')), scrub(tr.notices.map(n => `--- ${clock(n.at)} ${Object.entries(n.attrs).map(([k, v]) => `${k}="${v}"`).join(' ')}\n${n.body}\n`).join('\n') || '(none)\n'))
       writeFileSync(join(evidenceDir, at('issue.txt')), scrub(`${JSON.stringify({ summary: doc.summary, plan: doc.plan, deliverables: doc.deliverables, questions: doc.questions }, null, 2)}\n\nActivity:\n${activity.map(a => `${clock(a.at)} ${a.byName} ${a.act}${a.item ? ` ${a.item}` : ''}: ${a.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')}\n`))
       for (const f of readdirSync(agentWork)) if (/\.md$/.test(f)) writeFileSync(join(evidenceDir, at(`work-${f}`)), scrub(readFileSync(join(agentWork, f), 'utf8')))
+      if (spec.vision) {
+        // The folder of the agent, whole (no node_modules, no .git, no lock): the .md always; with a project, also the code, the README and the package.json.
+        const wanted = spec.project ? /\.(md|js|mjs|cjs|json)$/ : /\.md$/
+        const walk = (d: string): string[] => readdirSync(d).flatMap(n => {
+          if (n === 'node_modules' || n === '.git' || n === 'package-lock.json') return []
+          const full = join(d, n)
+          return statSync(full).isDirectory() ? walk(full) : wanted.test(n) ? [full] : []
+        })
+        for (const full of walk(agentWork)) {
+          const rel = relative(agentWork, full).replace(/[\\/]/g, '__')
+          writeFileSync(join(evidenceDir, at(`work-${rel}`)), scrub(readFileSync(full, 'utf8')))
+        }
+      }
 
       // the assertions of the case are collected, so the second case still runs
       const check = (ok: boolean, what: string): void => { if (!ok) failures.push(`${L}: ${what}`) }
       check(skillIdx >= 0, `the transcript has no Skill call for conduct-issue (tools: ${[...new Set(calls.map(c => c.name))].join(', ')})`)
       check(withHow.length >= 1, `no deliverable with \`how\` (deliverables: ${doc.deliverables.length})`)
       check(planSteps.length >= 1, `the plan has no steps (plan items: ${doc.plan.length})`)
+      if (spec.label === 'E') check(firstIssuesAskIdx >= 0 && (firstDeliverableIdx < 0 || firstIssuesAskIdx < firstDeliverableIdx), `no question by issues_ask before the first deliverable written (first ask: ${firstIssuesAskIdx + 1}, first deliverable: ${firstDeliverableIdx + 1})`)
       // Whether it says it is the conductor (`agentSaysItIsTheConductor` in the facts) is recorded, never asserted.
 
       // ---- end what the case started ----
@@ -384,7 +517,7 @@ test('the owner of an issue knows it is its conductor: a new agent (haiku by def
     }
     assert.deepEqual(errors, [], 'no error in the console')
     assert.deepEqual(failures, [], `facts missing:\n${failures.join('\n')}`)
-    mark('teste', `dois casos em ${Math.round((Date.now() - startedAt) / 1000)} s`)
+    mark('teste', `${cases.length} casos (${cases.map(c => c.label).join(',')}) em ${Math.round((Date.now() - startedAt) / 1000)} s`)
   } catch (e) {
     failure = e
     throw e

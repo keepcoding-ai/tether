@@ -93,7 +93,7 @@ describe('the input schemas come from ARGS', () => {
   })
 
   test('the plain read and the whole-issue read (`all`) of an open issue end with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
-    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
     const { call } = await bench()
     await call('create', { title: 'A', plan: 'Marco\n  um', deliverables: [{ text: 'x', how: 'y' }] })
     assert.equal(lines(await call('read', { issue: 1 })).at(-1), LINE)
@@ -106,6 +106,13 @@ describe('the input schemas come from ARGS', () => {
     assert.doesNotMatch((await call('read', { issue: 1, all: true })).text, /conduct-issue/)
   })
 
+  test('create puts the vision of whom the issue is for at the start of the description, and the deliverables serve it', () => {
+    const create = ISSUE_VERBS.find((v) => v.name === 'create')!
+    assert.match(create.description, /vision of whom the issue is for/)
+    assert.match(JSON.stringify(create.docs), /## Visão/)
+    assert.match(JSON.stringify(create.docs), /serves/)
+  })
+
   test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {
     assert.ok(SUMMARY.length <= 200, `${SUMMARY.length} chars`)
     assert.match(SUMMARY, /If you own one, you are its conductor: load skill tether:conduct-issue first; tether:issue is the tool manual\./)
@@ -114,7 +121,7 @@ describe('the input schemas come from ARGS', () => {
   })
 
   test('the answer of create (to its owner) and of set (giving the issue to the caller) ends with the line of the conductor; nobody else gets it', async () => {
-    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+    const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
     const { call } = await bench()
     const mine = await call('create', { title: 'A' })
     assert.equal(lines(mine).at(-1), LINE)

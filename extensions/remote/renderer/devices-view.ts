@@ -1,7 +1,8 @@
 // "Aparelhos" (proposal v3), the view the Regency's "Sistema" embeds and the extension's own screen shows: the state first, in
 // one coloured sentence with its one or two buttons ("Ligar de novo" remembers the server; "Desligar" asks first); the
 // devices ("N de até 32"), each with a "⋯" that opens what it may do, "Encerrar sessão" and "Desconectar" (asked first);
-// the server under "Avançado" ("Trocar servidor…" opens the form, filled with the address in force). "Adicionar aparelho"
+// the server under "Avançado" ("Trocar servidor…" opens the form, filled with the address in force; "Usar o Relay da Keep"
+// opens its text and "Aceitar e ligar"). The first time, the Keep's relay is the choice and the own server a link below it. "Adicionar aparelho"
 // opens a sheet over the screen with four ways of the same weight (QR, the browser, the link, the 15-digit code), and only
 // once the device arrived the steps to check it and the field where the person TYPES the six digits the device shows (never
 // a "they match" button). When it pairs, the sheet closes by itself and the list shows the new device. The words and states
@@ -10,8 +11,8 @@
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
 import { devicesModel, pairScreen, sasDigits, scopeWords, PAIR_SCOPES, SAS_WARNING, type DeviceRow, type DevicesModel, type PairScreen, type PairViewInput } from '../rules.ts'
 import {
-  ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, pairWays, screenState, serverDraft, serverPlan,
-  type ScreenState, type ScreenStatus, type ServerDraft,
+  ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, KEEP_LINE, KEEP_NAME, keepPlan, pairWays, screenState, serverDraft, serverPlan,
+  type KeepPlan, type ScreenState, type ScreenStatus, type ServerDraft,
 } from './devices-screen.ts'
 import { encodeQr, qrPath } from './qr.ts'
 import { scopeSection, scopesAfterFlip } from './scopes-rules.ts'
@@ -89,7 +90,7 @@ interface Pairing {
   copied?: string
 }
 
-type Ask = { act: 'off' | 'revoke' | 'end' | 'server'; device?: string; name?: string; opener?: string }
+type Ask = { act: 'off' | 'revoke' | 'end' | 'server'; device?: string; name?: string; opener?: string; keep?: true }
 
 export class DevicesView {
   readonly element: HTMLElement
@@ -97,6 +98,8 @@ export class DevicesView {
   /** Everything but the sheet and the dialog: made inert while the dialog asks. */
   private readonly main = el('div', 'rr-main')
   private readonly head = el('section', 'rr-head')
+  /** The Keep's relay: the choice of the first time, and what "Usar o Relay da Keep" opens. */
+  private readonly keep = el('section', 'rr-server')
   /** The server form: its two fields are built once (typing never redraws them); `serverDyn` follows the draft. */
   private readonly server = el('section', 'rr-server')
   private readonly serverUrlIn = el('input')
@@ -112,8 +115,11 @@ export class DevicesView {
   private state: ScreenState | undefined
   private signature = ''
   private serverSig = ''
-  /** The server form is open ("Trocar servidor…"); the first time it is open by itself. */
+  /** The server form is open ("Trocar servidor…", "Usar servidor próprio…"). */
   private editing = false
+  /** The Keep's relay is open ("Usar o Relay da Keep"); the first time it is open by itself. */
+  private keepOpen = false
+  private keepError = ''
   /** What is typed in the server form, not sent yet; undefined follows the status. */
   private draft: ServerDraft | undefined
   private serverError = ''
@@ -149,7 +155,8 @@ export class DevicesView {
     this.list.setAttribute('role', 'list')
     this.list.setAttribute('aria-label', 'Seus aparelhos')
     this.buildServer()
-    this.main.append(this.head, this.server, this.devices, this.adv, this.foot)
+    this.keep.setAttribute('aria-label', KEEP_NAME)
+    this.main.append(this.head, this.keep, this.server, this.devices, this.adv, this.foot)
     this.element.append(this.main, this.sheet, this.dialog)
     this.element.addEventListener('click', ev => this.onClick(ev))
     this.element.addEventListener('keydown', ev => this.onKey(ev))
@@ -184,7 +191,9 @@ export class DevicesView {
   private currentDraft(): ServerDraft { return this.draft ?? serverDraft(this.host.status()) }
 
   private paintServer(st: ScreenState): void {
-    const open = st.kind === 'first' || this.editing
+    // The first time the Keep's relay is the choice; without it (withdrawn), the form is the only way.
+    const alone = st.kind === 'first' && !keepPlan(this.host.status())
+    const open = alone || this.editing
     this.server.hidden = !open
     if (!open) { this.serverSig = ''; return }
     const d = this.currentDraft()
@@ -194,21 +203,92 @@ export class DevicesView {
     const plan = serverPlan(this.host.status(), d)
     // A sentence of why only once something is typed (an empty field the first time is not a mistake yet).
     const why = this.serverError || (d.relayUrl.trim() !== '' ? plan.error ?? '' : '')
-    const sig = JSON.stringify([st.kind, why, this.busy.has('server')])
+    const sig = JSON.stringify([st.kind, st.keep, alone, this.keepOffered(st), why, this.busy.has('server')])
     if (sig === this.serverSig) return
     this.serverSig = sig
     const parts: HTMLElement[] = []
     if (why) { const e = el('p', 'rr-err', why); e.setAttribute('role', 'alert'); e.dataset.role = 'server-why'; parts.push(e) }
-    parts.push(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
+    if (!st.keep) parts.push(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
     const btns = el('div', 'rr-acts')
     const label = st.kind === 'first' ? 'Testar e ligar' : st.kind === 'on' ? 'Salvar' : 'Salvar e ligar'
     const go = button('server-go', label, st.kind === 'on' ? 'Passa a usar este servidor' : 'Liga o acesso pelo celular por este servidor', 'pri')
     go.disabled = this.busy.has('server')
     btns.append(go)
-    if (st.kind !== 'first') btns.append(button('server-cancel', 'Cancelar', 'Fecha sem mudar nada'))
+    if (!alone) btns.append(button('server-cancel', 'Cancelar', 'Fecha sem mudar nada'))
+    if (this.keepOffered(st)) btns.append(this.keepOpenButton('form'))
     parts.push(btns)
     if (st.kind === 'first') parts.push(el('p', 'rr-note', 'Ao ligar, a tela de adicionar aparelho abre sozinha.'))
     this.serverDyn.replaceChildren(...parts)
+  }
+
+  // ---------------------------------------------------------------- the Keep's relay
+
+  /** Whoever uses a server of their own may change to the Keep's relay. */
+  private keepOffered(st: ScreenState): boolean {
+    return st.kind !== 'first' && st.kind !== 'unknown' && !st.keep && keepPlan(this.host.status()) !== undefined
+  }
+
+  private keepOpenButton(where: string): HTMLButtonElement {
+    return button('keep-open', `Usar o ${KEEP_NAME}`, KEEP_LINE, 'sec', `keep-open:${where}`)
+  }
+
+  private paintKeep(st: ScreenState, plan: KeepPlan | undefined): void {
+    const first = st.kind === 'first'
+    this.keep.hidden = !plan || st.kind === 'unknown' || this.editing || !(first || this.keepOpen)
+    if (!plan || this.keep.hidden) { this.keep.replaceChildren(); return }
+    const parts: HTMLElement[] = [el('h3', 'rr-title', KEEP_NAME), el('p', 'rr-text', KEEP_LINE)]
+    if (plan.terms) { const t = el('p', 'rr-note', plan.terms); t.dataset.role = 'keep-terms'; parts.push(t) }
+    if (this.keepError) { const e = el('p', 'rr-err', this.keepError); e.setAttribute('role', 'alert'); parts.push(e) }
+    const acts = el('div', 'rr-acts')
+    const go = button('keep-go', plan.label, plan.terms ? `Grava que você aceitou este texto e liga o acesso pelo ${KEEP_NAME}` : `Liga o acesso pelo ${KEEP_NAME}`, 'pri')
+    go.disabled = this.busy.has('server')
+    acts.append(go)
+    if (!first) acts.append(button('keep-cancel', 'Cancelar', 'Fecha sem mudar nada'))
+    parts.push(acts)
+    if (first) {
+      const own = el('div', 'rr-acts')
+      own.append(button('server-edit', 'Usar servidor próprio…', 'Para quem hospeda o próprio servidor', 'link'))
+      parts.push(own)
+    }
+    this.keep.replaceChildren(...parts)
+  }
+
+  private async keepGo(confirmed: boolean): Promise<void> {
+    const plan = keepPlan(this.host.status())
+    if (!plan || this.busy.has('server')) return
+    if (plan.voids && !confirmed) { this.openAsk({ act: 'server', opener: 'keep-go', keep: true }); return }
+    const first = this.state?.kind === 'first'
+    this.keepError = ''
+    this.headError = ''
+    this.busy.add('server')
+    this.paint()
+    try {
+      await this.host.request('remote.on', plan.args)
+      this.keepOpen = false
+      if (first) this.pairWhenUp = true
+    } catch (e) { this.keepError = errText(e) } finally {
+      this.busy.delete('server')
+      await this.host.refresh().catch(() => undefined)
+      this.paint()
+    }
+  }
+
+  /** "Ligar de novo" / "Tentar agora": the server of before. Refused because the Keep's text changed, the text is shown to accept. */
+  private async onAgain(): Promise<void> {
+    await this.act('on', () => this.host.request('remote.on', {}))
+    if (!this.headError || !this.state?.keep || !keepPlan(this.host.status())?.terms) return
+    this.headError = ''
+    this.openKeep()
+  }
+
+  private openKeep(): void {
+    this.keepOpen = true
+    this.keepError = ''
+    this.editing = false
+    this.draft = undefined
+    this.serverError = ''
+    this.paint()
+    this.keep.querySelector<HTMLElement>('[data-rr="keep-go"]')?.focus({ preventScroll: true })
   }
 
   private async serverGo(confirmed: boolean): Promise<void> {
@@ -239,18 +319,22 @@ export class DevicesView {
     const s = this.host.status()
     const st = screenState(s)
     this.state = st
+    const keep = keepPlan(s)
+    // Already on the Keep's relay with its text accepted (from here or elsewhere): nothing left to choose.
+    if (this.keepOpen && st.keep && !keep?.terms) this.keepOpen = false
     this.paintServer(st)
     const m = devicesModel(s as Parameters<typeof devicesModel>[0], this.host.now())
     this.model = m
     if (this.pairWhenUp && st.kind === 'on' && !this.pairing && !this.busy.has('pair')) { this.pairWhenUp = false; queueMicrotask(() => { void this.beginPair() }) }
     if (st.kind === 'off' || st.kind === 'unknown') this.pairWhenUp = false
-    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking])
+    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, this.keepOpen, this.keepError, keep, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking])
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
     const active = document.activeElement
     const focusKey = active instanceof HTMLElement && this.main.contains(active) && !this.server.contains(active) ? active.dataset.key : undefined
     this.paintHead(st)
+    this.paintKeep(st, keep)
     this.paintDevices(st, m)
     this.paintAdv(st, m)
     this.foot.replaceChildren(...(m.revoked > 0 ? [el('p', 'rr-note', m.revoked === 1 ? '1 aparelho desconectado some da lista quando a admissão dele vencer.' : `${m.revoked} aparelhos desconectados somem da lista quando a admissão deles vencer.`)] : []))
@@ -274,14 +358,16 @@ export class DevicesView {
     const acts = el('div', 'rr-acts')
     const busy = this.busy.has('on') || this.busy.has('off')
     const add = (b: HTMLButtonElement): void => { b.disabled = busy; acts.append(b) }
-    if (st.kind === 'off') add(button('on-again', 'Ligar de novo', st.server ? `Liga pelo servidor ${st.server}, sem digitar nada` : 'Liga pelo servidor de antes', 'pri'))
+    const choosing = this.editing || this.keepOpen
+    // With the Keep's new text open, "Aceitar e ligar" is the one way on.
+    if (st.kind === 'off' && !(this.keepOpen && st.keep)) add(button('on-again', 'Ligar de novo', st.server ? `Liga pelo ${st.keep ? '' : 'servidor '}${st.server}, sem digitar nada` : 'Liga pelo servidor de antes', 'pri'))
     if (st.kind === 'down') add(button('retry', 'Tentar agora', 'Tenta alcançar o servidor agora', 'pri'))
-    if ((st.kind === 'down' || st.kind === 'refused') && !this.editing) add(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
+    if ((st.kind === 'down' || st.kind === 'refused') && !choosing) add(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
     if (st.kind === 'on' || st.kind === 'down' || st.kind === 'refused') add(button('off', 'Desligar', 'Derruba todos os aparelhos agora; os pareamentos continuam'))
     if (acts.childElementCount > 0) parts.push(acts)
-    if (st.kind === 'off' && st.server && !this.editing) {
+    if (st.kind === 'off' && st.server && !choosing) {
       const n = el('p', 'rr-note rr-srv')
-      n.append(el('span', '', `Usa o servidor ${st.server} · `), button('server-edit', 'Trocar', 'Escolhe outro servidor', 'link'))
+      n.append(el('span', '', `Usa o ${st.keep ? '' : 'servidor '}${st.server} · `), button('server-edit', 'Trocar', 'Escolhe outro servidor', 'link'))
       parts.push(n)
     }
     if (this.headError) { const e = el('p', 'rr-err', this.headError); e.setAttribute('role', 'alert'); parts.push(e) }
@@ -409,14 +495,25 @@ export class DevicesView {
     }
   }
 
-  /** "Avançado": the server and its state, the code to check this tether, "Trocar servidor…". Closed by default. */
+  /**
+   * "Avançado": the server and its state, the code to check this tether, "Trocar servidor…"; off or without the server, only
+   * the change to the Keep's relay. Closed by default.
+   */
   private paintAdv(st: ScreenState, m: DevicesModel): void {
-    if (st.kind !== 'on' || this.editing) { this.adv.hidden = true; this.adv.replaceChildren(); return }
+    const offer = this.keepOffered(st)
+    if ((st.kind !== 'on' && !offer) || this.editing || this.keepOpen) { this.adv.hidden = true; this.adv.replaceChildren(); return }
     this.adv.hidden = false
     const wasOpen = this.adv.querySelector('details')?.open === true
     const d = el('details', 'rr-adv-d')
     d.open = wasOpen
-    d.append(el('summary', '', `Avançado: servidor ${st.server ?? ''}`.trim()))
+    d.append(el('summary', '', st.kind !== 'on' ? 'Avançado' : st.keep ? `Avançado: ${KEEP_NAME}` : `Avançado: servidor ${st.server ?? ''}`.trim()))
+    if (st.kind !== 'on') {
+      const acts = el('div', 'rr-acts')
+      acts.append(this.keepOpenButton('adv'))
+      d.append(acts)
+      this.adv.replaceChildren(d)
+      return
+    }
     const kv = (k: string, v: string, role?: string): HTMLElement => {
       const row = el('div', 'rr-kv')
       const val = el('span', 'rr-kv-v', v)
@@ -430,9 +527,10 @@ export class DevicesView {
       fp.title = 'O celular mostra o mesmo código ao chegar: é assim que ele sabe que chegou a este tether'
       d.append(fp)
     }
-    d.append(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
+    if (!st.keep) d.append(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
     const acts = el('div', 'rr-acts')
     acts.append(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
+    if (offer) acts.append(this.keepOpenButton('adv'))
     d.append(acts)
     this.adv.replaceChildren(d)
   }
@@ -488,7 +586,7 @@ export class DevicesView {
       case 'off': void this.act('off', () => this.host.request('remote.off')); return
       case 'revoke': if (a.device) { this.openMore.delete(a.device); void this.act(a.device, () => this.host.request('device.revoke', { device: a.device })) } return
       case 'end': if (a.device) void this.act(a.device, () => this.host.request('session.end', { device: a.device })); return
-      case 'server': this.signature = ''; void this.serverGo(true); return
+      case 'server': this.signature = ''; void (a.keep ? this.keepGo(true) : this.serverGo(true)); return
     }
   }
 
@@ -824,9 +922,11 @@ export class DevicesView {
       case 'device-more': if (device) { if (!this.openMore.delete(device)) this.openMore.add(device); this.paint() } return
       case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
       case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
-      case 'on-again': void this.act('on', () => this.host.request('remote.on', {})); return
-      case 'retry': void this.act('on', () => this.host.request('remote.on', {})); return
-      case 'server-edit': this.editing = true; this.draft = undefined; this.serverError = ''; this.paint(); this.serverUrlIn.focus({ preventScroll: true }); return
+      case 'on-again': case 'retry': void this.onAgain(); return
+      case 'keep-open': this.openKeep(); return
+      case 'keep-cancel': this.keepOpen = false; this.keepError = ''; this.paint(); return
+      case 'keep-go': void this.keepGo(false); return
+      case 'server-edit': this.editing = true; this.keepOpen = false; this.keepError = ''; this.draft = undefined; this.serverError = ''; this.paint(); this.serverUrlIn.focus({ preventScroll: true }); return
       case 'server-cancel': this.editing = false; this.draft = undefined; this.serverError = ''; this.paint(); return
       case 'server-go': void this.serverGo(false); return
       case 'off': this.openAsk({ act: 'off', opener: 'off' }); return
@@ -856,10 +956,11 @@ export class DevicesView {
     if (ev.key === 'Escape' && this.asking) { ev.preventDefault(); ev.stopPropagation(); this.closeAsk() }
   }
 
-  /** What the E2E reads: the state, the buttons, the list, the server form, the dialog and the sheet. */
+  /** What the E2E reads: the state, the buttons, the list, the Keep's relay, the server form, the dialog and the sheet. */
   snapshot(): {
     kind: string; head: string; text: string; acts: string[]; count: string; paints: number
     server: { open: boolean; url: string; web: string; text: string; acts: string[] }
+    keep?: { text: string; acts: string[] }
     adv?: string
     dialog?: { title: string; text: string }
     toast?: string
@@ -878,6 +979,7 @@ export class DevicesView {
       count: this.devices.hidden ? '' : this.devices.querySelector('[data-role="count"]')?.textContent ?? '',
       paints: this.paints,
       server: { open: !this.server.hidden, url: this.serverUrlIn.value, web: this.serverWebIn.value, text: this.server.hidden ? '' : this.serverDyn.textContent ?? '', acts: this.server.hidden ? [] : on(this.serverDyn) },
+      ...(this.keep.hidden ? {} : { keep: { text: this.keep.textContent ?? '', acts: on(this.keep) } }),
       ...(this.adv.hidden ? {} : { adv: this.adv.textContent ?? '' }),
       ...(dlg ? { dialog: { title: dlg.querySelector('h4')?.textContent ?? '', text: dlg.querySelector('p')?.textContent ?? '' } } : {}),
       ...(toast ? { toast } : {}),

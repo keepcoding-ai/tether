@@ -252,11 +252,29 @@ describe('remote: switching relays leaves the paired devices out', () => {
     assert.ok(sec.some((l) => l.act === 'remote.relay' && l.result === 'keep:relay.tether.keepcoding.app'))
   })
 
-  test('as built, the Keep\'s relay is not up: refused first, even confirmed and accepted; nothing accepted, nobody revoked', async () => {
-    assert.equal(KEEP_RELAY.available, false, 'it becomes true when the service is up')
+  test('an own relay that already is the Keep\'s address changes to the Keep\'s without asking: nobody revoked, the portal kept', async () => {
+    assert.equal(KEEP_RELAY.available, true, 'published')
     const h = benchHome()
     homes.push(h)
     const b = bench(h, { keepAvailable: 'as-built' })
+    await b.svc.handle('remote.on', { relay: 'own', relayUrl: KEEP_RELAY.relayUrl, webUrl: KEEP_RELAY.webUrl }, APP)
+    upNow(b)
+    await pairOne(b, '12'.repeat(16))
+    await until(async () => (await devices(b.svc))[0]?.state === 'active' || undefined, 5_000, 'active')
+    const [spawned, killed] = [b.spawned(), b.killed()]
+    assert.deepEqual(await b.svc.handle('remote.on', { relay: 'keep', accept: KEEP_TERMS.version }, APP), { on: true }, 'no confirmRelayChange needed')
+    assert.deepEqual((await devices(b.svc)).map((d) => d.state), ['active'], 'nobody revoked')
+    assert.deepEqual([b.spawned(), b.killed()], [spawned, killed], 'the portal was not restarted')
+    const c = config(h)
+    assert.deepEqual([c.mode, (c.accepted as { version: number }).version], ['keep', KEEP_TERMS.version])
+    await b.svc.dispose()
+    assert.ok(!lines(h, 'audit-security.jsonl').some((l) => l.act === 'remote.relay-change' || l.act === 'device.revoke'))
+  })
+
+  test('the Keep\'s relay withdrawn: refused first, even confirmed and accepted; nothing accepted, nobody revoked', async () => {
+    const h = benchHome()
+    homes.push(h)
+    const b = bench(h, { keepAvailable: false })
     await b.svc.handle('remote.on', { relayUrl: OWN }, APP)
     upNow(b)
     const one = 'ef'.repeat(16)

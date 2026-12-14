@@ -53,7 +53,7 @@ const IDS_IN_DATA = 50
 const ENTRIES_IN_TEXT = 4
 
 /** The last line of an answer that makes the caller the owner: the role comes with the issue. */
-const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
+const CONDUCTOR_LINE = 'Você é o regente desta issue: carregue a skill conduct-issue e parta da visão de quem a pediu; se ela não está escrita aqui, descubra-a antes dos entregáveis.'
 
 const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
 
@@ -159,12 +159,12 @@ const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as 
 export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
-    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. The vision of whom the issue is for (\`to\`) opens the \`description\`, because whoever receives the issue knows only what is written; the deliverables are what realizes the vision. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
     help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --channel, --desk, --plan, --deliverables em JSON).',
     docs: {
-      title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',
+      title: 'One line, what the issue is about.', description: 'Markdown, starting with `## Visão`: one line with what the PO sees ("Como <PO> eu quero …:") and the points `- v1: …`, `- v2: …`, in the PO\'s words, without the solution. Then what is wanted and why.',
       owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it; `why` says which point of the vision it serves ("v2").',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -201,10 +201,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'set',
-    description: 'Change the issue itself: title, description, owner, who it is for, tags. What you leave out stays. A new owner is told.',
+    description: 'Change the issue itself: title, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The description starts with the vision: keep it when you rewrite; if the issue has none, find it with whoever asked and write it before the deliverables.',
     help: 'Muda a issue: <issue> (--title, --description, --owner, --to, --tags).',
     docs: {
-      issue: REF, title: 'The new title.', description: 'The new description: it replaces the whole text.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
+      issue: REF, title: 'The new title.', description: 'The new description: it replaces the whole text, so keep the vision (`## Visão`) at its start.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },
     positional: ['issue'],

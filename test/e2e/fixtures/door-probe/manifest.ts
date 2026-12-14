@@ -8,4 +8,12 @@ export const manifest: ExtensionManifest = {
   displayName: 'Prova da porta',
   description: 'Só para os testes: usa a porta do agente como uma extensão de verdade usaria.',
   hosts: ['main', 'renderer'],
+  // Declared, with what they show registered only when a test asks (drag-of.ts `dragOfPads`): until then a saved frame of
+  // theirs stays in the layout alone, as no view can be built for it.
+  contributes: {
+    pads: [
+      { id: 'door-probe.panel', title: 'Prancheta da prova (guia)', icon: 'push-pin', defaultSide: 'right', scope: 'panel', frames: true, order: 90 },
+      { id: 'door-probe.desk', title: 'Prancheta da prova (mesa)', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', frames: true, order: 91 },
+    ],
+  },
 }
