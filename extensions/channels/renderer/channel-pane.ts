@@ -1742,13 +1742,19 @@ export function createChannelViews(host: ChannelHost) {
       if (!row || !old || !card) return
       const a = document.activeElement
       const held = a instanceof HTMLElement && old.contains(a) ? a : undefined
-      const key = held?.dataset.key
-      const caret = held instanceof HTMLInputElement ? [held.selectionStart, held.selectionEnd] as const : undefined
+      const back = held && this.pollFocusOf(held)
       const next = this.pollCardEl(card)
       old.replaceWith(next)
       this.nameRow(row, card)
-      if (held) {
-        const again = key !== undefined ? next.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null
+      back?.(row)
+    }
+
+    /** The keyboard's place in a poll's row, read before it is drawn again: gives it (and the caret) to the same place of the new row. */
+    private pollFocusOf(held: HTMLElement): (row: HTMLElement) => void {
+      const key = held.dataset.key
+      const caret = held instanceof HTMLInputElement ? [held.selectionStart, held.selectionEnd] as const : undefined
+      return row => {
+        const again = key !== undefined ? row.querySelector<HTMLElement>(`.ch-poll [data-key="${CSS.escape(key)}"]`) : null
         // What held the focus is gone (the reason's field after sending or Esc, an option of a card that closed): the card takes it.
         if (!again) { row.focus({ preventScroll: true }); return }
         again.focus({ preventScroll: true })
@@ -3049,6 +3055,9 @@ export function createChannelViews(host: ChannelHost) {
       const held = document.activeElement instanceof HTMLElement && m.contains(document.activeElement) ? document.activeElement : undefined
       const heldSeq = held?.closest<HTMLElement>('.ch-msg')?.dataset.seq
       const heldKey = held?.classList.contains('ch-pill') ? held.dataset.key : undefined
+      // A poll's card too: the reason being typed (from afar every notice of the house draws the conversation again).
+      const heldPoll = held?.closest<HTMLElement>('.ch-prow')?.dataset.seq
+      const pollBack = held && heldPoll !== undefined ? this.pollFocusOf(held) : undefined
       m.replaceChildren()
       try { this.fillMsgs(m) } finally {
         if (keepTop !== undefined && this.visible()) {
@@ -3064,6 +3073,8 @@ export function createChannelViews(host: ChannelHost) {
         const again = heldKey !== undefined ? msg?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) : undefined
         ;(again ?? msg)?.focus({ preventScroll: true })
       }
+      const pollRow = pollBack && m.querySelector<HTMLElement>(`.ch-prow[data-seq="${heldPoll}"]`)
+      if (pollRow) pollBack(pollRow)
       this.watchContent()
       this.find.painted()
     }
