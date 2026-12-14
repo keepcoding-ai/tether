@@ -145,9 +145,9 @@ export function sortItems(items: readonly Summary[], st: SortState): Summary[] {
 // ---- the groups ------------------------------------------------------------------------------
 
 export type Grouping = 'none' | 'agent' | 'tag' | 'desk' | 'tidy'
-export const GROUP_LABEL: Record<Exclude<Grouping, 'none'>, string> = { agent: 'Agente', tag: 'Tag', desk: 'Mesa', tidy: 'Arrumar' }
+export const GROUP_LABEL: Record<Exclude<Grouping, 'none'>, string> = { agent: 'Agente', tag: 'Etiqueta', desk: 'Mesa', tidy: 'Arrumar' }
 /** What is out of order, each under its own name, in the order the groups show. */
-export const TIDY_LABEL = { tag: 'sem tag', owner: 'sem dono', stale: 'paradas' } as const
+export const TIDY_LABEL = { tag: 'sem etiqueta', owner: 'sem dono', stale: 'paradas' } as const
 export type TidyKey = keyof typeof TIDY_LABEL
 const TIDY_KEYS = Object.keys(TIDY_LABEL) as TidyKey[]
 
@@ -162,7 +162,7 @@ const COLLATOR = new Intl.Collator()
 /** The groups of an ordered list: an issue is in every group it belongs to (two tags, two groups); the order inside a group is kept. */
 export function groupsOf(items: readonly Summary[], by: Exclude<Grouping, 'none'>, now: number, deskName: (id: string) => string = (id) => id): Group[] {
   const keysOf = (s: Summary): string[] => by === 'agent' ? [s.owner ?? ''] : by === 'tag' ? (s.tags.length > 0 ? s.tags : ['']) : by === 'desk' ? [s.desk ?? ''] : tidyOf(s, now)
-  const labelOf = (k: string): string => by === 'tidy' ? TIDY_LABEL[k as TidyKey] : by === 'agent' ? (k === '' ? NO_OWNER : k) : by === 'desk' ? (k === '' ? 'sem mesa' : deskName(k)) : (k === '' ? 'sem tag' : k)
+  const labelOf = (k: string): string => by === 'tidy' ? TIDY_LABEL[k as TidyKey] : by === 'agent' ? (k === '' ? NO_OWNER : k) : by === 'desk' ? (k === '' ? 'sem mesa' : deskName(k)) : (k === '' ? 'sem etiqueta' : k)
   const groups = new Map<string, Group>()
   for (const s of items) {
     for (const k of keysOf(s)) {

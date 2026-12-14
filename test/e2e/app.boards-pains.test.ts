@@ -312,7 +312,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.keyboard.type('teclado')
     await until((s) => s.many.pick.rows.some((r: string) => r === 'teclado:0:new'))
     await page.keyboard.press('Enter')
-    await until((s) => /Tag “teclado” posta em 3 issues/.test(s.many.note || '') && !s.many.busy)
+    await until((s) => /Etiqueta “teclado” posta em 3 issues/.test(s.many.note || '') && !s.many.busy)
     const bT = await changed('tag on 1, 2, 3', ['1.tags', '2.tags', '3.tags'])
     assert.equal((await stats()).acts - a3, 3, 'one request per issue')
     await page.keyboard.press('Escape')

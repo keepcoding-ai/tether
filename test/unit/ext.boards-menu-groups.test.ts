@@ -65,7 +65,7 @@ describe('the row of the list', () => {
   const acts: RowMenuActs = { answer: run, keepSort: run, backOwn: run, putFirst: run, putLast: run, choose: run, pick: run, suspend: run }
   const all: RowMenuView = { waits: { questions: 1 }, sorted: false, canTop: true, canEnd: true, batch: false, n: 1, canSuspend: true }
 
-  test('blocks apart: Responder | Pôr em primeiro, Pôr no fim, Escolher | Tags, Mesa, Quem dirige | Suspender', () => {
+  test('blocks apart: Responder | Pôr em primeiro, Pôr no fim, Escolher | Etiquetas, Mesa, Quem dirige | Suspender', () => {
     assert.deepEqual(idsOf(rowMenuRows(all, acts)), [
       'boards.answer', '|', 'boards.put-first', 'boards.put-last', 'boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner', '|', 'boards.suspend',
     ])
@@ -79,7 +79,7 @@ describe('the row of the list', () => {
     const rows = rowMenuRows({ sorted: false, canTop: false, canEnd: false, batch: true, n: 3, canSuspend: false }, acts)
     assert.deepEqual(idsOf(rows), ['boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner'])
     assert.equal(item(rows[0]!).label, 'Soltar')
-    assert.equal(item(rows[2]!).label, 'Tags das 3…')
+    assert.equal(item(rows[2]!).label, 'Etiquetas das 3…')
   })
   test('every combination keeps every block at MAX_LOOSE or less and its ids stable', () => {
     for (const waits of [undefined, { questions: 0 }]) for (const sorted of [false, true]) for (const canTop of [false, true]) for (const canEnd of [false, true]) for (const batch of [false, true]) for (const canSuspend of [false, true]) {

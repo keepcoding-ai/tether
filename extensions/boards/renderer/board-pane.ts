@@ -291,7 +291,7 @@ export class BoardPane {
     this.qin.spellcheck = false
     this.qin.placeholder = 'Filtrar'
     this.qin.setAttribute('aria-label', 'Filtrar por palavra, só neste lugar')
-    this.qin.title = 'Acha no nome, na tarefa em curso, no agente e na tag do que está na tela'
+    this.qin.title = 'Acha no nome, na tarefa em curso, no agente e na etiqueta do que está na tela'
     this.qkeep.type = 'button'
     this.qkeep.dataset.act = 'keep'
     this.qkeep.title = 'Guardar no filtro deste quadro, em todo lugar onde ele aparece (Ctrl+Enter)'
@@ -712,7 +712,7 @@ export class BoardPane {
     this.listV.paint({
       items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
-      empty: this.tidy ? 'Nada mais a arrumar: todas têm tag e dono, e nenhuma está parada.' : 'nenhuma agora',
+      empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
     this.shownById = new Map(items.map((x) => [x.id, x]))
@@ -756,7 +756,7 @@ export class BoardPane {
     }
     const n = lv.news.length
     if (n > 0) out.push({ kind: 'news', text: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0, run: () => { this.goNew() } })
-    if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem tag, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
+    if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem etiqueta, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
     return orderLine(out)
   }
 
@@ -1326,8 +1326,8 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
-      placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
+      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      placeholder: p.kind === 'tag' ? 'Achar ou criar uma etiqueta' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
 
@@ -1580,7 +1580,7 @@ export class BoardPane {
       head.append(el('b', '', `Nada com “${this.word.trim()}”`))
       const b = el('button', 'bd-btn', 'Limpar a palavra')
       b.type = 'button'; b.dataset.act = 'qoff'
-      box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e tag.`), b)
+      box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e etiqueta.`), b)
     } else {
       const head = el('p')
       head.append(el('b', '', 'Nenhuma issue cumpre tudo isso ao mesmo tempo.'))

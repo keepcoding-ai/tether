@@ -12,14 +12,14 @@ import { inBlocks } from './menu-groups.ts'
 /** The conditions the table lists, in the order of the sentence. */
 export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'desk', 'date', 'mom', 'text']
 /** The label of a condition in the open table, and what it is about (its tooltip). */
-export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'tags', dir: 'projeto', desk: 'mesa', date: 'data', mom: 'momento', text: 'palavra' }
+export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'etiquetas', dir: 'projeto', desk: 'mesa', date: 'data', mom: 'momento', text: 'palavra' }
 export const COND_TIP: Record<Cond, string> = {
-  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que tags', dir: 'A pasta onde o trabalho acontece', desk: 'Em que mesa está a issue', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
+  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que etiquetas', dir: 'A pasta onde o trabalho acontece', desk: 'Em que mesa está a issue', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
 }
 /** The menu that adds a condition ("Só as issues…"). */
 export const ADD_TITLE = 'Só as issues…'
 export const ADD_LABEL: Record<Cond, string> = {
-  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma tag', dir: 'de um projeto', desk: 'de uma mesa', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
+  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma etiqueta', dir: 'de um projeto', desk: 'de uma mesa', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
 }
 export const STAGE_LABEL: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
 
@@ -152,9 +152,9 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     for (const a of list) rows.push(sw(`boards.agent.${a.slot}`, 'robot', a.name, () => agentOf(f()).v.includes(a.slot), (on) => { ctx.commit(toggleAgent(f(), a.slot, on)) }))
   } else if (k === 'tags') {
     rows.push(choice('boards.tags.how', 'tag', 'As issues têm', [{ value: 'any', label: 'qualquer uma' }, { value: 'all', label: 'todas juntas' }, { value: 'none', label: 'nenhuma delas' }], () => tagsOf(f()).how, (v) => { ctx.commit(setTagHow(f(), v as TagHow)) }))
-    rows.push({ heading: 'Quais tags' })
+    rows.push({ heading: 'Quais etiquetas' })
     const list = [...new Set([...ctx.tags(), ...tagsOf(f()).v])].sort((a, b) => a.localeCompare(b))
-    if (list.length === 0) rows.push({ id: 'boards.tags.none', icon: 'tag', label: 'Nenhuma tag nas issues deste quadro', disabled: true, dynamic: true, run: () => {} })
+    if (list.length === 0) rows.push({ id: 'boards.tags.none', icon: 'tag', label: 'Nenhuma etiqueta nas issues deste quadro', disabled: true, dynamic: true, run: () => {} })
     for (const t of list) rows.push(sw(`boards.tag.${t}`, 'tag', t, () => tagsOf(f()).v.includes(t), (on) => { ctx.commit(toggleTag(f(), t, on)) }))
   } else if (k === 'dir') {
     rows.push({ heading: 'Quais projetos' })

@@ -39,7 +39,7 @@ export function rowMenuRows(v: RowMenuView, a: RowMenuActs): ContextMenuRow[] {
     if (v.canEnd) rows.push({ id: 'boards.put-last', icon: 'arrow-line-down', label: 'Pôr no fim', dynamic: true, run: () => { a.putLast() } })
   }
   rows.push({ id: 'boards.choose', icon: 'check', label: v.batch ? 'Soltar' : 'Escolher', hint: 'Espaço', dynamic: true, run: () => { a.choose() } })
-  rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Tags das ${n}…` : 'Tags…', hint: 'T', dynamic: true, run: () => { a.pick('tag') } })
+  rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Etiquetas das ${n}…` : 'Etiquetas…', hint: 'T', dynamic: true, run: () => { a.pick('tag') } })
   rows.push({ id: 'boards.desk', icon: 'monitor', label: n > 1 ? `Mesa das ${n}…` : 'Mesa…', hint: 'D', dynamic: true, run: () => { a.pick('desk') } })
   rows.push({ id: 'boards.owner', icon: 'robot', label: n > 1 ? `Quem dirige das ${n}…` : 'Quem dirige…', hint: 'O', dynamic: true, run: () => { a.pick('owner') } })
   if (v.canSuspend) rows.push({ id: 'boards.suspend', icon: 'pause', label: n > 1 ? `Suspender as ${n}…` : 'Suspender…', dynamic: true, run: () => { a.suspend() } })

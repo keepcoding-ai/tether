@@ -142,7 +142,7 @@ describe('the groups', () => {
     const g = groupsOf(items, 'tag', NOW)
     assert.equal(g.filter((x) => x.items.some((s) => s.id === two.id)).length, two.tags.length)
     const none = g.find((x) => x.key === '')
-    assert.equal(none?.label, 'sem tag')
+    assert.equal(none?.label, 'sem etiqueta')
     assert.equal(g.at(-1)!.key, '')
     assert.equal(g.reduce((n, x) => n + x.items.length, 0), items.reduce((n, s) => n + Math.max(1, s.tags.length), 0))
   })
