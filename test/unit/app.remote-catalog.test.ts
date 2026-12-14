@@ -35,6 +35,8 @@ test("the real catalog: engines are 'direct', rooms 'chat'", () => {
   assert.equal(use('channels', 'broadcast'), 'chat')
   assert.equal(use('note', 'note'), 'item')
   assert.equal(use('browser', 'web'), 'pc-only')
+  // The replace preview of a search is a transient tool of the PC: it never reaches "Itens".
+  assert.equal(use('search', 'search.replace-preview'), 'pc-only')
 })
 
 test('a pane type that reaches the remote app carries its remote title and icon into the catalog', () => {
