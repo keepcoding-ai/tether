@@ -121,7 +121,7 @@ export interface ChannelStore {
   clearRemoved(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
   mute(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
   /**
-   * The person puts `agent` out of the conversation: its open window [from, last] joins its spans in audience.json first, then
+   * `by` (the person or the owner) puts `agent` out of the conversation: its open window [from, last] joins its spans in audience.json first, then
    * `deafened` is written. `muted` is left as it is. `changed: false` and nothing written when it already was.
    */
   deafen(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>

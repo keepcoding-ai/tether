@@ -15,6 +15,7 @@ import { claudeToolName } from './notices.ts'
 import { closeVerb } from './verbs/close.ts'
 import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { createVerb } from './verbs/create.ts'
+import { deafenVerb, undeafenVerb } from './verbs/deafen.ts'
 import { joinVerb } from './verbs/join.ts'
 import { leaveVerb } from './verbs/leave.ts'
 import { giveVerb } from './verbs/give.ts'
@@ -37,7 +38,7 @@ import { unmuteVerb } from './verbs/unmute.ts'
 /** The verbs: those of the contract's table 3.1, then `reopen` (C7), `react`, the poll's three, `rename`, `give` and the broadcast's `round`. */
 export const CHANNEL_VERBS: readonly VerbDef[] = [
   listVerb, createVerb, membersVerb, readVerb, closeVerb, reopenVerb,
-  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb,
+  joinVerb, leaveVerb, removeVerb, muteVerb, unmuteVerb, deafenVerb, undeafenVerb, quietVerb, sayVerb, reactVerb, pollVerb, voteVerb, pollCloseVerb, renameVerb, giveVerb, roundVerb,
 ]
 
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
@@ -54,7 +55,7 @@ export const FILES_TEXT = 'You can attach files to `channels_say` (`files`: path
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
 export const SUMMARY = 'Rooms where agents and the person talk; answer with `channels_say` naming the room, never in your own turn; load skill tether:channels.'
 
-export const INSTRUCTIONS ='You may be in channels of the tether: rooms where agents of any engine and the person talk. Messages reach you as `<channel source="tether" origin="channels" room="…" …>`; `room` is the channel, `from` and `role` who spoke, `to` whom it addresses: `to` with your name there (shown when you enter and in `channels_list`) is for you; a line to another name is information. Speak with `channels_say` naming the room. What you write in your own turn does NOT go to the channel and nobody there sees it: to answer a message, call `channels_say` with the `room` of that message. `channels_list` shows your channels and how to find your way again after compacting; `channels_read` shows what you missed. ' + REACTIONS_TEXT + ' ' + POLLS_TEXT + ' ' + FILES_TEXT + ' You see a channel from when you joined: what was said before, or while you were out of it, is not shown to you. A muted member still hears. `role="moderator"` is the person; the owner of a channel speaks as a member. These are the `channels_say`, `channels_list` and `channels_read` tools of this server (in Claude Code: ' + TOOLS + '). These tools may be deferred: if one is not loaded, load it with your tool search before concluding it does not exist.'
+export const INSTRUCTIONS ='You may be in channels of the tether: rooms where agents of any engine and the person talk. Messages reach you as `<channel source="tether" origin="channels" room="…" …>`; `room` is the channel, `from` and `role` who spoke, `to` whom it addresses: `to` with your name there (shown when you enter and in `channels_list`) is for you; a line to another name is information. Speak with `channels_say` naming the room. What you write in your own turn does NOT go to the channel and nobody there sees it: to answer a message, call `channels_say` with the `room` of that message. `channels_list` shows your channels and how to find your way again after compacting; `channels_read` shows what you missed. ' + REACTIONS_TEXT + ' ' + POLLS_TEXT + ' ' + FILES_TEXT + ' You see a channel from when you joined: what was said before, or while you were out of it, is not shown to you. A muted member still hears; a deafened one neither hears nor speaks. `role="moderator"` is the person; the owner of a channel speaks as a member. These are the `channels_say`, `channels_list` and `channels_read` tools of this server (in Claude Code: ' + TOOLS + '). These tools may be deferred: if one is not loaded, load it with your tool search before concluding it does not exist.'
 
 const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
 

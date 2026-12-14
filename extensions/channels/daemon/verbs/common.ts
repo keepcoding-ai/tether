@@ -167,7 +167,7 @@ const REFUSALS: Record<Refusal, string> = {
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',
-  deafened: 'você está fora da conversa deste canal até a pessoa chamar você de volta',
+  deafened: 'você está fora da conversa deste canal até a pessoa ou o dono chamar você de volta',
   reserved: 'a pessoa está numa conversa reservada neste canal e você não está nela: você volta a ouvir quando ela terminar',
   'already-reserved': 'já há uma conversa reservada neste canal',
   'audience-changed': 'quem ouve o canal mudou desde que a tela mostrou; confira e mande de novo',
