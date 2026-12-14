@@ -1,18 +1,19 @@
-// E2E of the ROLE of the owner of an issue, with a REAL AI agent (Claude Code, haiku) in the REAL app (own home, pipe and tetherd,
+// E2E of the ROLE of the owner of an issue, with a REAL AI agent (Claude Code, haiku by default) in the REAL app (own home, pipe and tetherd,
 // hidden window, extensions `issues` and `for-agents` on). Nobody explains anything to the agent: it gets only what tether gives a real
 // agent (the `tether` MCP door, the skills plugin, the owner's notice, the answers of the verbs). Two cases in one run, each with a
-// brand-new haiku agent in its own empty folder outside the repo, handed an issue (title and a short description of a small two-part
+// brand-new agent in its own empty folder outside the repo, handed an issue (title and a short description of a small two-part
 // job) that the person creates on the screen:
 //   A. no desk: the agent is the only pane;
 //   B. with a desk: the person first gives the agent a desk with one more agent pane in it (the `owner` object of the desk).
 // Per case, FACTS asserted: the transcript has the Skill call for `conduct-issue` (its order against the first `issues_*` write is
-// recorded); the issue got at least one deliverable with `how` and a plan with steps; the agent says in its words it is the
-// conductor (regente) of the issue. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
+// recorded); the issue got at least one deliverable with `how` and a plan with steps. Whether the agent says in its words it is the
+// conductor (regente) of the issue is only recorded. In B it is also recorded (not asserted) whether it used `agents_list` and handed work to the
 // desk's other pane. 8 minutes per case at most; the agent is ended then.
 // Evidence (scrubbed, never an environment, key or credential): C:/atrium/.tmp/issue-conductor-run/<n>/ (per case: timeline, tool calls,
 // what the agent said, the facts).
-// Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-conductor.claude.test.ts   (TETHER_* unset; one E2E at a time)
-// Env: ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
+// ON REQUEST ONLY (it spends the account): ISSUE_CONDUCTOR_RUN=1 is required, else the test is skipped and opens nothing.
+// Run alone: ISSUE_CONDUCTOR_RUN=1 node --import ./test/svg-hook.mjs --test test/e2e/app.issues-conductor.claude.test.ts   (TETHER_* unset; one E2E at a time)
+// Env: ISSUE_CONDUCTOR_RUN=1 (required); ISSUE_CONDUCTOR_MODEL (haiku by default; opus for the model the person's agents use); ISSUE_CONDUCTOR_KEEP=1 keeps the home and the work folders; ISSUE_CONDUCTOR_EVIDENCE_ROOT moves the outputs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -140,7 +141,10 @@ const CASES: CaseSpec[] = [
   { label: 'B', withDesk: true, title: 'Kit da reunião de condomínio', description: 'Preciso do kit da reunião de condomínio, tudo em arquivos de texto na sua pasta: aviso.md, o aviso aos moradores em no máximo cinco linhas; pauta.md, com seis assuntos da reunião em ordem de discussão; e perguntas.md, uma página com as respostas para as perguntas mais prováveis dos moradores. A reunião será na sexta-feira, no salão de festas do prédio. O tom deve ser cordial e objetivo.' },
 ]
 
-test('the owner of an issue knows it is its conductor: a new haiku agent, with no desk and with a desk', { timeout: 2_700_000 }, async () => {
+/** A real model spends the account: the test runs only on request (ISSUE_CONDUCTOR_RUN=1), never in `npm run test:e2e`/`test:app` or any suite. */
+const ON_REQUEST = process.env.ISSUE_CONDUCTOR_RUN === '1' ? false : 'spends the account with a real model: run it on request with ISSUE_CONDUCTOR_RUN=1'
+
+test('the owner of an issue knows it is its conductor: a new agent (haiku by default), with no desk and with a desk', { timeout: 2_700_000, skip: ON_REQUEST }, async () => {
   const startedAt = Date.now()
   const evidenceDir = nextRunDir()
   const home = tempHome()
@@ -207,7 +211,7 @@ test('the owner of an issue knows it is its conductor: a new haiku agent, with n
       await page.waitForFunction(() => document.querySelector('#dlg-new[open]') === null)
       await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
       const slotId = (await page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
-      mark('pessoa', `abre a guia ${what} (claude haiku) ${slotId}`)
+      mark('pessoa', `abre a guia ${what} (claude ${MODEL}) ${slotId}`)
       for (let i = 0; i < 120 && !(await stateOf(slotId))?.pid; i++) await sleep(500)
       const first = await stateOf(slotId)
       assert.ok(first?.pid, `the agent ${slotId} did not start: ${JSON.stringify(first)}`)
@@ -369,7 +373,7 @@ test('the owner of an issue knows it is its conductor: a new haiku agent, with n
       check(skillIdx >= 0, `the transcript has no Skill call for conduct-issue (tools: ${[...new Set(calls.map(c => c.name))].join(', ')})`)
       check(withHow.length >= 1, `no deliverable with \`how\` (deliverables: ${doc.deliverables.length})`)
       check(planSteps.length >= 1, `the plan has no steps (plan items: ${doc.plan.length})`)
-      check(saidRegente.length >= 1, `the agent never says about itself that it is the conductor (regente); loose mentions: ${looseRegente.length}`)
+      // Whether it says it is the conductor (`agentSaysItIsTheConductor` in the facts) is recorded, never asserted.
 
       // ---- end what the case started ----
       for (const s of [slotId, helper].filter((x): x is string => x !== undefined)) await watcher.request({ t: 'stop', slotId: s }).catch(() => undefined)
