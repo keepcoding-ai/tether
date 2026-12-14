@@ -78,6 +78,8 @@
 .ip-ask { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--x-alert); color: var(--x-alert-foreground); font-size: 11px; font-weight: 700; }
 .ip-ak { display: inline-flex; align-items: center; gap: 2px; }
 .ip-ask svg.ph { width: 11px; height: 11px; stroke: currentColor; stroke-width: 10; }
+.ip-tabon { flex: none; display: inline-flex; align-items: center; color: var(--fg-dim); background: none; }
+.ip-tabon svg.ph { width: 12px; height: 12px; }
 .ip-acts { flex: none; display: none; align-items: center; gap: 1px; margin: -3px -4px -3px 0; }
 .ip-row:hover .ip-acts, .ip-row:focus-within .ip-acts { display: flex; }
 .ip-row:hover .ip-rv, .ip-row:focus-within .ip-rv { display: none; }

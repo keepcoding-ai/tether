@@ -52,6 +52,8 @@ export interface PadDeps {
   desks: { list(): readonly { id: string; name: string }[]; nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
   /** The agents: a change of one's name or mark (the slot), and how to draw the mark. */
   agents: { onDidChange(listener: (slot: string) => void): IDisposable; chip: OwnerChip }
+  /** Which issues have their tab open, and when that changes for some (the ids). */
+  openTabs: { isOpen(id: string): boolean; onDidChange(listener: (issues: readonly string[]) => void): () => void }
   /** Told at the first connection and on every reconnection to tetherd. */
   onConnected?(listener: () => void): IDisposable
   /** The issue as a tab. */
@@ -354,6 +356,7 @@ export class IssuesPad implements PadView {
       loose: () => this.by !== 'moment',
       chip: (slot, name, bare) => deps.agents.chip(slot, name, bare),
       picked: (id) => this.sel.has(id),
+      tabOpen: (id) => deps.openTabs.isOpen(id),
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
       linkify: (t) => deps.linkify(t),
@@ -370,6 +373,7 @@ export class IssuesPad implements PadView {
       deps.client.onWorkflowsChanged(() => { this.wf.workflowsChanged() }),
       deps.desks.onDidChange(() => { this.listDirty = true; this.chromeDirty = true; this.schedule() }),
       deps.agents.onDidChange((slot) => { this.agentChanged(slot) }),
+      { dispose: deps.openTabs.onDidChange((ids) => { this.tabsChanged(ids) }) },
     )
     if (deps.onConnected) this.subs.push(deps.onConnected(() => { if (this.loaded || this.loading) { this.loaded = false; if (this.visible) void this.load() } }))
     this.paintMode()
@@ -567,6 +571,16 @@ export class IssuesPad implements PadView {
     if (this.sigs.get(id) !== sig) { this.sigs.set(id, sig); this.listDirty = true }
     else for (const k of this.list.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
     this.chromeDirty = true
+    this.schedule()
+  }
+
+  /** A tab of these issues opened or closed: only their rows (in both lists, in every group they stand in) are drawn again. */
+  private tabsChanged(ids: readonly string[]): void {
+    if (this.disposed) return
+    for (const id of ids) {
+      for (const k of this.list.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
+      for (const k of this.clist.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
+    }
     this.schedule()
   }
 
