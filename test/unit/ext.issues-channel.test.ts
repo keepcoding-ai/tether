@@ -43,7 +43,13 @@ describe('which issue the channel shows', () => {
   test('"now" is the line the issue tab shows: who does what, plus how many others are being done; nothing when nothing is', () => {
     assert.equal(nowText(sum('a', { owner: 'a1', ownerName: 'ana', now: 'ler a planta', counts: { planned: 0, doing: 3, blocked: 0, done: 0, parked: 0 } })), 'ana faz: ler a planta +2')
     assert.equal(nowText(sum('b', { now: 'sem dono', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 } })), 'sem dono')
-    assert.equal(nowText(sum('c', { now: 'x' })), undefined, 'no leaf doing: the tab says nothing, so neither does the strip')
+    assert.equal(nowText(sum('c', { now: 'x' })), 'Nada em curso.', 'no leaf doing: the header says it is idle, so does the strip')
+    const doing = { planned: 0, doing: 2, blocked: 0, done: 0, parked: 0 }
+    assert.equal(nowText(sum('d', { questions: 1, delivered: 2, withYou: 3 })), 'com você: 1 pergunta, 2 entregas')
+    assert.equal(nowText(sum('e', { to: 'rita', toName: 'Rita', delivered: 2 })), 'Rita confere 2 entregas')
+    assert.equal(nowText(sum('f', { pause: { kind: 'suspended', at: at(0) } as Summary['pause'] })), 'Parada: ninguém mexe nela até voltar.')
+    assert.equal(nowText(sum('g', { pause: { kind: 'hibernated', at: at(0) } as Summary['pause'] })), 'Dormindo: ninguém mexe nela até voltar.')
+    assert.equal(nowText(sum('h', { to: 'rita', toName: 'Rita', delivered: 1, questions: 1, withYou: 1, owner: 'a1', ownerName: 'ana', now: 'passo', counts: doing })), 'com você: 1 pergunta · ana faz: passo +1 · Rita confere 1 entrega')
   })
 })
 
@@ -75,7 +81,7 @@ describe('the strip provider', () => {
   }
 
   test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
-    const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2 })
+    const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2, questions: 2 })
     const r = rig({ c1: [a, b] })
     assert.equal(r.strips.stripOf('c1'), undefined)
     assert.equal(r.strips.stripOf('c1'), undefined, 'asked again while reading: still one reading')
@@ -85,7 +91,7 @@ describe('the strip provider', () => {
     const s = r.strips.stripOf('c1')!
     assert.equal(s.flag, 'andando')
     assert.equal(s.title, '#2 Issue b')
-    assert.equal(s.now, 'ana faz: passo 2')
+    assert.equal(s.now, 'com você: 2 perguntas · ana faz: passo 2')
     assert.deepEqual(s.others, [{ id: 'a', title: '#1 Issue a' }])
     s.open()
     s.discuss?.()
