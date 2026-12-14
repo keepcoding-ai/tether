@@ -15,6 +15,7 @@ import { presetPins } from '../../app/shared/actions/preset.ts'
 import { groupId } from '../../app/shared/actions/types.ts'
 import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
 import { DISCUSS_ROW, ITEM_PINS, LINK_ROW, OTHER_ROW, TALK_TEXT } from '../../extensions/issues/renderer/item-strip.ts'
+import { editRows, SWF_ROW, swfRows, type SwfRowSpec } from '../../extensions/issues/renderer/swf-rules.ts'
 import { MAX_LOOSE, ROW_FAMILIES, ROW_GROUPS, gathered, groupOf, grouped, headingOf, inBlocks, tabGroupOf, widestBlock } from '../../extensions/issues/renderer/menu-groups.ts'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { Scene } from './issues-screen-fixture.ts'
@@ -69,7 +70,7 @@ describe('the table', () => {
     for (const g of ['identity', 'talk', 'set', 'new', 'sleep', 'folder', 'people', 'channel', 'desk', 'workflow']) assert.ok((count.get(g) ?? 0) <= MAX_LOOSE + 6, `${g}`)
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'new').map(([id]) => id), ['issues.mine', 'issues.attach'])
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'sleep').map(([id]) => id), ['issues.suspend', 'issues.hibernate', 'issues.resume'])
-    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.copy-link', 'issues.activity'])
+    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.copy-link', 'issues.activity', 'issues.swf-copy'])
     assert.equal(tabGroupOf('issues.mine'), 'new')
     assert.equal(tabGroupOf('issues.rename'), undefined)
   })
@@ -93,7 +94,7 @@ describe('the table', () => {
 // ---- the issue's menu, state by state ---------------------------------------------------------
 
 /** The core's side of the issue's menu, as main.ts builds it: the type's rows, the peek and the floor, grouped (with the type's separators kept), then the identity block. */
-function coreMenu(own: readonly ContextMenuRow[]): ContextMenuRow[] {
+function coreMenu(own: readonly ContextMenuRow[], keepSeparators = true): ContextMenuRow[] {
   const peek: ContextMenuItem = { id: PEEK_ID, icon: 'eye', label: 'Espiar', pin: 'icon', run }
   const emblem: ContextMenuItem = { id: 'tab.emblem', icon: 'smiley', label: 'Emblema…', run }
   const link: ContextMenuItem = { id: LINK_ID, icon: 'link', label: LINK_LABEL, pin: 'icon', run }
@@ -109,7 +110,7 @@ function coreMenu(own: readonly ContextMenuRow[]): ContextMenuRow[] {
     isLast: (r) => { const i = e(r); return !!i && (isCloseRow(i) || i.danger === true) },
   }
   const typed = withTabMenuBasics<ContextMenuRow>(withRowBeforeFloor<ContextMenuRow>([...own], SEP, peek), SEP, { link, close })
-  const rows = groupedPaneMenu<ContextMenuRow>({ top: [], rows: typed, providers: [], keepSeparators: true }, ops)
+  const rows = groupedPaneMenu<ContextMenuRow>({ top: [], rows: typed, providers: [], ...(keepSeparators ? { keepSeparators: true } : {}) }, ops)
   const kind = (r: ContextMenuRow): 'rename' | 'emblem' | undefined => { const i = e(r); return !i ? undefined : isActionRow(i, 'pane.rename', 'Renomear…') ? 'rename' : i.id === 'tab.emblem' ? 'emblem' : undefined }
   return withIdentityBlock<ContextMenuRow>(rows, [emblem], SEP, kind, (r) => e(r)?.id === PEEK_ID)
 }
@@ -303,5 +304,52 @@ describe('a mark stored on a row that is now inside a submenu still resolves', (
       return undefined
     }
     for (const id of ['issues.owner', 'issues.to', 'issues.channel-link', 'issues.suspend', 'issues.mine', 'issues.copy-link', 'issues.activity']) assert.ok(find(rows, id), id)
+  })
+})
+
+describe('the workflow\'s tab', () => {
+  const asRows = (specs: readonly SwfRowSpec[]): ContextMenuRow[] => specs.map((r) => grouped<ContextMenuRow>({ id: r.id, icon: r.icon, label: r.label, run, ...(r.danger ? { danger: true } : {}), ...(r.disabled ? { disabled: true } : {}), ...(r.pin ? { pin: r.pin } : {}) }))
+  const ready = asRows(swfRows('ready', false, false))
+  const editing = asRows([...editRows(false), ...swfRows('ready', true, false)])
+
+  test('Editar, Aplicar numa issue, Discutir | Pasta e link › (Copiar link and the link of the panel) | Apagar, Fechar', () => {
+    const menu = coreMenu(ready, false)
+    assert.deepEqual(idsOf(menu), ['tab.emblem', 'tab.peek', 'issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss', '|', groupId('Pasta e link'), '|', 'issues.swf-remove', 'tab.close'])
+    const folder = menu.find((r) => isItem(r) && r.id === groupId('Pasta e link')) as ContextMenuItem
+    assert.deepEqual(idsOf(folder.children ?? []), ['issues.swf-copy', '|', 'pane.copy-link'])
+    assert.ok(widestBlock(menu) <= MAX_LOOSE)
+  })
+
+  test('while editing the same blocks hold, with Salvar and Cancelar in the first one', () => {
+    const lines = idsOf(coreMenu(editing, false))
+    assert.deepEqual(lines.slice(0, 4), ['tab.emblem', 'tab.peek', 'issues.swf-save', 'issues.swf-cancel'])
+    assert.equal(lines.at(-1), 'tab.close')
+    assert.equal(lines.at(-2), 'issues.swf-remove')
+  })
+
+  test('the pins are the ones the tab had: edit and apply; save and cancel while editing', () => {
+    assert.deepEqual(presetPins(ready).map((p) => p.id), ['issues.swf-edit', 'issues.swf-apply'])
+    assert.deepEqual(presetPins(editing).map((p) => p.id), ['issues.swf-save', 'issues.swf-cancel', 'issues.swf-edit', 'issues.swf-apply'])
+    assert.deepEqual(presetPins(swfRows('ready', false, false)).map((p) => p.id), ['issues.swf-edit', 'issues.swf-apply'])
+  })
+
+  test('no id is lost: every row of the tab has its group, and the tab\'s type does not keep separators', () => {
+    for (const id of Object.values(SWF_ROW)) assert.ok(groupOf(id) !== undefined, id)
+    assert.deepEqual(allIds(coreMenu(editing, false)).filter((i) => i.startsWith('issues.')).sort(), [...allIds(editing)].sort())
+    assert.equal(tabGroupOf('issues.swf-copy'), 'folder')
+    assert.equal(groupOf('issues.swf-remove'), 'last')
+    const text = src('extensions/issues/renderer.ts')
+    assert.equal(text.match(/keepsMenuSeparators: true/g)?.length, 1, 'only the issue\'s type')
+    const wf = src('extensions/issues/renderer/workflow-pane.ts')
+    assert.match(wf, /entries: \(\) => this\.barRows\(paneId\)/)
+    assert.match(wf, /grouped<ActMenuRow>\(\{ id: s\.id/)
+  })
+
+  test('the pad\'s workflow row: Aplicar numa issue | Renomear…, Duplicar | Apagar', () => {
+    const text = src('extensions/issues/renderer/pad-wf.ts')
+    const at = text.indexOf("id: 'issues.wf-row-apply'")
+    const ids = [...text.slice(at, at + 1400).matchAll(/id: '(issues\.[a-z-]+)'|'sep'/g)].map((m) => m[1] ?? '|')
+    assert.deepEqual(ids.slice(0, 6), ['issues.wf-row-apply', '|', 'issues.pad-wf-rename', 'issues.pad-wf-duplicate', '|', 'issues.pad-wf-remove'])
+    assert.match(text, /label: 'Renomear…'/)
   })
 })

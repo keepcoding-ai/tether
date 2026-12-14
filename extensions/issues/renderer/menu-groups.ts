@@ -91,14 +91,16 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.wf-edit': 'section',
   'issues.wf-apply-shared': 'section',
   'issues.wf-save': 'section',
-  'issues.swf-edit': 'swf',
-  'issues.swf-apply': 'swf',
-  'issues.swf-discuss': 'swf',
-  'issues.swf-copy': 'swf',
-  'issues.swf-remove': 'swf',
-  'issues.swf-new': 'swf',
-  'issues.swf-save': 'swf',
-  'issues.swf-cancel': 'swf',
+  // A workflow's tab: Editar, Aplicar numa issue, Discutir | Pasta e link › (Copiar link and the core's link of the pane) | Apagar, Fechar
+  'issues.swf-edit': 'swf-act',
+  'issues.swf-apply': 'swf-act',
+  'issues.swf-discuss': 'swf-act',
+  'issues.swf-copy': 'folder',
+  'issues.swf-remove': 'last',
+  // While the editor is open (a workflow's, or the new one of the list) and the list's own row
+  'issues.swf-save': 'swf-editing',
+  'issues.swf-cancel': 'swf-editing',
+  'issues.swf-new': 'swf-list',
 }
 
 /** Rows made from data (a channel, an agent, a desk, an order): one id per thing, a prefix and its group. */
