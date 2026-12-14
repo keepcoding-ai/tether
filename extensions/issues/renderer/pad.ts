@@ -22,6 +22,7 @@ import type { PauseKind, Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
+import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
@@ -55,6 +56,8 @@ export interface PadDeps {
   onConnected?(listener: () => void): IDisposable
   /** The issue as a tab. */
   openTab(id: string): void
+  /** From a `dragstart`: the drag of the issue's tab (`ui.panes.beginDragOf`); false when it cannot start. */
+  beginDrag(id: string, ev: DragEvent): boolean
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
   menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
   /** The creation gesture ("Nova issue"): the title (asked unless given), the workflow pick, the request. Answers the issue made, or undefined when the person left. */
@@ -143,7 +146,8 @@ class ListView {
     }
     this.rows = new VirtualRows(this.scroller, {
       count: () => this.items.length, keyAt: (i) => this.items[i]!.key, kindAt: (i) => this.items[i]!.kind,
-      create: (kind) => createRow(kind), bind: (row, i) => { bindRow(row, this.items[i]!, env) },
+      // Only an issue's row is dragged (a header, "mais N" and the answer box are not).
+      create: (kind) => { const r = createRow(kind); if (kind === 'issue') r.draggable = true; return r }, bind: (row, i) => { bindRow(row, this.items[i]!, env) },
     }, layout, 6, stats)
   }
 
@@ -444,6 +448,7 @@ export class IssuesPad implements PadView {
     root.addEventListener('click', this.onClick)
     root.addEventListener('keydown', this.onKey)
     root.addEventListener('contextmenu', this.onContext)
+    root.addEventListener('dragstart', this.onDragStart)
     root.addEventListener('input', this.onBoxInput)
     this.input.addEventListener('input', this.onInput)
     this.cinput.addEventListener('input', this.onClosedInput)
@@ -707,14 +712,38 @@ export class IssuesPad implements PadView {
 
   // ---- the frame ----------------------------------------------------------------------------
 
+  // While a drag of a row is on the lists are not drawn (see drag-hold.ts): what is due stays marked, and the end draws once.
+  private readonly drag = dragHold(document, () => {
+    for (const r of this.element.querySelectorAll('.ip-row.dragging')) r.classList.remove('dragging')
+    this.schedule()
+  })
+
+  /** From the pad's root: a drag of an issue's row carries that one issue, even with a batch chosen. */
+  private readonly onDragStart = (e: DragEvent): void => {
+    const t = e.target
+    const el = t instanceof HTMLElement ? t : undefined
+    const row = el?.closest<HTMLElement>('.ip-row')
+    const mine = row && (this.list.scroller.contains(row) || this.clist.scroller.contains(row)) ? row : undefined
+    const id = dragIssue({
+      element: el !== undefined,
+      field: el?.closest('input, textarea, select, [contenteditable], .ip-bx') != null,
+      link: el?.closest('a[href]') != null,
+      id: mine?.dataset.id,
+    })
+    if (id === undefined || !mine) return
+    if (!this.deps.beginDrag(id, e)) { e.preventDefault(); return }
+    this.drag.begin()
+    mine.classList.add('dragging')
+  }
+
   private schedule(): void {
-    if (this.frame || this.disposed || !this.visible) return
+    if (this.frame || this.disposed || !this.visible || this.drag.active) return
     this.frame = requestAnimationFrame(() => { this.flush() })
   }
 
   private flush(): void {
     this.frame = 0
-    if (this.disposed || !this.visible) return
+    if (this.disposed || !this.visible || this.drag.active) return
     if (this.mode === 'list' && this.side === 'issues') {
       if (this.listDirty && this.loaded) {
         this.listDirty = false
@@ -1563,7 +1592,7 @@ export class IssuesPad implements PadView {
   }
   private focusAt(view: ListView, next: number): void {
     const item = view.items[next]
-    if (!item) return
+    if (!item || this.drag.active) return
     const row = view.rows.rowOf(item.key)
     if (!row) {
       // Out of the window: scroll to it, draw, then take it.
@@ -1849,6 +1878,7 @@ export class IssuesPad implements PadView {
     if (this.visible === visible) return
     this.visible = visible
     if (!visible) {
+      this.drag.end()
       if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0 }
       this.detail?.setVisible(false)
       this.uses?.setVisible(false)
@@ -1895,6 +1925,8 @@ export class IssuesPad implements PadView {
     this.element.removeEventListener('click', this.onClick)
     this.element.removeEventListener('keydown', this.onKey)
     this.element.removeEventListener('contextmenu', this.onContext)
+    this.element.removeEventListener('dragstart', this.onDragStart)
+    this.drag.dispose()
     this.element.removeEventListener('input', this.onBoxInput)
     this.input.removeEventListener('input', this.onInput)
     this.cinput.removeEventListener('input', this.onClosedInput)

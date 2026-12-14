@@ -458,6 +458,7 @@ export function activate(ui: TetherUi): Disposable[] {
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
+    beginDrag: (id, ev) => ui.panes.beginDragOf(spec(id), ev),
     menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
     create: padCreate,
     askPause: (kind, title) => askPause({

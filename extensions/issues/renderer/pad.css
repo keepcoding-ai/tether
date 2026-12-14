@@ -57,6 +57,7 @@
 .ip-row { display: flex; align-items: center; padding: 0 10px 0 28px; cursor: pointer; border-radius: 7px; user-select: none; box-sizing: border-box; height: 48px; }
 .ip-row.you { height: 64px; }
 .ip-row:hover { background: var(--bg-hover); }
+.ip-row.dragging { opacity: 0.5; }
 .ip-rm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ip-l1, .ip-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
 .ip-rt { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--fg); }
