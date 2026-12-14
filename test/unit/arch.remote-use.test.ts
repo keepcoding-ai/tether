@@ -1,6 +1,7 @@
 // Ratchet: every feature answers how it reaches the remote app (extensions/types.ts RemoteUse). The compiler already asks a
 // literal pane type for `remote`; this covers manifests built at run time, and the agent engines, which are no pane type:
 // an extension whose daemon registers an agent (`api.agents.register(`) declares `contributes.remote` with a 'direct' entry.
+// A pane type that reaches the remote app ('item', 'chat') also names itself there: `remoteTitle` and a `remoteIcon`.
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -12,6 +13,8 @@ import { CORE_PANE_LAYOUTS } from '../../app/renderer/core-pane-layouts.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const USES: ReadonlySet<RemoteUse> = new Set<RemoteUse>(['direct', 'chat', 'item', 'pc-only'])
+/** A Phosphor icon name in kebab-case, as the remote app draws it. */
+const ICON = /^[a-z0-9][a-z0-9-]{0,63}$/
 const REGISTERS_AGENT = /\bapi\.agents\.register\(/
 
 /** The daemon sources of an extension: daemon.ts and everything under daemon/. */
@@ -35,6 +38,10 @@ export function remoteProblems(list: readonly ExtensionManifest[], engines: Read
     for (const t of m.contributes?.paneTypes ?? []) {
       const use = (t as { remote?: unknown }).remote
       if (!USES.has(use as RemoteUse)) problems.push(`${m.id}: tipo de guia ${t.id} sem remote válido (${String(use)})`)
+      if (use === 'item' || use === 'chat') {
+        if (!t.remoteTitle?.trim()) problems.push(`${m.id}: tipo de guia ${t.id} (${use}) sem remoteTitle`)
+        if (!ICON.test(t.remoteIcon ?? '')) problems.push(`${m.id}: tipo de guia ${t.id} (${use}) sem remoteIcon válido (${String(t.remoteIcon)})`)
+      }
     }
     for (const f of m.contributes?.remote ?? []) {
       if (!USES.has(f.use)) problems.push(`${m.id}: recurso remoto ${f.id} com use inválido (${String(f.use)})`)
@@ -68,4 +75,18 @@ test('a manifest built at run time without remote is caught', () => {
   assert.equal(remoteProblems([built], new Set()).length, 1)
   const engine: ExtensionManifest = { id: 'eng', version: '0.0.0', displayName: 'Eng', hosts: ['daemon'] }
   assert.deepEqual(remoteProblems([engine], new Set(['eng'])), [`eng: motor de agente sem contributes.remote 'direct'`])
+})
+
+test("an 'item' or 'chat' pane type without its remote title and icon is caught; 'pc-only' needs neither", () => {
+  const t = (id: string, remote: RemoteUse, extra: object = {}) =>
+    ({ id, idPrefix: `${id}:`, component: id, tabComponent: `${id}-tab`, remote, ...extra, optionsOf: (p: { id: string }) => ({ id: p.id, component: id }) })
+  const m = {
+    id: 'm', version: '0.0.0', displayName: 'M', hosts: ['renderer'],
+    contributes: { paneTypes: [t('bare', 'item'), t('room', 'chat', { remoteTitle: 'Salas', remoteIcon: 'Bad Icon' }), t('ok', 'item', { remoteTitle: 'Coisas', remoteIcon: 'cube' }), t('pc', 'pc-only')] },
+  } as unknown as ExtensionManifest
+  assert.deepEqual(remoteProblems([m], new Set()), [
+    'm: tipo de guia bare (item) sem remoteTitle',
+    'm: tipo de guia bare (item) sem remoteIcon válido (undefined)',
+    'm: tipo de guia room (chat) sem remoteIcon válido (Bad Icon)',
+  ])
 })

@@ -6,5 +6,6 @@ import { PREVIEW_COMPONENT, PREVIEW_FALLBACK_TITLE, PREVIEW_PREFIX, PREVIEW_TAB,
 
 export const REPLACE_PREVIEW_LAYOUT: PaneTypeContribution = {
   id: PREVIEW_TYPE, placement: 'main-area', idPrefix: PREVIEW_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item',
+  remoteTitle: 'Substituições', remoteIcon: 'swap',
   optionsOf: p => ({ id: p.id, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, title: p.title ?? PREVIEW_FALLBACK_TITLE, params: {} }),
 }

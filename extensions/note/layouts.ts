@@ -20,22 +20,22 @@ const noteFileOf = (params: unknown): string | undefined => noteParams(params)?.
 const previewFileOf = (params: unknown): string | undefined => previewParams(params)?.path
 
 export const noteLayout: PaneTypeContribution = {
-  id: 'note', idPrefix: NOTE_PANEL_PREFIX, component: NOTE_COMPONENT, tabComponent: NOTE_TAB, remote: 'item', fileOf: noteFileOf,
+  id: 'note', idPrefix: NOTE_PANEL_PREFIX, component: NOTE_COMPONENT, tabComponent: NOTE_TAB, remote: 'item', remoteTitle: 'Notas', remoteIcon: 'note-pencil', fileOf: noteFileOf,
   optionsOf: p => ({ id: p.id, component: NOTE_COMPONENT, tabComponent: NOTE_TAB, title: p.title ?? p.id, params: p.params ?? {} }),
 }
 
 export const mdPreviewLayout: PaneTypeContribution = {
-  id: 'md-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', fileOf: previewFileOf,
+  id: 'md-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', remoteTitle: 'Prévias', remoteIcon: 'eye', fileOf: previewFileOf,
   owns: p => previewKindOf(p.params) === 'md', optionsOf: previewOptionsOf,
 }
 
 export const htmlPreviewLayout: PaneTypeContribution = {
-  id: 'html-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: HTML_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', fileOf: previewFileOf,
+  id: 'html-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: HTML_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', remoteTitle: 'Prévias', remoteIcon: 'eye', fileOf: previewFileOf,
   owns: p => previewKindOf(p.params) === 'html', optionsOf: previewOptionsOf,
 }
 
 export const imagePreviewLayout: PaneTypeContribution = {
-  id: 'image-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: IMAGE_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', fileOf: previewFileOf,
+  id: 'image-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: IMAGE_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item', remoteTitle: 'Prévias', remoteIcon: 'eye', fileOf: previewFileOf,
   owns: p => previewKindOf(p.params) === 'image', optionsOf: previewOptionsOf,
 }
 
