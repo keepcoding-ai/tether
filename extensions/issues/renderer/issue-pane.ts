@@ -70,7 +70,9 @@ export interface IssueHost {
   /** Told when this issue closes (the one a pause waits for): one hearing for the whole client, only while some tab waits for it. */
   onClosed(issue: string, listener: () => void): IDisposable
   /** The agents the person can name as owner or receiver. */
-  agents(): readonly { id: string; name: string; kind: string }[]
+  agents(): readonly { id: string; name: string; kind: string; alive?: boolean }[]
+  /** Brings an agent's tab (or its quick view) to the front. */
+  showAgent?(id: string): void
   /** A passing notice. */
   say(text: string): void
   /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
@@ -311,6 +313,7 @@ export class IssuePane {
       desks: this.host.desks,
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
+      showAgent: (id) => { this.host.showAgent?.(id) },
       copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
       goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
       say: (text) => { this.host.say(text) },

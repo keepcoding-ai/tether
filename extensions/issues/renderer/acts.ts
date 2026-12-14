@@ -25,13 +25,13 @@ import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel): it takes no marks. */ dynamic?: boolean }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string }
 /** A line of plain text naming what the rows under it are about. */
 export interface ActMenuHead { heading: string }
 export type ActMenuEntry = ActMenuRow | ActMenuHead
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -60,7 +60,9 @@ export interface ActsHost {
   /** The app's list picker, which also asks for a typed text (its `create` row). */
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
   /** The agents the person can name (owner, to). */
-  agents(): readonly { id: string; name: string; kind: string }[]
+  agents(): readonly { id: string; name: string; kind: string; /** False: it is not running. */ alive?: boolean }[]
+  /** Brings an agent's tab (or its quick view) to the front. */
+  showAgent?(id: string): void
   copyLink(item: string | undefined): void
   /** A passing notice (a toast). */
   say(text: string): void
@@ -126,6 +128,9 @@ interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: st
 
 /** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+
+/** The most agents "Discutir com quem?" lists itself. */
+const AGENTS_IN_MENU = 12
 
 /** The most letters of an item's words over its menu. */
 const HEADING_MAX = 60
@@ -753,8 +758,9 @@ export class Acts implements RowActs {
   }
 
   /**
-   * "Discutir com quem?": the other open channels, each with how many are in it, and the picker that searches them all. The picker's
-   * row is always there: a submenu with a single row takes no pin (resolve.ts), and the caret beside the title is one.
+   * "Discutir com quem?": the other open channels, each with how many are in it, and the picker that searches them all; then the agents
+   * running now, who runs the issue and whom it is for first. The picker's row is always there: a submenu with a single row takes no pin
+   * (resolve.ts), and the caret beside the title is one.
    */
   otherRows(item?: string): ActMenuEntry[] {
     const open = otherChannels(this.host.channels.list(), this.host.doc()?.summary.channel)
@@ -766,7 +772,58 @@ export class Acts implements RowActs {
       })),
       'sep',
       { id: 'issues.discuss-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, run: () => { void this.pickOther(open, item) } },
+      ...this.agentRows(item),
     ]
+  }
+
+  /** The agents the person can talk to now, the owner and "para" first. */
+  private talkers(): { id: string; name: string; kind: string; mark?: string }[] {
+    const s = this.host.doc()?.summary
+    const rank = (id: string): number => (id === s?.owner ? 0 : id === s?.to ? 1 : 2)
+    return this.host.agents().filter((a) => a.kind !== 'shell' && a.alive !== false).map((a) => ({ ...a, ...(rank(a.id) < 2 ? { mark: rank(a.id) === 0 ? 'dono' : 'para quem' } : {}) }))
+      .sort((a, b) => rank(a.id) - rank(b.id))
+  }
+
+  private agentRows(item: string | undefined): ActMenuEntry[] {
+    const agents = this.talkers()
+    if (agents.length === 0) return []
+    return [
+      'sep',
+      ...agents.slice(0, AGENTS_IN_MENU).map((a): ActMenuRow => ({
+        id: `issues.discuss-agent:${a.id}`, icon: 'robot', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
+      })),
+      ...(agents.length > AGENTS_IN_MENU ? [{ id: 'issues.discuss-agents', icon: 'magnifying-glass', label: 'Procurar um agente…', dynamic: true, run: () => { void this.pickTalker(item) } }] : []),
+    ]
+  }
+
+  private async pickTalker(item: string | undefined): Promise<void> {
+    const agents = this.talkers()
+    const chosen = await this.host.pick<string>({
+      title: TALK_TEXT.who, placeholder: 'Escolha um agente', emptyText: 'Nenhum agente aberto.',
+      items: agents.map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...(a.mark ? { detail: a.mark } : {}) })),
+    })
+    const agent = agents.find((a) => a.id === chosen)
+    if (agent && !this.disposed) await this.tellAgent(agent, item)
+  }
+
+  /**
+   * What the person says to one agent about the issue or the item: the app's box that asks a typed text, saying to whom and about what.
+   * It goes signed by her, with the address; the agent's tab comes to the front once it went, never under what she is typing.
+   */
+  private async tellAgent(agent: { id: string; name: string }, item: string | undefined): Promise<void> {
+    const quote = this.quoted(item)
+    if (!quote) return
+    const about = quote.text.length > HEADING_MAX ? `${quote.text.slice(0, HEADING_MAX - 1)}…` : quote.text
+    const text = await this.host.pick<string>({
+      title: `Para ${agent.name}, citando ${quoted(about)}`, placeholder: TALK_TEXT.ask, emptyText: 'Escreva e aperte Enter.',
+      items: [{ value: '', label: 'Enviar só a citação', icon: 'chat-circle-dots' }],
+      create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Enviar: ${quoted(t)}`, icon: 'chat-circle-dots' } },
+    })
+    if (text === undefined || this.disposed) return
+    const told = await this.issueAct('discuss', () => this.host.client.discuss(this.host.issue, agent.id, item, text))
+    if (!told) return
+    this.host.showAgent?.(agent.id)
+    this.host.say(told.unsent ? `Ficou escrito na caixa de ${told.name}, sem enviar: aperte Enter lá` : told.state === 'queued' ? `${told.name} recebe assim que puder ouvir` : `${told.name} recebeu`)
   }
 
   /** The caret's menu, at its sign. */

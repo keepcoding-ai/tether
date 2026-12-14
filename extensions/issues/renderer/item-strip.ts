@@ -10,7 +10,7 @@ import type { ActMenuRow } from './acts.ts'
 export const DISCUSS_ROW = 'issues.discuss'
 export const OTHER_ROW = 'issues.discuss-other'
 export const LINK_ROW = 'issues.copy-link'
-export const TALK_TEXT = { discuss: 'Discutir esse assunto', other: 'Discutir com outro canal ou agente', link: 'Copiar link', copied: 'Link copiado', who: 'Discutir com quem?', where: 'Esta issue ainda não tem canal. Onde vocês conversam?' } as const
+export const TALK_TEXT = { discuss: 'Discutir esse assunto', other: 'Discutir com outro canal ou agente', link: 'Copiar link', copied: 'Link copiado', who: 'Discutir com quem?', ask: 'O que você quer dizer sobre isso?', where: 'Esta issue ainda não tem canal. Onde vocês conversam?' } as const
 
 /** The pins every item has while the person wrote none. */
 export const ITEM_PINS: readonly string[] = [DISCUSS_ROW, LINK_ROW]

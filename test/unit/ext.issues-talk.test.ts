@@ -231,10 +231,35 @@ describe('where the citation goes', () => {
     press(rowOf(r, q)!, 'issues.discuss-other')
     const rows = r.menus.at(-1)!.rows
     assert.deepEqual(rows[0], { heading: 'Discutir com quem?' })
-    assert.deepEqual(r.menuIds(), ['issues.discuss-in:c_3', '-', 'issues.discuss-more'], 'not the issue\'s own, not the closed one')
+    assert.deepEqual(r.menuIds(), ['issues.discuss-in:c_3', '-', 'issues.discuss-more', '-', 'issues.discuss-agent:a1', 'issues.discuss-agent:k2'], 'not the issue\'s own, not the closed one')
     assert.deepEqual([r.menuRow('issues.discuss-in:c_3').label, r.menuRow('issues.discuss-in:c_3').hint], ['#outro', '3 membros'])
     r.menuRow('issues.discuss-in:c_3').run()
     assert.deepEqual(r.chan.quotes.map((x) => [x.channel, x.quote?.link]), [['c_3', issueUrl(ISSUE_ID, q.id)]])
+    r.pane.dispose()
+  })
+  test('the agents running now come after the channels, who runs the issue first; the choice asks what to say and sends it as hers', async () => {
+    const shown: string[] = []
+    const r = await open(sceneOf([q]), { host: { showAgent: (id) => { shown.push(id) } } })
+    r.agents.unshift({ id: 's1', name: 'casca', kind: 'shell' }, { id: 'z1', name: 'parado', kind: 'claude', alive: false } as never, { id: 'b1', name: 'bia', kind: 'codex' })
+    press(rowOf(r, q)!, 'issues.discuss-other')
+    assert.deepEqual(r.menuIds().filter((id) => id.startsWith('issues.discuss-agent')), ['issues.discuss-agent:a1', 'issues.discuss-agent:b1', 'issues.discuss-agent:k2'])
+    assert.deepEqual([r.menuRow('issues.discuss-agent:a1').hint, r.menuRow('issues.discuss-agent:b1').hint, r.menuRow('issues.discuss-agent:b1').agent], ['dono', undefined, 'b1'])
+    for (const [answer, told, words] of [
+      ['fecha assim', { state: 'inside' }, 'bia recebeu'], ['', { state: 'queued' }, 'bia recebe assim que puder ouvir'], ['x', { state: 'typed', unsent: true }, 'Ficou escrito na caixa de bia, sem enviar: aperte Enter lá'],
+    ] as const) {
+      r.picked.push({ value: answer })
+      r.daemon.handler = () => ({ agent: 'b1', name: 'bia', ...told })
+      r.menuRow('issues.discuss-agent:b1').run()
+      await tick(); await tick()
+      assert.deepEqual(r.daemon.named('discuss').at(-1)!.args, { issue: ISSUE_ID, agent: 'b1', item: q.id, ...(answer ? { text: answer } : {}) })
+      assert.equal(r.said.at(-1), words)
+    }
+    assert.equal(r.picks.at(-1)!.title, `Para bia, citando “texto de ${q.id}”`)
+    assert.equal(r.picks.at(-1)!.create!('  oi ')?.value, 'oi')
+    assert.deepEqual(shown, ['b1', 'b1', 'b1'])
+    r.menuRow('issues.discuss-agent:b1').run() // she leaves the box
+    await tick()
+    assert.equal(r.daemon.named('discuss').length, 3)
     r.pane.dispose()
   })
   test('a link to an attachment opens the section and shows the file', async () => {

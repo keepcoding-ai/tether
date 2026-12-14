@@ -10,6 +10,7 @@ import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { USER, type Who } from '../rules.ts'
 import { readArgs, type ArgsName } from '../schema.ts'
 import * as ops from './ops.ts'
+import { tellAgent } from './talk.ts'
 
 type Handler = (ctx: ops.IssuesCtx, by: Who, args: unknown) => Promise<unknown>
 
@@ -40,6 +41,7 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['hibernate', (c, by, a) => ops.pauseIssues(c, by, 'hibernated', readArgs('hibernate', a))],
   ['resume', (c, by, a) => ops.resumeIssues(c, by, readArgs('resume', a))],
   ['seen', (c, by, a) => ops.seePauseOf(c, by, readArgs('seen', a))],
+  ['discuss', (c, by, a) => tellAgent(c, by, readArgs('discuss', a))],
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
   ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],
   ['workflow', (c, by, a) => ops.workflowOp(c, by, readArgs('workflow', a))],

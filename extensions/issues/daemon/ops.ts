@@ -4,6 +4,7 @@
 // store.ts.
 import { randomBytes } from 'node:crypto'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
+import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
 import type { Channels } from '../../channels/daemon/fanout.ts'
@@ -31,6 +32,8 @@ export interface IssuesCtx {
   /** The channels once open, which know the person's name and the rooms; undefined while they are off. */
   channels(): Promise<ChannelsPort> | undefined
   notifier: Pick<Notifier, 'tell'>
+  /** The way to an agent's pane for the person's own word (talk.ts); absent in a ctx that delivers none. */
+  delivery?: Pick<DoorDelivery, 'deliver' | 'hasTools'>
   /** The desk map the app last told the daemon (`api.desks`); absent or without a map, a desk id cannot be checked and is taken as given. */
   desks?: { map(): DeskMap | undefined }
   /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */

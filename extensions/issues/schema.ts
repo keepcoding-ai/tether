@@ -349,6 +349,8 @@ export const ARGS = {
   /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
   seen: z.object({ issue: Ref }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
+  /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
+  discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
   /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
   block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */

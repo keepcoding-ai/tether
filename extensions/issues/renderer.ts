@@ -216,7 +216,8 @@ export function activate(ui: TetherUi): Disposable[] {
       set.add(listener)
       return { dispose: () => { set.delete(listener); if (set.size === 0) closing.delete(issue) } }
     },
-    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
+    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind, alive: a.alive })),
+    showAgent: (id) => { ui.agents.focus(id) },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
