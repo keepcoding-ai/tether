@@ -13,6 +13,7 @@ import { WriteGate } from './daemon/guard.ts'
 import { bindDeskOwners } from './desk-owners.ts'
 import type { Ownership } from './rules.ts'
 import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
+import { registerDirect } from './daemon/direct.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 import { registerWatch } from './daemon/watch.ts'
@@ -64,6 +65,8 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
     ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),
+    // The Direto of each agent (the person's chat over its transcript): requests of the app, a watcher per open Direto only.
+    ...registerDirect(api).disposables,
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]
