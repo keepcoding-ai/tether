@@ -285,7 +285,7 @@ export interface PollTally { option: number; text: string; voters: Array<PollPer
 export interface PollResult {
   poll: number
   by: PollClosedBy
-  /** Who closed it, when `by` is 'author' (the author or the person). */
+  /** Who closed it, when `by` is 'author' (the author, the channel's owner or the person). */
   closer?: PollPerson
   /** The deadline passed while the tether was down: it closed as soon as the tether came back. */
   away?: true
@@ -421,9 +421,9 @@ export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): '
   return undefined
 }
 
-/** Who may close a poll before its time: its author, or the person. */
-export function mayClosePoll(who: Who, p: OpenPoll): boolean {
-  return isModerator(who) || p.author.id === who
+/** Who may close a poll before its time: its author, or who commands the channel (the person, or an owner that hears). */
+export function mayClosePoll(who: Who, ch: Channel, p: OpenPoll): boolean {
+  return p.author.id === who || moderateRefusal(who, ch) === undefined
 }
 
 /** The votes of `p` per option, in the options' order; each voter with its reason. */

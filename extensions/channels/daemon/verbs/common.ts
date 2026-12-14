@@ -197,7 +197,7 @@ const REFUSALS: Record<Refusal, string> = {
   'poll-closed': 'a enquete já fechou',
   'not-called': 'a enquete não chama você',
   'bad-option': 'opção inválida: use o número da opção ou o texto dela',
-  'not-author': 'só quem abriu a enquete (ou você, a pessoa) a encerra',
+  'not-author': 'só quem abriu a enquete, o dono do canal ou a pessoa a encerra',
   'broadcast-not-asked': 'num broadcast só o dono fala; você responde só a uma rodada aberta que perguntou a você (reply = o número da mensagem dele)',
   'no-target': 'num broadcast cada mensagem do dono diz quem atinge: passe target ({} atinge todos os agentes)',
   'nobody-targeted': 'o alvo não atinge nenhum agente',

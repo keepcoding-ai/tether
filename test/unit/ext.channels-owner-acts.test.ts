@@ -129,4 +129,44 @@ describe('what the owner does to speeches and polls', () => {
     assert.equal(line?.body, 'intocada')
     assert.equal(line?.deletedAt, undefined)
   })
+
+  const poll = async (who: string, to: string[]): Promise<number> => { const r = await ch.poll(who, obra, { question: 'Seguimos?', to }); assert.ok(r.ok); return r.poll.seq }
+  const open = (seq: number): boolean => ch.store.get(obra)!.polls?.[String(seq)] !== undefined
+
+  test('poll-close: the owner closes any poll, the person\'s too; the line says who, and an agent author gets the result', async () => {
+    for (const author of [USER, 'C']) {
+      const seq = await poll(author, ['B'])
+      sent.length = 0
+      const r = await run('A', 'poll-close', { canal: 'obra', poll: seq })
+      assert.equal(r.isError, undefined, r.text)
+      assert.equal(open(seq), false)
+      const line = (await ch.store.history(obra)).at(-1)!
+      assert.ok(line.body.startsWith(`Enquete obra#${seq} fechou: encerrada por alfa.`), line.body)
+      assert.deepEqual([line.event, line.result?.closer], [{ type: 'poll-close', by: 'A' }, { id: 'A', name: 'alfa' }])
+      assert.deepEqual(sent.map((s) => [s.to, s.msg.poll?.poll]), author === 'C' ? [['C', `obra#${seq}`]] : [], 'only an agent author is told')
+    }
+  })
+
+  test('poll-close: a plain member is refused on a poll that is not its own, and closes its own; the person closes any', async () => {
+    const hers = await poll(USER, ['B'])
+    const own = await poll('C', ['B'])
+    for (const seq of [hers, own]) assert.equal(codeOf(await run('B', 'poll-close', { canal: 'obra', poll: seq })), 'not-author')
+    assert.equal(codeOf(await run('X', 'poll-close', { canal: 'obra', poll: hers })), 'unknown-poll', 'one outside sees no poll')
+    assert.ok(open(hers) && open(own))
+    assert.equal(codeOf(await run('C', 'poll-close', { canal: 'obra', poll: own })), 'ok')
+    const ofOwner = await poll('A', ['B'])
+    for (const seq of [hers, ofOwner]) assert.ok((await ch.pollClose(USER, obra, seq)).ok)
+  })
+
+  test('poll-close: a poll the owner does not see is no poll to it, and an owner out of the conversation closes none', async () => {
+    assert.ok((await ch.reserve(USER, obra, ['B'])).ok)
+    const hidden = await poll(USER, ['B'])
+    assert.equal(codeOf(await run('A', 'poll-close', { canal: 'obra', poll: hidden })), 'reserved')
+    assert.ok((await ch.unreserve(USER, obra)).ok)
+    assert.equal(codeOf(await run('A', 'poll-close', { canal: 'obra', poll: hidden })), 'unknown-poll')
+    const seen = await poll('C', ['B'])
+    assert.ok((await ch.deafen(USER, obra, 'A')).ok)
+    assert.equal(codeOf(await run('A', 'poll-close', { canal: 'obra', poll: seen })), 'deafened')
+    assert.ok(open(hidden) && open(seen))
+  })
 })

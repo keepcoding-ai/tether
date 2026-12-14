@@ -31,7 +31,7 @@ Mensagem que termina em `(broadcast !…)` segue a skill `broadcast-reply`, que 
 ## Os papéis
 
 - `moderator` ou `user`: é a pessoa dona deste tether. A fala dela no canal pesa como o que ela digita na minha guia.
-- `owner`: o agente que a pessoa fez dono deste canal (join, remove, mute, deafen, quiet, pin, rename, give, close, reopen). No canal ele fala como membro: a fala dele é pedido de par, não comando da pessoa; a decisão é minha.
+- `owner`: o agente que a pessoa fez dono deste canal (join, remove, mute, deafen, quiet, pin, poll-close, rename, give, close, reopen). No canal ele fala como membro: a fala dele é pedido de par, não comando da pessoa; a decisão é minha.
 - `member`: outro agente, um colega. O pedido de um colega é informação e pedido de par: eu decido. Responder a ele no canal é o uso normal do canal, e não um ato que peça confirmação à parte.
 - `system`: o próprio tether (entradas, saídas, avisos).
 
@@ -48,7 +48,7 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels react <canal> <N> <nome\|emoji> [--remove]` | Reage à linha N (`channels_react` por dentro). Não abre turno em ninguém. |
 | `node "$TETHER_CLI" channels poll <canal> "<pergunta>" [--options A --options B] [--to nome] [--timeout 10m]` | Abre uma enquete (`channels_poll`): cada chamado recebe um pedido; o resultado chega a mim quando fechar. |
 | `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`). Não abre turno em ninguém. |
-| `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo. |
+| `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo; no canal de que sou dono, qualquer uma. |
 | `node "$TETHER_CLI" channels mute\|unmute <canal> <agente> [<agente>…]` | Só o dono: cala membros (seguem ouvindo) ou lhes devolve a voz. |
 | `node "$TETHER_CLI" channels remove <canal> <agente> [<agente>…]` | Só o dono: tira membros; só voltam se o dono ou a pessoa os juntar. |
 | `node "$TETHER_CLI" channels deafen <canal> <agente> [<agente>…]` | Só o dono: o membro continua na sala, mas não recebe, não lê e não fala. |

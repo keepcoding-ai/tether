@@ -271,7 +271,7 @@ export interface Channels {
    * `changed: false` (no line) when it is the same option and reason. The last one still called voting closes it (`closed`).
    */
   vote(who: Who, id: ChannelId, input: VoteInput): Promise<Outcome<{ changed: boolean; option: number; poll: OpenPoll; line?: Line; closed?: PollClosed }>>
-  /** Its author or the person closes an open poll before its time. */
+  /** Its author, the channel's owner or the person closes an open poll before its time. */
   pollClose(who: Who, id: ChannelId, poll: number, opts?: FromAfar): Promise<Outcome<PollClosed>>
   /** The one clock of the polls: armed or not, and for when (ms since the epoch). For tests and diagnosis. */
   pollClock(): { armed: boolean; at?: number }
@@ -1960,7 +1960,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const p = ch.polls?.[String(seq)]
         if (!p) return notOpen(id, seq, who)
         if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
-        if (!mayClosePoll(who, p)) return fail('not-author')
+        if (!mayClosePoll(who, ch, p)) return fail('not-author')
         const closed = await closePoll(ch, p, { by: 'author', closer: personOf(who) }, opts)
         arm()
         return { ok: true as const, ...closed }
