@@ -35,7 +35,11 @@ export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<NoteChannels>()
   const io: NoteIo = {
     read: path => ipc.invoke('read', path),
-    write: (path, text) => ipc.invoke('write', path, text),
+    // A save the disk took tells tetherd, which tells the panes of that file from afar (items.changed; extensions/note/daemon.ts).
+    write: (path, text) => ipc.invoke('write', path, text).then(r => {
+      if (r.ok) ui.daemon.request('saved', { path }).catch(() => { /* tetherd away or the daemon half off: nothing to tell */ })
+      return r
+    }),
     flush: (path, text) => ipc.send('flush', path, text),
     watch: path => ipc.send('watch', path),
     unwatch: path => ipc.send('unwatch', path),
