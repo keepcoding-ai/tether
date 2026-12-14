@@ -205,7 +205,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     pick: (spec) => ui.pick.list(spec),
     mountChannel: (host, channel, issue) => channelEmbeds.mount(host, channel, { within: issue }),
@@ -273,7 +274,8 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações do workflow',
-      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+      // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
+      openMenu: (x, y, opener, rows) => { o.openMenu(x, y, opener, rows as never) },
     }),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
