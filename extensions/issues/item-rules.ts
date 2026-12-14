@@ -8,6 +8,7 @@ import {
 } from './plan-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
+import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
 export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
@@ -71,7 +72,7 @@ export function resolveQuestion(doc: ItemsDoc, args: { item: string; answer?: st
 
 // ---- deliverables ----------------------------------------------------------------------------
 
-interface NewDeliverable { text: string; why?: string; how?: string; milestone?: string }
+interface NewDeliverable { text: string; why?: string; how?: string; milestone?: string; topics?: readonly string[] }
 
 /** A milestone a deliverable may point to: an item of the plan. An empty one is none. */
 function wantMilestone(d: Draft, id: string | undefined): string | undefined {
@@ -80,7 +81,7 @@ function wantMilestone(d: Draft, id: string | undefined): string | undefined {
 
 function addDeliverable(d: Draft, a: NewDeliverable, delivered: boolean): string {
   const { stamp } = d
-  const base = born(a.text, a.why, stamp)
+  const base = born(a.text, linkWhy(undefined, { topics: a.topics, why: a.why }), stamp)
   const how = longText(a.how, 'how')
   const milestone = wantMilestone(d, a.milestone)
   const id = takeId(d, 'deliverables')
@@ -127,14 +128,14 @@ function finishRework(d: Draft, deliverable: string): void {
 }
 
 /** Delivers what was planned or returned, or something new, born delivered. */
-export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how?: string; milestone?: string }, stamp: Stamp): ActResult {
+export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how?: string; milestone?: string; topics?: readonly string[] }, stamp: Stamp): ActResult {
   if (stamp.by === USER) throw new IssueError('agent-only', 'quem entrega é o agente; para pedir algo, acrescente o entregável com `item` ou fale com o dono da issue')
   if ((args.item === undefined) === (args.text === undefined)) throw new IssueError('bad-arg', 'deliver: diga item (um entregável da issue, como d3) ou text (um novo), um dos dois')
   const d = openDraft(doc, stamp)
   let id: string
   if (args.item === undefined) {
     if (!longText(args.how, 'how')) throw new IssueError('bad-arg', 'deliver: falta how; diga como conferir o que está sendo entregue')
-    id = addDeliverable(d, { text: args.text!, how: args.how, milestone: args.milestone }, true)
+    id = addDeliverable(d, { text: args.text!, how: args.how, milestone: args.milestone, topics: args.topics }, true)
   } else {
     const was = itemAt(d, 'deliverables', args.item)
     id = was.id
@@ -142,6 +143,7 @@ export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how
     patchItem(d, 'deliverables', id, {
       ...(args.how === undefined ? {} : { how: longText(args.how, 'how') }),
       ...(args.milestone === undefined ? {} : { milestone: wantMilestone(d, args.milestone) }),
+      ...(args.topics === undefined ? {} : { why: longText(linkWhy(was.why, { topics: args.topics }), 'why') }),
       state: 'delivered', round: was.state === 'returned' ? was.round + 1 : was.round,
       deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName,
       note: undefined, decidedAt: undefined, decidedBy: undefined, decidedByName: undefined,
@@ -210,10 +212,10 @@ function setDeliverableState(d: Draft, id: string, state: PlanState): void {
 type ItemFields = Omit<ItemArgs, 'ids' | 'add' | 'remove'>
 
 /** The fields each section's items take from `item`; `text` and `why` are everybody's. */
-const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'move'], yours: ['done'], deliverables: ['state', 'how', 'milestone'] }
+const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'move'], yours: ['done'], deliverables: ['state', 'how', 'milestone', 'topics'] }
 /** The same when adding. */
 const ADD_FIELDS: Record<Section, readonly string[]> = {
-  questions: ['detail', 'suggestion', 'options'], plan: ['state', 'under', 'before', 'after'], yours: [], deliverables: ['how', 'milestone'],
+  questions: ['detail', 'suggestion', 'options'], plan: ['state', 'under', 'before', 'after'], yours: [], deliverables: ['how', 'milestone', 'topics'],
 }
 /** Where a field that does not fit has its equivalent. */
 const INSTEAD: Partial<Record<`${Section}.${string}`, string>> = {
@@ -261,7 +263,11 @@ function editItem(d: Draft, id: string, f: ItemFields): void {
     const text = wantLine(f.text, 'text')
     if (text !== was.text) { patchItem(d, section, id, { text }); edits.push(`mudou ${quoted(was.text)} para ${quoted(text)}`) }
   }
-  if (f.why !== undefined) {
+  if (section === 'deliverables' && (f.why !== undefined || f.topics !== undefined)) {
+    const why = longText(linkWhy(was.why, { topics: f.topics, why: f.why }), 'why')
+    const said = whyEdits(was.why, why, quoted(itemAt(d, section, id).text))
+    if (said.length > 0) { patchItem(d, section, id, { why }); edits.push(...said) }
+  } else if (f.why !== undefined) {
     const why = longText(f.why, 'why')
     if (why !== was.why) { patchItem(d, section, id, { why }); edits.push(`${why ? 'mudou' : 'tirou'} o porquê de ${quoted(itemAt(d, section, id).text)}`) }
   }

@@ -14,8 +14,10 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
+import { readVision } from '../vision-rules.ts'
+import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
@@ -134,8 +136,10 @@ export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promi
 export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: string; number: number; item?: string; url: string }> {
   const ref = await resolveIssue(ctx, a.issue)
   const item = a.item ?? ref.item
-  const { issue, doc } = await ctx.store.get(ref.id)
-  if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue#${issue.number}; veja os ids com \`read\``)
+  const { issue, doc, description } = await ctx.store.get(ref.id)
+  if (item !== undefined && isTopicId(item)) {
+    if (!readVision(description)?.topics.some((t) => t.id === item)) throw new IssueError('no-item', `${item} não existe na visão da issue#${issue.number}; veja os tópicos com \`read\``)
+  } else if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue#${issue.number}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 
@@ -180,7 +184,9 @@ export async function linkDesk(ctx: IssuesCtx, by: Who, a: ArgsOf<'desk'>): Prom
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => setDesk(issue, target, (d) => deskName(ctx, d), stamp)))
 }
 
-export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, desk, workflow, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, desk, workflow, vision, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+  const description = bornDescription(rest.description, vision)
+  wantTopics(description, rest.deliverables?.flatMap((d) => d.topics ?? []))
   // The shared workflow is read before anything is written: a name that is none refuses the creation, with no issue left behind.
   const shared = workflow === undefined || workflow.trim() === '' ? undefined : await sharedOf(ctx).get(workflow)
   // The channel is checked before anything is written: a refusal leaves no issue behind.
@@ -188,7 +194,7 @@ export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel,
   // The desk is taken once, here: the one asked for, else the one the creating agent's pane is in. It is never derived again.
   const deskId = desk === undefined ? deskOfAuthor(ctx, by) : deskOfRef(ctx, desk)
   const r = await ctx.store.create({
-    ...rest, person: await personOf(ctx), ...(owner ? { owner: resolveAgent(ctx, owner) } : {}), ...(to ? { to: await resolveTo(ctx, to) } : {}),
+    ...rest, description, person: await personOf(ctx), ...(owner ? { owner: resolveAgent(ctx, owner) } : {}), ...(to ? { to: await resolveTo(ctx, to) } : {}),
     ...(tied ? { channel: tied.id } : {}), ...(deskId ? { desk: deskId } : {}), ...(shared ? { workflow: { rules: shared.rules, wf: wfOf(shared, by) } } : {}),
   }, by)
   if (tied) await tieChannel(ctx, by, r.summary, tied.id)
@@ -280,29 +286,38 @@ export async function linkChannel(ctx: IssuesCtx, by: Who, a: ArgsOf<'channel'>)
   return finish(ctx, r)
 }
 
-/** The issue's own properties. `owner: ""` leaves it with nobody; `to: ""` makes it for the person. */
-export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): Promise<ActOutcome> {
-  const { issue: ref, title, description, tags } = a
-  if ([title, description, tags, a.owner, a.to].every((v) => v === undefined)) throw new IssueError('bad-arg', 'set: não diz o que mudar; use title, description, owner, to ou tags')
+/** The issue's own properties. `owner: ""` leaves it with nobody; `to: ""` makes it for the person. `notes`: what became of the vision. */
+export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): Promise<ActOutcome & { notes: string[] }> {
+  const { issue: ref, title, tags } = a
+  if ([title, a.vision, a.description, a.why, tags, a.owner, a.to].every((v) => v === undefined)) throw new IssueError('bad-arg', 'set: não diz o que mudar; use title, vision, description, owner, to ou tags')
   const { id } = await resolveIssue(ctx, ref)
   const owner = a.owner === undefined ? undefined : a.owner === '' ? null : resolveAgent(ctx, a.owner)
   const to = a.to === undefined ? undefined : await resolveTo(ctx, a.to)
-  const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => ({
-    ...setIssue(cur.issue, { title, owner, to, tags, description: description !== undefined && description !== cur.description }, stamp), description,
-  }))
+  let notes: string[] = []
+  const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => {
+    const body = changeBody(cur.description, a, cur.doc.deliverables)
+    notes = body.notes
+    return { ...setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp), description: body.description }
+  })
   // A new owner of an issue tied to a channel joins it (the old one stays).
   if (r.summary.channel && r.entries.some((e) => e.act === 'owner')) {
     const channels = await ctx.channels()
     if (channels) await ownerJoins(ctx, channels, r.summary, r.summary.channel)
   }
-  return finish(ctx, r)
+  return { ...finish(ctx, r), notes }
 }
 
 export const addPlan = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'plan'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp) => applyOutline(doc, a, stamp))
 
+/** The act, once the topics it names are in the vision: nothing is written before. */
+function checked<T>(act: T, description: string, topics: readonly string[] | undefined): T {
+  wantTopics(description, topics)
+  return act
+}
+
 export const changeItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'item'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp) => applyItem(doc, a, stamp))
+  actOnItems(ctx, by, issue, (doc, stamp, _issue, description) => checked(applyItem(doc, a, stamp), description, a.topics ?? a.add?.topics))
 
 export const ask = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'ask'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp) => askQuestion(doc, a, stamp))
@@ -312,7 +327,7 @@ export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolv
   actOnItems(ctx, by, issue, (doc, stamp) => resolveQuestion(doc, a, stamp))
 
 export const deliverItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'deliver'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp) => deliver(doc, a, stamp))
+  actOnItems(ctx, by, issue, (doc, stamp, _issue, description) => checked(deliver(doc, a, stamp), description, a.topics))
 
 export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'approve'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => approve(doc, a, stamp, to))
