@@ -178,7 +178,7 @@ export function activate(ui: TetherUi): Disposable[] {
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
-    headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows], undefined, { ...ISSUE_MENU, strip: true }) },
+    headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows] as ContextMenuRow[], undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     move: (paneId) => { ui.panes.move(paneId) },
     menu: (x, y, rows, opener, surface) => { ui.menus.context(x, y, rows, opener, surface === 'item' ? ITEM_MENU : opener ? ISSUE_MENU : undefined) },

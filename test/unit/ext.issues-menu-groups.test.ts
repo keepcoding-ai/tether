@@ -353,3 +353,43 @@ describe('the workflow\'s tab', () => {
     assert.match(text, /label: 'Renomear…'/)
   })
 })
+
+describe('the line over the issue\'s menus', () => {
+  /** The three menus of an issue's tab, as each opens: the tab's right click, the header's ⋯ and the header's right click. */
+  async function threeMenus(s: Scene): Promise<{ tab: ActMenuEntry[]; more: ActMenuEntry[]; head: ActMenuEntry[] }> {
+    let barOpen: ((x: number, y: number, opener: never) => void) | undefined
+    let more: ActMenuEntry[] = []
+    let head: ActMenuEntry[] = []
+    const r = await rigOf(s, {
+      bar: (o: { openMenu: (x: number, y: number, opener: never) => void }) => { barOpen = o.openMenu; return { element: new FNode('button') as never, dispose: run } },
+      headMenu: (_x: number, _y: number, rows: ActMenuEntry[]) => { head = [...rows] },
+      menu: (_x: number, _y: number, rows: ActMenuEntry[]) => { more = [...rows] },
+    } as never)
+    barOpen!(0, 0, { classList: { contains: (c: string) => c === 'ab-more' } } as never)
+    r.el.querySelector('.is-head')!.fire('contextmenu', { clientX: 1, clientY: 1, preventDefault: run })
+    return { tab: r.pane.menuRows(), more, head }
+  }
+
+  test('start with the same heading, then the same rows; no owner says "Sem dono ainda"', async () => {
+    const { tab, more, head } = await threeMenus(scene())
+    const first = (rows: ActMenuEntry[]): string => (rows[0] as { heading?: string }).heading ?? ''
+    assert.equal(first(tab), 'Dono: ana · para você')
+    assert.equal(first(more), first(tab))
+    assert.equal(first(head), first(tab))
+    assert.deepEqual(idsOf(more as ContextMenuRow[]), idsOf(head as ContextMenuRow[]))
+    // the rows after the line: the ⋯ and the right click are the bar's list, the tab's is the one the core gathers: same acts
+    const acts = (rows: ActMenuEntry[]): string[] => allIds(rows as ContextMenuRow[]).filter((x) => x.startsWith('issues.')).sort()
+    // (the rig has no tab around it, so no Mover…)
+    assert.ok(acts(tab).filter((id) => id !== 'issues.move').every((id) => acts(more).includes(id)), 'the ⋯ lacks a row of the tab')
+    const none = await threeMenus(new Scene('a', { owner: null }))
+    assert.equal((none.tab[0] as { heading: string }).heading.startsWith('Sem dono'), true)
+    assert.equal((none.more[0] as { heading: string }).heading, (none.head[0] as { heading: string }).heading)
+  })
+
+  test('a pinned submenu (the caret) opens only its rows; the heading is no row of the bar', async () => {
+    const text = src('extensions/issues/renderer/issue-pane.ts')
+    assert.match(text, /opener\.classList\?\.contains\('ab-more'\) \? this\.menuHeading\(\) : \[\]/)
+    const { entries } = await bar(scene())
+    assert.ok(!entries().some((r) => r !== 'sep' && 'heading' in r))
+  })
+})

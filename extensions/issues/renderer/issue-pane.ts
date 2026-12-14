@@ -88,7 +88,7 @@ export interface IssueHost {
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
   files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
-  headMenu?(x: number, y: number, rows: readonly ContextMenuEntry[]): void
+  headMenu?(x: number, y: number, rows: readonly ActMenuEntry[]): void
   /** The app's "Mover…" of a pane (`ui.panes.move`); absent, the menu has no such row. */
   move?(paneId: string): void
   /** The identity badge of an agent and its name, as the app draws it (compact, as the drawing's header); absent, the name alone. */
@@ -374,12 +374,13 @@ export class IssuePane {
     // The bar and its ⋯ read ONE list, the tab's menu (barRows): the core strips the pins of the rows it joins (bar-menu-rows.ts), and
     // the three default pins here (discuss, its caret, the link) live on the issue's own rows, so the list is the bar's own rows and the
     // tab rows join nothing.
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.barRows(paneId), tabRows: () => [], homes: { [DISCUSS_ROW]: this.links, [OTHER_PIN]: this.links, [LINK_ROW]: this.links }, groupRows: (id) => (id === OTHER_PIN ? this.acts?.otherRows() : undefined), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.barRows(paneId), opener) } })
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.barRows(paneId), tabRows: () => [], homes: { [DISCUSS_ROW]: this.links, [OTHER_PIN]: this.links, [LINK_ROW]: this.links }, groupRows: (id) => (id === OTHER_PIN ? this.acts?.otherRows() : undefined), openMenu: (x, y, opener, rows) => { // The ⋯ opens with the line over its rows; a pinned submenu (the caret) opens only its own rows.
+      this.host.menu(x, y, [...(opener.classList?.contains('ab-more') ? this.menuHeading() : []), ...(rows ?? this.barRows(paneId))], opener) } })
     this.right.append(this.bar.element)
     const context = (e: MouseEvent): void => {
       if (!this.host.headMenu) return
       e.preventDefault()
-      this.host.headMenu(e.clientX, e.clientY, this.barRows(paneId))
+      this.host.headMenu(e.clientX, e.clientY, [...this.menuHeading(), ...this.barRows(paneId)])
     }
     this.head.addEventListener('contextmenu', context)
     this.subs.push({ dispose: () => { this.head.removeEventListener('contextmenu', context) } })
@@ -454,7 +455,6 @@ export class IssuePane {
    * (the pad's row, the pane held with no tab) leaves out what needs a tab to act on (Mover…).
    */
   menuRows(o: { tab?: boolean } = {}): ActMenuEntry[] {
-    const doc = this.ref?.state().doc
     const go = otherView(this.view)
     const move: ActMenuRow[] = o.tab === false || !this.host.move || !this.api ? [] : [{ id: 'issues.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { this.host.move?.(this.api!.id) } }]
     const set: ActMenuRow[] = [
@@ -462,8 +462,13 @@ export class IssuePane {
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
     ]
-    const rows = this.acts?.issueRows({ identity: move, set }) ?? []
-    return doc ? [{ heading: headingOf(doc.summary) } satisfies ActMenuHead, ...rows] : rows
+    return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set }) ?? [])]
+  }
+
+  /** The line over the issue's menus (who runs it, for whom): the tab's right click, the header's ⋯ and right click, as the channel's own. Not a bar row: no pin. */
+  private menuHeading(): ActMenuHead[] {
+    const s = this.ref?.state().doc?.summary
+    return s ? [{ heading: headingOf(s) }] : []
   }
 
   /**
