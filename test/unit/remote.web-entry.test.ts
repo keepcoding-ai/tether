@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { entryDevice, entryPlan, keyboardInset, scrollToShow, type EntryEnv } from '../../remote/web/src/entry-rules.ts'
+import { entryDevice, entryPlan, homeScreenItem, keyboardInset, scrollToShow, type EntryEnv } from '../../remote/web/src/entry-rules.ts'
 import type { PairNotice } from '../../remote/web/src/screens.ts'
 
 const UA = {
@@ -40,6 +40,11 @@ describe('remote.web-entry: the version of the entry page', () => {
     for (const [ua, device] of [[UA.android, 'android'], [UA.windows, 'desktop'], [UA.mac, 'desktop']] as const) {
       for (const installed of [false, true]) assert.deepEqual(entryPlan(env(ua, { installed })), { device, path: 'camera', camera: true, compact: false })
     }
+  })
+
+  test('the share item is named in the phone\'s language: English, or Portuguese for any other', () => {
+    for (const l of ['en', 'en-US', 'EN-gb']) assert.deepEqual(homeScreenItem(l), { text: 'Add to Home Screen', lang: 'en' }, l)
+    for (const l of ['pt-BR', 'pt', 'es-ES', 'enm', '']) assert.deepEqual(homeScreenItem(l), { text: 'Adicionar à Tela de Início', lang: 'pt-BR' }, l)
   })
 
   test('after a code that failed the field comes up on every device; the other notices keep the whole page', () => {

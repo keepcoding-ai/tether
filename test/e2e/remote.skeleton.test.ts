@@ -266,7 +266,7 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
     await page.waitForSelector('.sas', { timeout: 20_000 })
     const sas = (await page.textContent('.sas'))!.replace(/\s/g, '')
     assert.match(sas, /^\d{6}$/)
-    assert.match((await page.textContent('[data-screen="sas"] .status'))!, /Esperando a máquina confirmar/)
+    assert.match((await page.textContent('[data-screen="sas"] .status'))!, /Esperando o computador confirmar/)
     await shot('sas-390')
     let st: Record<string, unknown> = {}
     for (let i = 0; i < 100 && st.state !== 'waiting-sas'; i++) { st = await ext(app, 'pair.state', { pairId: begun.pairId }); await new Promise((r) => setTimeout(r, 100)) }

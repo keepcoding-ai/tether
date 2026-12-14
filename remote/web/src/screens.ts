@@ -1,5 +1,6 @@
 // The screens of the skeleton, one thing per screen (designed at 390 px; the wider tiers are derived in app.css).
 // Each one is a function of what it shows and of the handlers it calls; nothing here talks to the wire.
+import iconDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
 import iconPhone from '@phosphor-icons/core/assets/regular/device-mobile.svg'
 import iconShare from '@phosphor-icons/core/assets/regular/export.svg'
 import iconPlus from '@phosphor-icons/core/assets/regular/plus-square.svg'
@@ -10,7 +11,7 @@ import { kindLabel, waitedFor, type WaitingList } from './attention.ts'
 import { h, type Child } from './dom.ts'
 import type { PairFailKind } from './pair.ts'
 import type { PresenceFail } from './presence.ts'
-import { keyboardInset, scrollToShow, type EntryPlan } from './entry-rules.ts'
+import { homeScreenItem, keyboardInset, scrollToShow, type EntryPlan } from './entry-rules.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
 import { svgNode } from './svg-lite.ts'
 
@@ -79,6 +80,21 @@ function icon(text: string): SVGSVGElement {
 /** A control of another screen, drawn as the thing to look for there. */
 const key = (...children: Child[]): HTMLElement => h('span', { class: 'entry-key' }, ...children)
 
+/** The same, for a round button that is only its icon. */
+function roundKey(text: string): HTMLElement {
+  const el = key(icon(text))
+  el.classList.add('entry-key--round')
+  return el
+}
+
+/** The item of the phone's share sheet, in the phone's language (said in that language too, by who reads the page aloud). */
+function homeScreenKey(language: string): HTMLElement {
+  const item = homeScreenItem(language)
+  const el = key(icon(iconPlus), item.text)
+  el.lang = item.lang
+  return el
+}
+
 const steps = (...items: Child[][]): HTMLElement => h('ol', { class: 'entry-steps' }, ...items.map((i) => h('li', {}, h('div', {}, ...i))))
 
 const card = (title: string | undefined, ...children: Child[]): HTMLElement =>
@@ -127,7 +143,7 @@ function keepOverKeyboard(input: HTMLInputElement, form: HTMLElement): void {
 }
 
 /** The ways to pair, in the order of the plan. */
-function entryWays(plan: EntryPlan, form: (quiet?: boolean) => HTMLFormElement): HTMLElement[] {
+function entryWays(plan: EntryPlan, language: string, form: (quiet?: boolean) => HTMLFormElement): HTMLElement[] {
   const help = (...c: Child[]): HTMLElement => h('p', { class: 'fine', id: 'pair-help' }, ...c)
   if (plan.path === 'code') {
     return [card(plan.compact ? undefined : 'Parear este aparelho',
@@ -143,7 +159,7 @@ function entryWays(plan: EntryPlan, form: (quiet?: boolean) => HTMLFormElement):
       card('Primeiro, ponha o Tether na tela de início',
         steps(
           ['Toque em Compartilhar ', key(icon(iconShare)), '.', h('span', { class: 'entry-sub' }, 'Se não aparecer, toque antes em ', key(icon(iconMore)), '.')],
-          ['Escolha ', key(icon(iconPlus), 'Adicionar à Tela de Início'), '.'],
+          ['Escolha ', homeScreenKey(language), '.', h('span', { class: 'entry-sub' }, 'Se não aparecer, toque antes em ', roundKey(iconDown), '.')],
           ['Abra o Tether pelo ícone novo e pareie por lá, com o código.'],
         ),
         h('p', { class: 'fine' }, 'Se você parear aqui no navegador, o app pode pedir de novo.')),
@@ -162,9 +178,9 @@ function entryWays(plan: EntryPlan, form: (quiet?: boolean) => HTMLFormElement):
   ]
 }
 
-export function pairScreen(o: { plan: EntryPlan; notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
+export function pairScreen(o: { plan: EntryPlan; language: string; notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
   const n = o.notice ? PAIR_NOTICE[o.notice] : undefined
-  const ways = entryWays(o.plan, (quiet) => codeForm({ onSubmit: o.onSubmit, ...(o.value ? { value: o.value } : {}), ...(quiet ? { quiet } : {}) }))
+  const ways = entryWays(o.plan, o.language, (quiet) => codeForm({ onSubmit: o.onSubmit, ...(o.value ? { value: o.value } : {}), ...(quiet ? { quiet } : {}) }))
   const el = screen('pair',
     h('header', { class: 'entry-hero' },
       brand({ lockup: o.plan.compact ? 'h' : 'v' }),
@@ -191,7 +207,7 @@ export function pairWaitScreen(o: { sas?: string }): HTMLElement {
   return entryStep('sas', 'Digite no computador',
     h('p', { class: 'lead' }, 'Na tela do tether, digite estes seis números:'),
     h('p', { class: 'sas', role: 'img', 'aria-label': o.sas.split('').join(' ') }, half(o.sas.slice(0, 3)), half(o.sas.slice(3))),
-    h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Esperando a máquina confirmar…'),
+    h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Esperando o computador confirmar…'),
     h('p', { class: 'fine' }, 'Digite você mesmo, só no seu computador. Se alguém pedir estes números, não passe.'),
   )
 }

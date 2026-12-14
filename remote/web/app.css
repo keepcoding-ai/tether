@@ -255,6 +255,8 @@ html[data-view^="pair"], html[data-view^="pair"] body { background: var(--desk-b
   display: inline-flex; align-items: center; gap: .3125rem; vertical-align: middle; height: 1.5rem; padding: 0 .4375rem; margin-top: -2px;
   border-radius: 6px; border: 1px solid var(--border); background: var(--bg-3); color: var(--fg); font-size: .8125rem; font-weight: 600; line-height: 1; white-space: nowrap;
 }
+.entry-key--round { justify-content: center; width: 1.5rem; padding: 0; border-radius: 50%; }
+.entry-key--round .entry-ic { width: .875rem; height: .875rem; }
 .fine .entry-key { height: 1.375rem; }
 .entry-ic { flex: none; width: 1.125rem; height: 1.125rem; fill: currentColor; }
 

@@ -195,7 +195,7 @@ function render(): void {
   const v = view
   switch (v.s) {
     case 'pair': {
-      mount(root, pairScreen({ plan: entryPlan(entryEnv(), v.notice), ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }) }))
+      mount(root, pairScreen({ plan: entryPlan(entryEnv(), v.notice), language: navigator.language, ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }) }))
       window.scrollTo(0, 0)
       // The field takes the focus only to mend a code just typed: on arrival the keyboard would cover the page.
       if (v.notice === 'bad-code') root.querySelector<HTMLInputElement>('#pair-code')?.focus()

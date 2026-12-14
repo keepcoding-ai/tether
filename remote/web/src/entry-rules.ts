@@ -41,6 +41,11 @@ export function entryPlan(e: EntryEnv, notice?: PairNotice): EntryPlan {
   return { device, path, camera: !inIosApp, compact }
 }
 
+/** The name of Safari's share item that puts the page on the home screen: the phone says it in its own language, not the page's. */
+export function homeScreenItem(language: string): { text: string; lang: 'en' | 'pt-BR' } {
+  return /^en(?:-|$)/i.test(language) ? { text: 'Add to Home Screen', lang: 'en' } : { text: 'Adicionar à Tela de Início', lang: 'pt-BR' }
+}
+
 /** The keyboard's height over the page, from the window and the visual viewport; 0 while what shrank is only a browser bar. */
 export function keyboardInset(innerHeight: number, visibleHeight: number): number {
   const gone = Math.round(innerHeight - visibleHeight)
