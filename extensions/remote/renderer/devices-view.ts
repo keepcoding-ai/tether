@@ -11,7 +11,7 @@
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
 import { devicesModel, pairScreen, sasDigits, scopeWords, PAIR_SCOPES, SAS_WARNING, type DeviceRow, type DevicesModel, type PairScreen, type PairViewInput } from '../rules.ts'
 import {
-  ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, KEEP_LINE, KEEP_NAME, keepPlan, pairWays, screenState, serverDraft, serverPlan,
+  ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, KEEP_LINE, KEEP_NAME, keepPlan, pairWays, screenState, serverDraft, serverPlan, STALE_DAEMON_HINT, STALE_DAEMON_RESTART, staleDaemonRefusal,
   type KeepPlan, type ScreenState, type ScreenStatus, type ServerDraft,
 } from './devices-screen.ts'
 import { encodeQr, qrPath } from './qr.ts'
@@ -28,6 +28,8 @@ export interface DevicesHost {
   /** Opens an address in the machine's default browser. */
   openExternal(url: string): void
   copy(text: string): void
+  /** Runs a command of the app by id (the tetherd's restart asks before it ends the agents). */
+  runCommand(id: string): void
   now(): number
   /** How often the open pairing is asked about (ms). */
   pairTickMs: number
@@ -71,6 +73,15 @@ function iconButton(id: string, iconName: string, tip: string, key?: string): HT
   b.setAttribute('aria-label', tip)
   b.append(glyph(iconName))
   return b
+}
+
+/** An error as a line: an old tetherd's refusal of the Keep's relay becomes the restart hint, with its button. */
+function errorBox(text: string): HTMLElement {
+  if (!staleDaemonRefusal(text)) { const e = el('p', 'rr-err', text); e.setAttribute('role', 'alert'); return e }
+  const box = el('div', 'rr-stale')
+  box.setAttribute('role', 'alert')
+  box.append(el('p', 'rr-err', STALE_DAEMON_HINT), button('restart-daemon', STALE_DAEMON_RESTART, 'Reinicia o tetherd com o código novo; pergunta antes de encerrar os agentes'))
+  return box
 }
 
 const errText = (e: unknown): string => {
@@ -238,7 +249,7 @@ export class DevicesView {
     if (!plan || this.keep.hidden) { this.keep.replaceChildren(); return }
     const parts: HTMLElement[] = [el('h3', 'rr-title', KEEP_NAME), el('p', 'rr-text', KEEP_LINE)]
     if (plan.terms) { const t = el('p', 'rr-note', plan.terms); t.dataset.role = 'keep-terms'; parts.push(t) }
-    if (this.keepError) { const e = el('p', 'rr-err', this.keepError); e.setAttribute('role', 'alert'); parts.push(e) }
+    if (this.keepError) parts.push(errorBox(this.keepError))
     const acts = el('div', 'rr-acts')
     const go = button('keep-go', plan.label, plan.terms ? `Grava que você aceitou este texto e liga o acesso pelo ${KEEP_NAME}` : `Liga o acesso pelo ${KEEP_NAME}`, 'pri')
     go.disabled = this.busy.has('server')
@@ -370,7 +381,7 @@ export class DevicesView {
       n.append(el('span', '', `Usa o ${st.keep ? '' : 'servidor '}${st.server} · `), button('server-edit', 'Trocar', 'Escolhe outro servidor', 'link'))
       parts.push(n)
     }
-    if (this.headError) { const e = el('p', 'rr-err', this.headError); e.setAttribute('role', 'alert'); parts.push(e) }
+    if (this.headError) parts.push(errorBox(this.headError))
     this.head.replaceChildren(...parts)
   }
 
@@ -924,6 +935,7 @@ export class DevicesView {
       case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
       case 'on-again': case 'retry': void this.onAgain(); return
       case 'keep-open': this.openKeep(); return
+      case 'restart-daemon': this.host.runCommand('daemon.restart'); return
       case 'keep-cancel': this.keepOpen = false; this.keepError = ''; this.paint(); return
       case 'keep-go': void this.keepGo(false); return
       case 'server-edit': this.editing = true; this.keepOpen = false; this.keepError = ''; this.draft = undefined; this.serverError = ''; this.paint(); this.serverUrlIn.focus({ preventScroll: true }); return
