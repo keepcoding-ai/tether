@@ -68,3 +68,72 @@ test('with the delay on, a held speech frees the box at once: the next speech is
   assert.deepEqual(held, ['primeira', 'segunda'], 'the second Enter is held too')
   box.dispose()
 })
+
+const settle = (): Promise<void> => new Promise(r => setTimeout(r, 0))
+
+test('an Enter while the speech before is still on its way is not lost: it goes as soon as that one is through', async () => {
+  // The box is busy from the Enter until the daemon answers the send. An Enter in that window (the line already shows in the
+  // conversation, the answer has not come) was dropped without a word: the text stayed in the box and nothing went.
+  made.length = 0
+  const sent: string[] = []
+  let release: () => void = () => {}
+  const box = createComposer({
+    compact: true,
+    send: async text => { sent.push(text); if (sent.length === 1) await new Promise<void>(r => { release = r }) },
+  })
+  const field = made.find(n => n.className === 'ch-field')!
+  field.scrollHeight = 32
+  box.setAudience(1)
+  const enter = (): void => {
+    const end = String(field.value).length
+    field.selectionStart = end
+    field.selectionEnd = end
+    for (const fn of listeners.get(field)?.get('keydown') ?? []) fn({ key: 'Enter', shiftKey: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {} })
+  }
+
+  box.restore({ text: 'primeira' })
+  enter()
+  await settle()
+  assert.deepEqual(sent, ['primeira'])
+  assert.equal(box.snapshot().busy, true, 'the first is on its way')
+  field.value = 'segunda' // typed while the first is on its way
+  enter()
+  await settle()
+  assert.deepEqual(sent, ['primeira'], 'nothing overtakes the speech on its way')
+  release()
+  for (let i = 0; i < 20 && sent.length < 2; i++) await settle()
+  assert.deepEqual(sent, ['primeira', 'segunda'], 'the Enter pressed meanwhile sends the second')
+  for (let i = 0; i < 20 && box.snapshot().busy; i++) await settle()
+  assert.equal(field.value, '', 'the box is empty after both went')
+  box.dispose()
+})
+
+test('an Enter while a send is on its way is dropped when that send fails: nothing goes out of order', async () => {
+  made.length = 0
+  const sent: string[] = []
+  let fail: (e: Error) => void = () => {}
+  const box = createComposer({
+    compact: true,
+    send: async text => { sent.push(text); if (sent.length === 1) await new Promise<void>((_r, j) => { fail = j }) },
+  })
+  const field = made.find(n => n.className === 'ch-field')!
+  field.scrollHeight = 32
+  box.setAudience(1)
+  const enter = (): void => {
+    const end = String(field.value).length
+    field.selectionStart = end
+    field.selectionEnd = end
+    for (const fn of listeners.get(field)?.get('keydown') ?? []) fn({ key: 'Enter', shiftKey: false, isComposing: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {} })
+  }
+  box.restore({ text: 'primeira' })
+  enter()
+  await settle()
+  field.value = 'segunda'
+  enter()
+  fail(new Error('caiu'))
+  for (let i = 0; i < 20 && box.snapshot().busy; i++) await settle()
+  await settle()
+  assert.deepEqual(sent, ['primeira'], 'the second waits for the person: the first failed')
+  assert.equal(field.value, 'segunda', 'the second stays in the box')
+  box.dispose()
+})
