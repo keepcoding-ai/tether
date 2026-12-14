@@ -65,7 +65,7 @@ import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
-import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type OutsideQuote, type Quote } from './speech-refs.ts'
+import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
@@ -713,7 +713,7 @@ export function createChannelViews(host: ChannelHost) {
       this.stored = keptDraft ? serializeDraft(this.composer.draft()) : undefined
       // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
       if (tabs && wantedQuote?.channelId === channelId) {
-        this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
+        this.composer.restore({ text: textWithDraft(keptDraft?.text ?? '', wantedQuote.quote), quote: cleanQuote(wantedQuote.quote) })
         wantedQuote = undefined
         this.draftSeat?.changed()
       }
