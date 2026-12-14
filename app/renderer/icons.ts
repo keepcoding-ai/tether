@@ -41,6 +41,7 @@ import arrowsLeftRight from '@phosphor-icons/core/assets/regular/arrows-left-rig
 import clipboardText from '@phosphor-icons/core/assets/regular/clipboard-text.svg'
 import chatsCircle from '@phosphor-icons/core/assets/regular/chats-circle.svg'
 import userPlus from '@phosphor-icons/core/assets/regular/user-plus.svg'
+import user from '@phosphor-icons/core/assets/regular/user.svg'
 import users from '@phosphor-icons/core/assets/regular/users.svg'
 import userMinus from '@phosphor-icons/core/assets/regular/user-minus.svg'
 import speakerSlash from '@phosphor-icons/core/assets/regular/speaker-slash.svg'
@@ -319,6 +320,7 @@ const SVG = {
   'clipboard-text': clipboardText,
   'chats-circle': chatsCircle,
   'user-plus': userPlus,
+  user,
   users,
   'user-minus': userMinus,
   'speaker-slash': speakerSlash,

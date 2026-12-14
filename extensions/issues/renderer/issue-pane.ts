@@ -1,4 +1,5 @@
-// The issue's tab, in reading: the header (title, the sign of the description, the properties bar and the "com você" line), the
+// The issue's tab, in reading: the header (title and the sign of the description; the "com você" line with the flip and the ⋯; the
+// properties bar, folded, prop-bar.ts), the
 // state of the reading in words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
 // what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
 // stale and does nothing; on show it applies what is pending once. No timers, no requests of its own: the document is the client's.
@@ -22,9 +23,10 @@ import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl } from '../rules.ts'
 import { deskWord, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart } from './view-rules.ts'
+import { PropBar } from './prop-bar.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
-import { propText as workflowProp } from './wf-rules.ts'
+import { headCount, propText as workflowProp } from './wf-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -70,6 +72,8 @@ export interface IssueHost {
   editors?: { slot: EditorSlot; factory: EditorFactory }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
   files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
+  /** The identity badge of an agent and its name, as the app draws it (the issues pad's rows use the same); absent, the name alone. */
+  chip?(id: string, name: string): HTMLElement
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -169,7 +173,10 @@ export class IssuePane {
   private readonly head = make('header', 'is-head')
   private readonly title = make('h1', 'is-t')
   private readonly sign = make('button', 'is-dsc')
-  private readonly props = make('div', 'is-props')
+  /** The properties bar (made in `init`, where the saved open state is read) and the row under the title: the line, then the flip and the ⋯. */
+  private propBar: PropBar | undefined
+  private readonly nl = make('div', 'is-nl')
+  private readonly right = make('span', 'is-right')
   private readonly pnote = make('p', 'is-pnote')
   private readonly line = make('div', 'is-line')
   private readonly strip = make('div', 'is-strip')
@@ -212,13 +219,15 @@ export class IssuePane {
     this.flip.setAttribute('role', 'group')
     this.flip.setAttribute('aria-label', 'Alternar entre issue e canal')
     this.flip.hidden = true
-    titleRow.append(this.title, this.sign, this.flip)
+    titleRow.append(this.title, this.sign)
     this.titleRow = titleRow
+    this.right.append(this.flip)
+    this.nl.append(this.line, this.right)
     this.anote.hidden = true
     this.anote.setAttribute('role', 'status')
     this.actv.hidden = true
     this.pnote.hidden = true
-    this.head.append(titleRow, this.line, this.props, this.pnote, this.anote, this.strip)
+    this.head.append(titleRow, this.nl, this.pnote, this.anote, this.strip)
     this.notice.setAttribute('role', 'status')
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
@@ -230,13 +239,23 @@ export class IssuePane {
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
-    const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown } | undefined
+    const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown; props?: unknown } | undefined
     this.folds = foldsOf(params?.folds)
     this.planFolds = foldsOf(params?.plan)
     this.visible = p.api.isVisible !== false
     this.tabVisible = this.visible
     this.want = viewOf(params)
     this.savedView = this.want === 'channel'
+    // Folded by default; open only when the person left it open in this tab (as the notes' bar keeps its choice per tab).
+    this.propBar = new PropBar({
+      chip: (id, name) => this.chip(id, name),
+      goChannel: () => { if (this.flipRoom) this.flipTo('channel'); else this.acts?.channelMenu(0, 0) },
+      channelMenu: (x, y) => { this.acts?.channelMenu(x, y) },
+      toggled: () => { this.keep() },
+      now: () => this.host.now(),
+    }, params?.props === true)
+    this.head.insertBefore(this.propBar.bar, this.pnote)
+    this.head.insertBefore(this.propBar.table, this.pnote)
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
@@ -280,7 +299,7 @@ export class IssuePane {
     acts.attach(this.sections)
     const paneId = p.api.id
     this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.menuRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.menuRows(), opener) } })
-    this.titleRow?.append(this.bar.element)
+    this.right.append(this.bar.element)
     // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
     // Reabrir, the header note's dismiss and the activity's buttons.
     const click = (e: Event): void => {
@@ -293,6 +312,7 @@ export class IssuePane {
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
       else if (t.closest('[data-reopen]')) void acts.reopen()
+      else if (t.closest('[data-mine]')) this.toMine()
       else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
     }
@@ -328,6 +348,7 @@ export class IssuePane {
     this.sections?.dispose()
     this.acts?.dispose()
     this.bar?.dispose()
+    this.propBar?.dispose()
     this.reader?.dispose()
     this.element.remove()
   }
@@ -370,7 +391,7 @@ export class IssuePane {
 
   private keep(): void {
     // `view` is written only once the tab has ever wanted the channel (a merge of params needs the explicit "issue" to take it back).
-    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}) })
+    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}), ...(this.propBar?.open ? { props: true } : {}) })
     this.host.saved()
   }
 
@@ -475,47 +496,19 @@ export class IssuePane {
     this.sign.hidden = !head.hasDescription
     if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.sign.setAttribute('aria-expanded', 'false') }
     const now = this.host.now()
-    const bar: HTMLElement[] = []
-    const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id))
-    for (const p of props) {
-      if (p.key === 'state' && p.value.kind === 'state') {
-        const e = make('span', 'is-pr is-state', p.value.word)
-        e.dataset.stage = p.value.stage
-        e.title = p.value.tip
-        bar.push(e)
-      } else if (p.key === 'owner' && p.value.kind === 'agent') {
-        const to = props.find((x) => x.key === 'to')
-        const toName = to?.value.kind === 'agent' ? to.value.name : ''
-        bar.push(make('span', 'is-pr is-who', `${p.value.name} → ${toName}`))
-      } else if (p.key === 'to' && p.value.kind === 'agent' && !s.owner) bar.push(make('span', 'is-pr is-who', `para ${p.value.name}`))
-      else if (p.key === 'desk' && p.value.kind === 'desk') {
-        const e = make('span', 'is-pr is-desk', p.value.word)
-        e.title = p.tip ?? ''
-        this.deskWord = p.value.word
-        bar.push(e)
-      } else if (p.key === 'channel' && p.value.kind === 'channel') {
-        const e = make('span', 'is-pr is-chan', p.value.word)
-        e.title = p.tip ?? ''
-        bar.push(e)
-      } else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
-    }
-    const flow = workflowProp(doc)
-    if (flow !== undefined) bar.push(make('span', 'is-pr is-wfp', flow))
-    const paused = s.pause ? pauseView(s.pause, now) : undefined
-    if (paused) {
-      const e = make('span', 'is-pr is-pause', paused.text)
-      e.dataset.pause = paused.kind
-      e.title = paused.tip
-      bar.push(e)
-      if (paused.canReturn) { const b = make('span', 'is-pr is-back', 'pode voltar'); b.title = 'o que a pausa esperava já aconteceu: retome quando quiser'; bar.push(b) }
-    }
+    const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
+    const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id), flow)
+    const desk = props.find((x) => x.key === 'desk')
+    if (desk?.value.kind === 'desk') this.deskWord = desk.value.word
+    this.propBar?.set(props, s.pause ? pauseView(s.pause, now) : undefined)
     this.paintPauseNote(s)
-    const opened = props.find((x) => x.key === 'openedBy')
-    const when = make('span', 'is-pr is-when', `alterada ${whenText(s.updated, now)}`)
-    when.title = `aberta ${whenText(s.created, now)}${opened?.value.kind === 'agent' ? ` por ${opened.value.name}` : ''}`
-    bar.push(when)
-    this.props.replaceChildren(...bar)
-    this.line.replaceChildren(...head.parts.map(partEl))
+    // The light form has no line: the properties bar takes its place beside the flip and the ⋯ (the drawing's light header).
+    if (this.propBar) {
+      const into = head.light ? this.nl : this.head
+      const before = head.light ? this.right : this.propBar.table
+      if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
+    }
+    this.line.replaceChildren(...head.parts.map((p) => this.partEl(p)))
     this.line.hidden = head.parts.length === 0
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
@@ -1002,14 +995,52 @@ export class IssuePane {
     }
     if (this.descShown !== doc.description) { this.descShown = doc.description; this.reader.set(doc.description) }
   }
-}
 
-function partEl(p: HeaderPart): HTMLElement {
-  switch (p.kind) {
-    case 'with-you': return make('span', 'is-part is-wy', p.text)
-    case 'doing': { const e = make('span', 'is-part is-doing', `${p.who ? `${p.who} faz: ` : ''}${p.text}${p.more > 0 ? ` +${p.more}` : ''}`); e.title = p.title; return e }
-    case 'checking': return make('span', 'is-part', p.text)
-    case 'idle': return make('span', 'is-part is-dim', p.text)
-    case 'closed': return make('span', 'is-part', `${p.text} ${p.aval}`)
+  // ---- the line under the title ---------------------------------------------------------------
+
+  /** One part of the line: "com você" (a button that goes to what waits), what the owner does, who checks, or the closing. */
+  private partEl(p: HeaderPart): HTMLElement {
+    switch (p.kind) {
+      case 'with-you': {
+        const b = make('button', 'is-part is-wy')
+        b.type = 'button'
+        b.dataset.mine = '1'
+        b.title = `${p.text[0]!.toUpperCase()}${p.text.slice(1)}. Clique: ir até lá`
+        // The long words on a wide tab, the count on a narrow one and in the pad (issues.css picks one).
+        b.append(make('span', 'is-wide', p.text), make('span', 'is-narrow', `com você: ${p.count}`))
+        return b
+      }
+      case 'doing': {
+        const e = make('span', 'is-part is-doing')
+        e.title = p.title
+        if (p.whoId) { const c = this.chip(p.whoId, p.who); c.classList.add('is-tight'); e.append(c) }
+        const tx = make('span', 'is-tx')
+        tx.append(make('span', 'is-wide', 'faz: '), `${p.text}${p.more > 0 ? ` +${p.more}` : ''}`)
+        e.append(tx)
+        return e
+      }
+      case 'checking': {
+        const e = make('span', 'is-part is-checking')
+        e.append(this.chip(p.whoId, p.who), make('span', 'is-tx', p.text.slice(p.who.length).trim()))
+        return e
+      }
+      case 'idle': return make('span', 'is-part is-dim', p.text)
+      case 'closed': return make('span', 'is-part', `${p.text} ${p.aval}`)
+    }
+  }
+
+  /** The identity badge the app draws for an agent (the host's), or the name alone. */
+  private chip(id: string, name: string): HTMLElement {
+    const c = this.host.chip?.(id, name)
+    if (c) return c
+    const e = make('span', 'aid-view')
+    e.append(make('span', 'aid-name', name))
+    return e
+  }
+
+  /** "com você": the first thing that waits for the person, opened and flashed. */
+  private toMine(): void {
+    const id = this.sections?.nextWaiting('')
+    if (id !== undefined) this.sections?.reveal(id)
   }
 }

@@ -163,6 +163,8 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     linkify: (text) => ui.links.linkify(text),
     copyLink: copy,
+    // The identity badge of the pad's rows (ownerChip, below): one drawing of an agent in the list and in the issue's header.
+    chip: (id, name) => ownerChip(id, name, false).build() ?? document.createElement('span'),
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     bar: (o) => createActionBar({

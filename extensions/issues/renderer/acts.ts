@@ -711,6 +711,13 @@ export class Acts implements RowActs {
     return rows
   }
 
+  /** The channel's own menu (the ▾ beside the channel in the properties, or "associar ou criar canal"): the ⋯'s channel rows, at the pointer. */
+  channelMenu(x: number, y: number): void {
+    const doc = this.host.doc()
+    if (!doc) return
+    this.host.menu(x, y, this.channelRows(doc.summary.channel !== undefined))
+  }
+
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
   private channelRows(linked: boolean): ActMenuRow[] {
     const busy = this.running('channel')
