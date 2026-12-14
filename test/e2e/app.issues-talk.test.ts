@@ -7,9 +7,11 @@
 //      person closes it from the speech, and the issue shows it resolved at once; what she had left written in its field is the answer;
 //   3. an issue with no channel asks where to talk; creating one goes on by itself to the same box with the same item;
 //   4. an agent of the caret's menu gets her words and the address, and the notice says it got them;
-//   6. the owner at work gets what she said meanwhile as one notice that names the channel, when its turn ends;
+//   6. the owner at work gets what she said meanwhile as one notice that names the channel and the question she cited, when its turn ends;
+//   7. the owner answers a question while she writes on it: the question stays where it was, with who answered and the long answer folded
+//      under it, and her text whole; Esc does not take it; "Responder assim mesmo" records hers, and the owner is told once;
 //   5. captures, dark and light, wide and narrow: the whole issue, an open question, the plan, the box with a question cited, the speech
-//      with the question open and then resolved, the caret's menu and the menu of an issue with no channel.
+//      with the question open and then resolved, the caret's menu, the menu of an issue with no channel, and the question answered over her text.
 // Captures (never in the repo): ISSUE_TALK_SHOTS_DIR, default C:/atrium/.tmp/issue-talk/shots.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-talk.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
 import { test } from 'node:test'
@@ -357,14 +359,14 @@ test('talking about an issue: the title and the items, a question closed by talk
     await cited(A, issueUrl(A), titles[A]!, '')
     assert.equal(await issuePane(A).locator('.ch-strip').count(), 0, 'the issue is in the header of its tab: the channel inside it does not show it again')
     await send(A, room, issueUrl(A), 'por onde a gente começa')
-    await speech(A, 'por onde a gente começa').locator('.is-quote-btn').waitFor()
-    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn').innerText(), /Seletor de nova guia/)
+    await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').waitFor() // the plain button is the address alone, until the issue is read
+    assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Seletor de nova guia/)
     await heard('por onde a gente começa')
     await discuss(A, p1)
     await cited(A, issueUrl(A, p1), 'Contar o que você mais abre', 'plan')
     await send(A, room, issueUrl(A, p1), 'conta por semana')
     assert.equal((await heard('conta por semana')).includes('issues_resolve'), false, 'only about an open question')
-    assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn').innerText(), /Contar o que você mais abre/)
+    assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Contar o que você mais abre/)
     assert.equal(await speech(A, 'conta por semana').locator('.is-quote-do').count(), 0, 'a plan item is not resolved from the conversation')
 
     // ================= 2. a question closed by talking =====================================================================================
@@ -466,8 +468,70 @@ test('talking about an issue: the title and the items, a question closed by talk
     const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
     assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
     assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
+    const named = `Nelas há pergunta aberta da sua issue: issue#${(await doc(C)).summary.number} ${qc}.`
+    assert.ok(piled.at(-1)!.body.includes(named), `and the question she cited, once: ${piled.at(-1)!.body}`)
     assert.equal(typed(kai), '', 'nothing is typed over its turn')
-    await until(() => { report(kai, 'done'); return typed(kai).includes('#seletor-de-guia: ') }, 30_000, 'the notice to reach the owner when its turn ends')
+    await until(() => { report(kai, 'done'); return typed(kai).includes('#seletor-de-guia: ') && typed(kai).includes(named) }, 30_000, 'the notice, with the question, to reach the owner when its turn ends')
+
+    // ================= 7. the owner answers while she writes =================================================================================
+    console.log('step 7')
+    const asked = 'O que a lista mostra antes de você digitar?'
+    await verbAs(god, 'ask', { issue: A, question: asked, detail: 'Com o campo vazio a lista precisa começar por alguma coisa.', options: [
+      'As três sugestões pelo uso no alto e, embaixo delas, os sete tipos com o ícone e o nome de cada um',
+      'Só o que você abriu por último, em ordem de data, com a mesa onde cada guia está agora',
+      'Nada além do campo: a lista aparece quando a primeira letra é digitada',
+    ] })
+    await verbAs(god, 'ask', { issue: A, question: 'A lista guarda o último tipo usado?' })
+    const [q3, q4] = (await doc(A)).questions.slice(-2).map(q => q.id) as [string, string]
+    const hers = 'Começa pelas três sugestões, mas sem repetir embaixo o que já está em cima. Se eu ainda não usei nada, mostra os tipos e pronto: lista vazia parece defeito.'
+    const his = [
+      'Fechei com as três sugestões pelo uso no alto da lista e, logo abaixo, os sete tipos com o ícone e o nome de cada um, na mesma ordem da barra lateral.',
+      'A contagem é por semana, e o que ficou trinta dias sem abrir sai das sugestões sozinho, sem aviso.',
+      'Na guia estreita entram só duas sugestões, para o campo e os tipos caberem sem rolar.',
+      'Quando ainda não há uso para contar, as três linhas do alto mostram o navegador, o terminal e a nota.',
+    ].join('\n')
+    /** The questions that wait on the screen, from the top. */
+    const waiting = (): Promise<string[]> => issuePane(A).locator('[data-k="question"]:is([data-st="open"], [data-st="taken"])').evaluateAll(all => all.map((e: any) => e.dataset.id))
+    await show(A)
+    await toIssue(A)
+    await reach(A, q3)
+    await row(A, q4).waitFor()
+    assert.deepEqual(await waiting(), [q3, q4])
+    await row(A, q3).locator('[data-act="resolve"]').click()
+    const field = row(A, q3).locator('.is-in')
+    await field.fill(hers)
+    await verbAs(god, 'resolve', { issue: A, item: q3, answer: his })
+    await row(A, q3).locator('.is-tl').waitFor()
+    assert.equal((await row(A, q3).locator('.is-tl').innerText()).trim(), 'respondida por tether-god enquanto você escrevia')
+    assert.deepEqual(await waiting(), [q3, q4], 'the question stays where it was')
+    assert.equal(await field.inputValue(), hers, 'her text is whole')
+    const answer = row(A, q3).locator('.is-an')
+    assert.equal(await answer.count(), 1)
+    assert.equal((await answer.evaluate((e: any) => e.textContent)), his)
+    assert.equal((await issuePane(A).evaluate((e: any) => e.textContent as string)).split('Fechei com as três sugestões').length - 1, 1, 'his answer is on the page once')
+    assert.deepEqual(await row(A, q3).locator('.is-fd button:visible').allInnerTexts(), ['Responder assim mesmo', 'Conversar', 'Descartar'], 'the options are no longer offered')
+    await field.press('Escape')
+    assert.equal(await field.evaluate(e => e === document.activeElement), false, 'Esc takes the focus out')
+    assert.equal(await field.inputValue(), hers, 'and leaves her text')
+    await shoot('answered-over', async () => {
+      await row(A, q3).evaluate((e: any) => e.scrollIntoView({ block: 'center' }))
+      await unhovered()
+      await row(A, q3).locator('.is-vt').waitFor({ state: 'visible' })
+      assert.equal((await row(A, q3).locator('.is-vt').innerText()).trim(), 'ver tudo')
+      assert.ok(await answer.evaluate((e: any) => e.scrollHeight > e.clientHeight + 1), 'his answer is folded')
+      assert.ok(await field.evaluate((e: any) => e.scrollHeight <= e.clientHeight + 1), 'her text shows whole, with nothing to scroll')
+      assert.equal(await field.inputValue(), hers)
+    })
+    const before = inside(god).length
+    await row(A, q3).locator('[data-fa="submit"]').click()
+    await until(async () => { const q = (await doc(A)).questions.find(x => x.id === q3)!; return q.state === 'resolved' && q.answer === hers && q.resolvedBy === USER }, 15_000, 'her answer to take the place of his')
+    await field.waitFor({ state: 'detached' })
+    assert.deepEqual(await waiting(), [q4], 'the question is answered')
+    const toldAgain = await heard('respondeu de novo a pergunta')
+    assert.ok(toldAgain.includes(asked) && toldAgain.includes('Começa pelas três sugestões'), `the notice says the question and her answer: ${toldAgain}`)
+    await sleep(2_000) // a second notice, if there were one, has the time to come
+    assert.equal(inside(god).slice(before).filter(b => b.includes(asked)).length, 1, `one notice: ${JSON.stringify(inside(god).slice(before))}`)
+    assert.deepEqual((await got(god)).filter(m => m.body.includes(asked)), [], 'and none waits')
 
     // ---- nothing broke on the page ----
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
