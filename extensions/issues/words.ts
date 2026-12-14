@@ -134,3 +134,19 @@ export const TAG_WORD = { one: 'etiqueta', many: 'etiquetas' } as const
 
 /** "1 marco" / "3 marcos". */
 export const milestoneCount = (n: number): string => `${n} ${n === 1 ? 'marco' : 'marcos'}`
+
+// ---- the tether's lines in the channel about what the person did ------------------------------------------------------
+
+/** What the person's act on an issue tied to a channel is called in the line the tether says there ("Guga fechou a #12"). */
+export const PERSON_DID = {
+  close: 'fechou', reopen: 'reabriu', suspend: 'suspendeu', hibernate: 'hibernou', resume: 'retomou',
+  approve: 'aprovou', return: 'devolveu', resolve: 'resolveu', attach: 'anexou', workflow: 'mudou o workflow', apply: 'aplicou o workflow',
+} as const
+
+/** A text in the typographic quotes the channel's lines use. */
+export const lineQuote = (s: string): string => `“${s}”`
+
+/** "3 entregas" of one act of approving (the person approved them at once). */
+export const approvedMany = (n: number): string => `${n} entregas`
+/** "8 issues deste canal": the pause of a filter that took many issues of one channel. */
+export const channelIssues = (n: number): string => `${n} ${ISSUE_WORD.many} deste canal`
