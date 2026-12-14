@@ -17,8 +17,12 @@ import { RONDA_INTERVAL_MAX, RONDA_TEXT_MAX, SLOT_NAME_MAX } from '../../../src/
  * The four families of management (src/remote/scopes.ts), as the device holds them, and `channels`: managing a channel from
  * afar (calling, muting, taking out, reopening, closing a poll, creating one) is the channels' own scope (fio-spec 18).
  */
-export interface Caps { desks: boolean; agents: boolean; procs: boolean; destructive: boolean; channels: boolean }
-export const NO_CAPS: Caps = { desks: false, agents: false, procs: false, destructive: false, channels: false }
+export interface Caps {
+  desks: boolean; agents: boolean; procs: boolean; destructive: boolean; channels: boolean
+  /** `items:write`: the acts on an issue, a board's card, an effort's decision (tether de bolso 5b1). */
+  items: boolean
+}
+export const NO_CAPS: Caps = { desks: false, agents: false, procs: false, destructive: false, channels: false, items: false }
 
 /**
  * What the device may do from its scopes (`session.info`). A device without a presence credential acts on nothing (E-8):
@@ -27,7 +31,7 @@ export const NO_CAPS: Caps = { desks: false, agents: false, procs: false, destru
 export function capsOf(scopes: readonly unknown[], credential: boolean): Caps {
   if (!credential) return NO_CAPS
   const has = (s: string): boolean => scopes.includes(s)
-  return { desks: has('manage:desks'), agents: has('manage:agents'), procs: has('manage:procs'), destructive: has('manage:destructive'), channels: has('channels') }
+  return { desks: has('manage:desks'), agents: has('manage:agents'), procs: has('manage:procs'), destructive: has('manage:destructive'), channels: has('channels'), items: has('items:write') }
 }
 
 export const managesAny = (c: Caps): boolean => c.desks || c.agents || c.procs || c.destructive

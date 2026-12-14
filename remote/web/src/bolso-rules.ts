@@ -6,6 +6,8 @@
 // table of names here (ITEM_NAMES) only stands in while the catalog carries no title for a pane type; a title the catalog
 // brings wins over it, and an extension the table does not know shows by its id, so a new declaration is never hidden.
 
+import type { ThingKind } from './items-rules.ts'
+
 // ---------------------------------------------------------------- the layout
 
 export type Layout = 'phone' | 'tablet'
@@ -216,7 +218,8 @@ export function itemRowsOf(entries: readonly CatalogEntry[]): ItemRow[] {
 
 // ---------------------------------------------------------------- what is open
 
-export type Open = { kind: 'direct' | 'room' | 'item'; id: string }
+/** A Direto, a room, a row of "Itens" (its em breve), or one issue, board or effort (items-view.ts). */
+export type Open = { kind: 'direct' | 'room' | 'item' | ThingKind; id: string }
 export const openKey = (o: Open): string => `${o.kind}:${o.id}`
 
 /**
@@ -225,6 +228,8 @@ export const openKey = (o: Open): string => `${o.kind}:${o.id}`
  */
 export function openNow(open: Open | undefined, chats: Chats | undefined, items: readonly ItemRow[]): 'none' | 'there' | 'ended' | 'gone' {
   if (!open) return 'none'
+  // An issue, a board or an effort says itself when it is gone (its screen reads it).
+  if (open.kind === 'issue' || open.kind === 'board' || open.kind === 'effort') return 'there'
   if (open.kind === 'item') return items.some(i => i.key === openKey(open)) ? 'there' : 'gone'
   if (!chats) return 'there'
   if (open.kind === 'direct') return chats.directs.some(d => d.id === open.id) ? 'there' : 'ended'
