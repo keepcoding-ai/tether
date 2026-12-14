@@ -74,7 +74,7 @@ import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
-  AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
+  AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine, rejoinedDeafNotice,
   quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedLine, deafenedNotice, gapText, undeafenedLine, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
@@ -1375,9 +1375,19 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return isDeskChannel(ch) ? ch : fail('bad-request')
   }
   const refused = (v: Channel | { ok: false; error: Refusal }): v is { ok: false; error: Refusal } => 'ok' in v
-  /** The join notice of each joiner, for the fan-out of the line that brought them. */
-  const joinNotices = (ch: Channel, joined: readonly AgentId[]): Map<AgentId, string> =>
-    new Map(joined.map((a) => [a, joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), api.delivery.routeOf(a), api.delivery.hasTools(a), nameOf(a))]))
+  /** The join notice of an agent brought in by `by` (absent: it joined itself). */
+  const joinNotice = (ch: Channel, agent: AgentId, by: string | undefined, afar = false): string => {
+    const muted = ch.members[agent]?.muted
+    return joinedNotice(ch.name, by, Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent), afar, muted && nameOf(muted.by))
+  }
+  /** The fan-out of the line that brought `joined` in: each gets its join notice, or, back still deafened, only that it is so. */
+  async function fanoutJoin(ch: Channel, line: Line, joined: readonly AgentId[], by: string | undefined, o: { except?: AgentId; afar?: boolean } = {}): Promise<void> {
+    await fanout(ch, line, o.except, new Map(joined.map((a) => [a, joinNotice(ch, a, by, o.afar)])))
+    for (const a of joined) {
+      const deafened = ch.members[a]?.deafened
+      if (deafened && !isAway(a)) await send(a, noticeOf(ch, rejoinedDeafNotice(ch.name, nameOf(deafened.by))))
+    }
+  }
   /** Joins `agent` by 'desk' in the store; whether it is new. Inside the lane. */
   async function deskJoin(ch: Channel, agent: AgentId): Promise<boolean> {
     const done = await store.join(ch.id, agent, nameOf(agent), 'desk')
@@ -1419,7 +1429,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           ? await notice(ch, deskCreatedLine(ch.name, owner), 'create', input.owner)
           : await notice(ch, deskReopenedLine(ch.name, owner, was), 'reopen', input.owner)
         emitChannel(ch)
-        await fanout(ch, line, undefined, joinNotices(ch, joined))
+        await fanoutJoin(ch, line, joined, DESK_JOINER)
         return { ok: true as const, channel: ch, created, reopened: !created, line }
       })
     },
@@ -1435,7 +1445,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const joined = await deskJoin(ch, owner)
         const line = await notice(ch, ownerChangedLine(ch.name, nameOf(owner)), 'owner-changed', owner)
         emitChannel(ch)
-        await fanout(ch, line, undefined, joinNotices(ch, joined ? [owner] : []))
+        await fanoutJoin(ch, line, joined ? [owner] : [], DESK_JOINER)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -1448,7 +1458,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!isAgent(agent) || !joinsByDesk(ch, agent) || !(await deskJoin(ch, agent))) return { ok: true as const, channel: ch, joined: false }
         const line = await notice(ch, joinedLine(ch.name, nameOf(agent)), 'join', agent)
         emitChannel(ch)
-        await fanout(ch, line, undefined, joinNotices(ch, [agent]))
+        await fanoutJoin(ch, line, [agent], DESK_JOINER)
         return { ok: true as const, channel: ch, joined: true, line }
       })
     },
@@ -1544,7 +1554,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   /** The join notice of an agent a linked gesture brought in; `by` absent when it did the act itself. */
   const linkedJoinNotice = (ch: Channel, agent: AgentId, by: Who): string =>
-    joinedNotice(ch.name, by === agent ? undefined : nameOf(by), Object.keys(ch.members).filter((m) => m !== agent).map(nameOf), api.delivery.routeOf(agent), api.delivery.hasTools(agent), nameOf(agent))
+    joinNotice(ch, agent, by === agent ? undefined : nameOf(by))
 
   const linked: LinkedGestures = {
     async open(owner, input) {
@@ -1576,7 +1586,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!joined.already) forgetMissed(owner, id)
         const line = await notice(ch, ownerChangedLine(ch.name, nameOf(owner)), 'owner-changed', owner, by)
         emitChannel(ch)
-        await fanout(ch, line, undefined, joined.already ? undefined : new Map([[owner, linkedJoinNotice(ch, owner, by)]]))
+        await fanoutJoin(ch, line, joined.already ? [] : [owner], by === owner ? undefined : nameOf(by))
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -1998,9 +2008,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         forgetMissed(target, id)
         const line = await notice(ch, joinedLine(ch.name, nameOf(target)), 'join', target, who, opts)
         emitChannel(ch)
-        const members = Object.keys(ch.members).filter((m) => m !== target).map(nameOf)
-        const text = joinedNotice(ch.name, who === target ? undefined : nameOf(who), members, api.delivery.routeOf(target), api.delivery.hasTools(target), nameOf(target), opts?.fromAfar === true)
-        await fanout(ch, line, undefined, new Map([[target, text]]))
+        await fanoutJoin(ch, line, [target], who === target ? undefined : nameOf(who), { afar: opts?.fromAfar === true })
         return { ok: true as const, channel: ch, already: false, line }
       })
     },
@@ -2291,8 +2299,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         }
         const line = await notice(ch, ownerChangedLine(ch.name, nameOf(to)), 'owner-changed', to === USER ? undefined : to, who, opts)
         emitChannel(ch)
-        const extra = joinedNew ? new Map([[to, linkedJoinNotice(ch, to, who)]]) : undefined
-        await fanout(ch, line, who === USER ? undefined : who, extra)
+        await fanoutJoin(ch, line, joinedNew && to !== USER ? [to] : [], who === to ? undefined : nameOf(who), { ...(who !== USER ? { except: who } : {}) })
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -2302,10 +2309,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       for (const key of [...rates.keys()]) if (key.startsWith(`${agent} `)) rates.delete(key)
       forgetMissed(agent)
       for (const key of [...pending.keys()]) if (key.startsWith(`${agent} `)) untrack(key)
-      const ids = store.channelsOf(agent).map((c) => c.id)
-      if (ids.length === 0) return
       const label = name ?? nameOf(agent)
-      // One index write for every channel; then each channel's line and fan-out in its own lane.
+      // One index write for every channel; then each channel's line and fan-out in its own lane. Also when it is in none: the
+      // marks kept of the channels it had left go too.
       const gone = await store.forget(agent)
       await Promise.all(gone.map(({ channel: ch, endedOwner }) => lane(ch.id, async () => {
         const line = await notice(ch, forgottenLine(ch.name, label), 'leave', agent)

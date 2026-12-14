@@ -69,6 +69,11 @@ export interface Channel {
    * leave the list when the owner or the moderator joins them again, and, on a desk channel, when the pane leaves the desk.
    */
   removed?: AgentId[]
+  /**
+   * The marks of agents that left (or were removed) muted or deafened: `join` gives them back, so leaving is no way out of them.
+   * Only who left marked is here; gone when it joins, when the channel closes and when its pane is forgotten. Absent: none.
+   */
+  leftMarks?: Record<AgentId, LeftMarks>
   /** The last `seq` the person saw (the channel's pane visible): what she has not read is counted from here. */
   seenByUser: number
   /**
@@ -97,6 +102,9 @@ export interface Channel {
    */
   kind?: 'broadcast'
 }
+
+/** What a member keeps of itself while it is out of the channel (`Channel.leftMarks`). */
+export interface LeftMarks { muted?: { since: string; by: Who }; deafened?: { since: string; by: Who } }
 
 export interface Member {
   since: string
