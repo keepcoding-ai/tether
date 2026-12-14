@@ -29,6 +29,8 @@ export interface LinkGestureOptions {
   mac: boolean
   /** Text rendered to be read: a plain click opens too, as Ctrl+click does. */
   plainOpens?: boolean
+  /** The click ended a drag that selected text over the link: a plain one belongs to the selection. */
+  selecting?: boolean
 }
 
 /** What a mouse event on a link asks for; undefined when it is no link gesture (the event belongs to the text). */
@@ -46,7 +48,7 @@ export function linkGesture(ev: LinkGestureEvent, opts: LinkGestureOptions): Lin
     if (ev.shiftKey) return 'view'
     return 'open'
   }
-  if (opts.plainOpens && !ev.altKey && !ev.shiftKey) return 'open'
+  if (opts.plainOpens && !opts.selecting && !ev.altKey && !ev.shiftKey) return 'open'
   return undefined
 }
 
