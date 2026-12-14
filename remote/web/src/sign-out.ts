@@ -19,7 +19,8 @@ export const SIGN_OUT_TEXT = {
 
 /** What sign-out needs of the session: the request, whether it ended, and closing it. */
 export interface SignOutSession {
-  readonly ended: boolean
+  /** Truthy once the session is over (the live session says how it ended; a test says `true`). */
+  readonly ended: unknown
   request(op: number, body?: Record<string, unknown>, o?: { mutates?: boolean }): Promise<{ status: number }>
   close(code: number): unknown
 }
