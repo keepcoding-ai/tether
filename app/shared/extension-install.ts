@@ -90,9 +90,14 @@ export const PATH_MAX = 400
 /** Of why something went wrong. */
 export const REASON_MAX = 1_000
 
+/** What breaks a line, what is invisible, and the letters drawn as a blank: the Hangul fillers and the empty braille cell. */
+const BLANKS = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u2800\u3164\uFFA0]+/gu
+/** Marks and ignorable characters (a variation selector) show only on a letter before them: kept after one, nothing at the start. */
+const BASELESS = /^[\s\p{M}\p{Default_Ignorable_Code_Point}]+/u
+
 /** An author's text as one line of at most `max` letters: no line break, no control or invisible mark (one can reverse the text around it). */
 export function plainText(text: string, max: number): string {
-  const line = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim()
+  const line = text.replace(BLANKS, ' ').replace(BASELESS, '').trim()
   const letters = [...line]
   return letters.length <= max ? line : `${letters.slice(0, max - 1).join('')}…`
 }

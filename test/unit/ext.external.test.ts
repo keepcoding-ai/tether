@@ -38,6 +38,16 @@ describe('the manifest of a manifest.json', () => {
     assert.equal(there.contributes!.paneTypes![0]!.optionsOf({ id: 'probe:2' }).component, 'probe')
   })
 
+  test('the window gets the name as it is shown: one with nothing to see is the id, in the title of its panes too', () => {
+    const named = (displayName: string): unknown[] => {
+      const there = wholeManifest(manifestData(manifestOf({ ...DATA, displayName })))
+      return [there.displayName, there.contributes!.paneTypes![0]!.optionsOf({ id: 'probe:1' }).title]
+    }
+    assert.deepEqual(named('\u3164'), ['probe', 'probe'])
+    assert.deepEqual(named('❤\uFE0F Sonda'), ['❤\uFE0F Sonda', '❤\uFE0F Sonda'])
+    assert.equal(manifestOf({ ...DATA, displayName: '\u3164' }).displayName, '\u3164', 'what is installed and compared is the author\'s')
+  })
+
   test('the window takes as it is what main already checked, the manifest of a registry included', () => {
     const entry = { id: 'probe', version: '1.0.0', displayName: 'Sonda', hosts: ['renderer'] as const, paneTypes: [{ id: 'probe-pane', idPrefix: 'probe:', component: 'probe', tabComponent: 'probe-tab' }] }
     const there = wholeManifest(structuredClone(manifestData(registeredManifest(entry))))
@@ -196,13 +206,13 @@ describe('installed on disk', () => {
         ipc: { on: (ch: string, fn: never) => { sync.set(ch, fn) }, handle: (ch: string, fn: never) => { handlers.set(ch, fn) }, removeHandler: () => {}, removeListener: () => {} } as unknown as MainHostDeps['ipc'],
         broadcast: () => {}, window: () => undefined, readSettings: () => readExtensionsSettings(extensions), writeSettings: () => {}, readFile: () => ({}), writeFile: () => {}, log: () => {},
       })
-      catalog.push(probe.manifest)
-      const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>([probe], 'main', id => host.isOn(id), importInstalled)
+      catalog.push(installed.manifest)
+      const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>([installed], 'main', id => host.isOn(id), importInstalled)
       await loaded
       const result = host.activate([installed], entries)
       const e: { returnValue?: unknown } = {}
       sync.get('extensions:external-sync')!(e)
-      return { result, waited: loaded !== undefined, toWindow: structuredClone(e.returnValue), hello: handlers.get('ext:external-probe:hello')?.({}) }
+      return { result, settings: host.configuration.getConfigurationNodes().map(n => n.title), waited: loaded !== undefined, toWindow: structuredClone(e.returnValue), hello: handlers.get('ext:external-probe:hello')?.({}) }
     }
     const on = await run({ enabled: ['external-probe'] })
     assert.deepEqual(on.result, { active: ['own', 'external-probe'], disabled: [], failed: [] })
@@ -211,6 +221,8 @@ describe('installed on disk', () => {
     const former = registeredManifest({ ...probe.manifest, paneTypes: [{ id: 'external-probe', idPrefix: 'external-probe:', component: 'external-probe', tabComponent: 'external-probe' }] })
     const sent = (await run({ enabled: ['external-probe'] }, { ...probe, former })).toWindow as WindowExtension[]
     assert.deepEqual(wholeManifest(sent[0]!.former).contributes!.paneTypes!.map(t => t.idPrefix), ['external-probe:'], 'the panes of its other builds go to the window')
+    const blank: ExtensionManifest = { ...probe.manifest, displayName: '\u3164', contributes: { ...probe.manifest.contributes, settings: { loud: { type: 'boolean', title: 'Alto', default: false } } } }
+    assert.deepEqual((await run({ enabled: ['external-probe'] }, { ...probe, manifest: blank })).settings, ['external-probe'], 'its settings are under a name that can be read')
     const off = await run({})
     assert.deepEqual(off.result, { active: ['own'], disabled: ['external-probe'], failed: [] })
     assert.equal(off.waited, false)

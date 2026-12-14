@@ -88,11 +88,12 @@ export function installSituation(card: ExtensionCard): DialogSpec {
 
 /** Everything that keeps a folder from being installed. There is nothing to choose. */
 export function problemsSituation(r: Extract<InspectResult, { kind: 'problems' }>): DialogSpec {
+  const name = nameOf(r.name ?? '')
   return {
     situation: 'extension-problems',
     tone: 'danger',
     icon: 'x-circle',
-    title: r.name === undefined ? 'Esta pasta não pode ser instalada' : `${nameOf(r.name)} não pode ser instalada`,
+    title: name ? `${name} não pode ser instalada` : 'Esta pasta não pode ser instalada',
     message: 'O manifest.json tem problemas. Quem fez a extensão precisa corrigi-los.',
     sections: [
       { title: 'Pasta de origem', lines: [plainText(r.source, PATH_MAX)] },

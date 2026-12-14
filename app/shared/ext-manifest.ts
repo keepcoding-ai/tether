@@ -5,6 +5,7 @@
 // nobody has is not a problem: it draws the default (app/renderer/icons.ts). Pure.
 import type { ExtensionManifest, KeyScope, PaneTypeContribution, RemoteUse } from '../../extensions/types.ts'
 import { HOSTS } from '../../extensions/types.ts'
+import { plainName } from './extension-install.ts'
 import { CORE_PANE_NAMES, idProblemText, isExternalId, isHosts, isPlainObject, paneIdentityProblem, type InstalledEntry, type PaneIdentity } from './installed-extensions.ts'
 import { isValidSetting, type SettingSchema } from './vscode-configuration-registry.ts'
 import { deserialize } from './vscode-contextkey.ts'
@@ -245,8 +246,11 @@ export function manifestOf(data: unknown): ExtensionManifest {
   return wholeManifest(data)
 }
 
-/** The manifest without its functions: what crosses to another process, which makes it whole again with `wholeManifest`. */
-export function manifestData(m: ExtensionManifest): unknown { return JSON.parse(JSON.stringify(m)) }
+/**
+ * The manifest without its functions: what crosses to the window, which makes it whole again with `wholeManifest`. Its name goes
+ * as it is shown, so every reader there (menus, pane titles, settings) has it plain; on disk and in main it stays the author's.
+ */
+export function manifestData(m: ExtensionManifest): unknown { return JSON.parse(JSON.stringify({ ...m, displayName: plainName(m.displayName, m.id) })) }
 
 /**
  * The manifest of an extension whose files cannot be used, from what the registry says of it: its row in "Extensões" and the

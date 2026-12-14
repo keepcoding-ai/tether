@@ -6,7 +6,7 @@ import { askDialog, doc, down, drain, Ev, press, reset, theDialog, type El } fro
 import { InstallFlow, type InstallFlowHost } from '../../app/renderer/extension-install-flow.ts'
 import { installSituation, problemsSituation, removeSituation } from '../../app/renderer/extension-install-texts.ts'
 import { extensionRows, nextCatalog } from '../../app/renderer/extensions-list.ts'
-import { NOTHING_OUTSIDE, plainText, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../../app/shared/extension-install.ts'
+import { NOTHING_OUTSIDE, plainName, plainText, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../../app/shared/extension-install.ts'
 import { resolveExtensions } from '../../app/shared/ext-state.ts'
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { ExternalReport } from '../../app/shared/external-faults.ts'
@@ -59,6 +59,13 @@ describe('the card', () => {
     assert.equal(lines[0], '• boa Sem risco: pode confiar')
     assert.ok(lines.every(l => l.length <= 210))
     assert.equal(lines.at(-1), '… e mais 31 que não cabem aqui')
+  })
+
+  test('a name with nothing to see is the id; one with something to see reads as it was written', () => {
+    for (const blank of ['', ' \t', '\u3164', '\u115F\u1160', '\uFFA0', '\u2800\u2800', '\uFE0F', '\u{E0100}', '\u034F', '\u180B', '\u0301', '\u3164\u0301 \uFE0F', '\u200D\u00AD']) assert.equal(plainName(blank, 'probe'), 'probe', JSON.stringify(blank))
+    assert.equal(plainName('\u034F'.repeat(80) + 'Sonda', 'probe'), 'Sonda', 'what is invisible does not push the name out of the cut')
+    for (const name of ['Sonda', '❤\uFE0F Notas', '1\uFE0F\u20E3 Lista', 'Anotac\u0327o\u0303es', '한국어', 'हिन्दी', '⠓⠊', '🔧']) assert.equal(plainName(name, 'probe'), name)
+    assert.equal(problemsSituation({ kind: 'problems', source: 'C:\\x', name: '\u3164', problems: [] }).title, 'Esta pasta não pode ser instalada')
   })
 
   test('the problems are all there with their field, and nothing installs', () => {

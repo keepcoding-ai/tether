@@ -200,7 +200,7 @@ export class ExtensionInstall {
       // The same build whose files changed or went is worth installing again.
       if (current?.digest === staged.digest && await this.folder.isIntact(current)) {
         await this.folder.discard(staged.token)
-        return { kind: 'same', source, name: current.displayName, version: current.version }
+        return { kind: 'same', source, name: plainName(current.displayName, current.id), version: current.version }
       }
       const from = current && await this.builtFrom(current)
       const alsoOn = this.alsoOn(staged.manifest, !current)

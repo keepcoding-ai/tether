@@ -20,6 +20,7 @@ import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts
 import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
 import { manifestData } from '../shared/ext-manifest.ts'
+import { plainName } from '../shared/extension-install.ts'
 import { STYLE_FILE, type WindowExtension } from '../shared/external-ext.ts'
 import type { ExternalBoot } from './external-boot.ts'
 import type { InstalledExtension } from '../../src/core/installed-extensions.ts'
@@ -157,7 +158,7 @@ export class MainExtensionHost {
     const states = this.states(this.activeChoices)
     for (const e of this.list) {
       const settings = e.manifest.contributes?.settings
-      if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
+      if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: plainName(e.manifest.displayName, e.manifest.id), properties: settings }))
     }
     this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned)
     if (this.result.active.length || this.result.failed.length) this.deps.log(`extensões (main): ativas ${this.result.active.join(', ') || '—'}; falharam ${this.result.failed.map(f => `${f.id} (${f.error})`).join(', ') || '—'}`)
