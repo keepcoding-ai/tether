@@ -22,6 +22,9 @@ export { manifest } from './manifest.ts'
 
 export const PAUSE_NS = 'pause'
 
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
+export const SUMMARY = 'A gentle pause notice from the tether: answer with `pause_ack`, `pause_done` and `pause_more`; read the verbs\' descriptions.'
+
 export const INSTRUCTIONS = [
   'Uma pausa gentil chega como aviso do tether (`kind="notice"`, `role="system"`) com o prazo no texto.',
   'Responda com estas ferramentas: `pause_ack` ao ler (o que está fazendo e onde vai parar), `pause_done` ao parar (a nota de retomada: onde parou e o próximo passo) e `pause_more` uma vez só, se o prazo não der (minutos, até 10, e o motivo).',
@@ -183,6 +186,6 @@ export function activate(api: TetherDaemon): IDisposable[] {
     },
   ]
   for (const v of verbs) out.push(api.verbs.register(v))
-  out.push(api.verbs.instructions(INSTRUCTIONS))
+  out.push(api.verbs.instructions(INSTRUCTIONS, SUMMARY))
   return out
 }

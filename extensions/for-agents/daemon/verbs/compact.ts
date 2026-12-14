@@ -31,7 +31,7 @@ export function compactCommand(engine: string | undefined, file?: string, instru
 
 export const compactVerb: VerbDef = {
   name: 'compact',
-  description: "Compact the conversation of an agent, with the engine's own compaction command. Without `guia`, your own pane: it needs your pane to be given to you (\"de si\"), is deferred to the end of your current turn and answers `deferred` (until then `agents context` shows `pendingCompact: true`); with `guia`, a pane you command, compacted when its turn ends. `file`: a file whose information the summary must keep; `instructions`: what else to keep. claude, soul and hands take both; codex compacts only bare (`unsupported-instructions` with either) and only when its pane is idle. The screen it leaves comes back to you as a notice.",
+  description: "Compact the conversation of an agent, with the engine's own compaction command. Without `guia`, your own pane: it needs your pane to be given to you (\"de si\"), is deferred to the end of your current turn and answers `deferred` (until then `agents context` shows `pendingCompact: true`); with `guia`, a pane you command, compacted when its turn ends. `file`: a file whose information the summary must keep; `instructions`: what else to keep. claude, soul and hands take both; codex compacts only bare (`unsupported-instructions` with either) and only when its pane is idle. The screen it leaves comes back to you as a notice. Measure with `agents context` first.",
   help: 'Compacta a conversa do agente de uma guia (sem guia: a sua, no fim do turno).',
   input: {
     type: 'object',
