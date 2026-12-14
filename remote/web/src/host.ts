@@ -176,6 +176,13 @@ export class RemoteHouse {
   /** The device lacks `channels`: the channels' part goes (no channel, no mark, no page). */
   channelsProblem: 'no-scope' | undefined
 
+  /**
+   * The agents a house without a tree still knows (the pocket app: the live Diretos of `chats.list`), so the channel's view
+   * names and draws who speaks. Read only while no tree is held; the list is the caller's to keep (the same array while
+   * nothing changed).
+   */
+  agentsWithoutTree: (() => AgentRef[]) | undefined
+
   constructor(source: RemoteSource) { this.source = source }
 
   /** Reads the tree and the marks and hears the notices. */
@@ -217,7 +224,8 @@ export class RemoteHouse {
   input(): RegencyInput {
     if (this.channelsProblem === 'no-scope') return { ...(this.treeAnswer?.input ?? EMPTY_INPUT), channels: [], channelMarks: {} }
     const tree = this.treeAnswer?.input
-    const base = tree ?? (this.treeProblem === 'no-scope' || this.treeProblem === 'extension-off' ? this.channelsOfMarks() : EMPTY_INPUT)
+    let base = tree ?? (this.treeProblem === 'no-scope' || this.treeProblem === 'extension-off' ? this.channelsOfMarks() : EMPTY_INPUT)
+    if (!tree && this.agentsWithoutTree) base = { ...base, agents: this.agentsWithoutTree() }
     if (!this.marksLoaded) return base
     const channels = tree ? this.withMarkedChannels(tree.channels) : base.channels
     const channelMarks: RegencyInput['channelMarks'] = { ...base.channelMarks }

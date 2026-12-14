@@ -1,0 +1,736 @@
+// The pocket app's shell (tether de bolso, M5 5a): what the house opens on once the session is unlocked. A list of
+// conversations, as a messaging app has it, and the items beside it:
+//   "Conversas"  the Diretos of the agents that run now and the rooms (channels, broadcasts), from `chats.list`, live by
+//                the thin notice `chats.changed` (chats.ts);
+//   "Itens"      what the house declares as an item, read from `chats.catalog`: a row appears only when the catalog brings
+//                it (bolso-rules.ts itemRowsOf). Opening one says "em breve" in this cut.
+// On a phone (under 768 px) one thing takes the screen at a time: the list, then the conversation, with a way back (the
+// system's back gesture included). From the tablet on, the list stays at the left and what is open at the right.
+//
+// A Direto opens the app's own face of the conversation over the portal's lines (direct-afar.ts) and exists only while on
+// screen. A room opens the channel's view the web already has (extensions/channels/renderer, host.ts, talk-view.ts,
+// channel-afar.ts), unchanged; its house (the marks, the pages) starts with the first room opened in a session. The
+// Regency's tree is never read. Nothing of the house is kept on the device.
+//
+// Cost: the list is painted once per frame at most, row by row (a row is rebuilt only when what it says changed), and
+// not at all while the conversation covers it on the phone (it is marked stale and painted when it shows again). Nothing
+// ticks at rest.
+import { identityOf } from '../../../app/renderer/agent-identity.ts'
+import { icon, ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
+import { setSelectMenu } from '../../../app/renderer/select-button.ts'
+import { createChannelViews } from '../../../extensions/channels/renderer/channel-pane.ts'
+import type { AgentRef } from '../../../extensions/regency/model.ts'
+import {
+  conversationRows, itemRowsOf, layoutOf, openKey, openNow, retryWords, TEXT, whenOf,
+  type Chats, type ConvRow, type ItemRow, type Layout, type Open,
+} from './bolso-rules.ts'
+import { ChannelAfar } from './channel-afar.ts'
+import { channelAfarOf } from './channel-afar-rules.ts'
+import { createChats, type ChatsSession, type ChatsStore } from './chats.ts'
+import { mountDirect, type DirectAfar, type DirectSession } from './direct-afar.ts'
+import { remoteFiles } from './files.ts'
+import { bindHouseHues, RemoteHouse, remoteChannelHost, type RemoteSource } from './host.ts'
+import type { Manager } from './manage.ts'
+import { createMenu } from './menu.ts'
+import type { DevicePush } from './push.ts'
+import { SIGN_OUT_TEXT } from './sign-out.ts'
+import type { Talker } from './talk.ts'
+import { mountTalkView } from './talk-view.ts'
+import { el, registerEngines } from './ui-lite.ts'
+
+export interface OfflineState {
+  /** When the house last answered (epoch ms, this device's clock); absent when it never did in this visit. */
+  lastContactMs?: number
+  /** Seconds until the next try; absent or 0 while one is in course. */
+  retryInS?: number
+}
+
+/** What the shell reads a session through: its requests, and the channels' source over it (source.ts, the tree off). */
+export interface BolsoSession {
+  live: ChatsSession & DirectSession
+  source: RemoteSource
+}
+
+export interface BolsoOptions {
+  /** The house's name, as the pairing kept it. */
+  houseName: string
+  /** "Tentar agora". */
+  onRetry(): void
+  /** "Sair deste aparelho", in the menu of the house; runs once the person confirmed. */
+  onSignOut?(): void
+  /** A reading answered "trancado": the session asks for presence. */
+  onLocked(): void
+  /** The house answered: it was seen alive now. */
+  onContact?(): void
+  now?: () => number
+  /** The device may converse (a presence credential is registered): the rooms' gestures go through it. Absent: reading only. */
+  talk?: Talker
+  /** "Trancar" (only a device that can unlock again gets the gesture). */
+  onLock?(): void
+  /** "Avisos neste aparelho", beside "Trancar". */
+  push?: DevicePush
+  /** The acts on a room from afar (calling, muting, closing), by the device's scopes. */
+  manage?: Manager
+}
+
+export interface Bolso {
+  readonly element: HTMLElement
+  /** The session is up: the house is read through it (each session gives its own). */
+  online(session: BolsoSession): void
+  /** The link fell: the notice takes the screen and what was read of the house is let go. */
+  offline(state: OfflineState): void
+  /** The countdown of the notice moved. */
+  retryIn(seconds: number | undefined): void
+  /** An event of the session. True when it was the shell's (the list's, the open Direto's). */
+  heard(evt: number, body: Record<string, unknown>): boolean
+  /** What a capture or a test reads of the screen: text and flags, never elements. */
+  snapshot(): {
+    link: 'live' | 'offline' | 'loading'; layout: Layout; tab: 'chats' | 'items'; pane: 'list' | 'detail'; open: string | undefined
+    /** How many times the list was read in this session, and how many rows were built since the shell was mounted. */
+    listReads: number; rowsBuilt: number
+    direct?: ReturnType<DirectAfar['probe']>
+  }
+  dispose(): void
+}
+
+/** The visual viewport this much shorter than the window: the virtual keyboard is up. */
+const KEYBOARD_PX = 120
+const TOAST_MS = 5_000
+
+function glyph(name: IconName): SVGSVGElement {
+  const g = icon(name)
+  g.setAttribute('aria-hidden', 'true')
+  return g
+}
+const glyphOf = (name: string, fallback: IconName): SVGSVGElement => glyph((ICON_NAMES as readonly string[]).includes(name) ? name as IconName : fallback)
+
+/** What is up while a session is: the two readings, and the rooms' kit once a room was opened. */
+interface Up {
+  session: BolsoSession
+  chats: ChatsStore
+  kit: RoomKit | undefined
+  /** The Diretos as agents (the channel's view names and draws who speaks by them): the same array while the list is. */
+  agents(): AgentRef[]
+  dispose(): void
+}
+
+/** The channel's view over the session: the house's marks and pages, the files, the acts from afar. */
+interface RoomKit {
+  house: RemoteHouse
+  views: ReturnType<typeof createChannelViews>
+  dispose(): void
+}
+
+/** What is open at the right (or over the list, on the phone). */
+interface Detail { open: Open; dispose(): void; direct?: DirectAfar; wrap?: HTMLElement }
+
+/** A row of the list as drawn: its element and what it said when it was built. */
+interface Drawn { element: HTMLElement; said: string }
+
+export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
+  registerEngines()
+  const now = o.now ?? Date.now
+  const shell = el('div', 'bl')
+  let layout: Layout = layoutOf(window.innerWidth)
+  let link: 'loading' | 'live' | 'offline' = 'loading'
+  let tab: 'chats' | 'items' = 'chats'
+  let up: Up | undefined
+  let detail: Detail | undefined
+  let offlineState: OfflineState = {}
+  let frame = 0
+  let disposed = false
+  /** The list changed while the conversation covered it (the phone): painted when it shows again. */
+  let listStale = false
+  let rowsBuilt = 0
+  /** This page pushed a history entry for what is open (the phone's back gesture closes it). */
+  let pushed = false
+  /** The texts left in the agents' boxes, while the page lives. */
+  const drafts = new Map<string, string>()
+  const tier = (): 'mobile' | 'tablet' => (layout === 'phone' ? 'mobile' : 'tablet')
+
+  const menu = createMenu({ sheet: () => layout === 'phone', tier })
+  // The same menu is the list of the shared screens' selects ("para …").
+  setSelectMenu((x, y, rows, _opener, onClose) => ({ element: menu.open(x, y, rows, onClose), close: menu.close }))
+
+  // ---- the strip of the house -------------------------------------------------------------------------------------
+
+  const top = el('header', 'bl-top')
+  const brand = el(o.onSignOut ? 'button' : 'span', 'bl-brand')
+  brand.append(glyph('chats-circle'))
+  if (brand instanceof HTMLButtonElement) {
+    brand.type = 'button'
+    brand.title = SIGN_OUT_TEXT.menu
+    brand.setAttribute('aria-label', SIGN_OUT_TEXT.menu)
+    brand.setAttribute('aria-haspopup', 'menu')
+    const at = (): { x: number; y: number } => { const r = brand.getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 } }
+    brand.addEventListener('click', () => {
+      const p = at()
+      menu.open(p.x, p.y, [
+        { heading: o.houseName ? `Pareado com ${o.houseName}` : SIGN_OUT_TEXT.menu },
+        { icon: 'sign-out', label: SIGN_OUT_TEXT.action, danger: true, run: () => {
+          // A second step: leaving is not undone here (a new pairing is), so the menu asks once more.
+          const q = at()
+          menu.open(q.x, q.y, [
+            { heading: SIGN_OUT_TEXT.lead(o.houseName) },
+            { icon: 'sign-out', label: SIGN_OUT_TEXT.confirm, danger: true, run: () => o.onSignOut?.() },
+            { icon: 'x', label: SIGN_OUT_TEXT.cancel, run: () => undefined },
+          ])
+        } },
+      ])
+    })
+  }
+  const houseName = el('b', 'bl-house-n', o.houseName || 'Tether')
+  const dot = el('i', 'bl-dot')
+  const where = el('span', 'bl-where-t')
+  const whereBox = el('span', 'bl-where')
+  whereBox.setAttribute('role', 'status')
+  whereBox.append(dot, where)
+  const house = el('div', 'bl-house')
+  house.append(houseName, whereBox)
+  top.append(brand, house, el('span', 'bl-sp'))
+
+  let paintPush: (() => void) | undefined
+  if (o.push) {
+    const push = o.push
+    const pushBtn = el('button', 'bl-ib bl-push')
+    pushBtn.type = 'button'
+    pushBtn.append(glyph('bell'))
+    const paint = (): void => {
+      const m = push.model(false)
+      pushBtn.dataset.state = m.phase
+      pushBtn.title = `${m.title}: ${m.state}`
+      pushBtn.setAttribute('aria-label', `${m.title}: ${m.state}`)
+      pushBtn.querySelector('svg')?.replaceWith(glyph(m.phase === 'on' ? 'bell' : 'bell-slash'))
+    }
+    pushBtn.addEventListener('click', () => {
+      const m = push.model(false)
+      const r = pushBtn.getBoundingClientRect()
+      menu.open(r.left, r.bottom + 6, [
+        { heading: m.title }, { heading: m.lead }, { heading: m.state },
+        ...(m.action ? [{ icon: m.action.turn === 'on' ? 'bell' : 'bell-slash', label: m.action.label, run: () => void push.turn(m.action!.turn) }] : []),
+      ])
+    })
+    push.onChange = paint
+    paintPush = paint
+    top.append(pushBtn)
+  }
+  const lockBtn = o.onLock ? el('button', 'bl-ib bl-lock') : undefined
+  if (lockBtn) {
+    lockBtn.type = 'button'
+    lockBtn.title = TEXT.lockTip
+    lockBtn.setAttribute('aria-label', TEXT.lock)
+    lockBtn.append(glyph('lock'))
+    lockBtn.addEventListener('click', () => o.onLock?.())
+    top.append(lockBtn)
+  }
+
+  // ---- the list (the left column; the phone's first screen) ---------------------------------------------------------
+
+  const side = el('aside', 'bl-side')
+  const tabs = el('nav', 'bl-tabs')
+  tabs.setAttribute('role', 'tablist')
+  const tabBtn = (id: 'chats' | 'items', label: string): HTMLButtonElement => {
+    const b = el('button', 'bl-tab', label)
+    b.type = 'button'
+    b.dataset.tab = id
+    b.setAttribute('role', 'tab')
+    b.addEventListener('click', () => { if (tab !== id) { tab = id; paintTabs(); paintList() } })
+    return b
+  }
+  const chatsTab = tabBtn('chats', TEXT.conversations)
+  const itemsTab = tabBtn('items', TEXT.items)
+  // The counter of who calls the person, on the tab of the conversations.
+  const callsBadge = el('span', 'bl-cnt')
+  callsBadge.hidden = true
+  chatsTab.append(callsBadge)
+  tabs.append(chatsTab, itemsTab)
+  const list = el('div', 'bl-list')
+  list.setAttribute('role', 'tabpanel')
+  side.append(tabs, list)
+
+  // ---- what is open (the right column; the phone's second screen) -----------------------------------------------------
+
+  const main = el('main', 'bl-main')
+  const empty = el('p', 'bl-pick', TEXT.pick)
+  const dhead = el('header', 'bl-dh')
+  const back = el('button', 'bl-ib bl-back')
+  back.type = 'button'
+  back.title = TEXT.back
+  back.setAttribute('aria-label', TEXT.back)
+  back.append(glyph('arrow-left'))
+  const dmark = el('span', 'bl-dmark')
+  const dtitle = el('b', 'bl-dt')
+  const dsub = el('span', 'bl-ds')
+  const dnames = el('div', 'bl-dn')
+  dnames.append(dtitle, dsub)
+  dhead.append(back, dmark, dnames)
+  const dbody = el('div', 'bl-dbody')
+  dhead.hidden = true
+  dbody.hidden = true
+  main.append(empty, dhead, dbody)
+
+  // ---- the notice of "offline" and the brief notice of an act ----------------------------------------------------------
+
+  const off = el('section', 'bl-off')
+  off.hidden = true
+  const offFine = el('span', 'bl-off-t')
+  const offBtn = el('button', 'bl-btn')
+  offBtn.type = 'button'
+  offBtn.append(glyph('arrows-clockwise'), el('span', '', TEXT.retry))
+  offBtn.addEventListener('click', () => o.onRetry())
+  {
+    const box = el('div', 'bl-off-in')
+    box.setAttribute('role', 'status')
+    const ic = el('span', 'bl-off-ic')
+    ic.append(glyph('plugs'))
+    const fine = el('p', 'bl-off-fine')
+    fine.append(el('i', 'bl-dot err'), offFine)
+    box.append(ic, el('h1', '', TEXT.offTitle), el('p', '', TEXT.offLead), fine, offBtn, el('p', 'bl-off-kept', TEXT.offKept))
+    off.append(box)
+  }
+  const toast = el('div', 'bl-toast')
+  toast.setAttribute('role', 'status')
+  toast.hidden = true
+  let toastTimer: ReturnType<typeof setTimeout> | undefined
+  const say = (text: string): void => {
+    toast.textContent = text
+    toast.hidden = text === ''
+    if (toastTimer) clearTimeout(toastTimer)
+    toastTimer = text === '' ? undefined : setTimeout(() => { toastTimer = undefined; toast.hidden = true }, TOAST_MS)
+  }
+
+  const body = el('div', 'bl-body')
+  body.append(side, main)
+  shell.append(top, body, off, toast)
+  root.replaceChildren(shell)
+
+  // ---- painting --------------------------------------------------------------------------------------------------------
+
+  const set = (e: HTMLElement, key: string, value: string): void => { if (e.dataset[key] !== value) e.dataset[key] = value }
+
+  const paintTop = (): void => {
+    set(shell, 'link', link)
+    set(shell, 'layout', layout)
+    set(shell, 'pane', detail ? 'detail' : 'list')
+    const words = link === 'live' ? TEXT.live : link === 'offline' ? TEXT.offline : TEXT.loading
+    if (where.textContent !== words) where.textContent = words
+    const cls = `bl-dot ${link === 'live' ? 'ok' : link === 'offline' ? 'err' : ''}`
+    if (dot.className !== cls) dot.className = cls
+    if (lockBtn && lockBtn.hidden !== (link === 'offline')) lockBtn.hidden = link === 'offline'
+  }
+
+  const paintTabs = (): void => {
+    for (const b of [chatsTab, itemsTab]) {
+      const on = b.dataset.tab === tab
+      if (b.getAttribute('aria-selected') !== String(on)) b.setAttribute('aria-selected', String(on))
+    }
+    set(list, 'tab', tab)
+  }
+
+  const drawn = new Map<string, Drawn>()
+
+  const avatar = (row: ConvRow): HTMLElement => {
+    const a = el('span', `bl-av ${row.kind}`)
+    a.setAttribute('aria-hidden', 'true')
+    if (row.kind === 'room') { a.textContent = '#'; return a }
+    const mark = identityOf({ kind: row.engine ?? '', name: row.name, seed: row.id }).mark
+    if (mark.type === 'letter') { a.textContent = mark.letter; a.style.setProperty('--bl-hue', String(mark.hue)) }
+    return a
+  }
+
+  const convRow = (row: ConvRow): HTMLElement => {
+    const b = el('button', 'bl-row')
+    b.type = 'button'
+    b.dataset.key = row.key
+    b.dataset.kind = row.kind
+    if (row.calls) b.dataset.calls = ''
+    if (row.closed) b.disabled = true
+    const names = el('span', 'bl-rn')
+    names.append(el('span', 'bl-rt', row.name))
+    const second = [row.sub, row.state].filter(Boolean)
+    if (second.length > 0) {
+      const sub = el('span', 'bl-rs')
+      if (row.sub) sub.append(el('span', 'bl-rs-w', row.sub))
+      if (row.sub && row.state) sub.append(' · ')
+      if (row.state) sub.append(el('span', 'bl-rs-st', row.state))
+      names.append(sub)
+    }
+    b.append(avatar(row), names)
+    if (row.count > 0) b.append(el('span', 'bl-cnt', row.count > 99 ? '99+' : String(row.count)))
+    return b
+  }
+
+  const itemRow = (row: ItemRow): HTMLElement => {
+    const b = el('button', 'bl-row')
+    b.type = 'button'
+    b.dataset.key = row.key
+    b.dataset.kind = 'item'
+    const a = el('span', 'bl-av item')
+    a.setAttribute('aria-hidden', 'true')
+    a.append(glyphOf(row.icon, 'squares-four'))
+    const names = el('span', 'bl-rn')
+    names.append(el('span', 'bl-rt', row.title))
+    b.append(a, names)
+    return b
+  }
+
+  const heading = (text: string): HTMLElement => { const h = el('h2', 'bl-h', text); return h }
+  const line = (text: string, cls = 'bl-note'): HTMLElement => el('p', cls, text)
+
+  /** What the list holds now, in order: each entry with its key, what it says and how to build it. */
+  const wanted = (): { key: string; said: string; build(): HTMLElement }[] => {
+    const out: { key: string; said: string; build(): HTMLElement }[] = []
+    const note = (key: string, text: string): void => { out.push({ key, said: text, build: () => line(text) }) }
+    const chats = up?.chats
+    if (!chats) return out
+    if (tab === 'items') {
+      const rows = itemRowsOf(chats.catalog)
+      if (rows.length === 0) note('n:items', chats.loaded ? TEXT.noItems : TEXT.loading)
+      for (const r of rows) out.push({ key: r.key, said: JSON.stringify(r), build: () => itemRow(r) })
+      return out
+    }
+    if (chats.problem === 'no-scope') { note('n:scope', TEXT.noScope); return out }
+    const l = chats.list
+    if (!l) { note('n:load', chats.problem === 'failed' ? TEXT.failed : TEXT.loading); return out }
+    const rows = conversationRows(l, chats.catalog)
+    if (rows.directs.length + rows.rooms.length === 0) { note('n:none', TEXT.noChats); return out }
+    const section = (key: string, title: string, list2: ConvRow[], more: number): void => {
+      if (list2.length === 0) return
+      out.push({ key: `h:${key}`, said: title, build: () => heading(title) })
+      for (const r of list2) out.push({ key: r.key, said: JSON.stringify(r), build: () => convRow(r) })
+      if (more > 0) note(`m:${key}`, TEXT.more(more))
+    }
+    section('agents', TEXT.agents, rows.directs, l.directsMore)
+    section('rooms', TEXT.rooms, rows.rooms, l.roomsMore)
+    return out
+  }
+
+  /** The list follows what was read: a row is built only when what it says changed, and moved only when its place did. */
+  const paintList = (): void => {
+    if (layout === 'phone' && detail) { listStale = true; return }
+    listStale = false
+    const want = wanted()
+    const keep = new Set(want.map(w => w.key))
+    for (const [key, d] of drawn) if (!keep.has(key)) { d.element.remove(); drawn.delete(key) }
+    let at: Element | null = list.firstElementChild
+    for (const w of want) {
+      let d = drawn.get(w.key)
+      if (!d || d.said !== w.said) {
+        const fresh = w.build()
+        rowsBuilt++
+        if (d) { if (at === d.element) at = d.element.nextElementSibling; d.element.remove() }
+        d = { element: fresh, said: w.said }
+        drawn.set(w.key, d)
+        list.insertBefore(fresh, at)
+      } else if (d.element !== at) list.insertBefore(d.element, at)
+      else at = at.nextElementSibling
+    }
+    paintCurrent()
+    const calls = up?.chats.list ? up.chats.list.directs.filter(d => d.state === 'asks').length + up.chats.list.rooms.filter(r => r.toMe > 0).length : 0
+    const said = calls > 0 ? String(calls) : ''
+    if (callsBadge.textContent !== said) callsBadge.textContent = said
+    if (callsBadge.hidden !== (calls === 0)) callsBadge.hidden = calls === 0
+  }
+
+  /** The row of what is open is marked (the tablet shows both). */
+  const paintCurrent = (): void => {
+    const key = detail ? openKey(detail.open) : ''
+    for (const [k, d] of drawn) {
+      const on = k === key
+      if (on) { if (d.element.getAttribute('aria-current') !== 'true') d.element.setAttribute('aria-current', 'true') } else if (d.element.hasAttribute('aria-current')) d.element.removeAttribute('aria-current')
+    }
+  }
+
+  /** The head of what is open: its mark, its name and one line about now, from the lists as they are. */
+  const paintHead = (): void => {
+    const d = detail
+    if (dhead.hidden !== !d) dhead.hidden = !d
+    if (dbody.hidden !== !d) dbody.hidden = !d
+    if (empty.hidden !== !!d) empty.hidden = !!d
+    set(main, 'kind', d?.open.kind ?? 'none')
+    if (!d) return
+    const chats = up?.chats
+    let title = ''
+    let sub = ''
+    let mark: HTMLElement | undefined
+    if (d.open.kind === 'item') {
+      const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === openKey(d.open))
+      title = row?.title ?? TEXT.items
+    } else {
+      const rows = chats?.list ? conversationRows(chats.list, chats.catalog) : undefined
+      const row = (d.open.kind === 'direct' ? rows?.directs : rows?.rooms)?.find(r => r.id === d.open.id)
+      title = row?.name ?? dtitle.textContent ?? ''
+      sub = row ? [row.sub, row.state].filter(Boolean).join(' · ') : d.open.kind === 'direct' && chats?.list ? TEXT.gone : ''
+      if (row) mark = avatar(row)
+    }
+    if (dtitle.textContent !== title) dtitle.textContent = title
+    if (dsub.textContent !== sub) dsub.textContent = sub
+    const said = mark ? `${mark.className}|${mark.textContent}|${mark.style.getPropertyValue('--bl-hue')}` : ''
+    if (dmark.dataset.said !== said) { dmark.dataset.said = said; dmark.replaceChildren(...(mark ? [mark] : [])) }
+  }
+
+  const paintOffline = (): void => {
+    const last = offlineState.lastContactMs
+    const text = `${last === undefined ? '' : `Último contato ${whenOf(last, now())}. `}${retryWords(offlineState.retryInS)}`
+    if (offFine.textContent !== text) offFine.textContent = text
+  }
+
+  const paint = (): void => {
+    frame = 0
+    if (disposed) return
+    const chats = up?.chats
+    if (up) link = chats?.loaded ? 'live' : 'loading'
+    // What is open follows the lists: a room or an item that left closes; a Direto whose agent stopped stays to be read.
+    if (detail && chats && openNow(detail.open, chats.list, itemRowsOf(chats.catalog)) === 'gone') closeDetail(false)
+    paintTop()
+    paintTabs()
+    paintList()
+    paintHead()
+    detail?.direct?.listChanged()
+  }
+  const schedule = (): void => { if (!frame && !disposed) frame = requestAnimationFrame(paint) }
+
+  // ---- opening and closing ---------------------------------------------------------------------------------------------
+
+  const listedState = (id: string) => up?.chats.list?.directs.find(d => d.id === id)?.state
+
+  /** The rooms' kit of this session, made when the first room opens: the marks are read from then on. */
+  const kitOf = (u: Up): RoomKit => {
+    if (u.kit) return u.kit
+    const house = new RemoteHouse(u.session.source)
+    house.agentsWithoutTree = u.agents
+    bindHouseHues(house)
+    const files = remoteFiles(house)
+    const afar = o.talk && o.manage ? new ChannelAfar({ house, manager: o.manage, tier, say }) : undefined
+    const views = createChannelViews(remoteChannelHost(house, {
+      // An agent's name in a room leads to its Direto, when it runs now.
+      quick: id => { if (listedState(id) !== undefined) openDetail({ kind: 'direct', id }) },
+      menu: (x, y, entries) => menu.open(x, y, entries),
+    }, o.talk, files, afar))
+    house.start()
+    u.kit = {
+      house, views,
+      dispose: () => { for (const d of views.disposables) d.dispose(); house.dispose(); files.dispose() },
+    }
+    return u.kit
+  }
+
+  const mountRoom = (u: Up, id: string): Detail => {
+    const kit = kitOf(u)
+    // The channel's view takes its sizes and its phone form from the casing it was drawn for (`.rr` and `.rg` with their
+    // tier): the same two boxes stand around it here, with nothing else of the Regency inside.
+    const wrap = el('div', 'rr bl-rr')
+    const rg = el('div', 'rg')
+    if (!o.manage) rg.dataset.readonly = ''
+    const center = el('div', 'rg-center')
+    const embed = el('div', 'rg-embed')
+    center.append(embed)
+    rg.append(center)
+    wrap.append(rg)
+    wrap.dataset.tier = tier()
+    rg.dataset.tier = tier()
+    dbody.replaceChildren(wrap)
+    const view = kit.views.mountEmbed(embed, id, {})
+    kit.house.openViews.add(id)
+    const extra = o.talk ? mountTalkView({ element: view.element, channelId: id, talker: o.talk, phone: () => layout === 'phone' }) : undefined
+    return {
+      open: { kind: 'room', id }, wrap,
+      dispose: () => { extra?.dispose(); menu.close(); kit.house.openViews.delete(id); view.dispose(); wrap.remove() },
+    }
+  }
+
+  const mountItem = (open: Open): Detail => {
+    const row = itemRowsOf(up?.chats.catalog ?? []).find(r => r.key === openKey(open))
+    const box = el('div', 'bl-soon')
+    const ic = el('span', 'bl-soon-ic')
+    ic.append(glyphOf(row?.icon ?? '', 'squares-four'))
+    box.append(ic, el('h1', '', TEXT.soonTitle), el('p', '', TEXT.soon(row?.title ?? TEXT.items)))
+    dbody.replaceChildren(box)
+    return { open, dispose: () => box.remove() }
+  }
+
+  const mountDirectOf = (u: Up, id: string): Detail => {
+    const place = el('div', 'bl-direct')
+    dbody.replaceChildren(place)
+    const direct = mountDirect(place, {
+      slot: id, session: u.session.live, drafts, onLocked: o.onLocked,
+      name: () => u.chats.list?.directs.find(d => d.id === id)?.name ?? '',
+      listed: () => listedState(id),
+    })
+    return { open: { kind: 'direct', id }, direct, dispose: () => { direct.dispose(); place.remove() } }
+  }
+
+  function openDetail(open: Open): void {
+    const u = up
+    if (!u || disposed) return
+    if (detail && openKey(detail.open) === openKey(open)) return
+    const had = detail !== undefined
+    detail?.dispose()
+    detail = open.kind === 'direct' ? mountDirectOf(u, open.id) : open.kind === 'room' ? mountRoom(u, open.id) : mountItem(open)
+    // The phone's back gesture (and the browser's) closes what is open instead of leaving the app.
+    if (!had && !pushed) { try { history.pushState({ bolso: 'detail' }, '') ; pushed = true } catch { /* no history here */ } }
+    paintTop()
+    paintHead()
+    paintCurrent()
+  }
+
+  /** Closes what is open. `fromHistory`: the entry this page pushed is already gone. */
+  function closeDetail(fromHistory: boolean): void {
+    if (!detail) return
+    detail.dispose()
+    detail = undefined
+    dbody.replaceChildren()
+    if (pushed && !fromHistory) { pushed = false; try { history.back() } catch { /* no history here */ } } else if (fromHistory) pushed = false
+    paintTop()
+    paintHead()
+    if (listStale) paintList()
+    else paintCurrent()
+  }
+
+  list.addEventListener('click', ev => {
+    const b = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.bl-row') : null
+    const key = b?.dataset.key
+    const kind = b?.dataset.kind
+    if (!key || (kind !== 'direct' && kind !== 'room' && kind !== 'item')) return
+    openDetail({ kind, id: key.slice(kind === 'room' ? 5 : kind.length + 1) })
+  })
+  back.addEventListener('click', () => closeDetail(false))
+  // Landing on the entry this page pushed is no way back (a close and an open crossed): only the entry under it closes.
+  const onPop = (ev: PopStateEvent): void => {
+    const at = ev.state as { bolso?: unknown } | null
+    if (detail && pushed && at?.bolso !== 'detail') closeDetail(true)
+  }
+  window.addEventListener('popstate', onPop)
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || ev.defaultPrevented || !detail || menu.isOpen()) return
+    // Esc in a box that holds text is the box's (it never throws the conversation away).
+    if (ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLInputElement) return
+    closeDetail(false)
+  }
+  shell.addEventListener('keydown', onKey)
+
+  // ---- the session -----------------------------------------------------------------------------------------------------
+
+  const endSession = (): void => {
+    const u = up
+    if (!u) return
+    detail?.dispose()
+    detail = undefined
+    dbody.replaceChildren()
+    up = undefined
+    u.dispose()
+  }
+
+  /** What was open when a session ended opens again with the next one (the link came back under the same screen). */
+  let reopen: Open | undefined
+  let lastAfar = 'null'
+
+  const online = (session: BolsoSession): void => {
+    if (disposed) return
+    reopen = detail?.open ?? reopen
+    endSession()
+    offlineState = {}
+    off.hidden = true
+    body.hidden = false
+    const chats = createChats(session.live, { onLocked: o.onLocked, ...(o.onContact ? { onContact: o.onContact } : {}) })
+    let agentsOf: Chats | undefined
+    let agents: AgentRef[] = []
+    const u: Up = {
+      session, chats, kit: undefined,
+      agents: () => {
+        const l = chats.list
+        if (l !== agentsOf) { agentsOf = l; agents = (l?.directs ?? []).map(d => ({ id: d.id, kind: d.engine, name: d.name })) }
+        return agents
+      },
+      dispose: () => { sub.dispose(); chats.dispose(); u.kit?.dispose() },
+    }
+    const sub = chats.onChange(schedule)
+    up = u
+    link = 'loading'
+    chats.start()
+    if (reopen) { const again = reopen; reopen = undefined; openDetail(again) }
+    paint()
+  }
+
+  const offline = (state: OfflineState): void => {
+    if (disposed) return
+    reopen = detail?.open ?? reopen
+    endSession()
+    offlineState = state
+    link = 'offline'
+    for (const d of drawn.values()) d.element.remove()
+    drawn.clear()
+    body.hidden = true
+    off.hidden = false
+    paintTop()
+    paintHead()
+    paintOffline()
+  }
+
+  // What the device may do in a room came (or changed) with the session's scopes: the open views read again.
+  if (o.manage) {
+    o.manage.onChange = () => {
+      const afar = JSON.stringify(channelAfarOf(o.manage!.caps) ?? null)
+      if (afar === lastAfar) return
+      lastAfar = afar
+      up?.kit?.house.touchViews()
+    }
+  }
+
+  // ---- the size of the screen ------------------------------------------------------------------------------------------
+
+  // The observer hands the width: nothing is measured here.
+  const ro = new ResizeObserver(entries => {
+    const w = entries[0]?.contentRect.width
+    if (w === undefined || w === 0) return
+    const next = layoutOf(w)
+    if (next === layout) return
+    layout = next
+    menu.close()
+    if (detail?.wrap) { detail.wrap.dataset.tier = tier(); const rg = detail.wrap.firstElementChild; if (rg instanceof HTMLElement) rg.dataset.tier = tier() }
+    paintTop()
+    if (listStale || layout === 'tablet') paintList()
+  })
+  ro.observe(shell)
+  // The phone's virtual keyboard: the shell takes the height that is left, so the box stays right above the keys.
+  const vv = window.visualViewport
+  const onViewport = (): void => {
+    if (!vv) return
+    const kb = window.innerHeight - vv.height > KEYBOARD_PX
+    if (kb) { shell.style.setProperty('--bl-vvh', `${Math.round(vv.height)}px`); set(shell, 'kb', 'up') } else if (shell.dataset.kb !== undefined) { shell.style.removeProperty('--bl-vvh'); delete shell.dataset.kb }
+  }
+  vv?.addEventListener('resize', onViewport)
+
+  paintPush?.()
+  paintTop()
+  paintTabs()
+  paintHead()
+
+  return {
+    element: shell,
+    online,
+    offline,
+    retryIn: seconds => { offlineState = { ...offlineState, retryInS: seconds }; if (link === 'offline') paintOffline() },
+    heard: (evt, b) => (up?.chats.heard(evt, b) ?? false) || (detail?.direct?.heard(evt, b) ?? false),
+    snapshot: () => ({
+      link, layout, tab, pane: detail ? 'detail' : 'list', open: detail ? openKey(detail.open) : undefined,
+      listReads: up?.chats.reads ?? 0, rowsBuilt,
+      ...(detail?.direct ? { direct: detail.direct.probe() } : {}),
+    }),
+    dispose: () => {
+      disposed = true
+      if (frame) cancelAnimationFrame(frame)
+      if (toastTimer) clearTimeout(toastTimer)
+      ro.disconnect()
+      vv?.removeEventListener('resize', onViewport)
+      window.removeEventListener('popstate', onPop)
+      shell.removeEventListener('keydown', onKey)
+      menu.close()
+      setSelectMenu(undefined)
+      endSession()
+      if (o.push) o.push.onChange = () => {}
+      if (o.manage) o.manage.onChange = () => {}
+      shell.remove()
+    },
+  }
+}

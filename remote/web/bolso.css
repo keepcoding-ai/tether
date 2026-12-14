@@ -1,0 +1,176 @@
+/* The pocket app's shell (src/bolso.ts): "Conversas" and "Itens", and what is open. Drawn for the phone first (390 px:
+   one thing on screen at a time, targets of 44 px, the type of the page); the tablet (768 px on) is derived from it by
+   putting the list and what is open side by side, and the desk and the TV follow the tablet (the TV by the page's larger
+   ramp, app.css). The build puts this file LAST: it has the last word over the sheets of the shared screens it hosts
+   (the channel's view inside `.bl-rr`, the Direto's face inside `.bl-direct`). Colours are the app's tokens; the orange
+   (--x-alert) only ever means "needs you". No :has(), nothing animated at rest. */
+
+.app[data-view="home"] { width: 100%; max-width: none; margin: 0; padding: 0; }
+html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg); }
+
+.bl {
+  --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px);
+  --bl-dim: color-mix(in srgb, var(--fg) 72%, var(--bg-2));
+  position: relative; height: 100vh; height: 100dvh; overflow: hidden;
+  display: flex; flex-direction: column;
+  padding-left: var(--sal); padding-right: var(--sar);
+  background: var(--desk-bg); color: var(--fg); font-size: 1rem; line-height: 1.4;
+}
+.bl[data-kb="up"] { height: var(--bl-vvh, 100dvh); }
+.bl [hidden] { display: none !important; }
+.bl-sp { flex: 1 1 auto; min-width: 0; }
+.bl svg.ph { width: 1em; height: 1em; display: inline-block; flex: none; fill: currentColor; }
+
+/* ---- the strip of the house */
+.bl-top { flex: none; display: flex; align-items: center; gap: .5rem; min-height: 3.25rem; padding: calc(var(--sat) + .25rem) .5rem .25rem; }
+.bl-brand, .bl-ib {
+  flex: none; display: inline-grid; place-items: center; width: var(--target); height: var(--target); padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--fg); font: inherit; font-size: 1.25rem; cursor: pointer;
+}
+.bl-brand { color: var(--accent); }
+@media (hover: hover) { :is(button.bl-brand, .bl-ib, .bl-row):hover { background: var(--bg-hover); } }
+:is(button.bl-brand, .bl-ib, .bl-row, .bl-tab, .bl-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bl-push[data-state="on"] { color: var(--accent); }
+.bl-house { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.bl-house-n { font-size: 1.0625rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-where { display: flex; align-items: center; gap: .375rem; font-size: .8125rem; color: var(--bl-dim); }
+.bl-dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--bl-dim); }
+.bl-dot.ok { background: var(--ok); }
+.bl-dot.err { background: var(--err); }
+
+/* ---- the two places */
+.bl-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.bl-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.bl-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: var(--frame-bg); }
+/* The phone: the list, or what is open (which then takes the strip's place too). */
+.bl[data-layout="phone"][data-pane="list"] .bl-main,
+.bl[data-layout="phone"][data-pane="detail"] :is(.bl-side, .bl-top) { display: none; }
+
+/* ---- the list */
+.bl-tabs { flex: none; display: flex; gap: .25rem; padding: .25rem .75rem .5rem; }
+.bl-tab {
+  flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-height: var(--target);
+  padding: 0 .75rem; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--bl-dim);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.bl-tab[aria-selected="true"] { background: var(--bg-3); border-color: var(--border); color: var(--fg); }
+.bl-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 .5rem calc(var(--sab) + 1rem); scrollbar-width: thin; }
+.bl-h { margin: .75rem .5rem .25rem; font-size: .8125rem; font-weight: 600; letter-spacing: .02em; color: var(--bl-dim); }
+.bl-note { margin: 1rem .5rem; color: var(--bl-dim); }
+.bl-row {
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.75rem; padding: .5rem;
+  border: 0; border-radius: var(--radius); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+}
+.bl-row[aria-current="true"] { background: var(--bg-3); }
+.bl-row:disabled { opacity: .6; cursor: default; }
+.bl-av {
+  flex: none; display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%;
+  background: var(--bg-3); color: var(--fg); font-size: 1.125rem; font-weight: 650; text-transform: uppercase;
+}
+.bl-av.direct { background: hsl(var(--bl-hue, 220) 46% 38%); color: #fff; }
+.bl-av.room { color: var(--bl-dim); }
+.bl-av.item { color: var(--accent); font-size: 1.375rem; }
+.bl-rn { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
+.bl-rt { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-rs { font-size: .875rem; color: var(--bl-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-row[data-calls] .bl-rs-st { color: color-mix(in srgb, var(--x-alert) 62%, var(--fg)); font-weight: 600; }
+.bl-row[data-calls] .bl-rt::after { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-left: .5rem; border-radius: 50%; background: var(--x-alert); vertical-align: middle; }
+.bl-cnt {
+  flex: none; min-width: 1.375rem; height: 1.375rem; padding: 0 .375rem; border-radius: 999px; background: var(--x-alert);
+  color: var(--x-alert-foreground); font-size: .75rem; font-weight: 700; line-height: 1.375rem; text-align: center;
+}
+.bl-row:not([data-calls]) > .bl-cnt { background: var(--bg-3); color: var(--bl-dim); }
+
+/* ---- what is open */
+.bl-pick { margin: auto; padding: 2rem; color: var(--bl-dim); text-align: center; }
+.bl-dh { flex: none; display: flex; align-items: center; gap: .5rem; min-height: 3.25rem; padding: calc(var(--sat) + .25rem) .5rem .25rem; border-bottom: 1px solid var(--border); background: var(--desk-bg); }
+.bl-dmark { flex: none; display: inline-flex; }
+.bl-dmark .bl-av { width: 2.25rem; height: 2.25rem; font-size: 1rem; }
+.bl-dn { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.bl-dt { font-size: 1.0625rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-ds { font-size: .8125rem; color: var(--bl-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-ds:empty { display: none; }
+.bl-dbody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.bl-soon { margin: auto; padding: 2rem; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; color: var(--bl-dim); }
+.bl-soon h1 { color: var(--fg); font-size: 1.25rem; }
+.bl-soon p { margin: 0; }
+.bl-soon-ic { font-size: 2.5rem; color: var(--accent); }
+
+/* ---- the Direto: the app's face (extensions/for-agents/renderer/direct.css), at the size of a hand */
+.bl-direct { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bl-direct .fa-direct { font: inherit; font-size: .9375rem; }
+/* The head of the PC's face names the agent and leads to its terminal: here the shell's own head does the first, and
+   there is no terminal to go to. */
+.bl-direct :is(.fa-dr-head, .fa-dr-degraded .fa-dr-back) { display: none; }
+.bl-direct .fa-dr-list { padding: .75rem; gap: .5rem; scrollbar-width: thin; overscroll-behavior: contain; }
+.bl-direct .fa-dr-edge { font-size: .8125rem; }
+/* A row keeps its height when the list is longer than the screen (a line of activity hides its overflow, and would shrink to nothing). */
+.bl-direct .fa-dr-list > * { flex: none; }
+.bl-direct .fa-dr-bubble { max-width: min(78ch, 86%); padding: .5rem .75rem; border-radius: 1rem; }
+.bl-direct .fa-dr-row.me .fa-dr-bubble { border-bottom-right-radius: .25rem; }
+.bl-direct .fa-dr-row.agent .fa-dr-bubble { border-bottom-left-radius: .25rem; }
+.bl-direct .fa-dr-bubble.md pre, .bl-direct .fa-dr-bubble.md code { font-size: .8125rem; }
+.bl-direct .fa-dr-act { font-size: .8125rem; white-space: normal; overflow-wrap: anywhere; }
+.bl-direct .fa-dr-detail { font-size: .8125rem; }
+.bl-direct .fa-dr-card { margin: 0 .75rem .5rem; padding: .75rem; border-radius: var(--radius); }
+.bl-direct .fa-dr-card-kind { font-size: .8125rem; }
+.bl-direct .fa-dr-card-text { font-size: .8125rem; }
+.bl-direct .fa-dr-card-opts { gap: .5rem; margin-top: .625rem; }
+.bl-direct .fa-dr-opt { min-height: var(--target); padding: 0 1rem; border-radius: var(--radius); font: inherit; font-weight: 600; }
+.bl-direct .fa-dr-note { margin: 0 .75rem .375rem; font-size: .875rem; }
+.bl-direct .fa-dr-compose { padding: .5rem .5rem calc(var(--sab) + .5rem); gap: .5rem; background: var(--desk-bg); }
+.bl[data-kb="up"] .bl-direct .fa-dr-compose { padding-bottom: .5rem; }
+/* 16 px in the box: a phone's browser zooms into a smaller field. */
+.bl-direct .fa-dr-box { min-height: var(--target); max-height: 30vh; resize: none; padding: .625rem .75rem; border-radius: 1.25rem; font: inherit; font-size: 1rem; line-height: 1.35; }
+.bl-direct .fa-dr-send { min-height: var(--target); padding: 0 1rem; border-radius: 1.25rem; font: inherit; font-weight: 600; }
+.bl-link { color: var(--accent); overflow-wrap: anywhere; }
+
+/* "pensando…": drawn only while the agent works, and only while the Direto is on screen. */
+.bl-think { flex: none; display: flex; align-items: center; gap: .25rem; padding: .25rem 1rem .5rem; font-size: .875rem; color: var(--bl-dim); }
+.bl-think-dot { width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; opacity: .45; }
+.bl-think-t { margin-left: .25rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .bl-think-dot { animation: bl-think 1.2s ease-in-out infinite; }
+  .bl-think-dot:nth-child(2) { animation-delay: .2s; }
+  .bl-think-dot:nth-child(3) { animation-delay: .4s; }
+}
+@keyframes bl-think { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+
+/* ---- a room: the channel's view inside the two boxes its sheets were written for (regency.css `.rr`, `.rg`), here with
+   nothing else of that casing: both lose their own page-sized layout and fill what is open. */
+.bl-rr.rr { position: relative; flex: 1 1 auto; min-height: 0; height: auto; display: flex; flex-direction: column; padding: 0; background: var(--frame-bg); }
+.bl-rr > .rg { flex: 1 1 auto; min-height: 0; height: auto; display: flex; flex-direction: column; grid-template-columns: none; grid-template-rows: none; }
+.bl-rr > .rg > .rg-center { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border: 0; }
+.bl-rr > .rg > .rg-center > .rg-embed { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
+.bl:not([data-kb="up"]) .bl-rr { padding-bottom: var(--sab); }
+
+/* ---- offline, and the brief notice of an act */
+.bl-off { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; padding: 1.5rem; }
+.bl-off-in { margin: auto; max-width: 28rem; display: flex; flex-direction: column; gap: .75rem; }
+.bl-off-in p { margin: 0; }
+.bl-off-ic { font-size: 2.5rem; color: var(--bl-dim); }
+.bl-off-fine { display: flex; align-items: center; gap: .5rem; color: var(--bl-dim); font-size: .9375rem; }
+.bl-off-kept { color: var(--bl-dim); font-size: .875rem; }
+.bl-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: var(--target); padding: 0 1.25rem;
+  border: 0; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer;
+}
+.bl-toast {
+  position: absolute; z-index: 5; left: 1rem; right: 1rem; bottom: calc(var(--sab) + 5rem); margin: 0 auto; max-width: 30rem;
+  padding: .625rem .875rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--bg-3); color: var(--fg);
+  font-size: .9375rem; box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+}
+
+/* ---- tablet and up: the list at the left, what is open at the right; the way back is the list itself */
+.bl[data-layout="tablet"] .bl-side { flex: none; width: clamp(18rem, 32vw, 24rem); border-right: 1px solid var(--border); }
+.bl[data-layout="tablet"] .bl-back { display: none; }
+/* A room's own bar names it and holds its gestures: beside the list, the shell's head would only say it twice. */
+.bl[data-layout="tablet"] .bl-main[data-kind="room"] > .bl-dh { display: none; }
+.bl[data-layout="tablet"] .bl-top { border-bottom: 1px solid var(--border); padding-left: .75rem; padding-right: .75rem; }
+.bl[data-layout="tablet"] .bl-dh { padding-top: .25rem; padding-left: 1rem; }
+.bl[data-layout="tablet"] .bl-tabs { padding-top: .5rem; }
+.bl[data-layout="tablet"] .bl-direct .fa-dr-list { padding: 1rem 1.25rem; }
+.bl[data-layout="tablet"] .bl-direct .fa-dr-compose { padding: .625rem 1rem calc(var(--sab) + .625rem); }
+.bl[data-layout="tablet"] .bl-direct .fa-dr-card { margin: 0 1.25rem .625rem; }
+.bl[data-layout="tablet"] .bl-off-in { align-items: flex-start; }

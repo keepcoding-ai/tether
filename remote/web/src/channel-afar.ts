@@ -43,7 +43,7 @@ export interface ChannelAfarHost {
  * A device with `channels` but no tree: 'no-scope' would say it may not do this at all, which is not the case. The tree is
  * missing for three causes (no `regency:read`, too large, or not arrived yet), so the words blame none of them.
  */
-const NO_TREE_TEXT = 'Este aparelho não está recebendo a lista da Regência. Sem ela, não dá para ver nem mudar os favoritos.'
+const NO_TREE_TEXT = 'Os favoritos ainda não chegam a este app: não dá para ver nem mudar daqui.'
 
 export type StarOutcome = { ok: true } | { refusal: string }
 

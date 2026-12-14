@@ -1,7 +1,8 @@
-// The remote web client (RR1 step 1.5, RR3 step 3.4c): pair this device with a tether, keep its keys, and show the
-// house's Regency, reading only, live. Once the session is unlocked (and the offer to protect the device is over), the
-// screen is the Regency (regency.ts) over the session's source (source.ts); while the house is out of reach, the same
-// casing shows only "offline", with the last contact and "Tentar agora". Nothing of the house is written to the device:
+// The remote web client (RR1 step 1.5; tether de bolso M5): pair this device with a tether, keep its keys, and open the
+// house on its conversations. Once the session is unlocked (and the offer to protect the device is over), the screen is
+// the pocket app's shell (bolso.ts): "Conversas" (the agents' Diretos and the rooms) and "Itens", over the session; the
+// Regency's tree is never read. While the house is out of reach, the same shell shows only "offline", with the last
+// contact and "Tentar agora". Nothing of the house is written to the device:
 // the keys and the record of the pairing are, and nothing else. The relay of this origin comes from `<meta name="tether-relay">`, written by the build; a QR
 // link (`#pair=`) must name the same relay. Order of a visit: self-test of the crypto, then the stored house (reconnect
 // without pairing) or the pairing screen. Reconnection after a cut retries with backoff; nothing polls the house.
@@ -13,9 +14,8 @@ import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
 import { createPush } from './push.ts'
 import { createManager, type Manager } from './manage.ts'
-import { createPeeker, type Peeker } from './peek.ts'
 import { biometricsAvailable, elevate, proveAct, registerPresence, registrationOf, withPresence } from './presence.ts'
-import { mountRegency, type RemoteRegency } from './regency.ts'
+import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
 import {
@@ -25,7 +25,6 @@ import {
 import { signOut, SIGN_OUT_TEXT } from './sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from './store.ts'
 import { watchUpdates } from './update.ts'
-import { paramsOfUrlState, parseUrlState, urlStateOf, writeUrlState } from './url-state.ts'
 
 const root = document.getElementById('app') as HTMLElement
 const relayUrl = document.querySelector<HTMLMetaElement>('meta[name="tether-relay"]')?.content ?? ''
@@ -44,7 +43,7 @@ type View =
   | { s: 'pair-failed'; kind: 'refused' | 'expired' | 'not-confirmed' | 'cut' }
   | { s: 'connecting' }
   | { s: 'list'; notice?: string; problem?: string }
-  | { s: 'regency' }
+  | { s: 'home' }
   | { s: 'offline' | 'hard' }
   | { s: 'idle' }
   | { s: 'elsewhere' }
@@ -65,9 +64,9 @@ let regChallenge: Uint8Array = new Uint8Array(0)
 let guard: Guard = { s: 'read-only' }
 let lock: Lock | undefined
 const retry = { attempt: 0, timer: 0 as ReturnType<typeof setTimeout> | 0, atMs: 0 }
-/** The Regency's casing, while the screen is the Regency or its "offline" notice. */
-let regency: RemoteRegency | undefined
-/** The source over the session the Regency reads now; one per session. */
+/** The pocket app's shell, while the screen is the house or its "offline" notice. */
+let home: Bolso | undefined
+/** The channels' source over the session the shell reads now; one per session. */
 let source: { live: Live; src: SessionSource } | undefined
 /** When the house last answered, on this device's clock (memory only: the offline notice says it). */
 let lastContactMs: number | undefined
@@ -77,7 +76,7 @@ let holdsHouse = true
 
 const TITLE: Record<View['s'], string> = {
   pair: 'Parear', 'pair-wait': 'Parear', 'pair-failed': 'Parear', connecting: 'Conectando', list: 'Esperam você',
-  regency: 'Regência', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', unsupported: 'Navegador sem suporte',
+  home: 'Conversas', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', unsupported: 'Navegador sem suporte',
 }
 
 function dropSource(): void {
@@ -85,28 +84,7 @@ function dropSource(): void {
   source = undefined
   talker?.detach()
   manager?.detach()
-  peeker?.detach()
   devicePush.detach()
-}
-
-/**
- * "Espiar" (RR6, peek.ts), for the house this device knows: one per record, like the manager, whose scopes and elevation
- * window it uses. Only a device with a presence credential peeks (E-8).
- */
-let peeker: Peeker | undefined
-let peekerOf = ''
-
-function peekerFor(rec: HouseRecord | undefined): Peeker | undefined {
-  if (!rec?.credentialId) return undefined
-  if (peeker && peekerOf === rec.id) return peeker
-  peeker?.run?.close()
-  peekerOf = rec.id
-  peeker = createPeeker({
-    window: () => manager?.window() ?? Promise.resolve({ ok: false, fail: 'cut' }),
-    canType: () => manager?.peek.write === true,
-    onLocked: () => { if (live) locked(live) },
-  })
-  return peeker
 }
 
 /**
@@ -133,7 +111,7 @@ function managerFor(rec: HouseRecord | undefined): Manager | undefined {
   return manager
 }
 
-/** "Avisos neste aparelho" (push.ts): one per page; the session it reads is the Regency's. */
+/** "Avisos neste aparelho" (push.ts): one per page; the session it reads is the shell's. */
 const devicePush = createPush()
 const VISIBLE = opByName('session.visible')!.code
 
@@ -167,22 +145,21 @@ async function lockHere(): Promise<void> {
   if (!l || lock) return
   talker?.detach()
   manager?.detach()
-  peeker?.detach()
   const r = await l.request(LOCK, {}, { mutates: true })
   if (live !== l) return
-  if (r.status === RES_STATUS.ok) { lock = { busy: false }; show({ s: 'list' }) } else if (!l.ended) { talker?.attach(l); manager?.attach(l); peeker?.attach(l) }
+  if (r.status === RES_STATUS.ok) { lock = { busy: false }; show({ s: 'list' }) } else if (!l.ended) { talker?.attach(l); manager?.attach(l) }
 }
 
 function show(v: View): void {
-  // The casing lives through "Regência" and "offline"; any other screen lets it go, and what it read with it.
-  if (v.s !== 'regency' && !(v.s === 'offline' && record)) {
+  // The shell lives through the house's screen and "offline"; any other screen lets it go, and what it read with it.
+  if (v.s !== 'home' && !(v.s === 'offline' && record)) {
     dropSource()
-    regency?.dispose()
-    regency = undefined
+    home?.dispose()
+    home = undefined
   }
   view = v
   root.dataset.view = v.s
-  // The page's ground follows the screen (app.css): the Regency's strip and the system's bars share one colour.
+  // The page's ground follows the screen (bolso.css): the shell's strip and the system's bars share one colour.
   document.documentElement.dataset.view = v.s
   document.title = `${TITLE[v.s]} · Tether`
   render()
@@ -211,19 +188,19 @@ function render(): void {
         ...(record ? { onSignOut: () => { if (confirm(`${SIGN_OUT_TEXT.action}?\n\n${SIGN_OUT_TEXT.lead(record?.houseName ?? '')}`)) void signOutHere() } } : {}),
       }))
       return
-    case 'regency': {
+    case 'home': {
       const r = casing()
       const l = live
       if (l && source?.live !== l) {
         dropSource()
-        const src = sessionSource(l, { onLocked: () => locked(l), onContact: () => { lastContactMs = Date.now() } })
+        // The channels' readings alone: the pocket app never asks for the Regency's tree.
+        const src = sessionSource(l, { tree: false, onLocked: () => locked(l), onContact: () => { lastContactMs = Date.now() } })
         source = { live: l, src }
-        r.online(src)
+        r.online({ live: l, source: src })
         // Unlocked and on screen: what waited to be said goes now, with its own actId.
         const t = talkerFor(record)
         t?.attach(l)
         managerFor(record)?.attach(l)
-        peekerFor(record)?.attach(l)
         if (t) devicePush.attach(l)
       }
       return
@@ -300,30 +277,26 @@ function offerOver(): void {
   else render()
 }
 
-// ---- the Regency ------------------------------------------------------------------------------------------------------
+// ---- the house's screen -------------------------------------------------------------------------------------------------
 
-function casing(): RemoteRegency {
+function casing(): Bolso {
   const talk = talkerFor(record)
-  regency ??= mountRegency(root, {
+  home ??= mountBolso(root, {
     houseName: record?.houseName ?? '', onRetry: retryNow, onSignOut: () => void signOutHere(),
+    onLocked: () => { if (live) locked(live) }, onContact: () => { lastContactMs = Date.now() },
     ...(talk ? { talk, onLock: () => void lockHere(), push: devicePush } : {}),
-    ...(talk && managerFor(record) ? { manage: managerFor(record)!, ...(peekerFor(record) ? { peek: peekerFor(record)! } : {}) } : {}),
-    layout: {
-      initial: paramsOfUrlState(parseUrlState(location.search)),
-      changed: l => writeUrlState(location, history, urlStateOf(l)),
-      tabAsked: () => parseUrlState(location.search).narrowTab !== undefined,
-    },
+    ...(talk && managerFor(record) ? { manage: managerFor(record)! } : {}),
   })
-  return regency
+  return home
 }
 
 /**
- * The session is open and unlocked: the screen is the Regency. While the offer to protect this device is open (right after
+ * The session is open and unlocked: the screen is the house's ("Conversas"). While the offer to protect this device is open (right after
  * pairing, for the registration window), the list stays, with the offer: it is the one moment the device may take it.
  */
 function enter(notice?: string): void {
   if (guard.s === 'offer' || guard.s === 'registering') show({ s: 'list', ...(notice ? { notice } : {}) })
-  else show({ s: 'regency' })
+  else show({ s: 'home' })
 }
 
 /** A reading answered "trancado": the session asks for presence; the unlock panel takes the screen. */
@@ -377,16 +350,15 @@ async function adopt(l: Live, notice?: string): Promise<void> {
   lastContactMs = Date.now()
   l.onEvent = (evt, body) => {
     if (live === l) lastContactMs = Date.now()
-    // A peeked terminal's events (its screen, its close) are the peek's alone.
-    if (live === l && peeker?.heard(evt, body)) return
     if (source?.live === l && source.src.heard(evt, body)) return
+    if (source?.live === l && home?.heard(evt, body)) return
     if (evtByCode(evt)?.name !== 'attention.changed') return
     const w = parseWaiting(body)
     if (!w) return
     list = w
     if (view.s === 'list') show({ s: 'list' })
   }
-  l.onBin = (stream, data) => { if (live === l) { lastContactMs = Date.now(); peeker?.bin(stream, data) } }
+  l.onBin = () => { if (live === l) lastContactMs = Date.now() }
   l.onEnded = (e) => { if (live === l) { live = undefined; lock = undefined; void ended(e) } }
   lock = undefined
   sayVisible(l)
@@ -395,7 +367,7 @@ async function adopt(l: Live, notice?: string): Promise<void> {
 
 /**
  * Subscribes to the list, which also tells whether the session is unlocked. A locked session (status 0x04) asks for
- * presence first: the unlock panel takes its place. Unlocked, the screen is the Regency (with or without the list: a
+ * presence first: the unlock panel takes its place. Unlocked, the screen is the house's (with or without the list: a
  * device without `attention` still reads what its other scopes let it).
  */
 async function watch(l: Live, notice?: string): Promise<void> {
@@ -428,14 +400,13 @@ function claimHouse(o: { afterPair?: boolean } = {}): Promise<void> {
   return lock.started
 }
 
-/** Another window holds the session: this one closes its own, cleanly, and says where the Regency is. */
+/** Another window holds the session: this one closes its own, cleanly, and says where the house is open. */
 function yieldHouse(): void {
   holdsHouse = false
   clearRetry()
   // The other window goes on with what waited to be said (the outbox is the origin's): this one sends nothing more.
   talker?.detach()
   manager?.detach()
-  peeker?.detach()
   const l = live
   live = undefined
   lock = undefined
@@ -516,9 +487,6 @@ function dropHouse(): void {
   manager?.dispose()
   manager = undefined
   managerOf = ''
-  peeker?.run?.close()
-  peeker = undefined
-  peekerOf = ''
   record = undefined
   dropHouseLock()
   list = { items: [], more: 0 }
@@ -536,7 +504,6 @@ async function signOutHere(): Promise<void> {
   clearRetry()
   talker?.detach()
   manager?.detach()
-  peeker?.detach()
   const l = live
   live = undefined
   lock = undefined
@@ -590,7 +557,7 @@ async function boot(): Promise<void> {
 // The countdown and "há quanto tempo" are rewritten in place from memory; no request leaves for them.
 setInterval(() => {
   if (!retry.timer || (view.s !== 'offline' && view.s !== 'hard')) return
-  if (view.s === 'offline' && regency) { regency.retryIn(retryInS()); return }
+  if (view.s === 'offline' && home) { home.retryIn(retryInS()); return }
   const t = root.querySelector('.status-text')
   if (t) t.textContent = retryText(retryInS())
 }, 1_000)

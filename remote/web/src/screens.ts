@@ -120,7 +120,7 @@ export function idleScreen(onConnect: () => void): HTMLElement {
 /** Another window of this browser holds the session with the house (one session per device, see house-lock.ts). */
 export function elsewhereScreen(onUseHere: () => void): HTMLElement {
   return screen('elsewhere',
-    head('A Regência está aberta em outra janela'),
+    head('O Tether está aberto em outra janela'),
     h('p', { class: 'lead' }, 'Este aparelho conversa com a máquina por uma janela de cada vez. Se você fechar a outra, esta assume sozinha.'),
     button('Usar aqui', onUseHere),
   )

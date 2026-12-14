@@ -29,6 +29,11 @@ export interface SessionSourceOptions {
   onLocked?: () => void
   /** The house answered: it was seen alive now. */
   onContact?: () => void
+  /**
+   * `false`: the Regency's tree is never asked (the pocket app reads the chats, not the tree). `tree()` then refuses as
+   * `no-scope` without a request, and the house stands on the channels' marks alone.
+   */
+  tree?: boolean
 }
 
 export interface SessionSource extends RemoteSource {
@@ -249,7 +254,7 @@ export function sessionSource(session: SourceSession, o: SessionSourceOptions = 
   }
 
   return {
-    tree: () => treeLane.run(readTree),
+    tree: () => (o.tree === false ? Promise.reject(new SourceRefused('no-scope')) : treeLane.run(readTree)),
     marks: () => marksLane.run(async () => marksOf(await ask(OP.marks, {}))),
     page: (channel, before) => {
       if (disposed) return Promise.reject(gone())

@@ -6,7 +6,8 @@
 //   app.css     one sheet, in this order: the app's tokens (app/renderer/tokens.css) and its 12 hues (app/shared/palette.ts),
 //               the client's own screens (app.css), what the shared screen takes from the app's sheet (shell.css), the
 //               tether's select (app/renderer/select.css), the shared screen's own two sheets as they are (channels.css, regency.css), xterm's sheet, and the Regency's
-//               casing on the web (regency.css)
+//               casing on the web (regency.css), the Direto's face (extensions/for-agents/renderer/direct.css) and the
+//               pocket app's shell (bolso.css). The Regency's sheets stay: the channel's view on the web is sized by them.
 //   index.html  the template with the relay written into <meta name="tether-relay"> and the CSP's connect-src
 //   manifest.webmanifest, icons/  what makes it installable (icons.mjs draws the PNGs)
 //   sw.js       the service worker of the shell: the list of the files above, a version (the hash of their bytes) and,
@@ -77,6 +78,9 @@ const SHEETS = [
   // The terminal's own sheet (the screen of "Espiar"); the web's casing of it comes after, in regency.css.
   join(repoRoot, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
   join(here, 'regency.css'),
+  // The Direto's face (the app's own sheet), then the pocket app's shell, which has the last word.
+  join(repoRoot, 'extensions', 'for-agents', 'renderer', 'direct.css'),
+  join(here, 'bolso.css'),
 ]
 const css = SHEETS.map((p) => (p === undefined ? paletteCss() : readFileSync(p, 'utf8'))).join('\n')
 // The page's CSP has no `img-src data:` and no font or sheet from elsewhere: a sheet that asks for one would break silently.
