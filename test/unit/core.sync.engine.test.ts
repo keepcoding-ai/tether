@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { Profile } from '../../src/core/profile.ts'
-import { createSyncEngine, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { createSyncEngine, outsideExtensions, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
 import { KEYRING_FILE, setPassphrase, unlockPassphrase } from '../../src/core/sync/keyring.ts'
 import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
 import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
@@ -795,5 +795,69 @@ describe('sync engine: the passphrase of the sync', () => {
     assert.equal(pane(c, 'w2')?.params.url, B_URL)
     assert.equal(pane(c, 'w2')?.title, 'Painel B')
     for (const [path, text] of remote.files) assert.ok(!text.includes(PASS) && !/tsk1:/.test(text), `nothing in clear in ${path}`)
+  })
+})
+
+// ---- the on/off choice of an extension from outside stays on its machine -----------------------------------------
+
+describe('sync engine: choices of extensions from outside', () => {
+  const entry = (id: string): Record<string, unknown> => ({ id, version: '1', displayName: id, hosts: ['main'], paneTypes: [], digest: 'b'.repeat(16), source: 'C:/x', installedAt: '', files: { 'manifest.json': 'a'.repeat(64) } })
+  const registry = (m: Machine, text: string): void => put(m.home, 'extensions/installed.json', text)
+  const chosen = (m: Machine, key: 'enabled' | 'disabled' = 'enabled'): unknown => (m.work.settings.extensions as Record<string, unknown> | undefined)?.[key]
+  const remoteSettings = (remote: Remote): { extensions?: Record<string, unknown> } => JSON.parse(remote.files.get('settings/settings.json')!)
+
+  test('an old machine that does not know a new product extension sends it back and loses nothing', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const old = machine('old', (d) => fakeProvider(d, remote)) // no registry: no id is from outside
+    a.work.settings = { theme: 'dark', extensions: { enabled: ['note', 'brand-new'] } }
+    await a.engine.connect()
+    await old.engine.connect()
+    assert.deepEqual(chosen(old), ['note', 'brand-new'])
+    old.work.settings = { ...old.work.settings, theme: 'light' }
+    await old.engine.sync()
+    await a.engine.sync()
+    assert.deepEqual(remoteSettings(remote).extensions, { enabled: ['note', 'brand-new'] })
+    assert.deepEqual(chosen(a), ['note', 'brand-new'])
+    assert.equal(a.work.settings.theme, 'light')
+  })
+
+  test('the registry of this machine says who is from outside: its choice never travels, and one that arrives is ignored', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote))
+    const b = machine('b', (d) => fakeProvider(d, remote))
+    registry(a, JSON.stringify({ v: 1, extensions: [entry('pomodoro')] }))
+    registry(b, JSON.stringify({ v: 1, extensions: [entry('pomodoro')] }))
+    a.work.settings = { theme: 'dark', extensions: { enabled: ['note', 'pomodoro'], disabled: ['pomodoro2'] } }
+    b.work.settings = { theme: 'dark', extensions: { disabled: ['pomodoro'] } }
+    await a.engine.connect()
+    assert.deepEqual(remoteSettings(remote).extensions, { enabled: ['note'], disabled: ['pomodoro2'] })
+    await b.engine.connect()
+    assert.deepEqual(chosen(b), ['note'])
+    assert.deepEqual(chosen(b, 'disabled'), ['pomodoro2', 'pomodoro'])
+    // an old machine's copy that carries the id as enabled turns nothing on here
+    remote.files.set('settings/settings.json', JSON.stringify({ theme: 'dark', extensions: { enabled: ['note', 'pomodoro'] } }))
+    remote.version++
+    await b.engine.sync()
+    assert.deepEqual(chosen(b, 'disabled'), ['pomodoro'])
+    assert.equal((chosen(b) as string[]).includes('pomodoro'), false)
+  })
+
+  test('outsideExtensions: installed, removed and failed-with-id are outside, minus the product; no registry, none', () => {
+    const base = join(root, `registry-${++seq}`)
+    const text = JSON.stringify({ v: 1, extensions: [entry('ins'), entry('note'), { id: 'broken' }], removed: [{ id: 'gone', displayName: 'g', version: '1', hosts: ['main'], paneTypes: [], removedAt: '2026-12-01T00:00:00Z' }] })
+    put(base, 'extensions/installed.json', text)
+    const out = outsideExtensions(base, ['note'])
+    assert.deepEqual(['ins', 'note', 'broken', 'gone', 'other'].map(out), [true, false, true, true, false])
+    assert.equal(outsideExtensions(join(base, 'nowhere'), ['note'])('ins'), false)
+  })
+
+  test('a registry that exists but cannot be understood makes every non-product id outside', () => {
+    for (const text of ['{', '{"v":2,"extensions":[]}', '[]']) {
+      const base = join(root, `registry-${++seq}`)
+      put(base, 'extensions/installed.json', text)
+      const out = outsideExtensions(base, ['note'])
+      assert.deepEqual(['note', 'whatever'].map(out), [false, true], text)
+    }
   })
 })
