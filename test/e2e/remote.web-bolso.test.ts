@@ -331,7 +331,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     // Nothing of the Regency: neither its casing nor its pane, and no word of it or of a closed app.
     assert.equal(await page.locator('.rr-top, .rg-tree, .rg-tabbar, .rr-snap').count(), 0)
     assert.doesNotMatch(await text('#app'), /Regência|app fechado|quando o app abrir/i)
-    assert.equal(await page.title(), 'Conversas · Tether')
+    assert.equal(await page.title(), 'Tether')
     await shot('390-1-conversas')
   })
 

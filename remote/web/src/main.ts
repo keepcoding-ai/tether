@@ -8,7 +8,8 @@
 // without pairing) or the pairing screen. Reconnection after a cut retries with backoff; nothing polls the house.
 import { CLOSE, evtByCode, opByName, RES_STATUS, relayUrlAllowed, selfTest } from '../../../src/remote/index.ts'
 import { parseWaiting, waitedFor, type WaitingList } from './attention.ts'
-import { mount } from './dom.ts'
+import { h, mount } from './dom.ts'
+import { entryPlan, type EntryEnv } from './entry-rules.ts'
 import { browserLocks, holdHouse, type HouseLock } from './house-lock.ts'
 import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
@@ -74,9 +75,30 @@ let lastContactMs: number | undefined
 let houseLock: HouseLock | undefined
 let holdsHouse = true
 
-const TITLE: Record<View['s'], string> = {
-  pair: 'Parear', 'pair-wait': 'Parear', 'pair-failed': 'Parear', connecting: 'Conectando', list: 'Esperam você',
+/**
+ * Each screen's name, for who listens to the page. The document's title is always "Tether" (index.html): the iPhone names the
+ * home screen's icon with it. So the name of a new screen goes to a live region of its own, outside the app's root.
+ */
+const SCREEN_NAME: Record<View['s'], string> = {
+  pair: 'Parear este aparelho', 'pair-wait': 'Pareando', 'pair-failed': 'O pareamento não deu certo', connecting: 'Conectando', list: 'Esperam você',
   home: 'Conversas', offline: 'Offline', hard: 'Atenção', idle: 'Sessão fechada', elsewhere: 'Outra janela', unsupported: 'Navegador sem suporte',
+}
+
+const announcer = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-announce': 'screen' })
+document.body.append(announcer)
+
+/** Says the screen's name when the screen changes; a repaint of the same one says nothing. */
+function announce(v: View): void {
+  const name = v.s === 'pair-wait' && v.sas !== undefined ? 'Digite no computador os seis números' : SCREEN_NAME[v.s]
+  if (announcer.textContent !== name) announcer.textContent = name
+}
+
+/** What this device is, for the version of the entry page (entry-rules.ts). */
+function entryEnv(): EntryEnv {
+  return {
+    ua: navigator.userAgent, touchPoints: navigator.maxTouchPoints,
+    installed: matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true,
+  }
 }
 
 function dropSource(): void {
@@ -161,7 +183,7 @@ function show(v: View): void {
   root.dataset.view = v.s
   // The page's ground follows the screen (bolso.css): the shell's strip and the system's bars share one colour.
   document.documentElement.dataset.view = v.s
-  document.title = `${TITLE[v.s]} · Tether`
+  announce(v)
   render()
 }
 
@@ -173,8 +195,10 @@ function render(): void {
   const v = view
   switch (v.s) {
     case 'pair': {
-      mount(root, pairScreen({ ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }) }))
-      root.querySelector<HTMLInputElement>('#pair-code')?.focus()
+      mount(root, pairScreen({ plan: entryPlan(entryEnv(), v.notice), ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }) }))
+      window.scrollTo(0, 0)
+      // The field takes the focus only to mend a code just typed: on arrival the keyboard would cover the page.
+      if (v.notice === 'bad-code') root.querySelector<HTMLInputElement>('#pair-code')?.focus()
       return
     }
     case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas } : {})); return

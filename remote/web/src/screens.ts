@@ -1,31 +1,39 @@
 // The screens of the skeleton, one thing per screen (designed at 390 px; the wider tiers are derived in app.css).
 // Each one is a function of what it shows and of the handlers it calls; nothing here talks to the wire.
+import iconPhone from '@phosphor-icons/core/assets/regular/device-mobile.svg'
+import iconShare from '@phosphor-icons/core/assets/regular/export.svg'
+import iconPlus from '@phosphor-icons/core/assets/regular/plus-square.svg'
+import iconMore from '@phosphor-icons/core/assets/regular/dots-three.svg'
+import logoH from '../../../brand/src/light/logo-h.svg'
+import logoV from '../../../brand/src/light/logo-v.svg'
 import { kindLabel, waitedFor, type WaitingList } from './attention.ts'
 import { h, type Child } from './dom.ts'
 import type { PairFailKind } from './pair.ts'
 import type { PresenceFail } from './presence.ts'
+import { keyboardInset, scrollToShow, type EntryPlan } from './entry-rules.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
+import { svgNode } from './svg-lite.ts'
 
 export type PairNotice = 'bad-code' | 'used-code' | 'unreachable' | 'not-accepted' | 'revoked' | 'pending-failed' | 'signed-out'
 
 const PAIR_NOTICE: Record<PairNotice, { tone: 'ok' | 'warn' | 'err'; text: string }> = {
   'bad-code': { tone: 'warn', text: 'O código tem 15 dígitos. Confira e digite de novo.' },
-  'used-code': { tone: 'warn', text: 'Este código já foi usado. Peça um código novo na máquina.' },
+  'used-code': { tone: 'warn', text: 'Este código já foi usado. Peça um código novo no computador.' },
   unreachable: { tone: 'warn', text: 'Não consegui chegar ao serviço de conexão. Confira a internet e tente de novo.' },
-  'not-accepted': { tone: 'warn', text: 'A máquina não reconheceu este código: ele pode estar errado ou ter expirado, ou a máquina pode estar offline.' },
-  revoked: { tone: 'err', text: 'Este aparelho foi desconectado na máquina. Para usar de novo, pareie outra vez.' },
-  'pending-failed': { tone: 'warn', text: 'O pareamento não se completou na máquina. Peça um código novo.' },
+  'not-accepted': { tone: 'warn', text: 'O computador não reconheceu este código. Ele pode estar errado ou vencido, ou o computador pode estar desligado.' },
+  revoked: { tone: 'err', text: 'Este aparelho foi desconectado no computador. Para usar de novo, pareie outra vez.' },
+  'pending-failed': { tone: 'warn', text: 'O pareamento não se completou no computador. Peça um código novo.' },
   'signed-out': { tone: 'ok', text: 'Você saiu deste aparelho. A chave dele foi apagada daqui; para usar de novo, pareie outra vez.' },
 }
 
 const PAIR_FAIL: Record<Exclude<PairFailKind, PairNotice>, { title: string; text: string }> = {
   refused: {
-    title: 'A máquina recusou o pareamento',
-    text: 'Os números podem ter sido digitados errado, o tempo pode ter acabado ou o pareamento foi cancelado na máquina. Peça um código novo na máquina.',
+    title: 'O computador recusou o pareamento',
+    text: 'Os números podem ter sido digitados errado, o tempo pode ter acabado ou o pareamento foi cancelado no computador. Peça um código novo por lá.',
   },
-  expired: { title: 'O tempo do pareamento acabou', text: 'Peça um código novo na máquina e tente de novo.' },
-  'not-confirmed': { title: 'A máquina não confirmou este pareamento', text: 'Nada foi guardado neste aparelho. Peça um código novo na máquina.' },
-  cut: { title: 'A conexão caiu durante o pareamento', text: 'Este código não vale mais. Peça um código novo na máquina.' },
+  expired: { title: 'O tempo do pareamento acabou', text: 'Peça um código novo no computador e tente de novo.' },
+  'not-confirmed': { title: 'O computador não confirmou este pareamento', text: 'Nada foi guardado neste aparelho. Peça um código novo no computador.' },
+  cut: { title: 'A conexão caiu durante o pareamento', text: 'Este código não vale mais. Peça um código novo no computador.' },
 }
 
 export const isPairNotice = (k: PairFailKind): k is PairFailKind & PairNotice => k in PAIR_NOTICE
@@ -48,7 +56,41 @@ function button(label: string, onClick: () => void, kind: 'primary' | 'quiet' = 
   return b
 }
 
-export function pairScreen(o: { notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
+// ---- the entry: what a device with no pairing sees (entry-rules.ts picks the version; the drawing is in app.css, ".entry") ----
+
+/** The brand's own drawing (brand/src), cropped to its shapes; app.css gives the neutral of each scheme to the dark strokes. */
+function brand(o: { lockup: 'h' | 'v' }): HTMLElement {
+  const svg = svgNode(o.lockup === 'v' ? logoV : logoH)
+  svg.setAttribute('viewBox', o.lockup === 'v' ? '8 14 84 68' : '3 6 95 14')
+  svg.setAttribute('role', 'img')
+  svg.setAttribute('aria-label', 'Tether')
+  const el = h('div', { class: `entry-brand entry-brand--${o.lockup}` })
+  el.append(svg)
+  return el
+}
+
+function icon(text: string): SVGSVGElement {
+  const svg = svgNode(text)
+  svg.setAttribute('class', 'entry-ic')
+  svg.setAttribute('aria-hidden', 'true')
+  return svg
+}
+
+/** A control of another screen, drawn as the thing to look for there. */
+const key = (...children: Child[]): HTMLElement => h('span', { class: 'entry-key' }, ...children)
+
+const steps = (...items: Child[][]): HTMLElement => h('ol', { class: 'entry-steps' }, ...items.map((i) => h('li', {}, h('div', {}, ...i))))
+
+const card = (title: string | undefined, ...children: Child[]): HTMLElement =>
+  h('section', { class: 'entry-card' }, title !== undefined && h('h2', {}, title), ...children)
+
+/** The two clicks on the computer, with the names its buttons have there (extensions/remote/renderer/devices-view.ts). */
+const onComputer = (): Child[][] => [
+  ['No tether do computador, clique no ícone de celular ', key(icon(iconPhone)), '.'],
+  ['Clique em ', key('+ Adicionar aparelho'), '.'],
+]
+
+function codeForm(o: { value?: string; quiet?: boolean; onSubmit: (code: string) => void }): HTMLFormElement {
   const input = h('input', {
     id: 'pair-code', name: 'code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', autocapitalize: 'off',
     spellcheck: 'false', enterkeyhint: 'go', maxlength: '40', placeholder: '000 000 000 000 000', 'aria-describedby': 'pair-help',
@@ -57,36 +99,106 @@ export function pairScreen(o: { notice?: PairNotice; value?: string; onSubmit: (
   const form = h('form', { class: 'stack', 'aria-label': 'Código de pareamento' },
     h('label', { for: 'pair-code', class: 'field-label' }, 'Código de 15 dígitos'),
     input,
-    h('button', { type: 'submit', class: 'btn btn--primary' }, 'Continuar'),
+    h('button', { type: 'submit', class: `btn btn--${o.quiet ? 'quiet' : 'primary'}` }, 'Continuar'),
   )
   form.addEventListener('submit', (ev) => { ev.preventDefault(); o.onSubmit(input.value) })
+  keepOverKeyboard(input, form)
+  return form
+}
+
+/** While the field has the focus, the keyboard's height becomes room under the page and the form, button included, scrolls above it. */
+function keepOverKeyboard(input: HTMLInputElement, form: HTMLElement): void {
+  const vv = window.visualViewport
+  if (!vv) return
+  const page = document.documentElement
+  const fit = (): void => {
+    if (!form.isConnected) { stop(); return }
+    const inset = keyboardInset(window.innerHeight, vv.height)
+    page.style.setProperty('--entry-kb', `${inset}px`)
+    if (inset === 0) return
+    const r = form.getBoundingClientRect()
+    const by = scrollToShow(r, { top: vv.offsetTop, height: vv.height })
+    if (by > 0) window.scrollBy(0, by)
+  }
+  const stop = (): void => { vv.removeEventListener('resize', fit); page.style.removeProperty('--entry-kb') }
+  input.addEventListener('focus', () => { vv.addEventListener('resize', fit); fit() })
+  // The tap on the button takes the focus off the field: the room stays until that tap is done.
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) stop() }, 300))
+}
+
+/** The ways to pair, in the order of the plan. */
+function entryWays(plan: EntryPlan, form: (quiet?: boolean) => HTMLFormElement): HTMLElement[] {
+  const help = (...c: Child[]): HTMLElement => h('p', { class: 'fine', id: 'pair-help' }, ...c)
+  if (plan.path === 'code') {
+    return [card(plan.compact ? undefined : 'Parear este aparelho',
+      steps(...onComputer(), ['Digite aqui o código que aparecer.']),
+      form(),
+      help('O código vale por 2 minutos. ', plan.camera
+        ? 'Se preferir, aponte a câmera do celular para o QR.'
+        : 'Aqui no app, use sempre o código: o QR abre o navegador.'),
+    )]
+  }
+  if (plan.path === 'install') {
+    return [
+      card('Primeiro, ponha o Tether na tela de início',
+        steps(
+          ['Toque em Compartilhar ', key(icon(iconShare)), '.', h('span', { class: 'entry-sub' }, 'Se não aparecer, toque antes em ', key(icon(iconMore)), '.')],
+          ['Escolha ', key(icon(iconPlus), 'Adicionar à Tela de Início'), '.'],
+          ['Abra o Tether pelo ícone novo e pareie por lá, com o código.'],
+        ),
+        h('p', { class: 'fine' }, 'Se você parear aqui no navegador, o app pode pedir de novo.')),
+      card('Ou pareie aqui mesmo',
+        help('No tether do computador, clique no ícone de celular ', key(icon(iconPhone)), ' e em ', key('+ Adicionar aparelho'), '. Aponte a câmera para o QR ou digite o código.'),
+        form(true)),
+    ]
+  }
+  const desk = plan.device === 'desktop'
+  return [
+    card(desk ? 'Parear o celular' : 'Parear com a câmera',
+      steps(...onComputer(), [desk ? 'Aponte a câmera do celular para o QR.' : 'Aponte a câmera deste aparelho para o QR.'])),
+    card(desk ? 'Ou use neste navegador' : 'Ou digite o código',
+      help(desk ? 'Digite o código que aparece junto do QR. Ele vale por 2 minutos.' : 'Ele aparece junto do QR e vale por 2 minutos.'),
+      form()),
+  ]
+}
+
+export function pairScreen(o: { plan: EntryPlan; notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
   const n = o.notice ? PAIR_NOTICE[o.notice] : undefined
-  return screen('pair',
-    head('Parear este aparelho'),
-    n && notice(n.tone, n.text),
-    h('p', { class: 'lead', id: 'pair-help' }, 'Na máquina, peça no tether um código de pareamento e digite aqui os 15 dígitos que aparecem, com ou sem os espaços.'),
-    form,
-    h('p', { class: 'fine' }, 'Tem um QR? Abra o app Câmera e aponte para ele.'),
+  const ways = entryWays(o.plan, (quiet) => codeForm({ onSubmit: o.onSubmit, ...(o.value ? { value: o.value } : {}), ...(quiet ? { quiet } : {}) }))
+  const el = screen('pair',
+    h('header', { class: 'entry-hero' },
+      brand({ lockup: o.plan.compact ? 'h' : 'v' }),
+      h('h1', {}, o.plan.compact ? 'Parear este aparelho' : 'As conversas com os seus agentes, de qualquer lugar.')),
+    h('div', { class: 'entry-ways' }, n && notice(n.tone, n.text), ...ways),
   )
+  el.classList.add('entry', o.plan.compact ? 'entry--step' : 'entry--home')
+  el.dataset.path = o.plan.path
+  return el
+}
+
+/** One step of the pairing after the code: the brand small, one title, one thing to do. */
+function entryStep(name: string, title: string, ...children: Child[]): HTMLElement {
+  const el = screen(name, brand({ lockup: 'h' }), h('div', { class: 'entry-focus' }, h('h1', {}, title), ...children))
+  el.classList.add('entry', 'entry--step', 'entry--focus')
+  return el
 }
 
 export function pairWaitScreen(o: { sas?: string }): HTMLElement {
   if (o.sas === undefined) {
-    return screen('pair-wait', head('Parear este aparelho'), h('p', { class: 'status', role: 'status' }, 'Falando com a máquina…'))
+    return entryStep('pair-wait', 'Parear este aparelho', h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Falando com o computador…'))
   }
-  const shown = `${o.sas.slice(0, 3)} ${o.sas.slice(3)}`
-  return screen('sas',
-    head('Digite na máquina'),
+  const half = (digits: string): HTMLElement => h('span', { class: 'sas-half' }, ...digits.split('').map((d) => h('span', { class: 'sas-digit' }, d)))
+  return entryStep('sas', 'Digite no computador',
     h('p', { class: 'lead' }, 'Na tela do tether, digite estes seis números:'),
-    h('p', { class: 'sas', 'aria-label': o.sas.split('').join(' ') }, shown),
+    h('p', { class: 'sas', role: 'img', 'aria-label': o.sas.split('').join(' ') }, half(o.sas.slice(0, 3)), half(o.sas.slice(3))),
     h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Esperando a máquina confirmar…'),
-    h('p', { class: 'fine' }, 'Digite-os você mesmo, só na sua máquina. Se alguém pedir estes números, não os passe adiante.'),
+    h('p', { class: 'fine' }, 'Digite você mesmo, só no seu computador. Se alguém pedir estes números, não passe.'),
   )
 }
 
 export function pairFailedScreen(kind: Exclude<PairFailKind, PairNotice>, onAgain: () => void): HTMLElement {
   const f = PAIR_FAIL[kind]
-  return screen('pair-failed', head(f.title), h('p', { class: 'lead' }, f.text), button('Digitar outro código', onAgain))
+  return entryStep('pair-failed', f.title, h('p', { class: 'lead' }, f.text), button('Digitar outro código', onAgain))
 }
 
 export function connectingScreen(): HTMLElement {
