@@ -329,6 +329,29 @@ describe('channels fan-out (H2)', () => {
     await doorApi.slots.forget(q)
   })
 
+  test('another extension adds to what one agent gets of a speech: its delivery only, never the record; one that fails holds nothing', async () => {
+    const q = await running('fora-nota')
+    toolsKnown.add(q)
+    const id = await channel(owner, 'nota')
+    await addMember(id, q)
+    const seen: unknown[] = []
+    const offNote = ch.onSpeechOut(async (s) => { seen.push(s); return `${s.body}\n(nota)` })
+    const offBad = ch.onSpeechOut(async () => { throw new Error('quebrou') })
+    cancelFails = true
+    const said = await ch.say(owner, id, { body: 'olha' })
+    assert.ok(said.ok)
+    assert.equal(said.line.body, 'olha')
+    const plain = withReplyHint('olha', 'nota', 'terminal', true)
+    assert.deepEqual(seen, [{ agent: q, from: owner, body: plain, tools: true }])
+    assert.equal((await inbox(q)).at(-1)!.body, `${plain}\n(nota)`)
+    offNote(); offBad()
+    cancelFails = true
+    await ch.say(owner, id, { body: 'de novo' })
+    assert.equal((await inbox(q)).at(-1)!.body, withReplyHint('de novo', 'nota', 'terminal', true), 'and it can leave')
+    toolsKnown.delete(q)
+    await doorApi.slots.forget(q)
+  })
+
   test('a speech from a device is marked on the line and on the delivery, and a local one is not', async () => {
     const q = await running('fora-longe')
     const id = await channel(owner, 'longe')

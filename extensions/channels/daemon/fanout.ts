@@ -209,8 +209,16 @@ export interface FromAfar { fromAfar?: boolean }
 /** What a system line of the person's management from a device says after who did it (one source with the agents' notices). */
 export { AFAR_MARK }
 
+/** A speech on its way to one agent: what it is about to get. `tools`: its client is known to have the tether's MCP tools. */
+export interface SpeechOut { agent: AgentId; from: string; body: string; tools: boolean }
+
 export interface Channels {
   readonly store: ChannelStore
+  /**
+   * Another daemon extension adds to what ONE agent gets of a speech (a note beside what it cites): it answers the body to deliver.
+   * The record never has it. One that fails leaves the body as it was: a speech always goes. Returns the way out.
+   */
+  onSpeechOut(edit: (s: SpeechOut) => Promise<string>): () => void
   /**
    * `agent` read the channel up to `seq` (a `channels read` ended there): its cursor rises when it is a member and it was behind.
    * Memory now; the event `read` after READ_EVENT_MS and the index after READ_FLUSH_MS, both batched for every channel.
@@ -526,6 +534,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (line.reserved) msg.reserved = true
     return msg
   }
+  const speechEdits = new Set<(s: SpeechOut) => Promise<string>>()
+  /** The speech's envelope with what other extensions add for this agent. */
+  async function withEdits(agent: AgentId, line: Line, msg: DeliveryMessage, tools: boolean): Promise<DeliveryMessage> {
+    if (line.kind === 'message') for (const edit of speechEdits) {
+      try { msg.body = await edit({ agent, from: line.from.id, body: msg.body, tools }) } catch (e) { api.log(`${msg.ref}: a nota para ${agent} não foi feita: ${(e as Error).message}`) }
+    }
+    return msg
+  }
   const noticeOf = (ch: Channel, body: string, ref?: number): DeliveryMessage =>
     ({ kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body, ...(ref !== undefined ? { ref: `${ch.name}#${ref}` } : {}) })
 
@@ -653,7 +669,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const by = moderatorName()
     let sent = 0
     for (const l of speeches.slice(0, SHARE_DELIVER_MAX)) {
-      const msg = envelopeOf(ch, l, api.delivery.routeOf(agent), api.delivery.hasTools(agent))
+      const tools = api.delivery.hasTools(agent)
+      const msg = await withEdits(agent, l, envelopeOf(ch, l, api.delivery.routeOf(agent), tools), tools)
       msg.sharedBy = by
       const gone = withGap(agent, ch, msg)
       const r = await send(agent, msg)
@@ -714,7 +731,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (got && r.state !== 'dropped') await rode(agent, ch, got)
       return receiptState(r)
     }
-    const msg = envelopeOf(ch, line, api.delivery.routeOf(agent), api.delivery.hasTools(agent))
+    const tools = api.delivery.hasTools(agent)
+    const msg = await withEdits(agent, line, envelopeOf(ch, line, api.delivery.routeOf(agent), tools), tools)
     const got = tail ? await ride(agent, msg, cursor, tail) : undefined
     const gone = withGap(agent, ch, msg)
     const r = await send(agent, msg)
@@ -1146,7 +1164,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const tools = api.delivery.hasTools(agent)
     const msg = envelopeOf(ch, line, route, tools)
     msg.body = withBroadcastHint(withFiles(line.body, line.files), ch.name, line.seq, { quick: line.quick === true, open: line.mode === 'open', tools })
-    const r = await send(agent, msg)
+    const r = await send(agent, await withEdits(agent, line, msg, tools))
     if (!r || r.state === 'dropped') return 'away'
     roundReceipt(ch.id, line.seq, agent, r)
     return receiptState(r)
@@ -1656,6 +1674,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const channels: Channels = {
     store,
+    onSpeechOut: (edit) => { speechEdits.add(edit); return () => { speechEdits.delete(edit) } },
     noteRead,
     nameOf,
     desk,
