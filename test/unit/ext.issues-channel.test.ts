@@ -43,7 +43,13 @@ describe('which issue the channel shows', () => {
   test('"now" is the line the issue tab shows: who does what, plus how many others are being done; nothing when nothing is', () => {
     assert.equal(nowText(sum('a', { owner: 'a1', ownerName: 'ana', now: 'ler a planta', counts: { planned: 0, doing: 3, blocked: 0, done: 0, parked: 0 } })), 'ana faz: ler a planta +2')
     assert.equal(nowText(sum('b', { now: 'sem dono', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 } })), 'sem dono')
-    assert.equal(nowText(sum('c', { now: 'x' })), undefined, 'no leaf doing: the tab says nothing, so neither does the strip')
+    assert.equal(nowText(sum('c', { now: 'x' })), 'Nada em curso.', 'no leaf doing: the header says it is idle, so does the strip')
+    const doing = { planned: 0, doing: 2, blocked: 0, done: 0, parked: 0 }
+    assert.equal(nowText(sum('d', { questions: 1, delivered: 2, withYou: 3 })), 'com você: 1 pergunta, 2 entregas')
+    assert.equal(nowText(sum('e', { to: 'rita', toName: 'Rita', delivered: 2 })), 'Rita confere 2 entregas')
+    assert.equal(nowText(sum('f', { pause: { kind: 'suspended', at: at(0) } as Summary['pause'] })), 'Parada: ninguém mexe nela até voltar.')
+    assert.equal(nowText(sum('g', { pause: { kind: 'hibernated', at: at(0) } as Summary['pause'] })), 'Dormindo: ninguém mexe nela até voltar.')
+    assert.equal(nowText(sum('h', { to: 'rita', toName: 'Rita', delivered: 1, questions: 1, withYou: 1, owner: 'a1', ownerName: 'ana', now: 'passo', counts: doing })), 'com você: 1 pergunta · ana faz: passo +1 · Rita confere 1 entrega')
   })
 })
 
@@ -74,8 +80,36 @@ describe('the strip provider', () => {
     }
   }
 
+  test('focusOf says the issue in focus without reading, without touching the order of the held channels, and follows "+N"', async () => {
+    const a = sum('a', { channel: 'c1', updated: at(1) }), b = sum('b', { channel: 'c1', updated: at(5) })
+    const r = rig({ c1: [a, b], c2: [sum('c', { channel: 'c2' })] })
+    assert.equal(r.strips.focusOf('c1'), undefined, 'not read yet')
+    assert.deepEqual(r.asked, [], 'asking focus reads nothing')
+    r.strips.stripOf('c1'); await tick(); r.strips.stripOf('c2'); await tick()
+    const order = (): string[] => [...(r.strips as unknown as { held: Map<string, unknown> }).held.keys()]
+    assert.deepEqual(order(), ['c1', 'c2'])
+    assert.equal(r.strips.focusOf('c1')?.id, 'b')
+    assert.deepEqual(order(), ['c1', 'c2'], 'c1 did not become the most recent')
+    r.strips.stripOf('c1')!.switchTo?.('a')
+    assert.equal(r.strips.focusOf('c1')?.id, 'a')
+    assert.equal(r.asked.length, 2)
+  })
+
+  test('holds says whether the channel still has the issue, reading nothing', async () => {
+    const a = sum('a', { channel: 'c1' }), b = sum('b', { channel: 'c1' })
+    const r = rig({ c1: [a, b] })
+    assert.equal(r.strips.holds('c1', 'a'), false, 'not read yet')
+    r.strips.stripOf('c1'); await tick()
+    assert.equal(r.strips.holds('c1', 'a'), true)
+    r.emit('a', sum('a', { channel: 'c9', updated: at(20) }))
+    assert.equal(r.strips.holds('c1', 'a'), false)
+    assert.equal(r.strips.holds('c1', 'b'), true)
+    assert.equal(r.strips.holds('c2', 'b'), false)
+    assert.equal(r.asked.length, 1)
+  })
+
   test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
-    const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2 })
+    const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2, questions: 2 })
     const r = rig({ c1: [a, b] })
     assert.equal(r.strips.stripOf('c1'), undefined)
     assert.equal(r.strips.stripOf('c1'), undefined, 'asked again while reading: still one reading')
@@ -85,7 +119,7 @@ describe('the strip provider', () => {
     const s = r.strips.stripOf('c1')!
     assert.equal(s.flag, 'andando')
     assert.equal(s.title, '#2 Issue b')
-    assert.equal(s.now, 'ana faz: passo 2')
+    assert.equal(s.now, 'com você: 2 perguntas · ana faz: passo 2')
     assert.deepEqual(s.others, [{ id: 'a', title: '#1 Issue a' }])
     s.open()
     s.discuss?.()
@@ -359,7 +393,7 @@ describe('the issue tab and its channel', () => {
   test('with no channel, Discutir asks where to talk: to create one, then the open channels with how many issues each has', async () => {
     const r = await setupActs(new Scene('a'))
     r.chan.list.push({ id: 'c_3', name: 'vazio' })
-    r.daemon.handler = (name) => (name === 'list' ? { issues: [{ channel: 'c_1' }, { channel: 'c_1' }, {}], total: 3 } : { acted: true })
+    r.daemon.handler = (name, args) => (name === 'list' ? { issues: [], total: args.channel === 'c_1' ? 2 : 0 } : { acted: true })
     await r.pane.discuss()
     assert.deepEqual(r.menus.at(-1)!.rows[0], { heading: 'Esta issue ainda não tem canal. Onde vocês conversam?' })
     assert.deepEqual(r.menuIds(), ['issues.talk-create', '-', 'issues.talk-in:c_1', 'issues.talk-in:c_3'], 'a closed channel is not offered')

@@ -57,6 +57,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.close': 'last',
   // The channel's own menu (its ▾ and right click in the properties)
   'issues.channel-go': 'channel-menu',
+  'issues.channel-beside': 'channel-menu',
   // An item's menu (its row's ⋯ and right click): the act, then to discuss, then its block, then its link
   'issues.resolve': 'item-act',
   'issues.approve': 'item-act',

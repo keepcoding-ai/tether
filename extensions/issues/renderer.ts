@@ -20,7 +20,7 @@ import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
-import { newIssueRows } from './renderer/new-issue-menu.ts'
+import { channelMenuRows } from './renderer/channel-menu.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -36,7 +36,7 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
-import { channelPaneId } from '../channels/manifest.ts'
+import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
@@ -205,6 +205,13 @@ export function activate(ui: TetherUi): Disposable[] {
       if (inSight(channelPaneId(channel))) return channelEmbeds.openWithQuote(channel, quote)
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
+    },
+    openChannelBeside: (channel, from) => {
+      const id = channelPaneId(channel)
+      if (ui.panes.find(id)) { ui.panes.reveal(id); return }
+      const room = channelEmbeds.list().find((c) => c.id === channel)
+      if (!room || room.closed || !ui.panes.find(from)) return
+      ui.panes.open({ id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: `#${room.name}`, params: { channelId: channel } }, { target: { level: 'pane', placement: 'right' }, reference: from })
     },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
@@ -466,7 +473,13 @@ export function activate(ui: TetherUi): Disposable[] {
 
   // "Nova issue…" in the ⋯ of a channel and of an agent's tab: the issue opens by the pane it was asked from, at the right of a channel
   // (which stays in sight) and as a tab beside an agent's.
-  const newIssueMenu = ui.panes.tabMenu((pane) => newIssueRows(pane, {
+  const newIssueMenu = ui.panes.tabMenu((pane) => channelMenuRows(pane, {
+    list: (args) => client.list(args, { keep: false }),
+    focus: (channel) => strips.focusOf(channel),
+    holds: (channel, issue) => strips.holds(channel, issue),
+    pick: (spec) => ui.pick.list(spec),
+    setChannel: (issue, channel) => client.setChannel(issue, channel),
+    say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     channels: () => channelEmbeds.list(),
     agents: () => host.agents(),
     agentOf: (id) => chooserHost.agentOf(id),

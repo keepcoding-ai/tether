@@ -104,6 +104,25 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
   return { who: s.owner ? nameOf(s.owner, s.ownerName) : '', text: s.now, more: s.counts.doing - 1 }
 }
 
+/** The parts of an open issue's header, from its Summary alone ("com você", what is done or the pause, who checks, or "Nada em curso."); the header and the channel strip both say this. */
+export function openPartsOf(s: Summary): HeaderPart[] {
+  const parts: HeaderPart[] = []
+  const deliveries = s.to === USER ? s.delivered : 0
+  if (s.withYou > 0) {
+    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
+    parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
+  }
+  if (s.pause) { parts.push({ kind: 'paused', text: PAUSED_LINE[s.pause.kind] }); return parts }
+  const doing = nowOf(s)
+  if (doing) parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
+  if (s.to !== USER && s.delivered > 0) {
+    const who = nameOf(s.to, s.toName)
+    parts.push({ kind: 'checking', who, whoId: s.to, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
+  }
+  if (parts.length === 0) parts.push({ kind: 'idle', text: 'Nada em curso.' })
+  return parts
+}
+
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
 export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
@@ -121,19 +140,7 @@ export function headerOf(doc: IssueDocument, now: number, light: boolean = isLig
     }
   }
   if (light) return head
-  const deliveries = s.to === USER ? s.delivered : 0
-  if (s.withYou > 0) {
-    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
-    head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
-  }
-  if (pause) { head.parts.push({ kind: 'paused', text: PAUSED_LINE[pause.kind] }); return head }
-  const doing = nowOf(s)
-  if (doing) head.parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
-  if (s.to !== USER && s.delivered > 0) {
-    const who = nameOf(s.to, s.toName)
-    head.parts.push({ kind: 'checking', who, whoId: s.to, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
-  }
-  if (head.parts.length === 0) head.parts.push({ kind: 'idle', text: 'Nada em curso.' })
+  head.parts.push(...openPartsOf(s))
   return head
 }
 
