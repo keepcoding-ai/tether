@@ -70,6 +70,20 @@ export interface SubmenuController {
 
 const ROW = 'li[role^=menuitem]'
 
+/**
+ * The focus goes with the pointer, so a menu has ONE lit row (the CSS lights only the focused one) and Enter runs the row that is lit. Only
+ * when the pointer moves: a menu drawn under a pointer at rest keeps the row the keyboard starts from. Not while a button is down (a
+ * control of a row being dragged), nor from a field being typed in inside a row.
+ */
+export function followPointer(menu: HTMLElement): void {
+  menu.addEventListener('mousemove', ev => {
+    if (ev.buttons !== 0 || document.activeElement?.closest('.ctx-own-keys')) return
+    const li = (ev.target as Element).closest<HTMLElement>('li')
+    // The focus may already be in it, on a control the row draws.
+    if (li && menu.contains(li) && li.matches(ROW) && document.activeElement?.closest('li') !== li) li.focus({ preventScroll: true })
+  })
+}
+
 /** Wires the ≡ menu's submenu rows (`li.sub` holding a `ul.submenu`). */
 export function attachSubmenus(menu: HTMLElement): SubmenuController {
   let openLi: HTMLElement | undefined
@@ -144,8 +158,7 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
     const li = (ev.target as Element).closest<HTMLElement>('li')
     if (!li || !menu.contains(li)) return
     const inSub = li.parentElement !== menu
-    if (inSub || li === openLi) { clear(); if (li.matches(ROW)) li.focus({ preventScroll: true }); return }
-    if (li.matches(ROW)) li.focus({ preventScroll: true })
+    if (inSub || li === openLi) { clear(); return }
     if (li.classList.contains('sub')) later(SUBMENU_SHOW_DELAY, () => open(li, false))
     else if (openLi) later(SUBMENU_HIDE_DELAY, close)
     else clear()
