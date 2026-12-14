@@ -293,7 +293,7 @@ test('issue and channel with a real agent: opened linked from the channel, discu
     mark('canal', `respostas do agente: ${said1.map(l => `"${l.body.slice(0, 200)}"`).join(' ; ') || '(nenhuma fala no canal)'}`)
     // the strip of the channel shows the issue
     await pane.locator('.ch-strip-t').waitFor({ state: 'visible', timeout: 20_000 })
-    assert.equal((await pane.locator('.ch-strip-t').innerText()).trim(), doc1.summary.title.trim(), 'the channel strip shows the issue title')
+    assert.equal((await pane.locator('.ch-strip-t').innerText()).trim(), `#${doc1.summary.number} ${doc1.summary.title.trim()}`, 'the channel strip shows the issue number and title')
     mark('tela', `a faixa do canal mostra "${doc1.summary.title}"`)
 
     // ================= 2. Discutir: the item quoted in the channel's box =================

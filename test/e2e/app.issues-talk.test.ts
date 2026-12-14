@@ -209,10 +209,10 @@ test('talking about an issue: the title and the items, a question closed by talk
       return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; room?: string; from: { id: string; role: string } } }).msg) : []
     }
     const issuePane = (id: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: titles[id]! }) }).first()
-    const titles: Record<string, string> = {}
+    const titles: Record<string, string> = {}, numbers: Record<string, number> = {}
     const mk = async (title: string, more: Record<string, unknown>): Promise<string> => {
       const r = await verbAs(god, 'create', { title, ...more })
-      titles[r.issue as string] = title
+      titles[r.issue as string] = title; numbers[r.issue as string] = r.number as number
       return r.issue as string
     }
     const show = async (id: string): Promise<void> => {
@@ -245,7 +245,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       const bar = pane.locator('.ch-reply.quote')
       await bar.waitFor({ state: 'visible' })
       assert.equal(await bar.getAttribute('data-link'), link)
-      assert.equal((await bar.locator('.ch-cite-ti').innerText()).trim(), titles[id])
+      assert.equal((await bar.locator('.ch-cite-ti').innerText()).trim(), `#${numbers[id]} ${titles[id]}`)
       if (part === '') assert.equal(await bar.locator('.ch-cite-q').count(), 0)
       else { assert.equal((await bar.locator('.ch-cite-q').innerText()).trim(), words); assert.equal((await bar.locator('.ch-cite-pt').innerText()).trim().toLowerCase(), part) }
       assert.equal(await pane.locator('.ch-field').getAttribute('placeholder'), 'O que você quer dizer sobre isso?')
@@ -464,7 +464,7 @@ test('talking about an issue: the title and the items, a question closed by talk
       await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'precisa de você', /kai/)
       await send(C, room, issueUrl(C, qc), words)
     }
-    assert.equal(await issuePane(C).locator('.ch-strip-t').innerText(), titles[A], 'another issue of the channel still shows')
+    assert.equal(await issuePane(C).locator('.ch-strip-t').innerText(), `#${numbers[A]} ${titles[A]}`, 'another issue of the channel still shows')
     const piled = (await got(kai)).filter(m => m.room === 'seletor-de-guia')
     assert.equal(piled.filter(m => /falas? novas?/.test(m.body)).length, 1, `what she said meanwhile is one notice: ${JSON.stringify(piled)}`)
     assert.ok(piled.at(-1)!.body.startsWith('#seletor-de-guia: '), 'and it names the channel')
