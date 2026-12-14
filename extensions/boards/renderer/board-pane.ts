@@ -381,7 +381,7 @@ export class BoardPane {
     return [
       grouped({ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(this.boardId) } }),
       // The board's own form of the core's rename: one row, in the identity block.
-      { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear', run: () => { this.beginRename() } },
+      { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { this.beginRename() } },
       // "Mover…" is the core's row too (sameAs): the core adds none for a type, so the board gives its own.
       { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { if (this.api) this.host.move(this.api.id) } },
       ...this.knRows(),

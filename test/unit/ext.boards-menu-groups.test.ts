@@ -65,14 +65,14 @@ describe('the row of the list', () => {
   const acts: RowMenuActs = { answer: run, keepSort: run, backOwn: run, putFirst: run, putLast: run, choose: run, pick: run, suspend: run }
   const all: RowMenuView = { waits: { questions: 1 }, sorted: false, canTop: true, canEnd: true, batch: false, n: 1, canSuspend: true }
 
-  test('blocks apart: Responder | Pôr em primeiro, Pôr no fim | Escolher | Tags, Mesa, Quem dirige | Suspender', () => {
+  test('blocks apart: Responder | Pôr em primeiro, Pôr no fim, Escolher | Tags, Mesa, Quem dirige | Suspender', () => {
     assert.deepEqual(idsOf(rowMenuRows(all, acts)), [
-      'boards.answer', '|', 'boards.put-first', 'boards.put-last', '|', 'boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner', '|', 'boards.suspend',
+      'boards.answer', '|', 'boards.put-first', 'boards.put-last', 'boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner', '|', 'boards.suspend',
     ])
   })
-  test('a sorted list offers to keep or give back the order, in the same block of the order', () => {
+  test('a sorted list offers to keep or give back the order, with Escolher in the same block of the order', () => {
     assert.deepEqual(idsOf(rowMenuRows({ ...all, sorted: true }, acts)), [
-      'boards.answer', '|', 'boards.keep-sort', 'boards.back-own', '|', 'boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner', '|', 'boards.suspend',
+      'boards.answer', '|', 'boards.keep-sort', 'boards.back-own', 'boards.choose', '|', 'boards.tags', 'boards.desk', 'boards.owner', '|', 'boards.suspend',
     ])
   })
   test('with less to offer no separator leads, trails or doubles, and the words follow the choice', () => {
@@ -140,7 +140,7 @@ describe('the board menu with the core rows', () => {
   /** What menuRows gives with "Entregar a…" and the narrow kanban's choice both on. */
   const own = (): ContextMenuRow[] => [
     grouped({ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run }),
-    { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear', run },
+    { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run },
     { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run },
     { id: 'boards.kn', icon: 'rows', label: 'Mostrar colunas como', run, children: [{ id: 'boards.kn-list', icon: 'rows', label: 'Lista', run }] },
     grouped({ id: 'boards.hand', icon: 'robot', label: 'Entregar a…', dynamic: true, run }),
@@ -176,7 +176,7 @@ describe('the bar and the ⋯ read one list; a pin keeps its id', () => {
   const written = (ids: string[]) => ({ version: 1 as const, menus: { [SURFACE]: { pins: ids.map(id => ({ id })) } } })
   const tab = coreMenu([
     grouped({ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run }),
-    { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear', run },
+    { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run },
     { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run },
     grouped({ id: 'boards.hand', icon: 'robot', label: 'Entregar a…', dynamic: true, run }),
     { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run },

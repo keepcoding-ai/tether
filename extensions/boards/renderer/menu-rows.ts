@@ -1,5 +1,5 @@
 // The menu of a row of the list as rows: what it holds follows the row and the choice (a pure function the screen and the guard
-// share). The blocks are the table's (menu-groups.ts inBlocks): answer | order | choose | tags, desk, owner | suspend.
+// share). The blocks are the table's (menu-groups.ts inBlocks): answer | order and choose | tags, desk, owner | suspend.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import { inBlocks } from './menu-groups.ts'
 

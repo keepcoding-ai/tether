@@ -31,7 +31,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'boards.back-own': 'order',
   'boards.put-first': 'order',
   'boards.put-last': 'order',
-  'boards.choose': 'choose',
+  'boards.choose': 'order',
   'boards.tags': 'set',
   'boards.desk': 'set',
   'boards.owner': 'set',
