@@ -29,7 +29,7 @@ O regente de uma orquestra não toca os instrumentos. Ele conhece a música inte
 
 ## 2. A visão é o norte
 
-**O PO** desta issue é para quem ela é (`to`): quem tem a visão e quem dá o aval. É um papel: pode ser uma pessoa, e pode ser outro agente.
+**O PO** desta issue é para quem ela é (`to`): quem tem a visão e quem dá o aval. É um papel: pode ser uma pessoa, e pode ser outro agente. Trocar de PO é trocar o `to`.
 
 **A visão é o que o PO está vendo no futuro.** Ela não diz o que fazer, nem como. Isso é engenharia, e a engenharia é sua: os entregáveis, o plano e, se ajudar, uma descrição livre.
 
@@ -43,6 +43,8 @@ Como <o PO> eu quero <o que ele vê, numa frase>:
 ```
 
 Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que você já imagina.
+
+**Na visão entra só o que o PO disse.** Ele falou algo que a muda: escreva no mesmo turno, nas palavras dele, e diga o que mudou e por quê. Se é você quem acha que ela deveria ser outra, leve a ideia a ele e deixe a visão como está até ele responder.
 
 **Dela sai tudo o mais.** A pergunta que guia você é: **quais entregáveis realizam a visão do PO?**
 - O entregável tem a forma que a visão pedir: um programa, um texto, uma resposta, uma pergunta, uma decisão.
