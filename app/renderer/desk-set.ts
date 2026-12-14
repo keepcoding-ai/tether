@@ -31,6 +31,8 @@ export interface DeskSetHost {
   popupIcon?(deskId: string): Node | undefined
   /** The way back of a popup's header ("‹ <desk below>") was pressed. */
   onPopupBack?(deskId: string): void
+  /** The ✕ of a popup's header (the app's own close icon), built once when its layer mounts. */
+  popupCloseIcon?(): Node | undefined
   /** The key that opens and closes a popup desk, as the chip of its header shows it (empty: no chip). */
   popupKey?(deskId: string): string
 }
@@ -143,7 +145,19 @@ export class DeskSet {
       name.append(title)
       const key = document.createElement('kbd')
       key.className = 'popup-key'
-      bar.append(back, name, key)
+      // The chip says which key closes it; the ✕ beside it closes it for whoever does not read chips (same way back as the pill).
+      const tail = document.createElement('span')
+      tail.className = 'popup-tail'
+      const x = document.createElement('button')
+      x.type = 'button'
+      x.className = 'ib popup-x'
+      x.title = 'Fechar'
+      x.setAttribute('aria-label', 'Fechar')
+      const xi = this.host.popupCloseIcon?.()
+      x.append(xi ?? '×')
+      x.addEventListener('click', () => this.host.onPopupBack?.(info.id))
+      tail.append(key, x)
+      bar.append(back, name, tail)
       deskEl = document.createElement('div')
       deskEl.className = 'popup-body'
       layer.append(bar, deskEl)

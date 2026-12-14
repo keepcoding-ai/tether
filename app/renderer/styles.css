@@ -1523,6 +1523,9 @@ dialog.term-theme footer .spacer { flex: 1; }
 .popup-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .popup-name { display: inline-flex; align-items: center; gap: 6px; color: var(--special-desk-text); font-weight: 600; white-space: nowrap; }
 .popup-name .ph { width: 13px; height: 13px; }
+.popup-tail { justify-self: end; display: inline-flex; align-items: center; gap: 6px; }
+.popup-x { width: 20px; height: 20px; }
+.popup-x .ph { width: 13px; height: 13px; }
 .popup-key { justify-self: end; font: 11px var(--ui); color: var(--fg-dim); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
 /* The popup's desk: inside the frame, so the side bars' flush extension (#dock --desk-ext-*) does not reach it. */
 .desk-set > .desk-layer.popup > .popup-body { position: relative; flex: 1; min-height: 0; --desk-ext-l: 0px; --desk-ext-r: 0px; }

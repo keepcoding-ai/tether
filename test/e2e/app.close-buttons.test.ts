@@ -1,7 +1,8 @@
 // E2E of the visible ✕ on the overlay screens (docs/inventory/telas-fechar.md): the key chip alone is not a way out a person
 // finds, so each screen shows a close button beside it. Against the real tetherd on a private home/pipe, hidden window:
 //   1. the palette (Ctrl+P: quick open; Ctrl+Shift+P: commands) shows the ✕ beside the Esc chip, and a click on it closes the box;
-//   2. the quick view card (the peek of a pane, via `peek`) shows its ✕ in the header, and a click on it closes the card.
+//   2. the drawer (the "F3" popup, its key chip in the header: `.popup-key`) shows the ✕ beside the chip and closes by it;
+//   3. the quick view card (the peek of a pane, via `peek`) shows its ✕ in the header, and a click on it closes the card.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -92,7 +93,18 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
       await paletteOpen(page, false)
     }
 
-    // 2. the quick view card: the ✕ in its header closes it.
+    // 2. a drawer popup: the header's chip names the key; the ✕ beside it closes the popup.
+    await page.keyboard.press('Control+Backquote')
+    const popup = '.desk-layer.popup:not(.inactive)'
+    await page.waitForSelector(popup)
+    const px = page.locator(`${popup} .popup-head .popup-x`)
+    await px.waitFor({ state: 'visible' })
+    assert.ok(await px.locator('svg').count() > 0, 'the popup\'s ✕ is drawn')
+    assert.equal(await page.locator(`${popup} .popup-head .popup-key`).count(), 1, 'the key chip stays beside it')
+    await px.click()
+    await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
+
+    // 3. the quick view card: the ✕ in its header closes it.
     // A shell closed with "só fechar" keeps running without a tab: that slot is what the card shows (as app.peek does).
     const tab = page.locator(`.tether-tab[data-slot="${shell}"]`)
     await tab.hover()
