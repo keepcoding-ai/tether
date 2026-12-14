@@ -119,125 +119,153 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     await openIssue(open.id)
     await openIssue(closed.id)
 
-    for (const theme of ['dark', 'light'] as const) {
-      await page.evaluate((t) => window.__tether.runCommand(`theme.${t}`), theme)
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
+    // One step does not cost the others: a failure (an assertion or a missing element) is written down, the menu is closed, and the
+    // run goes on to the next shot; the test fails at the end with the whole list.
+    const failures: string[] = []
+    let theme: 'dark' | 'light' = 'dark'
+    const step = async (what: string, fn: () => Promise<void>): Promise<void> => {
+      try { await fn() } catch (e) { failures.push(`[${theme}] ${what}: ${(e as Error).message.split('\n').slice(0, 6).join(' / ')}`); console.log(`FAILED [${theme}] ${what}`) }
+      await page.keyboard.press('Escape').catch(() => {})
+      await page.waitForFunction(() => !document.getElementById('ctx-menu'), undefined, { timeout: 3000 }).catch(() => {})
+    }
+    const soft = (what: string, fn: () => void): void => { try { fn() } catch (e) { failures.push(`[${theme}] ${what}: ${(e as Error).message.split('\n').slice(0, 6).join(' / ')}`) } }
+    const WF_BLOCKS = [['tab.emblem', 'tab.peek', 'issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['group:Pasta e link'], ['issues.swf-remove', 'tab.close']]
+
+    for (const t of ['dark', 'light'] as const) {
+      theme = t
+      await page.evaluate((x) => window.__tether.runCommand(`theme.${x}`), theme)
+      await page.waitForFunction((x) => document.documentElement.dataset.theme === x, theme)
 
       // ---- 1. the open issue: the ⋯, then its submenus ----
       await activate(`issue:${open.id}`)
       const pane = issuePane(OPEN_TITLE)
       await pane.locator('.is-t').waitFor()
-      await pane.locator('.ab-more').first().click()
-      const more = await menu()
-      await shoot('issue-more', theme)
-      console.log(`${theme} ⋯: ${more.join(' ')}`)
-      checkOpenIssue(more, '⋯')
-      for (const [sub, shot, kids] of [
-        ['issues.people', 'issue-people', ['issues.owner', 'issues.to']],
-        ['group:Dormir', 'issue-sleep', ['issues.suspend', 'issues.hibernate']],
-        ['group:Pasta e link', 'issue-folder', ['issues.copy-link', 'issues.activity']],
-      ] as const) {
-        await hoverSub(sub)
-        const inside = await kidsOf(page, sub)
-        await shoot(shot, theme)
-        console.log(`${theme} ${sub}: ${inside.join(' ')}`)
-        for (const k of kids) assert.ok(inside.includes(k), `${sub} has ${k}`)
-      }
-      await hoverSub('group:Novo')
-      const novo = await kidsOf(page, 'group:Novo')
-      console.log(`${theme} group:Novo: ${novo.join(' ')}`)
-      for (const k of ['issues.mine', 'issues.attach']) assert.ok(novo.includes(k), `group:Novo has ${k}`)
-      await hoverSub('issues.channel')
-      const chan = await kidsOf(page, 'issues.channel')
-      console.log(`${theme} issues.channel: ${chan.join(' ')}`)
-      for (const k of ['issues.channel-swap', 'issues.channel-unlink']) assert.ok(chan.includes(k), `issues.channel has ${k}`)
-      await close()
+      let more: string[] = []
+      await step('⋯ and its submenus', async () => {
+        await pane.locator('.ab-more').first().click()
+        more = await menu()
+        await shoot('issue-more', theme)
+        console.log(`${theme} ⋯: ${more.join(' ')}`)
+        soft('⋯', () => checkOpenIssue(more, '⋯'))
+        for (const [sub, shot, kids] of [
+          ['issues.people', 'issue-people', ['issues.owner', 'issues.to']],
+          ['group:Dormir', 'issue-sleep', ['issues.suspend', 'issues.hibernate']],
+          ['group:Pasta e link', 'issue-folder', ['issues.copy-link', 'issues.activity']],
+          ['group:Novo', undefined, ['issues.mine', 'issues.attach']],
+          ['issues.channel', undefined, ['issues.channel-swap', 'issues.channel-unlink']],
+        ] as const) {
+          await hoverSub(sub)
+          const inside = await kidsOf(page, sub)
+          if (shot) await shoot(shot, theme)
+          console.log(`${theme} ${sub}: ${inside.join(' ')}`)
+          soft(sub, () => { for (const k of kids) assert.ok(inside.includes(k), `${sub} has ${k}`) })
+        }
+      })
 
       // ---- the header's right click and the tab's right click: the same rows ----
-      await pane.locator('.is-head').first().click({ button: 'right', position: { x: 4, y: 4 } })
-      const head = await menu()
-      console.log(`${theme} header right: ${head.join(' ')}`)
-      checkOpenIssue(head, 'header right click')
-      await close()
-      await tabOf(`issue:${open.id}`).click({ button: 'right' })
-      const right = await menu()
-      await shoot('issue-right', theme)
-      console.log(`${theme} tab right: ${right.join(' ')}`)
-      checkOpenIssue(right, 'tab right click')
-      assert.deepEqual(right, more, 'the tab\'s right click reads as the ⋯')
-      assert.deepEqual(head, more, 'the header\'s right click reads as the ⋯')
-      await close()
+      let head: string[] = []
+      await step('header right click', async () => {
+        await pane.locator('.is-head .is-t').first().click({ button: 'right' })
+        head = await menu()
+        console.log(`${theme} header right: ${head.join(' ')}`)
+        soft('header right click', () => checkOpenIssue(head, 'header right click'))
+        soft('header right click = ⋯', () => assert.deepEqual(head, more))
+      })
+      await step('tab right click', async () => {
+        await tabOf(`issue:${open.id}`).click({ button: 'right' })
+        const right = await menu()
+        await shoot('issue-right', theme)
+        console.log(`${theme} tab right: ${right.join(' ')}`)
+        soft('tab right click', () => checkOpenIssue(right, 'tab right click'))
+        soft('tab right click = ⋯', () => assert.deepEqual(right, more))
+      })
 
       // ---- 2. a menu of an item: the deliverable the person confers ----
-      const item = pane.locator('.is-it[data-id^="d"]').first()
-      await item.waitFor()
-      await item.scrollIntoViewIfNeeded()
-      await item.click({ button: 'right', position: { x: 8, y: 8 } })
-      const itemRows = await menu()
-      await shoot('issue-item', theme)
-      console.log(`${theme} item (deliverable): ${itemRows.join(' ')}`)
-      tidy(itemRows, 'item menu')
-      assert.ok(itemRows.includes('issues.approve') && itemRows.includes('issues.return'), 'the delivered deliverable can be approved or returned')
-      assert.ok(itemRows[0]!.startsWith('# '), 'the item menu starts with its words')
-      await close()
+      await step('item menu', async () => {
+        const item = pane.locator('.is-it[data-id^="d"]').first()
+        await item.waitFor()
+        await item.scrollIntoViewIfNeeded()
+        await item.click({ button: 'right', position: { x: 8, y: 8 } })
+        const itemRows = await menu()
+        await shoot('issue-item', theme)
+        console.log(`${theme} item (deliverable): ${itemRows.join(' ')}`)
+        soft('item menu', () => {
+          tidy(itemRows, 'item menu')
+          assert.ok(itemRows.includes('issues.approve') && itemRows.includes('issues.return'), 'the delivered deliverable can be approved or returned')
+          assert.ok(itemRows[0]!.startsWith('# '), 'the item menu starts with its words')
+        })
+      })
 
       // ---- 3. the closed issue ----
-      await activate(`issue:${closed.id}`)
-      const done = issuePane(CLOSED_TITLE)
-      await done.locator('.is-t').waitFor()
-      await done.locator('.ab-more').first().click()
-      const closedRows = await menu()
-      await shoot('issue-closed', theme)
-      console.log(`${theme} closed ⋯: ${closedRows.join(' ')}`)
-      tidy(closedRows, 'closed ⋯')
-      assert.ok(closedRows.includes('issues.reopen'), 'the closed issue offers Reabrir a issue')
-      assert.equal(closedRows.includes('issues.close'), false, 'the closed issue has no Fechar a issue')
-      assert.equal(closedRows.at(-1), 'tab.close', 'the close of the tab is last')
-      await close()
+      await step('closed issue ⋯', async () => {
+        await activate(`issue:${closed.id}`)
+        const done = issuePane(CLOSED_TITLE)
+        await done.locator('.is-t').waitFor()
+        await done.locator('.ab-more').first().click()
+        const closedRows = await menu()
+        await shoot('issue-closed', theme)
+        console.log(`${theme} closed ⋯: ${closedRows.join(' ')}`)
+        soft('closed ⋯', () => {
+          tidy(closedRows, 'closed ⋯')
+          assert.ok(closedRows.includes('issues.reopen'), 'the closed issue offers Reabrir a issue')
+          assert.equal(closedRows.includes('issues.close'), false, 'the closed issue has no Fechar a issue')
+          assert.equal(closedRows.at(-1), 'tab.close', 'the close of the tab is last')
+        })
+      })
 
       // ---- 4. the shared workflow's tab: the ⋯ and the right click ----
-      await activate(`workflow:${sharedId}`)
-      await wfPane.locator('.ab-more').first().click()
-      const wfMore = await menu()
-      await shoot('workflow-more', theme)
-      console.log(`${theme} workflow ⋯: ${wfMore.join(' ')}`)
-      await close()
-      await tabOf(`workflow:${sharedId}`).click({ button: 'right' })
-      const wfRight = await menu()
-      await shoot('workflow-right', theme)
-      console.log(`${theme} workflow right: ${wfRight.join(' ')}`)
-      await close()
-      const WF_BLOCKS = [['issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['group:Pasta e link'], ['issues.swf-remove', 'tab.close']]
-      for (const [what, rows] of [['workflow ⋯', wfMore], ['workflow right click', wfRight]] as const) {
-        tidy(rows, what)
-        assert.deepEqual(blocks(rows.filter(r => !r.startsWith('# ') && r !== 'menu.quick-actions')).filter(b => b.length > 0), WF_BLOCKS, `${what}: the blocks`)
+      const wfRead = (what: string, rows: string[]): void => {
+        soft(what, () => {
+          tidy(rows, what)
+          assert.deepEqual(blocks(rows.filter(r => !r.startsWith('# ') && r !== 'menu.quick-actions')).filter(b => b.length > 0), WF_BLOCKS, `${what}: the blocks`)
+        })
       }
+      await step('workflow ⋯', async () => {
+        await activate(`workflow:${sharedId}`)
+        await wfPane.locator('.ab-more').first().click()
+        const rows = await menu()
+        await shoot('workflow-more', theme)
+        console.log(`${theme} workflow ⋯: ${rows.join(' ')}`)
+        wfRead('workflow ⋯', rows)
+      })
+      await step('workflow right click', async () => {
+        await tabOf(`workflow:${sharedId}`).click({ button: 'right' })
+        const rows = await menu()
+        await shoot('workflow-right', theme)
+        console.log(`${theme} workflow right: ${rows.join(' ')}`)
+        wfRead('workflow right click', rows)
+      })
 
       // ---- 5. the issue's row in the pad ----
-      if ((await page.locator('.ip-pad').count()) === 0) await page.click('button.sb-icon[data-pad="issues.list"]')
-      await page.locator('.ip-pad .ip-row').first().waitFor({ timeout: 20_000 })
-      const row = page.locator('.ip-list .ip-row').filter({ hasText: OPEN_TITLE }).first()
-      await row.hover()
-      await row.locator('[data-a="menu"]').click({ force: true })
-      const padRows = await menu()
-      await shoot('issue-pad-row', theme)
-      console.log(`${theme} pad row: ${padRows.join(' ')}`)
-      tidy(padRows, 'pad row')
-      assert.ok(padRows.includes('issues.pad-open-tab'), 'the pad row has its own Abrir em guia')
-      assert.ok(padRows.indexOf('issues.pad-open-tab') < padRows.indexOf('issues.rename'), 'its own rows are on top, the issue\'s after')
-      assert.equal(padRows.includes('issues.move'), false, 'no Mover… in the pad\'s row')
-      for (const id of ['issues.tags', 'issues.people', 'issues.channel', 'issues.workflow', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
-      assert.equal(padRows.at(-1), 'issues.close', 'pad row: Fechar a issue is last')
-      await close()
+      await step('pad row', async () => {
+        if ((await page.locator('.ip-pad').count()) === 0) await page.click('button.sb-icon[data-pad="issues.list"]')
+        await page.locator('.ip-pad .ip-row').first().waitFor({ timeout: 20_000 })
+        const row = page.locator('.ip-list .ip-row').filter({ hasText: OPEN_TITLE }).first()
+        await row.hover()
+        await row.locator('[data-a="menu"]').click({ force: true })
+        const padRows = await menu()
+        await shoot('issue-pad-row', theme)
+        console.log(`${theme} pad row: ${padRows.join(' ')}`)
+        soft('pad row', () => {
+          tidy(padRows, 'pad row')
+          assert.ok(padRows.includes('issues.pad-open-tab'), 'the pad row has its own Abrir em guia')
+          assert.ok(padRows.indexOf('issues.pad-open-tab') < padRows.indexOf('issues.rename'), 'its own rows are on top, the issue\'s after')
+          assert.equal(padRows.includes('issues.move'), false, 'no Mover… in the pad\'s row')
+          for (const id of ['issues.tags', 'issues.people', 'issues.channel', 'issues.workflow', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
+          assert.equal(padRows.at(-1), 'issues.close', 'pad row: Fechar a issue is last')
+        })
+      })
 
       // ---- the channel's, to compare ----
-      await page.evaluate((id) => window.__tether.ext.channels.run('channels.open', { channel: id }), channelId)
-      await page.locator(`.ch-pane[data-channel="${channelId}"] .ch-head .ab-more`).click()
-      await page.locator('#ctx-menu').waitFor()
-      await shoot('issue-channel', theme)
-      console.log(`${theme} channel ⋯: ${(await drawn(page)).join(' ')}`)
-      await close()
+      await step('channel ⋯', async () => {
+        await page.evaluate((id) => window.__tether.ext.channels.run('channels.open', { channel: id }), channelId)
+        await page.locator(`.ch-pane[data-channel="${channelId}"] .ch-head .ab-more`).click()
+        await page.locator('#ctx-menu').waitFor()
+        await shoot('issue-channel', theme)
+        console.log(`${theme} channel ⋯: ${(await drawn(page)).join(' ')}`)
+      })
     }
+    assert.deepEqual(failures, [], `${failures.length} expectation(s) failed (every shot was still taken):\n${failures.join('\n')}`)
   } finally {
     const alive = await own.stop()
     removeHome(home)
