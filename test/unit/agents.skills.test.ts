@@ -71,7 +71,7 @@ test('fallback: the skills text with the agent system prompt flag', async () => 
   assert.match(out.args.at(-1)!, /- todo: [^\n]+\n  instruções: [^\n]+\/todo\/SKILL\.md/)
   assert.ok(out.args.at(-1)!.length <= SKILLS_INLINE_MAX)
   const small = await systemPromptSkills('--append-system-prompt').inject(plan(), { ...bundleOf(mkdtempSync(join(tmpdir(), 'h-'))), skills: [{ name: 'todo', description: 'd', dir: '.', text: '---\nname: todo\n---\nfaça\n' }] })
-  assert.match(small.args.at(-1)!, /<skill name="todo">\nfaça\n<\/skill>/)
+  assert.match(small.args.at(-1)!, /<skill name="todo" folder="\.">\nfaça\n<\/skill>/)
 })
 
 test('middleware: shells and agents without skills are untouched', async () => {
