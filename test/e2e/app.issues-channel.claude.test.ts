@@ -5,8 +5,8 @@
 //   1. "tá ficando confuso esse assunto do relatório de vendas, abre a issue pra isso (com um plano curtinho)" -> the agent opens an issue
 //      LINKED to that channel: the issues store has it with `channel` = the channel; the line of the tether is in the channel's record;
 //      the channel's strip shows the issue's title.
-//   2. The person opens the issue by the strip's title and presses "Discutir" on an item of its plan (the balloon under the pointer; the
-//      strip's own "Discutir" when no item can be reached): the channel's box says "citando issue#N · <item>"; she writes "vamos discutir
+//   2. The person opens the issue by the strip's title and presses "Discutir esse assunto" at the end of an item of its plan (the
+//      strip's own "Discutir" when no item can be reached): the channel's box shows the item in its citation; she writes "vamos discutir
 //      esse assunto" and the line goes out carrying the item's link.
 //   3. She changes her mind in the same channel: "pensando melhor, não é no relatório, é no painel de vendas; e tira o item <X>". The agent
 //      follows: the issue's title or description says "painel", and the item is gone from the plan (dropped or parked).
@@ -309,14 +309,7 @@ test('issue and channel with a real agent: opened linked from the channel, discu
     for (let i = 0; i < 6 && (await row.count()) === 0; i++) { await ip.locator('.pa-m:not(.open) .pa-hd').first().click().catch(() => undefined); await sleep(300) }
     if ((await row.count()) > 0) {
       await row.scrollIntoViewIfNeeded()
-      const box = (await row.boundingBox())!
-      const px = box.x + Math.min(box.width / 2, 60), py = box.y + box.height / 2
-      await page.mouse.move(px - 30, py)
-      await page.mouse.move(px, py, { steps: 3 })
-      const balloon = ip.locator('.is-disc')
-      await balloon.waitFor({ state: 'visible' })
-      assert.equal((await balloon.innerText()).trim(), 'Discutir')
-      await balloon.click()
+      await row.locator('.is-ia > [data-do="issues.discuss"]').click()
     } else {
       quoted = 'issue'
       mark('tela', `o item ${target.id} não está à vista na guia; a pessoa usa o "Discutir" da faixa do canal`)
@@ -325,10 +318,10 @@ test('issue and channel with a real agent: opened linked from the channel, discu
     }
     const bar = page.locator('.ch-reply.quote:visible').first()
     await bar.waitFor({ state: 'visible' })
-    const barText = (await bar.locator('.ch-reply-who').innerText()).replace(/\s+/g, ' ')
+    const barText = (await bar.locator('.ch-cite').innerText()).replace(/\s+/g, ' ')
     const itemText = target.text.replace(/\s+/g, ' ').trim()
-    const want = quoted === 'item' ? `citando issue#${issue.number} · ${itemText.slice(0, 18)}` : `citando issue#${issue.number}`
-    assert.ok(barText.startsWith(want), `the box says "${want}…"; it says "${barText}"`)
+    const want = quoted === 'item' ? itemText.slice(0, 18) : issue.title.replace(/\s+/g, ' ').trim().slice(0, 18)
+    assert.ok(barText.includes(want), `the citation shows "${want}…"; it shows "${barText}"`)
     mark('tela', `o canal mostra a citação: "${barText}"`)
     const link = await bar.getAttribute('data-link')
     assert.ok(link, 'the quote carries the address (data-link)')
