@@ -275,7 +275,7 @@ export function wantBackDate(raw: string): string {
 export function backWords(back: { issue?: string | number; date?: string; phrase?: string } | undefined): string {
   if (!back) return ''
   const parts = [
-    ...(back.issue === undefined ? [] : [`quando ${issueNo(back.issue)} fechar`]), ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
+    ...(back.issue === undefined ? [] : [`quando ${typeof back.issue === 'number' || /^\d+$/.test(back.issue) ? issueNo(Number(back.issue)) : back.issue} fechar`]), ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
     ...(back.phrase === undefined ? [] : [back.phrase]),
   ]
   return parts.length === 0 ? '' : `volta ${parts.join('; ')}`

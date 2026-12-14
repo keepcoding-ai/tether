@@ -339,7 +339,7 @@ describe('how the agents are told "#N"', () => {
     const lines = noticesOf(issue(), r.entries).map((n) => n.line)
     const closed = issue({ closedAt: '2026-12-12T12:00:00.000Z' })
     const errors: string[] = []
-    for (const f of [() => closeIssue(closed, GUGA), () => reopenIssue(issue(), GUGA)]) { try { f() } catch (e) { errors.push((e as Error).message) } }
+    for (const f of [() => closeIssue(closed, undefined, GUGA), () => reopenIssue(issue(), undefined, GUGA)]) { try { f() } catch (e) { errors.push((e as Error).message) } }
     assert.ok(lines.length > 0 && errors.length > 0)
     for (const text of [...lines, ...errors]) assert.ok(!text.includes('issue#'), text)
     assert.ok(lines[0]!.includes('#12'))

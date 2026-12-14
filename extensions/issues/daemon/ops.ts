@@ -89,8 +89,8 @@ type Ref = string | number
 export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: string; item?: string }> {
   const r = parseIssueRef(ref)
   await ctx.store.ready
-  const id = r.id ?? ctx.store.idOfNumber(r.number)
-  if (id === undefined) throw new IssueError('no-issue', `não existe a issue ${issueNo(r.number)}; veja as que existem com \`list\` (com closed, também as fechadas)`)
+  const id = r.id ?? ctx.store.idOfNumber(r.number!)
+  if (id === undefined) throw new IssueError('no-issue', `não existe a issue ${issueNo(r.number!)}; veja as que existem com \`list\` (com closed, também as fechadas)`)
   return { id, ...(r.item === undefined ? {} : { item: r.item }) }
 }
 
