@@ -462,6 +462,18 @@ describe('as a field of another screen (no save, no end, no changedBy)', () => {
     assert.equal(k.prevented(), false)
   })
 
+  test('without save, Ctrl+Enter and Cmd+Enter in a topic are not taken either: no topic is inserted', () => {
+    const { ve } = bare()
+    const topic = (ve.element as unknown as FNode).querySelector('.is-ve-t')!.querySelector('.is-in')!
+    const before = (ve.element as unknown as FNode).querySelectorAll('.is-ve-t').length
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      const k = keyed({ key: 'Enter', target: topic, ...mod })
+      assert.equal(ve.key(k.e), undefined)
+      assert.equal(k.prevented(), false)
+    }
+    assert.equal((ve.element as unknown as FNode).querySelectorAll('.is-ve-t').length, before)
+  })
+
   test('without end: Esc is not taken; with it, it is', () => {
     const { ve } = bare()
     const k = keyed({ key: 'Escape' })

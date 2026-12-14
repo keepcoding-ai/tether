@@ -170,7 +170,7 @@ export class VisionEdit {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && this.p.save) return take(() => { if (!this.asking && !this.now.closed) this.submit(false) })
     const at = this.rows.findIndex((r) => r.input === (e.target as HTMLElement))
     if (at < 0) return undefined
-    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) return take(() => { this.insert(at + 1) })
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) return take(() => { this.insert(at + 1) })
     if (e.key === 'Backspace' && this.rows[at]!.input.value === '') return take(() => { this.drop(at) })
     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return take(() => { this.move(at, e.key === 'ArrowUp' ? -1 : 1) })
     return undefined
