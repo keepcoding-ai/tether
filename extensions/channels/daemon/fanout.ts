@@ -61,7 +61,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, isMuted, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -269,6 +269,7 @@ export interface Channels {
   /**
    * A vote (or a change of it) on an open poll: a line of its own (`kind: 'vote'`), the event `poll`, nothing delivered.
    * `changed: false` (no line) when it is the same option and reason. The last one still called voting closes it (`closed`).
+   * A muted member votes without a reason: with one, 'muted' and nothing changes.
    */
   vote(who: Who, id: ChannelId, input: VoteInput): Promise<Outcome<{ changed: boolean; option: number; poll: OpenPoll; line?: Line; closed?: PollClosed }>>
   /** Its author, the channel's owner or the person closes an open poll before its time. */
@@ -1937,6 +1938,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const option = parseVoteOption(p.options, input.vote)
         if (option === undefined) return fail('bad-option')
         const reason = typeof input.reason === 'string' && oneLine(input.reason) !== '' ? oneLine(input.reason) : undefined
+        // A muted member still votes; the reason is words the channel reads, and those it has not.
+        if (reason !== undefined && isMuted(ch, who)) return fail('muted')
         if (reason !== undefined && reason.length > POLL_REASON_MAX) return fail('too-long')
         const prev = p.votes[who]
         if (prev && prev.option === option && prev.reason === reason) return { ok: true as const, changed: false, option, poll: p }

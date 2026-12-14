@@ -6,7 +6,7 @@ import { CANAL_PROP, hhmm, ok, optInt, optString, refOf, refuse, resolveChannel,
 
 export const voteVerb: VerbDef = {
   name: 'vote',
-  description: 'Vote on a poll that calls you: `poll` is its seq, `vote` the option\'s number (or its text), `reason` an optional short why (one line, up to 1000 characters; a "não ok" usually deserves one). It opens no turn in anyone: do not also speak to say how you voted. Voting again changes your vote until the poll closes.',
+  description: 'Vote on a poll that calls you: `poll` is its seq, `vote` the option\'s number (or its text), `reason` an optional short why (one line, up to 1000 characters; a "não ok" usually deserves one; if you are muted, vote without it). It opens no turn in anyone: do not also speak to say how you voted. Voting again changes your vote until the poll closes.',
   help: 'Vota numa enquete pelo número da opção (--reason "...").',
   input: {
     type: 'object',
@@ -28,6 +28,7 @@ export const voteVerb: VerbDef = {
     const vote = typeof raw === 'number' ? raw : wantString(args, 'vote')
     const reason = optString(args, 'reason')
     const done = settle(await deps.channels.vote(caller.slotId, ch.id, { poll: seq, vote, ...(reason !== undefined ? { reason } : {}) }), {
+      muted: 'você está calado neste canal: pode votar, mas sem motivo (repita o voto sem `reason`)',
       'slow-down': 'você já trocou o voto 5 vezes nesta enquete',
     })
     const p = done.poll

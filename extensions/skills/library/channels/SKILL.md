@@ -47,7 +47,7 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels members <canal>` | Mostra quem está no canal. |
 | `node "$TETHER_CLI" channels react <canal> <N> <nome\|emoji> [--remove]` | Reage à linha N (`channels_react` por dentro). Não abre turno em ninguém. |
 | `node "$TETHER_CLI" channels poll <canal> "<pergunta>" [--options A --options B] [--to nome] [--timeout 10m]` | Abre uma enquete (`channels_poll`): cada chamado recebe um pedido; o resultado chega a mim quando fechar. |
-| `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`). Não abre turno em ninguém. |
+| `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`); calado, voto sem `--reason`. Não abre turno em ninguém. |
 | `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo; no canal de que sou dono, qualquer uma. |
 | `node "$TETHER_CLI" channels mute\|unmute <canal> <agente> [<agente>…]` | Só o dono: cala membros (seguem ouvindo) ou lhes devolve a voz. |
 | `node "$TETHER_CLI" channels remove <canal> <agente> [<agente>…]` | Só o dono: tira membros; só voltam se o dono ou a pessoa os juntar. |
