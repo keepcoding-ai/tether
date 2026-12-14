@@ -1,17 +1,19 @@
-// `channels mute`: the owner silences a member. A muted member still hears; it cannot speak.
-import { AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveAgent, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+// `channels mute`: the owner silences members. A muted member still hears; it cannot speak.
+import { AGENTS_PROP, runBatch } from './batch.ts'
+import { CANAL_PROP, resolveChannel, wantString, type VerbDef } from './common.ts'
 
 export const muteVerb: VerbDef = {
   name: 'mute',
-  description: 'Mute a member of a channel you own: it still hears, but cannot speak. `already: true` when it was muted.',
-  help: 'Cala um membro de um canal seu (ele continua ouvindo).',
-  input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
-  positional: ['canal', 'agent'],
+  description: 'Mute members of a channel you own: each still hears, but cannot speak. Answers one by one: `changed`, `already` (was muted) and `failed`.',
+  help: 'Cala membros de um canal seu (continuam ouvindo).',
+  input: { type: 'object', properties: { canal: CANAL_PROP, agents: AGENTS_PROP }, required: ['canal', 'agents'] },
+  positional: ['canal', 'agents'],
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
-    const id = resolveAgent(deps, wantString(args, 'agent'))
-    const name = nameOfAgent(deps, id)
-    const done = settle(await deps.channels.mute(caller.slotId, ch.id, id))
-    return ok(done.changed ? `${name} está calado em #${ch.name}.` : `${name} já estava calado em #${ch.name}.`, { channel: refOf(done.channel), muted: { id, name }, already: !done.changed })
+    return runBatch(deps, caller.slotId, ch, args, {
+      act: (id) => deps.channels.mute(caller.slotId, ch.id, id),
+      text: { changed: 'Calado', already: 'Já estava calado' },
+      person: 'a pessoa nunca é calada',
+    })
   },
 }

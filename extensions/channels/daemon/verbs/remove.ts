@@ -1,17 +1,25 @@
-// `channels remove`: the owner takes a member out. The removed one does not come back alone (C18).
-import { AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveAgent, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+// `channels remove`: the owner takes members out. A removed one does not come back alone (C18).
+import { AGENTS_PROP, runBatch } from './batch.ts'
+import { CANAL_PROP, resolveChannel, wantString, type VerbDef } from './common.ts'
 
 export const removeVerb: VerbDef = {
   name: 'remove',
-  description: 'Take a member out of a channel you own. It does not come back alone: only the owner joins it again.',
-  help: 'Tira um membro de um canal seu.',
-  input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
-  positional: ['canal', 'agent'],
+  description: 'Take members out of a channel you own (never yourself: use `leave`). They do not come back alone: only the owner or the person joins them again. Answers one by one: `changed` and `failed`.',
+  help: 'Tira membros de um canal seu.',
+  input: { type: 'object', properties: { canal: CANAL_PROP, agents: AGENTS_PROP }, required: ['canal', 'agents'] },
+  positional: ['canal', 'agents'],
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
-    const id = resolveAgent(deps, wantString(args, 'agent'))
-    const name = nameOfAgent(deps, id)
-    const done = settle(await deps.channels.remove(caller.slotId, ch.id, id))
-    return ok(`${name} saiu de #${ch.name}, tirado por você.`, { channel: refOf(done.channel), removed: { id, name } })
+    return runBatch(deps, caller.slotId, ch, args, {
+      // Removing itself would give the channel up in the middle of the batch.
+      act: async (id) => {
+        if (id === caller.slotId) return { ok: false, error: 'bad-request' }
+        const done = await deps.channels.remove(caller.slotId, ch.id, id)
+        return done.ok ? { ok: true, changed: true } : done
+      },
+      text: { changed: 'Tirado', already: 'Já estava fora' },
+      person: 'a pessoa nunca é tirada do canal',
+      messages: { 'bad-request': 'você não tira a si mesmo: para sair do canal, use channels leave' },
+    })
   },
 }

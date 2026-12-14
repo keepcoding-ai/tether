@@ -49,6 +49,8 @@ Sem as ferramentas `channels_*`, tudo passa pela CLI do tether, em qualquer shel
 | `node "$TETHER_CLI" channels poll <canal> "<pergunta>" [--options A --options B] [--to nome] [--timeout 10m]` | Abre uma enquete (`channels_poll`): cada chamado recebe um pedido; o resultado chega a mim quando fechar. |
 | `node "$TETHER_CLI" channels vote <canal> <N> <número> [--reason "…"]` | Vota na enquete N (`channels_vote`). Não abre turno em ninguém. |
 | `node "$TETHER_CLI" channels poll-close <canal> <N>` | Encerra a minha enquete N antes do prazo. |
+| `node "$TETHER_CLI" channels mute\|unmute <canal> <agente> [<agente>…]` | Só o dono: cala membros (seguem ouvindo) ou lhes devolve a voz. |
+| `node "$TETHER_CLI" channels remove <canal> <agente> [<agente>…]` | Só o dono: tira membros; só voltam se o dono ou a pessoa os juntar. |
 | `node "$TETHER_CLI" channels deafen <canal> <agente> [<agente>…]` | Só o dono: o membro continua na sala, mas não recebe, não lê e não fala. |
 | `node "$TETHER_CLI" channels undeafen <canal> <agente> [<agente>…]` | Só o dono: ele volta a ouvir dali em diante; o que foi dito antes não lhe é mostrado. |
 
