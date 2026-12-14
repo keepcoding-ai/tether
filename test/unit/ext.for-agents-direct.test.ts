@@ -1,0 +1,261 @@
+// The Direto's service (extensions/for-agents/daemon/direct.ts): fakes for the door, a fake conductor in the registry, a real
+// transcript file in a temp folder and a watcher the test fires by hand. No tetherd, no pipe.
+//   - the transcript is located by the engine's adapter and read by the parser of its FORMAT (claude-like, codex, else degraded)
+//   - one watcher per OPEN Direto, ref-counted by readers per connection, gone with the last reader, the connection or the slot
+//   - on growth only the new bytes are read and sent as `direct.events`
+//   - `send` never types over the person (`with-user`), `answer` with no card is `no-request`
+import assert from 'node:assert/strict'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, beforeEach, describe, test } from 'node:test'
+import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
+import { DIRECT_EVENT, DirectService, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
+import { encodeProjectDir } from '../../src/agents/claude-like.ts'
+import { claudeAdapter } from '../../src/agents/claude.ts'
+import { codexAdapter } from '../../src/agents/codex.ts'
+import { readDirectTail } from '../../src/agents/direct-log.ts'
+import type { TranscriptRef } from '../../src/agents/types.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+
+const SLOT = 'd1r3c7a1'
+const SESSION = '11111111-2222-4333-8444-555555555555'
+const KIND = 'directfake'
+
+const userLine = (n: number, text: string): string =>
+  JSON.stringify({ type: 'user', uuid: `u-${n}`, timestamp: `2026-12-13T10:00:${String(n).padStart(2, '0')}.000Z`, message: { role: 'user', content: text } }) + '\n'
+const agentLine = (n: number, text: string): string =>
+  JSON.stringify({ type: 'assistant', uuid: `a-${n}`, timestamp: `2026-12-13T10:01:${String(n).padStart(2, '0')}.000Z`, message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n'
+
+describe('the Direto service', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tether-direct-'))
+  const file = join(root, 'transcript.jsonl')
+  const emitted: { name: string; payload: any }[] = []
+  const written: { data: unknown; mark?: unknown }[] = []
+  const logs: string[] = []
+  let slot: SlotState
+  let free = true
+  let quiet = true
+  let seen: Detected = { state: 'idle' }
+  let ref: TranscriptRef | undefined
+  let locates = 0
+  const watchers = new Map<string, { fire(): void; disposed: boolean }>()
+  let service: DirectService
+  let unregister: { dispose(): void } | undefined
+  const claims: boolean[] = []
+
+  const watch: FileWatch = (f, onChange) => {
+    const w = { fire: onChange, disposed: false }
+    watchers.set(f, w)
+    return toDisposable(() => { w.disposed = true })
+  }
+  const live = (): number => [...watchers.values()].filter((w) => !w.disposed).length
+
+  const fake: Conductor = {
+    id: 'directfake',
+    match: (t) => (t.slot?.kind === KIND ? 10 : undefined),
+    capabilities: [],
+    detect: async () => seen,
+    send: async (ctx, text) => { await ctx.write([{ data: text }, { data: '\r', waitMs: 1 }]); return { value: undefined, proven: true } },
+    answer: async (ctx, choice) => { await ctx.write([{ data: choice }]); return { value: undefined, proven: true } },
+  }
+
+  const api = {
+    slots: {
+      get: (id: string) => (id === SLOT ? slot : undefined),
+      userFree: () => free,
+      awake: async () => slot,
+      write: async (_id: string, data: string, mark?: unknown) => { written.push({ data, ...(mark ? { mark } : {}) }) },
+      keys: async (_id: string, keys: unknown, mark?: unknown) => { written.push({ data: keys, ...(mark ? { mark } : {}) }) },
+      readScreen: () => ({ data: '', end: 0, cols: 80, rows: 24 }),
+    },
+    desks: { map: () => undefined },
+    delivery: { claim: () => ({ release: (typed: boolean) => { claims.push(typed) } }), quiet: () => quiet },
+    agents: { get: () => undefined },
+    profiles: { get: () => undefined },
+    io: { stat: async (p: string) => { const s = statSync(p); return { size: s.size, mtimeMs: s.mtimeMs, isFile: true, isDirectory: false } } },
+    home: root,
+    log: (m: string) => { logs.push(m) },
+  } as unknown as DirectApi
+
+  const fresh = (): void => {
+    service?.dispose()
+    emitted.length = 0; written.length = 0; claims.length = 0; watchers.clear()
+    service = new DirectService(api, {
+      emit: (name, payload) => { emitted.push({ name, payload }) },
+      watch,
+      readers: { read: async () => ({ screen: [], history: [], cols: 80, rows: 24, end: 0 }), since: () => undefined, drop: () => {}, dispose: () => {}, size: 0 },
+      locate: async () => { locates++; return ref },
+    })
+  }
+
+  before(() => { unregister = conductorRegistry.register(fake) })
+  after(() => { service?.dispose(); unregister?.dispose(); rmSync(root, { recursive: true, force: true }) })
+  beforeEach(() => {
+    writeFileSync(file, userLine(1, 'primeira pergunta') + agentLine(1, 'primeira resposta'))
+    slot = { slotId: SLOT, kind: KIND, status: 'running', turn: 'idle', cwd: root, binding: { slotId: SLOT, agent: KIND, sessionId: SESSION, cwd: root, since: '', confirmed: true } } as unknown as SlotState
+    free = true; quiet = true; seen = { state: 'idle' }
+    ref = { file, format: 'claude' }
+    locates = 0
+    fresh()
+  })
+
+  test('the adapters say where the transcript is and in which format; the parser follows the format', async () => {
+    const claudeDir = join(root, 'claude-cfg')
+    const cwd = join(root, 'proj')
+    const tFile = join(claudeDir, 'projects', encodeProjectDir(cwd), `${SESSION}.jsonl`)
+    mkdirSync(join(claudeDir, 'projects', encodeProjectDir(cwd)), { recursive: true })
+    writeFileSync(tFile, userLine(1, 'oi'))
+    const binding = { slotId: SLOT, agent: 'claude', sessionId: SESSION, cwd, since: '', confirmed: true }
+    assert.deepEqual(await claudeAdapter.transcript!(binding, { env: { CLAUDE_CONFIG_DIR: claudeDir } }), { file: tFile, format: 'claude' })
+    const codexHome = join(root, 'codex-home')
+    const day = join(codexHome, 'sessions', '2026', '12', '13')
+    mkdirSync(day, { recursive: true })
+    const rollout = join(day, `rollout-2026-12-13T10-00-00-${SESSION}.jsonl`)
+    writeFileSync(rollout, '')
+    assert.deepEqual(await codexAdapter.transcript!({ ...binding, agent: 'codex' }, { env: { CODEX_HOME: codexHome } }), { file: rollout, format: 'codex' })
+    assert.equal(await claudeAdapter.transcript!({ ...binding, sessionId: '99999999-2222-4333-8444-555555555555' }, { env: { CLAUDE_CONFIG_DIR: claudeDir } }), undefined)
+
+    // The service, through the adapter of the slot's engine (no `locate` seam): claude-like reads, an unknown format is degraded.
+    const viaAdapter = (format: string): DirectService => new DirectService({ ...api, agents: { get: () => ({ adapter: { transcript: async () => ({ file, format }) } }) } } as unknown as DirectApi, { emit: () => {}, watch })
+    const page = await viaAdapter('claude').read(SLOT)
+    assert.deepEqual(page.events.map((e) => [e.kind, e.text]), [['me', 'primeira pergunta'], ['agent', 'primeira resposta']])
+    assert.equal(page.degraded, false)
+    const other = await viaAdapter('soulfmt').read(SLOT)
+    assert.deepEqual(other, { events: [], cursor: null, degraded: true })
+    const none = new DirectService({ ...api, agents: { get: () => ({ adapter: {} }) } } as unknown as DirectApi, { emit: () => {}, watch })
+    assert.deepEqual(await none.read(SLOT), { events: [], cursor: null, degraded: true }, 'an engine with no transcript: degraded')
+    const shell = new DirectService({ ...api, slots: { ...api.slots, get: () => ({ ...slot, kind: 'shell' }) } } as unknown as DirectApi, { emit: () => {}, watch })
+    assert.equal((await shell.read(SLOT)).degraded, true, 'a shell: degraded')
+    const opened = await viaAdapter('soulfmt').openFor(SLOT, 1)
+    assert.equal(opened.degraded, true)
+    assert.equal(live(), 0, 'a degraded Direto watches nothing')
+  })
+
+  test('one watcher per open Direto, ref-counted by readers; the last reader, the connection or the slot closes it', async () => {
+    assert.equal(live(), 0, 'nobody reads: no watcher')
+    assert.deepEqual(await service.openFor(SLOT, 1), { readers: 1, degraded: false, found: true })
+    assert.deepEqual(await service.openFor(SLOT, 1), { readers: 2, degraded: false, found: true })
+    assert.deepEqual(await service.openFor(SLOT, 2), { readers: 3, degraded: false, found: true })
+    assert.equal(live(), 1, 'one watcher for three readers')
+    assert.equal(locates, 1, 'located once')
+    assert.deepEqual(service.closeFor(SLOT, 1), { readers: 2 })
+    assert.deepEqual(service.closeFor(SLOT, 1), { readers: 1 })
+    assert.equal(live(), 1)
+    service.connClosed(2)
+    assert.equal(live(), 0, 'the connection of the last reader closed')
+    assert.deepEqual(service.size, { open: 0, watchers: 0 })
+
+    await service.openFor(SLOT, 3)
+    assert.equal(live(), 1)
+    slot = { ...slot, status: 'stopped' } as SlotState
+    service.stateChanged(slot)
+    assert.equal(live(), 0, 'a stopped slot keeps no watcher')
+    slot = { ...slot, status: 'running' } as SlotState
+    service.stateChanged(slot)
+    assert.equal(live(), 1, 'back when it runs again')
+    service.slotRemoved(SLOT)
+    assert.equal(live(), 0, 'the slot was forgotten')
+    assert.deepEqual(service.size, { open: 0, watchers: 0 })
+  })
+
+  test('on growth only the new bytes are read and sent; a line still being written waits', async () => {
+    await service.openFor(SLOT, 1)
+    await service.idle()
+    assert.equal(emitted.filter((e) => e.name === DIRECT_EVENT.events).length, 0, 'what was there at open is the page, not the feed')
+    appendFileSync(file, userLine(2, 'segunda pergunta'))
+    appendFileSync(file, agentLine(2, 'segunda').slice(0, 30))
+    watchers.get(file)!.fire()
+    await service.idle()
+    let evs = emitted.filter((e) => e.name === DIRECT_EVENT.events)
+    assert.equal(evs.length, 1)
+    assert.deepEqual(evs[0]!.payload.slot, SLOT)
+    assert.deepEqual(evs[0]!.payload.events.map((e: { kind: string; text: string }) => [e.kind, e.text]), [['me', 'segunda pergunta']])
+    appendFileSync(file, agentLine(2, 'segunda').slice(30))
+    watchers.get(file)!.fire()
+    watchers.get(file)!.fire()
+    await service.idle()
+    evs = emitted.filter((e) => e.name === DIRECT_EVENT.events)
+    assert.equal(evs.length, 2, 'two fires in a row read once more, not twice')
+    assert.deepEqual(evs[1]!.payload.events.map((e: { kind: string; text: string }) => [e.kind, e.text]), [['agent', 'segunda']])
+
+    // A new session (/clear): the transcript is located again and the face is told to read the page again.
+    const file2 = join(root, 'transcript2.jsonl')
+    writeFileSync(file2, userLine(9, 'outra sessão'))
+    ref = { file: file2, format: 'claude' }
+    slot = { ...slot, binding: { ...slot.binding!, sessionId: '22222222-2222-4333-8444-555555555555' } } as SlotState
+    service.stateChanged(slot)
+    await service.idle()
+    assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.reset).map((e) => e.payload), [{ slot: SLOT, degraded: false }])
+    assert.equal(watchers.get(file)!.disposed, true, 'the old file is no longer watched')
+    assert.equal(live(), 1)
+  })
+
+  test('the card is sent when it changes, on the slot state and on growth, with no timer', async () => {
+    await service.openFor(SLOT, 1)
+    await service.idle()
+    assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.card).map((e) => e.payload.card.state), ['idle'])
+    seen = { state: 'permission', card: { title: 'Bash', text: 'rm x', options: [{ id: 'yes', label: 'Sim' }] } }
+    slot = { ...slot, turn: 'busy' } as SlotState
+    service.stateChanged(slot)
+    await service.idle()
+    service.stateChanged(slot)
+    await service.idle()
+    assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.card).map((e) => e.payload.card.state), ['idle', 'permission'], 'once per change')
+    assert.deepEqual(await service.card(SLOT), seen)
+  })
+
+  test('send types through the conductor, and never over the person: with-user, nothing typed', async () => {
+    assert.deepEqual(await service.send(SLOT, 'olá'), { ok: true, proven: true })
+    assert.deepEqual(written.map((w) => w.data), ['olá', '\r'])
+    assert.deepEqual(claims, [true], 'the delivery window was claimed and released')
+    written.length = 0
+    free = false
+    assert.deepEqual(await service.send(SLOT, 'olá'), { ok: false, reason: 'with-user' })
+    assert.deepEqual(written, [])
+    free = true
+    quiet = false
+    assert.deepEqual(await service.send(SLOT, 'olá'), { ok: false, reason: 'busy' }, 'the tether is typing into the box')
+    assert.deepEqual(written, [])
+    await assert.rejects(service.send(SLOT, '  '), /text/)
+    await assert.rejects(service.send('ffffffff', 'x'), (e: { code?: string }) => e.code === 'unknown-slot')
+  })
+
+  test('answer reads the screen now: no card is no-request; a card is answered as an answer', async () => {
+    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: false, reason: 'no-request' })
+    assert.deepEqual(written, [])
+    seen = { state: 'permission', card: { title: 'Bash', text: 'rm x', options: [{ id: 'yes', label: 'Sim' }] } }
+    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: true, card: 'Sim', proven: true })
+    assert.deepEqual(written, [{ data: 'yes', mark: { answer: true } }])
+    free = false
+    assert.deepEqual(await service.answer(SLOT, 'yes'), { ok: false, reason: 'with-user' })
+    await assert.rejects(service.answer(SLOT, 'talvez'), /choice/)
+  })
+
+  test('the tail reader: whole lines only, a cut file resets, an oversized line is skipped across calls', async () => {
+    const f = join(root, 'tail.jsonl')
+    writeFileSync(f, userLine(1, 'um'))
+    const start = statSync(f).size
+    appendFileSync(f, userLine(2, 'dois') + userLine(3, 'tr'))
+    const cut = statSync(f).size - 3
+    writeFileSync(f, (await import('node:fs')).readFileSync(f).subarray(0, cut))
+    const a = await readDirectTail(f, 'claude', start)
+    assert.deepEqual(a.events.map((e) => e.text), ['dois'])
+    assert.equal(a.offset, start + userLine(2, 'dois').length)
+    const shrunk = await readDirectTail(f, 'claude', cut + 100)
+    assert.equal(shrunk.reset, true)
+    assert.equal(shrunk.offset, cut)
+    const big = join(root, 'big.jsonl')
+    writeFileSync(big, 'x'.repeat(500))
+    const b1 = await readDirectTail(big, 'claude', 0, { maxLine: 100, chunk: 64, scanBudget: 200 })
+    assert.equal(b1.skipping, true)
+    appendFileSync(big, 'y'.repeat(50) + '\n' + userLine(4, 'quatro'))
+    let t = b1
+    for (let i = 0; i < 10 && (t.offset < statSync(big).size); i++) t = await readDirectTail(big, 'claude', t.offset, { skipping: t.skipping, maxLine: 100, chunk: 64, scanBudget: 200 })
+    const all = await readDirectTail(big, 'claude', b1.offset, { skipping: true, maxLine: 100, chunk: 64 })
+    assert.deepEqual(all.events.map((e) => e.text), ['quatro'])
+    assert.equal(t.offset, statSync(big).size)
+    assert.deepEqual(await readDirectTail(f, 'nope', 0), { events: [], offset: 0, skipping: false, degraded: true })
+  })
+})
