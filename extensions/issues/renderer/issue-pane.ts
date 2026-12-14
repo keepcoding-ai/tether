@@ -32,6 +32,7 @@ import { deskWord, firstWaiting, headerOf, layoutOf, nameOf, pauseView, propsOf,
 import { personMark, PropBar } from './prop-bar.ts'
 import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
 import { VisionSection } from './vision-section.ts'
+import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
@@ -45,7 +46,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -253,6 +254,7 @@ export class IssuePane {
   private descShown: string | undefined
   private descWanted = false
   private sections: Sections | undefined
+  private vision: VisionSection | undefined
   private blocks: Blocks | undefined
   private attach: AttachSection | undefined
   private attachDrawn: IssueDocument['attachments']
@@ -353,6 +355,7 @@ export class IssuePane {
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
+      editVision: (topic) => { this.sections?.editVision(topic) },
     })
     this.wfActs = new WorkflowActs({
       issue: this.issueId, doc: () => this.ref?.state().doc, client: this.host.client, pick: (spec) => this.host.pick(spec),
@@ -365,16 +368,14 @@ export class IssuePane {
     })
     this.makeBlocks()
     this.acts = acts
+    this.vision = this.makeVision(acts)
     this.sections = new Sections({
       root: this.secs, scroller: this.element, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
-      vision: new VisionSection({
-        linkify: (t) => this.host.linkify(t), strips: this.strips,
-        who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
-      }),
+      vision: this.vision,
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -456,7 +457,7 @@ export class IssuePane {
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
-  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) }
+  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
 
   /** What the tests read of the workflow's section. */
   workflowState(): { made: boolean; shown: boolean; ids: string[]; editing: boolean } {
@@ -946,6 +947,26 @@ export class IssuePane {
     this.element.addEventListener('dragover', over)
     this.element.addEventListener('drop', drop)
     this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+  }
+
+  // ---- the vision ----------------------------------------------------------------------------
+
+  private makeVision(acts: Acts): VisionSection {
+    const { client } = this.host
+    return new VisionSection({
+      linkify: (t) => this.host.linkify(t), strips: this.strips,
+      who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
+      // The answer may come before the event: what was written is read before its fields go, so the old words are never on the screen again.
+      save: async (vision) => { await client.set(this.issueId, { vision }); await this.ref?.reload() },
+      changedBy: async () => takerOf(await client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
+      redraw: (run) => { this.sections?.redrawVision(run) },
+      visible: () => this.visible,
+      alive: (id) => this.host.agents().some((a) => a.id === id && a.alive !== false),
+      askDraft: (at) => {
+        const s = this.ref?.state().doc?.summary
+        if (s) void acts.discuss(undefined, { draft: askDraftText(s.to, nameOf(s.to, s.toName)), at })
+      },
+    })
   }
 
   // ---- the workflow --------------------------------------------------------------------------

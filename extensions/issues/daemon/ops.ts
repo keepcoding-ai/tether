@@ -296,7 +296,7 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
   const to = a.to === undefined ? undefined : await resolveTo(ctx, a.to)
   let notes: string[] = []
   const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => {
-    const body = changeBody(cur.description, a, cur.doc.deliverables)
+    const body = changeBody(cur.description, a, cur.doc.deliverables, by.id === USER)
     notes = body.notes
     return { ...setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp), description: body.description }
   })

@@ -89,6 +89,12 @@ export const topicDeliveries = (n: number): string => (n === 0 ? 'sem entrega' :
 export const outsideCount = (n: number): string => `${n} fora da visão`
 /** The same, under the deliverable itself. */
 export const OUTSIDE_VISION = 'fora dos tópicos da visão'
+/** "Tópico 3": a topic by its number; with none, the kind. */
+export const topicLabel = (n?: string): string => (n === undefined ? 'Tópico' : `Tópico ${n}`)
+/** The state of the section when it is not being read: no vision yet, being written, being written and folded. */
+export const VISION_STATE = { none: 'ainda não escrita', editing: 'editando', open: 'edição aberta, ainda não salva' } as const
+/** The ways into its writing. */
+export const VISION_ACT = { write: 'Escrever a visão', edit: 'Editar a visão' } as const
 
 // ---- the properties --------------------------------------------------------------------------------------------------
 

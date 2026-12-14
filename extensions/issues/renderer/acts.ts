@@ -14,7 +14,7 @@
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
-import { USER } from '../rules.ts'
+import { isTopicId, USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
 import { grouped, inBlocks } from './menu-groups.ts'
@@ -24,7 +24,7 @@ import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } 
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { issueTitled } from '../words.ts'
+import { issueTitled, VISION_ACT } from '../words.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
@@ -98,7 +98,12 @@ export interface ActsHost {
   goChannel?(): (() => void) | undefined
   /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
   workflowRows?(): ActMenuRow[]
+  /** Opens the writing of the vision at one of its topics; absent: the tab has none. */
+  editVision?(topic: string): void
 }
+
+/** Words that go to the conversation written and not sent, and the button that asked for them (where the menu of a channel hangs). */
+export interface TalkDraft { draft: string; at: HTMLElement }
 
 /** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
 type Kind = 'a' | 'r' | 'e' | 'n' | 'd'
@@ -803,6 +808,7 @@ export class Acts implements RowActs {
       rows.push({ id: 'issues.edit', icon: 'pencil-simple', label: 'Editar', run: () => { this.open('e', id) }, disabled: busy })
       rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
     }
+    if (isTopicId(id) && this.host.editVision && doc.summary.closedAt === undefined) rows.push({ id: 'issues.vision-edit', icon: 'pencil-simple', label: VISION_ACT.edit, run: () => { this.host.editVision!(id) } })
     const block = this.host.itemRows?.(id) ?? []
     return [...rows, ...(rows.length > 0 ? ['sep' as const] : []), ...this.talkRows(id), 'sep', ...block, ...(block.length > 0 ? ['sep' as const] : []),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => { this.host.copyLink(id) } }]
@@ -813,7 +819,7 @@ export class Acts implements RowActs {
     const row = (id: string, icon: string, label: string): ActMenuRow => ({ id, icon, label, run: () => {} })
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
-      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'),
+      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
       row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
@@ -922,11 +928,11 @@ export class Acts implements RowActs {
     if (quote && !discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal ou escolha outro.')
   }
 
-  private quoted(item: string | undefined): OutsideQuote | undefined {
+  private quoted(item: string | undefined, ask?: TalkDraft): OutsideQuote | undefined {
     const doc = this.host.doc()
     const quote = doc && quoteOf(doc, item)
     if (doc && !quote) this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`)
-    return quote
+    return quote && ask ? { ...quote, draft: ask.draft } : quote
   }
 
   private refused(channel: string, next: string): void {
@@ -1147,14 +1153,15 @@ export class Acts implements RowActs {
   /**
    * "Discutir esse assunto" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel, where the person
    * is when that is possible (`converse`), else in the quick view. An issue with no channel asks first where to talk, and goes on.
+   * `ask`: words that go written in the box, for her to send.
    */
-  async discuss(item?: string): Promise<void> {
+  async discuss(item?: string, ask?: TalkDraft): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
     const channel = doc.summary.channel
-    const quote = this.quoted(item)
+    const quote = this.quoted(item, ask)
     if (!quote) return
-    if (channel === undefined) { await this.whereToTalk(item); return }
+    if (channel === undefined) { await this.whereToTalk(item, ask); return }
     if (this.host.converse?.(channel, quote)) return
     this.quickView(channel, quote)
   }
@@ -1168,13 +1175,13 @@ export class Acts implements RowActs {
    * The issue has no channel: the menu that gives it one, at the sign of what is being discussed. To create one, then the open channels
    * with how many issues each has (at most CHANNELS_IN_MENU, then the picker). The discussion goes on by itself after the choice.
    */
-  private async whereToTalk(item: string | undefined): Promise<void> {
-    const at = this.host.talkAnchor?.(item)
+  private async whereToTalk(item: string | undefined, ask?: TalkDraft): Promise<void> {
+    const at = ask?.at ?? this.host.talkAnchor?.(item)
     const box = at?.getBoundingClientRect()
     // The counts come from the daemon's memory; without them the rows are only the names.
     const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
     if (this.disposed) return
-    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item); return }
+    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item, ask); return }
     const count = new Map<string, number>()
     for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
     const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
@@ -1182,21 +1189,21 @@ export class Acts implements RowActs {
     const busy = this.running('channel')
     this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
       { heading: TALK_TEXT.where },
-      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel()) }, disabled: busy },
+      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel(), ask) }, disabled: busy },
       ...(open.length > 0 ? ['sep' as const] : []),
       ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
         const hint = word(c.id)
-        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id)) } }
+        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id), ask) } }
       }),
-      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel()) } }] : []),
+      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel(), ask) } }] : []),
     ], at)
   }
 
   /** Ties the issue (`tie` answers the channel, or nothing when it did not) and goes on with the discussion that was waiting for one. */
-  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>): Promise<void> {
+  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>, ask?: TalkDraft): Promise<void> {
     const channel = await tie()
     if (channel === undefined || this.disposed) return
-    const quote = this.quoted(item)
+    const quote = this.quoted(item, ask)
     if (quote && !this.host.converseSoon?.(channel, quote)) this.quickView(channel, quote)
   }
 
