@@ -13,9 +13,9 @@ export interface VisionNow { vision: Vision | undefined; deliverables: readonly 
 
 export interface VisionEditPorts {
   /** Writes the vision ("" takes it away) and resolves once the tab has read it; rejects with the cause in words. */
-  save(text: string): Promise<void>
+  save?(text: string): Promise<void>
   /** Who changed the vision last; undefined when the activity does not say. */
-  changedBy(): Promise<Taker | undefined>
+  changedBy?(): Promise<Taker | undefined>
   /** The question of the phrase's field. */
   want: string
   /** The example in an empty topic. */
@@ -23,7 +23,7 @@ export interface VisionEditPorts {
   /** Runs a drawing with the page held where it is. */
   steady(draw: () => void): void
   /** The edit ended (saved, cancelled, discarded): the reading comes back. */
-  end(): void
+  end?(): void
   /** Where the keyboard goes once the drawing is done: into a field, or onto a button. */
   focus(el: HTMLElement): void
 }
@@ -129,7 +129,7 @@ export class VisionEdit {
     else if (!this.taken || !sameDraft(this.taken.now, is)) {
       const taken = this.taken = { now: is, who: undefined as Taker | 'nobody' | undefined, seen: this.taken?.seen ?? false }
       this.asking = false
-      void this.p.changedBy().catch(() => undefined).then((who) => {
+      void (this.p.changedBy?.() ?? Promise.resolve(undefined)).catch(() => undefined).then((who) => {
         if (this.taken !== taken) return
         taken.who = who ?? 'nobody'
         this.p.steady(() => { this.paintFoot() })
@@ -149,7 +149,7 @@ export class VisionEdit {
     switch (b.dataset.ve) {
       case 'save': return () => { this.submit(false) }
       case 'all': return () => { this.submit(true) }
-      case 'cancel': return () => { this.p.end() }
+      case 'cancel': return () => { this.p.end?.() }
       case 'keep': return () => { this.keep() }
       case 'see': return () => { if (this.taken) this.taken.seen = !this.taken.seen; this.paintFoot() }
       case 'add': return () => { this.insert(this.rows.length) }
@@ -166,8 +166,8 @@ export class VisionEdit {
     if (e.isComposing) return undefined
     const take = (run: () => void): (() => void) => { e.preventDefault(); return this.busy ? () => {} : run }
     // What was written leaves only by "Cancelar" or "Descartar".
-    if (e.key === 'Escape') return take(() => { if (this.asking) this.keep(); else if (!this.dirty) this.p.end() })
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) return take(() => { if (!this.asking && !this.now.closed) this.submit(false) })
+    if (e.key === 'Escape' && this.p.end) return take(() => { if (this.asking) this.keep(); else if (!this.dirty) this.p.end?.() })
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && this.p.save) return take(() => { if (!this.asking && !this.now.closed) this.submit(false) })
     const at = this.rows.findIndex((r) => r.input === (e.target as HTMLElement))
     if (at < 0) return undefined
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) return take(() => { this.insert(at + 1) })
@@ -286,17 +286,22 @@ export class VisionEdit {
     this.p.focus(at)
   }
 
+  /** The text for the verb ("" when blank); or, when the vision would read it as something else, the phrase of the error, the keyboard on the field, and { wrong: true }. */
+  written(): { text: string } | { wrong: true } {
+    const written = writeDraft(this.draft)
+    if (!('wrong' in written)) return written
+    const row = written.wrong === 'phrase' ? undefined : this.rows.filter((r) => r.input.value.trim() !== '')[written.wrong]
+    this.refuse(wrongLine(row?.num.textContent ?? undefined), row?.input ?? this.phrase)
+    return { wrong: true }
+  }
+
   private submit(all: boolean): void {
     if (this.busy || this.now.closed) return
     const d = this.draft
     const stands = draftOf(this.now.vision)
-    if (!this.taken && sameDraft(d, stands)) { this.p.end(); return }
-    const written = writeDraft(d)
-    if ('wrong' in written) {
-      const row = written.wrong === 'phrase' ? undefined : this.rows.filter((r) => r.input.value.trim() !== '')[written.wrong]
-      this.refuse(wrongLine(row?.num.textContent ?? undefined), row?.input ?? this.phrase)
-      return
-    }
+    if (!this.taken && sameDraft(d, stands)) { this.p.end?.(); return }
+    const written = this.written()
+    if ('wrong' in written) return
     // Nothing left in the fields: the vision goes, and with it what is written around them, which she is told first.
     if (isBlankDraft(d) && !all && (this.now.vision?.rest ?? '') !== '') {
       this.asking = true
@@ -310,10 +315,10 @@ export class VisionEdit {
   private async send(text: string): Promise<void> {
     this.lock(true)
     let error = ''
-    try { await this.p.save(text) } catch (e) { error = `${e instanceof Error ? e.message : String(e)} O seu texto continua aqui.` }
+    try { await this.p.save?.(text) } catch (e) { error = `${e instanceof Error ? e.message : String(e)} O seu texto continua aqui.` }
     this.p.steady(() => {
       this.lock(false)
-      if (error === '') { this.p.end(); return }
+      if (error === '') { this.p.end?.(); return }
       this.error = error
       // What came while it ran was left for now.
       this.sync(this.now)
@@ -366,7 +371,8 @@ export class VisionEdit {
     this.footSig = sig
     const at = document.activeElement as HTMLElement | null
     const held = this.foot.contains(at) ? at?.dataset.ve : undefined
-    const buttons = this.asking
+    const buttons = !this.p.save ? []
+      : this.asking
       ? [button('all', 'is-ac pri', undefined, 'Tirar a visão'), button('keep', 'is-ac', undefined, 'Voltar')]
       : [
           ...(closed ? [] : [button('save', 'is-ac pri', undefined, t ? 'Salvar assim mesmo' : 'Salvar')]),
@@ -380,8 +386,10 @@ export class VisionEdit {
     }
     const said = make('span', this.error ? 'is-ve-e' : 'is-ve-w', this.error
       || (this.asking ? 'Sem frase e sem tópicos, a visão sai inteira, com o resto do texto que está acima.'
+        : !this.p.save ? ''
         : closed ? 'A issue foi encerrada enquanto você escrevia. Reabra-a para salvar; o seu texto continua aqui.'
           : owner ? `${owner} lê a visão quando você salvar.` : ''))
+    this.foot.hidden = !this.p.save && !this.error
     if (this.error || this.asking) said.setAttribute('role', 'alert')
     this.foot.replaceChildren(...buttons, ...(said.textContent ? [said] : []))
     // The button she is on was made again: the keyboard stays on the one that does the same.

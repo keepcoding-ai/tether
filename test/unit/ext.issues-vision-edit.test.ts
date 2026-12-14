@@ -11,6 +11,7 @@ import { cleanDraft, takenLine, takerOf, topicNumbers, writeDraft } from '../../
 import type { IssueEvent } from '../../extensions/issues/schema.ts'
 import { changeBody } from '../../extensions/issues/vision-acts.ts'
 import { readVision } from '../../extensions/issues/vision-rules.ts'
+import { VisionEdit, type VisionEditPorts } from '../../extensions/issues/renderer/vision-edit.ts'
 
 const VISION = '## Visão\n\nAnotar sem perder o que eu fazia.\n\n- v1: Abro de qualquer guia\n- v3: Acho depois\n'
 const REST = `${VISION}\nUm parágrafo que fica.\n`
@@ -436,5 +437,73 @@ describe('the rules', () => {
     assert.equal(takenLine(some, none, { by: 'a1', byName: 'ana' }), 'tirada por ana enquanto você escrevia')
     assert.equal(takenLine(none, some, { by: PERSON.id, byName: 'Guga' }), 'escrita por você noutra guia')
     assert.equal(takerOf([{ by: 'a1', byName: 'ana', act: 'set', text: 'mudou o título para visão' }]), undefined)
+  })
+})
+
+describe('as a field of another screen (no save, no end, no changedBy)', () => {
+  const NOW = { vision: readVision(VISION), deliverables: [], owner: 'ana', closed: false }
+  const bare = (more: Partial<VisionEditPorts> = {}): { ve: VisionEdit; focused: unknown[] } => {
+    const focused: unknown[] = []
+    const ve = new VisionEdit({ want: 'O que?', hint: 'Um tópico', steady: (draw) => { draw() }, focus: (el) => { focused.push(el) }, ...more }, NOW)
+    return { ve, focused }
+  }
+  const keyed = (init: Record<string, unknown>): { e: KeyboardEvent; prevented: () => boolean } => {
+    let prevented = false
+    return { e: { isComposing: false, target: undefined, preventDefault: () => { prevented = true }, ...init } as unknown as KeyboardEvent, prevented: () => prevented }
+  }
+  const footOf = (ve: VisionEdit): FNode => (ve.element as unknown as FNode).querySelector('.is-ve-go')!
+
+  test('without save: no buttons, no "lê a visão" line, the foot hidden; Ctrl+Enter is not taken', () => {
+    const { ve } = bare()
+    assert.equal(footOf(ve).hidden, true)
+    assert.equal(footOf(ve).textContent, '')
+    const k = keyed({ key: 'Enter', ctrlKey: true })
+    assert.equal(ve.key(k.e), undefined)
+    assert.equal(k.prevented(), false)
+  })
+
+  test('without end: Esc is not taken; with it, it is', () => {
+    const { ve } = bare()
+    const k = keyed({ key: 'Escape' })
+    assert.equal(ve.key(k.e), undefined)
+    assert.equal(k.prevented(), false)
+    const on = bare({ end: () => {} })
+    const k2 = keyed({ key: 'Escape' })
+    assert.equal(typeof on.ve.key(k2.e), 'function')
+    assert.equal(k2.prevented(), true)
+  })
+
+  test('without changedBy, a sync with a change meanwhile asks nobody and breaks nothing', () => {
+    const { ve } = bare()
+    const changed = '## Visão\n\nOutra frase.\n'
+    assert.doesNotThrow(() => ve.sync({ ...NOW, vision: readVision(changed) }))
+  })
+
+  test('written(): the text for the verb; blank is ""', () => {
+    const { ve } = bare()
+    assert.deepEqual(ve.written(), { text: writeDraft(cleanDraft({ phrase: 'Anotar sem perder o que eu fazia.', topics: [{ id: 'v1', text: 'Abro de qualquer guia' }, { id: 'v3', text: 'Acho depois' }] })).text })
+    const blank = new VisionEdit({ want: 'O que?', hint: 'Um tópico', steady: (d) => { d() }, focus: () => {} }, { vision: undefined, deliverables: [], closed: false })
+    assert.deepEqual(blank.written(), { text: '' })
+  })
+
+  test('written(): a mark the vision would read as another thing shows the error alone, puts the focus there, and goes when she types', () => {
+    const { ve, focused } = bare()
+    const el = ve.element as unknown as FNode
+    const phrase = el.querySelector('.is-ve-f')!
+    phrase.value = '- lista'
+    assert.deepEqual(ve.written(), { wrong: true })
+    assert.ok(focused.at(-1) === (phrase as unknown))
+    assert.equal(footOf(ve).hidden, false)
+    assert.ok(footOf(ve).textContent.length > 0)
+    assert.equal(footOf(ve).querySelectorAll('[data-ve]').length, 0, 'only the phrase')
+    ve.input()
+    assert.equal(footOf(ve).hidden, true)
+
+    const fresh = bare()
+    const empty = new VisionEdit({ want: 'O que?', hint: 'Um tópico', steady: (d) => { d() }, focus: (e) => { fresh.focused.push(e) } }, { vision: undefined, deliverables: [], closed: false })
+    const first = (empty.element as unknown as FNode).querySelector('.is-ve-t')!.querySelector('.is-in')!
+    first.value = 'v9: outro'
+    assert.deepEqual(empty.written(), { wrong: true })
+    assert.ok(fresh.focused.at(-1) === (first as unknown))
   })
 })
