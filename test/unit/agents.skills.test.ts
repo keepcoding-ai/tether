@@ -8,6 +8,7 @@ import { manifests } from '../../extensions/index.manifests.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { loadSkills, skillsVersion } from '../../src/exec/ops-agents.ts'
 import { createSkillsMiddleware, forActiveExtensions, libraryDir } from '../../extensions/skills/daemon.ts'
+import { CHANNEL_VERBS } from '../../extensions/channels/daemon/verbs.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
@@ -129,6 +130,45 @@ test('channels: only the soul and hands engines receive it; header, roles, CLI a
   assert.match(text, /`muted`/)
 })
 
+test('broadcast and broadcast-reply: every engine receives them, short, and every verb and parameter they cite exists', async () => {
+  // The parameters each text cites, by verb; `target` ones are the keys of the object every owner's message takes.
+  const cited: Record<string, { verbs: Record<string, string[]>; target: string[]; from: string[] }> = {
+    broadcast: {
+      verbs: { create: ['name', 'kind', 'members'], say: ['target', 'quick', 'mode'], poll: ['options', 'timeout', 'target'], round: ['seq', 'state', 'close'], list: [] },
+      target: ['desks', 'states', 'names', 'from'], from: ['seq', 'options', 'replied', 'notReplied'],
+    },
+    'broadcast-reply': { verbs: { say: ['reply'], vote: [] }, target: [], from: [] },
+  }
+  type Schema = { properties?: Record<string, Schema> }
+  const verbs = new Map(CHANNEL_VERBS.map(v => [v.name, (v.input as Schema).properties ?? {}]))
+  const home = mkdtempSync(join(tmpdir(), 'home-'))
+  const soulDir = (await soulSkills.inject(plan(), bundleOf(home))).env[SOUL_SHARED_FOLDERS_ENV]!
+  const claudeDir = (await claudeSkills.inject(plan(), bundleOf(home))).args[1]!
+  const skills = loadSkills(libraryDir())
+  for (const [name, want] of Object.entries(cited)) {
+    const skill = skills.find(s => s.name === name)
+    assert.ok(skill, name)
+    assert.equal(skill.agents, undefined)
+    assert.equal(skill.extension, 'channels')
+    for (const dir of [soulDir, claudeDir]) assert.ok(existsSync(join(dir, 'skills', name, 'SKILL.md')))
+    const text = readFileSync(join(claudeDir, 'skills', name, 'SKILL.md'), 'utf8')
+    const bytes = Buffer.byteLength(text.replaceAll('\r\n', '\n'))
+    assert.ok(bytes <= 4000, `${name}: ${bytes} bytes`)
+    const named = new Set([...text.matchAll(/channels_([a-z_]+)/g)].map(m => m[1]!.replaceAll('_', '-')))
+    for (const m of text.matchAll(/" channels ([a-z-]+) /g)) named.add(m[1]!)
+    assert.deepEqual([...named].sort(), Object.keys(want.verbs).sort())
+    const cites = (word: string): void => assert.match(text, new RegExp(`[\`"]${word}[\`":]`), `${name} cites ${word}`)
+    for (const [verb, params] of Object.entries(want.verbs)) {
+      const props = verbs.get(verb)
+      assert.ok(props, `channels_${verb}`)
+      for (const p of params) { cites(p); assert.ok(Object.hasOwn(props, p), `channels_${verb} ${p}`) }
+    }
+    const target = verbs.get('say')!.target!.properties!
+    for (const k of want.target) { cites(k); assert.ok(Object.hasOwn(target, k), `target ${k}`) }
+    for (const k of want.from) { cites(k); assert.ok(Object.hasOwn(target.from!.properties!, k), `from ${k}`) }
+  }
+})
+
 test('the library ships processes (tether:processes for claude): when to use it, the CLI, exit 3, no domain words', async () => {
   const skills = loadSkills(libraryDir())
   const proc = skills.find(s => s.name === 'processes')
@@ -146,10 +186,10 @@ test('extension: parsed from the frontmatter; absent means always delivered', ()
   assert.equal(parseFrontmatter('---\nname: x\n---\n')?.extension, undefined)
 })
 
-test('the library declares extension for efforts, boards, issues (issue and conduct-issue), channels, for-agents and tether-dev only, and every id is in the catalog', () => {
+test('the library declares extension for efforts, boards, issues (issue and conduct-issue), channels (channels, broadcast and broadcast-reply), for-agents and tether-dev only, and every id is in the catalog', () => {
   const skills = loadSkills(libraryDir())
   const declared = Object.fromEntries(skills.filter(s => s.extension).map(s => [s.name, s.extension]))
-  assert.deepEqual(declared, { efforts: 'efforts', board: 'boards', issue: 'issues', 'conduct-issue': 'issues', channels: 'channels', 'for-agents': 'for-agents', 'tether-dev': 'tether-dev' })
+  assert.deepEqual(declared, { efforts: 'efforts', board: 'boards', issue: 'issues', 'conduct-issue': 'issues', channels: 'channels', broadcast: 'channels', 'broadcast-reply': 'channels', 'for-agents': 'for-agents', 'tether-dev': 'tether-dev' })
   const ids = new Set(manifests.map(m => m.id))
   for (const s of skills) if (s.extension) assert.ok(ids.has(s.extension), `${s.name} -> ${s.extension}`)
 })

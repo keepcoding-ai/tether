@@ -6,7 +6,8 @@ import type { ContextMenuRow, Disposable, PickItem, PickPageQuery, PickSpec, Tet
 import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
-import { memberSurface } from './member-menu.ts'
+import { MEMBER_IN_PLACE, memberSurface } from './member-menu.ts'
+import type { MemberMenuSource } from './local-panes.ts'
 import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
 import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
@@ -132,8 +133,8 @@ export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
   directory: Directory
-  /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it as their "⋯". */
-  memberMenu?(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
+  /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it for their bar and menu. */
+  memberMenu?(channelId: string): MemberMenuSource | undefined
 }
 
 export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
@@ -268,11 +269,14 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const r = agentsPage(everyone, q, undefined, order)
       return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf, order)), ...(r.next !== undefined ? { next: r.next } : {}) }
     }
-    // The box of the members (the count's, "Juntar agente…"): each member's row has the member's menu of the channel's view.
-    const menuOf = o.pack ? deps.memberMenu?.(channel.id) : undefined
+    // The box of the members (the count's, "Juntar agente…"): each member's row has the bar and the menu of the channel's view.
+    const menu = o.pack ? deps.memberMenu?.(channel.id) : undefined
     const chosen = await ui.pick.many<string>({
       title: o.title, placeholder: o.placeholder, emptyText: o.empty, items: [],
-      ...(menuOf ? { rowMenu: (item: PickItem<string>, at?: { x: number; y: number }) => menuOf(item.value, at) ?? [], rowMenuSurface: memberSurface(true) } : {}),
+      ...(menu ? {
+        rowMenu: (item: PickItem<string>, at?: { x: number; y: number }) => menu.rows(item.value, at) ?? [], rowMenuSurface: memberSurface(true),
+        rowInPlace: (id: string) => MEMBER_IN_PLACE.has(id), onDidChange: menu.onDidChange,
+      } : {}),
       confirmLabel: o.confirmLabel, confirmHint: o.confirmHint,
       tags: boxTags(membersDesks(tree, inside), o.pack ? ids.length : undefined),
       ...(o.pack ? { held: ids, ...(o.pack.on ? { tagsOn: [MEMBERS_PACK] } : {}) } : {}),

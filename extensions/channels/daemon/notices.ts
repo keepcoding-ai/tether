@@ -214,7 +214,7 @@ export function returnNotice(room: string, t: Tally, path: Path = 'inside', tool
 }
 
 /**
- * The last line of an owner's message of a broadcast as a target gets it: how to reply (only to the owner, with `reply`), that
+ * The last line of an owner's message of a broadcast as a target gets it: the skill to load before replying or staying silent, how to reply (only to the owner, with `reply`), that
  * nobody else sees the reply (closed) or that all replies come in one summary when the round closes (open), the quick question's
  * one line, and that one with nothing to say stays silent. The body itself goes as written.
  */
@@ -222,7 +222,7 @@ export function withBroadcastHint(body: string, room: string, seq: number, o: { 
   const tool = `channels_say (canal "${room}", reply ${seq})`
   const how = o.tools ? `pela ferramenta ${tool}` : `pela ferramenta ${tool} ou node "$TETHER_CLI" channels say ${room} "<texto>" --reply ${seq}`
   const seen = o.open ? 'as respostas de todos chegam a cada um num resumo quando a rodada fechar' : 'só o dono vê a sua resposta'
-  return `${body.replace(/\n+$/, '')}\n(broadcast !${room}: responda só ao dono, ${o.quick ? 'em UMA linha, ' : ''}${how}; ${seen}; se não tem o que dizer, fique calado.)`
+  return `${body.replace(/\n+$/, '')}\n(broadcast !${room}: antes de responder ou calar, carregue a skill broadcast-reply; responda só ao dono, ${o.quick ? 'em UMA linha, ' : ''}${how}; ${seen}; se não tem o que dizer, fique calado.)`
 }
 
 /** The summary of an open round: the replies as they were written, one per line, or that nobody (else) replied. */

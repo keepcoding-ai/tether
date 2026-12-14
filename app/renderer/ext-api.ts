@@ -727,16 +727,27 @@ export interface PickSpec<T> {
    */
   page?: (q: PickPageQuery) => Promise<{ items: readonly PickItem<T>[]; next?: string }>
   /**
-   * The row's own menu: a row for which it gives rows draws a "⋯" at its right end; the "⋯", Shift+F10 and the context-menu
-   * key on the row under the cursor, and the right button on a row, open those rows in the app's context menu over the box.
-   * Choosing one of its rows closes the box first (it answers as closed, as Esc) and then runs the row, so what the row opens
-   * (a pane, a card, a dialog, another box) is not under the box; Esc closes only the menu and leaves the box as it was. Asked
-   * when the row is drawn (no `at`) and again when the menu opens, with the point it opens at (`at`, for rows that open a
-   * popover there). Absent: no "⋯" and no menu.
+   * The row's own menu. A row for which it gives rows draws the app's action bar at its right end: the pins of the surface and
+   * the "⋯", which opens these rows without the strip (the bar is the strip). The right button on a row, and Shift+F10 or the
+   * context-menu key on the row under the cursor, open the whole menu, with the strip. Choosing a row of the menu, or pressing a
+   * pin, closes the box first (it answers as closed, as Esc) and then runs the row, so what the row opens (a pane, a card, a
+   * dialog, another box) is not under the box (`rowInPlace` says which pins act with the box open); Esc closes only the menu and
+   * leaves the box as it was. Asked for the rows in view (no `at`) and again at the gesture, with the point it comes from (`at`,
+   * for rows that open a popover there). Absent: no bar and no menu.
    */
   rowMenu?: (item: PickItem<T>, at?: { x: number; y: number }) => readonly ContextMenuRow[]
   /** The surface of `rowMenu` (whose marks the person's menu state holds). Absent: the extension's `context`. */
   rowMenuSurface?: ContextMenuSurface
+  /**
+   * The rows of `rowMenu` (by id) whose pin acts with the box open: a toggle that opens nothing and that the same button takes
+   * back ("Calar"). Give `onDidChange` with it, so the row shows what the act did. Absent: every pin closes the box first.
+   */
+  rowInPlace?: (id: string) => boolean
+  /**
+   * Tells that what the rows show changed while the box is open: the bars in view are drawn again and, with `page`, the pages read
+   * so far are asked again and take the place of the old ones; the text, the chips, the marks, the selection and the scroll stay.
+   */
+  onDidChange?: (listener: () => void) => IDisposable
 }
 
 /**

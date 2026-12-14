@@ -8,21 +8,26 @@
 // focus goes back to what had it before; nothing is shown unless a command asked.
 // The rich box: `tags` draws filter chips under the field; a long list (or a paged one, `page`) is drawn as virtual rows,
 // only the window in view plus some overscan, all of one height; a paged list asks for its next page near the end.
+import type { createActionBar } from '../action-bar.ts'
 import type { ContextMenuRow, ContextMenuSurface, PickItem, PickManySpec, PickSpec } from '../ext-api.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { normalizeHue } from './desk-seal-rules.ts'
-import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow } from './picker-rules.ts'
+import { PickerBars } from './picker-bars.ts'
+import { PAGER_START, PICK_NUMBERED, PICK_PAGE_AHEAD, PICK_ROW_PX, PICK_VIRTUAL_MIN, confirmText, displayRows, filterByTags, foldKey, hasEngineColumn, hasStateColumn, isRowMenuKey, leavingRows, stateMark, headingName, listViewport, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, pickLines, rankPicks, rereadPages, reselectLine, rowWindow, runList, runMany, runSteps, sameWindow, scrollToShow, spotOf, tagGroups, toggleMark, toggleTag, type Ask, type AskContext, type PickAnswer, type PickDisplay, type PickEntry, type PickHeading, type PickLine, type PickRow, type PickSpot, type RowWindow } from './picker-rules.ts'
 
 /** The icon for a name the app has; undefined for one it does not (the row then draws without one). */
 type MakeIcon = (name: string) => SVGSVGElement | undefined
 let makeIcon: MakeIcon | undefined
 /** The tab's emblem chip (tab-emblems.ts imports icons.ts too, so it loads with them). */
 let makeBadge: ((e: NonNullable<PickItem<unknown>['emblem']>) => HTMLElement) | undefined
+/** The app's action bar, for the rows with a menu (it draws icons, so it loads with them). */
+let makeBar: typeof createActionBar | undefined
 
 /** icons.ts holds the SVG text (a build-time import), so it is loaded on first use: this file stays loadable by the unit tests. */
 async function loadIcons(): Promise<MakeIcon> {
   if (makeIcon) return makeIcon
   makeBadge = (await import('../tab-emblems.ts')).emblemBadge
+  makeBar = (await import('../action-bar.ts')).createActionBar
   const { ICON_NAMES, icon } = await import('../icons.ts')
   const names = ICON_NAMES as readonly string[]
   makeIcon = name => (names.includes(name) ? icon(name as Parameters<typeof icon>[0]) : undefined)
@@ -34,11 +39,13 @@ export const NOTHING_TEXT = 'Nada para escolher.'
 export const FAILED_TEXT = 'Não foi possível montar a lista.'
 export const NOTHING_FILTERED_TEXT = 'Nada com esses filtros.'
 
-/**
- * Opens a row's menu (`PickSpec.rowMenu`) in the app's context menu: at page coordinates, with the row's "⋯" as the opener (the
- * menu then lives inside the box's modal dialog). Given per call by the door, so the rows run as the asking extension's own.
- */
-export type PickMenuOpener = (x: number, y: number, rows: readonly ContextMenuRow[], opener: HTMLElement, surface?: ContextMenuSurface) => void
+/** The menus of the extension that asks, for the rows of a box (`PickSpec.rowMenu`). Given per call by the door, so the rows run as its own. */
+export interface PickRowMenus {
+  /** Opens a row's menu in the app's context menu: at page coordinates, with the row's "⋯" as the opener (the menu then lives inside the box's modal dialog). */
+  open(x: number, y: number, rows: readonly ContextMenuRow[], opener: HTMLElement, surface?: ContextMenuSurface): void
+  /** The surface the marks of those menus are kept under, for the rows' bars. */
+  surface(menu?: ContextMenuSurface): { id: string; label: string }
+}
 
 export class Picker {
   private dialog: HTMLDialogElement | undefined
@@ -47,31 +54,31 @@ export class Picker {
   /** What had the focus before the box opened; the focus goes back there when it closes. */
   private opener: Element | null = null
   private session = 0
-  /** The opener of row menus of the ask on screen (none: `rowMenu` draws nothing). */
-  private menuOpener: PickMenuOpener | undefined
+  /** The row menus of the ask on screen (none: `rowMenu` draws nothing). */
+  private rowMenus: PickRowMenus | undefined
 
   /** True while a picker is on screen. */
   get open(): boolean { return this.dialog?.open ?? false }
 
-  list<T>(spec: PickSpec<T>, menu?: PickMenuOpener): Promise<T | undefined> {
+  list<T>(spec: PickSpec<T>, menu?: PickRowMenus): Promise<T | undefined> {
     return this.within(ask => runList(ask, spec), menu)
   }
 
-  steps<A, B>(first: PickSpec<A>, second: (a: A) => PickSpec<B>, menu?: PickMenuOpener): Promise<{ first: A; second: B } | undefined> {
+  steps<A, B>(first: PickSpec<A>, second: (a: A) => PickSpec<B>, menu?: PickRowMenus): Promise<{ first: A; second: B } | undefined> {
     return this.within(ask => runSteps(ask, first, second), menu)
   }
 
-  many<T>(spec: PickManySpec<T>, menu?: PickMenuOpener): Promise<T[] | undefined> {
+  many<T>(spec: PickManySpec<T>, menu?: PickRowMenus): Promise<T[] | undefined> {
     return this.within(ask => runMany(ask, spec), menu)
   }
 
   /** The box stays open from the first ask to the last answer; a newer picker closes this one (it resolves as closed). */
-  private async within<R>(body: (ask: Ask) => Promise<R | undefined>, menu?: PickMenuOpener): Promise<R | undefined> {
+  private async within<R>(body: (ask: Ask) => Promise<R | undefined>, menu?: PickRowMenus): Promise<R | undefined> {
     if (typeof document === 'undefined') return undefined
     const icons = await loadIcons()
     this.settleCurrent?.({ kind: 'close' })
     const mine = ++this.session
-    this.menuOpener = menu
+    this.rowMenus = menu
     const dialog = (this.dialog ??= this.build(icons))
     if (!dialog.open) {
       this.opener = document.activeElement
@@ -148,9 +155,9 @@ export class Picker {
       let numbered = false
       let agentList = false
       let stateColumn = false
-      // `spec.rowMenu`: only when the door gave an opener for this ask.
-      const opener = this.menuOpener
-      const rowMenu = opener && spec.rowMenu ? spec.rowMenu : undefined
+      // `spec.rowMenu`: only when the door gave the menus for this ask.
+      const menus = this.rowMenus
+      const rowMenu = menus && spec.rowMenu ? spec.rowMenu : undefined
       let selected = 0
       let done = false
       const settle = (a: PickAnswer<T>): void => {
@@ -162,7 +169,21 @@ export class Picker {
       }
       const settleAny = (a: PickAnswer<never>): void => settle(a)
       this.settleCurrent = settleAny
-      signal.addEventListener('abort', () => { if (frame) cancelAnimationFrame(frame); frame = 0 })
+      signal.addEventListener('abort', () => { if (frame) cancelAnimationFrame(frame); frame = 0; bars?.dispose() })
+      /** What a row does leaves the box: it closes (answering as closed) and the row runs once the box is gone and the focus went back. */
+      const leave = (run: () => void): void => { settle({ kind: 'close' }); setTimeout(run, 0) }
+      const bars = menus && rowMenu && makeBar ? new PickerBars<T>({
+        create: makeBar, surface: menus.surface(spec.rowMenuSurface), list, rows: rowMenu,
+        open: (item, x, y, more, sub) => {
+          const k = lines.findIndex(l => l.kind === 'item' && l.row.item.value === item.value)
+          if (k >= 0) select(k, false)
+          if (sub) menus.open(x, y, sub, more, barSurface)
+          else openRowMenu(item, false, { x, y })
+        },
+        run: (id, run) => { if (spec.rowInPlace?.(id)) run(); else leave(run) },
+      }) : undefined
+      /** The surface of a menu opened from a bar: without the strip (the bar is the strip). */
+      const barSurface: ContextMenuSurface = { menu: 'context', ...spec.rowMenuSurface, strip: false }
       const back = (): PickAnswer<T> => (ctx.step > 1 ? { kind: 'back' } : { kind: 'close' })
       const choose = (i: number): void => { const row = rows[i]; if (row) settle({ kind: 'pick', item: row.item, query: input.value }) }
 
@@ -318,30 +339,23 @@ export class Picker {
           } else { st.className = 'pk-state'; st.setAttribute('aria-hidden', 'true') }
           li.append(st)
         }
-        // The row's own menu: a "⋯" at the right end, out of the Tab order (the field is the only stop; Shift+F10 reaches it).
-        if (rowMenu && !row.created && rowMenu(row.item).length > 0) {
-          const more = document.createElement('button')
-          more.type = 'button'; more.className = 'pk-more'; more.tabIndex = -1
-          more.setAttribute('aria-label', `Ações de ${row.item.label}`); more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false')
-          more.append(icons('dots-three') ?? '…')
-          li.append(more)
-        }
+        // The row's action bar at the right end: the person's pins and the "⋯" (out of the Tab order; Shift+F10 opens the menu).
+        if (bars && !row.created) li.append(bars.holder(row.item))
         return li
       }
 
-      /** Opens the menu of row `i` at its "⋯" (or at the given point); nothing when the row has no menu or its "⋯" is not drawn. */
-      const openRowMenu = (i: number, at?: { x: number; y: number }): void => {
-        const row = rows[i]
-        if (!rowMenu || !opener || !row) return
-        const k = lines.findIndex(l => l.kind === 'item' && l.index === i)
-        const more = els.get(k)?.querySelector<HTMLElement>('.pk-more')
-        if (!more) return
+      /**
+       * Opens a row's menu at its "⋯" (or at the given point): whole, or without the strip from the bar's "⋯". Nothing when the row
+       * has no menu or is not drawn.
+       */
+      const openRowMenu = (item: PickItem<T> | undefined, strip: boolean, at?: { x: number; y: number }): void => {
+        const more = item && bars?.more(item)
+        if (!rowMenu || !menus || !item || !more) return
         // One read, before anything is written: where the menu goes.
         const r = at ?? (b => ({ x: b.left, y: b.bottom }))(more.getBoundingClientRect())
-        const entries = rowMenu(row.item, r)
+        const entries = rowMenu(item, r)
         if (entries.length === 0) return
-        // A chosen row leaves the box: it closes (answering as closed) and the row runs once the box is gone and the focus went back.
-        opener(r.x, r.y, leavingRows(entries, run => { settle({ kind: 'close' }); setTimeout(run, 0) }), more, spec.rowMenuSurface)
+        menus.open(r.x, r.y, leavingRows(entries, leave), more, strip ? spec.rowMenuSurface : barSurface)
       }
 
       /** The element of place `p` of `shown`: the line's (made once and kept in `els` while it is drawn), a heading or the rule. */
@@ -375,6 +389,7 @@ export class Picker {
         for (let p = w.start; p < w.end; p++) out.push(placeEl(p, `pk-group-${p}`))
         out.push(spacer(w.after))
         list.replaceChildren(...out)
+        bars?.sweep()
       }
 
       /** A virtual list: the scroll that shows line `k`, and the window drawn there. The scroll is written after the rows, never read back. */
@@ -426,6 +441,7 @@ export class Picker {
           empty.hidden = false
           input.removeAttribute('aria-activedescendant')
           top = 0
+          bars?.sweep()
           paintMarks()
           return
         }
@@ -458,13 +474,14 @@ export class Picker {
         })
         input.removeAttribute('aria-activedescendant')
         for (const k of els.keys()) paintLine(k)
+        bars?.sweep()
         paintMarks()
       }
 
       // ---- pages (`spec.page`) ----
       /** Asks for a page when one is due: the first of an ask, or the next when the window nears the end. One at a time. */
       const pump = (): void => {
-        if (!page || done) return
+        if (!page || done || rereading) return
         const near = win === undefined || win.end >= shown.length - PICK_PAGE_AHEAD
         const r = pagerNext(pager, near)
         pager = r.state
@@ -479,7 +496,7 @@ export class Picker {
             for (const item of got.items) known.set(item.value, item)
             draw(spotOf(lines[selected]), undefined, true)
           }
-          pump()
+          if (stale) void reread(); else pump()
         }, (err: unknown) => {
           if (done) return
           console.error('pick: a page failed', err)
@@ -498,6 +515,32 @@ export class Picker {
         pump()
       }
 
+      // ---- what the rows show changed (`spec.onDidChange`) ----
+      let stale = false
+      let rereading = false
+      /** The pages read so far, asked again and put in the place of the old ones; a request already out goes first. */
+      const reread = async (): Promise<void> => {
+        if (!page || done) return
+        if (rereading || pager.inFlight !== undefined) { stale = true; return }
+        stale = false
+        if (!pager.started) { pump(); return }
+        rereading = true
+        const { gen } = pager
+        const got = await rereadPages(page, { query: input.value, tags: [...on] }, items.length, () => !done && pager.gen === gen)
+          .catch((err: unknown) => { console.error('pick: the pages could not be read again', err); return undefined })
+        rereading = false
+        if (done) return
+        if (got) {
+          items = got.items
+          for (const item of got.items) known.set(item.value, item)
+          pager = { gen, started: true, ...(got.next !== undefined ? { cursor: got.next } : {}), done: got.next === undefined }
+          draw(spotOf(lines[selected]), undefined, true)
+        }
+        if (stale) void reread(); else pump()
+      }
+      const heard = spec.onDidChange?.(() => { if (done) return; if (page) void reread(); else bars?.refresh() })
+      signal.addEventListener('abort', () => heard?.dispose())
+
       // Opens or closes the group of a heading line; the selection goes to (or stays on) it and the scroll stays put.
       const fold = (i: number, closed: boolean): void => {
         const line = lines[i]
@@ -514,7 +557,7 @@ export class Picker {
         // Shift+F10 and the menu key: the menu of the row under the cursor.
         if (rowMenu && !ev.isComposing && isRowMenuKey(ev)) {
           ev.preventDefault()
-          if (lines[selected]?.kind === 'item') openRowMenu((lines[selected] as PickEntry<T>).index)
+          if (lines[selected]?.kind === 'item') openRowMenu((lines[selected] as PickEntry<T>).row.item, true)
           return
         }
         // Keys of the selected heading. A side key with a modifier, or any key of an IME composition, is the field's.
@@ -589,8 +632,8 @@ export class Picker {
         }
         const li = (ev.target as HTMLElement).closest<HTMLElement>('li.pk-item')
         if (!li) return
-        // The row's "⋯" opens its menu: it neither chooses nor marks.
-        if ((ev.target as HTMLElement).closest('.pk-more')) { select(Number(li.dataset.line), false); openRowMenu(Number(li.dataset.index)); return }
+        // The row's bar acts alone: it neither chooses nor marks.
+        if ((ev.target as HTMLElement).closest('.pk-bar')) return
         if (!many) { choose(Number(li.dataset.index)); return }
         select(Number(li.dataset.line), false)
         toggle(Number(li.dataset.index))
@@ -602,11 +645,11 @@ export class Picker {
           if (!li) return
           ev.preventDefault()
           select(Number(li.dataset.line), false)
-          openRowMenu(Number(li.dataset.index), { x: ev.clientX, y: ev.clientY })
+          openRowMenu(rows[Number(li.dataset.index)]?.item, true, { x: ev.clientX, y: ev.clientY })
         }, { signal })
-        // The menu gives the focus back to its "⋯" when it closes: the box's keys live in the field, so the focus goes on there.
-        list.addEventListener('focusin', ev => { if ((ev.target as HTMLElement).closest('.pk-more')) input.focus() }, { signal })
-        list.addEventListener('dblclick', ev => { if ((ev.target as HTMLElement).closest('.pk-more')) ev.stopImmediatePropagation() }, { signal })
+        // A menu gives the focus back to the bar's button when it closes: the box's keys live in the field, so the focus goes on there.
+        list.addEventListener('focusin', ev => { if ((ev.target as HTMLElement).closest('.pk-bar')) input.focus() }, { signal })
+        list.addEventListener('dblclick', ev => { if ((ev.target as HTMLElement).closest('.pk-bar')) ev.stopImmediatePropagation() }, { signal })
       }
       if (many) {
         // A double click confirms with the row marked (its two clicks left the mark as it was).
