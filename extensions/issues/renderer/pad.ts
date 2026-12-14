@@ -443,6 +443,7 @@ export class IssuesPad implements PadView {
 
     root.addEventListener('click', this.onClick)
     root.addEventListener('keydown', this.onKey)
+    root.addEventListener('contextmenu', this.onContext)
     root.addEventListener('input', this.onBoxInput)
     this.input.addEventListener('input', this.onInput)
     this.cinput.addEventListener('input', this.onClosedInput)
@@ -1521,7 +1522,7 @@ export class IssuesPad implements PadView {
    * The row's "⋯": the issue's own rows, led by the rows of the row's hover buttons that are showing (Responder / Conferir, Reabrir, Abrir em guia),
    * so no button of a row is the only way to its act. They follow the buttons' own `hidden`, read from the DOM the row was bound with.
    */
-  private rowMenu(id: string, opener: HTMLElement): void {
+  private rowMenu(id: string, opener: HTMLElement, at?: { x: number; y: number }): void {
     const row = opener.closest<HTMLElement>('.ip-row')
     const shown = (a: string): HTMLElement | undefined => {
       const b = row?.querySelector<HTMLElement>(`[data-a="${a}"]`) ?? undefined
@@ -1533,7 +1534,25 @@ export class IssuesPad implements PadView {
     if (shown('reopen')) extra.push({ id: 'issues.pad-reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir', run: () => { void this.reopen(id, row?.dataset.key) } })
     extra.push({ id: 'issues.pad-open-tab', icon: 'arrow-square-out', label: 'Abrir em guia', run: () => { this.deps.openTab(id) } }, 'sep')
     const r = opener.getBoundingClientRect()
-    this.deps.menu(id, r.left, r.bottom, opener, extra)
+    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra)
+  }
+
+  /**
+   * The right click on an issue's row (open list and closed months) opens the menu of its ⋯ at the pointer. The key (ContextMenu,
+   * Shift+F10) arrives here too, with no pointer: the menu then hangs from the row. Text fields and the answer box keep the system's menu.
+   */
+  private readonly onContext = (e: MouseEvent): void => {
+    if (e.defaultPrevented) return
+    const t = e.target as HTMLElement | null
+    if (!t || t.closest('input, textarea, select, [contenteditable]')) return
+    const row = t.closest<HTMLElement>('.ip-row')
+    const id = row?.dataset.id
+    if (!row || !id || !(this.list.scroller.contains(row) || this.clist.scroller.contains(row))) return
+    e.preventDefault()
+    const opener = row.querySelector<HTMLElement>('[data-a="menu"]') ?? row
+    if (e.button === 2) { this.rowMenu(id, opener, { x: e.clientX, y: e.clientY }); return }
+    const r = row.getBoundingClientRect()
+    this.rowMenu(id, opener, { x: r.left + 24, y: r.bottom })
   }
 
   /** Arrow keys walk the rows in order (the rows in the DOM are not in order: the window moves them by a transform). */
@@ -1875,6 +1894,7 @@ export class IssuesPad implements PadView {
     this.resize.disconnect()
     this.element.removeEventListener('click', this.onClick)
     this.element.removeEventListener('keydown', this.onKey)
+    this.element.removeEventListener('contextmenu', this.onContext)
     this.element.removeEventListener('input', this.onBoxInput)
     this.input.removeEventListener('input', this.onInput)
     this.cinput.removeEventListener('input', this.onClosedInput)
