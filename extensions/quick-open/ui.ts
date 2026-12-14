@@ -9,7 +9,7 @@
 import { icon, ICON_NAMES, type IconName } from '../../app/renderer/icons.ts'
 import type { OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { rangeRuns } from '../../app/renderer/word-filter.ts'
-import { failedResult, fileIcon, type LineColumn, listFailureText, parseLineSuffix, pushHistory, type QuickOpenItem, type QuickOpenResult, readHistory } from '../../app/shared/quick-open.ts'
+import { failedResult, fileIcon, type LineColumn, listFailureText, parseLineSuffix, pushHistory, type ProjectRef, type QuickOpenItem, type QuickOpenResult, readHistory } from '../../app/shared/quick-open.ts'
 
 const HISTORY_KEY = 'tether.quickOpen.history'
 const ICON_SET = new Set<string>(ICON_NAMES)
@@ -26,7 +26,9 @@ export interface QuickOpenHost {
   /** The scope now: the project holding the focused pane's folder, else that folder, else the explorer's current project. */
   scope(): QuickOpenScope
   /** The main side of the extension (extensions/quick-open/ipc.ts); `root` is the folder to list (undefined: the notes folder). */
-  search(root: string | undefined, query: string, recent: string[]): Promise<QuickOpenResult | null>
+  search(root: string | undefined, query: string, recent: string[], projects: ProjectRef[]): Promise<QuickOpenResult | null>
+  /** The known projects (the explorer's folders): a pasted path is also looked for in each. */
+  projects(): ProjectRef[]
   refresh(root: string | undefined): void
   end(): void
   /** Opens a file the way the core does (inspect, an opener, the system's program). */
@@ -82,7 +84,7 @@ export class QuickOpen {
     const cwd = this.host.scope().root
     let result: QuickOpenResult | null
     try {
-      result = await this.host.search(cwd, query, this.history())
+      result = await this.host.search(cwd, query, this.history(), this.host.projects())
     } catch (err) {
       console.error('quick open:', err)
       result = failedResult(cwd ?? '', err instanceof Error ? err.message : String(err))
@@ -109,10 +111,11 @@ export class QuickOpen {
   render(list: HTMLUListElement, s: QuickOpenSearch, idBase: string): number {
     const { recent, files, direct } = s.result
     let i = 0
-    if (direct) {
-      // A pasted path that exists: first, whether or not the list would have shown it.
+    if (direct && direct.length > 0) {
+      // A pasted path that exists (in the root or in any project): first, whether or not the list would have shown it.
       const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = 'caminho'
-      list.append(sep, this.row(direct, 'file', `${idBase}-${i++}`))
+      list.append(sep)
+      for (const item of direct) list.append(this.row(item, 'file', `${idBase}-${i++}`))
     }
     const section = (label: string, items: QuickOpenItem[], kind: 'recent' | 'file'): void => {
       if (items.length === 0) return
@@ -145,10 +148,14 @@ export class QuickOpen {
       appendRuns(d, item.description, item.descriptionMatch)
       text.append(d)
     }
-    if (item.unlisted) {
+    li.append(ic, text)
+    if (item.project) {
+      const tag = document.createElement('span'); tag.className = 'pal-group qo-project'; tag.textContent = item.project.name
+      li.append(tag)
+    } else if (item.unlisted) {
       const tag = document.createElement('span'); tag.className = 'pal-group qo-unlisted'; tag.textContent = 'fora da varredura'
-      li.append(ic, text, tag)
-    } else li.append(ic, text)
+      li.append(tag)
+    }
     return li
   }
 
@@ -165,7 +172,9 @@ export class QuickOpen {
   /** Opens the file of a row. */
   async open(path: string, side: boolean): Promise<void> {
     const position = this.last?.position
-    await this.host.openFile(path, { side, root: this.last?.result.root ?? '', ...(position ? { position } : {}) })
+    // A row from another project reaches the file from that project's folder (the note remembers it as its Ctrl+P root).
+    const project = this.last?.result.direct?.find(d => d.project && samePath(d.path, path))?.project
+    await this.host.openFile(path, { side, root: project?.path ?? this.last?.result.root ?? '', ...(position ? { position } : {}) })
   }
 }
 

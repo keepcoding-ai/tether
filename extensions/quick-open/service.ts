@@ -6,10 +6,10 @@
 // core's (app/main/file-open-main.ts).
 import { statSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
-import { failedResult, type QuickOpenResult } from '../../app/shared/quick-open.ts'
+import { failedResult, type ProjectRef, type QuickOpenItem, type QuickOpenResult } from '../../app/shared/quick-open.ts'
 import { MAX_RESULTS } from '../../app/main/file-index.ts'
 import type { WorkerRequest } from '../../app/main/file-index-worker.ts'
-import { resolvePastedFile } from '../../app/main/file-index-path.ts'
+import { resolvePastedFiles } from '../../app/main/file-index-path.ts'
 import { userNotesDir } from '../../app/main/note-files.ts'
 
 function isDir(p: string): boolean {
@@ -80,20 +80,25 @@ export class QuickOpenService {
     return typeof paneCwd === 'string' && paneCwd.trim() !== '' && isDir(paneCwd) ? paneCwd : userNotesDir()
   }
 
-  search(paneCwd: unknown, query: string, recent: string[]): Promise<QuickOpenResult | null> {
+  search(paneCwd: unknown, query: string, recent: string[], projects: ProjectRef[] = []): Promise<QuickOpenResult | null> {
     const root = this.rootFor(paneCwd)
-    // The pasted-path check (one fs call) runs beside the worker's search and never delays it.
-    const direct = resolvePastedFile(root, query)
+    // The pasted-path check (one fs call per folder) runs beside the worker's search and never delays it.
+    const direct = resolvePastedFiles(root, projects, query)
     return new Promise<QuickOpenResult | null>(resolve => {
       this.send({ req: { op: 'search', root, query, recent, max: MAX_RESULTS }, resolve })
     }).then(async r => {
       if (!r || r.error !== undefined) return r
-      const item = await direct
-      if (!item) return r
+      const items = await direct
+      if (items.length === 0) return r
       // In the normal list already (same file in the ranked rows): it moves to the front without the label.
       const same = (a: string, b: string): boolean => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase())
-      const listed = r.files.find(f => same(f.path, item.path))
-      return { ...r, direct: listed ?? item, files: listed ? r.files.filter(f => f !== listed) : r.files }
+      const listed = new Set<QuickOpenItem>()
+      const rows = items.map(item => {
+        const hit = item.project ? undefined : r.files.find(f => same(f.path, item.path))
+        if (hit) listed.add(hit)
+        return hit ?? item
+      })
+      return { ...r, direct: rows, files: listed.size ? r.files.filter(f => !listed.has(f)) : r.files }
     })
   }
 

@@ -21,7 +21,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<QuickOpenChannels>()
   const quickOpen = new QuickOpen({
     scope: () => scopeOf(ui),
-    search: (root, query, recent) => ipc.invoke('search', root, query, recent),
+    search: (root, query, recent, projects) => ipc.invoke('search', root, query, recent, projects),
+    projects: () => ui.workspace.folders().map(f => ({ path: f.path, name: f.name })),
     refresh: root => ipc.send('refresh', root),
     end: () => ipc.send('end'),
     openFile: (path, opts) => ui.openers.open(path, opts),
