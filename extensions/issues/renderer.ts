@@ -167,9 +167,11 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.shell.writeClipboard(issueUrl(issue, item))
     ui.toast.show({ text: 'Link copiado', ms: 2500 })
   }
+  // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
+  const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   const host: IssueHost = {
     client,
-    linkify: (text) => ui.links.linkify(text),
+    linkify,
     copyLink: copy,
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
@@ -437,6 +439,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   const padDeps: PadDeps = {
     client,
+    linkify,
     desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),

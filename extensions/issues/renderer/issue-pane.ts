@@ -305,6 +305,7 @@ export class IssuePane {
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
+      linkify: (t) => this.host.linkify(t),
       menu: (x, y, rows, opener, surface) => { this.host.menu(x, y, rows, opener, surface) },
       converse: (channel, quote) => this.converse(channel, quote),
       converseSoon: (channel, quote) => this.converseSoon(channel, quote),
@@ -339,7 +340,7 @@ export class IssuePane {
     this.makeBlocks()
     this.acts = acts
     this.sections = new Sections({
-      root: this.secs, linkify: (t) => this.host.linkify(t), acts,
+      root: this.secs, scroller: this.element, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -522,6 +523,17 @@ export class IssuePane {
     this.pending = { all: false, ids: new Set() }
     this.stale = false
     this.paintCount++
+    // The header, the description and the sections are one drawing: what she sees stays where it is through all of it.
+    const paint = (): void => { this.paint(pending) }
+    if (this.sections) this.sections.steady(pending.all ? 'all' : pending.ids, paint)
+    else paint()
+    const { doc } = this.ref!.state()
+    if (!doc || this.secs.hidden) return
+    this.ackPause(doc)
+    if (this.asked !== undefined && this.visible) this.show(this.asked)
+  }
+
+  private paint(pending: { all: boolean; ids: Set<string> }): void {
     const state = this.ref!.state()
     this.paintNotice(state)
     const doc = state.doc
@@ -544,8 +556,6 @@ export class IssuePane {
       this.paintWorkflow(doc)
       this.acts?.sync(doc)
     }
-    this.ackPause(doc)
-    if (this.asked !== undefined && this.visible) this.show(this.asked)
   }
 
   // ---- the state of the reading ------------------------------------------------------------

@@ -141,7 +141,7 @@ describe('the light form', () => {
     assert.equal(r.pane.snapshot().light, false)
     const el = r.pane.element as unknown as FNode
     assert.ok(el.querySelectorAll('.is-sh').length >= 2)
-    for (const [id, e] of before) assert.equal(r.row(id), e, `${id} is the same element`)
+    for (const [id, e] of before) assert.ok(r.row(id) === e, `${id} is the same element`)
     assert.ok(el.querySelector('.is-secs')!.classList.contains('two'))
   })
 })
@@ -155,7 +155,7 @@ describe('an event repaints only its row, in place', () => {
     const signs = new Map([...before].map(([id, e]) => [id, e.querySelector('.is-lk')]))
     const painted = r.linkified.length
     r.fake.emit(scene.item({ ids: [yid(scene, 2)], text: 'item três, outra vez' }))
-    for (const [id, e] of before) { assert.equal(r.row(id), e); assert.equal(e.querySelector('.is-lk'), signs.get(id)) }
+    for (const [id, e] of before) { assert.ok(r.row(id) === e, 'the same element'); assert.ok(e.querySelector('.is-lk') === signs.get(id), 'the same element') }
     assert.equal(r.row(yid(scene, 2)).textContent, 'item três, outra vez')
     console.log(`  texts painted by one event: ${r.linkified.length - painted} of ${before.size} rows`)
     assert.equal(r.linkified.length - painted, 1)
@@ -175,12 +175,12 @@ describe('an event repaints only its row, in place', () => {
     const second = r.row(qid(scene, 1))
     const painted = r.linkified.length
     r.fake.emit(scene.resolve(qid(scene, 0), 'a nova'))
-    assert.equal(r.row(qid(scene, 1)), second)
+    assert.ok(r.row(qid(scene, 1)) === second, 'the same element')
     assert.equal(r.rows().some((e) => e.dataset.id === qid(scene, 0)), false, 'the answered one is folded away')
     const line = (r.pane.element as unknown as FNode).querySelector('.is-fl')
     assert.ok(line, 'the folded group line')
     assert.match(line.textContent, /1 respondida/)
-    assert.equal(r.linkified.length, painted, 'nothing was painted again')
+    assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira? a nova'], 'only the folded line was painted')
   })
 
   test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
@@ -330,7 +330,7 @@ describe('the states of the tab', () => {
     const text = noticeOfPane(r).textContent
     assert.match(text, new RegExp(`${ISSUE_ID}.*não existe mais`))
     assert.match(text, /Feche esta guia/)
-    assert.equal(noticeOfPane(r).querySelector('[data-retry]'), null)
+    assert.ok(noticeOfPane(r).querySelector('[data-retry]') === null, 'it is not there')
   })
 
   test('broken file: the daemon\'s cause, where to look, and a retry that reads again and clears it', async () => {

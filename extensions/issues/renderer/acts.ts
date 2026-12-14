@@ -56,6 +56,8 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
   /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
   menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The app's list picker, which also asks for a typed text (its `create` row). */
@@ -459,11 +461,12 @@ export class Acts implements RowActs {
     const above: HTMLElement[] = []
     if (kind === 'a') {
       const q = this.host.doc()?.questions.find((x) => x.id === id)
-      // The light form says little of it in its one line: the open field carries it above, in the order of the full form's row (which has it itself; CSS hides this there).
+      // In the light form the open field carries what the question says above it, in the order of the full form's row (which has it itself; CSS hides this there).
       if (q && (q.why || q.detail || q.suggestion)) {
         const ctx = make('div', 'is-fx')
-        for (const t of [q.why, q.detail]) if (t) ctx.append(make('p', 'is-fxp', t))
-        if (q.suggestion) ctx.append(make('p', 'is-fxp is-sg', q.suggestion))
+        const say = (t: string, cls: string): void => { const p = make('p', cls); p.append(this.host.linkify(t)); ctx.append(p) }
+        for (const t of [q.why, q.detail]) if (t) say(t, 'is-fxp')
+        if (q.suggestion) say(q.suggestion, 'is-fxp is-sg')
         above.push(ctx)
       }
       const row = make('div', 'is-ch')
@@ -655,19 +658,33 @@ export class Acts implements RowActs {
     return kept ? `${base} O seu texto continua aqui.` : base
   }
 
-  /** Where the focus goes once the item is done: the next thing that waits for the person, else near the row. */
-  private after(id: string): void {
-    if (this.disposed || !this.host.visible()) return
-    const next = this.sections?.nextWaiting(id)
-    if (next !== undefined && this.sections?.focusRow(next)) return
-    if (!this.sections?.focusRow(id)) this.host.focusPane()
+  /**
+   * Where the keyboard goes once the item is done: the next that waits for the person, else the one before it, else a row beside it. `near`
+   * is the order from before the act: by now the event may have taken the row to another group, or out. If she took the keyboard somewhere
+   * else while the request ran, it stays there.
+   */
+  private after(id: string, near: readonly string[], waiting = true): void {
+    if (this.disposed || !this.host.visible() || !this.sections?.mayFocus(id)) return
+    if (!this.sections.focusNear(near, waiting)) this.host.focusPane()
   }
+
+  /** The item stays where it is, and so does the keyboard: what was pressed was locked while the request ran, and let it fall. */
+  private stay(id: string): void {
+    if (this.disposed || !this.host.visible() || !this.sections?.mayFocus(id)) return
+    const row = this.sections.rowEl(id)
+    const box = row && this.own.get(row)?.box
+    if (box) box.focus({ preventScroll: true })
+    else if (row) this.sections.focusRow(id)
+  }
+
+  private near(id: string): readonly string[] { return this.sections?.neighbours(id) ?? [] }
 
   private async submit(f: Field): Promise<void> {
     if (this.busy.has(f.id)) return
     if (f.kind === 'd') { await this.saveBorn(f); return }
     const { client, issue } = this.host
     const text = f.input.value.trim()
+    const near = this.near(f.id)
     const stay = (msg: string): void => { this.notes.set(f.id, msg); this.touch(f.id); this.sections?.relayout(); if (this.host.visible()) f.input.focus() }
     if (f.kind === 'a') {
       const over = f.over?.taken !== undefined
@@ -680,44 +697,50 @@ export class Acts implements RowActs {
         return
       }
       this.close(f.key, false)
-      this.after(f.id)
+      this.after(f.id, near)
     } else if (f.kind === 'r') {
       if (text === '') { stay('Escreva o que falta ou está errado: sem isso quem entregou não sabe o que refazer.'); return }
       const r = await this.run(f.id, () => client.returnDeliverable(issue, f.id, text))
       if (r === undefined) return
       this.close(f.key, false)
-      this.after(f.id)
+      this.after(f.id, near)
     } else if (f.kind === 'e') {
       if (text === '') { stay('O texto não pode ficar vazio. Para tirar a tarefa, use Remover no menu dela.'); return }
       if (text === f.base) { this.close(f.key, true); return }
       const r = await this.run(f.id, () => client.editYours(issue, f.id, text))
       if (r === undefined) return
-      this.close(f.key, true)
+      this.close(f.key, this.sections?.mayFocus(f.id) ?? false)
     } else {
       if (text === '') { this.close(f.key, true); return }
       const r = await this.run('', () => client.addYours(issue, text))
       if (r === undefined) { const n = this.notes.get(''); if (n) { this.notes.delete(''); stay(n) } return }
       f.input.value = ''
-      if (this.host.visible()) f.input.focus()
+      if (this.host.visible() && this.sections?.mayFocus('')) f.input.focus()
     }
   }
 
   private async approve(id: string): Promise<void> {
+    const near = this.near(id)
     const r = await this.run(id, () => this.host.client.approve(this.host.issue, [id]))
-    if (r !== undefined) this.after(id)
+    if (r === undefined) { this.stay(id); return }
+    // While the request ran the row was kept in the page: if its event came first, it goes to the folded group only now.
+    if (!this.disposed && this.host.visible()) this.sections?.relayout()
+    this.after(id, near)
   }
 
   private async mark(id: string): Promise<void> {
     const y = this.host.doc()?.yours.find((x) => x.id === id)
     if (!y) return
     await this.run(id, () => this.host.client.markYours(this.host.issue, id, !y.done))
+    this.stay(id)
   }
 
   private async removeYours(id: string): Promise<void> {
+    const near = this.near(id)
     const r = await this.run(id, () => this.host.client.removeYours(this.host.issue, id))
     if (r === undefined) return
     this.close(`e:${id}`, false)
-    this.after(id)
+    this.after(id, near, false)
   }
 
   /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */

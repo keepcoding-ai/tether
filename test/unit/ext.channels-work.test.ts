@@ -417,7 +417,7 @@ describe('channel work: what counts', () => {
     const draft = capture(view)
     gone(view)
     const after = await open()
-    assert.equal(after.element.querySelector('.ch-field'), null)
+    assert.ok(after.element.querySelector('.ch-field') === null, 'it is not there')
     assert.equal(restore(after, draft), true)
     assert.deepEqual(labels(after), [TEXT])
     gone(after) // alone again: a second live view would keep the channel's text
@@ -502,7 +502,7 @@ describe('channel work: in progress', () => {
       await tick()
       assert.equal(textOf(after), ' mais')
       assert.deepEqual(pending(after), ids)
-      assert.equal(page.activeElement, null, 'nor is the keyboard')
+      assert.ok(page.activeElement === null, 'nor is the keyboard')
       gone(after)
     }
   })
@@ -628,7 +628,7 @@ describe('channel work: in progress', () => {
     vote.reject(new Error('x'))
     await tick()
     assert.deepEqual(pending(after), [])
-    assert.equal(after.element.querySelector('.ch-pr-in'), null)
+    assert.ok(after.element.querySelector('.ch-pr-in') === null, 'it is not there')
   })
 
   test('a file being prepared, also when the picker is cancelled', async () => {
@@ -794,7 +794,7 @@ describe('a citation of an issue in the box', () => {
     assert.equal(at(v, '.ch-cite-st').textContent, 'fazendo')
     assert.equal((dropButton(v) as unknown as HTMLElement).title, 'Tirar a citação')
     assert.equal((at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder, 'O que você quer dizer sobre isso?')
-    assert.equal(page.activeElement, at(v, '.ch-field'))
+    assert.ok(page.activeElement === at(v, '.ch-field'), 'the keyboard is there')
     assert.equal(who(v), 'ana')
     const box = at(v, '.ch-say-in'), bar = barOf(v)
     assert.deepEqual([bar.parentNode === box, box.classList.contains('cited')], [true, true], 'the card is in the same box as the words')
@@ -847,7 +847,7 @@ describe('a citation of an issue in the box', () => {
     await tick(); await tick()
     assert.equal(at(view, '.ch-cite-q').textContent, 'texto de p1')
     assert.equal(who(view), 'ana')
-    assert.equal(page.activeElement, at(view, '.ch-field'))
+    assert.ok(page.activeElement === at(view, '.ch-field'), 'the keyboard is there')
   })
 
   test('a citation alone goes; once sent, the recipient is the person\'s again', async () => {

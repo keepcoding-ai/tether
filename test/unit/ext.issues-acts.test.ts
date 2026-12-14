@@ -44,10 +44,10 @@ describe('a question: answer in place', () => {
     const r = await setupActs(scene)
     const q1 = qid(scene, 0), q2 = qid(scene, 1)
     assert.deepEqual(acts(r.row(q1)), ['resolve'])
-    assert.equal(r.field(q1), undefined, 'no field until opened')
+    assert.ok(r.field(q1) === undefined, 'no field until opened')
     act(r.row(q1), 'resolve').fire('click')
     assert.ok(r.field(q1))
-    assert.equal(doc.activeElement, r.input(q1), 'the field has the focus')
+    assert.ok(doc.activeElement === r.input(q1), 'the field has the focus')
     assert.deepEqual(acts(r.row(q1)), [], 'the link gives way to the field')
     const chips = r.field(q1)!.querySelectorAll('.is-chip')
     assert.deepEqual(chips.map((c) => c.textContent), ['a nova', 'a de 2024'], 'the suggestion equals an option: one chip')
@@ -56,8 +56,8 @@ describe('a question: answer in place', () => {
     fa(r, q1, 'submit').fire('click')
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'resolve', args: { issue: ISSUE_ID, item: q1, answer: 'a de 2024' } }])
-    assert.equal(r.field(q1), undefined, 'the field is gone once the request is done')
-    assert.equal(doc.activeElement, r.row(q2), 'the focus goes to the next thing that waits')
+    assert.ok(r.field(q1) === undefined, 'the field is gone once the request is done')
+    assert.ok(doc.activeElement === r.row(q2), 'the focus goes to the next thing that waits')
   })
 
   test('an empty answer is allowed (no answer in the request); Enter sends and Esc cancels, the draft with it', async () => {
@@ -73,10 +73,10 @@ describe('a question: answer in place', () => {
     r.push(q1, 'rascunho')
     assert.equal(r.pane.hasDraft(), true)
     r.press(r.input(q1), 'Escape')
-    assert.equal(r.field(q1), undefined)
+    assert.ok(r.field(q1) === undefined, 'it is not there')
     assert.equal(r.pane.hasDraft(), false, 'cancelled: nothing is kept')
     assert.equal(r.daemon.calls.length, 1)
-    assert.equal(doc.activeElement, r.row(q1), 'the focus stays on the row')
+    assert.ok(doc.activeElement === r.row(q1), 'the focus stays on the row')
   })
 
   test('the suggestion is never a button: it is the line above the options, in the order title, why, detail, suggestion, options, field, acts', async () => {
@@ -161,7 +161,7 @@ describe('a deliverable waiting: Aprovar and Devolver', () => {
     r.press(r.input('d4'), 'Enter')
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'return', args: { issue: ISSUE_ID, item: 'd4', note: 'falta a cota' } }])
-    assert.equal(r.field('d4'), undefined)
+    assert.ok(r.field('d4') === undefined, 'it is not there')
   })
 })
 
@@ -197,7 +197,7 @@ describe('yours: mark, add, edit, remove', () => {
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'item', args: { issue: ISSUE_ID, add: { section: 'yours', text: 'Ligar para a prefeitura' } } }])
     assert.equal(input.value, '', 'cleared for the next')
-    assert.equal(doc.activeElement, input)
+    assert.ok(doc.activeElement === input, 'the keyboard is there')
     r.press(input, 'Enter')
     await tick()
     assert.equal(r.daemon.calls.length, 1)
@@ -365,10 +365,10 @@ describe('drafts', () => {
     r.show(false)
     r.daemon.emit(scene.item({ ids: [yid(scene, 1)], done: true }))
     r.show(true)
-    assert.equal(r.input(q1), input, 'the same field element')
+    assert.ok(r.input(q1) === input, 'the same field element')
     assert.equal(input.value, 'a planta nova, mas confirme')
     assert.equal(r.pane.hasDraft(), true)
-    assert.equal(doc.activeElement, input, 'and it kept the focus through all of it')
+    assert.ok(doc.activeElement === input, 'and it kept the focus through all of it')
     act(r.row(qid(scene, 1)), 'resolve').fire('click')
     assert.equal(r.input(q1).value, 'a planta nova, mas confirme', 'another field open does not take it')
     r.push(q1, '')
@@ -401,7 +401,7 @@ describe('no double send', () => {
     act(r.row('d4'), 'return').fire('click')
     await tick()
     assert.equal(r.daemon.named('approve').length, 1)
-    assert.equal(r.field('d4'), undefined, 'a return is not opened over a running approve')
+    assert.ok(r.field('d4') === undefined, 'a return is not opened over a running approve')
     assert.equal(act(r.row('d4'), 'approve').disabled, true)
     r.row('d4').fire('contextmenu', { clientX: 1, clientY: 1 })
     assert.equal(r.menuRow('issues.approve').disabled, true)
@@ -463,7 +463,7 @@ describe('refused or offline: beside the line, the draft stays', () => {
     r.press(r.input('d4'), 'Enter')
     await tick()
     assert.equal(r.daemon.named('return').length, 2)
-    assert.equal(r.field('d4'), undefined)
+    assert.ok(r.field('d4') === undefined, 'it is not there')
     assert.equal(noteOf(r.row('d4')), '')
   })
 
@@ -515,7 +515,7 @@ describe('someone else resolved it while the person wrote', () => {
   test('by an event: the question stays where it was, says who and the answer once, and the field has her text and the three ways out', async () => {
     const { r, q1, input } = await overtaken()
     const row = r.row(q1)
-    assert.equal(r.rows()[0], row, 'still the first of the open ones')
+    assert.ok(r.rows()[0] === row, 'still the first of the open ones')
     assert.equal(row.dataset.st, 'taken')
     assert.equal(r.el.querySelector('.is-cnt')!.textContent, '1', 'what waits for her is the daemon\'s count')
     assert.equal(r.el.querySelectorAll('.is-fl').length, 0, 'it is not among the answered')
@@ -523,9 +523,9 @@ describe('someone else resolved it while the person wrote', () => {
     assert.equal(row.querySelector('.is-an')!.textContent, 'a de 2024')
     assert.equal(noteOf(row), '', 'no box')
     assert.equal(times(row.children.filter((c) => c !== r.field(q1)).map((c) => c.textContent).join('|'), 'a de 2024'), 1)
-    assert.equal(r.input(q1), input)
+    assert.ok(r.input(q1) === input, 'the same element')
     assert.equal(input.value, 'a nova')
-    assert.equal(doc.activeElement, input, 'the focus did not move')
+    assert.ok(doc.activeElement === input, 'the focus did not move')
     assert.ok(r.field(q1)!.querySelector('.is-ch')!.hidden, 'the options go')
     assert.deepEqual(shown(r, q1), ['Responder assim mesmo', 'Conversar', 'Descartar'])
     assert.equal(r.pane.hasDraft(), true)
@@ -538,7 +538,7 @@ describe('someone else resolved it while the person wrote', () => {
       if (how === 'click') { fa(r, q1, 'submit').fire('click'); fa(r, q1, 'submit').fire('click') } else r.press(r.input(q1), 'Enter')
       await tick()
       assert.deepEqual(r.daemon.calls, [{ name: 'resolve', args: { issue: ISSUE_ID, item: q1, answer: 'a nova', reopen: true } }])
-      assert.equal(r.field(q1), undefined)
+      assert.ok(r.field(q1) === undefined, 'it is not there')
       assert.equal(r.pane.hasDraft(), false)
       assert.match(r.el.querySelector('.is-fl')!.textContent, /1 respondida.*Qual planta\? a nova/)
     }
@@ -553,7 +553,7 @@ describe('someone else resolved it while the person wrote', () => {
     await tick()
     assert.equal(r.daemon.calls.length, 0)
     other({ answer: 'outra', reopen: true }, PERSON)
-    assert.equal(r.input(q1), input, 'the field she is in does not leave under her')
+    assert.ok(r.input(q1) === input, 'the field she is in does not leave under her')
     assert.equal(fa(r, q1, 'submit').disabled, true)
     input.value = 'a minha'
     input.fire('input')
@@ -563,15 +563,15 @@ describe('someone else resolved it while the person wrote', () => {
   test('Esc only takes the focus out of the field: her text stays, also through the next event; open again, Esc cancels as ever', async () => {
     const { r, q1, input, other } = await overtaken()
     assert.equal(input.fire('keydown', { key: 'Escape' }).defaultPrevented, true)
-    assert.equal(doc.activeElement, r.row(q1), 'the focus is on the row')
+    assert.ok(doc.activeElement === r.row(q1), 'the focus is on the row')
     other({ answer: 'outra', reopen: true }, PERSON)
-    assert.equal(r.input(q1), input)
+    assert.ok(r.input(q1) === input, 'the same element')
     assert.equal(input.value, 'a nova')
     assert.equal(r.pane.hasDraft(), true)
     assert.equal(r.daemon.calls.length, 0)
     other({ reopen: true })
     r.press(input, 'Escape')
-    assert.equal(r.field(q1), undefined)
+    assert.ok(r.field(q1) === undefined, 'it is not there')
   })
 
   test('a refused answer over: the cause by the line, the text in the field, and a new try works', async () => {
@@ -586,7 +586,7 @@ describe('someone else resolved it while the person wrote', () => {
     fa(r, q1, 'submit').fire('click')
     await tick()
     assert.equal(r.daemon.calls.length, 2)
-    assert.equal(r.field(q1), undefined)
+    assert.ok(r.field(q1) === undefined, 'it is not there')
   })
 
   test('"Conversar" is the sign\'s own act, and her text stays', async () => {
@@ -602,7 +602,7 @@ describe('someone else resolved it while the person wrote', () => {
 
   test('her text lives through any run of events: another answer, open again, answered in another tab, other items, hidden and back', async () => {
     const { scene, r, q1, input, other } = await overtaken()
-    const still = (where: string): void => { assert.equal(r.input(q1), input, where); assert.equal(input.value, 'a nova', where); assert.equal(r.rows()[0], r.row(q1), where) }
+    const still = (where: string): void => { assert.ok(r.input(q1) === input, where); assert.equal(input.value, 'a nova', where); assert.ok(r.rows()[0] === r.row(q1), where) }
     other({ reopen: true })
     still('open again')
     assert.equal(r.row(q1).dataset.st, 'open')
@@ -622,7 +622,7 @@ describe('someone else resolved it while the person wrote', () => {
     r.show(true)
     still('hidden and back')
     assert.equal(lineOf(r.row(q1)), 'resolvida por ana enquanto você escrevia', 'resolved with no answer')
-    assert.equal(r.row(q1).querySelector('.is-an'), null)
+    assert.ok(r.row(q1).querySelector('.is-an') === null, 'it is not there')
   })
 
   test('her answer lost the race: the refusal and the event, in any order, end in the same row, with no box', async () => {
@@ -660,7 +660,7 @@ describe('someone else resolved it while the person wrote', () => {
       act(r.row(q1), 'resolve').fire('click')
       r.push(q1, typed)
       r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, answer: 'a de 2024' }, st)))
-      assert.equal(r.field(q1), undefined)
+      assert.ok(r.field(q1) === undefined, 'it is not there')
       assert.equal(r.rows().some((e) => e.dataset.id === q1), false, 'it is in the group of the answered')
       assert.match(r.el.textContent ?? '', /respondida.*a de 2024/)
       assert.equal(r.pane.hasDraft(), false)
@@ -688,7 +688,7 @@ describe('someone else resolved it while the person wrote', () => {
     r.push(q2, 'quatro')
     r.press(r.input(q2), 'Enter')
     await tick()
-    assert.equal(r.field(q2), undefined)
+    assert.ok(r.field(q2) === undefined, 'it is not there')
     assert.equal(r.el.querySelectorAll('.is-ne').length, 0)
   })
 
@@ -700,13 +700,13 @@ describe('someone else resolved it while the person wrote', () => {
     r.menuRow('issues.edit').run()
     r.push(y1, 'um com mudança')
     r.daemon.emit(scene.item({ ids: [y1], remove: true }))
-    assert.equal(r.field(y1), undefined)
+    assert.ok(r.field(y1) === undefined, 'it is not there')
     assert.match(r.el.querySelector('.is-anote')!.textContent, /saiu da issue.*“um com mudança”/)
   })
 })
 
 describe('the focus after an act', () => {
-  test('goes to the next thing waiting, round the list; with none left, stays inside the tab', async () => {
+  test('goes to the next thing waiting, else to the one before it; with none left, stays inside the tab', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
     r.daemon.handler = (name, a) => {
@@ -716,11 +716,11 @@ describe('the focus after an act', () => {
     }
     act(r.row('d4'), 'approve').fire('click')
     await tick()
-    assert.equal(doc.activeElement, r.row('q2'), 'the next waiting after d1, round the list, is q1')
+    assert.ok(doc.activeElement === r.row('q3'), 'nothing waits after the delivery: the question right before it')
     act(r.row('q2'), 'resolve').fire('click')
     r.press(r.input('q2'), 'Enter')
     await tick()
-    assert.equal(doc.activeElement, r.row('q3'))
+    assert.ok(doc.activeElement === r.row('q3'), 'the keyboard is there')
     act(r.row('q3'), 'resolve').fire('click')
     r.press(r.input('q3'), 'Enter')
     await tick()
@@ -785,7 +785,7 @@ describe('an answered question with a long answer', () => {
   test('a short one follows the question in its line, as before', async () => {
     const { r, q1 } = await answered('a nova')
     assert.equal(r.row(q1).querySelector('.is-an')!.className, 'is-an')
-    assert.equal(r.row(q1).querySelector('.is-vt'), null)
+    assert.ok(r.row(q1).querySelector('.is-vt') === null, 'it is not there')
   })
 
   test('a long one folds; "ver tudo" opens it and "ver menos" folds it; the text itself folds nothing and stays through events', async () => {
@@ -839,7 +839,7 @@ describe('an answered question with a long answer', () => {
 })
 
 describe('light form: why and detail above the open field', () => {
-  test('opening the answer field shows both above it; closed, the row has neither extra node; the row stays within 12 nodes', async () => {
+  test('opening the answer field shows both above it; closed, the row says them itself, the detail in its own line; the row stays within 13 nodes', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova', options: ['a nova'] }, s))
     scene.items = { ...scene.items, questions: scene.items.questions.map((q) => ({ ...q, why: 'a planta nova muda os vãos' })) }
@@ -847,13 +847,14 @@ describe('light form: why and detail above the open field', () => {
     assert.equal(r.pane.snapshot().light, true)
     const q = qid(scene, 0)
     const closed = nodes(r.row(q))
-    assert.equal(r.row(q).querySelector('.is-fx'), null, 'closed: nothing above a field that does not exist')
-    assert.equal(r.row(q).querySelector('.is-p')?.textContent === 'a de 2024 ou a nova', false, 'the detail is not in the closed light row')
+    assert.ok(r.row(q).querySelector('.is-fx') === null, 'closed: nothing above a field that does not exist')
+    assert.deepEqual(r.row(q).querySelectorAll('.is-p').map((p) => p.className), ['is-p', 'is-p is-dt'], 'the why, then the detail')
+    assert.equal(r.row(q).querySelector('.is-dt')?.textContent, 'a de 2024 ou a nova')
     act(r.row(q), 'resolve').fire('click')
     const ctx = r.field(q)!.querySelector('.is-fx')
     assert.ok(ctx, 'the field carries the context')
     assert.deepEqual(ctx!.querySelectorAll('.is-fxp').map((p) => p.textContent), ['a planta nova muda os vãos', 'a de 2024 ou a nova'])
-    assert.ok(closed <= 12, `${closed} nodes while closed`)
+    assert.ok(closed <= 13, `${closed} nodes while closed`)
   })
 
   test('a question with neither why nor detail has no context block', async () => {
@@ -861,7 +862,7 @@ describe('light form: why and detail above the open field', () => {
     scene.act((d, s) => askQuestion(d, { question: 'Quantos andares?' }, s))
     const r = await setupActs(scene)
     act(r.row(qid(scene)), 'resolve').fire('click')
-    assert.equal(r.field(qid(scene))!.querySelector('.is-fx'), null)
+    assert.ok(r.field(qid(scene))!.querySelector('.is-fx') === null, 'it is not there')
   })
 })
 
@@ -915,7 +916,7 @@ describe('the newborn screen: what she wants, and who runs it', () => {
     r.daemon.emit(scene.set({ owner: { id: 'k2', name: 'kai' }, description: true }))
     await tick()
     assert.deepEqual(r.pane.snapshot().description, { open: true, sign: true })
-    assert.equal(born(r), undefined, 'state 3: no field')
+    assert.ok(born(r) === undefined, 'state 3: no field')
     assert.equal(lineOf(r), 'kai dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.')
   })
 
@@ -935,7 +936,7 @@ describe('the newborn screen: what she wants, and who runs it', () => {
     await tick()
     assert.equal(r.picks.length, 1)
     assert.equal(r.daemon.calls.length, 0)
-    assert.equal(area(r), el, 'the same field')
+    assert.ok(area(r) === el, 'the same field')
     assert.equal(area(r).value, 'ainda penso')
     assert.equal(r.pane.hasDraft(), true)
   })
@@ -975,7 +976,7 @@ describe('the newborn screen: what she wants, and who runs it', () => {
     assert.deepEqual(r.daemon.calls, [{ name: 'set', args: { issue: ISSUE_ID, description: 'Fazer a maquete' } }])
     r.daemon.emit(scene.set({ description: true }))
     await tick()
-    assert.equal(born(r), undefined)
+    assert.ok(born(r) === undefined, 'it is not there')
     assert.equal(r.pane.snapshot().description.open, true)
   })
 
@@ -990,9 +991,9 @@ describe('the newborn screen: what she wants, and who runs it', () => {
     r.daemon.emit(scene.set({ tags: ['x'] }))
     r.show(true)
     await tick()
-    assert.equal(area(r), el)
+    assert.ok(area(r) === el, 'the same element')
     assert.equal(el.value, 'meio escrito')
-    assert.equal(doc.activeElement, el)
+    assert.ok(doc.activeElement === el, 'the keyboard is there')
   })
 
   test('a refusal shows its cause beside the form and keeps the text', async () => {
@@ -1029,6 +1030,6 @@ describe('the newborn screen: what she wants, and who runs it', () => {
     const scene = lonely()
     scene.close()
     const r = await setupActs(scene)
-    assert.equal(born(r), undefined)
+    assert.ok(born(r) === undefined, 'it is not there')
   })
 })
