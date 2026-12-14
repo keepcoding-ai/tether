@@ -3,7 +3,7 @@
 // issue or an item, quoted with its link, to the channel's door (the quick view when the door says no). Counts and calls, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
+import { refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
 import { channelNameFor, channelRowIds, channelWord, currentOf, discussIn, issueQuote } from '../../extensions/issues/renderer/channel-rules.ts'
 import { ChannelDirectory } from '../../extensions/issues/renderer/channel-directory.ts'
@@ -345,12 +345,33 @@ describe('the issue tab and its channel', () => {
     assert.match(r.said.at(-1) ?? '', /Não consegui abrir o canal #obra.*Trocar de canal/)
   })
 
-  test('with no channel, Discutir is the way to tie one: the picker opens and nothing is quoted', async () => {
+  test('with no channel, Discutir asks where to talk: to create one, then the open channels with how many issues each has', async () => {
     const r = await setupActs(new Scene('a'))
+    r.chan.list.push({ id: 'c_3', name: 'vazio' })
+    r.daemon.handler = (name) => (name === 'list' ? { issues: [{ channel: 'c_1' }, { channel: 'c_1' }, {}], total: 3 } : { acted: true })
     await r.pane.discuss()
-    assert.equal(r.picks.length, 1)
-    assert.equal(r.picks[0]!.title, 'Ligar a um canal')
+    assert.deepEqual(r.menus.at(-1)!.rows[0], { heading: 'Esta issue ainda não tem canal. Onde vocês conversam?' })
+    assert.deepEqual(r.menuIds(), ['issues.talk-create', '-', 'issues.talk-in:c_1', 'issues.talk-in:c_3'], 'a closed channel is not offered')
+    assert.deepEqual([r.menuRow('issues.talk-in:c_1').hint, r.menuRow('issues.talk-in:c_3').hint], ['2 issues', 'sem issue'])
     assert.deepEqual(r.chan.quotes, [])
+    assert.deepEqual(r.daemon.named('channel'), [], 'nothing is tied by opening it')
+  })
+
+  test('the choice ties the issue and the discussion goes on with the same item; a refused tie quotes nothing', async () => {
+    const scene = new Scene('a')
+    const r = await setupActs(scene)
+    const item = scene.items.plan[0]!
+    await r.pane.discuss(item.id)
+    r.menuRow('issues.talk-in:c_1').run()
+    await tick(); await tick()
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_1' }])
+    assert.deepEqual(r.chan.quotes.map((q) => [q.how, q.channel, q.quote?.link]), [['peek', 'c_1', `tether://issue/${ISSUE_ID}?item=${item.id}`]])
+    r.daemon.handler = () => { throw refusal('closed-channel', 'o canal está encerrado') }
+    await r.pane.discuss()
+    r.menuRow('issues.talk-create').run()
+    await tick(); await tick()
+    assert.equal(r.chan.quotes.length, 1)
+    assert.match(r.el.querySelector('.is-ne-t')?.textContent ?? '', /encerrado/)
   })
 
   test('an item that is no longer in the issue says so and quotes nothing', async () => {

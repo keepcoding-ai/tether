@@ -79,6 +79,10 @@ export interface ActsHost {
    * it. True when it is in a box (or the view said why not); undefined: there is no such place, and the quick view is the way.
    */
   converse?(channel: string, quote: OutsideQuote): boolean | undefined
+  /** The same for a channel the issue was tied to a moment ago: where the tab will turn to it, the quote waits for the tie to be read. */
+  converseSoon?(channel: string, quote: OutsideQuote): boolean | undefined
+  /** The sign "Discutir esse assunto" of the item (none: of the issue), where the menu it opens hangs. */
+  talkAnchor?(item: string | undefined): HTMLElement | undefined
   /** The rows an item's menu adds for its markdown block (an attachment's: what is the file's own). */
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
@@ -530,6 +534,26 @@ export class Acts implements RowActs {
     if (f) this.syncChips(f)
   }
 
+  /** What the person typed in the answer field of a question, while it is open: its answer when she resolves it from somewhere else. */
+  answerDraft(id: string): string | undefined { return this.fields.get(`a:${id}`)?.input.value.trim() || undefined }
+
+  /**
+   * The document changed: an answer field with nothing of its own to lose (empty, or the very answer the question got) goes away when the
+   * question was resolved elsewhere, so the row reads as resolved at once. Called before the list is laid out.
+   */
+  settle(doc: IssueDocument): void {
+    for (const f of [...this.fields.values()]) {
+      if (f.kind !== 'a' || this.busy.has(f.id)) continue
+      const q = doc.questions.find((x) => x.id === f.id)
+      const text = f.input.value.trim()
+      if (q?.state !== 'resolved' || (text !== '' && text !== q.answer)) continue
+      if (document.activeElement === f.input && this.host.visible()) this.host.focusPane()
+      this.fields.delete(f.key)
+      this.notes.delete(f.id)
+      f.el.remove()
+    }
+  }
+
   private syncChips(f: Field): void {
     const row = f.el.querySelector('.is-ch') as HTMLElement | null
     if (row) markChips(row, f.input.value)
@@ -833,8 +857,9 @@ export class Acts implements RowActs {
     ])
   }
 
-  private async tieChannel(id: string): Promise<void> {
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
+  /** Ties the issue to the channel; answers it once the daemon took it. */
+  private async tieChannel(id: string): Promise<string | undefined> {
+    return (await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))) ? id : undefined
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
@@ -941,7 +966,7 @@ export class Acts implements RowActs {
   }
 
   /** The open channels in the picker (the daemon refuses a closed one); the one the issue is in says so. The pick is tied, moving the issue. */
-  async linkChannel(): Promise<void> {
+  async linkChannel(): Promise<string | undefined> {
     const current = this.host.doc()?.summary.channel
     const items = this.host.channels.list().filter((c) => !c.closed || c.id === current)
       .map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle', ...(c.id === current ? { detail: 'atual' } : {}) }))
@@ -949,8 +974,8 @@ export class Acts implements RowActs {
       title: current ? 'Trocar de canal' : 'Ligar a um canal', placeholder: 'Escolha um canal',
       emptyText: 'Nenhum canal aberto. Use "Criar canal" para abrir um para esta issue.', items,
     })
-    if (chosen === undefined || this.disposed || chosen === current) return
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, chosen))
+    if (chosen === undefined || this.disposed || chosen === current) return undefined
+    return this.tieChannel(chosen)
   }
 
   /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
@@ -971,29 +996,71 @@ export class Acts implements RowActs {
   }
 
   /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */
-  async createChannel(): Promise<void> {
+  async createChannel(): Promise<string | undefined> {
     const s = this.host.doc()?.summary
-    if (!s) return
-    await this.issueAct('channel', async () => {
+    if (!s) return undefined
+    return this.issueAct('channel', async () => {
       const made = await this.host.channels.create(channelNameFor(s))
       if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
-      return this.host.client.setChannel(this.host.issue, made.id)
+      await this.host.client.setChannel(this.host.issue, made.id)
+      return made.id
     })
   }
 
   /**
    * "Discutir esse assunto" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel, where the person
-   * is when that is possible (`converse`), else in the quick view. An issue with no channel has nobody to discuss with: the act is the
-   * one that ties it to one.
+   * is when that is possible (`converse`), else in the quick view. An issue with no channel asks first where to talk, and goes on.
    */
   async discuss(item?: string): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
     const channel = doc.summary.channel
-    if (channel === undefined) { await this.linkChannel(); return }
     const quote = this.quoted(item)
-    if (!quote || this.host.converse?.(channel, quote)) return
+    if (!quote) return
+    if (channel === undefined) { await this.whereToTalk(item); return }
+    if (this.host.converse?.(channel, quote)) return
+    this.quickView(channel, quote)
+  }
+
+  /** The quote in the channel's quick view; a refusal says what to do. */
+  quickView(channel: string, quote: OutsideQuote): void {
     if (!discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".')
+  }
+
+  /**
+   * The issue has no channel: the menu that gives it one, at the sign of what is being discussed. To create one, then the open channels
+   * with how many issues each has (at most CHANNELS_IN_MENU, then the picker). The discussion goes on by itself after the choice.
+   */
+  private async whereToTalk(item: string | undefined): Promise<void> {
+    const at = this.host.talkAnchor?.(item)
+    const box = at?.getBoundingClientRect()
+    // The counts come from the daemon's memory; without them the rows are only the names.
+    const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
+    if (this.disposed) return
+    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item); return }
+    const count = new Map<string, number>()
+    for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
+    const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
+    const open = this.host.channels.list().filter((c) => !c.closed)
+    const busy = this.running('channel')
+    this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
+      { heading: TALK_TEXT.where },
+      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel()) }, disabled: busy },
+      ...(open.length > 0 ? ['sep' as const] : []),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
+        const hint = word(c.id)
+        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id)) } }
+      }),
+      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel()) } }] : []),
+    ], at)
+  }
+
+  /** Ties the issue (`tie` answers the channel, or nothing when it did not) and goes on with the discussion that was waiting for one. */
+  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>): Promise<void> {
+    const channel = await tie()
+    if (channel === undefined || this.disposed) return
+    const quote = this.quoted(item)
+    if (quote && !this.host.converseSoon?.(channel, quote)) this.quickView(channel, quote)
   }
 
   async tags(): Promise<void> {

@@ -486,6 +486,21 @@ describe('someone else resolved it while the person wrote', () => {
     assert.equal(r.pane.hasDraft(), false)
   })
 
+  test('with nothing typed, or the very answer it got, there is nothing to keep: the row is resolved at once', async () => {
+    for (const typed of ['', 'a de 2024']) {
+      const scene = busyScene()
+      const r = await setupActs(scene)
+      const q1 = qid(scene, 0)
+      act(r.row(q1), 'resolve').fire('click')
+      r.push(q1, typed)
+      r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, answer: 'a de 2024' }, st)))
+      assert.equal(r.field(q1), undefined)
+      assert.equal(r.rows().some((e) => e.dataset.id === q1), false, 'it is in the group of the answered')
+      assert.match(r.el.textContent ?? '', /respondida.*a de 2024/)
+      assert.equal(r.pane.hasDraft(), false)
+    }
+  })
+
   test('by the daemon\'s refusal when sending: the same words, the text kept', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)

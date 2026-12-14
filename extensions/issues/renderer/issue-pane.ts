@@ -186,6 +186,8 @@ export class IssuePane {
   private tiedKnown = false
   private tied: string | undefined
   private flipRoom: ChannelInfo | undefined
+  /** A discussion waiting for this pane to read the channel the issue was just tied to. */
+  private talk: { channel: string; quote: OutsideQuote } | undefined
   private flipSig = ''
   private chost: HTMLElement | undefined
   private embed: EmbeddedChannel | undefined
@@ -303,6 +305,8 @@ export class IssuePane {
       doc: () => this.ref?.state().doc,
       menu: (x, y, rows, opener, surface) => { this.host.menu(x, y, rows, opener, surface) },
       converse: (channel, quote) => this.converse(channel, quote),
+      converseSoon: (channel, quote) => this.converseSoon(channel, quote),
+      talkAnchor: (item) => this.talkAnchor(item),
       channels: this.host.channels,
       desks: this.host.desks,
       pick: (spec) => this.host.pick(spec),
@@ -529,6 +533,7 @@ export class IssuePane {
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view)
       this.light = layout.light
+      this.acts?.settle(doc)
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
       this.drawn = doc
       this.drawnSummary = doc.summary
@@ -716,6 +721,7 @@ export class IssuePane {
     // The chip reads the saved view, so it is told after the save.
     const chip = effectiveView(this.want, room !== undefined)
     if (chip !== this.chipTold) { this.chipTold = chip; if (this.api) this.host.chipChanged?.(this.api.id) }
+    this.goOnTalking()
   }
 
   private setView(next: PaneView): void {
@@ -786,6 +792,9 @@ export class IssuePane {
 
   // ---- to discuss ------------------------------------------------------------------------------
 
+  /** The text in the answer field of a question of this tab, when it is open with one. */
+  answerDraft(item: string): string | undefined { return this.acts?.answerDraft(item) }
+
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
   discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
 
@@ -800,6 +809,7 @@ export class IssuePane {
    * turned to the channel. Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
    */
   private converse(channel: string, quote: OutsideQuote): boolean | undefined {
+    this.talk = undefined
     const there = this.host.channelInSight?.(channel, quote, this.api?.id ?? '')
     // It came forward: whether its box took the quote or not, the person is looking at it, and it says so.
     if (there !== undefined) return true
@@ -808,6 +818,32 @@ export class IssuePane {
     if (!this.shows(channel)) return undefined
     this.quoteHere(quote)
     return true
+  }
+
+  /**
+   * The same, for a channel the issue was just tied to: the tie and a channel made a moment ago reach this pane by events, so the quote
+   * waits here for both. Nothing is on a timer: every reading of the flip looks at it (goOnTalking).
+   */
+  private converseSoon(channel: string, quote: OutsideQuote): boolean | undefined {
+    if (!this.tabVisible || !this.host.mountChannel || this.flipRoom?.id === channel) return this.converse(channel, quote)
+    this.talk = { channel, quote }
+    return true
+  }
+
+  private goOnTalking(): void {
+    const t = this.talk
+    if (!t) return
+    // Tied to another one meanwhile: there is no box for it any more.
+    if (this.tied !== undefined && this.tied !== t.channel) { this.talk = undefined; return }
+    if (this.flipRoom?.id !== t.channel || !this.tabVisible) return
+    this.talk = undefined
+    if (!this.converse(t.channel, t.quote)) this.acts?.quickView(t.channel, t.quote)
+  }
+
+  /** The sign "Discutir esse assunto" of an item, or the title's; folded away, the tab itself. */
+  private talkAnchor(item: string | undefined): HTMLElement {
+    const strip = item === undefined ? this.links : [...this.element.querySelectorAll<HTMLElement>('.is-ia')].find((s) => s.dataset.item === item)
+    return strip?.querySelector<HTMLElement>(item === undefined ? '[data-id="issues.discuss"]' : '[data-do="issues.discuss"]') ?? this.element
   }
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------

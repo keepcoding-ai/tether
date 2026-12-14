@@ -298,6 +298,14 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-quote-state { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
 .is-quote-plain { border-color: transparent; background: none; padding: 0; text-decoration: underline dotted; }
 .is-quote-miss { color: var(--fg-dim); font-size: 11px; }
+/* Under the citation of a question: the act that resolves it there, or with what it was resolved. */
+.is-quote-acts { display: flex; margin-top: 5px; }
+.is-quote-do { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: 12.5px var(--ui); cursor: pointer; }
+.is-quote-do:hover { background: var(--bg-hover); }
+.is-quote-do:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-quote-do:disabled { opacity: .55; cursor: default; }
+.is-quote-done { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--fg-dim); font-size: 12.5px; overflow-wrap: anywhere; }
+.is-quote-done > :first-child { flex: none; align-self: center; }
 
 /* The markdown block under an item, its sign, and the editor of the block and of the description. Nothing here exists for a closed block. */
 .is-pane .is-bs { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }

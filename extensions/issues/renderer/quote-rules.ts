@@ -105,5 +105,7 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
 export const QUOTE_TEXT = {
   missing: 'não encontrada',
   open: (head: string): string => `Abrir ${head} na issue`,
+  resolve: 'Marcar como resolvida',
+  resolved: (answer: string | undefined): string => (answer ? `resolvida: ${answer}` : 'resolvida'),
   gone: (token: string, why: string): string => `${token}: ${why}`,
 } as const

@@ -195,6 +195,28 @@ describe('where the citation goes', () => {
     assert.deepEqual(r.chan.quotes, [], 'no quick view')
     r.pane.dispose()
   })
+  test('an issue with no channel: after the choice the tab turns by itself to the channel, with the item it was about', async () => {
+    const quotes: OutsideQuote[] = []
+    const scene = sceneOf([q], '')
+    const r = await open(scene, { host: embedHost(quotes) })
+    press(rowOf(r, q)!, 'issues.discuss')
+    await tick()
+    r.menuRow('issues.talk-create').run()
+    await tick(); await tick()
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_9' }])
+    assert.deepEqual([r.pane.shows('c_9'), quotes.length, r.chan.quotes.length], [false, 0, 0], 'the tie was not read yet: it waits, and no quick view opens')
+    scene.issue.channel = 'c_9'
+    r.daemon.emit(scene.set({ title: 'Levantar a planta nova' }))
+    await tick()
+    assert.equal(r.pane.shows('c_9'), false, 'the channel is not in the directory yet')
+    r.chan.list.push({ id: 'c_9', name: 'issue-1-levantar-a-planta' })
+    for (const l of r.chan.heard.get('c_9') ?? []) l()
+    assert.equal(r.pane.shows('c_9'), true)
+    assert.deepEqual(quotes.map((x) => x.link), [issueUrl(ISSUE_ID, q.id)])
+    for (const l of r.chan.heard.get('c_9') ?? []) l()
+    assert.equal(quotes.length, 1, 'once')
+    r.pane.dispose()
+  })
   test('a tab out of sight does not turn: the quick view', async () => {
     const quotes: OutsideQuote[] = []
     const r = await open(sceneOf([q]), { visible: false, host: embedHost(quotes) })
