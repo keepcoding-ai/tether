@@ -460,6 +460,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
   /** The speech on its way, as the box had it (its files are the attach box's first ones). */
   let sending: { text: string; picked: string; reply: ReplyDraft | undefined; quote: OutsideQuote | undefined; files: number } | undefined
+  /** Enter was pressed with something to send while `sending`: the box sends again as soon as that one is through (never if it failed). */
+  let sendAfter = false
   /** What the pins on the "para" row were drawn for (enabled, editing). */
   let pinSig = ''
   /** The speech the box answers, until it is sent or given up. */
@@ -627,7 +629,9 @@ export function createComposer(opts: ComposerOptions): Composer {
     const files = box?.sources() ?? []
     // An empty Enter with held speeches delivers them now.
     if (text === '' && files.length === 0 && !busy && enabled && (opts.pending?.count() ?? 0) > 0) { opts.pending!.sendNow(); return }
-    if ((text === '' && files.length === 0 && !quoting) || busy || !enabled) return
+    if ((text === '' && files.length === 0 && !quoting) || !enabled) return
+    // The speech before is still on its way (its line may already show): this Enter is kept, not dropped, and goes after it.
+    if (busy) { if (sending) sendAfter = true; return }
     // "/" at the very start: a command of the channel runs (with the rest of the line as its argument), `//x` is the speech "/x",
     // any other line that starts with "/" is a speech as it is.
     const line = parseSlashLine(field.value, slashIds())
@@ -661,6 +665,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     } catch (e) { failed = e as Error }
     const left = capture()
     sending = undefined
+    const again = sendAfter && !failed
+    sendAfter = false
     done()
     if (failed) {
       box?.unsend()
@@ -682,6 +688,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     }
     paintEnabled()
     if (enabled) field.focus()
+    // The Enter kept meanwhile sends what the box holds now (the guards above run again: an emptied box sends nothing).
+    if (again && !editing && (field.value.trim() !== '' || (box?.sources().length ?? 0) > 0)) void submit()
   }
 
   const isOpen = (): boolean => !list.hidden
