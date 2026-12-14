@@ -216,6 +216,40 @@ describe('after a restart', () => {
     await b.s.dispose()
   })
 
+  test('an index of shape 2 reads its open issues again once, with the right stage, and keeps nextNumber; a closed entry of shape 2 is not read again', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um')
+    const two = await create(a.s, 'dois')
+    await askIn(a.s, one.issue.id, 'quando?')
+    await a.s.actOnIssue(two.issue.id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.flush()
+    await a.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const closedFile = join(home, 'issues', 'closed.json')
+    const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
+    assert.ok(old.issues.every((e) => e.shape === 3), 'written as shape 3')
+    for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
+    await fsIo.writeTextAtomic(index, JSON.stringify(old))
+    const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
+    for (const e of closed.issues) e.shape = 2
+    await fsIo.writeTextAtomic(closedFile, JSON.stringify(closed))
+    const b = open(home)
+    const listed = await sorted(b.s)
+    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['doing'], 'the open issue has the stage of the new rule')
+    assert.equal(count(b.calls, 'tryReadText items.json'), 1, 'only the open one is read again')
+    await b.s.flush()
+    await b.s.dispose()
+    const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[3, 'doing']]])
+    const c = open(home)
+    await sorted(c.s)
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')
+    assert.equal(((await c.s.list({ stage: ['closed'] })).issues).length, 1, 'the closed one is still listed')
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'nor does listing the closed one')
+    await c.s.dispose()
+  })
+
   test('only what changed after the last write of the index is read again; what is new comes in, what is gone goes out', async () => {
     const home = await newHome()
     const a = open(home)

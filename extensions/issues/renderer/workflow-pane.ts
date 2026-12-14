@@ -15,6 +15,8 @@ import {
   swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
 } from './swf-rules.ts'
 import { applyPicked } from './workflow-acts.ts'
+import { gathered, grouped } from './menu-groups.ts'
+import { PEEK_ID } from '../../../app/renderer/tab-menu-basics.ts'
 
 /** What the tabs ask of the app. */
 export interface WorkflowHost {
@@ -42,7 +44,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
-const rowOf = (s: SwfRowSpec, run: () => void): ActMenuRow => ({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}), ...(s.disabled ? { disabled: true } : {}), ...(s.pin ? { pin: s.pin } : {}) })
+const rowOf = (s: SwfRowSpec, run: () => void): ActMenuRow => grouped<ActMenuRow>({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}), ...(s.disabled ? { disabled: true } : {}), ...(s.pin ? { pin: s.pin } : {}) })
 
 /** What the tests read of a tab. */
 export interface WorkflowSnapshot { id: string | undefined; state: SwfState; name: string; rules: string[]; editing: boolean; visible: boolean; stale: boolean; reads: number; note: string }
@@ -85,12 +87,32 @@ abstract class Frame {
   /** Reads and draws; called only while the tab is in sight. */
   protected abstract load(): Promise<void>
 
+  /**
+   * The rows of the bar and of its ⋯: the tab's menu as the core gathers it (or, with no tab, the same rows gathered here). The pins are
+   * the ones the tab's own rows declare (edit and apply; save and cancel while editing) and Espiar's; the core's others are the person's.
+   */
+  private barRows(paneId: string): ActMenuRow[] {
+    const own = this.rows()
+    const tab = this.host.tabRows?.(paneId) ?? []
+    if (tab.length === 0) return gathered(own)
+    const pins = new Map(own.flatMap((r) => (r !== 'sep' && r.pin ? [[r.id, r.pin] as const] : [])))
+    const keep = (rows: readonly ContextMenuEntry[]): ActMenuRow[] => rows.map((r): ActMenuRow => {
+      if (r === 'sep') return r
+      const { pin: _pin, ...bare } = r as ActMenuRow & object
+      const row = bare as Exclude<ActMenuRow, 'sep'>
+      const pin = row.id === undefined ? undefined : row.id === PEEK_ID ? (r as { pin?: Exclude<ActMenuRow, 'sep'>['pin'] }).pin : pins.get(row.id)
+      return { ...row, ...(row.children ? { children: keep(row.children as ContextMenuEntry[]) } : {}), ...(pin ? { pin } : {}) }
+    })
+    return keep(tab)
+  }
+
   protected start(p: GroupPanelPartInitParameters, label: string): void {
     const paneId = p.api.id
     this.visible = p.api.isVisible !== false
     this.bar = this.host.bar({
-      label, entries: () => this.rows(), tabRows: () => this.host.tabRows?.(paneId) ?? [],
-      openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.rows(), opener) },
+      // The bar and its ⋯ read ONE list, the tab's menu (barRows), as the right click does: `tabRows` joins nothing.
+      label, entries: () => this.barRows(paneId), tabRows: () => [],
+      openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.barRows(paneId), opener) },
     })
     this.titleRow.append(this.bar.element)
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })

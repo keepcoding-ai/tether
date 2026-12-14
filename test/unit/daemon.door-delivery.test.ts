@@ -4,16 +4,19 @@
 // the attention come from the hook's attention file the test writes. No real agent; the user's home, pipe and tetherd are
 // never touched.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, afterEach, before, describe, test } from 'node:test'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import '../../src/agents/load.ts'
 import { agentRegistry, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { slotAttentionPath } from '../../src/core/paths.ts'
 import { deliveryMeta } from '../../src/daemon/door/channel-meta.ts'
-import { inboxPath } from '../../src/daemon/door/delivery.ts'
+import { DeliveryService, inboxPath } from '../../src/daemon/door/delivery.ts'
+import type { SlotPort } from '../../src/daemon/door/port.ts'
+import { realAsyncAtomicFs, type AsyncAtomicFs } from '../../src/exec/atomic-write-async.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage, DeliveryReceipt, DoorDelivery, DoorSlots } from '../../src/daemon/door/types.ts'
 import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
@@ -325,5 +328,129 @@ describe('agent door delivery (D6)', () => {
     const typed = chunks(id).join('').slice(before)
     assert.ok(typed.indexOf(`${a.id}] um`) >= 0 && typed.indexOf(`${a.id}] um`) < typed.indexOf(`${b.id}] dois`), JSON.stringify(typed))
     await slots.forget(id)
+  })
+})
+
+// The inbox file is rewritten with temp + rename and removed when the queue empties; both are tried again while Windows
+// refuses them because another process has the file open. A fake port; no PTY, no daemon.
+describe('delivery inbox file operations', () => {
+  const SLOT = 'f1'
+  const win = process.platform === 'win32' ? {} : { skip: 'Windows refuses the rename/remove of an open file only there' }
+  const note = (body: string): DeliveryMessage => ({ kind: 'notice', from: { name: 'tether', id: 'sys', role: 'system' }, body })
+  let dir: string
+  let svc: DeliveryService
+  let own: DisposableStore
+  let logs: string[]
+  let api: ReturnType<DeliveryService['apiFor']>
+
+  const start = (fs?: AsyncAtomicFs): void => {
+    dir = tempHome()
+    logs = []
+    const port = { home: dir, write() {}, stateOf: () => undefined, isAlive: () => true, meta: () => ({ agent: 'soul' }) } as unknown as SlotPort
+    svc = new DeliveryService({
+      port: () => port,
+      mcp: { connected: () => false, wakes: () => false, sendChannel: () => false, onDidStream: () => ({ dispose() {} }) },
+      log: (m) => logs.push(m),
+      ...(fs ? { fs } : {}),
+    })
+    own = new DisposableStore()
+    api = svc.apiFor('boards', own)
+  }
+  afterEach(async () => {
+    for (const h of holders.splice(0)) {
+      h.stdin?.end('\n')
+      if (h.exitCode === null && h.signalCode === null) {
+        const gone = new Promise<void>((r) => { h.once('exit', () => r()) })
+        const timer = setTimeout(() => h.kill(), 2_000)
+        await gone
+        clearTimeout(timer)
+      }
+    }
+    await svc.flush(); svc.dispose(); own.dispose(); await removeHome(dir)
+  })
+  const tmps = (): string[] => readdirSync(join(dir, 'slots')).filter((n) => n.endsWith('.tmp'))
+  // The holder processes of the test; ended by their own handle in afterEach, pass or fail.
+  const holders: ChildProcess[] = []
+  const holdWithoutDelete = (file: string, ms: number): Promise<void> => new Promise((resolve, reject) => {
+    const script = `$f=[IO.File]::Open($env:HOLD_FILE,'Open','Read','ReadWrite'); [Console]::Out.WriteLine('held'); [Console]::In.ReadLine() | Out-Null; $f.Close()`
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, HOLD_FILE: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    holders.push(child)
+    child.on('error', reject)
+    // The parent decides when the handle goes (a line on stdin): powershell's own timers overshoot by hundreds of ms.
+    child.stdout.once('data', () => { resolve(); setTimeout(() => child.stdin.end('\n'), ms) })
+  })
+  const busy = (code: string): Error => Object.assign(new Error(code), { code })
+
+  test('a: the new notice lands while another handle holds the file for 300 ms', win, async () => {
+    start()
+    await api.deliver(SLOT, note('hand'))
+    const one = await api.deliver(SLOT, note('order 1'))
+    const file = inboxPath(dir, SLOT)
+    const fd = openSync(file, 'r')
+    setTimeout(() => closeSync(fd), 300)
+    api.cancel(one.id)
+    const two = await api.deliver(SLOT, note('order 2'))
+    await svc.flush()
+    const text = readFileSync(file, 'utf8')
+    assert.ok(text.includes(two.id), 'the new id is on disk')
+    assert.ok(!text.includes(one.id), 'the cancelled one is gone')
+    assert.deepEqual(tmps(), [])
+  })
+
+  test('b: the file is removed when the queue empties while another handle holds it', win, async () => {
+    start()
+    const one = await api.deliver(SLOT, note('order 1'))
+    const file = inboxPath(dir, SLOT)
+    assert.equal(existsSync(file), true)
+    // Node opens files shareable for delete; a handle without FileShare.Delete (as other programs' readers) is what refuses the remove.
+    await holdWithoutDelete(file, 300)
+    api.cancel(one.id)
+    await svc.flush()
+    assert.equal(existsSync(file), false, logs.join('\n'))
+    assert.deepEqual(tmps(), [])
+  })
+
+  test('c: the last failure logs the code and leaves no temp', async () => {
+    start({ ...realAsyncAtomicFs, rename: () => Promise.reject(busy('EPERM')), sleep: () => Promise.resolve() })
+    await api.deliver(SLOT, note('x'))
+    await svc.flush()
+    assert.ok(logs.some((l) => l.includes('não gravei') && l.includes('EPERM')), logs.join('\n'))
+    assert.deepEqual(tmps(), [])
+  })
+
+  test('c: another error is not retried', async () => {
+    let renames = 0
+    start({ ...realAsyncAtomicFs, rename: () => { renames++; return Promise.reject(busy('ENOSPC')) }, sleep: () => Promise.resolve() })
+    await api.deliver(SLOT, note('x'))
+    await svc.flush()
+    assert.equal(renames, 1)
+    assert.ok(logs.some((l) => l.includes('ENOSPC')))
+    assert.deepEqual(tmps(), [])
+  })
+
+  test('c: a refused remove is tried again until it goes', async () => {
+    let refusals = 2
+    let removed = 0
+    start({ ...realAsyncAtomicFs, rm: (p) => { if (p.endsWith('.jsonl') && refusals-- > 0) return Promise.reject(busy('EBUSY')); removed++; return realAsyncAtomicFs.rm(p) }, sleep: () => Promise.resolve() })
+    const one = await api.deliver(SLOT, note('x'))
+    api.cancel(one.id)
+    await svc.flush()
+    assert.equal(existsSync(inboxPath(dir, SLOT)), false)
+    assert.ok(removed >= 1 && refusals < 0)
+    assert.deepEqual(logs.filter((l) => l.includes('não gravei')), [])
+  })
+
+  test('c: two writes in a row land in order, the first one retried inside its op', async () => {
+    let first = true
+    start({
+      ...realAsyncAtomicFs,
+      rename: async (from, to) => { if (first) { first = false; throw busy('EPERM') } await realAsyncAtomicFs.rename(from, to) },
+      sleep: (ms) => new Promise((r) => { setTimeout(r, ms) }),
+    })
+    const a = await api.deliver(SLOT, note('um'))
+    const b = await api.deliver(SLOT, note('dois'))
+    await svc.flush()
+    assert.deepEqual(readLines<{ id: string }>(inboxPath(dir, SLOT)).map((x) => x.id), [a.id, b.id])
+    assert.deepEqual(tmps(), [])
   })
 })
