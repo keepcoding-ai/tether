@@ -88,6 +88,14 @@ export const SCOPE_MIGRATIONS: readonly ScopeMigration[] = [
     if (s.includes('peek:terminal:write') && out.includes('direct') && !out.includes('direct:write')) out.push('direct:write')
     return out
   } },
+  // Issues, boards and efforts from afar: who could see the desks reads them (`items`); who could create and wake agents
+  // acts on them (`items:write`), never without reading them.
+  { id: 'items', apply: (s) => {
+    const out = [...s]
+    if (s.includes('regency:read') && !out.includes('items')) out.push('items')
+    if (s.includes('manage:agents') && out.includes('items') && !out.includes('items:write')) out.push('items:write')
+    return out
+  } },
 ]
 export const SCOPE_MIGRATION_IDS: readonly string[] = SCOPE_MIGRATIONS.map((m) => m.id)
 
@@ -118,6 +126,8 @@ export const SCOPE_NEEDS: Readonly<Partial<Record<ScopeFamily, ScopeFamily>>> = 
   'peek:terminal:write': 'peek:terminal:read',
   // Writing to an agent without seeing its conversation makes no sense either.
   'direct:write': 'direct',
+  // Acting on an issue, a board or an effort without seeing it makes no sense.
+  'items:write': 'items',
 }
 
 /**
@@ -412,6 +422,8 @@ export const SCOPE_WORDS: Readonly<Record<string, string>> = {
   'chats': 'ver as conversas com os agentes',
   'direct': 'ler a conversa com os agentes (Direto)',
   'direct:write': 'escrever aos agentes e responder às perguntas deles',
+  'items': 'ver issues, quadros e frentes',
+  'items:write': 'mexer em issues e quadros e responder decisões',
 }
 /** The scopes a pairing grants (the portal's DEFAULT_SCOPES; a unit test keeps them equal). */
 export const PAIR_SCOPES: readonly string[] = Object.keys(SCOPE_WORDS)

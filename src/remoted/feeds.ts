@@ -7,6 +7,7 @@
 // take, it is never lost). Reading again on every notice fits the device's 120 requests a minute: marks and the open page
 // every 2 s are 60, the tree every 5 s is 12. Memory: at most CHANGED_IDS_MAX ids, then the flag `all`.
 import { CHANGED_IDS_MAX, type ChannelsChangedSource, type ChatsChanged, type RegencyChanged } from '../remote/projection.ts'
+import type { ItemsChanged } from '../remote/items.ts'
 
 export const CHANNELS_NOTICE_GAP_MS = 2_000
 export const REGENCY_NOTICE_GAP_MS = 5_000
@@ -115,4 +116,54 @@ export class ReadFeeds {
     this.#regencyAt = nowMs
     return this.#tree ?? { live: false }
   }
+}
+
+// ---- issues, boards and efforts from afar: `items.changed` ------------------------------------------------------------
+
+/** At most one `items.changed` per (kind, id) per this gap: a burst of acts on one issue is one notice now and one after. */
+export const ITEMS_NOTICE_GAP_MS = 250
+
+/**
+ * The pace of `items.changed`. The first change of an item goes at once (`note` gives it back); another change of the same
+ * item inside the gap is held, and goes, once, at the first `take` after the gap (always the latest: the notice carries no
+ * content, only the kind and the id). A change while the relay is congested is held the same way (`hold`). Memory: the items
+ * that changed within the last gap, and those held.
+ */
+export class ItemsFeed {
+  readonly #gap: number
+  /** When the last notice of each item went. */
+  readonly #sent = new Map<string, number>()
+  /** The items held for their next notice. */
+  readonly #held = new Map<string, ItemsChanged>()
+
+  constructor(gapMs = ITEMS_NOTICE_GAP_MS) { this.#gap = gapMs }
+
+  /** A change of one item: the notice to send now, or undefined when one went within the gap (it is held for later). */
+  note(n: ItemsChanged, nowMs: number): ItemsChanged | undefined {
+    const key = `${n.kind}:${n.id}`
+    const last = this.#sent.get(key)
+    if (this.#held.has(key) || (last !== undefined && nowMs - last < this.#gap)) { this.#held.set(key, n); return undefined }
+    this.#sent.set(key, nowMs)
+    return n
+  }
+
+  /** A change that may not go now (the relay is congested): held for the next `take`. */
+  hold(n: ItemsChanged): void { this.#held.set(`${n.kind}:${n.id}`, n) }
+
+  /** The held notices whose gap has passed, each once; the rest stay held. Forgets the items whose gap is over. */
+  take(nowMs: number): ItemsChanged[] {
+    const out: ItemsChanged[] = []
+    for (const [key, n] of this.#held) {
+      const last = this.#sent.get(key)
+      if (last !== undefined && nowMs - last < this.#gap) continue
+      this.#held.delete(key)
+      this.#sent.set(key, nowMs)
+      out.push(n)
+    }
+    for (const [key, at] of this.#sent) if (nowMs - at >= this.#gap && !this.#held.has(key)) this.#sent.delete(key)
+    return out
+  }
+
+  /** How many items it remembers (a test reads it). */
+  get size(): number { return this.#sent.size + this.#held.size }
 }

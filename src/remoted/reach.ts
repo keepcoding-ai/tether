@@ -16,6 +16,7 @@ import { remoteRecipeOk } from './recipe.ts'
 import { LAST_ANSWER_REQUEST, PEEK_PROC_NAME_RE } from '../remote/peek.ts'
 import { SHOT_REQUEST } from '../remote/peek-browser.ts'
 import { DIRECT_REQUEST } from '../remote/direct.ts'
+import { ITEMS_EXT, ITEMS_REQUEST } from '../remote/items.ts'
 
 export type PipeType = ClientMessage['t']
 export type PipeReach = 'op' | 'ext-read' | 'observe' | 'portal' | 'never'
@@ -128,6 +129,18 @@ export const EXT_READS = {
   'direct.close': { ext: 'for-agents', name: DIRECT_REQUEST.close },
   'direct.read': { ext: 'for-agents', name: DIRECT_REQUEST.read },
   'direct.card': { ext: 'for-agents', name: DIRECT_REQUEST.card },
+  // Issues, boards and efforts from afar (tether de bolso, item 5): the screen's own reads of each extension, whose gate takes
+  // `app` and `remote` (extensions/{issues,boards,efforts}/daemon/requests.ts). Never `path`, the attachments, the folders.
+  'issues.list': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.list'] },
+  'issues.read': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.read'] },
+  'issues.activity': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.activity'] },
+  'boards.list': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.list'] },
+  'boards.read': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.read'] },
+  'boards.issues': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.issues'] },
+  'boards.more': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.more'] },
+  'efforts.list': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.list'] },
+  'efforts.read': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.read'] },
+  'efforts.activity': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.activity'] },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**
@@ -168,6 +181,14 @@ export const EXT_WRITES = {
   // The Direto from afar: the person's text and her answer, typed by the engine's conductor as on the machine.
   'direct.send': { ext: 'for-agents', name: DIRECT_REQUEST.send },
   'direct.answer': { ext: 'for-agents', name: DIRECT_REQUEST.answer },
+  // Issues and efforts from afar: the person's small set of acts, the same requests her screen sends.
+  'issues.set': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.set'] },
+  'issues.resolve': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.resolve'] },
+  'issues.approve': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.approve'] },
+  'issues.return': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.return'] },
+  'issues.close': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.close'] },
+  'issues.reopen': { ext: ITEMS_EXT.issues, name: ITEMS_REQUEST['issues.reopen'] },
+  'efforts.answer': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.answer'] },
 } as const satisfies { readonly [K in ExtWriteOp]: ExtPair }
 
 /** The pair of a read line, or undefined for a name that has none (every request outside the list stays `never`). */

@@ -126,10 +126,20 @@ const MANAGE_ERROR_CODES_LIST = [
 ] as const
 export const MANAGE_ERROR_CODES = MANAGE_ERROR_CODES_LIST
 /** The error codes a body may carry; nothing else of a failure goes out. `too-large`: a read whose body passes READ_BODY_MAX. */
+/**
+ * The refusals of the issues, boards and efforts from afar (src/remote/items.ts), by the extensions' own codes: what is not
+ * there (status 0x06) and what the extension refused to do and why. Never the extension's message: it carries text and paths.
+ */
+export const ITEMS_NOT_FOUND_CODES = ['no-issue', 'no-item', 'no-board', 'no-effort', 'no-decision'] as const
+export const ITEMS_ERROR_CODES = [
+  ...ITEMS_NOT_FOUND_CODES, 'bad-state', 'settled', 'already-answered', 'not-answered', 'decision-changed', 'bad-answer', 'empty-text', 'long-text', 'not-to',
+] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
   // The extension that answers the read is off at tetherd (no handler for its pair): the device says which gesture needs it.
   'extension-off', ...TALK_ERROR_CODES,
+  // Issues, boards and efforts from afar (tether de bolso, item 5).
+  ...ITEMS_ERROR_CODES,
   // Web Push (step 4.4): the subscription's endpoint is not of a push service the portal posts to (M-11).
   'push-service',
   ...MANAGE_ERROR_CODES_LIST,
@@ -1192,6 +1202,329 @@ function directResetEvt(s: DirectFeedSource): { slot: string; degraded: boolean 
   return { slot: feedSlot(p), degraded: p.degraded === true }
 }
 
+// ---- issues, boards and efforts from afar (tether de bolso, item 5)
+// The sources are the answers of the extensions' own requests (src/remoted/reach.ts EXT_READS / EXT_WRITES), unknown JSON as
+// far as the portal can tell: each field is copied by its rule, the machine's paths out of every text (`~`), the text capped
+// (a long one says `cut`). What the extensions add later does not go. Attachments go by name and size, never by path; an
+// effort's repositories (`code`) and a board's deliveries to agents (`hands`) do not go at all.
+
+/** `opt` for a shape built here: copies the optional fields that are present, so absent stays absent in the JSON. */
+const optx = <T extends object>(out: T, extra: Record<string, unknown>): T => opt(out as Record<string, unknown>, extra) as T
+
+export interface ItemsAnswerSource { answer: unknown; home?: string }
+
+/** The most of an issue's description or an effort's body one read carries; past it the text is cut and says so. */
+export const ITEMS_DOC_MAX = 64 * 1024
+/** The most of one item's text (a question, a plan step, an answer, a note, an activity line). */
+export const ITEMS_ITEM_TEXT_MAX = 4000
+/** The most items of one list of an issue (questions, plan, yours, deliverables) one read carries. */
+export const ITEMS_LIST_MAX = 400
+/** The most rows of one list (issues, boards, efforts) or activity page one answer carries. */
+export const ITEMS_ROWS_MAX = 200
+const ITEM_TITLE_MAX = 400
+const NAME_MAX = 64
+const ITEMS_ID_RE = /^[\w.:#-]{1,200}$/
+/** An ISO date and time with any offset (the extensions keep `datetime({ offset: true })`). */
+const WHEN_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+const when = (v: unknown): string | undefined => (typeof v === 'string' && WHEN_RE.test(v) ? v : undefined)
+const itemId = (v: unknown): string | undefined => (typeof v === 'string' && ITEMS_ID_RE.test(v) ? v : undefined)
+const bool = (v: unknown): true | undefined => (v === true ? true : undefined)
+/** A one-line text of an item (a title, a name, a tag), the machine's paths out, capped; absent when empty. */
+const tline = (v: unknown, max: number, home: string | undefined): string | undefined => { const t = label(v, max, home); return t === '' ? undefined : t }
+/** A many-line text (a description, an answer), the paths out, capped; `cut` when it was longer. */
+function ttext(v: unknown, max: number, home: string | undefined): { text: string; cut: boolean } {
+  const clean = typeof v === 'string' ? multiline(pathsOut(v, home)) : ''
+  if (clean.length <= max) return { text: clean, cut: false }
+  let text = clean.slice(0, max)
+  if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1)
+  return { text, cut: true }
+}
+const tmulti = (v: unknown, max: number, home: string | undefined): string | undefined => { const t = ttext(v, max, home).text; return t === '' ? undefined : t }
+const names = (v: unknown, max: number, home: string | undefined): string[] =>
+  arr(v, max).map((x) => tline(x, NAME_MAX, home)).filter((x): x is string => x !== undefined)
+const counted = (v: unknown, keys: readonly string[]): Record<string, number> => {
+  const r = rec(v)
+  return Object.fromEntries(keys.map((k) => [k, int(r[k]) ?? 0]))
+}
+
+// -- issues
+
+export const ISSUE_STAGE_NAMES = ['planning', 'doing', 'presenting', 'closed'] as const
+const PLAN_STATE_NAMES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
+const DELIVERABLE_STATE_NAMES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
+const PAUSE_NAMES = ['suspended', 'hibernated'] as const
+
+export interface IssueSummaryBody {
+  id: string; number: number; title: string; stage: (typeof ISSUE_STAGE_NAMES)[number]
+  rest?: (typeof PAUSE_NAMES)[number]; pause?: { kind: (typeof PAUSE_NAMES)[number]; reason?: string; byName?: string; at?: string; canReturn?: true }
+  owner?: string; ownerName?: string; to?: string; toName?: string; openedByName?: string
+  tags: string[]; channel?: string; desk?: string; created?: string; updated?: string; closedAt?: string
+  withYou: number; questions: number; delivered: number; approved: number; deliverables: number
+  counts: Record<(typeof PLAN_STATE_NAMES)[number], number>
+  now?: string; question?: string; askSince?: string; outcome?: string
+}
+
+function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | undefined {
+  const s = rec(v)
+  const id = itemId(s.id)
+  const number = int(s.number, 1)
+  const stage = oneOf(s.stage, ISSUE_STAGE_NAMES)
+  if (!id || number === undefined || !stage) return undefined
+  const p = rec(s.pause)
+  const kind = oneOf(p.kind, PAUSE_NAMES)
+  const pause = kind ? opt<NonNullable<IssueSummaryBody['pause']>>({ kind }, { reason: tline(p.reason, ITEM_TITLE_MAX, home), byName: tline(p.byName, NAME_MAX, home), at: when(p.at), canReturn: bool(p.canReturn) }) : undefined
+  return opt<IssueSummaryBody>({
+    id, number, title: label(s.title, ITEM_TITLE_MAX, home), stage, tags: names(s.tags, 40, home),
+    withYou: int(s.withYou) ?? 0, questions: int(s.questions) ?? 0, delivered: int(s.delivered) ?? 0, approved: int(s.approved) ?? 0, deliverables: int(s.deliverables) ?? 0,
+    counts: counted(s.counts, PLAN_STATE_NAMES) as IssueSummaryBody['counts'],
+  }, {
+    rest: oneOf(s.rest, PAUSE_NAMES), pause,
+    owner: itemId(s.owner), ownerName: tline(s.ownerName, NAME_MAX, home), to: itemId(s.to), toName: tline(s.toName, NAME_MAX, home), openedByName: tline(s.openedByName, NAME_MAX, home),
+    channel: itemId(s.channel), desk: itemId(s.desk), created: when(s.created), updated: when(s.updated), closedAt: when(s.closedAt),
+    now: tline(s.now, ITEM_TITLE_MAX, home), question: tline(s.question, ITEM_TITLE_MAX, home), askSince: when(s.askSince), outcome: tline(s.outcome, ITEM_TITLE_MAX, home),
+  })
+}
+const issueSummaries = (v: unknown, max: number, home: string | undefined): IssueSummaryBody[] =>
+  arr(v, max).map((x) => issueSummary(x, home)).filter((x): x is IssueSummaryBody => x !== undefined)
+
+/** `issues.list`: a page of summaries, how many match, how many in each stage, the next page's cursor. */
+function issuesList(s: ItemsAnswerSource): { issues: IssueSummaryBody[]; total: number; counts: Record<string, number>; next?: string; hibernated?: number } {
+  const a = rec(s.answer)
+  return optx({ issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home), total: int(a.total) ?? 0, counts: counted(a.counts, ISSUE_STAGE_NAMES) }, { next: itemsCursor(a.next), hibernated: int(a.hibernated) || undefined })
+}
+const itemsCursor = (v: unknown): string | undefined => (typeof v === 'string' && v.length <= 200 && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined)
+
+/** What every item of an issue carries: its id, its text, why, who wrote it and when. */
+function itemBase(v: Record<string, unknown>, home: string | undefined): { id: string; text: string; why?: string; byName?: string; at?: string; block?: true } | undefined {
+  const id = itemId(v.id)
+  if (!id) return undefined
+  return optx({ id, text: ttext(v.text, ITEMS_ITEM_TEXT_MAX, home).text }, { why: tmulti(v.why, ITEMS_ITEM_TEXT_MAX, home), byName: tline(v.byName, NAME_MAX, home), at: when(v.at), block: bool(v.block) })
+}
+function list<T>(v: unknown, f: (x: Record<string, unknown>) => T | undefined): T[] {
+  return arr(v, ITEMS_LIST_MAX).map((x) => f(rec(x))).filter((x): x is T => x !== undefined)
+}
+
+export interface IssueDocBody {
+  summary: IssueSummaryBody; description: string; cut?: true; rev: number
+  questions: Record<string, unknown>[]; plan: Record<string, unknown>[]; yours: Record<string, unknown>[]; deliverables: Record<string, unknown>[]
+  workflow?: Record<string, unknown>[]; attachments?: { name: string; size: number; at?: string; byName?: string }[]
+  item?: string; block?: string
+}
+
+/** `issues.read`: the whole document, item by item; the attachments by name and size; an item's block when it was asked. */
+function issueDoc(s: ItemsAnswerSource): IssueDocBody | Record<string, never> {
+  const a = rec(s.answer)
+  const h = s.home
+  const summary = issueSummary(a.summary, h)
+  if (!summary) return {}
+  const d = ttext(a.description, ITEMS_DOC_MAX, h)
+  const out: IssueDocBody = {
+    summary, description: d.text, rev: int(a.rev) ?? 0,
+    questions: list(a.questions, (q) => { const b = itemBase(q, h); return b && optx({ ...b, state: oneOf(q.state, ['open', 'resolved'] as const) ?? 'open' }, { detail: tmulti(q.detail, ITEMS_ITEM_TEXT_MAX, h), suggestion: tmulti(q.suggestion, ITEMS_ITEM_TEXT_MAX, h), options: q.options === undefined ? undefined : arr(q.options, 32).map((o) => label(o, ITEM_TITLE_MAX, h)), answer: tmulti(q.answer, ITEMS_ITEM_TEXT_MAX, h), resolvedAt: when(q.resolvedAt), resolvedByName: tline(q.resolvedByName, NAME_MAX, h) }) }),
+    plan: list(a.plan, (p) => { const b = itemBase(p, h); return b && optx({ ...b, state: oneOf(p.state, PLAN_STATE_NAMES) ?? 'planned' }, { parent: itemId(p.parent), redo: itemId(p.redo) }) }),
+    yours: list(a.yours, (y) => { const b = itemBase(y, h); return b && { ...b, done: y.done === true } }),
+    deliverables: list(a.deliverables, (x) => { const b = itemBase(x, h); return b && optx({ ...b, state: oneOf(x.state, DELIVERABLE_STATE_NAMES) ?? 'planned', round: int(x.round, 1) ?? 1 }, { how: tmulti(x.how, ITEMS_ITEM_TEXT_MAX, h), milestone: itemId(x.milestone), note: tmulti(x.note, ITEMS_ITEM_TEXT_MAX, h), deliveredAt: when(x.deliveredAt), deliveredByName: tline(x.deliveredByName, NAME_MAX, h), decidedAt: when(x.decidedAt), decidedByName: tline(x.decidedByName, NAME_MAX, h) }) }),
+  }
+  if (d.cut) out.cut = true
+  if (Array.isArray(a.workflow) && a.workflow.length > 0) out.workflow = list(a.workflow, (r) => itemBase(r, h))
+  if (Array.isArray(a.attachments)) out.attachments = arr(a.attachments, ITEMS_LIST_MAX).map(rec).map((f) => optx({ name: label(f.name, 200, h), size: int(f.size) ?? 0 }, { at: when(f.at), byName: tline(f.byName, NAME_MAX, h) })).filter((f) => f.name !== '')
+  const item = itemId(a.item)
+  if (item) out.item = item
+  if (typeof a.block === 'string') out.block = ttext(a.block, ITEMS_DOC_MAX, h).text
+  return out
+}
+
+/** `issues.activity`: lines newest first; `n` is the line's number, the cursor of `before`. */
+function issueActivity(s: ItemsAnswerSource): { entries: { n: number; at?: string; byName?: string; act: string; item?: string; text: string; forPerson?: true }[] } {
+  return {
+    entries: arr(s.answer, ITEMS_ROWS_MAX).map(rec).flatMap((e) => {
+      const n = int(e.n, 1)
+      const act = typeof e.act === 'string' && /^[\w.-]{1,40}$/.test(e.act) ? e.act : undefined
+      return n === undefined || !act ? [] : [optx({ n, act, text: ttext(e.text, ITEMS_ITEM_TEXT_MAX, s.home).text }, { at: when(e.at), byName: tline(e.byName, NAME_MAX, s.home), item: itemId(e.item), forPerson: bool(e.forPerson) })]
+    }),
+  }
+}
+
+/** An act on an issue: whether it changed anything, the new revision and the summary after it. The device reads the rest again. */
+function issueActed(s: ItemsAnswerSource): { acted: boolean; rev: number; summary?: IssueSummaryBody } {
+  const a = rec(s.answer)
+  return optx({ acted: a.acted === true, rev: int(a.rev) ?? 0 }, { summary: issueSummary(a.summary, s.home) })
+}
+
+// -- boards
+
+const BOARD_VIEWS = ['kanban', 'list', 'panel'] as const
+const BOARD_GROUPS = ['none', 'agent', 'tag', 'desk', 'tidy'] as const
+
+export interface BoardBody { id: string; name: string; view: (typeof BOARD_VIEWS)[number]; filter: Record<string, unknown>; grp?: string; order?: string[]; pinDesk?: string; created?: string; updated?: string; rev: number }
+
+/** A board's filter, field by field (the folders of `dir` are the machine's paths: they go with the home as `~`). */
+function boardFilter(v: unknown, home: string | undefined): Record<string, unknown> {
+  const f = rec(v)
+  const out: Record<string, unknown> = {}
+  const me = oneOf(f.me, ['any', 'q', 'd'] as const)
+  if (me) out.me = me
+  const ag = rec(f.agent)
+  const role = oneOf(ag.role, ['any', 'owner', 'to', 'opened'] as const)
+  if (role) out.agent = { role, not: ag.not === true, v: arr(ag.v, 64).map(itemId).filter((x): x is string => x !== undefined) }
+  const tg = rec(f.tags)
+  const how = oneOf(tg.how, ['any', 'all', 'none'] as const)
+  if (how) out.tags = { how, v: names(tg.v, 64, home) }
+  if (Array.isArray(f.mom)) out.mom = arr(f.mom, 8).filter((m): m is string => typeof m === 'string' && /^[a-z]{1,16}$/.test(m))
+  const dt = rec(f.date)
+  const by = oneOf(dt.by, ['changed', 'opened'] as const)
+  const k = oneOf(dt.k, ['0', '7', '30', '>7', '>30', 'range'] as const)
+  if (by && k) out.date = opt<Record<string, string>>({ by, k }, { a: typeof dt.a === 'string' && DAY_RE.test(dt.a) ? dt.a : undefined, b: typeof dt.b === 'string' && DAY_RE.test(dt.b) ? dt.b : undefined })
+  const t = tline(f.text, 200, home)
+  if (t) out.text = t
+  if (Array.isArray(f.desk)) out.desk = arr(f.desk, 64).map(itemId).filter((x): x is string => x !== undefined)
+  if (Array.isArray(f.dir)) out.dir = arr(f.dir, 64).map((d) => label(d, 200, home)).filter((d) => d !== '')
+  return out
+}
+
+function boardOf(v: unknown, home: string | undefined): BoardBody | undefined {
+  const b = rec(v)
+  const id = itemId(b.id)
+  if (!id) return undefined
+  return opt<BoardBody>({ id, name: label(b.name, 120, home), view: oneOf(b.view, BOARD_VIEWS) ?? 'kanban', filter: boardFilter(b.filter, home), rev: int(b.rev, 1) ?? 1 }, {
+    grp: oneOf(b.grp, BOARD_GROUPS), order: Array.isArray(b.order) ? arr(b.order, 2000).map(itemId).filter((x): x is string => x !== undefined) : undefined,
+    pinDesk: itemId(b.pinDesk), created: when(b.created), updated: when(b.updated),
+  })
+}
+
+/** `boards.list`: the boards; one whose file does not read is counted (`broken`), never named by its reason. */
+function boardsList(s: ItemsAnswerSource): { boards: BoardBody[]; broken: number } {
+  const a = rec(s.answer)
+  return { boards: arr(a.boards, ITEMS_ROWS_MAX).map((b) => boardOf(b, s.home)).filter((b): b is BoardBody => b !== undefined), broken: Array.isArray(a.broken) ? a.broken.length : 0 }
+}
+function boardRead(s: ItemsAnswerSource): { board?: BoardBody } {
+  const b = boardOf(rec(s.answer).board, s.home)
+  return b ? { board: b } : {}
+}
+interface StagePageBody { stage: (typeof ISSUE_STAGE_NAMES)[number]; issues: IssueSummaryBody[]; total: number; next?: string }
+/** `boards.issues`: the first page of each stage of the board (as its filter lets in), with the board's revision. */
+function boardIssues(s: ItemsAnswerSource): { id: string; rev: number; stages: StagePageBody[] } {
+  const a = rec(s.answer)
+  const stages = arr(a.stages, 4).map(rec).flatMap((p): StagePageBody[] => {
+    const stage = oneOf(p.stage, ISSUE_STAGE_NAMES)
+    return stage ? [opt<StagePageBody>({ stage, issues: issueSummaries(p.issues, ITEMS_ROWS_MAX, s.home), total: int(p.total) ?? 0 }, { next: itemsCursor(p.next) })] : []
+  })
+  return { id: itemId(a.id) ?? '', rev: int(a.rev) ?? 0, stages }
+}
+/** `boards.more`: the next page of one stage. */
+function boardMore(s: ItemsAnswerSource): { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string } {
+  const a = rec(s.answer)
+  return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES), next: itemsCursor(a.next) })
+}
+
+// -- efforts
+
+const EFFORT_STATUS_NAMES = ['queued', 'doing', 'stalled', 'review', 'done'] as const
+
+export interface EffortSummaryBody {
+  id: string; title: string; status: (typeof EFFORT_STATUS_NAMES)[number]; owner?: string; ownerName?: string; desk?: string; deskName?: string
+  labels: string[]; now?: string; next?: string; link?: string; channel?: string; openDecisions: number
+  question?: { id: string; text: string; askedByName?: string }; attachments: number
+  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string
+}
+
+const checkCount = (v: unknown): EffortSummaryBody['checklist'] | undefined => {
+  const c = rec(v)
+  if (c.agent === undefined && c.user === undefined) return undefined
+  return { agent: counted(c.agent, ['done', 'total']) as { done: number; total: number }, user: counted(c.user, ['done', 'total']) as { done: number; total: number } }
+}
+
+function effortSummary(v: unknown, home: string | undefined): EffortSummaryBody | undefined {
+  const e = rec(v)
+  const id = itemId(e.id)
+  const status = oneOf(e.status, EFFORT_STATUS_NAMES)
+  if (!id || !status) return undefined
+  const q = rec(e.question)
+  const qid = itemId(q.id)
+  return opt<EffortSummaryBody>({ id, title: label(e.title, ITEM_TITLE_MAX, home), status, labels: arr(e.labels, 40).map(itemId).filter((x): x is string => x !== undefined), openDecisions: int(e.openDecisions) ?? 0, attachments: typeof e.attachments === 'number' ? int(e.attachments) ?? 0 : Array.isArray(e.attachments) ? e.attachments.length : 0 }, {
+    owner: itemId(e.owner), ownerName: tline(e.ownerName, NAME_MAX, home), desk: itemId(e.desk), deskName: tline(e.deskName, NAME_MAX, home),
+    now: tline(e.now, ITEM_TITLE_MAX, home), next: tline(e.next, ITEM_TITLE_MAX, home), link: tline(e.link, ITEM_TITLE_MAX, home), channel: itemId(e.channel),
+    question: qid ? optx({ id: qid, text: label(q.text, ITEM_TITLE_MAX, home) }, { askedByName: tline(q.askedByName, NAME_MAX, home) }) : undefined,
+    checklist: checkCount(e.checklist), updated: when(e.updated),
+  })
+}
+
+/** `efforts.list`: a page of summaries and the next page's cursor. */
+function effortsList(s: ItemsAnswerSource): { efforts: EffortSummaryBody[]; next?: string } {
+  const a = rec(s.answer)
+  return optx({ efforts: arr(a.efforts, ITEMS_ROWS_MAX).map((e) => effortSummary(e, s.home)).filter((e): e is EffortSummaryBody => e !== undefined) } as { efforts: EffortSummaryBody[]; next?: string }, { next: itemsCursor(a.next) })
+}
+
+export interface DecisionBody { id: string; question: string; options?: string[]; askedByName?: string; askedAt?: string; answer?: string; choice?: number; answeredByName?: string; answeredAt?: string; rev: number }
+function decisionOf(v: unknown, home: string | undefined): DecisionBody | undefined {
+  const d = rec(v)
+  const id = itemId(d.id)
+  if (!id) return undefined
+  return opt<DecisionBody>({ id, question: ttext(d.question, ITEMS_ITEM_TEXT_MAX, home).text, rev: int(d.rev) ?? 0 }, {
+    options: d.options === undefined ? undefined : arr(d.options, 32).map((o) => label(o, ITEM_TITLE_MAX, home)),
+    askedByName: tline(d.askedByName, NAME_MAX, home), askedAt: when(d.askedAt), answer: tmulti(d.answer, ITEMS_ITEM_TEXT_MAX, home), choice: int(d.choice, 0, 63),
+    answeredByName: tline(d.answeredByName, NAME_MAX, home), answeredAt: when(d.answeredAt),
+  })
+}
+
+interface CheckItemBody { id: string; text: string; state: 'queued' | 'doing' | 'done'; items?: CheckItemBody[] }
+function checkItems(v: unknown, home: string | undefined, depth: number): CheckItemBody[] {
+  return arr(v, ITEMS_LIST_MAX).map(rec).flatMap((c): CheckItemBody[] => {
+    const id = itemId(c.id)
+    if (!id) return []
+    const items = depth < 4 && Array.isArray(c.items) ? checkItems(c.items, home, depth + 1) : undefined
+    return [opt<CheckItemBody>({ id, text: label(c.text, ITEM_TITLE_MAX, home), state: oneOf(c.state, ['queued', 'doing', 'done'] as const) ?? 'queued' }, { items })]
+  })
+}
+
+interface EffortActivityBody { n: number; at?: string; byName?: string; kind: 'change' | 'note'; field?: string; from?: string; to?: string; text?: string }
+const effortEntries = (v: unknown, home: string | undefined): EffortActivityBody[] =>
+  arr(v, ITEMS_ROWS_MAX).map(rec).flatMap((e) => {
+    const n = int(e.n, 1)
+    const kind = oneOf(e.kind, ['change', 'note'] as const)
+    return n === undefined || !kind ? [] : [opt<EffortActivityBody>({ n, kind }, {
+      at: when(e.at), byName: tline(e.byName, NAME_MAX, home), field: typeof e.field === 'string' && /^[\w-]{1,32}$/.test(e.field) ? e.field : undefined,
+      from: tline(e.from, ITEM_TITLE_MAX, home), to: tline(e.to, ITEM_TITLE_MAX, home), text: tmulti(e.text, ITEMS_ITEM_TEXT_MAX, home),
+    })]
+  })
+
+/** `efforts.read`: the effort (its summary's fields and who made it), its body, the decisions, the attachments by name, the checklist and the latest activity. */
+function effortRead(s: ItemsAnswerSource): Record<string, unknown> {
+  const a = rec(s.answer)
+  const h = s.home
+  const e = rec(a.effort)
+  const summary = effortSummary({ ...pickEffort(e), openDecisions: arr(a.decisions, ITEMS_LIST_MAX).filter((d) => rec(d).answeredAt === undefined).length, attachments: Array.isArray(a.attachments) ? a.attachments.length : 0, checklist: a.checklistCount }, h)
+  if (!summary) return {}
+  const body = ttext(a.body, ITEMS_DOC_MAX, h)
+  const cl = rec(a.checklist)
+  return opt<Record<string, unknown>>({
+    effort: opt<Record<string, unknown>>({ ...summary }, { created: when(e.created), createdByName: tline(e.createdByName, NAME_MAX, h), updatedByName: tline(e.updatedByName, NAME_MAX, h), request: tmulti(e.request, ITEMS_ITEM_TEXT_MAX, h), requestFrom: itemId(e.requestFrom) }),
+    body: body.text,
+    decisions: arr(a.decisions, ITEMS_LIST_MAX).map((d) => decisionOf(d, h)).filter((d) => d !== undefined),
+    attachments: arr(a.attachments, ITEMS_LIST_MAX).map(rec).map((f) => optx({ name: label(f.name, 200, h), size: int(f.size) ?? 0 }, { at: when(f.modified) })).filter((f) => f.name !== ''),
+    checklist: { agent: checkItems(cl.agent, h, 0), user: checkItems(cl.user, h, 0) },
+    activity: effortEntries(a.activity, h),
+  }, { cut: body.cut ? true : undefined, room: tline(a.room, NAME_MAX, h) })
+}
+/** The effort's own fields a summary reads (never `code`, `extra`, or the rest of the record). */
+const pickEffort = (e: Record<string, unknown>): Record<string, unknown> =>
+  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated })
+
+const effortActivity = (s: ItemsAnswerSource): { entries: EffortActivityBody[] } => ({ entries: effortEntries(s.answer, s.home) })
+/** `efforts.answer`: the decision as it is now. */
+function effortAnswered(s: ItemsAnswerSource): { decision?: DecisionBody } {
+  const d = decisionOf(s.answer, s.home)
+  return d ? { decision: d } : {}
+}
+
+/** `items.changed`: which kind, which id. Nothing else. */
+export interface ItemsChangedBody { kind: 'issue' | 'board' | 'effort'; id: string }
+export function itemsChanged(s: ItemsChangedBody): ItemsChangedBody {
+  return { kind: oneOf(s.kind, ['issue', 'board', 'effort'] as const) ?? 'issue', id: itemId(s.id) ?? '' }
+}
+
 // ---- Web Push (step 4.4)
 
 /** The house's VAPID public key (base64url, the browser's `applicationServerKey`) and whether this device is subscribed. */
@@ -1505,6 +1838,23 @@ export const RESULTS = {
   'direct.card': directCard,
   'direct.send': directSent,
   'direct.answer': directAnswered,
+  'issues.list': issuesList,
+  'issues.read': issueDoc,
+  'issues.activity': issueActivity,
+  'issues.set': issueActed,
+  'issues.resolve': issueActed,
+  'issues.approve': issueActed,
+  'issues.return': issueActed,
+  'issues.close': issueActed,
+  'issues.reopen': issueActed,
+  'boards.list': boardsList,
+  'boards.read': boardRead,
+  'boards.issues': boardIssues,
+  'boards.more': boardMore,
+  'efforts.list': effortsList,
+  'efforts.read': effortRead,
+  'efforts.activity': effortActivity,
+  'efforts.answer': effortAnswered,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
@@ -1518,6 +1868,7 @@ export const EVENTS = {
   'direct.events': directEventsEvt,
   'direct.card': directCardEvt,
   'direct.reset': directResetEvt,
+  'items.changed': itemsChanged,
 } as const satisfies { readonly [K in EvtName]: (src: never) => unknown }
 
 export type ResultSource<K extends OpName> = Parameters<(typeof RESULTS)[K]>[0]

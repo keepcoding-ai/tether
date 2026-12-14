@@ -24,6 +24,10 @@ export const SCOPE_FAMILIES = [
   // (extensions/for-agents/daemon/direct.ts). A family of its own, never bundled with `regency:read` nor `chats`: reading the
   // conversation is `direct`; writing to the agent and answering what it asks is `direct:write`. Last, so the bits above keep.
   'direct', 'direct:write',
+  // Issues, boards and efforts from afar (tether de bolso, item 5): read them (`items`), and the person's small set of acts on
+  // them (`items:write`: an issue's fields, an answer, an approval, a return, a close or a reopen; a card's move on a board;
+  // an answer to an effort's decision). Never creating nor removing, never a path of the machine. Last, so the bits above keep.
+  'items', 'items:write',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
 /** The scope the portal reads to say `person` in a photo's request (src/remote/peek-browser.ts ShotRequest). */
@@ -49,6 +53,7 @@ export const RANGE_SCOPES: Readonly<Record<number, readonly OpScope[]>> = {
   // The devices reuse manage:destructive (spec 7.2): the wire fixes the code and the presence class, not this scope.
   0x06: ['manage:destructive'],
   0x07: ['chats', 'direct', 'direct:write'],
+  0x08: ['items', 'items:write'],
 }
 
 /** The request types of the remote protocol: name → 16-bit `op`. A name here needs a line in OP_TABLE to compile. */
@@ -162,6 +167,25 @@ export const OP_CODES = {
   'direct.card': 0x0713,
   'direct.send': 0x0714,
   'direct.answer': 0x0715,
+  // Issues, boards and efforts from afar (tether de bolso, item 5): the issues at 0x080x, the boards at 0x081x, the efforts at
+  // 0x082x; each line reaches the ONE request of its extension that src/remoted/reach.ts names.
+  'issues.list': 0x0800,
+  'issues.read': 0x0801,
+  'issues.activity': 0x0802,
+  'issues.set': 0x0803,
+  'issues.resolve': 0x0804,
+  'issues.approve': 0x0805,
+  'issues.return': 0x0806,
+  'issues.close': 0x0807,
+  'issues.reopen': 0x0808,
+  'boards.list': 0x0810,
+  'boards.read': 0x0811,
+  'boards.issues': 0x0812,
+  'boards.more': 0x0813,
+  'efforts.list': 0x0820,
+  'efforts.read': 0x0821,
+  'efforts.activity': 0x0822,
+  'efforts.answer': 0x0823,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -388,6 +412,32 @@ export const OP_TABLE = {
   'direct.send': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'text'], pipe: ['ext-request'] },
   // Her answer to the card on the screen now (`no-request` with none).
   'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice'], pipe: ['ext-request'] },
+  // Issues, boards and efforts from afar (tether de bolso, item 5). Each line reaches the pipe as the ONE `ext-request` its
+  // pair names in src/remoted/reach.ts (the extensions' own requests, whose gate takes `app` and `remote`); the arguments are
+  // rebuilt field by field by src/remote/items.ts and the answers projected field by field (projection.ts), the machine's
+  // paths out. The reads change nothing and are no gesture; each act is the person's gesture. Creating, removing, the
+  // attachments and every request that takes or gives a path stay without a line.
+  'issues.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['stage', 'text', 'withYou', 'closed', 'limit', 'cursor'], pipe: ['ext-request'] },
+  'issues.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'item'], pipe: ['ext-request'] },
+  'issues.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'limit', 'before'], pipe: ['ext-request'] },
+  // An issue's own fields: its title, its description, its tags (who owns it and whom it is for stay on the machine).
+  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'description', 'tags'], pipe: ['ext-request'] },
+  // The person's answer to a question of the issue.
+  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer'], pipe: ['ext-request'] },
+  'issues.approve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'items', 'said'], pipe: ['ext-request'] },
+  'issues.return': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'note', 'said'], pipe: ['ext-request'] },
+  'issues.close': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'note'], pipe: ['ext-request'] },
+  'issues.reopen': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'note'], pipe: ['ext-request'] },
+  'boards.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
+  'boards.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['board'], pipe: ['ext-request'] },
+  // The first page of each stage of the board, and the next page of one stage (`after`: the cursor the last page gave).
+  'boards.issues': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['board', 'per'], pipe: ['ext-request'] },
+  'boards.more': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['board', 'stage', 'after', 'per'], pipe: ['ext-request'] },
+  'efforts.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['status', 'limit', 'cursor'], pipe: ['ext-request'] },
+  'efforts.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['effort'], pipe: ['ext-request'] },
+  'efforts.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['effort', 'limit', 'before'], pipe: ['ext-request'] },
+  // The person's answer to a decision the effort waits for (`rev`: the edit of the question she saw, so a stale answer is refused).
+  'efforts.answer': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['effort', 'decision', 'answer', 'choice', 'rev'], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */
@@ -429,6 +479,9 @@ export const EVT = {
   directEvents: { code: 0x0710, name: 'direct.events', scope: 'direct', presence: 'unlocked' },
   directCard: { code: 0x0711, name: 'direct.card', scope: 'direct', presence: 'unlocked' },
   directReset: { code: 0x0712, name: 'direct.reset', scope: 'direct', presence: 'unlocked' },
+  // Issues, boards and efforts from afar: one of them changed (which kind, which id; no content). The device reads it again.
+  // At most one per (kind, id) per ITEMS_NOTICE_GAP_MS (src/remoted/feeds.ts ItemsFeed).
+  itemsChanged: { code: 0x0800, name: 'items.changed', scope: 'items', presence: 'unlocked' },
   // Peeking at a terminal (RR6 6.2, fio-spec 19), in the order of the stream's BIN frames. `screen`: the pane's size, and with
   // `reset` that a new screen follows (the first one, and each one remade after the house dropped what the device did not
   // draw); its line also gates every BIN frame of a stream (rule 6). `closed`: the house ended the stream, and why; it

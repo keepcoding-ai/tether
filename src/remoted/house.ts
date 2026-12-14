@@ -29,7 +29,7 @@ import type { PortalPush } from './push.ts'
 import type { AttentionView } from './attention.ts'
 import { isTalkRefusal, TALK_REFUSALS, talkArgs, type TalkOp } from '../remote/talk.ts'
 import { EXT_READS, FRESH_PAIR_REGISTER_MS, gate, gateEvent, type ExtReadOp, type ExtWriteOp } from './gate.ts'
-import { ReadFeeds } from './feeds.ts'
+import { ItemsFeed, ReadFeeds } from './feeds.ts'
 import { DeviceLimiter, LIMITS, type Limits } from './limits.ts'
 import { ReadError, SharedRead, type PipeReads } from './reads.ts'
 import { PIPE_WRITE_TIMEOUT_MS, WriteError, type PipeWrites, type WriteFlight, type WriteOutcome } from './writes.ts'
@@ -52,6 +52,8 @@ import { isShotCode, peekPartArgs, peekShotArgs, shotOf, type ShotCode, type Sho
 import { ShotKeeper } from './shots.ts'
 import { DirectHolds, type DirectRequestFn } from './direct.ts'
 import { DIRECT_EVENT, directArgs, type DirectOp } from '../remote/direct.ts'
+import { itemsArgs, itemsChangedOf, itemsTarget, type ItemsChanged, type ItemsOp, type ItemsReadOp, type ItemsWriteOp } from '../remote/items.ts'
+import { ITEMS_ERROR_CODES, ITEMS_NOT_FOUND_CODES, type ErrorCode } from '../remote/projection.ts'
 
 /** The body of uv.register (two base64url strings within the caps of WEBAUTHN_LIMITS) fits in this, JSON included. */
 export const UV_REGISTER_BODY_MAX = 8 * 1024
@@ -124,7 +126,7 @@ export interface HouseDeps {
   /** How long a repeat of a write still in flight waits for its outcome (the write path's deadline; a bench lowers both). */
   writeTimeoutMs?: number
   /** Bench: shorter gaps between the thin notices (./feeds.ts). */
-  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number }>
+  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number; items: number }>
   /**
    * The catalog of what reaches a remote screen (app/shared/remote-catalog.ts, over the manifests tetherd activated), as the
    * extension sent it at start (ipc.ts `init`). Absent: an empty catalog, so no engine is `direct` and the list has no directs.
@@ -295,6 +297,8 @@ export class House {
   readonly #direct: ReadonlySet<string>
   /** The Diretos held open at tetherd for the devices, one per (device, slot) (./direct.ts). Absent without `directRequest`. */
   readonly #diretos: DirectHolds | undefined
+  /** The pace of `items.changed` (./feeds.ts ItemsFeed): at most one per (kind, id) per gap. */
+  readonly #items: ItemsFeed
 
   constructor(deps: HouseDeps) {
     this.#d = deps
@@ -302,6 +306,7 @@ export class House {
     this.#rp = deps.rp
     this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
+    this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
     this.#direct = new Set((deps.catalog ?? []).filter((e) => e.kind === 'feature' && e.use === 'direct').map((e) => e.id))
     this.#diretos = deps.directRequest ? new DirectHolds({ request: deps.directRequest, log: (m) => this.#d.log(m) }) : undefined
     const reads = deps.reads
@@ -487,6 +492,8 @@ export class House {
   /** An `ext-event` of tetherd: only what makes a thin notice is kept (./feeds.ts); its payload never goes to a device. */
   extEvent(ext: string, name: string, payload: unknown): void {
     if (ext === EXT_READS['direct.open'].ext && name.startsWith('direct.')) return this.#directFeed(name, payload)
+    const item = itemsChangedOf(ext, name, payload)
+    if (item) return this.#itemChanged(item)
     if (ext === EXT_READS['channels.marks'].ext) this.#marks?.invalidate()
     this.#feeds.extEvent(ext, name, payload)
     if (ext === EXT_READS['channels.marks'].ext && (name === 'line' || name === 'poll') && this.#d.push && this.#d.push.devices().length > 0) {
@@ -1198,6 +1205,25 @@ export class House {
       case 'direct.send':
       case 'direct.answer':
         return this.#directWrite(s, line.name, req, body)
+      case 'issues.list':
+      case 'issues.read':
+      case 'issues.activity':
+      case 'boards.list':
+      case 'boards.read':
+      case 'boards.issues':
+      case 'boards.more':
+      case 'efforts.list':
+      case 'efforts.read':
+      case 'efforts.activity':
+        return this.#itemsRead(line.name, body)
+      case 'issues.set':
+      case 'issues.resolve':
+      case 'issues.approve':
+      case 'issues.return':
+      case 'issues.close':
+      case 'issues.reopen':
+      case 'efforts.answer':
+        return this.#itemsWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
       case 'uv.register': return this.#uvRegister(s, body)
@@ -1221,7 +1247,7 @@ export class House {
    * read is no gesture and leaves no audit line (house.ts `audited`); its first success subscribes the session to the
    * thin notice of its family.
    */
-  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot' | 'chats.list' | DirectOp>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
+  async #extRead(s: SessionRoute, op: Exclude<ExtReadOp, 'channels.file' | 'peek.browser.shot' | 'chats.list' | DirectOp | ItemsReadOp>, body: Record<string, unknown>, scopes: readonly string[]): Promise<Served> {
     const reads = this.#d.reads
     if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
     const bad: Served = { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
@@ -1450,6 +1476,87 @@ export class House {
       }
     }
   }
+
+  // ---- issues, boards and efforts from afar (tether de bolso, item 5) ------------------------------------------------
+
+  /**
+   * The reads of issues, boards and efforts: the arguments rebuilt from the strict body (src/remote/items.ts), the pair is
+   * the line's (reach.ts EXT_READS), the answer goes through the line's projector (the machine's paths out). No gesture, no
+   * audit line, as every read.
+   */
+  async #itemsRead(op: ItemsReadOp, body: Record<string, unknown>): Promise<Served> {
+    const reads = this.#d.reads
+    if (!reads) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented') }
+    const a = itemsArgs(op, body)
+    if (a === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    let answer: unknown
+    try { answer = await reads.read(op, a) } catch (e) {
+      if (!(e instanceof ReadError)) throw e
+      if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: emptyBody() }
+      if (e.why === 'refused') return this.#itemsRefused(op, e.code)
+      if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout') }
+      this.#d.log(`read ${op}: ${e.message}`)
+      return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+    }
+    const bytes = resultBody(op, { answer, home: this.#d.userHome })
+    if (bytes.length > READ_BODY_MAX) return { status: RES_STATUS.failed, bytes: errorBody('too-large') }
+    return { status: RES_STATUS.ok, bytes }
+  }
+
+  /** A refusal of the extension by its code: what is not there is 0x06; an odd argument 0x01; the extension off says so. */
+  #itemsRefused(op: ItemsOp, code: string | undefined): Served {
+    if ((ITEMS_NOT_FOUND_CODES as readonly (string | undefined)[]).includes(code)) return { status: RES_STATUS.notFound, bytes: errorBody(code as ErrorCode) }
+    if (code === 'bad-arg' || code === 'bad-ref' || code === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
+    if (code === 'unknown-request') {
+      const ext = op.slice(0, op.indexOf('.'))
+      this.#d.log(`${op}: a extensão ${ext} está desligada neste tether e não responde de longe; ligue-a em Configurações > Extensões e tente de novo`)
+      return { status: RES_STATUS.failed, bytes: errorBody('extension-off') }
+    }
+    if ((ITEMS_ERROR_CODES as readonly (string | undefined)[]).includes(code)) return { status: RES_STATUS.failed, bytes: errorBody(code as ErrorCode) }
+    this.#d.log(`${op}: refused ${code ?? '?'}`)
+    return { status: RES_STATUS.failed, bytes: errorBody('failed') }
+  }
+
+  /**
+   * The person's acts on an issue or an effort (EXT_WRITES): the arguments rebuilt from the strict body, the door conferred
+   * again as the write goes (RR4 B-4), then the write path, as a speech goes (#extWrite): answered by the deadline, its real
+   * outcome kept for the actId. The audit's target is the issue or the effort; no text goes to it.
+   */
+  async #itemsWrite(s: SessionRoute, op: ItemsWriteOp, req: Req, body: Record<string, unknown>): Promise<Served> {
+    const writes = this.#d.writes
+    if (!writes) return { status: RES_STATUS.failed, bytes: errorBody('not-implemented'), final: false }
+    const a = itemsArgs(op, body)
+    if (a === 'bad-request') return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request'), final: false }
+    const target = itemsTarget(a)
+    if (this.#closedTo(s)) return { status: RES_STATUS.failed, bytes: errorBody('failed'), audit: 'refused:revoked', target, final: false }
+    const outcome = (o: WriteOutcome): Served => {
+      if (o.ok) {
+        const bytes = resultBody(op, { answer: o.result, home: this.#d.userHome })
+        return bytes.length > READ_BODY_MAX ? { status: RES_STATUS.failed, bytes: errorBody('too-large'), target } : { status: RES_STATUS.ok, bytes, target }
+      }
+      const e = o.error
+      if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: errorBody('busy'), audit: 'limit:busy', target }
+      if (e.why === 'timeout') return { status: RES_STATUS.failed, bytes: errorBody('timeout'), audit: 'timeout', target }
+      if (e.why === 'refused') return { ...this.#itemsRefused(op, e.code), target, audit: `refused:${e.code ?? '?'}` }
+      this.#d.log(`write ${op}: ${e.message}`)
+      return { status: RES_STATUS.failed, bytes: errorBody('failed'), target }
+    }
+    return this.#flown(this.#memOf(s.deviceId), req, writes.write(op, a), outcome)
+  }
+
+  /**
+   * An issue, a board or an effort changed (the extensions' own event to the app): `items.changed` to every open session
+   * whose device holds `items` (scope and presence by the event's line), at most once per item per gap (./feeds.ts); a change
+   * while the relay is congested is held for the tick.
+   */
+  #itemChanged(n: ItemsChanged): void {
+    if (this.#pressure() !== PRESSURE.none) return this.#items.hold(n)
+    const now = this.#items.note(n, this.#d.now())
+    if (now) void this.#pushEvent(EVT.itemsChanged, now, () => true).catch((e: Error) => this.#d.log(`items.changed: ${e.message}`))
+  }
+
+  /** How many items the pace of `items.changed` remembers now (a test reads it). */
+  itemsLoad(): number { return this.#items.size }
 
   /**
    * One write of a daemon extension (the pairs of EXT_WRITES: the person's speech in a channel, step 4.2a). Order: the body
@@ -2083,6 +2190,7 @@ export class House {
     const regency = this.#feeds.takeRegency(nowMs)
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
     // The chats' key is one pass over the slots: only while some session follows the list.
+    for (const n of this.#items.take(nowMs)) jobs.push(this.#pushEvent(EVT.itemsChanged, n, () => true))
     if (this.#anyFollows((r) => r.follows.chats)) {
       const chats = this.#feeds.takeChats(nowMs, () => this.#directsKey())
       if (chats) jobs.push(this.#pushEvent(EVT.chatsChanged, chats, (r) => r.follows.chats))
