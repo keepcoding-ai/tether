@@ -42,7 +42,9 @@ export interface ServesView { topics: TopicRef[]; reason?: string }
 export function servesOf(read: VisionRead, why: string | undefined): ServesView | undefined {
   if (read.topics.size === 0) return undefined
   const { topics, reason } = readWhy(why)
-  return { topics: topics.flatMap((id) => read.topics.get(id) ?? []), ...(reason ? { reason } : {}) }
+  // In the order of the vision, whatever order the `why` cites them in (the `why` itself stays as written).
+  const cited = new Set(topics)
+  return { topics: [...read.topics.values()].filter((t) => cited.has(t.id)), ...(reason ? { reason } : {}) }
 }
 
 /** The summary of the deliverables, with ", 1 fora da visão" when there are any. */

@@ -236,6 +236,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-v1:hover { color: var(--accent); }
 .is-vts { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; padding: 0; list-style: none; min-width: 0; }
 .is-secs > .is-sec.vision .is-it { display: flex; align-items: flex-start; gap: 8px; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 0; }
+/* The signs of a topic sit on the middle of the first line: the row has 3px of padding and the line is about 18px (13px text), so its middle is at 12px; the signs are 22px tall and sat at top 3px (middle 14px), hence top 1px. They stay put when the topic wraps. */
+.is-secs > .is-sec.vision .is-it > .is-ia { top: 1px; }
 .is-vn { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 3px; border: 1px solid color-mix(in srgb, var(--fg-dim) 60%, transparent); border-radius: 9px; color: var(--fg); font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .is-vn.no { border-style: dashed; color: var(--fg-dim); font-weight: 400; }
 .is-vn.sm { min-width: 15px; height: 15px; font-size: 10px; }
