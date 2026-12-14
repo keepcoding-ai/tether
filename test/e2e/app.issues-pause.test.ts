@@ -1,7 +1,7 @@
 // E2E of the issue's pauses on the screen, in the REAL app: a tetherd in this process on a private home and pipe with the real for-agents,
 // channels and issues daemon sides, a fake `claude` agent (no LLM), the real app on the same pipe, hidden window. Nothing touches the
 // person's tether. Proven here (what only the app shows):
-//   1. the person suspends by the ⋯ menu with a reason: the bar says "suspensa · <motivo> · hoje"; the menu then offers Hibernar… and
+//   1. the person suspends by the ⋯ menu with a reason: the bar says "suspended" and the strip under the header the reason and the day; the menu then offers Hibernar… and
 //      Retomar (never Suspender…); Retomar takes the word off;
 //   2. hibernating by the ⋯ menu: the issue leaves the default list (counted in `hibernated`) and is in the list of the hibernated;
 //   3. a pause by a filter over 3 issues, by request, then the resume of the batch brings back the 3;
@@ -172,6 +172,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: label }) }).click()
     }
     const word = (pane: ReturnType<typeof bar>) => pane.locator('.is-pr.is-pause')
+    const strip = (pane: ReturnType<typeof bar>) => pane.locator('.is-strip .is-strip-m')
     const sealsOn = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('.tether-tab')].filter(t => { const a = t.querySelector('.attn'); return a !== null && a.className !== 'attn' }).map(t => (t as HTMLElement).dataset.slot ?? '?'))
     const SHOTS = process.env.ISSUE_PAUSE_SHOTS_DIR ?? 'C:/atrium/.tmp/issue-real-shots'
     const lines: string[] = []
@@ -190,7 +191,8 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     await page.locator('dialog.picker[open] li.pk-item').first().waitFor()
     await pick(/^Pronto/)
     await word(pane).waitFor()
-    assert.equal(await word(pane).innerText(), 'suspensa · espera o contrato · hoje')
+    assert.equal(await word(pane).innerText(), 'suspended')
+    assert.equal(await strip(pane).innerText(), 'espera o contrato · hoje')
     const rec = await summaryOf(mine.summary.number)
     assert.deepEqual([rec.pause.kind, rec.pause.reason, rec.pause.by], ['suspended', 'espera o contrato', 'user'])
     assert.deepEqual(await openMenu(pane), ['Hibernar…', 'Retomar'], 'suspended: Hibernar… and Retomar, never Suspender…')
@@ -205,8 +207,8 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
       await page.screenshot({ path: join(SHOTS, `pause-${name}.png`) })
     }
     await page.evaluate(() => window.tether.setTheme('dark'))
-    await pane.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Retomar' }).click()
+    // The strip's own button brings it back (the same act as the ⋯'s Retomar).
+    await pane.locator('.is-strip [data-resume]').click()
     await word(pane).waitFor({ state: 'detached' })
     assert.equal((await summaryOf(mine.summary.number)).pause, undefined, 'resumed: the record has no pause')
     assert.deepEqual(await openMenu(pane), ['Suspender…', 'Hibernar…'])
@@ -224,7 +226,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     await page.keyboard.press('Enter')
     await page.locator('dialog.picker[open] li.pk-item').first().waitFor()
     await pick(/^Pronto/)
-    await until(async () => (await word(pane).innerText().catch(() => '')) === 'hibernada · hoje', 10_000, 'the bar to say hibernada with no reason')
+    await until(async () => (await word(pane).innerText().catch(() => '')) === 'hibernated' && (await strip(pane).innerText()) === 'hoje', 10_000, 'the bar to say hibernada with no reason')
     const def = await idsOf({})
     assert.ok(!def.numbers.includes(mine.summary.number), 'hibernated: out of the default list')
     assert.ok(def.hibernated >= 1, `the list says how many it left out (${def.hibernated})`)
@@ -256,7 +258,8 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     await until(async () => (await summaryOf(theirs.number)).pause?.seen === true, 15_000, 'the daemon to know she opened it')
     assert.equal((await summaryOf(theirs.number)).withYou, 0, 'seen: it no longer waits')
     await until(async () => !(await sealsOn()).includes(dona), 15_000, 'the seal to go once the issue is open')
-    assert.equal(await word(bar('Da dona')).innerText(), 'suspensa · esperando o contrato · hoje')
+    assert.equal(await word(bar('Da dona')).innerText(), 'suspended')
+    assert.equal(await strip(bar('Da dona')).innerText(), 'esperando o contrato · hoje')
     const hers = await req<{ summary: { number: number } }>('create', { title: 'Pausa dela' })
     await req('suspend', { issue: hers.summary.number, reason: 'minha' })
     assert.equal((await summaryOf(hers.summary.number)).withYou, 0, 'her own pause never waits for her')

@@ -190,7 +190,7 @@ test('move dialog: pane beside / as a tab / drawer in and out / whole frame, sam
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-2')
     await page.evaluate(id => window.__tether.openMove(id), c)
     await dialogOpen(page)
-    await page.click('dialog.move .mv-row.g')
+    await page.click('dialog.move .mv-row.g[data-scope="drawer"]')
     assert.equal(await page.locator('dialog.move .oz').count(), 4)
     await page.click('dialog.move .oz.bottom')
     assert.match((await page.textContent('#mv-summary'))!, /novo quadro abaixo da gaveta/)

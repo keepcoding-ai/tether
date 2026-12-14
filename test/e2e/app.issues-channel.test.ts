@@ -314,7 +314,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await pickChannel(MEET)
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') !== null)
     assert.equal(await barWord(), `#${MEET}`)
-    assert.equal(await i4.locator('.is-pr.is-chan').getAttribute('title'), 'o canal em que se conversa sobre a issue')
+    assert.equal(await i4.locator('.is-pr.is-chan').getAttribute('title'), `Ir para #${MEET}. Botão direito: trocar de canal ou desligar dele`)
     assert.deepEqual(await openMenu(), ['Trocar de canal…', 'Desligar do canal'], 'linked: Trocar and Desligar, no Criar canal')
     await closeMenu()
     await moreIs(hz, '+2')
