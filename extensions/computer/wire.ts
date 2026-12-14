@@ -23,6 +23,8 @@ export const EVENT_STATE = 'state'
 export const EVENT_ACTION = 'action'
 export const REQUEST_STATUS = 'status'
 export const REQUEST_PAUSE = 'pause'
+/** The frame's "Parar": closes the session of whoever holds the turn and marks that slot refused (no pause). */
+export const REQUEST_STOP_TURN = 'stopTurn'
 export const REQUEST_RESUME = 'resume'
 export const REQUEST_LOG = 'log'
 export const REQUEST_SHOT = 'shot'

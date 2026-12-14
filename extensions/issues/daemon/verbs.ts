@@ -406,6 +406,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
 ]
 
 /** The door's instructions for the whole namespace: short, and never pushy. */
+/** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
+export const SUMMARY = 'The subject you and the person work on together (owner, questions, plan, deliverables); load skill tether:issue.'
+
 export const INSTRUCTIONS = [
   'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
   'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
@@ -453,7 +456,7 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
       },
     }))
   }
-  out.push(api.verbs.instructions(INSTRUCTIONS))
+  out.push(api.verbs.instructions(INSTRUCTIONS, SUMMARY))
   return out
 }
 

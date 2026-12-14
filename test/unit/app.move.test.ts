@@ -249,13 +249,33 @@ describe('a tab dropped on a desk of the strip', () => {
     assert.deepEqual(new Set(treeStart(t, src, 'c').open), new Set(['a', 'c']))
   })
 
-  test('a target that is not a desk (the drawer, unknown) opens the usual way', () => {
+  test('an unknown target opens the usual way', () => {
     const t = tree()
-    for (const target of ['drawer', 'nope']) {
-      const start = treeStart(t, SRC, target)
-      assert.equal(start.focus, undefined)
-      assert.deepEqual(start.sel, { scope: 'desk-1', frameId: 'frame-1' })
-    }
+    const start = treeStart(t, SRC, 'nope')
+    assert.equal(start.focus, undefined)
+    assert.deepEqual(start.sel, { scope: 'desk-1', frameId: 'frame-1' })
     assert.deepEqual(treeScopes(t, 'nope'), t)
+  })
+
+  test('mesa é mesa: every special desk (each drawer, the Browser) is a target of the drop, the same list as "Mover…" shows', () => {
+    const t = buildTree({
+      drawer: { name: 'Gaveta', frames: [{ id: 'frame-1', view: view([[['d1']]]) }] },
+      moreDrawers: [{ id: 'drawer-2', name: 'Gaveta 2', frames: [] }, { id: 'drawer-3', name: 'Gaveta 3', frames: [{ id: 'frame-1', view: view([[['d3']]]) }] }, { id: 'drawer-4', name: 'Gaveta 4', frames: [] }],
+      desks: [
+        { id: 'browser.desk', name: 'Navegador', color: 'blue', frames: [] },
+        { id: 'desk-1', name: 'tether', color: 'purple', frames: [{ id: 'frame-1', view: view([[['src']]]) }] },
+      ],
+      currentDesk: 'desk-1',
+    })
+    assert.deepEqual(t.map(s => s.id), ['drawer', 'drawer-2', 'drawer-3', 'drawer-4', 'browser.desk', 'desk-1'])
+    for (const target of ['drawer', 'drawer-2', 'drawer-3', 'drawer-4', 'browser.desk']) {
+      const ask = paneDropOnDesk('src', target)!
+      const start = treeStart(t, SRC, ask.deskId)
+      assert.equal(start.focus, target, target)
+      assert.deepEqual(treeScopes(t, start.focus).map(s => s.id), [target])
+    }
+    // An empty special desk: the desk itself is selected, its edges are the destination.
+    assert.deepEqual(treeStart(t, SRC, 'drawer-2').sel, { scope: 'drawer-2', frameId: undefined })
+    assert.deepEqual(treeStart(t, SRC, 'drawer-3').sel, { scope: 'drawer-3', frameId: 'frame-1' })
   })
 })

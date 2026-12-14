@@ -2,38 +2,83 @@
 name: tether-dev
 extension: tether-dev
 description: >-
-  How to plan and build in the tether's own code: a feature of the core, a fix, or a new extension. Use when you program the tether or write an extension for it, before planning, while building and at delivery. Not for using the tether's tools in other work.
+  How to plan and build for the tether: an extension, a feature of the core, or a fix, with its source code or with only the installed tether. Use when you write an extension for the tether or program the tether itself, before planning, while building and at delivery. Not for using the tether's tools in other work.
 ---
 
 # tether-dev
 
-This skill is for whoever programs the tether or creates extensions for it. Paths below are relative to the root of the tether's repository.
+This skill serves two people: whoever develops the tether (they have a clone of its repository) and whoever creates extensions for it (they have only the installed tether). Everything you need to read is in the folder of this SKILL.md: `references/…` is relative to it, never to the project you are working in.
+
+## First: which case is this
+
+You **have the clone** when the folder you work in, or one the person names, holds a `package.json` with `"name": "tether"` and the folders `app/`, `src/` and `extensions/`. Otherwise you have **only the installed tether**. The installation folder of the tether holds some source files: it is not a clone, and nothing in it is yours to change. Do not go looking for a clone across the machine; if it matters and you cannot tell, ask.
+
+| | With the clone | Only the installed tether |
+|---|---|---|
+| Read `references/` and plan against the core | yes | yes |
+| Paths such as `app/…`, `src/…`, `extensions/…`, `test/…`, `docs/…` | open them | they do not exist there: use the API by name, do not search for them |
+| Write an extension | `extensions/<id>/`, registered in the indexes | in the person's own folder, as a draft |
+| Run it, type-check it, test it in the tether | yes | no |
+| Change or fix the core | yes | no: describe it for whoever maintains the tether |
+
+**Today the installed tether has no way to load an extension made outside it.** Its extensions are fixed lists compiled into the app; turning one on or off in ≡ › Extensões only chooses among those. With only the installed tether, say this to the person before you write any code, then offer what is possible:
+
+1. Check whether the tether already does it: settings, shortcuts, launch profiles, background processes and the rest of `references/core.md` need no extension.
+2. Deliver the plan below, and the extension's source as a draft if they want it. It runs only once it is built into the tether from its source. Say that it was neither compiled nor run.
+
+Never edit or add files in the tether's installation folder, and never present a draft as installed.
 
 ## Before planning: read
 
-1. `docs/inventory/core.md`: what the core already offers with zero extensions on, nothing of any extension (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API and where each piece lives.
-2. The docs of the delicate concepts, every one the feature touches:
-   - `docs/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
-   - `docs/como-fazer-uma-guia.md`: how a tab (pane type) is made.
-   - `docs/como-fazer-uma-prancheta.md`: how a pad is made.
+1. `references/core.md`: what the core offers with zero extensions on (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API of each piece. Section 0 is the extension model.
+2. The delicate concepts, every one the feature touches:
+   - `references/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
+   - `references/como-fazer-uma-guia.md`: how a tab (pane type) is made.
+   - `references/como-fazer-uma-prancheta.md`: how a pad is made.
+   - `references/pranchetas-de-gestao.md`: the pads that manage resources with a deadline (tabs, computer, processes).
+   - `references/janela-leve.md`: how anything that runs in the window stays fast with hundreds of panes open. Read it for every `renderer` half and all CSS.
 
 ## The plan
 
-List in the plan what of the core the feature uses, item by item: palette entry, shortcut, setting, bar and menu item, notice, asking the person, verb for the agents, tab, pad. Answer each one, yes with the entry planned or no with the reason. A feature lives inside the core's surfaces: a new action is a command, so it reaches the palette, the ≡ menu and the shortcuts from one place.
+List in the plan what of the core the feature uses, item by item, and answer each one: yes, with the entry planned, or no, with the reason.
 
-New code enters as an extension (`extensions/<id>/`, registered in its host's index and in `extensions/index.manifests.ts`), with ids that never change.
+- palette entry (a command) and its group;
+- shortcut;
+- setting;
+- bar and menu item (⋯ of the tab, desk or pad; the ≡ menu), with a stable id;
+- notice to the person;
+- asking the person;
+- verb for the agents;
+- tab, pad, badge or emblem;
+- how it reaches the remote app (`remote`, required for a new tab type).
 
-## Other skills
+A feature lives inside the core's surfaces: a new action is a command, so it reaches the palette, the ≡ menu and the shortcuts from one place. Everything in the tether is an extension: new code enters as a folder `<id>/` with `manifest.ts` and up to three halves (`renderer.ts`, `main.ts`, `daemon.ts`), with ids that never change, because the person's saved layout, shortcuts and settings name them.
 
-Call the general skills `engineer` (go down to the problem before building) and `vision` (agree on what the person sees and on what done means) when they fit and are available. This skill stands without them.
+With the clone, the folder is `extensions/<id>/`, registered in its host's index and in `extensions/index.manifests.ts`.
 
-## While building
+## How you work
 
-Keep the delicate concepts as their docs describe them. A change that would bend one of them stops and goes to the person with the reason, before any code.
+- **Go down to the problem first.** Name the cause in one sentence before you build. Make the smallest change that solves it and leave what works around it alone.
+- **A fork the request does not settle goes back to whoever asked,** with the options and your recommendation.
+- **Keep the delicate concepts as their references describe them.** A change that would bend one of them stops and goes to the person with the reason, before any code.
+- **Count the cost per gesture, not per open pane** (`references/janela-leve.md`). "It is slow" is proved on the person's exact gesture, with a profile, before any fix.
+- **Leave the person's running tether alone:** its home folder, its processes, its service. Restarting it is theirs to decide.
+- **Never read or print secrets** (`.env`, keys, tokens).
 
-## The inventory (`docs/inventory/core.md`)
+The general skills `engineer` (go down to the problem before building) and `vision` (agree on what the person sees and on what done means) help when they are available. This skill stands without them.
 
-**What it is.** The map of the core with zero extensions: the API, the mechanism and where it lives. You read it to plan; the core changes rarely, so it changes rarely.
+## How you prove it (with the clone)
+
+- A test that fails before and passes after. A performance fix counts work per gesture in `test/e2e/app.perf-*.test.ts`; time is printed, never asserted.
+- `npm run typecheck`, the unit tests of what you touched and the `test/unit/arch.*.test.ts`; `npm run app:typecheck` gains no new error.
+- Inside a tether pane the shell carries `TETHER_*` variables that point at the live tether: unset them for every test command.
+- The app runs what was compiled: a change in the window needs `npm run app:build`, and restarting alone does not compile.
+
+Only the installed tether: there is nothing to run the code on. Go over the plan and the draft against the checklists of the references, and say plainly that this is all that was checked.
+
+## The inventory (`references/core.md`), with the clone
+
+**What it is.** The map of the core with zero extensions: the API, the mechanism and where it lives. You read it to plan; the core changes rarely, so it changes rarely. It lives in this skill's folder in the repository, `extensions/skills/library/tether-dev/references/core.md`. Edit that one: the copy an agent receives is rewritten from it.
 
 **One question before writing a line in it:** "does this exist with every extension turned off?" Yes: it belongs in `core.md`. No: it belongs in the extension's own doc, never in `core.md`.
 
@@ -49,4 +94,6 @@ Keep the delicate concepts as their docs describe them. A change that would bend
 
 ## At delivery
 
-Check the inventory rule above: update `core.md` only if the core itself gained something.
+- Say which case you were in, what changed, how you proved it (the cause, the counts before and after when it was about speed), and what was not checked.
+- With the clone: apply the inventory rule above, and update `core.md` only if the core itself gained something.
+- Only the installed tether: say where the draft is and repeat that it is not installed.

@@ -323,7 +323,7 @@ export class ComputerPads {
     this.notifyExport(id)
   }
 
-  async pause(): Promise<void> { await this.act(REQUEST_PAUSE) }
+  async pause(): Promise<void> { await this.act(REQUEST_PAUSE, { via: 'pad' }) }
   async resume(): Promise<void> { await this.act(REQUEST_RESUME) }
 
   menu(): ContextMenuEntry[] {
@@ -482,8 +482,8 @@ export class ComputerPads {
 
   private notifyExport(id: string): void { for (const v of this.views) v.exportChanged(id) }
 
-  private async act(name: string): Promise<void> {
-    try { this.publish(await this.ui.daemon.request<ComputerState>(name)) } catch { await this.refreshStatus() }
+  private async act(name: string, args?: unknown): Promise<void> {
+    try { this.publish(await this.ui.daemon.request<ComputerState>(name, args)) } catch { await this.refreshStatus() }
   }
 
   private async refreshStatus(): Promise<void> {

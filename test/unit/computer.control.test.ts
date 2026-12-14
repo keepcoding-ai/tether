@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import {
   ComputerControl, GATED_TOOLS, REFUSAL_PAUSED, REFUSAL_PERSON, refusalTurn, TURN_HOLD_MS, TURN_WAIT_MS, type ComputerLastAction, type ComputerState,
 } from '../../extensions/computer/control.ts'
-import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, wireControl } from '../../extensions/computer/daemon.ts'
+import { EVENT_ACTION, EVENT_STATE, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, REQUEST_STOP_TURN, wireControl } from '../../extensions/computer/daemon.ts'
 import type { DisplaysResult, ScreenshotArgs, ScreenshotResult } from '../../extensions/computer/executor-protocol.ts'
 import { ShotRegistry } from '../../extensions/computer/geometry.ts'
 import { briefArgs, ComputerJournal, EXPORT_KEEP, exportDirOf, logFileOf, rotatedLogOf, shotDirOf, THUMB_SIDE, type LogPage } from '../../extensions/computer/journal.ts'
@@ -337,7 +337,7 @@ describe('computer control: events and requests for the app', () => {
       const journal = new ComputerJournal({ home: h, io: fsIo })
       const t = setup({ journal })
       const subs = wireControl(api as never, t.control, journal)
-      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS].sort())
+      assert.deepEqual([...handlers.keys()].sort(), [REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS, REQUEST_STOP_TURN].sort())
       const ask = (name: string, args?: unknown) => handlers.get(name)!(args, { client: 'app' })
 
       await t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
@@ -366,6 +366,95 @@ describe('computer control: events and requests for the app', () => {
       await assert.rejects(async () => ask(REQUEST_LOG, {}), /slotId/)
       for (const s of subs) s.dispose()
     } finally { await removeHome(h) }
+  })
+})
+
+describe('computer control: stopTurn and the origin of the pause', () => {
+  function wired() {
+    const handlers = new Map<string, (args: unknown, ctx: { client: string | undefined }) => unknown>()
+    const logs: string[] = []
+    const api = {
+      events: { emit: () => {} },
+      requests: { handle: (name: string, fn: (args: unknown, ctx: { client: string | undefined }) => unknown) => { handlers.set(name, fn); return { dispose: () => handlers.delete(name) } } },
+      log: (m: string) => { logs.push(m) },
+    }
+    const closed: Array<[string, string[]]> = []
+    const sessions = {
+      current: (slotId: string) => (slotId === 'A' ? 'sess-A' : undefined),
+      closeByPerson: (slotId: string, ids: string[]) => { closed.push([slotId, ids]); return { closed: ids.length, live: ids.length > 0 } },
+    }
+    const t = setup()
+    wireControl(api as never, t.control, {} as never, sessions as never)
+    return { t, logs, closed, ask: (name: string, args?: unknown) => handlers.get(name)!(args, { client: 'app' }) }
+  }
+
+  test('stopTurn with A holding the turn: the session closed, the turn back, A marked, control still "agent", B passes', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    assert.equal(w.t.control.state().turn?.slotId, 'A')
+    const s = await w.ask(REQUEST_STOP_TURN) as ComputerState
+    assert.equal(s.control, 'agent')
+    assert.equal(s.turn, null)
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+    assert.equal(w.t.control.isRefused('B'), false)
+    assert.ok(!(await w.t.mcp.call('B', 'ComputerClick', { x: 1, y: 1 })).isError)
+  })
+
+  test('stopTurn {slotId} after A\'s turn lapsed: A\'s session closed and A marked, control still "agent"', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    w.t.k.c.t += TURN_HOLD_MS + 1
+    assert.equal(w.t.control.state().turn, null)
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 'A' }) as ComputerState
+    assert.equal(s.control, 'agent')
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+  })
+
+  test('stopTurn {slotId: A} while B holds the turn: A stops, B keeps the turn and is untouched', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    w.t.k.c.t += TURN_HOLD_MS + 1
+    await w.t.mcp.call('B', 'ComputerClick', { x: 1, y: 1 })
+    assert.equal(w.t.control.state().turn?.slotId, 'B')
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 'A' }) as ComputerState
+    assert.equal(s.turn?.slotId, 'B')
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+    assert.equal(w.t.control.isRefused('B'), false)
+  })
+
+  test('stopTurn with an empty or invalid slotId falls back to the current holder', async () => {
+    const w = wired()
+    await w.t.mcp.call('A', 'ComputerClick', { x: 1, y: 1 })
+    const s = await w.ask(REQUEST_STOP_TURN, { slotId: 7 }) as ComputerState
+    assert.equal(s.turn, null)
+    assert.deepEqual(w.closed, [['A', ['sess-A']]])
+    assert.equal(w.t.control.isRefused('A'), true)
+  })
+
+  test('stopTurn with nobody holding the turn changes nothing', async () => {
+    const w = wired()
+    const s = await w.ask(REQUEST_STOP_TURN) as ComputerState
+    assert.equal(s.turn, null)
+    assert.deepEqual(w.closed, [])
+    assert.equal(w.t.control.isRefused('A'), false)
+  })
+
+  test('pause by request still refuses A and B, and logs where it came from', async () => {
+    const w = wired()
+    await w.ask(REQUEST_PAUSE, { via: 'shortcut' })
+    assert.equal(w.t.control.state().control, 'paused')
+    for (const id of ['A', 'B']) {
+      const r = await w.t.mcp.call(id, 'ComputerClick', { x: 1, y: 1 })
+      assert.equal(r.isError, true)
+      assert.match(textOf(r), /paused/)
+    }
+    assert.ok(w.logs.some(l => /atalho/.test(l)), w.logs.join('|'))
+    const w2 = wired()
+    await w2.ask(REQUEST_PAUSE, { via: 'bogus' })
+    assert.ok(w2.logs.some(l => /origem desconhecida/.test(l)), w2.logs.join('|'))
   })
 })
 

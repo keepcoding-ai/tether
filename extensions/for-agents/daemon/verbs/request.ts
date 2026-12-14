@@ -13,7 +13,7 @@ const REFUSALS = {
 
 export const requestVerb: VerbDef = {
   name: 'request',
-  description: "Ask the person for one of your panes she is holding (she typed in it). She sees the request on the pane and answers: it comes back to you, or she still needs it; with no answer in the time she set it comes back to you (never while she has unsent text). Returns at once; the outcome reaches you as a notice. Refusals: `off`, `kept` (she took it for herself), `paused`, `in-use` (she used it a moment ago: the tether nudges you when she leaves it idle).",
+  description: "Ask the person for one of your panes she is holding (she typed in it). She sees the request on the pane and answers: it comes back to you, or she still needs it; with no answer in the time she set it comes back to you (never while she has unsent text). Returns at once; the outcome reaches you as a notice. Ask only if you need the pane: the tether nudges you once when she leaves it idle. Refusals: `off`, `kept` (she took it for herself; wait for her to give it back), `paused`, `in-use` (she used it a moment ago: the tether nudges you when she leaves it idle).",
   help: 'Pede de volta uma guia sua que está com a pessoa (ela responde na guia).',
   input: { type: 'object', properties: { guia: GUIA_PROP }, required: ['guia'] },
   positional: ['guia'],

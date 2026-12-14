@@ -12,7 +12,7 @@ export const voteVerb: VerbDef = {
     type: 'object',
     properties: {
       canal: CANAL_PROP,
-      poll: { type: 'integer', description: 'The seq of the poll.' },
+      poll: { type: 'integer', description: 'The seq of the poll: the number after `#` in the request\'s `ref`, not the option\'s number.' },
       vote: { type: 'string', description: 'The option\'s number (1, 2…) or its text.' },
       reason: { type: 'string', description: 'Why, in one line of up to 1000 characters (optional).' },
     },
