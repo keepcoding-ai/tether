@@ -25,7 +25,7 @@ import type { ActMenuRow } from './acts.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
-import { cutWords, headCount, hiddenOf, MAX_PAGES, PAGE, searchArgs } from './pad-cut-rules.ts'
+import { cutWords, headCount, hiddenOf, MAX_PAGES, movedBy, PAGE, searchArgs } from './pad-cut-rules.ts'
 import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
   applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
@@ -72,6 +72,8 @@ export interface PadDeps {
     confirmRemove(name: string): Promise<boolean>
   }
   say(text: string): void
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
   now(): number
 }
 
@@ -99,6 +101,8 @@ interface Resolve {
 /** The note that follows a batch: what it did, and the plan that reverses exactly that. */
 interface BatchNote { text: string; plan: UndoStep[]; busy: boolean }
 const BOX_GROUP = 'moment.you'
+/** The key of an issue's row in that group. */
+const youKey = (id: string): string => `${BOX_GROUP}|${id}`
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -126,6 +130,9 @@ class ListView {
   /** The issue ids of each group, in order (what "escolher grupo" takes), and the group of each issue row. */
   readonly groupIds = new Map<string, string[]>()
   readonly groupOf = new Map<string, string>()
+  /** What she pressed (a row, a group): the next `set` holds it where it is, whatever comes in around it. */
+  hold: string | undefined
+  private moved = false
 
   constructor(env: RowEnv, stats: ResourcePadStats) {
     this.scroller.tabIndex = -1
@@ -140,7 +147,14 @@ class ListView {
     }, layout, 6, stats)
   }
 
+  /** The items again. What is in sight stays where it is (the heights are fixed: it is arithmetic, and the page is read only when it must move). */
   set(items: PadItem[]): void {
+    const { scrollTop, viewport } = this.rows
+    const seen: [string, number][] = []
+    const held = this.hold === undefined ? undefined : this.index.get(this.hold)
+    this.hold = undefined
+    if (scrollTop > 0 && held !== undefined) seen.push([this.items[held]!.key, this.tops[held]!])
+    else if (scrollTop > 0) for (let i = Math.max(0, rowAt(this.tops, scrollTop)); i < this.items.length && this.tops[i]! < scrollTop + viewport; i++) seen.push([this.items[i]!.key, this.tops[i]!])
     this.items = items
     this.tops = topsOf(items.map(heightOf))
     this.index.clear()
@@ -158,11 +172,33 @@ class ListView {
         this.groupIds.get(gkey)?.push(it.id)
       }
     })
+    const by = movedBy(seen, (key) => { const i = this.index.get(key); return i === undefined ? undefined : this.tops[i] })
+    if (by !== 0) {
+      // A scroll of hers may be ahead of the last event heard.
+      this.rows.scrollTop = Math.min(Math.max(0, this.tops[this.tops.length - 1]! - viewport), Math.max(0, (this.scroller.scrollTop || scrollTop) + by))
+      this.moved = true
+    }
     this.rows.markAllDirty()
+  }
+  /** Draws the rows, and then the scroll that `set` asked for (the list has its new height only now). */
+  render(): void {
+    this.rows.render()
+    if (this.moved) { this.moved = false; this.rows.setScrollTop(this.rows.scrollTop) }
+  }
+  /** The other issues by how near they are to a row: after it, then before it. */
+  near(key: string): IssueItem[] {
+    const at = this.index.get(key)
+    return at === undefined ? [] : [...this.items.slice(at + 1), ...this.items.slice(0, at).reverse()].filter((i): i is IssueItem => i.kind === 'issue')
+  }
+  /** The keyboard on a row in the window, without a scroll; false when it is not there. */
+  focusKey(key: string): boolean {
+    const row = this.rows.rowOf(key)
+    ;(row?.querySelector<HTMLElement>('.ip-rt') ?? row)?.focus({ preventScroll: true })
+    return row !== undefined
   }
   indexOf(key: string): number | undefined { return this.index.get(key) }
   topOf(i: number): number { return this.tops[i] ?? 0 }
-  clear(): void { this.set([]); this.rows.render() }
+  clear(): void { this.set([]); this.render() }
   dispose(): void { this.rows.dispose(); this.scroller.remove() }
 }
 
@@ -281,6 +317,8 @@ export class IssuesPad implements PadView {
   /** The issues whose row keeps its room in "Esperam você" after the act, until the list is left. */
   private readonly kept = new Set<string>()
   private focusBox: string | undefined
+  /** The issue just answered in the list: its neighbour takes the keyboard at the next frame. */
+  private answered: string | undefined
   private resolveVer = 0
   private lastDone: string | undefined
 
@@ -314,6 +352,7 @@ export class IssuesPad implements PadView {
       picked: (id) => this.sel.has(id),
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
+      linkify: (t) => deps.linkify(t),
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)
@@ -404,6 +443,7 @@ export class IssuesPad implements PadView {
 
     root.addEventListener('click', this.onClick)
     root.addEventListener('keydown', this.onKey)
+    root.addEventListener('contextmenu', this.onContext)
     root.addEventListener('input', this.onBoxInput)
     this.input.addEventListener('input', this.onInput)
     this.cinput.addEventListener('input', this.onClosedInput)
@@ -679,13 +719,18 @@ export class IssuesPad implements PadView {
       if (this.listDirty && this.loaded) {
         this.listDirty = false
         const held = this.list.scroller.contains(document.activeElement) && document.activeElement !== this.list.scroller
+        const key = held ? document.activeElement?.closest<HTMLElement>('[data-key]')?.dataset.key : undefined
+        const near = key === undefined ? [] : this.list.near(key)
         this.rebuildList()
         if (this.sel.size > 0) this.barDirty = true
         this.dirtyKeys.clear()
         this.rendering = false
-        this.list.rows.render()
-        // The row that held the keyboard may be gone (folded, moved out, scrolled out): the list keeps it.
-        if (held && !this.list.scroller.contains(document.activeElement)) this.list.scroller.focus({ preventScroll: true })
+        this.list.render()
+        // The row that held the keyboard may be gone (folded, moved out, scrolled out): a neighbour takes it, else the list keeps it.
+        if (held && !this.list.scroller.contains(document.activeElement)) {
+          const to = key === undefined || this.list.indexOf(key) !== undefined ? undefined : near.find((i) => this.list.rows.rowOf(i.key))
+          if (!to || !this.list.focusKey(to.key)) this.list.scroller.focus({ preventScroll: true })
+        }
         this.chromeDirty = true
       } else if (this.dirtyKeys.size > 0 || this.rendering) {
         for (const k of this.dirtyKeys) this.list.rows.markDirty(k)
@@ -699,12 +744,13 @@ export class IssuesPad implements PadView {
       for (const k of this.dirtyKeys) this.clist.rows.markDirty(k)
       this.dirtyKeys.clear()
       this.rendering = false
-      this.clist.rows.render()
+      this.clist.render()
       this.chromeDirty = true
     }
     if (this.chromeDirty) { this.chromeDirty = false; this.paintChrome() }
     if (this.barDirty) { this.barDirty = false; this.paintBar() }
     if (this.focusBox) this.takeFocusBox()
+    if (this.answered) this.takeNext()
     if (this.afterReopen) this.takeRefocus()
   }
   private rendering = false
@@ -888,6 +934,7 @@ export class IssuesPad implements PadView {
   private toggleMore(key: string): void {
     if (!key) return
     if (!this.moreOpen.delete(key)) this.moreOpen.add(key)
+    this.view.hold = key
     if (this.mode === 'closed') this.closedDirty = true; else this.listDirty = true
     this.schedule()
   }
@@ -899,6 +946,7 @@ export class IssuesPad implements PadView {
     const g = items.find((it) => it.kind === 'group' && it.gkey === gkey) as GroupItem | undefined
     const map = closed ? this.cfolds : this.foldsNow
     map[gkey] = !(g?.open ?? true)
+    this.view.hold = gkey
     if (closed) { this.closedDirty = true } else { this.listDirty = true; if (!this.filtering) this.host.persist() }
     this.schedule()
   }
@@ -1302,6 +1350,7 @@ export class IssuesPad implements PadView {
     const kind = s.questions > 0 ? 'q' : 'd'
     this.resolving.set(id, { kind, phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
     this.focusBox = id
+    this.list.hold = youKey(id)
     this.listDirty = true
     this.schedule()
     void (async () => {
@@ -1322,13 +1371,14 @@ export class IssuesPad implements PadView {
   }
 
   private closeBox(id: string, refocus = false): void {
+    this.list.hold = youKey(id)
     this.resolving.delete(id)
     this.kept.delete(id)
     if (this.lastDone === id) this.lastDone = undefined
     this.focusBox = undefined
     this.listDirty = true
     this.schedule()
-    if (refocus) this.list.scroller.focus({ preventScroll: true })
+    if (refocus && !this.list.focusKey(youKey(id))) this.list.scroller.focus({ preventScroll: true })
   }
 
   /** The box's act: a question is answered (the text, else the suggestion); a delivery is approved, or returned with what is missing. */
@@ -1359,8 +1409,9 @@ export class IssuesPad implements PadView {
       this.kept.add(id)
       if (r.undoItem !== undefined) this.lastDone = id
       this.listDirty = true
+      this.list.hold = youKey(id)
+      if (this.visible) this.answered = id
       this.schedule()
-      if (this.visible) this.list.scroller.focus({ preventScroll: true })
     } catch (e) {
       if (this.resolving.get(id) !== r || this.disposed) return
       r.phase = 'ready'
@@ -1368,6 +1419,19 @@ export class IssuesPad implements PadView {
       this.focusBox = id
       this.touchBox(id)
     }
+  }
+
+  /** Once the note of the answer is drawn, the keyboard goes to the next issue that waits (else the one before), unless she took it somewhere else. */
+  private takeNext(): void {
+    const id = this.answered
+    this.answered = undefined
+    if (id === undefined || this.mode !== 'list') return
+    const held = document.activeElement
+    const ours = !held || held === document.body || held === this.list.scroller || !held.isConnected || held.closest<HTMLElement>('[data-key]')?.dataset.id === id
+    if (!ours) return
+    const next = this.list.near(youKey(id)).find((i) => i.you && (this.open.get(i.id)?.withYou ?? 0) > 0)
+    if (next) this.focusAt(this.list, this.list.indexOf(next.key)!)
+    else this.list.scroller.focus({ preventScroll: true })
   }
 
   /** "Desfazer" of an answered question: it is open again, and the row is as it was. */
@@ -1458,7 +1522,7 @@ export class IssuesPad implements PadView {
    * The row's "⋯": the issue's own rows, led by the rows of the row's hover buttons that are showing (Responder / Conferir, Reabrir, Abrir em guia),
    * so no button of a row is the only way to its act. They follow the buttons' own `hidden`, read from the DOM the row was bound with.
    */
-  private rowMenu(id: string, opener: HTMLElement): void {
+  private rowMenu(id: string, opener: HTMLElement, at?: { x: number; y: number }): void {
     const row = opener.closest<HTMLElement>('.ip-row')
     const shown = (a: string): HTMLElement | undefined => {
       const b = row?.querySelector<HTMLElement>(`[data-a="${a}"]`) ?? undefined
@@ -1470,7 +1534,25 @@ export class IssuesPad implements PadView {
     if (shown('reopen')) extra.push({ id: 'issues.pad-reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir', run: () => { void this.reopen(id, row?.dataset.key) } })
     extra.push({ id: 'issues.pad-open-tab', icon: 'arrow-square-out', label: 'Abrir em guia', run: () => { this.deps.openTab(id) } }, 'sep')
     const r = opener.getBoundingClientRect()
-    this.deps.menu(id, r.left, r.bottom, opener, extra)
+    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra)
+  }
+
+  /**
+   * The right click on an issue's row (open list and closed months) opens the menu of its ⋯ at the pointer. The key (ContextMenu,
+   * Shift+F10) arrives here too, with no pointer: the menu then hangs from the row. Text fields and the answer box keep the system's menu.
+   */
+  private readonly onContext = (e: MouseEvent): void => {
+    if (e.defaultPrevented) return
+    const t = e.target as HTMLElement | null
+    if (!t || t.closest('input, textarea, select, [contenteditable]')) return
+    const row = t.closest<HTMLElement>('.ip-row')
+    const id = row?.dataset.id
+    if (!row || !id || !(this.list.scroller.contains(row) || this.clist.scroller.contains(row))) return
+    e.preventDefault()
+    const opener = row.querySelector<HTMLElement>('[data-a="menu"]') ?? row
+    if (e.button === 2) { this.rowMenu(id, opener, { x: e.clientX, y: e.clientY }); return }
+    const r = row.getBoundingClientRect()
+    this.rowMenu(id, opener, { x: r.left + 24, y: r.bottom })
   }
 
   /** Arrow keys walk the rows in order (the rows in the DOM are not in order: the window moves them by a transform). */
@@ -1812,6 +1894,7 @@ export class IssuesPad implements PadView {
     this.resize.disconnect()
     this.element.removeEventListener('click', this.onClick)
     this.element.removeEventListener('keydown', this.onKey)
+    this.element.removeEventListener('contextmenu', this.onContext)
     this.element.removeEventListener('input', this.onBoxInput)
     this.input.removeEventListener('input', this.onInput)
     this.cinput.removeEventListener('input', this.onClosedInput)

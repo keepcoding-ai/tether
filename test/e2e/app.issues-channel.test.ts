@@ -215,6 +215,21 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const shown = (id: string): Promise<boolean> => page.evaluate(i => ((document.querySelector(`.ch-pane[data-channel="${i}"]`) as { clientWidth: number } | null)?.clientWidth ?? 0) > 0, id)
     const issuePane = (title: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const menuTexts = async (): Promise<string[]> => (await page.locator('#ctx-menu li[role^=menuitem]:not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    // The ⋯ menu gathers rows in submenus (Canal ›, Mesa ›, Dormir ›): the rows are read by hovering each, and pressed where they are.
+    const deepTexts = async (): Promise<string[]> => {
+      // Rows are read by id (a word like "canal" also names the "Discutir" rows), the submenus hovered one by one.
+      const all = new Map<string, string>()
+      const read = async (): Promise<void> => { for (const r of await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => [(e as HTMLElement).dataset.rowId ?? '', (e.textContent ?? '').replace(/\s+/g, ' ').trim()] as const))) all.set(r[0], r[1]) }
+      await read()
+      const subs = page.locator('#ctx-menu li.sub')
+      for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); await read() }
+      return [...all].filter(([id]) => /^issues\.channel-/.test(id)).map(([, t]) => t)
+    }
+    const pressText = async (text: string): Promise<void> => {
+      const row = page.locator('#ctx-menu li[data-row-id^="issues."]:not([data-row-id^="issues.discuss"]):not(.sub)', { hasText: text }).first()
+      if (!(await row.isVisible())) { const subs = page.locator('#ctx-menu li.sub'); for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if (await row.isVisible()) break } }
+      await row.click()
+    }
     const closeMenu = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.getElementById('ctx-menu')) }
     const history = async (id: string): Promise<{ seq: number; body: string }[]> => await ch.store.history(id, undefined, 50)
     const ownerOf = (id: string): string => JSON.stringify(ch.store.get(id)!.owner)
@@ -307,14 +322,14 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const openMenu = async (): Promise<string[]> => {
       await i4.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      // The rows of the tie alone, by their ids: turning the tab and "Discutir" also speak of the channel.
-      return (await page.locator('#ctx-menu li[data-row-id^="issues.channel-"]').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+      return await deepTexts()
     }
     // The tie shows by the daemon's event, which may come before the answer of the act that made it; until that answer the menu opens with
-    // the rows of the tie off, and it is opened again.
+    // the rows of the tie off, and it is opened again. The row sits in the "Canal ›" submenu: it is reached by hovering, and picked by id.
     const unlink = async (): Promise<void> => {
       const row = page.locator('#ctx-menu li[data-row-id="issues.channel-unlink"]')
-      await until(async () => { await i4.locator('.ab-more').first().click(); await row.waitFor(); if ((await row.getAttribute('aria-disabled')) !== 'true') return true; await closeMenu(); return false }, 20_000, '"Desligar do canal" to be on again after the last act')
+      const reach = async (): Promise<void> => { if (await row.isVisible()) return; const subs = page.locator('#ctx-menu li.sub'); for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if (await row.isVisible()) return } }
+      await until(async () => { await i4.locator('.ab-more').first().click(); await row.first().waitFor({ state: 'attached' }); await reach(); if ((await row.getAttribute('aria-disabled')) !== 'true') return true; await closeMenu(); return false }, 20_000, '"Desligar do canal" to be on again after the last act')
       await row.click()
     }
     const pickChannel = async (label: string): Promise<void> => {
@@ -323,7 +338,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const barWord = (): Promise<string | undefined> => i4.locator('.is-pr.is-chan').count().then(n => (n === 0 ? undefined : i4.locator('.is-pr.is-chan').innerText()))
     assert.equal(await barWord(), undefined, 'unlinked: no channel in the bar')
     assert.deepEqual(await openMenu(), ['Ligar a um canal…', 'Criar canal'], 'unlinked: Ligar and Criar canal, no Trocar/Desligar')
-    await page.locator('#ctx-menu li', { hasText: 'Ligar a um canal…' }).click()
+    await pressText('Ligar a um canal…')
     await page.locator('dialog.picker[open]').waitFor()
     await pickChannel(MEET)
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') !== null)
@@ -335,7 +350,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     sameOwners()
     // switch to the desk's channel
     await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Trocar de canal…' }).click()
+    await pressText('Trocar de canal…')
     await page.locator('dialog.picker[open]').waitFor()
     await pickChannel(deskName)
     await page.waitForFunction(w => document.querySelector('.is-pane .is-pr.is-chan')?.textContent === `#${w}`, deskName)
@@ -349,7 +364,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     sameOwners()
     // create: a channel named after the issue; its strip comes with the channel's tab and goes with the unlink
     assert.deepEqual(await openMenu(), ['Ligar a um canal…', 'Criar canal'])
-    await page.locator('#ctx-menu li', { hasText: 'Criar canal' }).click()
+    await pressText('Criar canal')
     await page.waitForFunction(() => /^#issue-\d+/.test(document.querySelector('.is-pane .is-pr.is-chan')?.textContent ?? ''))
     const newName = (await barWord())!.slice(1)
     const fresh = ch.store.findOpen(newName)

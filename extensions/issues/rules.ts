@@ -328,12 +328,22 @@ export function seePause(issue: Issue, stamp: Stamp): IssueResult {
 
 type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
 
-/** Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. */
-export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): Stage {
+/**
+ * Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. In this order:
+ * 1. `closed`: it has `closedAt`;
+ * 2. `presenting`: there is a deliverable, every one is `delivered` or `approved`, and no live plan leaf is planned, doing or blocked:
+ *    all is ready and nothing is pending, only the owner's closing is missing (an open question does not take it out);
+ * 3. `doing`: somebody is working or the issue waits for an answer: a live leaf is `doing`, a deliverable is `returned`, or a question is open;
+ *    but never when the issue is paused (suspended or hibernated): nobody is working on it, so it falls to `planning`;
+ * 4. `planning`: all the rest, what is yet to start or is stopped, even half done (steps done with others planned, a `blocked` leaf with no open question).
+ * Parked things count for nothing. So an issue nobody is working on goes back to `planning` instead of staying in `doing` forever.
+ */
+export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause'>, doc: ItemsDoc, view: PlanView): Stage {
   if (issue.closedAt !== undefined) return 'closed'
-  const has = (...states: DeliverableState[]): boolean => doc.deliverables.some((d) => states.includes(d.state))
-  if (view.counts.doing > 0 || has('returned')) return 'doing'
-  if (view.counts.done > 0 || view.counts.blocked > 0 || has('delivered', 'approved')) return 'presenting'
+  const live = doc.deliverables.filter((d) => d.state !== 'parked')
+  const { planned, doing, blocked } = view.counts
+  if (live.length > 0 && live.every((d) => d.state === 'delivered' || d.state === 'approved') && planned + doing + blocked === 0) return 'presenting'
+  if (issue.pause === undefined && (doing > 0 || live.some((d) => d.state === 'returned') || doc.questions.some((q) => q.state === 'open'))) return 'doing'
   return 'planning'
 }
 
@@ -451,7 +461,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     if (e.act === 'describe' && handed) continue
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
-    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue' : ''}`
+    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
     const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
     out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1

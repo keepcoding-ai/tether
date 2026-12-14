@@ -216,6 +216,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
 .is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }
 .is-secs.light .is-p { display: inline; margin-left: 6px; }
+/* The detail of a question has its own line, and what comes after it starts another. */
+.is-secs.light .is-dt { display: block; margin-left: 0; }
+.is-secs.light .is-dt ~ .is-p { margin-left: 0; }
 
 /* Wide: what is only the person's goes to a column of its own, with the divider between them. */
 @container pane (min-width: 860px) {

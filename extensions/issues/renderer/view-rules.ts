@@ -20,7 +20,7 @@ export const STAGE_NAME: Record<Stage, string> = { planning: 'planning', doing: 
 /** The state of a plan item, as the screen says it. */
 export const STATE_WORD: Record<PlanState, string> = { planned: 'planned', doing: 'doing', blocked: 'blocked', done: 'done', parked: 'parked' }
 export const STAGE_TIP: Record<Stage, string> = {
-  planning: 'ainda se decide o que fazer', doing: 'tem algo sendo feito', presenting: 'nada sendo feito: está na mão de quem recebe', closed: 'acabou',
+  planning: 'por começar, ou parada', doing: 'alguém está tocando, ou espera uma resposta', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
 }
 export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'planned', delivered: 'delivered', approved: 'approved', returned: 'returned', parked: 'parked' }
 

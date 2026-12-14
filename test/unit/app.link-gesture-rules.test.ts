@@ -48,6 +48,11 @@ describe('text rendered to be read (plainOpens)', () => {
     assert.equal(linkGesture(ev(), read), 'open')
     assert.equal(linkGesture(ev({ ctrlKey: true }), read), 'open')
   })
+  test('a drag that selected text over the link is no click on it; with Ctrl it still opens', () => {
+    assert.equal(linkGesture(ev(), { ...read, selecting: true }), undefined)
+    assert.equal(linkEventPlan(ev(), { ...read, selecting: true }).take, false)
+    assert.equal(linkGesture(ev({ ctrlKey: true }), { ...read, selecting: true }), 'open')
+  })
   test('Shift and Alt alone still belong to the text; the rest of the table stays', () => {
     assert.equal(linkGesture(ev({ shiftKey: true }), read), undefined)
     assert.equal(linkGesture(ev({ altKey: true }), read), undefined)

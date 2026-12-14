@@ -864,6 +864,14 @@ export interface TetherUi {
      * frame, its edges, a pad, the drawer) this drag can too. False when the pane is not in a frame.
      */
     beginDrag(id: string, ev: DragEvent): boolean
+    /**
+     * From a `dragstart` on any element: the drag of a pane that may not exist yet, with the options `open` takes and a fixed
+     * `id`. A pane with that id (in a frame, or kept in a closed pad) is dragged as by `beginDrag`; with none, one is born
+     * where the drag is dropped, whatever desk its type usually opens in, and a drag that is cancelled builds nothing. On a
+     * desk's name the pane that exists opens "Mover…", the other is born in that desk. False when it cannot start (no id, an
+     * unknown component): the caller cancels the `dragstart`.
+     */
+    beginDragOf(options: AddPanelOptions, ev: DragEvent): boolean
     /** Every pane in the window (each desk, the drawer, the frames pads). */
     all(): readonly PaneInfo[]
     describe(id: string): PaneInfo | undefined

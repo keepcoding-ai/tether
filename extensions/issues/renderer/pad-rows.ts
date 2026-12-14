@@ -68,9 +68,11 @@ export interface RowEnv {
   groupPicked(gkey: string): boolean
   /** The box of the issue, or undefined when it has none. */
   box(id: string): BoxView | undefined
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
 }
 
-type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string; _ver?: number }
+type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string; _ver?: number; _said?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -224,7 +226,8 @@ function bindBox(r: Row, b: BoxItem, env: RowEnv): void {
   r.dataset.mode = v.mode
   const [lead, text] = Array.from(line!.children) as HTMLElement[]
   setText(lead!, v.lead)
-  setText(text!, v.text)
+  // Only when the words change: typing binds the box too, and a link under the keyboard stays.
+  if (r._said !== v.text) { r._said = v.text; text!.replaceChildren(env.linkify(v.text)) }
   setHidden(input, v.mode === 'done')
   if (input.placeholder !== v.placeholder) input.placeholder = v.placeholder
   input.disabled = v.busy

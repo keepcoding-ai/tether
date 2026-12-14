@@ -127,6 +127,11 @@ export function savedFramePanes(sources: readonly FrameSource[], isLive: (id: st
   return out
 }
 
+/** The first of these saved pads whose state names the pane `id`, by its scope. */
+export function padHolding(id: string, pads: readonly { scope: string; state: unknown }[]): string | undefined {
+  return pads.find(p => panesOf(p.state).some(x => x.id === id))?.scope
+}
+
 /** A frame has content when one of its panes is not an empty pane. */
 export function hasContent(state: unknown): boolean {
   return panesOf(state).some(p => p.component !== EMPTY_COMPONENT)

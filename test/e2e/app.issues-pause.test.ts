@@ -163,10 +163,25 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     const summaryOf = async (n: number): Promise<any> => (await req('read', { issue: n })).summary
     const bar = (title: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const menuTexts = async (): Promise<string[]> => (await page.locator('#ctx-menu li[role^=menuitem]:not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    // The ⋯ menu gathers rows in submenus (Canal ›, Mesa ›, Dormir ›): the rows are read by hovering each, and pressed where they are.
+    const deepTexts = async (): Promise<string[]> => {
+      // Rows are read by id (a word like "canal" also names the "Discutir" rows), the submenus hovered one by one.
+      const all = new Map<string, string>()
+      const read = async (): Promise<void> => { for (const r of await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => [(e as HTMLElement).dataset.rowId ?? '', (e.textContent ?? '').replace(/\s+/g, ' ').trim()] as const))) all.set(r[0], r[1]) }
+      await read()
+      const subs = page.locator('#ctx-menu li.sub')
+      for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); await read() }
+      return [...all].filter(([id]) => /^issues\.(suspend|hibernate|resume)/.test(id)).map(([, t]) => t)
+    }
+    const pressText = async (text: string): Promise<void> => {
+      const row = page.locator('#ctx-menu li[data-row-id^="issues."]:not([data-row-id^="issues.discuss"]):not(.sub)', { hasText: text }).first()
+      if (!(await row.isVisible())) { const subs = page.locator('#ctx-menu li.sub'); for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if (await row.isVisible()) break } }
+      await row.click()
+    }
     const openMenu = async (pane: ReturnType<typeof bar>): Promise<string[]> => {
       await pane.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      return (await menuTexts()).filter(t => /Suspender|Hibernar|Retomar/.test(t))
+      return await deepTexts()
     }
     const pick = async (label: RegExp | string): Promise<void> => {
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: label }) }).click()
@@ -184,7 +199,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
     const pane = bar('Pausar pela barra')
     await pane.locator('.is-t').waitFor()
     assert.deepEqual(await openMenu(pane), ['Suspender…', 'Hibernar…'], 'not paused: both ways in, no Retomar (no dead button)')
-    await page.locator('#ctx-menu li', { hasText: 'Suspender…' }).click()
+    await pressText('Suspender…')
     await page.locator('dialog.picker[open]').waitFor()
     await page.keyboard.type('espera o contrato')
     await page.keyboard.press('Enter')
@@ -221,7 +236,7 @@ test('issue pauses: the bar, the ⋯ rows and form, hibernating, a batch, an age
       return { numbers: p.issues.map(i => i.number), hibernated: p.hibernated ?? 0 }
     }
     await pane.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Hibernar…' }).click()
+    await pressText('Hibernar…')
     await page.locator('dialog.picker[open]').waitFor()
     await page.keyboard.press('Enter')
     await page.locator('dialog.picker[open] li.pk-item').first().waitFor()

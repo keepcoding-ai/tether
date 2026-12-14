@@ -2,9 +2,10 @@
 // Synchronous on purpose, like ops-fs.ts (runs inside an executor worker). Only EPERM/EBUSY/EACCES of the rename are
 // retried, a few times within ~0.5 s; any other error and the last failure surface as they are, with the temp removed.
 import { renameSync, rmSync, writeFileSync } from 'node:fs'
+import { BUSY_CODES, BUSY_PAUSES_MS, errorCode } from './atomic-write-async.ts'
 
-const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES'])
-const PAUSES_MS = [20, 40, 80, 120, 200]
+const BUSY = BUSY_CODES
+const PAUSES_MS = BUSY_PAUSES_MS
 
 export type AtomicFs = {
   write(path: string, text: string, mode?: number): void
@@ -25,8 +26,8 @@ export function writeAtomicSync(tmp: string, path: string, text: string, mode?: 
     fs.write(tmp, text, mode)
     for (let tried = 0; ; tried++) {
       try { fs.rename(tmp, path); return } catch (e) {
-        const code = (e as { code?: unknown } | null)?.code
-        if (tried >= PAUSES_MS.length || typeof code !== 'string' || !BUSY.has(code)) throw e
+        const code = errorCode(e)
+        if (tried >= PAUSES_MS.length || code === undefined || !BUSY.has(code)) throw e
         fs.sleep(PAUSES_MS[tried]!)
       }
     }

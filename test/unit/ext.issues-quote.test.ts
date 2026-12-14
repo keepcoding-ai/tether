@@ -197,7 +197,7 @@ describe('a question cited in a speech', () => {
     assert.deepEqual(r.opened, [], 'and the issue does not open')
     r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved', answer: 'o da obra' })] }))
     r.event('i_abc1234', summary()); await tick()
-    assert.equal(act(s), null)
+    assert.ok(act(s) === null, 'it is not there')
     assert.equal(text(s.querySelector('.is-quote-done')!), 'resolvida: o da obra')
     r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved' })] }))
     r.event('i_abc1234', summary()); await tick()
@@ -220,7 +220,7 @@ describe('a question cited in a speech', () => {
     for (const [token, inLine] of [[LINK, true], ['tether://issue/i_abc1234?item=p2', false], ['tether://issue/i_abc1234', false], ['issue#12', false]] as const) {
       const s = await shown(r, d, token, inLine)
       assert.equal(s.dataset.state, 'found', token)
-      assert.equal(s.querySelector('.is-quote-acts'), null, token)
+      assert.ok(s.querySelector('.is-quote-acts') === null, token)
     }
   })
 })

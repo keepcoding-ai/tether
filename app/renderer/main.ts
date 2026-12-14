@@ -92,7 +92,9 @@ import { askCarousel } from './ask-card.ts'
 import { ASK_OWNER, wireAgentAsks } from './ask-agents.ts'
 import { slotTitle } from '../shared/agent-info.ts'
 import { openMoveDialog } from './move-dialog.ts'
-import { paneDropOnDesk } from './desk-pane-drop-rules.ts'
+import { paneDropOnDesk, type PaneDropAsk } from './desk-pane-drop-rules.ts'
+import { draggedPane, dropOnDeskName, type DraggedPane } from './pane-drag-rules.ts'
+import { beginUnbornDrag, unbornDragged, type UnbornPane } from './unborn-drag.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { DRAWER_DESK_IDS, drawerDesksOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withDrawerDesks, withSystemDesk } from './layout.ts'
@@ -103,7 +105,7 @@ import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rul
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
 import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
-import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
+import { buildFrameTree, closeFrames, hasContent, padHolding, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { createConnectionGate } from './connection-gate.ts'
@@ -857,7 +859,8 @@ function setupDock(): void {
     // A tab dropped on a desk: "Mover…" with that desk in focus, once the drag is over (dockview ends it after the drop).
     dropPane: (pane, deskId) => {
       const ask = paneDropOnDesk(pane, deskId, dialogOpen())
-      if (ask) setTimeout(() => { void openMove(ask.slotId, undefined, ask.deskId) }, 0)
+      const unborn = unbornDragged() // read now: the drag ends with this drop
+      if (ask) setTimeout(() => { dropOnDesk(ask, unborn) }, 0)
     },
     // The Browser's pill is a toggle, as the ⚡ is (system-pill-rules.ts pillClick); the Regency's and a pane's always go.
     goToPill: id => {
@@ -2156,6 +2159,58 @@ function revealSavedFramePane(id: string): boolean {
   if (!pane || !mountFrame(pane.key) || !findPanel(id)) return false
   focusGuide(id)
   return true
+}
+
+/**
+ * The pad whose saved state names the pane (its scope in "Mover…"), whatever the pad is of: a panel, a desk, or nobody. For a
+ * pane that is not live, so one kept in a closed pad that was never mounted.
+ */
+function savedPadOf(id: string): string | undefined {
+  const layout = layoutJSON()
+  const ofDesks = deskPadsOf(layout)
+  return padHolding(id, [
+    ...frameSourcesOf(layout).map(s => ({ scope: padScope(s.padId, s.panelId), state: s.state })),
+    ...padRegistry.all().filter(p => p.frames && p.scope !== 'panel').flatMap(p => p.scope === 'desk'
+      ? ofDesks.map(d => ({ scope: padScope(p.id, d.id), state: d.pads?.[p.id] }))
+      : [{ scope: padScope(p.id, undefined), state: layout.sidebars?.pads[p.id] }]),
+  ])
+}
+
+/** TetherUi `panes.beginDragOf`: the pane with that id as its own tab would be dragged, or one that is born where it is dropped. */
+function beginDragOf(options: AddPanelOptions, ev: DragEvent): boolean {
+  const { position: _drop, ...pane } = options // the drop says where
+  const id = options.id
+  const resolve = (): DraggedPane => {
+    let pad: string | undefined
+    return draggedPane(id, {
+      live: () => !!findPanel(id),
+      saved: () => (pad = savedPadOf(id)) !== undefined,
+      mount: () => { if (pad !== undefined) scopePad(pad) },
+      known: () => paneTypes.all().some(t => t.component === options.component),
+    })
+  }
+  const what = resolve()
+  if (what !== 'unborn') return what === 'live' && beginPaneDrag(id, ev)
+  beginUnbornDrag({
+    options: pane as AddPanelOptions,
+    resolve,
+    // The quick view may be showing it with no tab: the card closes first, as its "Abrir nesta mesa" does.
+    beforeBirth: () => { if (peekCard?.screenId === id) peekCard.close({ restoreFocus: false }) },
+  }, ev)
+  return true
+}
+
+/** A pane dropped on a desk's name: "Mover…" with that desk in focus, or the unborn pane born there, the person staying where she is. */
+function dropOnDesk(ask: PaneDropAsk, unborn: UnbornPane | undefined): void {
+  const act = dropOnDeskName(unborn ? unborn.resolve() : 'live')
+  if (act === 'ask') { void openMove(ask.slotId, undefined, ask.deskId); return }
+  const desk = act === 'birth' ? desks.desk(ask.deskId) : undefined
+  if (!unborn || !desk) return
+  try { desk.bear(unborn) } catch (err) { console.error(`soltar na mesa ${ask.deskId}: a guia ${ask.slotId} não nasceu`, err); return }
+  if (ask.deskId === desks.activeDeskId) requestAnimationFrame(() => focusPane(ask.slotId))
+  refreshSessions()
+  renderStrip()
+  scheduleSave()
 }
 
 /** Where a pane of an unmounted pad frame is: the pad's title. */
@@ -5375,6 +5430,7 @@ function typeGroupedEntries(id: string): MenuEntry[] {
     top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
     rows,
     providers: door.paneMenuSources(pane).map(p => ({ name: p.name, rows: fromExtMenu(p.rows) })),
+    ...(liveTypeOf(paneTypes, id)?.keepsMenuSeparators ? { keepSeparators: true } : {}),
   }, PANE_MENU_OPS)
 }
 
@@ -7606,6 +7662,7 @@ function activateRendererExtensions(): void {
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },
         beginDrag: (paneId, ev) => beginPaneDrag(paneId, ev),
+        beginDragOf: (options, ev) => beginDragOf(options, ev),
         all: () => allPanels().map(p => describePane(p.id)).filter((x): x is PaneInfo => x !== undefined),
         describe: paneId => describePane(paneId),
         onDidChangeActive: listener => { activePaneListeners.add(listener); return add(toDisposable(() => { activePaneListeners.delete(listener) })) },

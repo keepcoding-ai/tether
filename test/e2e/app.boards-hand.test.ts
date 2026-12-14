@@ -16,7 +16,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
@@ -293,6 +293,17 @@ setInterval(() => {}, 1000)
     assert.equal(sent(A.slot), 2, 'nothing was told at rest')
     assert.deepEqual(errs, [], 'no error in the console')
     console.log(`boards hand: ${gb} GB free at the start`)
+  } catch (e) {
+    // The home is removed in the finally, with its log: persist failures (EPERM on rename) are only logged, so print the proof first.
+    try {
+      const lines = readFileSync(join(home, 'tetherd.log'), 'utf8').split('\n').filter(l => l.includes('door: entrega'))
+      console.log(`tetherd.log, last 'door: entrega' lines:\n${lines.slice(-20).map(l => l.slice(0, 300)).join('\n')}`)
+      for (const f of readdirSync(join(home, 'slots'))) {
+        if (f.endsWith('.inbox.jsonl')) console.log(`${f} ids: ${JSON.stringify(readFileSync(join(home, 'slots', f), 'utf8').split('\n').filter(Boolean).map(l => { try { return (JSON.parse(l) as { id: string }).id } catch { return '?' } }))}`)
+        else if (/\.inbox\.jsonl\..*\.tmp$/.test(f)) console.log(`leftover tmp: ${f}`)
+      }
+    } catch (diag) { console.log(`delivery diagnostics unavailable: ${(diag as Error).message}`) }
+    throw e
   } finally {
     watching = false
     await own.stop()
