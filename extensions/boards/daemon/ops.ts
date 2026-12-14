@@ -169,13 +169,13 @@ export async function setHands(c: Pick<BoardsCtx, 'store' | 'delivery' | 'orders
 }
 
 /** What the delivered issues that left the cut are now (the closed ones are not in the cut): one read of each, for the person's own list. */
-export async function handState(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ issues: { id: string; title: string; stage: string; owner?: string; withYou: number; paused: boolean }[] }> {
+export async function handState(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ issues: { id: string; number: number; title: string; stage: string; owner?: string; withYou: number; paused: boolean }[] }> {
   const { ids } = readArgs('handstate', raw)
   const d = c.door.read ?? noActs
   const out = await Promise.all(ids.map(async (id) => {
     try {
       const s = (await d(id)).summary
-      return [{ id, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
+      return [{ id, number: s.number, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
     } catch { return [] }
   }))
   return { issues: out.flat() }
@@ -274,7 +274,7 @@ export async function handCount(c: BoardsCtx, b: BoardRecord): Promise<{ text: s
   const cut = await scanSummaries(c.door, b.filter, c.now(), c.env)
   const looks = new Map<string, HandLook>(cut.map((s) => [s.id, lookOf(s)]))
   const away = [...new Set(hands.flatMap((h) => h.ids).filter((id) => !looks.has(id)))]
-  for (let i = 0; i < away.length; i += 200) for (const x of (await handState(c, { ids: away.slice(i, i + 200) })).issues) looks.set(x.id, { title: x.title, stage: x.stage as Summary['stage'], ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
+  for (let i = 0; i < away.length; i += 200) for (const x of (await handState(c, { ids: away.slice(i, i + 200) })).issues) looks.set(x.id, { number: x.number, title: x.title, stage: x.stage as Summary['stage'], ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
   const say = handLine(hands, (id) => looks.get(id), lateOf(hands, cut).length, (slot) => c.names?.(slot) ?? slot)
   return say ? { text: say.text, dim: say.dim, late: say.late } : undefined
 }

@@ -10,7 +10,7 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
-import { STAGE_MANY } from '../../issues/words.ts'
+import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
@@ -786,7 +786,7 @@ export class BoardPane {
     const done = (): void => { this.handAsking = false; if (!this.disposed && this.feed.visible && this.view() === 'list') this.paintLine() }
     this.host.client.handState(unknown).then((list) => {
       for (const id of unknown) this.handSeen.set(id, null)
-      for (const x of list) this.handSeen.set(x.id, { title: x.title, stage: x.stage, ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
+      for (const x of list) this.handSeen.set(x.id, { number: x.number, title: x.title, stage: x.stage, ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
       done()
     }, () => { for (const id of unknown) this.handSeen.set(id, null); done() })
   }
@@ -802,7 +802,7 @@ export class BoardPane {
       for (const [i, id] of h.ids.slice(0, MENU_MAX).entries()) {
         const l = c.look(id)
         const g = l?.stage === 'closed'
-        rows.push({ id: `boards.hand.${h.agent}.${i}`, icon: g ? 'check' : 'circle-half', label: `${l?.title ?? id}${g ? ' (já foi)' : ''}`, dynamic: true, run: () => { this.host.follow(id) } })
+        rows.push({ id: `boards.hand.${h.agent}.${i}`, icon: g ? 'check' : 'circle-half', label: `${l ? issueTitled(l) : id}${g ? ' (já foi)' : ''}`, dynamic: true, run: () => { this.host.follow(id) } })
       }
       if (h.ids.length > MENU_MAX) rows.push({ heading: `e mais ${h.ids.length - MENU_MAX}` })
     }
@@ -966,7 +966,7 @@ export class BoardPane {
     const first = all.find((s) => s.id === ids[0])
     const word = this.word.trim() !== ''
     const pos = positionText(after, ids, word)
-    const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first?.title ?? ids[0]}”`}`
+    const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first ? issueTitled(first) : ids[0]}”`}`
     const at = this.host.now()
     this.flow.dismissNote()
     this.many.dismissNote()
@@ -1327,7 +1327,7 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? issueTitled(xs[0]!) : plural(xs.length, 'issue', 'issues'),
       placeholder: p.kind === 'tag' ? 'Achar ou criar uma etiqueta' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
@@ -1560,7 +1560,7 @@ export class BoardPane {
     const xs = listOf(this.panelNow(), k)
     if (xs.length === 0) return
     const at = this.menuAt(a, e)
-    const rows: ContextMenuRow[] = xs.slice(0, MENU_MAX).map((s) => ({ id: `boards.open.${s.id}`, icon: 'circle-half', label: s.title, dynamic: true, run: () => { this.host.follow(s.id) } }))
+    const rows: ContextMenuRow[] = xs.slice(0, MENU_MAX).map((s) => ({ id: `boards.open.${s.id}`, icon: 'circle-half', label: issueTitled(s), dynamic: true, run: () => { this.host.follow(s.id) } }))
     if (xs.length > MENU_MAX) rows.push({ heading: `e mais ${xs.length - MENU_MAX}` })
     rows.push('sep', { id: 'boards.as-list', icon: 'list-bullets', label: 'Ver como lista', dynamic: true, run: () => { this.commitLayout({ view: 'list' }) } })
     this.host.menu(at.x, at.y, rows, a)
