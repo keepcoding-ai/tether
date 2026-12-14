@@ -56,6 +56,8 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
   /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
   menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The app's list picker, which also asks for a typed text (its `create` row). */
@@ -459,11 +461,12 @@ export class Acts implements RowActs {
     const above: HTMLElement[] = []
     if (kind === 'a') {
       const q = this.host.doc()?.questions.find((x) => x.id === id)
-      // The light form says little of it in its one line: the open field carries it above, in the order of the full form's row (which has it itself; CSS hides this there).
+      // In the light form the open field carries what the question says above it, in the order of the full form's row (which has it itself; CSS hides this there).
       if (q && (q.why || q.detail || q.suggestion)) {
         const ctx = make('div', 'is-fx')
-        for (const t of [q.why, q.detail]) if (t) ctx.append(make('p', 'is-fxp', t))
-        if (q.suggestion) ctx.append(make('p', 'is-fxp is-sg', q.suggestion))
+        const say = (t: string, cls: string): void => { const p = make('p', cls); p.append(this.host.linkify(t)); ctx.append(p) }
+        for (const t of [q.why, q.detail]) if (t) say(t, 'is-fxp')
+        if (q.suggestion) say(q.suggestion, 'is-fxp is-sg')
         above.push(ctx)
       }
       const row = make('div', 'is-ch')

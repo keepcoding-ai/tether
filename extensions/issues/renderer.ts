@@ -437,6 +437,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   const padDeps: PadDeps = {
     client,
+    linkify: (text) => ui.links.linkify(text),
     desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),

@@ -305,6 +305,7 @@ export class IssuePane {
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
+      linkify: (t) => this.host.linkify(t),
       menu: (x, y, rows, opener, surface) => { this.host.menu(x, y, rows, opener, surface) },
       converse: (channel, quote) => this.converse(channel, quote),
       converseSoon: (channel, quote) => this.converseSoon(channel, quote),

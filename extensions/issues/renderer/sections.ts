@@ -523,7 +523,7 @@ export class Sections implements SectionsPort {
           break
         }
         if (view.why) out.push(text('is-p', undefined, view.why))
-        if (view.detail && !light) out.push(text('is-p', undefined, view.detail))
+        if (view.detail) out.push(text('is-p is-dt', undefined, view.detail))
         if (view.suggestion) out.push(text('is-p is-sg', undefined, view.suggestion))
         break
       case 'deliverable':

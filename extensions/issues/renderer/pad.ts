@@ -72,6 +72,8 @@ export interface PadDeps {
     confirmRemove(name: string): Promise<boolean>
   }
   say(text: string): void
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
   now(): number
 }
 
@@ -350,6 +352,7 @@ export class IssuesPad implements PadView {
       picked: (id) => this.sel.has(id),
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
+      linkify: (t) => deps.linkify(t),
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)

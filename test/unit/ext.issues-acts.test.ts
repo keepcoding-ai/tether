@@ -839,7 +839,7 @@ describe('an answered question with a long answer', () => {
 })
 
 describe('light form: why and detail above the open field', () => {
-  test('opening the answer field shows both above it; closed, the row has neither extra node; the row stays within 12 nodes', async () => {
+  test('opening the answer field shows both above it; closed, the row says them itself, the detail in its own line; the row stays within 13 nodes', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova', options: ['a nova'] }, s))
     scene.items = { ...scene.items, questions: scene.items.questions.map((q) => ({ ...q, why: 'a planta nova muda os vãos' })) }
@@ -848,12 +848,13 @@ describe('light form: why and detail above the open field', () => {
     const q = qid(scene, 0)
     const closed = nodes(r.row(q))
     assert.ok(r.row(q).querySelector('.is-fx') === null, 'closed: nothing above a field that does not exist')
-    assert.equal(r.row(q).querySelector('.is-p')?.textContent === 'a de 2024 ou a nova', false, 'the detail is not in the closed light row')
+    assert.deepEqual(r.row(q).querySelectorAll('.is-p').map((p) => p.className), ['is-p', 'is-p is-dt'], 'the why, then the detail')
+    assert.equal(r.row(q).querySelector('.is-dt')?.textContent, 'a de 2024 ou a nova')
     act(r.row(q), 'resolve').fire('click')
     const ctx = r.field(q)!.querySelector('.is-fx')
     assert.ok(ctx, 'the field carries the context')
     assert.deepEqual(ctx!.querySelectorAll('.is-fxp').map((p) => p.textContent), ['a planta nova muda os vãos', 'a de 2024 ou a nova'])
-    assert.ok(closed <= 12, `${closed} nodes while closed`)
+    assert.ok(closed <= 13, `${closed} nodes while closed`)
   })
 
   test('a question with neither why nor detail has no context block', async () => {
