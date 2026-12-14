@@ -408,7 +408,7 @@ button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset
 /* The big picture on a phone: the whole screen, its buttons 44 px. */
 .rr .rg[data-tier="mobile"] .ch-viewer { position: fixed; inset: 0; z-index: 900; padding: 0; }
 .rr .rg[data-tier="mobile"] .ch-vbox { border: 0; border-radius: 0; }
-.rr .rg[data-tier="mobile"] .ch-vh .ch-act { min-width: var(--target); min-height: var(--target); }
+.rr .rg[data-tier="mobile"] .ch-vh :is(.ch-act, .pop-close) { min-width: var(--target); min-height: var(--target); }
 .rr .rg[data-tier="mobile"] .ch-vnav { min-width: var(--target); }
 /* A long press on a speech is its menu: the system's own callout stays away from it. */
 .rr .rg[data-tier="mobile"] :is(.ch-msg, .ch-prow) { -webkit-touch-callout: none; }
