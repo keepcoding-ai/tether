@@ -14,6 +14,7 @@ export const CHANNEL_MENU = {
   pickTitle: (channel: string): string => `Trazer uma issue para #${channel}`,
   empty: 'Nenhuma outra issue aberta.',
   noChannel: 'sem canal',
+  gone: (s: Pick<Summary, 'number'>): string => `A ${issueNo(s.number)} já não está neste canal.`,
   taken: (s: Pick<Summary, 'number'>): string => `A ${issueNo(s.number)} continua, sem canal.`,
 } as const
 
@@ -26,6 +27,8 @@ export interface ChannelMenuHost extends NewIssueMenuHost {
   list(args: ListArgs): Promise<Pick<IssueListPage, 'issues' | 'next'>>
   /** The issue the channel's strip shows now (`ChannelStrips.focusOf`). */
   focus(channel: string): Summary | undefined
+  /** Whether the channel still holds the issue (`ChannelStrips.holds`). */
+  holds(channel: string, issue: string): boolean
   pick(spec: PickSpec<Summary>): Promise<Summary | undefined>
   setChannel(issue: string, channel: string): Promise<unknown>
   say(text: string): void
@@ -76,6 +79,7 @@ export function channelMenuRows(pane: Pick<PaneInfo, 'id'>, host: ChannelMenuHos
   const take: ContextMenuRow = {
     id: 'issues.take-from-channel', icon: 'link-break', label: CHANNEL_MENU.take, hint: cut(focus.title),
     run: () => {
+      if (!host.holds(channel.id, focus.id)) { host.say(CHANNEL_MENU.gone(focus)); return }
       void host.setChannel(focus.id, '').then(() => { host.say(CHANNEL_MENU.taken(focus)) }, (e: unknown) => { host.say(words(e)) })
     },
   }

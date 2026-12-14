@@ -95,6 +95,19 @@ describe('the strip provider', () => {
     assert.equal(r.asked.length, 2)
   })
 
+  test('holds says whether the channel still has the issue, reading nothing', async () => {
+    const a = sum('a', { channel: 'c1' }), b = sum('b', { channel: 'c1' })
+    const r = rig({ c1: [a, b] })
+    assert.equal(r.strips.holds('c1', 'a'), false, 'not read yet')
+    r.strips.stripOf('c1'); await tick()
+    assert.equal(r.strips.holds('c1', 'a'), true)
+    r.emit('a', sum('a', { channel: 'c9', updated: at(20) }))
+    assert.equal(r.strips.holds('c1', 'a'), false)
+    assert.equal(r.strips.holds('c1', 'b'), true)
+    assert.equal(r.strips.holds('c2', 'b'), false)
+    assert.equal(r.asked.length, 1)
+  })
+
   test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
     const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2, questions: 2 })
     const r = rig({ c1: [a, b] })

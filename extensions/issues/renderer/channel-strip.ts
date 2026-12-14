@@ -108,6 +108,11 @@ export class ChannelStrips implements ChannelStripProvider {
     return issues ? currentOf([...issues.values()], this.chosen.get(channelId))?.current : undefined
   }
 
+  /** Whether the channel still holds the issue (by the index; reads nothing, keeps the order of the held channels). */
+  holds(channelId: string, issueId: string): boolean {
+    return this.held.get(channelId)?.has(issueId) === true && this.home.get(issueId) === channelId
+  }
+
   // ---- the reading -----------------------------------------------------------------------------
 
   private read(channel: string): void {

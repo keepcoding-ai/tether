@@ -476,6 +476,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const newIssueMenu = ui.panes.tabMenu((pane) => channelMenuRows(pane, {
     list: (args) => client.list(args, { keep: false }),
     focus: (channel) => strips.focusOf(channel),
+    holds: (channel, issue) => strips.holds(channel, issue),
     pick: (spec) => ui.pick.list(spec),
     setChannel: (issue, channel) => client.setChannel(issue, channel),
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },

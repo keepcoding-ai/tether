@@ -14,13 +14,14 @@ function sum(n: number, o: Partial<Summary> = {}): Summary {
 }
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
 
-function rig(o: { pages?: { issues: Summary[]; next?: string }[]; focus?: Summary | (() => Summary | undefined); pick?: (items: { label: string; detail?: string; value: Summary }[]) => Summary | undefined; set?: () => Promise<unknown> } = {}) {
+function rig(o: { pages?: { issues: Summary[]; next?: string }[]; focus?: Summary | (() => Summary | undefined); pick?: (items: { label: string; detail?: string; value: Summary }[]) => Summary | undefined; set?: () => Promise<unknown>; holds?: () => boolean } = {}) {
   const log = { lists: [] as unknown[], sets: [] as [string, string][], said: [] as string[], picks: [] as { title: string; empty?: string; items: { label: string; detail?: string; value: Summary }[] }[], focusReads: 0 }
   const pages = o.pages ?? [{ issues: [] }]
   const host: ChannelMenuHost = {
     channels: () => [{ id: 'c_1', name: 'obra' }, { id: 'c_2', name: 'velho', closed: true }, { id: 'c_3', name: 'outro' }],
     agents: () => [], agentOf: () => undefined, make: () => undefined,
     list: (args) => { log.lists.push(args); const p = pages[log.lists.length - 1] ?? { issues: [] }; return Promise.resolve(p) },
+    holds: () => o.holds?.() ?? true,
     focus: () => { log.focusReads++; return typeof o.focus === 'function' ? o.focus() : o.focus },
     pick: (spec) => { const items = spec.items as { label: string; detail?: string; value: Summary }[]; log.picks.push({ title: spec.title, emptyText: spec.emptyText, items } as never); return Promise.resolve(o.pick?.(items)) },
     setChannel: (i, c) => { log.sets.push([i, c]); return o.set ? o.set() : Promise.resolve({}) },
@@ -120,5 +121,11 @@ describe('"Tirar a issue deste canal"', () => {
     now = sum(30)
     row.run(); await tick()
     assert.deepEqual(r.log.sets, [['i12', '']])
+  })
+  test('the issue went to another channel meanwhile: no request, the notice', async () => {
+    const r = rig({ focus: sum(12), holds: () => false })
+    r.rows('channel:c_1')[2]!.run(); await tick()
+    assert.deepEqual(r.log.sets, [])
+    assert.deepEqual(r.log.said, ['A #12 já não está neste canal.'])
   })
 })
