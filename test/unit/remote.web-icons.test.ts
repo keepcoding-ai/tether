@@ -44,8 +44,8 @@ describe('the icons of the installed app', () => {
   })
 
   test('the PNGs show the brand\'s symbol: the two panes and the tether between them, on the dark tile', () => {
-    // The `any` and the maskable icons carry the symbol at MASKABLE_SCALE; the iOS one at full size.
-    for (const [name, scale] of [['icon-192.png', MASKABLE_SCALE], ['icon-512.png', MASKABLE_SCALE], ['icon-maskable-192.png', MASKABLE_SCALE], ['icon-maskable-512.png', MASKABLE_SCALE], ['apple-touch-icon.png', 1]] as const) {
+    // Every icon carries the symbol at MASKABLE_SCALE: one framing on iPhone and Android.
+    for (const [name, scale] of [['icon-192.png', MASKABLE_SCALE], ['icon-512.png', MASKABLE_SCALE], ['icon-maskable-192.png', MASKABLE_SCALE], ['icon-maskable-512.png', MASKABLE_SCALE], ['apple-touch-icon.png', MASKABLE_SCALE]] as const) {
       const p = png(name)
       assert.equal(at(p, 50, 50, scale), '#6aa6ff', `${name}: the tether in the middle`)
       assert.equal(at(p, 22, 35, scale), '#e8e8ee', `${name}: the left pane`)
@@ -142,6 +142,13 @@ describe('the icons of the installed app', () => {
     assert.match(html, /<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/)
     const m = JSON.parse(readFileSync(join(webDir as string, 'manifest.webmanifest'), 'utf8')) as { icons: { src: string; sizes: string; purpose: string }[] }
     for (const i of m.icons) assert.ok(files.has(i.src), `${i.src} is drawn`)
+    // Every `any` icon of the manifest is an opaque PNG: a transparent corner (the SVG's) can bring the white plate back.
+    for (const i of m.icons.filter(x => x.purpose === 'any')) {
+      assert.match(i.src, /\.png$/, `${i.src}: "any" is a PNG`)
+      const p = decode(files.get(i.src)!)
+      for (let y = 0; y < p.size; y += 3) for (let x = 0; x < p.size; x += 3) assert.equal(p.px(x, y)[3], 255, `${i.src} (${x},${y})`)
+    }
+    assert.ok(!m.icons.some(i => i.src.endsWith('.svg')), 'the SVG stays published, not listed')
     assert.ok(m.icons.some(i => i.src === 'icons/icon-maskable-512.png' && i.purpose === 'maskable' && i.sizes === '512x512'))
     assert.equal(png('apple-touch-icon.png').size, 180)
   })

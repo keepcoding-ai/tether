@@ -5,7 +5,7 @@
 // desc says so: shapes only, one group), so each pixel is the coverage of those rectangles, antialiased over one pixel.
 // Every PNG is opaque and full-bleed on the tile's colour (the system cuts them, and a transparent corner would become a white
 // plate on iOS): the `any` and the maskable ones share one framing, the symbol whole inside the safe zone (the central circle
-// of 80%), and the iOS one has the symbol larger. The launch screens (iPhone, iPad) are the symbol centred on the manifest's
+// of 80%), and so does the iOS one (one framing everywhere). The launch screens (iPhone, iPad) are the symbol centred on the manifest's
 // background colour, drawn by the same rectangle painter.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -260,7 +260,7 @@ export function iconFiles() {
   const icon = readFileSync(BRAND_ICON)
   const svg = icon.toString('utf8')
   const favicon = readFileSync(BRAND_FAVICON)
-  const touch = renderIcon(svg, 180, { form: 'full', scale: 1 })
+  const touch = renderIcon(svg, 180, { form: 'full', scale: MASKABLE_SCALE })
   const tab = favicon.toString('utf8')
   return new Map([
     ['icons/icon.svg', icon],
