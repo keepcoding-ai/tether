@@ -52,7 +52,7 @@ A cada volta da ronda, cada tarefa está em um de três estados: **andando**, **
 - **Terminou:** confira você mesmo. Rode o que prova e olhe o que mudou; relato não é prova. Aprove, ou devolva dizendo o que falta.
 - **Aprovada:** dê o passo seguinte, ou deixe a guia descansar com `agents_suspend`. Ela volta sozinha quando algo a usa.
 - **Pede permissão ou pergunta:** leia com `agents_read_screen` e responda com `agents_answer`. O que é técnico, decida.
-- **Quieta há duas voltas:** leia a tela e mande uma correção curta. Se não resolver, `agents_interrupt` e uma tarefa menor.
+- **Quieta há duas voltas:** leia a tela e mande uma correção curta. Se não resolver, dê uma tarefa menor. `agents_interrupt` é para a que está ocupada e presa; numa ociosa ele recusa.
 
 ## 5. Guias leves
 
