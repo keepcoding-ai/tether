@@ -31,6 +31,7 @@ export const manifest: ExtensionManifest = {
       { command: 'for-agents.go-to-owner', title: 'Ir para o dono da guia ativa', category: CATEGORY, icon: 'arrow-square-out' },
       { command: 'for-agents.inventory', title: 'Abrir o que o agente pode (inventário)', category: CATEGORY, icon: 'sliders-horizontal' },
       { command: 'for-agents.keep', title: 'Pegar a guia ativa para mim (o agente não pede)', category: CATEGORY, icon: 'hand-grabbing' },
+      { command: 'for-agents.direct', title: 'Alternar entre o terminal e o Direto do agente na guia ativa', category: CATEGORY, icon: 'chats-circle' },
       { command: 'for-agents.return-all', title: 'Devolver todas as guias que estão comigo', category: CATEGORY, icon: 'arrow-u-up-left' },
     ],
     status: [{ id: WITH_YOU_STATUS, icon: 'hand-grabbing', order: 55 }],

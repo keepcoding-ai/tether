@@ -7,10 +7,11 @@ import { inventoryPad } from './renderer/inventory-pad.ts'
 import { marks } from './renderer/marks.ts'
 import { sleepBridge } from './renderer/sleep.ts'
 import { withYou } from './renderer/with-you.ts'
+import { direct } from './renderer/direct.ts'
 
 export { manifest } from './manifest.ts'
 export { effective } from './rules.ts'
 
 export function activate(ui: TetherUi): Disposable[] {
-  return [...marks(ui), ...gestures(ui), ...inventoryPad(ui), ...sleepBridge(ui), ...holds(ui), ...withYou(ui)]
+  return [...marks(ui), ...gestures(ui), ...inventoryPad(ui), ...sleepBridge(ui), ...holds(ui), ...withYou(ui), ...direct(ui)]
 }

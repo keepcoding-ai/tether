@@ -248,3 +248,34 @@ export function closeOpenedDialog(t: CloseOpenedText): DialogSpec {
     cancelLabel: 'Cancelar',
   }
 }
+
+// ---- the Direto (renderer/direct-face.ts) ----------------------------------------------------------------------------------------
+export const DIRECT_TEXT = {
+  open: 'Abrir o Direto',
+  openTip: 'Ver a conversa deste agente como chat, no lugar do terminal',
+  close: 'Voltar ao terminal',
+  closeTip: 'Ver o terminal deste agente no lugar do Direto',
+  head: (agent: string) => `Direto · ${agent}`,
+  toTerminal: 'Ver terminal',
+  loading: 'Carregando a conversa…',
+  older: 'Carregando mensagens anteriores…',
+  start: 'Início da conversa',
+  empty: 'Nada ainda nesta conversa.',
+  degraded: 'O Direto não está disponível para este agente: a conversa dele não pode ser lida.',
+  failed: (m: string) => `Não foi possível abrir o Direto: ${m}`,
+  placeholder: 'Mensagem para o agente (Enter envia, Shift+Enter quebra a linha)',
+  send: 'Enviar',
+  boxLabel: 'Mensagem para o agente',
+  listLabel: 'Conversa com o agente',
+  you: 'Você',
+  card: { permission: 'O agente pede permissão', question: 'O agente pergunta', dialog: 'O agente espera uma escolha' },
+  note: {
+    'with-user': 'Você está digitando no terminal: o texto ficou aqui como rascunho.',
+    busy: 'O agente está recebendo outra mensagem agora; tente enviar de novo.',
+    unsent: 'A mensagem não foi enviada; o texto ficou aqui.',
+    unsupported: 'Este agente não recebe mensagens pelo Direto.',
+    'no-request': 'O pedido já não está na tela.',
+    'answer-with-user': 'Você está digitando no terminal: responda por lá ou limpe a caixa dele.',
+    failed: (m: string) => `Não deu certo: ${m}`,
+  },
+} as const

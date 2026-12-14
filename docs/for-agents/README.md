@@ -33,3 +33,5 @@ Cada evento é `{id, kind, text, at?, detail?, turn?}`. `turn` marca a fronteira
 | opencode, hermes | banco SQLite (`opencode.db`, `state.db`) | `degraded` |
 | codewhale | um JSON por sessão, regravado inteiro | `degraded` |
 | omp | jsonl por pasta em `~/.omp/agent/sessions/`, mas o painel não tem binding (o motor não relata a sessão) | `degraded` |
+
+No PC, a face do Direto (`extensions/for-agents/renderer/direct.ts`, `direct-face.ts`, dados em `direct-model.ts`) entra no lugar do terminal do agente pelo ícone do cabeçalho da guia ("Abrir o Direto" ↔ "Voltar ao terminal"), pela linha do menu da guia ou pelo comando `for-agents.direct`, nas guias cujo motor declara `contributes.remote` com `use: 'direct'`; o app a monta só enquanto está à vista (`panes.registerFace`/`setFace`), e ela abre o Direto ao aparecer e fecha ao sair. A lista guarda no DOM no máximo 150 eventos (janela que desliza; a página anterior vem pelo cursor), e um evento que volta com o mesmo `id` substitui o anterior no lugar.
