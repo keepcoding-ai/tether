@@ -1,0 +1,13 @@
+free RAM before the run: 6.7 GB
+app build ok → app/dist
+the pad pane board:b_fgbu8rw [{"pad":"frame-pads.global","panes":["board:b_fgbu8rw"],"shown":true}]
+test processes still alive: []
+✔ boards desk: "esta mesa" shows the issues of the active desk and follows it; pinned does not; an issue that changes desk moves out of the board (15653.8029ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 21512.7758

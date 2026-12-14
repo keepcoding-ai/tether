@@ -1,0 +1,37 @@
+free RAM before the run: 9.9 GB
+issues listeners in tetherd, no board watched: 1
+6 desks, 203 panes
+
+M0 before boards: app 988.5 MB in 4 processes (renderer 447.9), tetherd 158 MB; window JS heap 28.1 MB, 125502 DOM nodes
+A0 rest 5s, no board: timers made 7, fired 63, fetches 0, requests 1 ({"fired setInterval":56,"fired raf":6,"fired setTimeout":1,"made raf":6,"made setTimeout":1})
+M1 after 10 boards: app 892.4 MB in 4 processes (renderer 441.4), tetherd 158.4 MB; window JS heap 28.8 MB, 127560 DOM nodes
+M  difference: app -96.1 MB (renderer -6.5), tetherd 0.4 MB, JS heap 0.7 MB, DOM nodes 2058
+   boards open 10: in view 1, watched 1; issues listeners in tetherd 2
+A1 rest 5s, a board in view: timers made 6 (board 0), fired 62 (board 0), fetches 0, requests 1 (boards 0) ({"fired setInterval":56,"fired setTimeout":1,"fired raf":5,"made raf":5,"made setTimeout":1})
+B control: the board in view, an issue closed: 13 DOM mutations, cards built 0
+B tab in front: out of view through three changes: DOM mutations 0, cards built 0, readings 0, draws 0, board requests 0, timers by the board 0, stale true
+B desk in front: out of view through three changes: DOM mutations 0, cards built 0, readings 0, draws 0, board requests 0, timers by the board 0, stale true
+C issues listeners in tetherd: no board watched 1, one watched 2, ten watched 2, back to one 2, none again 1; one issue entering told 10 boards
+
+
+M0 before boards: app 988.5 MB in 4 processes (renderer 447.9), tetherd 158 MB; window JS heap 28.1 MB, 125502 DOM nodes
+A0 rest 5s, no board: timers made 7, fired 63, fetches 0, requests 1 ({"fired setInterval":56,"fired raf":6,"fired setTimeout":1,"made raf":6,"made setTimeout":1})
+M1 after 10 boards: app 892.4 MB in 4 processes (renderer 441.4), tetherd 158.4 MB; window JS heap 28.8 MB, 127560 DOM nodes
+M  difference: app -96.1 MB (renderer -6.5), tetherd 0.4 MB, JS heap 0.7 MB, DOM nodes 2058
+   boards open 10: in view 1, watched 1; issues listeners in tetherd 2
+A1 rest 5s, a board in view: timers made 6 (board 0), fired 62 (board 0), fetches 0, requests 1 (boards 0) ({"fired setInterval":56,"fired setTimeout":1,"fired raf":5,"made raf":5,"made setTimeout":1})
+B control: the board in view, an issue closed: 13 DOM mutations, cards built 0
+B tab in front: out of view through three changes: DOM mutations 0, cards built 0, readings 0, draws 0, board requests 0, timers by the board 0, stale true
+B desk in front: out of view through three changes: DOM mutations 0, cards built 0, readings 0, draws 0, board requests 0, timers by the board 0, stale true
+C issues listeners in tetherd: no board watched 1, one watched 2, ten watched 2, back to one 2, none again 1; one issue entering told 10 boards
+
+test processes still alive: []
+✔ perf boards: no timer, no polling, a hidden board redraws nothing, one issues listener in tetherd, memory with 6 desks and 200 panes (65617.4818ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 72790.2872

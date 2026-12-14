@@ -1,0 +1,18 @@
+free RAM before the run: 6.2 GB
+app build ok → app/dist
+board b_eczjofe created through the +
+first look {"name":"Pintura da casa","tab":"Pintura da casa","line":"em aberto","columns":{"planning":{"total":"3","titles":["Lixar a mesa da varanda","Pintar a cerca do quintal","Pintar a parede da sala"]},"doing":{"total":"1","titles":["Pintar o portão"]},"presenting":{"total":"1","titles":["Pintar a janela"]}},"count":"5 issues"}
+before closing {"name":"Pintura da casa","tab":"Pintura da casa","line":"menos presenting com “pintar”","columns":{"planning":{"total":"2","titles":["Pintar a cerca do quintal","Pintar a parede da sala"]},"doing":{"total":"1","titles":["Pintar o portão"]},"closed":{"total":"1","titles":["Pintar o muro"]}},"count":"4 issues"}
+after reopening {"name":"Pintura da casa","tab":"Pintura da casa","line":"menos presenting com “pintar”","columns":{"planning":{"total":"2","titles":["Pintar a cerca do quintal","Pintar a parede da sala"]},"doing":{"total":"1","titles":["Pintar o portão"]},"closed":{"total":"1","titles":["Pintar o muro"]}},"count":"4 issues"}
+after the changes {"name":"Pintura da casa","tab":"Pintura da casa","line":"menos presenting com “pintar”","columns":{"planning":{"total":"2","titles":["Pintar a cerca do quintal","Pintar o banco do jardim"]},"doing":{"total":"1","titles":["Pintar o portão"]},"closed":{"total":"1","titles":["Pintar o muro"]}},"count":"4 issues"}
+narrow pane 380
+test processes still alive: []
+✔ boards live: create by the +, change the filter, close, reopen by the link, an issue changes and the board follows; captures (19619.5654ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 25842.2045

@@ -1,0 +1,14 @@
+free RAM before the run: 5.9 GB
+app build ok → app/dist
+filter change: board events 1, readings tab 1 pad 1, cards built tab 1 pad 1
+places after the restart ["board:b_z8pj0mp","board:b_z8pj0mp@frame-pads.global"] [{"pad":"frame-pads.global","panes":["board:b_z8pj0mp@frame-pads.global"],"shown":true}]
+test processes still alive: []
+✔ boards places: one board in a tab and in a pad stays in step (filter, view, group; the sort stays in its place), the link focuses the second pane, the desk of the place, the project, a restart; captures (31515.0824ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 37016.1906

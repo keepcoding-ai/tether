@@ -1,0 +1,19 @@
+app/renderer/main.ts(7982,97): error TS2339: Property 'pid' does not exist on type 'ConnectionState'.
+app/renderer/note-panel.ts(1850,43): error TS2304: Cannot find name 'icon'.
+app/renderer/preview-panel.ts(434,43): error TS2304: Cannot find name 'icon'.
+app/renderer/sessions-menu.ts(259,81): error TS2339: Property 'profileId' does not exist on type 'SessionSlot'.
+app/renderer/sessions-menu.ts(259,125): error TS2339: Property 'profileId' does not exist on type 'SessionSlot'.
+extensions/note/renderer.ts(411,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(412,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(413,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(414,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(415,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(416,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(417,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(418,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(419,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(420,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(421,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(422,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/note/renderer.ts(423,7): error TS2322: Type '{ id: string; group: string; icon: string; label: string; run: () => void; }' is not assignable to type 'ContextMenuRow'.
+extensions/perf-screen/renderer.ts(18,47): error TS2322: Type '"slots"' is not assignable to type '"start" | "auth" | "hello" | "stop" | "list" | "attach" | "detach" | "resize" | "forget" | "shutdown" | "restart" | "proc-host" | "context" | "create" | "sessions-summary" | "sessions-query" | ... 57 more ... | "proc-host-stop"'.

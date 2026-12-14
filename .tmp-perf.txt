@@ -1,0 +1,46 @@
+free RAM before the run: 9.2 GB
+app build ok → app/dist
+
+M0 before the board: app 968.7 MB in 4 processes (renderer 413.7), tetherd 153.3 MB; JS heap 28.1 MB, 92172 DOM nodes (203 panes, 6 desks)
+A0 rest 5s, no board: timers made 7, fired 63, raf made 6, fetches 0, requests 1
+M1 after the board open as a list (24 issues): app 891.4 MB (renderer 412.1), tetherd 153.3 MB; JS heap 28.3 MB, 93258 DOM nodes
+M  difference: app -77.3 MB (renderer -1.6), tetherd 0.0 MB, JS heap 0.2 MB, DOM nodes 1086
+A1 list rest 5s: timers made 7 (board 0), fired 63 (board 0), raf made 6, fetches 0, requests 1 (boards 0)
+A2 panel rest 5s: timers made 6 (board 0), fired 62 (board 0), raf made 5, fetches 0, requests 1 (boards 0)
+B control (list in view): 4 DOM mutations, rows built 1
+C one issue changed in the list of 24 rows: 2 DOM mutations (groups touched ["a1"]), rows built 1, other rows kept true
+D one move in a list of 24 rows: 14 DOM mutations (groups touched ["a1",null]), rows built 0, requests of the boards 1, timers by the board 0/0, other rows kept true
+B list out of view through two changes: DOM mutations 0, rows built 0, readings 0, draws 0, board requests 0, timers by the board 0
+E1 rest 5s with an issue open in the mode: timers made 7 (board 0), fired 63 (board 0), raf 6, requests 1 (boards 0)
+E2 one approval in a list of 24 rows: rows built 1, board requests 2, timers by the board made 4 fired 4, other rows kept true
+E3 list out of view with the mode open: DOM mutations 0, draws 0, rows built 0, board requests 0, timers by the board 0
+F a batch of 3 in a list of 24 rows: rows built 3, requests of the screen 3 acts and 0 reads, board requests 3, timers by the board 6
+G list out of view with 3 chosen: DOM mutations 0, draws 0, rows built 0, board requests 0, timers by the board 0
+
+
+M0 before the board: app 968.7 MB in 4 processes (renderer 413.7), tetherd 153.3 MB; JS heap 28.1 MB, 92172 DOM nodes (203 panes, 6 desks)
+A0 rest 5s, no board: timers made 7, fired 63, raf made 6, fetches 0, requests 1
+M1 after the board open as a list (24 issues): app 891.4 MB (renderer 412.1), tetherd 153.3 MB; JS heap 28.3 MB, 93258 DOM nodes
+M  difference: app -77.3 MB (renderer -1.6), tetherd 0.0 MB, JS heap 0.2 MB, DOM nodes 1086
+A1 list rest 5s: timers made 7 (board 0), fired 63 (board 0), raf made 6, fetches 0, requests 1 (boards 0)
+A2 panel rest 5s: timers made 6 (board 0), fired 62 (board 0), raf made 5, fetches 0, requests 1 (boards 0)
+B control (list in view): 4 DOM mutations, rows built 1
+C one issue changed in the list of 24 rows: 2 DOM mutations (groups touched ["a1"]), rows built 1, other rows kept true
+D one move in a list of 24 rows: 14 DOM mutations (groups touched ["a1",null]), rows built 0, requests of the boards 1, timers by the board 0/0, other rows kept true
+B list out of view through two changes: DOM mutations 0, rows built 0, readings 0, draws 0, board requests 0, timers by the board 0
+E1 rest 5s with an issue open in the mode: timers made 7 (board 0), fired 63 (board 0), raf 6, requests 1 (boards 0)
+E2 one approval in a list of 24 rows: rows built 1, board requests 2, timers by the board made 4 fired 4, other rows kept true
+E3 list out of view with the mode open: DOM mutations 0, draws 0, rows built 0, board requests 0, timers by the board 0
+F a batch of 3 in a list of 24 rows: rows built 3, requests of the screen 3 acts and 0 reads, board requests 3, timers by the board 6
+G list out of view with 3 chosen: DOM mutations 0, draws 0, rows built 0, board requests 0, timers by the board 0
+
+test processes still alive: []
+✔ perf boards views: no timer, no polling in list and panel, a hidden list redraws nothing, one change touches one row, memory with 6 desks and 200 panes (84298.1629ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 91257.3151

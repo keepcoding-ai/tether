@@ -1,0 +1,12 @@
+free RAM before the run: 6.1 GB
+app build ok → app/dist
+test processes still alive: []
+✔ boards many: choose, tag/owner/close on several with one undo, change on the row, tidy up, move together, no moment moved but the close (20083.3419ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 26349.7003

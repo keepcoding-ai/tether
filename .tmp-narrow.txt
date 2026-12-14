@@ -1,0 +1,11 @@
+free RAM before the run: 7.3 GB
+test processes still alive: undefined
+✔ boards narrow: three ways for a narrow kanban, kept in the board; rails of 24 px; the orange on a closed column; a wide board shows all (14531.6634ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20862.6267
