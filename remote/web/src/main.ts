@@ -15,7 +15,7 @@ import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
 import { createPush } from './push.ts'
 import { createManager, type Manager } from './manage.ts'
-import { biometricsAvailable, elevate, proveAct, registerPresence, registrationOf, withPresence } from './presence.ts'
+import { biometricsAvailable, webauthnPresent, elevate, proveAct, registerPresence, registrationOf, withPresence } from './presence.ts'
 import { mountBolso, type Bolso } from './bolso.ts'
 import { sessionSource, type SessionSource } from './source.ts'
 import { createTalker, type Talker } from './talk.ts'
@@ -61,6 +61,9 @@ let busy = false
 let pairing: Live | undefined
 let pairingTimer: ReturnType<typeof setTimeout> | 0 = 0
 let regChallenge: Uint8Array = new Uint8Array(0)
+/** What the browser answered to "is there a biometric here?": a hint to show when the registration fails, never a verdict. */
+let biometricHint: boolean | undefined
+
 /** Presence of this device when nothing is registered; a stored credential always reads as protected. */
 let guard: Guard = { s: 'read-only' }
 let lock: Lock | undefined
@@ -275,7 +278,11 @@ async function startPair(input: Omit<PairInput, 'relayUrl' | 'onSas'>): Promise<
   pairing = kept
   kept.onEnded = () => { if (pairing === kept) { pairing = undefined; offerOver() } }
   regChallenge = await registrationOf(kept, record.kD.pub)
-  guard = (await biometricsAvailable()) ? { s: 'offer' } : { s: 'read-only', fail: 'no-biometrics' }
+  // Only a browser with no WebAuthn at all reads only. The answer of "is there a biometric?" is a hint (Safari says false
+  // where the ceremony may still work): it is asked without waiting, and the `create()` inside the tap decides.
+  biometricHint = undefined
+  void biometricsAvailable().then((a) => { biometricHint = a })
+  guard = webauthnPresent() ? { s: 'offer' } : { s: 'read-only', fail: 'no-webauthn' }
   pairingTimer = setTimeout(() => endPairingSession(), REGISTER_WINDOW_MS)
   await claimHouse({ afterPair: true })
   if (guard.s === 'read-only') endPairingSession()
@@ -295,7 +302,7 @@ function endPairingSession(): void {
 /** The registration window closed (or the person said "Agora não"): an offer still open becomes "read only". */
 function offerOver(): void {
   if (guard.s !== 'offer' && guard.s !== 'registering') return
-  guard = { s: 'read-only' }
+  guard = { s: 'read-only', ...(guard.s === 'offer' && guard.said ? { said: guard.said } : {}) }
   if (view.s !== 'list') return
   if (live && !lock) enter()
   else render()
@@ -339,7 +346,9 @@ async function protect(): Promise<void> {
   render()
   const r = await registerPresence({ fresh: p, challenge: regChallenge, houseName: rec.houseName })
   if (!r.ok) {
-    guard = r.fail === 'too-late' || r.fail === 'no-biometrics' ? { s: 'read-only', fail: r.fail } : { s: 'offer', fail: r.fail }
+    // Whatever the failure (even "no biometrics"), the offer stays while the window lasts: the person may fix it and try again.
+    const said = { ...(r.error ? { error: r.error } : {}), ...(biometricHint !== undefined ? { available: biometricHint } : {}) }
+    guard = r.fail === 'too-late' ? { s: 'read-only', fail: r.fail } : { s: 'offer', fail: r.fail, said }
     if (guard.s === 'read-only') endPairingSession()
     render()
     return

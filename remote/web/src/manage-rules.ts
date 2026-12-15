@@ -393,7 +393,7 @@ export function refusalWords(code: string): string {
     case 'locked': return 'O aparelho trancou. Destranque e tente de novo.'
     case 'cut': return 'A conexão caiu antes da resposta. Pode ter feito: a tela mostra quando a máquina voltar.'
     case 'cancelled': return 'A biometria foi cancelada. Nada foi feito.'
-    case 'no-biometrics': case 'browser-refused': return 'Este navegador não fez a biometria. Nada foi feito.'
+    case 'no-biometrics': case 'no-webauthn': case 'browser-refused': return 'O navegador não fez a confirmação do aparelho (biometria ou código). Nada foi feito.'
     case 'house-refused': return 'A máquina não aceitou a biometria. Nada foi feito.'
     case 'session-missing': return 'A conversa deste agente não existe mais.'
     case 'cwd-missing': return 'A pasta deste agente não existe mais.'

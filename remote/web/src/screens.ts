@@ -11,6 +11,8 @@ import { kindLabel, waitedFor, type WaitingList } from './attention.ts'
 import { h, type Child } from './dom.ts'
 import type { PairFailKind } from './pair.ts'
 import type { PresenceFail } from './presence.ts'
+import { bioWords, deviceOfPage, diagLine, readOnlyWhy, registerFailText, type BrowserSaid } from './guard-rules.ts'
+import type { EntryDevice } from './entry-rules.ts'
 import { homeScreenItem, keyboardInset, scrollToShow, type EntryPlan } from './entry-rules.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
 import { svgNode } from './svg-lite.ts'
@@ -269,27 +271,18 @@ export function retryText(s: number | undefined): string {
 
 /** Where this device stands on presence. `offer` lives only while the pairing session still accepts the registration. */
 export type Guard =
-  | { s: 'offer'; fail?: PresenceFail }
+  | { s: 'offer'; fail?: PresenceFail; said?: BrowserSaid }
   | { s: 'registering' }
   | { s: 'protected' }
-  | { s: 'read-only'; fail?: PresenceFail }
+  | { s: 'read-only'; fail?: PresenceFail; said?: BrowserSaid }
 
 /** The session asked for presence before it lets the list through (status "trancado"). */
 export interface Lock { busy: boolean; fail?: PresenceFail }
 
-const REGISTER_FAIL: Record<PresenceFail, string> = {
-  cancelled: 'O cadastro foi cancelado. Você pode tentar de novo agora.',
-  'no-biometrics': 'Este aparelho não tem biometria nem bloqueio de tela que o navegador possa usar. Ele continua só vendo.',
-  'browser-refused': 'O navegador não deixou cadastrar a biometria. Tente de novo; se continuar, este aparelho fica só vendo.',
-  'house-refused': 'A máquina não aceitou a biometria deste aparelho. Tente de novo.',
-  'too-late': 'O prazo para proteger acabou. Para proteger este aparelho, pareie de novo.',
-  cut: 'A conexão caiu antes de terminar. Tente de novo.',
-  'no-credential': 'Este aparelho não tem biometria cadastrada.',
-}
-
 const UNLOCK_FAIL: Record<PresenceFail, string> = {
   cancelled: 'Cancelado. Toque em Destrancar quando quiser.',
-  'no-biometrics': 'O navegador não encontrou a biometria deste aparelho. Tente de novo.',
+  'no-biometrics': 'O navegador não achou como confirmar que é você neste aparelho. Tente de novo.',
+  'no-webauthn': 'Este navegador não sabe confirmar a biometria. Abra o tether no navegador em que você o pareou.',
   'browser-refused': 'O navegador não deixou confirmar a biometria. Tente de novo.',
   'house-refused': 'A máquina não aceitou a confirmação. Tente de novo.',
   'too-late': 'A confirmação demorou demais. Tente de novo.',
@@ -302,13 +295,27 @@ function guardState(g: Guard): HTMLElement {
   const on = g.s === 'protected'
   return h('p', { class: 'guard-state', 'data-guard': on ? 'protected' : 'read-only' },
     h('span', { class: `dot ${on ? 'dot--ok' : 'dot--warn'}`, 'aria-hidden': 'true' }),
-    h('span', {}, on ? 'Protegido pela biometria deste aparelho' : 'Só leitura: sem biometria cadastrada'))
+    h('span', {}, on ? 'Protegido pela biometria deste aparelho' : 'Só leitura: este aparelho só vê, não escreve'))
 }
 
-function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void): HTMLElement | undefined {
-  if (g.s !== 'offer' && g.s !== 'registering') return g.s === 'read-only' && g.fail ? notice('warn', REGISTER_FAIL[g.fail]) : undefined
+/** The discreet line with what the browser said, for the photo that diagnoses: nothing secret in it. */
+const saidLine = (s: BrowserSaid | undefined): HTMLElement | undefined => {
+  const t = diagLine(s)
+  return t ? h('p', { class: 'fine guard-said', 'data-guard-said': '' }, t) : undefined
+}
+
+function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, device: EntryDevice = deviceOfPage()): HTMLElement | undefined {
+  if (g.s !== 'offer' && g.s !== 'registering') {
+    if (g.s !== 'read-only') return undefined
+    // A device that only reads is never mute: why, and what to do.
+    return h('section', { class: 'panel', 'data-panel': 'read-only' },
+      notice('warn', g.fail && g.fail !== 'too-late' ? registerFailText(g.fail, device) : readOnlyWhy(device)),
+      g.fail === 'too-late' ? h('p', { class: 'fine' }, readOnlyWhy(device)) : undefined,
+      saidLine(g.said))
+  }
   const busy = g.s === 'registering'
-  const b = button(busy ? 'Esperando a biometria…' : 'Proteger com a biometria', onProtect)
+  const words = bioWords(device)
+  const b = button(busy ? 'Esperando o aparelho…' : g.s === 'offer' && g.fail ? 'Tente de novo' : words.protect, onProtect)
   b.id = 'guard-protect'
   if (busy) { b.disabled = true; b.setAttribute('aria-busy', 'true') }
   const skip = !busy && onSkip ? button('Agora não', onSkip, 'quiet') : undefined
@@ -316,20 +323,21 @@ function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void): HTMLE
   return h('section', { class: 'panel', 'data-panel': 'guard', 'aria-labelledby': 'guard-title' },
     h('h2', { id: 'guard-title', class: 'panel-title' }, 'Proteger com a biometria deste aparelho'),
     h('p', { class: 'lead' }, 'Sem isso, este aparelho só vê: não fala, não responde e não aprova nada em seu nome.'),
-    g.s === 'offer' && g.fail && notice('warn', REGISTER_FAIL[g.fail]),
+    g.s === 'offer' && g.fail && notice('warn', registerFailText(g.fail, device)),
     b,
     skip,
-    h('p', { class: 'fine' }, 'A digital, o rosto ou o bloqueio de tela ficam neste aparelho. A máquina recebe só a prova de que foi você.'),
+    h('p', { class: 'fine' }, `Vale ${words.with}. Isso fica neste aparelho; a máquina recebe só a prova de que foi você.`),
+    g.s === 'offer' && g.fail ? saidLine(g.said) : undefined,
   )
 }
 
-function lockPanel(l: Lock, onUnlock: () => void): HTMLElement {
-  const b = button(l.busy ? 'Esperando a biometria…' : 'Destrancar', onUnlock)
+function lockPanel(l: Lock, onUnlock: () => void, device: EntryDevice = deviceOfPage()): HTMLElement {
+  const b = button(l.busy ? 'Esperando o aparelho…' : 'Destrancar', onUnlock)
   b.id = 'unlock'
   if (l.busy) { b.disabled = true; b.setAttribute('aria-busy', 'true') }
   return h('section', { class: 'panel', 'data-panel': 'lock', 'aria-labelledby': 'lock-title' },
     h('h2', { id: 'lock-title', class: 'panel-title' }, 'Trancado'),
-    h('p', { class: 'lead' }, 'Confirme com a biometria deste aparelho que é você para ver quem espera você.'),
+    h('p', { class: 'lead' }, `Confirme ${bioWords(device).with} que é você, para ver quem espera você.`),
     l.fail && notice('warn', UNLOCK_FAIL[l.fail]),
     b,
   )
