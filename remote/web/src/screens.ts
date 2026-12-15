@@ -12,6 +12,8 @@ import { h, type Child } from './dom.ts'
 import type { PairFailKind } from './pair.ts'
 import type { PresenceFail } from './presence.ts'
 import { homeScreenItem, keyboardInset, scrollToShow, type EntryPlan } from './entry-rules.ts'
+import { copyControl, scanControl } from './qr-view.ts'
+import { scanOffered } from './qr-rules.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
 import { svgNode } from './svg-lite.ts'
 
@@ -143,15 +145,16 @@ function keepOverKeyboard(input: HTMLInputElement, form: HTMLElement): void {
 }
 
 /** The ways to pair, in the order of the plan. */
-function entryWays(plan: EntryPlan, language: string, form: (quiet?: boolean) => HTMLFormElement): HTMLElement[] {
+function entryWays(plan: EntryPlan, language: string, form: (quiet?: boolean) => HTMLFormElement, onQr?: (fragment: string) => void): HTMLElement[] {
   const help = (...c: Child[]): HTMLElement => h('p', { class: 'fine', id: 'pair-help' }, ...c)
   if (plan.path === 'code') {
     return [card(plan.compact ? undefined : 'Parear este aparelho',
-      steps(...onComputer(), ['Digite aqui o código que aparecer.']),
+      steps(...onComputer(), [onQr && scanOffered(plan) ? 'Leia o QR aqui, ou digite o código que aparecer.' : 'Digite aqui o código que aparecer.']),
+      onQr && scanOffered(plan) && scanControl(onQr),
       form(),
       help('O código vale por 2 minutos. ', plan.camera
         ? 'Se preferir, aponte a câmera do celular para o QR.'
-        : 'Aqui no app, use sempre o código: o QR abre o navegador.'),
+        : onQr ? 'A câmera do sistema abriria o navegador, não este app: leia o QR pelo botão acima.' : 'Aqui no app, use sempre o código: o QR abre o navegador.'),
     )]
   }
   if (plan.path === 'install') {
@@ -178,9 +181,9 @@ function entryWays(plan: EntryPlan, language: string, form: (quiet?: boolean) =>
   ]
 }
 
-export function pairScreen(o: { plan: EntryPlan; language: string; notice?: PairNotice; value?: string; onSubmit: (code: string) => void }): HTMLElement {
+export function pairScreen(o: { plan: EntryPlan; language: string; notice?: PairNotice; value?: string; onSubmit: (code: string) => void; onQr?: (fragment: string) => void }): HTMLElement {
   const n = o.notice ? PAIR_NOTICE[o.notice] : undefined
-  const ways = entryWays(o.plan, o.language, (quiet) => codeForm({ onSubmit: o.onSubmit, ...(o.value ? { value: o.value } : {}), ...(quiet ? { quiet } : {}) }))
+  const ways = entryWays(o.plan, o.language, (quiet) => codeForm({ onSubmit: o.onSubmit, ...(o.value ? { value: o.value } : {}), ...(quiet ? { quiet } : {}) }), o.onQr)
   const el = screen('pair',
     h('header', { class: 'entry-hero' },
       brand({ lockup: o.plan.compact ? 'h' : 'v' }),
@@ -199,7 +202,7 @@ function entryStep(name: string, title: string, ...children: Child[]): HTMLEleme
   return el
 }
 
-export function pairWaitScreen(o: { sas?: string }): HTMLElement {
+export function pairWaitScreen(o: { sas?: string; canCopy?: boolean }): HTMLElement {
   if (o.sas === undefined) {
     return entryStep('pair-wait', 'Parear este aparelho', h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Falando com o computador…'))
   }
@@ -207,6 +210,7 @@ export function pairWaitScreen(o: { sas?: string }): HTMLElement {
   return entryStep('sas', 'Digite no computador',
     h('p', { class: 'lead' }, 'Na tela do tether, digite estes seis números:'),
     h('p', { class: 'sas', role: 'img', 'aria-label': o.sas.split('').join(' ') }, half(o.sas.slice(0, 3)), half(o.sas.slice(3))),
+    o.canCopy && copyControl(o.sas),
     h('p', { class: 'status', role: 'status' }, h('span', { class: 'dot dot--wait', 'aria-hidden': 'true' }), 'Esperando o computador confirmar…'),
     h('p', { class: 'fine' }, 'Digite você mesmo, só no seu computador. Se alguém pedir estes números, não passe.'),
   )
