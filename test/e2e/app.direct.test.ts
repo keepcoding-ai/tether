@@ -1,8 +1,9 @@
 // The Direto's face in the app (tether de bolso, the PC face): a PRIVATE tetherd in this process (own home and pipe, the
 // extensions on as the app has them), a fake `claude` (test/fixtures/for-agents/direct-claude.cjs, no LLM) whose transcript is a
-// fixture file, and the real app on the same pipe in a hidden window. The pane's header pin flips the agent's pane to its Direto:
-// the transcript's messages show as bubbles, a message sent from the box reaches the agent (typed by the Claude conductor) and
-// comes back on the feed, and a question card the fake raises is answered from the face. The pin flips back to the terminal,
+// fixture file, and the real app on the same pipe in a hidden window. The pane's header pin flips the agent's pane to its Direto,
+// which is the channel's own view (one chat: the person on the right, the agent on the left): the transcript's messages show as
+// speeches, a message sent from the box reaches the agent (typed by the Claude conductor) and comes back on the feed, building
+// only its own row, and a question card the fake raises is answered from the face. The pin flips back to the terminal,
 // and the Direto is closed in the daemon (no reader left). Counts, not times.
 // Run alone: node --import ./test/svg-hook.mjs --test --test-concurrency=1 test/e2e/app.direct.test.ts
 import assert from 'node:assert/strict'
@@ -24,7 +25,7 @@ import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome } from '../unit/remoted.helpers.ts'
 import { killElectron } from './electron.ts'
 
-interface Probe { slot: string; loaded: boolean; degraded: boolean; rows: number; items: number; card: string; note: string | undefined; draft: string; ids: string[] }
+interface Probe { slot: string; loaded: boolean; degraded: boolean; rows: number; built: number; card: string; note: string | undefined; draft: string; error: string }
 interface DirectHook { engines: string[]; faces: Probe[]; listening: boolean; stats: { rowsBuilt: number; pagesRead: number; opens: number; closes: number } }
 declare const window: { __tether: { openSlot(id: string): Promise<void>; direct(): DirectHook }; innerWidth: number }
 
@@ -135,20 +136,24 @@ test('the Direto face: flip the agent pane, read, send, answer a card, flip back
     await until(async () => (await probe())?.loaded, 20_000, 'the first page read')
     const first = (await probe())!
     assert.equal(first.degraded, false)
-    assert.ok(first.rows > 0 && first.rows <= 150, `rows in the DOM within the cap: ${first.rows}`)
+    assert.ok(first.rows > 0, `rows drawn: ${first.rows}`)
     assert.ok((await hook()).listening, 'the feed is heard while the face shows')
-    // A message of the fixture transcript is on screen as a bubble.
-    assert.ok(await page.locator(`${'.fa-direct'} .fa-dr-row .fa-dr-bubble`).count() > 0, 'bubbles drawn')
+    // A message of the fixture transcript is on screen as a speech of the channel's view, with nothing of a channel's members.
+    assert.ok(await face.locator('.ch-msg').count() > 0, 'speeches drawn')
+    assert.equal(await face.locator('.ch-count, .ch-pollbtn, .ch-rx').count(), 0, 'no members, poll or reactions')
+    // Nor the members' box of a channel (its head, "Adicionar", the rows, the fold).
+    assert.equal(await face.locator('.ch-members:visible, .ch-mhead:visible, .ch-mrow:visible, .ch-fold:visible').count(), 0, 'no members\' box')
     // The face has the keyboard; the terminal under it is hidden.
-    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.className), 'fa-dr-box')
+    await until(() => page.evaluate(() => (document.activeElement as HTMLElement | null)?.classList.contains('ch-field') === true), 10_000, 'the box has the keyboard')
     assert.equal(await page.locator(`.panel-body.faced .panel-term`).evaluate((e) => getComputedStyle(e).visibility), 'hidden')
 
     // ---- send: typed into the agent's box, back on the feed as the person's bubble ----
     const built = (await hook()).stats.rowsBuilt
-    const box = face.locator('textarea.fa-dr-box')
+    const box = face.locator('textarea.ch-field')
     await box.fill('olá pelo Direto')
     await box.press('Enter')
-    await face.locator('.fa-dr-row.me .fa-dr-bubble', { hasText: 'olá pelo Direto' }).waitFor({ timeout: 20_000 })
+    // The person's speech, on the right.
+    await face.locator('.ch-msg.ch-me', { hasText: 'olá pelo Direto' }).waitFor({ timeout: 20_000 })
     await until(async () => (await box.inputValue()) === '', 10_000, 'a sent text leaves the box')
     const afterSend = (await hook()).stats.rowsBuilt
     assert.ok(afterSend - built <= 2, `a sent message builds only its own rows, not the list: ${afterSend - built}`)
@@ -168,13 +173,15 @@ test('the Direto face: flip the agent pane, read, send, answer a card, flip back
       await box.press('Enter')
       return false
     }, 20_000, 'the question sent')
-    const card = face.locator('.fa-dr-card')
+    const card = face.locator('.ch-pcard')
     await card.waitFor({ state: 'visible', timeout: 20_000 })
     assert.match(await card.innerText(), /Qual cor você prefere\?/)
-    await card.locator('button.fa-dr-opt', { hasText: 'Verde' }).click()
+    await card.locator('button.ch-pcard-opt', { hasText: 'Verde' }).click()
     await card.waitFor({ state: 'hidden', timeout: 20_000 })
-    await face.locator('.fa-dr-row.agent .fa-dr-bubble', { hasText: 'Você escolheu Verde.' }).waitFor({ timeout: 20_000 })
-    assert.equal(await face.locator('.fa-dr-row.agent .fa-dr-bubble strong', { hasText: 'Verde' }).count(), 1, 'the agent text as markdown')
+    // The agent's speech, on the left, as markdown.
+    const answer = face.locator('.ch-msg:not(.ch-me)', { hasText: 'Você escolheu Verde.' })
+    await answer.waitFor({ timeout: 20_000 })
+    assert.equal(await answer.locator('strong', { hasText: 'Verde' }).count(), 1, 'the agent text as markdown')
 
     // ---- back to the terminal: the face goes, the Direto closes in the daemon ----
     const stats = (await hook()).stats

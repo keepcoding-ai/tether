@@ -2,7 +2,8 @@
 // the commands, the picker and the menus are U2 (renderer/commands.ts, renderer/menus.ts); the marks (unread, "to you") and the
 // top bar icon are U3 (renderer/marks.ts, renderer/status.ts).
 import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
-import { createChannelPanes } from './renderer/local-panes.ts'
+import { createChannelPanes, localChannelHost } from './renderer/local-panes.ts'
+import { createPairMount, type PairMount } from './renderer/pair-mount.ts'
 import { createChannel, createCommands, createDirectory, joinAgent, starChannel, type Directory } from './renderer/commands.ts'
 import { holds } from './renderer/holds.ts'
 import { channelEmbeds } from './renderer/embed.ts'
@@ -28,6 +29,7 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   // The marks hear the daemon's `line` before the panes do: a line seen the moment it comes never counts as unread.
   const marks = createMarks(ui, directory)
+  let pairs: PairMount | undefined
   const panes = createChannelPanes(ui, marks, directory.list)
   // `#name` of an existing channel is a link on every surface, and tether://channel/<id> opens it: the core asks this cache, never the daemon.
   const links = ui.links.provideChannels({
@@ -55,6 +57,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     onDidChange: marks.onDidChange,
     mount: (host, channelId, opts) => panes.mountEmbed(host, channelId, opts),
+    // The Direto's screen: one host of conversations of two for the window, made on the first one; on the PC it attaches files.
+    mountPair: (host, source) => (pairs ??= createPairMount(localChannelHost(ui, marks, directory.list), { attach: true })).mount(host, source),
     openSpeech: (channel, seq) => panes.openSpeech(channel, seq),
     openWithQuote: (channel, quote) => panes.openWithQuote(channel, quote),
     peek: (channel, quote) => panes.peek(channel, quote),
@@ -109,6 +113,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
   })
   return [
+    { dispose: () => { pairs?.dispose(); pairs = undefined } },
     feed,
     links,
     chooser,

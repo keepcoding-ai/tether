@@ -10,9 +10,15 @@
 // A message the engine wrote over several lines is ONE event (direct-log-parse.ts joinEvents): a page never ends in the
 // middle of one (it reads a little further back to take the message whole), and the tail, which sees the pieces arrive one
 // call after the other, sends the message again under the SAME id with the text it has so far (`carry`).
+//
+// Every event carries `pos`, its place in the file (direct-log-parse.ts): the reader stamps it from the line's offset, so a
+// page, an older page and the tail give the same event the same `pos`, and a joined message keeps its head's (the tail's
+// `carry` is that head, so a message that grows comes back under its first `pos`). A page also says its `epoch`, the identity
+// of the file read: another session's file, or the same path replaced, restarts the offsets under another epoch.
+import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { claudeLine } from './direct-log-claude.ts'
-import { continues, foldEvents, joinEvents, type DirectEvent, type DirectLineParser, type DirectPage, type ParsedEvent } from './direct-log-parse.ts'
+import { continues, foldEvents, joinEvents, stampPos, type DirectEvent, type DirectLineParser, type DirectPage, type ParsedEvent } from './direct-log-parse.ts'
 import { codexLine } from './direct-log-codex.ts'
 
 /** Parsers by engine name. An engine missing here answers `degraded`. */
@@ -39,9 +45,19 @@ export interface ReadOptions {
   scanBudget?: number
 }
 
-export type { DirectEvent, DirectKind, DirectLineParser, DirectPage, LineRef, ParsedEvent } from './direct-log-parse.ts'
+export type { DirectEvent, DirectKind, DirectLineParser, DirectPage, LineRef, ParsedEvent, ParsedLineEvent } from './direct-log-parse.ts'
+export { POS_PER_LINE } from './direct-log-parse.ts'
 
 const EMPTY: DirectPage = { events: [], cursor: null, degraded: false }
+
+/**
+ * The epoch of an open file: a hash of its path and its identity on disk (device, inode, birth), so a new session's file, a
+ * segment that rolled over or a file replaced at the same path each give another one, and the path never leaves (the remote
+ * projection takes paths out). A file cut in place keeps its identity: the tail says `reset` for that.
+ */
+function epochOf(file: string, st: { dev: bigint; ino: bigint; birthtimeNs: bigint }): string {
+  return createHash('sha256').update(`${file}\0${st.dev}\0${st.ino}\0${st.birthtimeNs}`).digest('hex').slice(0, 16)
+}
 
 /** Newest page first; `cursor` walks back to the start. Missing file -> empty; never throws. */
 export async function readDirectLog(file: string, engine: string, opts: ReadOptions = {}): Promise<DirectPage> {
@@ -54,7 +70,9 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
   let fh
   try { fh = await open(file, 'r') } catch { return { ...EMPTY } }
   try {
-    const size = (await fh.stat()).size
+    const st = await fh.stat({ bigint: true })
+    const size = Number(st.size)
+    const epoch = epochOf(file, st)
     const asked = opts.cursor == null ? NaN : Number(opts.cursor)
     const top = Number.isSafeInteger(asked) && asked >= 0 ? Math.min(asked, size) : size
     const newestFirst: ParsedEvent[][] = []
@@ -68,7 +86,7 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
     const eventsOf = (bytes: Buffer, start: number): ParsedEvent[] => {
       const line = bytes.toString('utf8').trim()
       if (!line) return []
-      try { return parse(line, { offset: start }) } catch { return [] }
+      try { return stampPos(parse(line, { offset: start }), start) } catch { return [] }
     }
     // Past the limit the page is `closing`: it only goes further back while the lines met are the rest of its oldest message.
     let closing = false
@@ -120,7 +138,7 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
       if (!closing) oldest = 0
     }
     const events = joinEvents(newestFirst.reverse().flat())
-    return { events, cursor: oldest > 0 ? String(oldest) : null, degraded: false }
+    return { events, cursor: oldest > 0 ? String(oldest) : null, degraded: false, epoch }
   } catch {
     return { ...EMPTY }
   } finally {
@@ -188,7 +206,7 @@ export async function readDirectTail(file: string, engine: string, offset: numbe
     const take = (bytes: Buffer, start: number): void => {
       const line = bytes.toString('utf8').trim()
       if (!line) return
-      try { events.push(...parse(line, { offset: start })) } catch { /* a parser that throws gives nothing */ }
+      try { events.push(...stampPos(parse(line, { offset: start }), start)) } catch { /* a parser that throws gives nothing */ }
     }
     while (pos < size && pos - from < budget) {
       const buf = Buffer.alloc(Math.min(chunkSize, size - pos))

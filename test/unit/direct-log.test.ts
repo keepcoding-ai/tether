@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { readDirectLog, type DirectEvent } from '../../src/agents/direct-log.ts'
+import { POS_PER_LINE, readDirectLog, readDirectTail, type DirectEvent, type DirectPage } from '../../src/agents/direct-log.ts'
 
 const FIX = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'fixtures', 'direct-log')
 const CLAUDE = join(FIX, 'claude.jsonl')
@@ -19,6 +19,9 @@ before(() => { dir = mkdtempSync(join(tmpdir(), 'tether-direct-log-')) })
 after(() => { rmSync(dir, { recursive: true, force: true }) })
 
 const brief = (evs: DirectEvent[]): string[] => evs.map((e) => `${e.kind}: ${e.text}`)
+const EPOCH_RE = /^[0-9a-f]{16}$/
+/** A page read from a file that exists: its epoch is a hash, and the rest is what the test says. */
+const sansEpoch = (p: DirectPage): Omit<DirectPage, 'epoch'> => { const { epoch, ...rest } = p; assert.match(epoch ?? '', EPOCH_RE); return rest }
 
 /** Every page, oldest page first, and how many calls it took. */
 async function walk(file: string, engine: string, limit: number, chunk?: number): Promise<{ events: DirectEvent[]; pages: number }> {
@@ -107,7 +110,7 @@ describe('pagination', () => {
     const all = (await readDirectLog(CODEX, 'codex', { limit: 2 })).events
     assert.deepEqual((await readDirectLog(CODEX, 'codex', { limit: 2, cursor: '999999999' })).events, all)
     assert.deepEqual((await readDirectLog(CODEX, 'codex', { limit: 2, cursor: 'x' })).events, all)
-    assert.deepEqual(await readDirectLog(CODEX, 'codex', { limit: 2, cursor: '0' }), { events: [], cursor: null, degraded: false })
+    assert.deepEqual(sansEpoch(await readDirectLog(CODEX, 'codex', { limit: 2, cursor: '0' })), { events: [], cursor: null, degraded: false })
   })
 
   test('a line over maxLine is skipped without stopping the walk', async () => {
@@ -149,22 +152,79 @@ describe('tolerance', () => {
   test('an empty file and a file with no whole line are empty', async () => {
     const empty = join(dir, 'empty.jsonl')
     writeFileSync(empty, '')
-    assert.deepEqual(await readDirectLog(empty, 'codex', {}), { events: [], cursor: null, degraded: false })
+    assert.deepEqual(sansEpoch(await readDirectLog(empty, 'codex', {})), { events: [], cursor: null, degraded: false })
     const partial = join(dir, 'partial.jsonl')
     writeFileSync(partial, '{"type":"user","uuid":"p","message":{"role":"user","content":"meio')
-    assert.deepEqual(await readDirectLog(partial, 'claude', {}), { events: [], cursor: null, degraded: false })
+    assert.deepEqual(sansEpoch(await readDirectLog(partial, 'claude', {})), { events: [], cursor: null, degraded: false })
   })
 
   test('CRLF line ends read the same', async () => {
     const f = join(dir, 'crlf.jsonl')
     writeFileSync(f, readFileSync(CODEX, 'utf8').replace(/\r?\n/g, '\r\n'))
-    const noOffsets = (evs: DirectEvent[]): DirectEvent[] => evs.map((e) => ({ ...e, id: e.id.startsWith('@') ? '@' : e.id }))
+    const noOffsets = (evs: DirectEvent[]): DirectEvent[] => evs.map((e) => ({ ...e, id: e.id.startsWith('@') ? '@' : e.id, pos: 0 }))
     const crlf = (await readDirectLog(f, 'codex', { limit: 100 })).events
-    assert.deepEqual(noOffsets(crlf), noOffsets((await readDirectLog(CODEX, 'codex', { limit: 100 })).events), 'only offset ids move')
+    assert.deepEqual(noOffsets(crlf), noOffsets((await readDirectLog(CODEX, 'codex', { limit: 100 })).events), 'only offset ids and places move')
   })
 
   test('an engine without a parser is degraded', async () => {
     assert.deepEqual(await readDirectLog(CLAUDE, 'soul', {}), { events: [], cursor: null, degraded: true })
     assert.deepEqual(await readDirectLog(CLAUDE, 'toString', {}), { events: [], cursor: null, degraded: true })
+  })
+})
+
+describe('pos and epoch: a stable address for each event', () => {
+  const posById = (evs: DirectEvent[]): Map<string, number> => new Map(evs.map((e) => [e.id, e.pos]))
+
+  for (const [name, file, engine] of [['claude', CLAUDE, 'claude'], ['codex', CODEX, 'codex']] as const) {
+    test(`${name}: pos ascends, is unique, and is the same in every read and every page`, async () => {
+      const a = await readDirectLog(file, engine, { limit: 1000 })
+      const b = await readDirectLog(file, engine, { limit: 1000 })
+      assert.ok(a.events.length > 3)
+      assert.match(a.epoch ?? '', EPOCH_RE)
+      assert.equal(b.epoch, a.epoch, 'the same file, the same epoch')
+      assert.deepEqual(b.events.map((e) => e.pos), a.events.map((e) => e.pos))
+      for (let i = 1; i < a.events.length; i++) assert.ok(a.events[i]!.pos > a.events[i - 1]!.pos, `ascending at ${i}`)
+      const full = posById(a.events)
+      for (const chunk of [undefined, 17]) {
+        const { events } = await walk(file, engine, 2, chunk)
+        assert.deepEqual(posById(events), full, `pages of 2, chunk ${chunk ?? 'default'}`)
+      }
+    })
+
+    test(`${name}: the line of a pos is a cursor that reads exactly what is older`, async () => {
+      const all = (await readDirectLog(file, engine, { limit: 1000 })).events
+      const mid = all[Math.floor(all.length / 2)]!
+      const older = await readDirectLog(file, engine, { cursor: String(Math.floor(mid.pos / POS_PER_LINE)), limit: 1000 })
+      assert.deepEqual(older.events, all.filter((e) => e.pos < Math.floor(mid.pos / POS_PER_LINE) * POS_PER_LINE))
+    })
+  }
+
+  test('the tail gives the events the pos a page gives them', async () => {
+    const f = join(dir, 'pos-tail.jsonl')
+    const text = readFileSync(CLAUDE, 'utf8')
+    const half = text.indexOf('\n', Math.floor(text.length / 2)) + 1
+    writeFileSync(f, text.slice(0, half))
+    const t1 = await readDirectTail(f, 'claude', 0)
+    appendFileSync(f, text.slice(half))
+    const t2 = await readDirectTail(f, 'claude', t1.offset, t1.carry ? { carry: t1.carry } : {})
+    const page = (await readDirectLog(f, 'claude', { limit: 1000 })).events
+    assert.deepEqual([...t1.events, ...t2.events].map((e) => [e.id, e.pos]), page.map((e) => [e.id, e.pos]))
+  })
+
+  test('another file, or the same path written anew, is another epoch; its pos restart from its own offsets', async () => {
+    const a = join(dir, 'epoch-a.jsonl')
+    const b = join(dir, 'epoch-b.jsonl')
+    copyFileSync(CODEX, a)
+    copyFileSync(CODEX, b)
+    const pa = await readDirectLog(a, 'codex', { limit: 1000 })
+    const pb = await readDirectLog(b, 'codex', { limit: 1000 })
+    assert.notEqual(pa.epoch, pb.epoch, 'the same bytes in another file')
+    assert.deepEqual(pa.events.map((e) => e.pos), pb.events.map((e) => e.pos), 'pos alone do not tell the files apart: the epoch does')
+    // A recommence at the same path (a file removed and written again): the offsets restart, the epoch changes.
+    rmSync(a)
+    writeFileSync(a, readFileSync(CLAUDE))
+    const again = await readDirectLog(a, 'codex', { limit: 1000 })
+    assert.match(again.epoch ?? '', EPOCH_RE)
+    assert.notEqual(again.epoch, pa.epoch)
   })
 })

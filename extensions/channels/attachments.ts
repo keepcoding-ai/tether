@@ -219,6 +219,12 @@ export function refusalText(why: FileRefusal, name: string, extra: { size?: numb
   }
 }
 
+/** The room's warning in a conversation of two (the Direto): only the agent gets the paths. */
+export function pairRoomNote(n: number, max: number = ATTACH_MAX_PER_SAY): string {
+  if (n <= 0) return ''
+  return n === 1 ? 'O agente poderá ler este arquivo.' : `O agente poderá ler estes arquivos. · ${n} de ${max}`
+}
+
 /** The room's warning while the box holds files, and the count when there is more than one. */
 export function roomNote(n: number, max: number = ATTACH_MAX_PER_SAY): string {
   if (n <= 0) return ''

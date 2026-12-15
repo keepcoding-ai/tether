@@ -10,7 +10,7 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DETAIL_MAX } from '../../src/agents/direct-log-parse.ts'
 import { claudeLine } from '../../src/agents/direct-log-claude.ts'
-import { readDirectLog, readDirectTail, type DirectCarry, type DirectEvent } from '../../src/agents/direct-log.ts'
+import { POS_PER_LINE, readDirectLog, readDirectTail, type DirectCarry, type DirectEvent } from '../../src/agents/direct-log.ts'
 import { findSoulTranscript, SOUL_REMOTE_FORMAT, soulAdapter } from '../../src/agents/soul.ts'
 
 const FIX = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'fixtures', 'direct-log')
@@ -144,6 +144,11 @@ describe('the tail of a message written in pieces', () => {
     const t3 = await readDirectTail(f, 'claude', t2.offset, { carry: t2.carry as DirectCarry })
     assert.deepEqual(told(t3.events), ['[end] agent: Build arrumado.\n\nO lint também passou.', '[start] activity: Mensagem de regente: bom trabalho; agora abre o PR'])
     assert.equal(t3.events[0]!.id, 'a-05', 'the same id: the face replaces what it showed')
+    assert.equal(t3.events[0]!.pos, t1.events[0]!.pos, 'the same pos: the carry keeps the head of the message that grows')
+    assert.equal(t3.events[0]!.pos, start * POS_PER_LINE, 'the place of its first line')
+    const page = (await readDirectLog(f, 'claude', { limit: 1000 })).events
+    assert.equal(page.find((e) => e.id === 'a-05')!.pos, t1.events[0]!.pos, 'a page gives the joined message the same pos')
+    assert.ok(t3.events[1]!.pos > t3.events[0]!.pos)
     assert.equal(t3.carry, undefined, 'an activity closed the message')
   })
 

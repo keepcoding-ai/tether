@@ -10,7 +10,7 @@
 // On a phone (under 768 px) one thing takes the screen at a time: the list, then the conversation, with a way back (the
 // system's back gesture included). From the tablet on, the list stays at the left and what is open at the right.
 //
-// A Direto opens the app's own face of the conversation over the portal's lines (direct-afar.ts) and exists only while on
+// A Direto opens the channel's own view over the conversation (the same chat as the PC's), fed by the portal's lines (direct-afar.ts), and exists only while on
 // screen. A room opens the channel's view the web already has (extensions/channels/renderer, host.ts, talk-view.ts,
 // channel-afar.ts), unchanged; its house (the marks, the pages) starts with the first room opened in a session. The
 // Regency's tree is never read. Nothing of the house is kept on the device.
@@ -40,7 +40,8 @@ import { NOTES_TEXT, noteSub, rowsOfList } from './notes-rules.ts'
 import { mountNote, mountPreview } from './notes-view.ts'
 import { PROCS_TEXT, procSub } from './procs-rules.ts'
 import { mountProc } from './procs-view.ts'
-import { mountDirect, type DirectAfar, type DirectSession } from './direct-afar.ts'
+import { mountDirect, remotePairPlace, type DirectAfar, type DirectSession } from './direct-afar.ts'
+import { createPairMount, type PairMount } from '../../../extensions/channels/renderer/pair-mount.ts'
 import { brandMark } from './brand-mark.ts'
 import { remoteFiles } from './files.ts'
 import { EVT } from '../../../src/remote/index.ts'
@@ -130,6 +131,8 @@ interface Up {
   /** The issues', boards' and efforts' lists of "Itens". */
   lists: ItemLists
   kit: RoomKit | undefined
+  /** The Diretos' views (the channel's own over a conversation of two), made when the first Direto opens. */
+  pairs: PairMount | undefined
   /** The Diretos as agents (the channel's view names and draws who speaks by them): the same array while the list is. */
   agents(): AgentRef[]
   dispose(): void
@@ -171,8 +174,6 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   let rowsBuilt = 0
   /** This page pushed a history entry for what is open (the phone's back gesture closes it). */
   let pushed = false
-  /** The texts left in the agents' boxes, while the page lives. */
-  const drafts = new Map<string, string>()
   const tier = (): 'mobile' | 'tablet' => (layout === 'phone' ? 'mobile' : 'tablet')
 
   const menu = createMenu({ sheet: () => layout === 'phone', tier })
@@ -688,7 +689,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     const place = el('div', 'bl-direct')
     dbody.replaceChildren(place)
     const direct = mountDirect(place, {
-      slot: id, session: u.session.live, drafts, onLocked: o.onLocked,
+      slot: id, session: u.session.live, onLocked: o.onLocked,
+      pairs: u.pairs ??= createPairMount(remotePairPlace((x, y, entries) => menu.open(x, y, entries as Parameters<typeof menu.open>[2]))),
       name: () => u.chats.list?.directs.find(d => d.id === id)?.name ?? '',
       listed: () => listedState(id),
     })
@@ -792,13 +794,13 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     let agentsOf: Chats | undefined
     let agents: AgentRef[] = []
     const u: Up = {
-      session, chats, lists, kit: undefined,
+      session, chats, lists, kit: undefined, pairs: undefined,
       agents: () => {
         const l = chats.list
         if (l !== agentsOf) { agentsOf = l; agents = (l?.directs ?? []).map(d => ({ id: d.id, kind: d.engine, name: d.name })) }
         return agents
       },
-      dispose: () => { sub.dispose(); subItems.dispose(); chats.dispose(); lists.dispose(); u.kit?.dispose() },
+      dispose: () => { sub.dispose(); subItems.dispose(); chats.dispose(); lists.dispose(); u.kit?.dispose(); u.pairs?.dispose() },
     }
     const sub = chats.onChange(schedule)
     const subItems = lists.onChange(schedule)

@@ -99,8 +99,10 @@ export function olderCursor(t: Timeline, floor?: number): number | undefined {
  * A new line from the `line` event. `gap`: the pane missed some (its `seq` is not the next one), so it asks the newest page again.
  * A line already held (or older than what is) changes nothing.
  */
-export function applyLine(t: Timeline, line: Line, quiet?: ReadonlySet<number>): { timeline: Timeline; added: boolean; gap: boolean } {
+export function applyLine(t: Timeline, line: Line, quiet?: ReadonlySet<number>, sparse = false): { timeline: Timeline; added: boolean; gap: boolean } {
   if (line.seq <= t.last) return { timeline: t, added: false, gap: false }
+  // Sparse keys (ChatShape.denseSeq off): the next line is any greater one, never a hole.
+  if (sparse) return { timeline: { lines: [...t.lines, line], more: t.more, last: line.seq }, added: true, gap: false }
   // `quiet`: the `seq`s of reactions heard live (they take a number but are no line of the conversation): not a hole.
   let next = t.last + 1
   while (quiet?.has(next)) next++
@@ -108,9 +110,34 @@ export function applyLine(t: Timeline, line: Line, quiet?: ReadonlySet<number>):
   return { timeline: { lines: mergeLines(t.lines, [line]), more: t.more, last: line.seq }, added: true, gap }
 }
 
+/**
+ * The held lines cut at the head when more than `max` are held: the newest `keep` stay and `more` says older ones exist (the
+ * pages bring them back). The same timeline when it is within `max`.
+ */
+export function trimmedHead(t: Timeline, max: number, keep = max): Timeline {
+  if (t.lines.length <= max) return t
+  return { lines: t.lines.slice(-Math.max(1, Math.min(keep, max))), more: true, last: t.last }
+}
+
+/**
+ * A line whose `seq` is held already, with other content (a conversation of two: the reply that grew comes again under its place):
+ * it takes the held one's place. The same timeline when the line is not held or nothing changed.
+ */
+export function replaceLine(t: Timeline, line: Line): Timeline {
+  // From the end: what grows is the newest.
+  let i = t.lines.length - 1
+  while (i >= 0 && t.lines[i]!.seq > line.seq) i--
+  if (i < 0 || t.lines[i]!.seq !== line.seq) return t
+  const had = t.lines[i]!
+  if (had.body === line.body && had.kind === line.kind && had.detail === line.detail && had.at === line.at) return t
+  const lines = [...t.lines]
+  lines[i] = line
+  return { ...t, lines }
+}
+
 // ---------- rows ----------
 
-export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner' | 'create' | 'info'
+export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner' | 'create' | 'info' | 'activity'
 
 export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
   switch (type) {
@@ -122,6 +149,7 @@ export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
     case 'close': return 'close'
     case 'reopen': return 'reopen'
     case 'create': return 'create'
+    case 'activity': return 'activity'
     case 'owner-ended': case 'owner-changed': return 'owner'
     default: return 'info'
   }
@@ -180,7 +208,7 @@ export interface SayRow {
   continued: boolean
 }
 
-export interface NoticeRow { kind: 'notice'; seq: number; at: string; time: string; glyph: NoticeGlyph; text: string }
+export interface NoticeRow { kind: 'notice'; seq: number; at: string; time: string; glyph: NoticeGlyph; text: string; /** An activity's longer text (its title). */ detail?: string }
 export interface DayRow { kind: 'day'; key: string; label: string }
 /** "novas para você · 14:05": drawn right before the first unseen line addressed to the person (the orange line of the conversation). */
 export interface UnseenRow { kind: 'unseen'; seq: number; label: string }
@@ -281,7 +309,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {
-      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator) })
+      rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator), ...(l.detail ? { detail: l.detail } : {}) })
       prev = undefined
       continue
     }

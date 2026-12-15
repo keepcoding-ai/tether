@@ -150,7 +150,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
   const roomRow = (): string => `.bl-row[data-key="room:${channelId}"]`
   /** What the conversation of the Direto shows now, row by row. */
   const bubbles = (): Promise<{ kind: string; text: string }[]> => page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('.bl-direct .fa-dr-row, .bl-direct .fa-dr-act')].map((r) => ({ kind: r.className.replace('fa-dr-row ', ''), text: r.textContent ?? '' })))
+    [...document.querySelectorAll<HTMLElement>('.bl-direct .ch-msgs > :is(.ch-msg, .ch-sys)')].map((r) => ({ kind: r.classList.contains('ch-sys') ? 'activity' : r.classList.contains('ch-me') ? 'me' : 'agent', text: r.textContent ?? '' })))
   /** The readers of the slot's Direto at tetherd, as the app's own open counts them (its open and close leave the count as it was). */
   const readersAtTetherd = async (): Promise<number> => {
     const opened = await ext(app, 'direct.open', { slot: slotId }, 'for-agents')
@@ -176,19 +176,19 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
   }
   /** Writes in the Direto's box and sends, again while the agent's pane is still taking the last message in ("busy"). */
   const sendDirect = async (said: string): Promise<void> => {
-    await page.fill('.bl-direct .fa-dr-box', said)
+    await page.fill('.bl-direct textarea.ch-field', said)
     for (const end = Date.now() + 20_000; ; ) {
-      await page.click('.bl-direct .fa-dr-send')
+      await page.click('.bl-direct .ch-send')
       const done = await eventually(async () => {
-        if ((await page.inputValue('.bl-direct .fa-dr-box')) === '') return 'sent'
-        if (await page.isVisible('.bl-direct .fa-dr-note')) return 'refused'
+        if ((await page.inputValue('.bl-direct textarea.ch-field')) === '') return 'sent'
+        if (await page.isVisible('.bl-direct .ch-say-error')) return 'refused'
         return undefined
       }, 15_000, `an answer to the send of "${said}"`)
       if (done === 'sent') return
       // A refusal keeps the text in the box, with the reason under it.
-      assert.equal(await page.inputValue('.bl-direct .fa-dr-box'), said, 'the text stays on a refusal')
-      assert.ok((await text('.bl-direct .fa-dr-note')).length > 0)
-      if (Date.now() > end) throw new Error(`never sent: ${await text('.bl-direct .fa-dr-note')}\n${logs.slice(-20).join('\n')}`)
+      assert.equal(await page.inputValue('.bl-direct textarea.ch-field'), said, 'the text stays on a refusal')
+      assert.ok((await text('.bl-direct .ch-say-error')).length > 0)
+      if (Date.now() > end) throw new Error(`never sent: ${await text('.bl-direct .ch-say-error')}\n${logs.slice(-20).join('\n')}`)
       await sleep(500)
     }
   }
@@ -337,7 +337,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
 
   test('390 px: o Direto abre na tela inteira com os eventos da conversa, e uma fala nova do agente chega sozinha', async () => {
     await page.click(directRow())
-    await page.waitForSelector('.bl[data-pane="detail"] .bl-direct .fa-dr-row', { timeout: 20_000 })
+    await page.waitForSelector('.bl[data-pane="detail"] .bl-direct .ch-msg', { timeout: 20_000 })
     assert.equal(await page.isVisible('.bl-side'), false, 'one thing on screen at a time')
     assert.equal(await page.isVisible('.bl-top'), false)
     assert.equal(await text('.bl-dt'), 'conferente')
@@ -345,7 +345,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     assert.ok(first.some((b) => b.kind === 'me') && first.some((b) => b.kind === 'agent'), `the person's and the agent's lines: ${JSON.stringify(first.slice(0, 4))}`)
     assert.equal(await readersAtTetherd(), 1, 'the Direto is open at tetherd for this device')
     // The newest is at the foot, on screen.
-    const last = page.locator('.bl-direct .fa-dr-list > :is(.fa-dr-row, .fa-dr-act)').last()
+    const last = page.locator('.bl-direct .ch-msgs > :is(.ch-msg, .ch-sys)').last()
     await eventually(async () => {
       const box = await last.boundingBox()
       return box !== null && box.y + box.height <= 844
@@ -366,19 +366,19 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('olá do celular')), 15_000, 'the text in the conversation, as the person\'s')
 
     await sendDirect('pergunta: qual cor?')
-    await page.waitForSelector('.bl-direct .fa-dr-card:not([hidden]) .fa-dr-opt', { timeout: 20_000 })
-    assert.match(await text('.bl-direct .fa-dr-card-title'), /Qual cor/)
-    const opts = await page.locator('.bl-direct .fa-dr-opt').allTextContents()
+    await page.waitForSelector('.bl-direct .ch-pcard:not([hidden]) .ch-pcard-opt', { timeout: 20_000 })
+    assert.match(await text('.bl-direct .ch-pcard-title'), /Qual cor/)
+    const opts = await page.locator('.bl-direct .ch-pcard-opt').allTextContents()
     assert.ok(opts.some((o) => /Azul/.test(o)) && opts.some((o) => /Verde/.test(o)), opts.join(' | '))
     // "pensando…" never covers a question: the card is what the person sees.
-    assert.equal(await page.isVisible('.bl-think'), false)
+    assert.equal(await page.isVisible('.bl-direct .ch-thinking.on'), false)
     // A finger's target: 44 px.
-    const box = await page.locator('.bl-direct .fa-dr-opt').first().boundingBox()
+    const box = await page.locator('.bl-direct .ch-pcard-opt').first().boundingBox()
     assert.ok(box !== null && box.height >= 44, `the option is ${box?.height} px tall`)
     await shot('390-3-cartao')
-    await page.locator('.bl-direct .fa-dr-opt', { hasText: 'Verde' }).click()
+    await page.locator('.bl-direct .ch-pcard-opt', { hasText: 'Verde' }).click()
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'agent' && b.text.includes('Verde')), 20_000, 'the choice, said by the agent')
-    await eventually(async () => !(await page.isVisible('.bl-direct .fa-dr-card')), 10_000, 'the card gone')
+    await eventually(async () => !(await page.isVisible('.bl-direct .ch-pcard')), 10_000, 'the card gone')
     // The tap answered the card on the agent's own screen: the PC's terminal shows the choice, and the card is gone there too.
     await eventually(async () => /escolheu Verde/.test(await terminal()), 10_000, 'the choice on the terminal')
     assert.doesNotMatch(await terminal(), /Enter to select/)
@@ -476,7 +476,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('1024-1-conversas')
 
     await page.click(directRow())
-    await page.waitForSelector('.bl-direct .fa-dr-row', { timeout: 20_000 })
+    await page.waitForSelector('.bl-direct .ch-msg', { timeout: 20_000 })
     const side = await page.locator('.bl-side').boundingBox()
     const main = await page.locator('.bl-main').boundingBox()
     assert.ok(side && main && side.width >= 280 && side.x + side.width <= main.x + 1 && main.x + main.width <= 1024, `side ${JSON.stringify(side)} main ${JSON.stringify(main)}`)
@@ -520,7 +520,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await page.waitForSelector('.bl[data-layout="tablet"]', { timeout: 10_000 })
     await page.click('.bl-tab[data-tab="chats"]')
     await page.click(directRow())
-    await page.waitForSelector('.bl-main .bl-direct .fa-dr-row', { timeout: 20_000 })
+    await page.waitForSelector('.bl-main .bl-direct .ch-msg', { timeout: 20_000 })
     assert.equal(await page.isVisible('.bl-side'), true, 'the list stays at the left')
     const turns = await turnsOnTerminal()
     await sendDirect('agora do tablet')
@@ -530,14 +530,14 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('agora do tablet')), 15_000, 'the text in the conversation')
 
     await sendDirect('pergunta: e no tablet?')
-    await page.waitForSelector('.bl-main .bl-direct .fa-dr-card:not([hidden]) .fa-dr-opt', { timeout: 20_000 })
-    const box = await page.locator('.bl-direct .fa-dr-opt').first().boundingBox()
+    await page.waitForSelector('.bl-main .bl-direct .ch-pcard:not([hidden]) .ch-pcard-opt', { timeout: 20_000 })
+    const box = await page.locator('.bl-direct .ch-pcard-opt').first().boundingBox()
     assert.ok(box !== null && box.height >= 44, `the option is ${box?.height} px tall`)
     await shot('1024-5-cartao')
-    await page.locator('.bl-direct .fa-dr-opt', { hasText: 'Azul' }).click()
+    await page.locator('.bl-direct .ch-pcard-opt', { hasText: 'Azul' }).click()
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'agent' && b.text.includes('Azul')), 20_000, 'the choice, said by the agent')
     await eventually(async () => /escolheu Azul/.test(await terminal()), 10_000, 'the choice on the terminal')
-    await eventually(async () => !(await page.isVisible('.bl-direct .fa-dr-card')), 10_000, 'the card gone')
+    await eventually(async () => !(await page.isVisible('.bl-direct .ch-pcard')), 10_000, 'the card gone')
     await shot('1024-6-respondido')
   })
 

@@ -76,8 +76,20 @@ export function undoPlan(act: BatchAct, doneIds: readonly string[]): UndoPlan {
   return act === 'remove' ? { kind: 'join', ids: [...doneIds] } : { kind: 'act', act: INVERSE[act], ids: [...doneIds] }
 }
 
-/** The count line of the bar. */
-export const selectedLabel = (n: number): string => (n === 0 ? 'Nenhum selecionado' : `${n} selecionado${n > 1 ? 's' : ''}`)
+/** The count in the box's head while the selection mode is on. */
+export const selectedLabel = (n: number): string => (n === 0 ? 'Nenhum marcado' : `${n} marcado${n > 1 ? 's' : ''}`)
+
+/** The icon of each batch action (the head draws them icon only; the label is the button's name and tip). */
+export const BATCH_ICON: Record<BatchAct, 'ear-slash' | 'ear' | 'speaker-slash' | 'speaker-high' | 'user-minus'> = {
+  deafen: 'ear-slash', undeafen: 'ear', mute: 'speaker-slash', unmute: 'speaker-high', remove: 'user-minus',
+}
+export const NOTHING_MARKED = 'Marque um membro primeiro'
+
+/** The actions of the head with nothing marked yet: the same row of buttons, all of them out of reach, so the head does not jump. */
+export function idleBatchActions(canDeafen: boolean): BatchAction[] {
+  const acts: BatchAct[] = [...(canDeafen ? ['deafen' as const] : []), 'mute', 'remove']
+  return acts.map(act => ({ act, label: BATCH_LABEL[act], ids: [], count: null, ...(act === 'remove' ? { danger: true } : {}), disabled: true, why: NOTHING_MARKED }))
+}
 
 /** The list's heading: "N membros". */
 export const membersHeading = (n: number): string => `${n} ${n === 1 ? 'membro' : 'membros'}`
@@ -135,9 +147,13 @@ export function zoneOf(hit: { cli: boolean; identity: boolean; bar: boolean }): 
   return hit.cli ? 'cli' : hit.identity ? 'identity' : hit.bar ? 'bar' : 'blank'
 }
 
-/** The click: the icon ticks, the identity opens (never "Você"), the blank does nothing, the bar's buttons act alone. No modifier changes it. */
-export function clickGesture(zone: RowZone, me: boolean): RowGesture {
+/**
+ * The click: the icon ticks (and turns the selection mode on), the identity opens (never "Você"), the blank does nothing, the bar's
+ * buttons act alone. In the selection mode the whole row ticks, the bar still acts alone. No modifier changes it.
+ */
+export function clickGesture(zone: RowZone, me: boolean, mode = false): RowGesture {
   if (me) return 'none'
+  if (mode) return zone === 'bar' ? 'none' : 'toggle'
   return zone === 'cli' ? 'toggle' : zone === 'identity' ? 'open' : 'none'
 }
 

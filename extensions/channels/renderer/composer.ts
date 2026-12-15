@@ -732,7 +732,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     done()
     if (failed) {
       box?.unsend()
-      error.textContent = `Não consegui enviar: ${failed.message}`
+      // A refusal in the host's own words (a conversation of two: "o agente está ocupado") is shown as it is.
+      error.textContent = (failed as { refusal?: unknown }).refusal === true ? failed.message : `Não consegui enviar: ${failed.message}`
       error.hidden = false
     } else {
       if (typed !== '') opts.sent?.(typed)

@@ -7,8 +7,7 @@
 //   app.css     one sheet, in this order: the app's tokens (app/renderer/tokens.css) and its 12 hues (app/shared/palette.ts),
 //               the client's own screens (app.css), what the shared screen takes from the app's sheet (shell.css), the
 //               tether's select (app/renderer/select.css), the shared screen's own two sheets as they are (channels.css, regency.css), xterm's sheet, and the Regency's
-//               casing on the web (regency.css), the Direto's face (extensions/for-agents/renderer/direct.css) and the
-//               pocket app's shell (bolso.css). The Regency's sheets stay: the channel's view on the web is sized by them.
+//               casing on the web (regency.css) and the pocket app's shell (bolso.css). The Regency's sheets stay: the channel's view on the web is sized by them.
 //   index.html  the template with the relay written into <meta name="tether-relay"> and the CSP's connect-src
 //   manifest.webmanifest, icons/, apple-touch-icon*.png and favicon.ico at the root  what makes it installable (icons.mjs draws them)
 //   splash/     the launch screens of iPhone and iPad, one PNG per device and orientation, linked from index.html; not in the
@@ -81,8 +80,7 @@ const SHEETS = [
   // The terminal's own sheet (the screen of "Espiar"); the web's casing of it comes after, in regency.css.
   join(repoRoot, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
   join(here, 'regency.css'),
-  // The Direto's face (the app's own sheet), then the pocket app's shell, which has the last word.
-  join(repoRoot, 'extensions', 'for-agents', 'renderer', 'direct.css'),
+  // The pocket app's shell, which has the last word (the Direto is the channel's view, sized by channels.css).
   join(here, 'bolso.css'),
   join(here, 'qr.css'),
 ]

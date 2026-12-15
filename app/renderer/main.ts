@@ -1661,19 +1661,29 @@ function popupEscPlace(target: EventTarget | null): PopupEscInput['at'] {
   return el.closest('.xterm, input, textarea, select, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .cm-editor') ? 'content' : 'chrome'
 }
 
+/**
+ * Makes `panel` the active one of its group. Already active there, only its group is activated: dockview's setActive on the active
+ * panel takes its content out of the DOM and puts it back, and Chromium resets the scroll of everything inside it to the top.
+ */
+function activateKeepingScroll(panel: IDockviewPanel | undefined): void {
+  if (!panel) return
+  if (panel.group.activePanel === panel) panel.group.api.setActive()
+  else panel.api.setActive()
+}
+
 /** Shows a place again. Unlike revealPane, it never starts an ended agent. */
 function goBackTo(to: Destination): void {
   if (to.pane !== undefined && peekCard?.paneId === to.pane) peekCard.close({ restoreFocus: false })
   setFocusedPad(undefined)
   if (to.desk !== desks.activeDeskId) desks.switchTo(to.desk)
-  if (to.deskPane !== undefined) desks.getPanel(to.deskPane)?.api.setActive()
+  if (to.deskPane !== undefined) activateKeepingScroll(desks.getPanel(to.deskPane))
   const pane = to.pane
   if (pane === undefined) return
   const pad = to.in === 'pad' ? framePadOf(pane) : undefined
   if (pad) {
     sidebars?.render() // a panel pad shows the pane that just became active
     sidebars?.open(pad.padId, false)
-    pad.desk.getPanel(pane)?.api.setActive()
+    activateKeepingScroll(pad.desk.getPanel(pane))
     setFocusedPad(pad)
   }
   // After the frames the desk switch asked for: this focus is the last one.
