@@ -10,6 +10,7 @@ import { CLOSE, evtByCode, opByName, RES_STATUS, relayUrlAllowed, selfTest } fro
 import { parseWaiting, waitedFor, type WaitingList } from './attention.ts'
 import { h, mount } from './dom.ts'
 import { entryPlan, type EntryEnv } from './entry-rules.ts'
+import { copyOffered } from './qr-rules.ts'
 import { browserLocks, holdHouse, type HouseLock } from './house-lock.ts'
 import { connect, type Ended, type Live } from './live.ts'
 import { pair, type PairInput } from './pair.ts'
@@ -198,13 +199,13 @@ function render(): void {
   const v = view
   switch (v.s) {
     case 'pair': {
-      mount(root, pairScreen({ plan: entryPlan(entryEnv(), v.notice), language: navigator.language, ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }) }))
+      mount(root, pairScreen({ plan: entryPlan(entryEnv(), v.notice), language: navigator.language, ...(v.notice ? { notice: v.notice } : {}), ...(v.value ? { value: v.value } : {}), onSubmit: (code) => void startPair({ code }), onQr: (qrFragment) => void startPair({ qrFragment }) }))
       window.scrollTo(0, 0)
       // The field takes the focus only to mend a code just typed: on arrival the keyboard would cover the page.
       if (v.notice === 'bad-code') root.querySelector<HTMLInputElement>('#pair-code')?.focus()
       return
     }
-    case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas } : {})); return
+    case 'pair-wait': mount(root, pairWaitScreen(v.sas !== undefined ? { sas: v.sas, canCopy: copyOffered(entryEnv()) } : {})); return
     case 'pair-failed': mount(root, pairFailedScreen(v.kind, () => show({ s: 'pair' }))); return
     case 'connecting': mount(root, connectingScreen()); return
     case 'list':
