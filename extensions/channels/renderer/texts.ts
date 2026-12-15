@@ -731,9 +731,9 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
-  // A column a host holds is a toggle (checked); the pane's own members open in the box (a plain row that opens it). Always there
+  // The members' box is a toggle (checked) wherever the view draws it; the remote's own count opens the rich box. Always there
   // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
-  rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
+  rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'users', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
   rows.push({ id: 'find', icon: 'magnifying-glass', label: FIND_TEXT.label, hint: 'Ctrl+F', ...(view.findOpen !== undefined ? { checked: view.findOpen } : {}) })
   if ((view.pins ?? 0) > 0) rows.push({ id: 'pins', icon: 'push-pin', label: PIN_TEXT.row(view.pins!), tip: PIN_TEXT.btnAria(view.pins!) })
