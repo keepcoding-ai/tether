@@ -58,7 +58,7 @@ describe('the web bundle of the Regency', () => {
     assert.equal(app.refusal, undefined)
     // The published app.js carries the pocket app's shell over the session's source, with the app's own screens of the Direto
     // and of the channel, and never the bench's made-up house.
-    for (const piece of ['remote/web/src/bolso.ts', 'remote/web/src/chats.ts', 'remote/web/src/direct-afar.ts', 'remote/web/src/source.ts', 'extensions/for-agents/renderer/direct-face.ts', 'extensions/channels/renderer/channel-pane.ts']) {
+    for (const piece of ['remote/web/src/bolso.ts', 'remote/web/src/chats.ts', 'remote/web/src/direct-afar.ts', 'remote/web/src/source.ts', 'extensions/channels/renderer/pair-host.ts', 'extensions/for-agents/renderer/direct-source.ts', 'extensions/channels/renderer/channel-pane.ts']) {
       assert.ok(has(app, piece), `app.js holds ${piece}`)
     }
     // The Regency left the published app: neither its casing nor its pane, nor "Espiar" (the bench page still draws them).
