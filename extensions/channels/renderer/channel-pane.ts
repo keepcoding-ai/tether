@@ -4305,7 +4305,7 @@ export function createChannelViews(host: ChannelHost) {
       // channel's only where the host can open it (the app); this one's only up to its last line.
       const known = channelList().filter(c => c.id === this.channelId || tabs)
       const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number }; bit?: true }> = [
-        // Another extension's bits come first: on a tie of place they win (embed.ts SpeechBitProvider).
+        // Another extension's bits come first: on a tie of place they win (app/renderer/link-bits.ts).
         ...(p.closest('a') ? [] : host.bits?.find(text) ?? []).map(r => ({ start: r.start, end: r.end, name: '', bit: true as const })),
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),

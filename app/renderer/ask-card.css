@@ -54,3 +54,7 @@ button.ask-who:hover .aid-name { text-decoration: underline; }
   .ask-card { animation: ask-in 140ms ease-out; }
 }
 @keyframes ask-in { from { opacity: 0; } to { opacity: 1; } }
+/* The links in a card's texts (ui.links.linkify): the accent, underlined under the pointer; a quote of an extension (an issue) draws itself. */
+:where(.ask-card, .ask-dlg) a.tether-link:not(.tether-link-inert) { color: var(--accent); cursor: pointer; text-decoration: none; border-radius: 3px; }
+:where(.ask-card, .ask-dlg) a.tether-link:not(.tether-link-inert):hover { text-decoration: underline; text-underline-offset: 2px; }
+:where(.ask-card, .ask-dlg) a.tether-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

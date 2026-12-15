@@ -296,7 +296,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const wfWrites = client.onWorkflowsChanged(() => { names.invalidate(); if (wlive.size > 0) void names.refresh() })
   const wfSeen = client.onSeen(() => { names.invalidate() })
   const chips = new WorkflowChips(names, pageEnv(), { open: (id) => { ui.links.follow({ kind: 'workflow', id }) } })
-  const chipsHandle = channelEmbeds.provideSpeechBits(chips)
+  const chipsHandle = ui.links.provideBits(chips)
   ui.test.expose('workflowPane', (id: string) => { const p = wlive.get(id); return p instanceof WorkflowPane ? p.snapshot() : undefined })
 
   /** Brings the item into view in the pane: now when the pane is alive, else when it is born. */
@@ -347,7 +347,7 @@ export function activate(ui: TetherUi): Disposable[] {
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
-  const quotesHandle = channelEmbeds.provideSpeechBits(quotes)
+  const quotesHandle = ui.links.provideBits(quotes)
 
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
   const chooserHost: ChooserHost = {

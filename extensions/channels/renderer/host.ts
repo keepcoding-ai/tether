@@ -60,7 +60,7 @@ export interface ChannelHostStrips {
   onDidChange(channelId: string, listener: () => void): HostDisposable
 }
 
-/** The bits other extensions draw inside speeches (embed.ts `provideSpeechBits`): the app's host only; a remote host draws none. */
+/** The bits other extensions draw inside speeches (the core's `ui.links.provideBits`, app/renderer/link-bits.ts): the app's host only; a remote host draws none. */
 export interface ChannelHostBits {
   find(text: string): ReadonlyArray<{ start: number; end: number }>
   draw(token: string, slot: HTMLElement): boolean
