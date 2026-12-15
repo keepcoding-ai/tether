@@ -154,6 +154,6 @@
 .rg[data-tier="mobile"] .rr-way[data-way="qr"] .rr-way-v { flex-basis: 100%; justify-content: center; }
 .rg[data-tier="mobile"] .rr-qr { width: min(240px, 70vw); height: min(240px, 70vw); }
 .rg[data-tier="mobile"] .rr-way-n { width: auto; }
-/* The wide tier: a reading width instead of stretching. */
-.rg[data-tier="wide"] .rr-dev { max-width: 760px; }
+/* A fixed reading column (the whole "Aparelhos" screen), centred in the space; narrower windows keep filling the width. */
+.rr-dev { width: 100%; max-width: 680px; margin-inline: auto; }
 .rr-screen { height: 100%; overflow: auto; }
