@@ -63,6 +63,19 @@ export function oklchToLinear({ l: L, c: C, h }: Oklch): [number, number, number
   return lin.map(v => Math.min(1, Math.max(0, v))) as [number, number, number]
 }
 
+/** Linear sRGB channel → gamma-encoded sRGB channel, clamped to 0..1. */
+function srgbEncode(v: number): number {
+  const c = Math.min(1, Math.max(0, v))
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
+}
+
+/** OKLCH → `#rrggbb` (gamut-clipped, gamma-encoded sRGB). */
+export function oklchHex(c: Oklch): string {
+  return '#' + oklchToLinear(c)
+    .map(v => Math.round(srgbEncode(v) * 255).toString(16).padStart(2, '0'))
+    .join('')
+}
+
 /** WCAG relative luminance of linear sRGB. */
 export const luminance = ([r, g, b]: readonly [number, number, number]): number => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
@@ -118,6 +131,11 @@ export function hueColors(name: HueName, scheme: ColorScheme): HueColors {
     textRatio = contrast(oklchLuminance(text), bg)
   }
   return { fill, foreground, text, deep, fillRatio, textRatio }
+}
+
+/** The active segment's real fill (the value `schemeVars` writes to --x-{hue}) as `#rrggbb`. */
+export function hueHex(name: HueName, scheme: ColorScheme): string {
+  return oklchHex(hueColors(name, scheme).fill)
 }
 
 /**
