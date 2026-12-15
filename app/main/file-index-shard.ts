@@ -10,11 +10,14 @@ import { SearchCache } from './vscode-raw-search.ts'
 /** One slice of the list with its session cache. Pure and synchronous: the unit tests drive it without threads. */
 export class Shard {
   private readonly entries: FileEntry[]
-  private readonly cache = new SearchCache<FileEntry>()
+  private cache = new SearchCache<FileEntry>()
 
   constructor(rels: readonly string[]) {
     this.entries = rels.map(fileEntry)
   }
+
+  /** The slice stays, what its searches cached goes. */
+  rest(): void { this.cache = new SearchCache<FileEntry>() }
 
   /** The slice's best `max` paths for the query, best first, and how many candidates it had. */
   top(query: string, max: number): { rels: string[]; matched: number } {
@@ -34,6 +37,7 @@ export function slices<T>(list: readonly T[], n: number): T[][] {
 export type ShardRequest =
   | { op: 'load'; sid: number; rels: string[] }
   | { op: 'drop'; sid: number }
+  | { op: 'rest' }
   | { op: 'search'; job: number; sid: number; query: string; max: number; seq: number }
 export type ShardReply = { job: number; rels?: string[]; stale?: true }
 
@@ -86,6 +90,11 @@ export class ShardPool {
 
   drop(sid: number): void {
     for (const w of this.workers) w.postMessage({ op: 'drop', sid } satisfies ShardRequest)
+  }
+
+  /** Every list held stays, without its search cache. */
+  rest(): void {
+    for (const w of this.workers) w.postMessage({ op: 'rest' } satisfies ShardRequest)
   }
 
   /** Every shard's top, concatenated; STALE when a newer search arrived (or a shard went away) before they all answered. */
