@@ -2,6 +2,8 @@
 // The for-agents extension gives one on the PC (over the daemon's `direct.*`), the remote web client one on the phone (over the
 // portal's lines); pair-host.ts makes of them a ChannelHost, and the channel's view is the screen of both.
 
+import type { FileSource } from '../attachments.ts'
+
 export interface PairDisposable { dispose(): void }
 
 /** A line of the conversation. */
@@ -38,8 +40,11 @@ export interface PairSource {
   open(): Promise<{ degraded?: boolean }>
   newest(limit: number): Promise<PairPage>
   before(pos: number, limit: number): Promise<PairPage>
-  /** Rejects with an Error whose message is the refusal in words (the box keeps the text). */
-  say(text: string): Promise<void>
+  /**
+   * Rejects with an Error whose message is the refusal in words (the box keeps the text). `files`: what the box attached (only
+   * where the host attaches, pairHost's `attach`); the other one gets their paths after the text.
+   */
+  say(text: string, files?: readonly FileSource[]): Promise<void>
   /** New lines, or lines that grew (the same `pos` again: it replaces). */
   onLines(listener: (lines: PairLine[]) => void): PairDisposable
   /** The conversation started over (another session, /clear, the connection back): what is held goes, the page is read again. */

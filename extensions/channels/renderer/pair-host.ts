@@ -6,6 +6,7 @@
 //
 // Cost: one entry per conversation on screen (a source is added while its view lives); the events go to the view's single
 // listener per name, so a line is one call per view of its channel.
+import type { FileSource } from '../attachments.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import type { Line } from '../rules.ts'
 import type { ChannelHost, ChannelHostPair, ChatShape, HostDisposable } from './host.ts'
@@ -52,7 +53,12 @@ interface Held { source: PairSource; degraded: boolean; opened: Promise<void> | 
 
 const NOTHING: HostDisposable = { dispose() {} }
 
-export function pairHost(place: PairPlace): PairHost {
+export interface PairHostOptions {
+  /** The box attaches files (the place's `files`), and `say` hands them to the source. Absent: no clip. */
+  attach?: boolean
+}
+
+export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost {
   const held = new Map<string, Held>()
   const lineListeners = new Set<(ev: { channelId: string; line: Line }) => void>()
   const resetListeners = new Set<(ev: { channelId: string }) => void>()
@@ -103,6 +109,7 @@ export function pairHost(place: PairPlace): PairHost {
     shape: PAIR_SHAPE,
     pair,
     talkOnly: true,
+    ...(opts.attach ? { attachTalk: true } : {}),
     request: async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
       const h = of(args.channel)
       if (name === 'members') return membersOf(h.source) as T
@@ -116,7 +123,8 @@ export function pairHost(place: PairPlace): PairHost {
       if (name === 'say') {
         const text = quotedText(typeof args.text === 'string' ? args.text : '', typeof args.quote === 'string' ? args.quote : undefined)
         // The refusal is the source's words: the box shows them as they are (no "Não consegui enviar:").
-        try { await h.source.say(text) } catch (e) { throw Object.assign(new Error((e as Error).message), { refusal: true }) }
+        const files = opts.attach && Array.isArray(args.files) ? args.files as FileSource[] : []
+        try { await (files.length > 0 ? h.source.say(text, files) : h.source.say(text)) } catch (e) { throw Object.assign(new Error((e as Error).message), { refusal: true }) }
         return {} as T
       }
       // Nothing else is asked of a conversation of two (seen, reactions…): answered as done.

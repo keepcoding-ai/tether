@@ -57,8 +57,8 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     onDidChange: marks.onDidChange,
     mount: (host, channelId, opts) => panes.mountEmbed(host, channelId, opts),
-    // The Direto's screen: one host of conversations of two for the window, made on the first one.
-    mountPair: (host, source) => (pairs ??= createPairMount(localChannelHost(ui, marks, directory.list))).mount(host, source),
+    // The Direto's screen: one host of conversations of two for the window, made on the first one; on the PC it attaches files.
+    mountPair: (host, source) => (pairs ??= createPairMount(localChannelHost(ui, marks, directory.list), { attach: true })).mount(host, source),
     openSpeech: (channel, seq) => panes.openSpeech(channel, seq),
     openWithQuote: (channel, quote) => panes.openWithQuote(channel, quote),
     peek: (channel, quote) => panes.peek(channel, quote),

@@ -5,13 +5,13 @@
 //   - on growth only the new bytes are read and sent as `direct.events`
 //   - `send` never types over the person (`with-user`), `answer` with no card is `no-request`
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DIRECT_EVENT, DirectService, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
+import { DIRECT_EVENT, DirectService, directFilesDir, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
@@ -231,6 +231,27 @@ describe('the Direto service', () => {
     assert.deepEqual(written, [])
     await assert.rejects(service.send(SLOT, '  '), /text/)
     await assert.rejects(service.send('ffffffff', 'x'), (e: { code?: string }) => e.code === 'unknown-slot')
+  })
+
+  test('send with files: copied into the Direto\'s folder, their paths typed after the text in the anexos: line', async () => {
+    const src = join(root, 'print.png')
+    writeFileSync(src, 'png')
+    const r = await service.send(SLOT, 'olha [imagem 1]', [{ path: src, name: 'Captura de tela.png' }])
+    assert.deepEqual(r, { ok: true, proven: true })
+    const copy = join(directFilesDir(root, SLOT), 'Captura de tela.png')
+    assert.equal(readFileSync(copy, 'utf8'), 'png', 'the copy lives in <home>/direct/<slot>/files')
+    assert.deepEqual(written.map((w) => w.data), [`olha [imagem 1]\nanexos:\n[imagem 1] ${copy}`, '\r'])
+    written.length = 0
+    assert.deepEqual(await service.send(SLOT, '', [{ path: src, name: 'b.png' }]), { ok: true, proven: true }, 'files alone are a speech')
+    assert.match(String(written[0]?.data), /^anexos:\n\[imagem 1\] .*b\.png$/)
+    written.length = 0
+    writeFileSync(join(root, '.env'), 'X=1')
+    assert.deepEqual(await service.send(SLOT, 'segredo', [{ path: join(root, '.env') }]), { ok: false, reason: 'secret-file', file: '.env' })
+    assert.deepEqual(written, [], 'a refused file types nothing')
+    quiet = false
+    assert.deepEqual(await service.send(SLOT, 'x', [{ path: src, name: 'c.png' }]), { ok: false, reason: 'busy' })
+    assert.equal(existsSync(join(directFilesDir(root, SLOT), 'c.png')), false, 'busy: nothing copied')
+    assert.equal(directFilesDir('H', 'a:b'), join('H', 'direct', 'a_b', 'files'), 'a slot id is a safe folder')
   })
 
   test('answer reads the screen now: no card is no-request; a card is answered as an answer', async () => {

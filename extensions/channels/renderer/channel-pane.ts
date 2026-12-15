@@ -51,7 +51,7 @@ import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSe
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
-import type { FileSource } from '../attachments.ts'
+import { pairRoomNote, type FileSource } from '../attachments.ts'
 import { createViewer, type ViewerSnapshot } from './viewer.ts'
 import { DROP_CLOSED, DROP_NO_FILE, DROP_SUB, DROP_TITLE, dragHasFiles } from './viewer-rules.ts'
 import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
@@ -360,7 +360,12 @@ export function createChannelViews(host: ChannelHost) {
   }
   const moderatorName = (): string => host.moderatorName() ?? DEFAULT_MODERATOR_NAME
   // Attaching files (A1): the host looks at the files and stages a pasted print; the daemon copies them on `say`.
-  const attach: AttachDeps = host.files
+  // A conversation without members (ChatShape.members off) warns that the other one reads them.
+  const attach: AttachDeps = has('members') ? host.files : {
+    inspect: paths => host.files.inspect(paths), pick: () => host.files.pick(), stageImage: name => host.files.stageImage(name),
+    discard: paths => host.files.discard(paths), pathOf: file => host.files.pathOf(file),
+    ...(host.files.limits ? { limits: host.files.limits } : {}), room: pairRoomNote,
+  }
   // The files of the speeches in the conversation (A2): a click opens like any file link, the right button is the file link's menu.
   const fileViews = createFileViews({
     look: paths => host.files.look(paths),

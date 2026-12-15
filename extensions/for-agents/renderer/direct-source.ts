@@ -4,6 +4,7 @@
 //
 // The lines carry the transcript's `pos` (offset × POS_PER_LINE + n, stamped by the reader): an older page is read from the
 // offset of the first line held. A refusal of `direct.send` rejects with its words, and the box keeps the text.
+import { refusalText, type FileRefusal } from '../../channels/attachments.ts'
 import type { PairCard, PairDisposable, PairLine, PairPage, PairSource } from '../../channels/renderer/pair.ts'
 import { cardOf, itemOf, type CardState, type NoteKind } from './direct-model.ts'
 import { DIRECT_TEXT as T } from './texts.ts'
@@ -55,9 +56,13 @@ export function pairLineOf(raw: unknown): PairLine | undefined {
   return { ...base, who: 'them', ...(e.kind === 'ask' ? { ask: true as const } : {}) }
 }
 
-/** The words of a refusal of `direct.send`. */
-export function sendRefusal(reason: string): { kind: NoteKind; words: string } {
+const FILE_REFUSALS: ReadonlySet<string> = new Set<FileRefusal>(['secret-file', 'too-large', 'is-folder', 'not-found', 'too-many', 'copy-failed'])
+
+/** The words of a refusal of `direct.send`; `file`: the name of the file a file's refusal is about. */
+export function sendRefusal(reason: string, file = ''): { kind: NoteKind; words: string } {
   if (reason === 'with-user' || reason === 'busy' || reason === 'unsent' || reason === 'unsupported') return { kind: reason, words: T.note[reason] }
+  // A file refused by the daemon (the box checks first, so rarely): the channel's words for it.
+  if (FILE_REFUSALS.has(reason)) { const t = refusalText(reason as FileRefusal, file); return { kind: 'failed', words: `${t.lead} ${t.rest}` } }
   return { kind: 'failed', words: T.note.failed(reason) }
 }
 
@@ -111,14 +116,16 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
     open,
     newest: async limit => { const p = await page(undefined, limit); loaded = true; return p },
     before: (pos, limit) => page(String(Math.floor(pos / POS_PER_LINE)), limit),
-    say: async text => {
-      let r: { ok?: boolean; reason?: string }
-      try { r = await deps.request<{ ok?: boolean; reason?: string }>(DIRECT_REQ.send, { slot, text }) } catch (e) {
+    say: async (text, files) => {
+      let r: { ok?: boolean; reason?: string; file?: string }
+      // The files go as the box gives them ({ path, name }): the daemon copies them and types their paths after the text.
+      const attached = files?.length ? { files: files.map(f => ({ path: f.path, ...(f.name ? { name: f.name } : {}) })) } : {}
+      try { r = await deps.request<{ ok?: boolean; reason?: string; file?: string }>(DIRECT_REQ.send, { slot, text, ...attached }) } catch (e) {
         note = 'failed'
         throw new Error(T.note.failed((e as Error).message))
       }
       if (r?.ok) { note = undefined; return }
-      const refusal = sendRefusal(r?.reason ?? 'failed')
+      const refusal = sendRefusal(r?.reason ?? 'failed', r?.file)
       note = refusal.kind
       throw new Error(refusal.words)
     },

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { lineOfPair, pairHost, PAIR_SHAPE, quotedText, type PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
 import type { PairCard, PairLine, PairPage, PairSource } from '../../extensions/channels/renderer/pair.ts'
 import type { HistoryPage } from '../../extensions/channels/renderer/view-model.ts'
+import type { FileSource } from '../../extensions/channels/attachments.ts'
 import { FakeElement, loadView, page } from './support/channel-dom.ts'
 
 const place: PairPlace = {
@@ -17,6 +18,7 @@ const place: PairPlace = {
 
 interface Fake extends PairSource {
   said: string[]
+  saidFiles: Array<readonly FileSource[] | undefined>
   refuse?: string
   closed: number
   lines(ls: PairLine[]): void
@@ -32,11 +34,11 @@ function fakeSource(page: PairPage, o: { degraded?: boolean } = {}): Fake {
   let card: PairCard | undefined
   const f: Fake = {
     id: 'direct:a1', other: { id: 'a1', name: () => 'ana' },
-    said: [], closed: 0, answered: [],
+    said: [], saidFiles: [], closed: 0, answered: [],
     open: async () => ({ degraded: o.degraded === true }),
     newest: async () => page,
     before: async () => ({ lines: [], more: false }),
-    say: async text => { if (f.refuse) throw new Error(f.refuse); f.said.push(text) },
+    say: async (text, files) => { if (f.refuse) throw new Error(f.refuse); f.said.push(text); f.saidFiles.push(files) },
     onLines: l => { lineLs.add(l); return { dispose: () => { lineLs.delete(l) } } },
     onReset: l => { resetLs.add(l); return { dispose: () => { resetLs.delete(l) } } },
     card: {
@@ -125,6 +127,22 @@ describe('pairHost: a conversation of two as a channel', () => {
     assert.equal(host.busy!.is('a1'), false, 'the card is the person\'s turn')
     assert.equal(host.pair!.card('direct:a1')?.title, 'Rodar npm test?')
     busy = false
+  })
+
+  test('files go to the source only where the host attaches (the PC); elsewhere there is no clip and none go', async () => {
+    const files: FileSource[] = [{ path: 'C:/home/channels/.staging/p.png', name: 'Captura de tela.png' }]
+    const pc = pairHost(place, { attach: true })
+    assert.equal(pc.host.attachTalk, true, 'the box has the clip')
+    const src = fakeSource(PAGE)
+    pc.add(src)
+    await pc.host.request('say', { channel: 'direct:a1', text: 'veja [imagem 1]', files })
+    assert.deepEqual([src.said.at(-1), src.saidFiles.at(-1)], ['veja [imagem 1]', files])
+    const phone = pairHost(place)
+    assert.equal(phone.host.attachTalk, undefined, 'no clip')
+    const other = fakeSource(PAGE)
+    phone.add(other)
+    await phone.host.request('say', { channel: 'direct:a1', text: 'oi', files })
+    assert.deepEqual(other.saidFiles, [undefined])
   })
 
   test('a degraded conversation reads nothing and says why', async () => {

@@ -46,6 +46,16 @@ describe('for-agents: the Direto as a conversation of two', () => {
     assert.equal(sendRefusal('weird').words, T.note.failed('weird'))
   })
 
+  test('the files of the box go with the text to direct.send; a file refused says its name', async () => {
+    const f = fake({ 'direct.send': a => (Array.isArray(a.files) && a.files.length > 1 ? { ok: false, reason: 'secret-file', file: '.env' } : { ok: true }) })
+    const s = directSource('s1', { request: f.request, name: () => 'ana' })
+    await s.say('olha [imagem 1]', [{ path: 'C:/t/.staging/x.png', name: 'Captura de tela.png' }])
+    assert.deepEqual(f.asked.at(-1), ['direct.send', { slot: 's1', text: 'olha [imagem 1]', files: [{ path: 'C:/t/.staging/x.png', name: 'Captura de tela.png' }] }])
+    await s.say('só texto')
+    assert.deepEqual(f.asked.at(-1), ['direct.send', { slot: 's1', text: 'só texto' }], 'no files, no key')
+    await assert.rejects(s.say('dois', [{ path: 'C:/a/x.txt' }, { path: 'C:/a/.env' }]), (e: Error) => /^\.env não entrou\./.test(e.message))
+  })
+
   test('the card: told by the feed, answered, read again; open and close once', async () => {
     let card: unknown = { state: 'question', card: { title: 'Qual cor?', options: [{ id: '1', label: 'Verde' }] } }
     const f = fake({ 'direct.open': () => ({}), 'direct.card': () => card, 'direct.answer': () => { card = { state: 'idle' }; return { ok: true } } })

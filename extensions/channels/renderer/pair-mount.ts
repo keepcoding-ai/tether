@@ -2,7 +2,7 @@
 // one pairHost and one set of views per place, made on the first mount, so the reading place and the draft of a conversation
 // outlive its screen (the views keep them by the source's id, as a channel's).
 import { createChannelViews, type PaneSnapshot } from './channel-pane.ts'
-import { pairHost, type PairPlace } from './pair-host.ts'
+import { pairHost, type PairHostOptions, type PairPlace } from './pair-host.ts'
 import type { PairSource } from './pair.ts'
 
 export interface MountedPair {
@@ -20,8 +20,8 @@ export interface PairMount {
   dispose(): void
 }
 
-export function createPairMount(place: PairPlace): PairMount {
-  const pair = pairHost(place)
+export function createPairMount(place: PairPlace, opts: PairHostOptions = {}): PairMount {
+  const pair = pairHost(place, opts)
   let views: ReturnType<typeof createChannelViews> | undefined
   return {
     mount: (where, source) => {
