@@ -145,8 +145,8 @@ async function closeDrawerByShortcut(page: Page): Promise<void> {
 }
 
 /** Waits for the keyboard to be in `slotId`'s terminal (focus moves a frame after the drawer opens). */
-async function expectFocus(page: Page, slotId: string): Promise<void> {
-  await page.waitForFunction(id => document.activeElement?.closest('.panel')?.getAttribute('data-slot-id') === id, slotId)
+async function expectFocus(page: Page, slotId: string, timeout?: number): Promise<void> {
+  await page.waitForFunction(id => document.activeElement?.closest('.panel')?.getAttribute('data-slot-id') === id, slotId, timeout !== undefined ? { timeout } : {})
 }
 
 test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, moves, tray, relaunch', { timeout: 300_000 }, async () => {
@@ -362,8 +362,10 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     await waitDrawer(page, false)
     // the ⚡ closes it too, and the keyboard goes back to the pane it came from
     await page.waitForFunction(() => window.__tether.drawer().open === false)
+    // The keyboard comes back a frame after the close (focusActivePane): b, the pane of the desk below.
+    await expectFocus(page, b, 2_000)
     const before = await h.focused(page)
-    assert.ok(before, 'the keyboard is in a pane of the desks')
+    assert.equal(before, b, 'the keyboard is back in the pane of the desk below')
     await page.click('#btn-drawer')
     await waitDrawer(page, true)
     await page.click('#btn-drawer')
