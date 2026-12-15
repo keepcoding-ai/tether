@@ -35,6 +35,7 @@ import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
+import { activeDeskOf, activeDeskSender } from '../shared/active-desk.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
@@ -1702,6 +1703,9 @@ function renderSystemPills(): void {
   }))
 }
 
+/** Tells main the active desk, only when it changed (a reloaded page has sent nothing yet, so it sends once). */
+const pushActiveDesk = activeDeskSender(desk => window.tether.setActiveDesk(desk))
+
 function renderStrip(): void {
   if (!strip || !desks) return
   strip.render(desks.desks, desks.activeDeskId, deskMarkOf)
@@ -1713,6 +1717,8 @@ function renderStrip(): void {
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
   const line = tinted ? deskTokensOf(tinted, !active).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
+  // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
+  pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.

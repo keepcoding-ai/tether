@@ -126,3 +126,14 @@ test('a failing import or activate (throw or timeout) is isolated; logs go to [u
   r.dispose()
   assert.deepEqual(disposed, ['last', 'good'])
 })
+
+test('loadUserExtensions gives each extension the desks feed (inert by default)', async () => {
+  const seen: unknown[] = []
+  const mod: UserExtModule = { activate: main => { seen.push(main.desks.active()) } }
+  const cand = { id: 'd', version: '1', displayName: 'd', folder: '/d', entry: '/d/main.ts' }
+  const hub = { active: () => ({ id: 'z', name: 'Z', color: null, special: true, hex: '#aaaaaa' }), onDidChangeActive: () => ({ dispose() {} }) }
+  const deps = { log() {}, stateOf: () => ({ get: () => undefined, update() {} }), importer: async () => mod }
+  await loadUserExtensions([cand], deps)
+  await loadUserExtensions([cand], { ...deps, desks: hub })
+  assert.deepEqual(seen, [undefined, { id: 'z', name: 'Z', color: null, special: true, hex: '#aaaaaa' }])
+})

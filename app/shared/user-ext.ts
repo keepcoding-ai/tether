@@ -7,6 +7,8 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'n
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { IDisposable } from './vscode-lifecycle.ts'
+import { inertUserExtDesks, type UserExtDesks } from './active-desk.ts'
+export type { ActiveDesk, UserExtDesks } from './active-desk.ts'
 
 export const USER_EXT_ID = /^[a-z0-9_-]+$/
 export const USER_EXT_ENTRIES = ['main.ts', 'main.mjs', 'main.js'] as const
@@ -124,13 +126,14 @@ export interface UserExtState {
   update(key: string, value: unknown): void
 }
 
-/** What a user extension's `activate` receives. `desks` joins it in a later slice. */
+/** What a user extension's `activate` receives. */
 export interface TetherUserExtMain {
   id: string
   /** Writes `[user:<id>] msg` to the app log. */
   log(msg: string): void
   state: UserExtState
   folder: string
+  desks: UserExtDesks
 }
 
 export interface UserExtModule {
@@ -141,6 +144,8 @@ export interface UserExtModule {
 export interface UserExtLoadDeps {
   log(msg: string): void
   stateOf(id: string): UserExtState
+  /** The active-desk feed; defaults to an inert one (no desk ever known). */
+  desks?: UserExtDesks
   /** Defaults to a dynamic import of the file's URL (a non-literal specifier, which the bundled main keeps as is). */
   importer?(entry: string): Promise<UserExtModule>
   timeoutMs?: number
@@ -168,7 +173,7 @@ export async function loadUserExtensions(list: readonly UserExtCandidate[], deps
   const result: UserExtLoadResult = { active: [], failed: [], dispose: () => {} }
   const cleanups: (() => void)[] = []
   for (const c of list) {
-    const main: TetherUserExtMain = { id: c.id, folder: c.folder, state: deps.stateOf(c.id), log: msg => deps.log(`[user:${c.id}] ${msg}`) }
+    const main: TetherUserExtMain = { id: c.id, folder: c.folder, state: deps.stateOf(c.id), desks: deps.desks ?? inertUserExtDesks, log: msg => deps.log(`[user:${c.id}] ${msg}`) }
     let mod: UserExtModule
     try { mod = await importer(c.entry) } catch (e) { result.failed.push({ id: c.id, error: `import: ${messageOf(e)}` }); continue }
     try {
