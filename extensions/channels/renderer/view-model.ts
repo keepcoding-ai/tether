@@ -466,7 +466,7 @@ export function headerOf(answer: MembersAnswer): Header {
   const mutedCount = answer.members.filter(silent).length
   const parts = [membersCount(answer.members.length), `dono: ${owner.name}`]
   if (c.closed) parts.push('encerrado')
-  return { title: `#${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(c.owner.kind === 'agent' ? { ownerId: c.owner.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
+  return { title: `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(c.owner.kind === 'agent' ? { ownerId: c.owner.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
 }
 
 /** A member that does not speak now: muted, deafened, or out of the reserved conversation (the "calados" count). */

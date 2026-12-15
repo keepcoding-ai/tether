@@ -176,6 +176,11 @@ test('members: the emblem the reader gives rides on the row; a member without on
   assert.deepEqual(worn.map(r => r.name), plain.map(r => r.name), 'order and the rest are as before')
 })
 
+test('header: a broadcast shows the `!` of its tab, never the `#`', () => {
+  assert.equal(headerOf(answer({ channel: summary({ kind: 'broadcast', name: 'todos' }) })).title, '!todos')
+  assert.equal(headerOf(answer({ channel: summary({ name: 'todos' }) })).title, '#todos')
+})
+
 test('header: title with #, count, owner, closed; the person owns: "Você"', () => {
   const h = headerOf(answer())
   assert.equal(h.title, '#obra')
