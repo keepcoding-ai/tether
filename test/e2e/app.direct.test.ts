@@ -141,6 +141,8 @@ test('the Direto face: flip the agent pane, read, send, answer a card, flip back
     // A message of the fixture transcript is on screen as a speech of the channel's view, with nothing of a channel's members.
     assert.ok(await face.locator('.ch-msg').count() > 0, 'speeches drawn')
     assert.equal(await face.locator('.ch-count, .ch-pollbtn, .ch-rx').count(), 0, 'no members, poll or reactions')
+    // Nor the members' box of a channel (its head, "Adicionar", the rows, the fold).
+    assert.equal(await face.locator('.ch-members:visible, .ch-mhead:visible, .ch-mrow:visible, .ch-fold:visible').count(), 0, 'no members\' box')
     // The face has the keyboard; the terminal under it is hidden.
     await until(() => page.evaluate(() => (document.activeElement as HTMLElement | null)?.classList.contains('ch-field') === true), 10_000, 'the box has the keyboard')
     assert.equal(await page.locator(`.panel-body.faced .panel-term`).evaluate((e) => getComputedStyle(e).visibility), 'hidden')

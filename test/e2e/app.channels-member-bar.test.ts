@@ -161,7 +161,8 @@ test('members box: each row has the action bar, the menu opens by its "⋯" and 
 
     // ---- 1. the bar on each member's row ----
     console.log('step 1')
-    await pane.locator('.ch-sub button.ch-count').click()
+    // The rich box opens by the palette's "Membros do canal…" (the pane's own members' box sits beside the conversation).
+    await page.evaluate(i => window.__tether.ext.channels.run('channels.members', { channel: i }), id)
     await picker.waitFor()
     await rowOf(a).locator('.pk-more').waitFor()
     await bars(['channels.mute', 'channels.remove', '⋯'], 'the pins and the "⋯" last')
