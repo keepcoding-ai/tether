@@ -34,7 +34,7 @@ describe('the service worker of the shell', () => {
     const files = listOf(sw)
     // The launch screens of iPhone and iPad (splash/) are published but never kept: megabytes iOS asks for by itself.
     assert.deepEqual([...files].sort(), walk(out).filter(f => f !== 'sw.js' && !f.startsWith('splash/')).sort())
-    assert.deepEqual(files, ['app.css', 'app.js', 'apple-touch-icon-precomposed.png', 'apple-touch-icon.png', 'favicon.ico', 'icons/apple-touch-icon.png', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
+    assert.deepEqual(files, ['app.css', 'app.js', 'apple-touch-icon-precomposed.png', 'apple-touch-icon.png', 'favicon.ico', 'icons/apple-touch-icon.png', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'qr.js', 'term.js'])
     assert.ok(walk(out).filter(f => f.startsWith('splash/')).length === 42, 'the launch screens are in the build')
     assert.doesNotMatch(sw, /splash/)
     for (const f of files) assert.doesNotMatch(f, /bench|^\/|\.\./)

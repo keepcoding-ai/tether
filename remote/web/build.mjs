@@ -2,6 +2,7 @@
 // One-shot esbuild build of the remote web client (no watch mode), the second browser bundle of the repository, in the
 // mold of app/build.mjs's renderer: `node remote/web/build.mjs [--relay <url>] [--out <dir>] [--release-key <pub>] [--bench]`.
 //   app.js      src/main.ts and the wire module (src/remote/), ESM for the browser, no source map
+//   qr.js       the QR decoder of Safari on iOS (src/qr-decode.ts, jsQR), loaded by app.js only when "Ler o QR" is tapped
 //   term.js     the terminal of "Espiar" (src/peek-term.ts, xterm.js), loaded by app.js only when a peek opens
 //   app.css     one sheet, in this order: the app's tokens (app/renderer/tokens.css) and its 12 hues (app/shared/palette.ts),
 //               the client's own screens (app.css), what the shared screen takes from the app's sheet (shell.css), the
@@ -83,6 +84,7 @@ const SHEETS = [
   // The Direto's face (the app's own sheet), then the pocket app's shell, which has the last word.
   join(repoRoot, 'extensions', 'for-agents', 'renderer', 'direct.css'),
   join(here, 'bolso.css'),
+  join(here, 'qr.css'),
 ]
 const css = SHEETS.map((p) => (p === undefined ? paletteCss() : readFileSync(p, 'utf8'))).join('\n')
 // The page's CSP has no `img-src data:` and no font or sheet from elsewhere: a sheet that asks for one would break silently.
@@ -91,6 +93,8 @@ if (/@import\b|url\(/i.test(css)) fail('app.css pede um recurso (@import ou url(
 const app = await script(join(here, 'src', 'main.ts'), 'app.js')
 // The terminal of "Espiar": its own script, which app.js imports only when a peek opens (src/peek-view.ts).
 const term = await script(join(here, 'src', 'peek-term.ts'), 'term.js', undefined, { terminal: true })
+// The QR decoder of Safari on iOS (jsQR, vendor/jsqr): its own script, which app.js imports only when "Ler o QR" is tapped.
+const qr = await script(join(here, 'src', 'qr-decode.ts'), 'qr.js', undefined, { minify: true })
 writeFileSync(join(out, 'app.css'), css)
 const html = readFileSync(join(here, 'index.html'), 'utf8').replaceAll('%CONNECT_SRC%', origin).replaceAll('%RELAY%', origin).replace('%STARTUP_IMAGES%', startupLinks())
 if (html.includes('%')) fail('index.html com marcador sem valor')
@@ -99,7 +103,7 @@ writeFileSync(join(out, 'index.html'), html)
 // The installable shell: the manifest, the icons, and the service worker that keeps exactly these files (and the ones above)
 // under a version that is the hash of their bytes. sw.js is not in its own list: the browser fetches it by itself, from the
 // network, to see whether there is a new version.
-const shell = new Map([['index.html', html], ['app.js', app.js], ['term.js', term.js], ['app.css', css], ['manifest.webmanifest', readFileSync(join(here, 'manifest.webmanifest'))], ...iconFiles()])
+const shell = new Map([['index.html', html], ['app.js', app.js], ['term.js', term.js], ['qr.js', qr.js], ['app.css', css], ['manifest.webmanifest', readFileSync(join(here, 'manifest.webmanifest'))], ...iconFiles()])
 const hash = createHash('sha256')
 for (const [path, bytes] of [...shell].sort(([a], [b]) => (a < b ? -1 : 1))) hash.update(path).update('\0').update(bytes).update('\0')
 const version = hash.digest('hex').slice(0, 12)
@@ -142,4 +146,4 @@ if (bench) {
   writeFileSync(join(out, 'bench.html'), readFileSync(join(here, 'bench', 'bench.html'), 'utf8'))
   benchNote = `, bancada com ${Math.round(b.js.length / 1024)} KiB de bench.js`
 }
-console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js, ${splash.size} telas de abertura com ${Math.round(splashBytes / 1024)} KiB${releaseNote}${benchNote})`)
+console.log(`remote-web:build  ${out} (relay ${origin}, ${Math.round(app.js.length / 1024)} KiB de app.js, ${Math.round(term.js.length / 1024)} KiB de term.js, ${Math.round(qr.js.length / 1024)} KiB de qr.js, ${Math.round(css.length / 1024)} KiB de app.css, shell ${version} com ${files.length} arquivos, ${Math.round(worker.js.length / 1024)} KiB de sw.js, ${splash.size} telas de abertura com ${Math.round(splashBytes / 1024)} KiB${releaseNote}${benchNote})`)
