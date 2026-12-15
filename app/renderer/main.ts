@@ -153,6 +153,7 @@ import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type LinkOrig
 import { linkElement } from './link-element.ts'
 import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
+import { createLinkBits } from './link-bits.ts'
 import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, normalizePlainClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
@@ -5996,13 +5997,18 @@ function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOr
 setLinkMenuHandler(showLinkMenuAt)
 installMonacoLinks()
 
+/** The extensions' bits in a text to read (`ui.links.provideBits`): the issues' quote of `issue#12`, a workflow's chip (link-bits.ts). */
+const linkBits = createLinkBits()
 /** `ui.links.linkify`: links in a text to read, over the one link element; paths asked once per text while fresh (linkify-dom.ts). */
 const linkifyText = createLinkify({
+  bits: linkBits,
   element: linkElement,
   resolve: cachedPathResolver(candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null)),
   channels: () => channelRefs(),
   os: /Windows/.test(navigator.userAgent) ? 'windows' : 'posix',
 })
+// The corner card reads its texts as every surface does: a link, an issue, a pane or a file in a notice is said and opened the same way.
+askCarousel().setLinkify(text => linkifyText(text, { plainOpens: true }))
 
 // ---------- opening a file ----------
 // Ctrl+P (the quick-open extension), a terminal link and the extensions' "abrir o arquivo-fonte" open a file through the
@@ -7824,6 +7830,9 @@ function activateRendererExtensions(): void {
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),
         linkify: (text, opts) => linkifyText(text, opts),
+        provideBits: provider => add(toDisposable(linkBits.provide(provider).dispose)),
+        findBits: text => linkBits.find(text),
+        drawBit: (token, slot) => linkBits.draw(token, slot),
         registerKind: (kind, handler) => add(toDisposable(registerLinkKind(kind, handler).dispose)),
         provideBridge: source => add(toDisposable(setBridgeOpener(source).dispose)),
         provideBrowser: source => add(toDisposable(setBrowserOpener(source).dispose)),
