@@ -6,6 +6,8 @@ import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
 import type { OutsideQuote, QuoteCard } from './speech-refs.ts'
+import type { PairSource } from './pair.ts'
+import type { MountedPair } from './pair-mount.ts'
 
 export type { OutsideQuote, QuoteCard }
 
@@ -68,6 +70,8 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   /** The directory or the marks changed. */
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  /** Mounts the channel's view over a conversation of two (pair.ts), the Direto's. */
+  mountPair?(host: HTMLElement, source: PairSource): MountedPair
   openSpeech?(channel: string, seq: number): boolean
   openWithQuote?(channel: string, quote: OutsideQuote): boolean
   peek?(channel: string, quote?: OutsideQuote): boolean
@@ -152,6 +156,8 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   onDidChange(listener: () => void): { dispose(): void }
   /** Mounts the channel's view in `host`; `undefined` while the feed is inactive. */
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  /** Mounts the channel's view over a conversation of two (pair.ts: the Direto); `undefined` while the feed is inactive. */
+  mountPair(host: HTMLElement, source: PairSource): MountedPair | undefined
   /** Goes to speech `seq` of a channel (id `c_…` or name); false when the feed is off or the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
   /**
@@ -292,6 +298,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
       return { dispose: () => { listeners.delete(listener) } }
     },
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
+    mountPair: (host, pair) => source?.mountPair?.(host, pair),
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
     peek: (channel, quote) => source?.peek?.(channel, quote) ?? false,
