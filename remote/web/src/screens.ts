@@ -326,7 +326,7 @@ function guardPanel(g: Guard, onProtect: () => void, onSkip?: () => void, device
     g.s === 'offer' && g.fail && notice('warn', registerFailText(g.fail, device)),
     b,
     skip,
-    h('p', { class: 'fine' }, `Vale ${words.with}. Isso fica neste aparelho; a máquina recebe só a prova de que foi você.`),
+    h('p', { class: 'fine' }, `Basta confirmar ${words.with}. Isso fica neste aparelho; a máquina recebe só a prova de que foi você.`),
     g.s === 'offer' && g.fail ? saidLine(g.said) : undefined,
   )
 }
