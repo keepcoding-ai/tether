@@ -124,9 +124,11 @@ export function sayWords(to: string | undefined): { placeholder: { on: string; o
     label: { on: `Mensagem para ${to}`, off: `Mensagem para ${to}, desligada: ninguém ouve ainda` },
   }
 }
+/** The field's placeholder: one box for every room (a broadcast's too); only a conversation of two has words of its own (sayWords). */
+export function placeholderOf(words: ReturnType<typeof sayWords>, s: { enabled: boolean; quoting: boolean; files: boolean }): string {
+  return !s.enabled ? words.placeholder.off : s.quoting ? SAY_PLACEHOLDER_QUOTE : s.files ? words.placeholder.files : words.placeholder.on
+}
 /** The field's height: one line, and the most it grows to before it scrolls inside. */
-/** The field's placeholder in a broadcast. */
-export const BROADCAST_PLACEHOLDER = 'Escreva para o alvo…'
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
 export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
@@ -564,7 +566,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (cite.parentNode !== replyBar) replyBar.insertBefore(cite, replyX)
   }
   const paintPlaceholder = (): void => {
-    field.placeholder = !enabled ? words.placeholder.off : quoting ? SAY_PLACEHOLDER_QUOTE : box && box.count() > 0 ? words.placeholder.files : targetRow ? BROADCAST_PLACEHOLDER : words.placeholder.on
+    field.placeholder = placeholderOf(words, { enabled, quoting: quoting !== undefined, files: box !== undefined && box.count() > 0 })
   }
 
   const paintReply = (): void => {

@@ -56,7 +56,6 @@ export const BROADCAST_TEXT = {
     closed: 'No modo fechado, cada um vê só a própria resposta.',
     open: 'No modo aberto, todos recebem as respostas de todos, num resumo único quando a rodada fecha.',
   },
-  placeholder: 'Escreva para o alvo…',
   quickAsk: 'responda em uma linha',
   replied: 'responderam',
   read: (x: number, m: number): string => `leram: ${x}/${m}`,
