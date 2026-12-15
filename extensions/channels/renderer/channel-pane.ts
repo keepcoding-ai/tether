@@ -26,7 +26,7 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  addSeal, channelLabel, desksOf, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
+  addSeal, agentsCount, channelLabel, desksOf, reachedAgents, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
   tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
 } from './broadcast-rules.ts'
 import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
@@ -603,11 +603,8 @@ export function createChannelViews(host: ChannelHost) {
     private readonly composer = createComposer({
       send: (text, to, files, reply) => this.say(text, to, files, reply),
       ...(attaches ? { attach } : {}),
-      ...(!tabs && attaches ? { clipNearPoll: true } : {}),
-      // The app's own box (not the remote's) keeps its extras in a "+" menu and grows with its text.
-      ...(tabs ? { compact: true } : {}),
-      // Its "+" opens the box's menu (files, emoji, poll) and the menu's pins stand on the "para" row: the app's action bar and menu.
-      ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
+      // Where the host has an action bar the box keeps its extras in its "+" menu: the menu's pins stand on the row of the box (beside "para" when the conversation has it).
+      ...(!readOnly && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
       ...(has('polls') ? {
         poll: {
           members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
@@ -770,7 +767,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.addEventListener('mousemove', this.onThinkMove)
       this.element.addEventListener('mouseleave', this.onThinkLeave)
       this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
-      if (host.pair) { this.element.classList.add('ch-pair'); this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
+      if (host.pair) { this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
@@ -1261,6 +1258,8 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       this.timeline = r.timeline
+      // A broadcast's message that reached new agents changes the header's count.
+      if (ev.line.target && this.isBroadcast()) this.paintHead()
       for (const q of this.quiet) if (q <= this.timeline.last) this.quiet.delete(q)
       if (r.gap) { void this.catchUp(); return }
       // The person's edit or deletion of a speech: that speech changes where it is (and the replies that quote it); no news, no repaint.
@@ -2483,7 +2482,7 @@ export function createChannelViews(host: ChannelHost) {
 
     private syncTitle(): void {
       if (!this.answer) return
-      const title = channelLabel(this.answer.channel)
+      const title = has('channelMark') ? channelLabel(this.answer.channel) : this.answer.channel.name
       if (this.frame && this.frame.title() !== title) this.frame.setTitle(title)
     }
 
@@ -2895,13 +2894,14 @@ export function createChannelViews(host: ChannelHost) {
       const h = headerOf(this.answer)
       if (!has('members')) {
         // A conversation of two: the other one's name, and the way out when there is one (no count, no owner).
-        this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', h.title))
+        this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', has('channelMark') ? h.title : this.answer.channel.name))
         const back = this.backBtn('ch-btn ch-pair-back')
         if (back) this.titleBox.append(back)
         return
       }
       const sub = el('span', 'ch-sub')
-      const count = membersCount(this.answer.members.length)
+      // A broadcast has no members: it counts the agents its messages reached.
+      const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length)
       if (this.columned()) sub.append(`${count} · dono: `)
       else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
@@ -2910,7 +2910,7 @@ export function createChannelViews(host: ChannelHost) {
         b.title = PANE_TEXT.membersBox
         b.setAttribute('aria-haspopup', 'dialog')
         // Its name says what the narrow strip said: how many, how many calados, how many do not hear now.
-        b.setAttribute('aria-label', foldAria(foldOf(this.answer), false))
+        b.setAttribute('aria-label', foldAria({ ...foldOf(this.answer), label: count }, false))
         b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
         sub.append(b)
         // Who does not hear now stays in sight beside the count (the box lists them; the count's name already says it to a reader).
@@ -3123,6 +3123,9 @@ export function createChannelViews(host: ChannelHost) {
       const talkable = reserved ? this.answer.members.filter(m => reserved.heard.includes(m.id)) : this.answer.members
       this.composer.setReserved(reserved && this.answer.channel.closed === undefined ? { text: RESERVE_TEXT.band(this.heardNames()), end: () => this.endReserve() } : undefined)
       this.composer.setMembers(has('members') ? talkable.map(m => m.name) : [])
+      this.composer.setAddressing(has('addressing'))
+      // A conversation of two speaks to the other one by name.
+      this.composer.setPartner(has('addressing') ? undefined : this.answer.members[0]?.name)
       this.composer.setMarks(new Map(memberRows(this.answer, undefined, noDesk).flatMap((m): Array<[string, string]> =>
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
       // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
@@ -3700,7 +3703,7 @@ export function createChannelViews(host: ChannelHost) {
         if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
-        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), dest, el('time', '', r.time))
+        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {

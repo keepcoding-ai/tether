@@ -79,6 +79,10 @@ export interface ChannelHostBroadcast {
  * conversation of two: pair-host.ts) turns off what it does not have, and the view leaves it out; the view never knows why.
  */
 export interface ChatShape {
+  /** The "para …" of a speech and the box's row of recipients: a conversation of two has no addressee to choose or to say. */
+  addressing?: boolean
+  /** The "#" before the name in the header (and the tab): off, the name alone. */
+  channelMark?: boolean
   /** The members' column, count, fold, "@" list and "para" row. Off: the other one is still known (name, colour, "pensando"). */
   members?: boolean
   polls?: boolean
