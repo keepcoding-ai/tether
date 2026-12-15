@@ -111,6 +111,15 @@ export function applyLine(t: Timeline, line: Line, quiet?: ReadonlySet<number>, 
 }
 
 /**
+ * The held lines cut at the head when more than `max` are held: the newest `keep` stay and `more` says older ones exist (the
+ * pages bring them back). The same timeline when it is within `max`.
+ */
+export function trimmedHead(t: Timeline, max: number, keep = max): Timeline {
+  if (t.lines.length <= max) return t
+  return { lines: t.lines.slice(-Math.max(1, Math.min(keep, max))), more: true, last: t.last }
+}
+
+/**
  * A line whose `seq` is held already, with other content (a conversation of two: the reply that grew comes again under its place):
  * it takes the held one's place. The same timeline when the line is not held or nothing changed.
  */

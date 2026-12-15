@@ -74,7 +74,7 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
@@ -83,6 +83,8 @@ const localStorageOrUndefined = (): Storage | undefined => { try { return global
 
 /** Lines asked per page (the daemon's ceiling is 200). */
 export const PAGE_SIZE = 50
+/** Past the shape's bound of held lines (ChatShape.holdMax) this many more go at once: the list is drawn whole once per step, not per line. */
+const HOLD_STEP = 50
 /** How many channels keep their place in memory after their pane is gone (moved or closed). */
 const KEPT_MAX = 16
 /** The members' state changes without a line (a guia ficou livre): asked again this long after a line, once per pane. */
@@ -248,6 +250,8 @@ export function createChannelViews(host: ChannelHost) {
   const has = (k: keyof ChatShape): boolean => shape[k] !== false
   /** The lines' keys are sparse (a conversation of two): no hole, a held `seq` again replaces, no floor of pages. */
   const sparse = shape.denseSeq === false
+  /** The most lines held while the view reads the end (ChatShape.holdMax), or none. */
+  const holdMax = typeof shape.holdMax === 'number' && shape.holdMax > 0 ? shape.holdMax : undefined
   /** The view is the app's: it manages the channel and its members, goes to tabs and links (a host that converses does not). */
   const tabs = !readOnly && host.talkOnly !== true
   /** The view may manage the channel and its members: the app's, or a host that converses and manages from afar (`manageAfar`). */
@@ -1074,6 +1078,7 @@ export function createChannelViews(host: ChannelHost) {
         if (epoch !== undefined) this.epoch = epoch
         this.timeline = this.timeline.lines.length > 0 ? mergeNewest(this.timeline, page) : applyPage(this.timeline, page, false)
         this.noteFloor(heldFirst, page.last)
+        if (this.stick) this.trimHead()
         this.absorb(page)
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
@@ -1262,11 +1267,27 @@ export function createChannelViews(host: ChannelHost) {
       // Her own speech always takes her to the end and clears the count.
       if ((ev.line.kind === 'message' || ev.line.kind === 'poll') && isMine(ev.line) && !this.find.isFiltering()) { this.stick = true; this.unread = 0; this.farUp = false; this.gliding = false }
       if (!this.stick) this.unread++
-      if (!this.appendNewest()) this.paintMsgs()
+      // Reading the end past the bound: the oldest go, and the list is drawn whole (once per HOLD_STEP lines).
+      const trimmed = this.stick && !this.find.isFiltering() && this.trimHead()
+      if (trimmed || !this.appendNewest()) this.paintMsgs()
       if (this.stick && !this.find.isFiltering()) this.scrollEnd()
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
+    }
+
+    /**
+     * More lines held than the shape's bound (ChatShape.holdMax): the oldest go, down to HOLD_STEP under it, and `more` brings them
+     * back by the older pages. Only while the person reads the end (the caller's). True when some went.
+     */
+    private trimHead(): boolean {
+      if (holdMax === undefined) return false
+      const next = trimmedHead(this.timeline, holdMax, holdMax - HOLD_STEP)
+      if (next === this.timeline) return false
+      this.timeline = next
+      // Dense keys: the pages asked cover from the first line held now (the floor was below what went).
+      if (!sparse) this.floor = next.lines[0]?.seq
+      return true
     }
 
     // ---------- a conversation of two (host.pair, sparse keys) ----------

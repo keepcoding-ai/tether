@@ -97,6 +97,11 @@ export interface ChatShape {
   denseSeq?: boolean
   /** A member that speaks is no longer waited for in this turn. Off: lines arrive mid-turn (activity), the host's busy alone says it. */
   waitEndsOnLine?: boolean
+  /**
+   * The most lines the view holds while it reads the end: past it the oldest go (a step at a time) and the older pages bring them
+   * back. Reading above, it grows with what the person asks. Absent: no bound.
+   */
+  holdMax?: number
 }
 
 /** A card the other side of a conversation of two raises (a permission, a question), answered by one of its options. */

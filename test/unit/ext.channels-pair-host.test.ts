@@ -182,4 +182,43 @@ describe('pairHost: the channel\'s view draws it', () => {
     assert.equal(src.closed, 1)
     pairs.dispose()
   })
+
+  test('at most 150 lines while it reads the end: past it the oldest go, and the top brings the older page back', async () => {
+    page.body.replaceChildren()
+    const pairs = createPairMount(place)
+    const all: PairLine[] = Array.from({ length: 300 }, (_, i) => ({ pos: (i + 1) * 1024, id: `l${i + 1}`, who: i % 2 === 0 ? 'me' as const : 'them' as const, text: `linha ${i + 1}`, at: AT }))
+    const src = fakeSource({ lines: all.slice(-150), more: true, epoch: 'e1' })
+    const asked: number[] = []
+    src.before = async (pos, limit) => {
+      asked.push(pos)
+      const older = all.filter(l => l.pos < pos)
+      return { lines: older.slice(-limit), more: older.length > limit }
+    }
+    const where = new FakeElement('div')
+    page.body.append(where)
+    const view = pairs.mount(where, src)
+    await tick(); await tick()
+    const pane = view.element
+    const texts = (): string[] => pane.querySelectorAll('.ch-msg').map(e => e.textContent)
+    assert.equal(pane.querySelectorAll('.ch-msg').length, 150, 'the newest page whole: 150')
+
+    let n = 300
+    src.lines([{ pos: (++n) * 1024, id: `l${n}`, who: 'them', text: `linha ${n}`, at: AT }])
+    assert.equal(pane.querySelectorAll('.ch-msg').length, 100, 'past 150 the oldest go, a step at a time')
+    assert.match(texts().at(-1)!, /linha 301/)
+    assert.match(texts()[0]!, /linha 202\b/)
+    const built = view.snapshot()!.built
+    src.lines([{ pos: (++n) * 1024, id: `l${n}`, who: 'me', text: `linha ${n}`, at: AT }])
+    assert.equal(view.snapshot()!.built - built, 1, 'under the bound a new line builds its own row only')
+    for (let i = 0; i < 60; i++) src.lines([{ pos: (++n) * 1024, id: `l${n}`, who: 'them', text: `linha ${n}`, at: AT }])
+    assert.ok(pane.querySelectorAll('.ch-msg').length <= 150, 'never more than 150 at the end')
+
+    const first = Number(pane.querySelectorAll('.ch-msg')[0]!.dataset.seq)
+    pane.querySelector('.ch-older')!.click()
+    await tick(); await tick()
+    assert.equal(asked.at(-1), first, 'the older page is asked from the first line held')
+    assert.equal(Number(pane.querySelectorAll('.ch-msg')[0]!.dataset.seq), first - 50 * 1024, 'the older page comes back on top')
+    view.dispose()
+    pairs.dispose()
+  })
 })

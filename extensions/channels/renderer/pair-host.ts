@@ -12,10 +12,10 @@ import type { ChannelHost, ChannelHostPair, ChatShape, HostDisposable } from './
 import type { PairLine, PairPage, PairSource } from './pair.ts'
 import { DEFAULT_MODERATOR_NAME, type HistoryPage, type MembersAnswer } from './view-model.ts'
 
-/** What a conversation of two has not. */
+/** What a conversation of two has not, and the most lines its screen holds while it reads the end. */
 export const PAIR_SHAPE: Readonly<ChatShape> = {
   members: false, polls: false, pins: false, reactions: false, readers: false, channelRefs: false,
-  quoteAsText: true, denseSeq: false, waitEndsOnLine: false,
+  quoteAsText: true, denseSeq: false, waitEndsOnLine: false, holdMax: 150,
 }
 
 /** The screen's services of where the view runs (the app's, the web's): the rest of the host is the pair's own. */
