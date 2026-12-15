@@ -26,7 +26,7 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  addSeal, channelLabel, desksOf, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
+  addSeal, agentsCount, channelLabel, desksOf, reachedAgents, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
   tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
 } from './broadcast-rules.ts'
 import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
@@ -1258,6 +1258,8 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       this.timeline = r.timeline
+      // A broadcast's message that reached new agents changes the header's count.
+      if (ev.line.target && this.isBroadcast()) this.paintHead()
       for (const q of this.quiet) if (q <= this.timeline.last) this.quiet.delete(q)
       if (r.gap) { void this.catchUp(); return }
       // The person's edit or deletion of a speech: that speech changes where it is (and the replies that quote it); no news, no repaint.
@@ -2898,7 +2900,8 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       const sub = el('span', 'ch-sub')
-      const count = membersCount(this.answer.members.length)
+      // A broadcast has no members: it counts the agents its messages reached.
+      const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length)
       if (this.columned()) sub.append(`${count} · dono: `)
       else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
@@ -2907,7 +2910,7 @@ export function createChannelViews(host: ChannelHost) {
         b.title = PANE_TEXT.membersBox
         b.setAttribute('aria-haspopup', 'dialog')
         // Its name says what the narrow strip said: how many, how many calados, how many do not hear now.
-        b.setAttribute('aria-label', foldAria(foldOf(this.answer), false))
+        b.setAttribute('aria-label', foldAria({ ...foldOf(this.answer), label: count }, false))
         b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
         sub.append(b)
         // Who does not hear now stays in sight beside the count (the box lists them; the count's name already says it to a reader).

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  addSeal, breakdownOf, desksOf, NEW_BROADCAST_ROW, toggleSeal, BROADCAST_TEXT, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, packLabel, quickReplySeqs, quickRows,
+  addSeal, breakdownOf, desksOf, NEW_BROADCAST_ROW, toggleSeal, BROADCAST_TEXT, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, packLabel, quickReplySeqs, quickRows,
   removeSeal, resolveSeals, roundDot, sealKey, sealsOfSpec, specOf, tallyOn, tallyRows, targetPage, targetTags, toggleTally, wavesOf,
   type BroadcastAgent, type Seal,
 } from '../../extensions/channels/renderer/broadcast-rules.ts'
@@ -186,4 +186,12 @@ test('the chooser row "Criar broadcast…" carries the "novo" seal, in the Novo 
   assert.equal(NEW_BROADCAST_ROW.name, 'Criar broadcast…')
   assert.equal(NEW_BROADCAST_ROW.seal, 'novo')
   assert.equal(NEW_BROADCAST_ROW.section.label, 'Novo')
+})
+
+test('reachedAgents: the distinct ids of every target, all waves added; a line with no target adds nothing', () => {
+  assert.equal(reachedAgents([]), 0)
+  assert.equal(reachedAgents([{ target: { ids: ['a', 'b'] } }, {}, { target: { ids: ['b', 'c'] } }]), 3)
+  assert.equal(agentsCount(1), '1 agente')
+  assert.equal(agentsCount(0), '0 agentes')
+  assert.equal(agentsCount(2), '2 agentes')
 })

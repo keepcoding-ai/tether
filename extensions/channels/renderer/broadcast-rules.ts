@@ -404,3 +404,16 @@ export function targetPage(agents: readonly BroadcastAgent[], packs: readonly Bo
   const items = sorted.slice(at, at + limit)
   return { items, ...(at + limit < sorted.length ? { next: String(at + limit) } : {}) }
 }
+
+/**
+ * The agents a broadcast has reached: the distinct ids of every message's target (`Line.target.ids`), all the waves of the room added up.
+ * The room has no members of its own, so this is the number its header shows. A line with no target (a reply, a reaction) adds nothing.
+ */
+export function reachedAgents(lines: readonly { readonly target?: { readonly ids: readonly string[] } | undefined }[]): number {
+  const ids = new Set<string>()
+  for (const l of lines) for (const id of l.target?.ids ?? []) ids.add(id)
+  return ids.size
+}
+
+/** "1 agente" / "3 agentes": what the header of a broadcast counts, in place of the members. */
+export const agentsCount = (n: number): string => (n === 1 ? '1 agente' : `${n} agentes`)

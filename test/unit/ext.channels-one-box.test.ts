@@ -32,10 +32,10 @@ const lines = [
 ]
 
 /** A host of a channel the way the app has it: everything on, the audience one member, and the broadcast's own screen when asked. */
-function channelHost(c: ReturnType<typeof channelOf>): Record<string, unknown> {
+function channelHost(c: ReturnType<typeof channelOf>, said: readonly unknown[] = lines): Record<string, unknown> {
   const answers: Record<string, () => unknown> = {
     members: () => ({ channel: c, members: [{ id: 'a1', name: 'ana', muted: false, since: '', by: '', alive: true, path: 'inside' }], removed: [] }),
-    history: () => ({ channel: c, more: false, last: lines.length, lines, polls: [] }),
+    history: () => ({ channel: c, more: false, last: said.length, lines: said, polls: [] }),
   }
   return {
     request: (name: string) => Promise.resolve(answers[name]?.() ?? {}),
@@ -90,8 +90,8 @@ const NOT_OFFERED = (e: FakeElement): boolean => ['ch-say-para', 'ch-dsel', 'ch-
 
 interface Drawn { box: FakeElement; list: FakeElement; pane: FakeElement; dispose(): void }
 
-async function drawChannel(c: ReturnType<typeof channelOf>, how: 'tab' | 'embed'): Promise<Drawn> {
-  const views = createChannelViews(channelHost(c)) as Views
+async function drawChannel(c: ReturnType<typeof channelOf>, how: 'tab' | 'embed', said?: readonly unknown[]): Promise<Drawn> {
+  const views = createChannelViews(channelHost(c, said)) as Views
   if (how === 'embed') {
     const v = views.mountEmbed(page.body, c.id)
     await tick()
@@ -159,5 +159,35 @@ describe('one chat: the same box and the same list in every conversation', () =>
     assert.ok(channel.list.querySelectorAll('.ch-dest').some(d => d.textContent.includes('para todos')))
     assert.equal((channel.box.querySelector('.ch-field') as unknown as { placeholder: string }).placeholder, 'Escreva para o canal…')
     channel.dispose()
+  })
+})
+
+describe('a broadcast counts the agents it reached', () => {
+  const owner = { id: 'a9', name: 'dono', role: 'owner' }
+  const wave = (seq: number, ids: string[]) => ({ seq, at: AT, kind: 'message', from: owner, body: `onda ${seq}`, target: { ids } })
+  const header = (d: Drawn): string => d.pane.querySelector('.ch-sub')!.textContent
+
+  test('the distinct agents of every wave added up, not the room\'s members (it has none)', async () => {
+    const said = [wave(1, ['a1', 'a2']), { seq: 2, at: AT, kind: 'message', from: ANA, body: 'sim' }, wave(3, ['a2', 'a3'])]
+    const d = await drawChannel(channelOf('b_1', 'todos', 'broadcast'), 'tab', said)
+    assert.match(header(d), /^3 agentes/)
+    assert.doesNotMatch(header(d), /membros/)
+    d.dispose()
+  })
+
+  test('one agent is "1 agente"; a room that has asked nobody yet is "0 agentes"', async () => {
+    const one = await drawChannel(channelOf('b_1', 'todos', 'broadcast'), 'tab', [wave(1, ['a1'])])
+    assert.match(header(one), /^1 agente( |$)/)
+    one.dispose()
+    page.body.replaceChildren()
+    const none = await drawChannel(channelOf('b_2', 'todos', 'broadcast'), 'tab', [])
+    assert.match(header(none), /^0 agentes/)
+    none.dispose()
+  })
+
+  test('a common channel still counts its members', async () => {
+    const d = await drawChannel(channelOf('c_1', 'obra'), 'tab')
+    assert.match(header(d), /^1 membro/)
+    d.dispose()
   })
 })
