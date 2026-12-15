@@ -50,6 +50,7 @@ import { createMenu } from './menu.ts'
 import type { DevicePush } from './push.ts'
 import { SIGN_OUT_TEXT } from './sign-out.ts'
 import type { Talker } from './talk.ts'
+import { deviceOfPage, readOnlyWhy } from './guard-rules.ts'
 import { mountTalkView } from './talk-view.ts'
 import { el, registerEngines } from './ui-lite.ts'
 
@@ -490,7 +491,9 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (chats.problem === 'no-scope') { note('n:scope', TEXT.noScope); return out }
     const l = chats.list
     if (!l) { note('n:load', chats.problem === 'failed' ? TEXT.failed : TEXT.loading); return out }
-    const rows = conversationRows(l, chats.catalog)
+    const rows = conversationRows(l, chats.catalog, !o.talk)
+    // A device that only reads is never mute: why it does not write, and what to do about it.
+    if (!o.talk) note('n:readonly', readOnlyWhy(deviceOfPage()))
     if (rows.directs.length + rows.rooms.length === 0) { note('n:none', TEXT.noChats); return out }
     const section = (key: string, title: string, list2: ConvRow[], more: number): void => {
       if (list2.length === 0) return
@@ -570,7 +573,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
       const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === openKey(d.open))
       title = row?.title ?? TEXT.items
     } else {
-      const rows = chats?.list ? conversationRows(chats.list, chats.catalog) : undefined
+      const rows = chats?.list ? conversationRows(chats.list, chats.catalog, !o.talk) : undefined
       const row = (d.open.kind === 'direct' ? rows?.directs : rows?.rooms)?.find(r => r.id === d.open.id)
       title = row?.name ?? dtitle.textContent ?? ''
       sub = row ? [row.sub, row.state].filter(Boolean).join(' · ') : d.open.kind === 'direct' && chats?.list ? TEXT.gone : ''
