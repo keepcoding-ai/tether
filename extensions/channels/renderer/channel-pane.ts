@@ -140,6 +140,8 @@ const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.som
 /** The rows without the separators that open them (a heading put over them governs their first row). */
 const dropLeadingSeps = <E,>(rows: readonly E[]): E[] => { let i = 0; while (rows[i] === 'sep') i++; return rows.slice(i) }
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
+/** One chat: the person speaks from the right, every agent from the left. The row only wears the side; channels.css places it. */
+const sideOf = (mine: boolean): string => (mine ? ' ch-me' : '')
 
 /** A target of a round as the person's `round` request pages it. */
 type RoundItem = { id: string } & RoundMember
@@ -3186,7 +3188,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private pendRowEl(p: PendingSpeech, now: number): { el: HTMLElement; left: HTMLElement; ring: HTMLElement; secs: number; p: PendingSpeech } {
-      const e = el('div', 'ch-pend')
+      const e = el('div', `ch-pend${sideOf(true)}`)
       e.dataset.pend = String(p.id)
       const who = el('div', 'ch-who')
       who.append(el('span', 'ch-author', moderatorName()), el('time', '', SEND_DELAY_TEXT.when))
@@ -3459,7 +3461,7 @@ export function createChannelViews(host: ChannelHost) {
       }
       if (r.kind === 'poll') return this.pollRowEl(r)
       // A speech she deleted is a tombstone: no menu, no bar, no reactions (it is not a `.ch-msg`), only who and when, and the words.
-      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}${r.reserved ? ' reserved' : ''}`)
+      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${sideOf(r.mine)}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}${r.reserved ? ' reserved' : ''}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       if (!r.continued) {
@@ -3573,7 +3575,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** A poll's row: the author's header like a speech's (no "para"), then the card. It takes no reaction (only a speech does). */
     private pollRowEl(r: Extract<Row, { kind: 'poll' }>): HTMLElement {
-      const e = el('div', 'ch-prow')
+      const e = el('div', `ch-prow${sideOf(r.mine)}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       e.tabIndex = -1

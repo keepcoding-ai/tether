@@ -946,3 +946,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-more { appearance: none; border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
 .bc-more:hover { text-decoration: underline; }
 .bc-full { grid-column: 1 / -1; margin: 0 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-2); }
+
+/* One chat: the person's rows (speech, deleted speech, poll, held speech) sit on the right, the agents' on the left; the row wears .ch-me (channel-pane.ts sideOf). */
+.ch-msgs > .ch-me { align-self: flex-end; max-width: min(78ch, 88%); border-left-width: 0; border-right: 3px solid var(--fg-dim); border-radius: 8px 3px 3px 8px; }
+.ch-msgs > .ch-pend.ch-me { border-right-style: dashed; }
