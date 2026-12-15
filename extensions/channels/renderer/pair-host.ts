@@ -15,7 +15,7 @@ import { DEFAULT_MODERATOR_NAME, type HistoryPage, type MembersAnswer } from './
 
 /** What a conversation of two has not, and the most lines its screen holds while it reads the end. */
 export const PAIR_SHAPE: Readonly<ChatShape> = {
-  members: false, polls: false, pins: false, reactions: false, readers: false, channelRefs: false,
+  members: false, addressing: false, channelMark: false, polls: false, pins: false, reactions: false, readers: false, channelRefs: false,
   quoteAsText: true, denseSeq: false, waitEndsOnLine: false, holdMax: 150,
 }
 

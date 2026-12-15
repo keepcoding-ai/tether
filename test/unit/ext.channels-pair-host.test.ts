@@ -175,7 +175,11 @@ describe('pairHost: the channel\'s view draws it', () => {
     const act = pane.querySelector('.ch-sys[data-glyph="activity"]')
     assert.equal(act?.getAttribute('title') ?? (act as unknown as { title?: string })?.title, 'Read C:/obra/a.ts')
     assert.equal(pane.querySelectorAll('.ch-rx, .ch-readers, .ch-pollbtn').length, 0, 'no reactions, readers or poll')
-    assert.ok(pane.classList.contains('ch-pair'))
+    assert.equal(pane.querySelectorAll('.ch-dest').length, 0, 'no "para todos" or "para você": a conversation of two has no addressee')
+    assert.equal(pane.querySelector('.ch-name-title')?.textContent, 'ana', 'the header is the other one\'s name, with no "#"')
+    assert.equal((pane.querySelector('.ch-field') as unknown as { placeholder: string }).placeholder, 'Escreva para ana…')
+    assert.equal(pane.querySelector('.ch-field')?.getAttribute('aria-label'), 'Mensagem para ana')
+    assert.equal(pane.querySelector('.ch-dsel')?.hidden, true, 'the box does not offer recipients')
     assert.equal(pane.querySelector('.ch-count'), null, 'no members count in the header')
     assert.equal(pane.querySelector('.ch-pair-back')?.textContent, 'Ver terminal')
 
