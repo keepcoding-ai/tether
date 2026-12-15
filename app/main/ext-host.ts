@@ -254,3 +254,24 @@ export class MainExtensionHost {
     }
   }
 }
+
+/**
+ * SPIKE (TETHER_USER_EXT_SPIKE=<folder>): proves the bundled CJS main can `import()` a file that lives outside the
+ * repo, picked at run time (a non-literal specifier esbuild cannot see), both as .mjs and as .ts (Node's type stripping
+ * inside Electron). Each outcome, success or the exact error, goes to the app log. Not product code.
+ */
+export async function runUserExtSpike(folder: string, log: (msg: string) => void): Promise<void> {
+  const { pathToFileURL } = await import('node:url')
+  const { join } = await import('node:path')
+  for (const name of ['main.mjs', 'main.ts']) {
+    const file = join(folder, name)
+    try {
+      const mod = await import(pathToFileURL(file).href)
+      log(`user-ext-spike: ${name} imported (exports: ${Object.keys(mod).join(', ')}); versions node ${process.versions.node}, electron ${process.versions.electron}`)
+      await mod.activate({ log: (m: string) => log(`user-ext-spike: ${name} says: ${m}`) })
+      log(`user-ext-spike: ${name} activate() returned`)
+    } catch (err) {
+      log(`user-ext-spike: ${name} FAILED: ${err instanceof Error ? `${(err as NodeJS.ErrnoException).code ?? ''} ${err.stack ?? err.message}` : String(err)}`)
+    }
+  }
+}

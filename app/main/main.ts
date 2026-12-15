@@ -50,7 +50,7 @@ import { extensions as mainExtensions } from '../../extensions/index.main.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
 import { DoorObjects } from './door-objects.ts'
-import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
+import { MainExtensionHost, runUserExtSpike, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
 import { SurfaceBridge } from './surface-bridge.ts'
 import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
@@ -676,6 +676,7 @@ new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => w
 const doorObjects = new DoorObjects(body => request(body))
 /** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
 const extDaemon = new MainExtDaemon(body => request(body))
+if (process.env.TETHER_USER_EXT_SPIKE) void runUserExtSpike(process.env.TETHER_USER_EXT_SPIKE, msg => appLog(msg))
 const extensionHost = new MainExtensionHost(mainExtensions, {
   catalog: [...manifests, ...testManifests],
   fromSource: runsFromSource(__dirname),
