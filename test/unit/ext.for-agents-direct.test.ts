@@ -15,7 +15,7 @@ import { DIRECT_EVENT, DirectService, type DirectApi, type FileWatch } from '../
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
-import { readDirectTail } from '../../src/agents/direct-log.ts'
+import { POS_PER_LINE, readDirectTail } from '../../src/agents/direct-log.ts'
 import type { TranscriptRef } from '../../src/agents/types.ts'
 import type { Binding } from '../../src/core/event.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -180,6 +180,12 @@ describe('the Direto service', () => {
     evs = emitted.filter((e) => e.name === DIRECT_EVENT.events)
     assert.equal(evs.length, 2, 'two fires in a row read once more, not twice')
     assert.deepEqual(evs[1]!.payload.events.map((e: { kind: string; text: string }) => [e.kind, e.text]), [['agent', 'segunda']])
+    // The feed and the page give each event the same place (`pos`), under the page's epoch.
+    const page1 = await service.read(SLOT)
+    assert.match(page1.epoch ?? '', /^[0-9a-f]{16}$/)
+    const fed = evs.flatMap((e) => e.payload.events as { id: string; pos: number }[]).map((e) => [e.id, e.pos])
+    assert.deepEqual(page1.events.slice(-2).map((e) => [e.id, e.pos]), fed)
+    assert.deepEqual((await service.read(SLOT, String(Math.floor(page1.events.at(-1)!.pos / POS_PER_LINE)))).events.map((e) => e.pos), page1.events.slice(0, -1).map((e) => e.pos), 'the line of a pos is the cursor of what is older')
 
     // A new session (/clear): the transcript is located again and the face is told to read the page again.
     const file2 = join(root, 'transcript2.jsonl')
@@ -189,6 +195,10 @@ describe('the Direto service', () => {
     service.stateChanged(slot)
     await service.idle()
     assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.reset).map((e) => e.payload), [{ slot: SLOT, degraded: false }])
+    const page2 = await service.read(SLOT)
+    assert.match(page2.epoch ?? '', /^[0-9a-f]{16}$/)
+    assert.notEqual(page2.epoch, page1.epoch, 'another file, another epoch: the pos of the old one mean nothing here')
+    assert.equal(page2.events[0]!.pos, 0, 'the offsets restart')
     assert.equal(watchers.get(file)!.disposed, true, 'the old file is no longer watched')
     assert.equal(live(), 1)
   })

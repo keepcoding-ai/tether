@@ -4,6 +4,12 @@
 export type DirectKind = 'me' | 'agent' | 'activity' | 'ask'
 
 export interface DirectEvent {
+  /**
+   * The event's place in the file, stable and ascending (NOT dense): the byte offset of its line × POS_PER_LINE + its index in
+   * the line. The file is append-only, so the same event has the same `pos` in every read, page and tail; a message joined
+   * from several lines keeps its head's. It means something only within one `DirectPage.epoch` (another file restarts it).
+   */
+  pos: number
   /** Stable: derived from the transcript (the line's own id, else its byte offset), with `#n` for the n-th event of a line. */
   id: string
   kind: DirectKind
@@ -28,8 +34,17 @@ export interface DirectEvent {
  */
 export type ParsedEvent = DirectEvent & { join?: string }
 
+/** What a line parser gives: an event before its place in the file (the reader stamps `pos`, stampPos). */
+export type ParsedLineEvent = Omit<ParsedEvent, 'pos'>
+
+/** Room for the events of one line in `pos`: a line of L bytes yields far fewer than 1024 × L events, so places never meet. */
+export const POS_PER_LINE = 1024
+
+/** The events of the line that starts at byte `offset`, each with its place in the file. */
+export const stampPos = (evs: ParsedLineEvent[], offset: number): ParsedEvent[] => evs.map((e, i) => ({ pos: offset * POS_PER_LINE + i, ...e }))
+
 /** A parser's event before its id and time (withIds puts them). */
-export type EventDraft = Omit<ParsedEvent, 'id' | 'at'>
+export type EventDraft = Omit<ParsedLineEvent, 'id' | 'at'>
 
 /** The longest `detail` an activity carries (a whole patch, a command's whole output stay in the transcript, not in the chat). */
 export const DETAIL_MAX = 4000
@@ -41,13 +56,18 @@ export interface DirectPage {
   cursor: string | null
   /** True when the engine has no parser: nothing could be read. */
   degraded: boolean
+  /**
+   * The identity of the file read (a hash of its path and its identity on disk, never the path): `pos` means something only
+   * within one epoch. Another session, a /clear or a replaced file gives another one. Absent when no file was read.
+   */
+  epoch?: string
 }
 
 /** Where a line sits in the file, for ids derived from position. */
 export interface LineRef { offset: number }
 
 /** One transcript line -> its events (empty when the line is noise, unknown or malformed). Never throws. */
-export type DirectLineParser = (line: string, ref: LineRef) => ParsedEvent[]
+export type DirectLineParser = (line: string, ref: LineRef) => ParsedLineEvent[]
 
 /** One line, whitespace collapsed, at most `max` characters (an ellipsis when cut). */
 export function oneLine(s: string, max = 140): string {
@@ -56,9 +76,9 @@ export function oneLine(s: string, max = 140): string {
 }
 
 /** The events of one transcript line, with ids `<base>` (a single event) or `<base>#n`. */
-export function withIds(base: string, at: string | undefined, evs: EventDraft[]): ParsedEvent[] {
+export function withIds(base: string, at: string | undefined, evs: EventDraft[]): ParsedLineEvent[] {
   return evs.map((e, i) => {
-    const out: ParsedEvent = { id: evs.length === 1 ? base : `${base}#${i}`, kind: e.kind, text: e.text }
+    const out: ParsedLineEvent = { id: evs.length === 1 ? base : `${base}#${i}`, kind: e.kind, text: e.text }
     if (at) out.at = at
     if (e.detail) out.detail = e.kind === 'activity' && e.detail.length > DETAIL_MAX ? `${e.detail.slice(0, DETAIL_MAX - 1)}…` : e.detail
     if (e.turn) out.turn = e.turn

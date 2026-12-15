@@ -4,7 +4,8 @@
 //
 // Requests (the person's: her app, and the remote portal for a device that holds `direct` / `direct:write`, which reaches only
 // these pairs by src/remoted/reach.ts; any other client is refused with `app-only`):
-//   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded }      a page, newest first; `cursor` walks back
+//   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded, epoch? }   a page, newest first; `cursor` walks back;
+//                                               each event's `pos` is its stable place in the file of `epoch` (direct-log.ts)
 //   direct.card   { slot }                   -> Detected                           what the screen asks now (conductor `detect`)
 //   direct.send   { slot, text }             -> { ok: true, proven } | { ok: false, reason }   reason `with-user` keeps a draft
 //   direct.answer { slot, choice }           -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card
@@ -135,7 +136,7 @@ export class DirectService {
   // ---- reads --------------------------------------------------------------------------------------
 
   /** A page of the conversation, newest first (direct-log.ts). A slot with no reader for its engine is `degraded`. */
-  async read(slotId: string, cursor?: string | null, limit?: number): Promise<{ events: DirectEvent[]; cursor: string | null; degraded: boolean }> {
+  async read(slotId: string, cursor?: string | null, limit?: number): Promise<{ events: DirectEvent[]; cursor: string | null; degraded: boolean; epoch?: string }> {
     const s = this.slot(slotId)
     const d = this.open.get(slotId)
     const ref = d && d.session === s.binding?.sessionId && d.ref ? d.ref : await this.locate(s)
