@@ -151,7 +151,7 @@ function entryWays(plan: EntryPlan, language: string, form: (quiet?: boolean) =>
     return [card(plan.compact ? undefined : 'Parear este aparelho',
       steps(...onComputer(), [onQr && scanOffered(plan) ? 'Leia o QR aqui, ou digite o código que aparecer.' : 'Digite aqui o código que aparecer.']),
       onQr && scanOffered(plan) && scanControl(onQr),
-      form(),
+      form(onQr !== undefined && scanOffered(plan)),
       help('O código vale por 2 minutos. ', plan.camera
         ? 'Se preferir, aponte a câmera do celular para o QR.'
         : onQr ? 'A câmera do sistema abriria o navegador, não este app: leia o QR pelo botão acima.' : 'Aqui no app, use sempre o código: o QR abre o navegador.'),
