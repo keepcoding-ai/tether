@@ -1164,12 +1164,15 @@ export function createChannelViews(host: ChannelHost) {
     /** The keyboard goes to the conversation. */
     focusView(): void { this.msgs.focus() }
     /** The keyboard in the speaking box (an outside quote just came in). */
-    focusBox(): void {
+    focusBox(o: { asked?: boolean } = {}): void {
       this.composer.focus()
       // Still loading: the box is not on the page yet, and takes the keyboard when it is drawn.
       this.boxWanted = !this.composerSlot.contains(this.composer.element)
+      this.boxAsked = this.boxWanted && o.asked === true
     }
     private boxWanted = false
+    /** The person opened this view to write in it (the Direto's face): the box takes the keyboard when drawn, unless a field has it. */
+    private boxAsked = false
     /** Writes the box's draft now (another view of the channel is about to read it). */
     flushDraft(): void { this.draftSeat?.flush() }
 
@@ -3093,9 +3096,13 @@ export function createChannelViews(host: ChannelHost) {
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
       if (!this.boxWanted) return
       this.boxWanted = false
-      // Only while the person is still here: the keyboard is never taken from another place.
+      const asked = this.boxAsked
+      this.boxAsked = false
+      // Only while the person is still here: the keyboard is never taken from another place (from a button she pressed to open
+      // this view, it is: she asked for the box).
       const at = document.activeElement
-      if (at === null || at === document.body || this.element.contains(at)) this.composer.focus()
+      const typing = at instanceof HTMLElement && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || at.isContentEditable)
+      if (at === null || at === document.body || this.element.contains(at) || (asked && !typing)) this.composer.focus()
     }
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {

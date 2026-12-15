@@ -32,7 +32,8 @@ export function createPairMount(place: PairPlace): PairMount {
       let gone = false
       return {
         element: embedded.element,
-        focus: () => { v.embedOf(source.id)?.focusBox() },
+        // The person opened the conversation to write in it: the box takes the keyboard as soon as it is drawn.
+        focus: () => { v.embedOf(source.id)?.focusBox({ asked: true }) },
         snapshot: () => v.embedOf(source.id)?.snapshot(),
         dispose: () => {
           if (gone) return
