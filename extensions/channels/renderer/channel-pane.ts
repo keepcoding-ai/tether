@@ -12,7 +12,7 @@ import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext
 import type { PaneWork, PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
-import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
+import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
@@ -89,8 +89,12 @@ const KEPT_MAX = 16
 const MEMBERS_REFRESH_MS = 1000
 /** Scrolled within this of the top: the older page is asked for. */
 const TOP_SLACK_PX = 40
-/** Under this width the members fold away by default (the narrow composition). */
+/** Under this width the pane takes the narrow composition. */
 const NARROW_PX = 560
+/** Under this width the members' box goes on top of the conversation, with a height limit, and starts closed (its rows need ~390px). */
+const MEMBERS_TOP_PX = 720
+/** Over this many members the box gets its own search. */
+const MANY_MEMBERS = 12
 /** How long after "Tirar" an emptied list still moves the focus (the dialog may take its time). */
 const JOIN_FOCUS_MS = 60_000
 
@@ -516,6 +520,8 @@ export function createChannelViews(host: ChannelHost) {
     private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
     private readonly batchSel = new Set<string>()
     private batchBusy = false
+    /** The words in the box's own search (a long list, the broadcast's): kept across the redraws of the list. */
+    private memberQuery = ''
     private readonly memberBars = new MemberBars({ build: (row, refreshed) => this.buildMemberBar(row, refreshed), sign: m => JSON.stringify(this.menuInput(m)) })
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
@@ -885,7 +891,7 @@ export function createChannelViews(host: ChannelHost) {
       this.msgs.addEventListener('scrollend', endGlide)
       this.ro = new ResizeObserver(() => this.onResize())
       this.ro.observe(this.element)
-      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= NARROW_PX
+      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
       document.addEventListener('visibilitychange', this.onWatch)
@@ -2345,7 +2351,9 @@ export function createChannelViews(host: ChannelHost) {
       // The pills fold behind "+N" sooner in the narrow composition: the speeches are drawn again when it flips (the focus is kept).
       if (narrow !== this.rxNarrow) { this.rxNarrow = narrow; if (this.loaded) this.paintMsgs() }
       this.paintBar()
-      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === narrow) this.membersOpen = !narrow
+      const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
+      this.element.classList.toggle('ch-mtop', top)
+      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
       this.paintSide()
       const vis = this.visible()
       const shown = vis && !this.wasVisible
@@ -2913,8 +2921,11 @@ export function createChannelViews(host: ChannelHost) {
     /** The column is drawn when the person has it open and somebody is in the channel (a lone "Você" says nothing). */
     private sideShown(): boolean { return has('members') && this.columned() && (this.membersHost !== undefined || this.membersOpen) && !this.nobodyListed() }
 
-    /** The view draws a members' column: in a host that holds it, or from afar (where the app's members box is not); the app's pane does not. */
-    private columned(): boolean { return this.membersHost !== undefined || !tabs }
+    /**
+     * The view draws the members' box: the same box in every size, fixed to the right of the conversation with its height when there is
+     * room, on top of it with a height limit when there is not (the core's rich box stays behind "Filtrar" of a long list).
+     */
+    private columned(): boolean { return true }
 
     /** Whether the person sees the "Membros" button: in the bar (the app's pane has none), not hidden and not holding its place. */
     private membersBtnShown(): boolean {
@@ -2946,7 +2957,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The strip is drawn only in the narrow composition, with somebody in an open channel. */
-    private foldShown(): boolean { return has('members') && this.membersHost === undefined && this.isNarrow() && this.answer !== undefined && !this.isClosed() && this.answer.members.length > 0 }
+    private foldShown(): boolean { return false }
 
     private paintFold(): void {
       const show = this.foldShown()
@@ -4836,7 +4847,8 @@ export function createChannelViews(host: ChannelHost) {
 
     private toggleBatch(id: string): void {
       if (this.batchSel.has(id)) this.batchSel.delete(id); else this.batchSel.add(id)
-      this.batchMode = this.batchSel.size > 0
+      // A tick turns the mode on; only "Desmarcar", Esc or closing the box turn it off (the last one unticked keeps the boxes).
+      this.batchMode = true
       this.markReturn(id, 'select')
       this.paintMembers()
     }
@@ -4918,28 +4930,88 @@ export function createChannelViews(host: ChannelHost) {
       if (back.failed.length > 0) host.toast?.({ text: failureText(act, back.failed, back.ok.length, 'desfazer'), ms: BATCH_FAIL_MS })
     }
 
-    /** The bar at the foot of the list while the selection mode is on: the count, the actions and "Cancelar". */
-    private batchBar(): HTMLElement {
-      const bar = el('div', 'ch-batch')
-      bar.setAttribute('role', 'toolbar')
-      bar.setAttribute('aria-label', 'Ações em lote')
-      const sel = this.batchMembers()
-      bar.append(el('div', 'ch-batch-n', selectedLabel(sel.length)))
-      for (const a of batchActions(sel, host.actionBar !== undefined)) {
-        const b = el('button', `ch-batch-act${a.danger ? ' danger' : ''}`, a.label)
+    /**
+     * The box's head. Out of the selection mode: "Membros N", "Selecionar" (quiet, icon only), "Adicionar" (the accent) and the ✕ that
+     * closes the box. In the mode: how many are marked, "Todos", "Desmarcar" and the batch actions, icon only, out of reach with none marked.
+     */
+    private membersHead(shown: readonly string[], selectable: boolean, total: number): HTMLElement {
+      const head = el('div', 'ch-sec ch-mhead')
+      const btn = (cls: string, label: string, icon: Parameters<typeof glyph>[0] | undefined, run: () => void): HTMLButtonElement => {
+        const b = icon ? this.actionBtn(cls, label, icon, run) : el('button', cls, label)
         b.type = 'button'
-        b.dataset.batch = a.act
-        if (a.count !== null) b.append(el('em', '', String(a.count)))
-        if (a.disabled) { b.setAttribute('aria-disabled', 'true'); b.dataset.tip = a.why ?? ''; b.title = a.why ?? '' }
-        b.addEventListener('click', () => { if (!a.disabled) void this.runBatch(a.act) })
-        bar.append(b)
+        if (!icon) b.addEventListener('click', ev => { ev.stopPropagation(); run() })
+        return b
       }
-      bar.append(el('span', 'ch-batch-sp'))
-      const cancel = el('button', 'ch-batch-cancel', 'Cancelar')
-      cancel.type = 'button'
-      cancel.addEventListener('click', () => this.setBatchMode(false))
-      bar.append(cancel)
-      return bar
+      if (this.batchMode) {
+        head.classList.add('marked')
+        head.setAttribute('role', 'toolbar')
+        head.setAttribute('aria-label', 'Ações em lote')
+        const sel = this.batchMembers()
+        const n = el('span', 'ch-mhead-t', selectedLabel(sel.length))
+        n.setAttribute('aria-live', 'polite')
+        head.append(n)
+        head.append(btn('ch-mtxt', 'Todos', undefined, () => { for (const id of shown) this.batchSel.add(id); this.paintMembers() }))
+        head.append(btn('ch-mtxt', 'Desmarcar', undefined, () => this.setBatchMode(false)))
+        head.append(el('span', 'ch-mhead-sp'))
+        const canDeafen = host.actionBar !== undefined
+        for (const a of sel.length > 0 ? batchActions(sel, canDeafen) : idleBatchActions(canDeafen)) {
+          const label = a.count !== null ? `${a.label} (${a.count})` : a.label
+          const b = btn(`ch-act ch-batch-act${a.danger ? ' danger' : ''}`, label, BATCH_ICON[a.act], () => { if (!a.disabled) void this.runBatch(a.act) })
+          b.dataset.batch = a.act
+          if (a.count !== null) b.append(el('em', '', String(a.count)))
+          if (a.disabled) { b.setAttribute('aria-disabled', 'true'); b.title = a.why ?? label }
+          head.append(b)
+        }
+        return head
+      }
+      const title = el('h2', 'ch-mhead-t', 'Membros')
+      title.append(el('span', 'ch-mhead-n', String(total)))
+      head.append(title, el('span', 'ch-mhead-sp'))
+      if (selectable) {
+        head.append(btn('ch-act ch-mpick-btn', 'Selecionar: marcar membros para agir sobre vários', 'list-checks', () => {
+          this.batchMode = true
+          this.paintMembers()
+          this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
+        }))
+      }
+      if (!this.inert() && manages() && !this.isClosed()) {
+        const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
+        add.prepend(glyph('user-plus'))
+        add.title = PANE_TEXT.joinMenu
+        add.setAttribute('aria-haspopup', 'dialog')
+        head.append(add)
+      }
+      // A host that holds the box shows it always (no ✕ there).
+      if (!this.membersHost) head.append(btn('ch-act ch-mclose', 'Fechar membros', 'x', () => { this.setBatchMode(false); this.toggleMembers() }))
+      return head
+    }
+
+    /** A long list (the broadcast's) gets its own search: the words hide the rows that do not match, and "Filtrar" opens the rich box. */
+    private membersFind(): HTMLElement {
+      const box = el('div', 'ch-mfind')
+      const input = el('input', 'ch-mfind-q')
+      input.type = 'search'
+      input.placeholder = 'Buscar membro'
+      input.setAttribute('aria-label', 'Buscar membro')
+      input.value = this.memberQuery
+      input.addEventListener('input', () => { this.memberQuery = input.value; this.filterMembers() })
+      const filter = el('button', 'ch-mtxt ch-mfilter', 'Filtrar')
+      filter.type = 'button'
+      filter.prepend(glyph('funnel'))
+      filter.title = PANE_TEXT.membersBox
+      filter.setAttribute('aria-haspopup', 'dialog')
+      filter.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
+      box.append(input, filter)
+      return box
+    }
+
+    /** Hides the rows whose name does not hold the search's words (case and accents ignored). */
+    private filterMembers(): void {
+      const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+      const q = fold(this.memberQuery.trim())
+      for (const row of this.side.querySelectorAll<HTMLElement>('.ch-mrow[data-member]')) {
+        row.hidden = q !== '' && !fold(row.dataset.name ?? '').includes(q)
+      }
     }
 
     private paintMembers(): void {
@@ -4955,28 +5027,35 @@ export function createChannelViews(host: ChannelHost) {
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
-      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document).
+      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every engine
+      // icon is a checkbox; out of it, the icons are icons (the pointer over one does not turn it).
       const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
-      // With any member ticked every engine icon is a checkbox; with none, only the one under the pointer.
-      side.classList.toggle('ch-anysel', this.batchSel.size > 0)
-      const sec = el('div', 'ch-sec')
-      sec.append(el('span', '', membersHeading(rows.length)))
-      if (selectable && !this.batchMode) {
-        const enter = el('button', 'ch-sec-act', 'Selecionar')
-        enter.type = 'button'
-        enter.addEventListener('click', () => { this.batchMode = true; this.paintMembers() })
-        sec.append(enter)
-      }
-      // The list proper: the heading above it is not one of its items.
+      const findFocused = held?.classList.contains('ch-mfind-q') === true
+      const caret = findFocused ? (held as HTMLInputElement).selectionStart : null
+      side.append(this.membersHead(rows.map(r => r.id), selectable, rows.length))
+      const find = rows.length > MANY_MEMBERS ? this.membersFind() : undefined
+      if (find) side.append(find); else this.memberQuery = ''
+      // The list proper: the heading above it is not one of its items. "Você" comes first, as in the tab's order of the people.
       const list = el('div', 'ch-mlist')
       list.setAttribute('role', 'list')
       list.setAttribute('aria-label', 'Membros')
-      side.append(sec, list)
+      side.append(list)
+      const me = el('div', 'ch-mrow ch-me')
+      me.setAttribute('role', 'listitem')
+      me.setAttribute('aria-label', MODERATOR_ARIA)
+      const meL1 = el('div', 'ch-l1')
+      const meEm = el('span', 'ch-em me')
+      meEm.append(glyph('user'))
+      meEm.title = 'lê tudo, fala em qualquer canal'
+      meL1.append(meEm, el('span', 'ch-author', 'Você'))
+      me.append(meL1)
+      list.append(me)
       for (const m of rows) {
         const row = el('div', 'ch-mrow')
         row.dataset.member = m.id
+        row.dataset.name = m.name
         row.setAttribute('role', 'listitem')
         row.setAttribute('aria-label', memberAria(m))
         hueStyle(row, m.hue)
@@ -4990,11 +5069,18 @@ export function createChannelViews(host: ChannelHost) {
           row.classList.add('ch-mpick')
           row.tabIndex = 0
           row.dataset.act = 'select'
-                    row.addEventListener('click', ev => {
+          const zoneAt = (ev: Event) => {
             const t = ev.target instanceof Element ? ev.target : undefined
-            const zone = zoneOf({ cli: t?.closest('.ch-cli') != null, identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
-            if (clickGesture(zone, false) === 'toggle') this.toggleBatch(m.id)
-          })
+            return zoneOf({ cli: t?.closest('.ch-cli') != null, identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
+          }
+          // In the selection mode the whole row ticks: caught on the way down, so the name does not open the agent.
+          row.addEventListener('click', ev => {
+            if (!this.batchMode || clickGesture(zoneAt(ev), false, true) !== 'toggle') return
+            ev.stopPropagation()
+            ev.preventDefault()
+            this.toggleBatch(m.id)
+          }, { capture: true })
+          row.addEventListener('click', ev => { if (clickGesture(zoneAt(ev), false) === 'toggle') this.toggleBatch(m.id) })
           row.addEventListener('keydown', ev => {
             if (ev.target !== row || ev.ctrlKey || ev.metaKey || ev.altKey) return
             const g = keyGesture(ev.key, false)
@@ -5105,19 +5191,11 @@ export function createChannelViews(host: ChannelHost) {
         row.append(l1, l2)
         list.append(row)
       }
-      const me = el('div', 'ch-mrow')
-      me.setAttribute('role', 'listitem')
-      me.setAttribute('aria-label', MODERATOR_ARIA)
-      const l1 = el('div', 'ch-l1')
-      const em = el('span', 'ch-em me')
-      em.append(glyph('user'))
-      l1.append(em, el('span', 'ch-author', 'Você'))
-      const l2 = el('div', 'ch-l2')
-      l2.append(el('span', 'ch-state', 'lê tudo, fala em qualquer canal'))
-      me.append(l1, l2)
-      list.append(me)
       this.memberBars.prune(side)
-      if (this.batchMode) side.append(this.batchBar())
+      if (find) {
+        this.filterMembers()
+        if (findFocused) { const q = find.querySelector('input')!; q.focus(); if (caret !== null) q.setSelectionRange(caret, caret) }
+      }
       if (this.batchNote) side.append(this.batchNote.el)
       if (held) this.returnFocus()
     }
