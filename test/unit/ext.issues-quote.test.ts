@@ -39,10 +39,13 @@ class Rig {
       if (!d) throw Object.assign(new Error(`issue ${ref} não existe`), { code: 'no-issue' })
       return d
     },
+    activity: async (issue) => { this.activityReads.push(issue); return this.lines },
     resolve: async (issue, item, answer) => { this.resolved.push([issue, item, answer]); if (this.failWith) throw Object.assign(new Error('falhou'), this.failWith); return { acted: true } },
     onSeen: (l) => { this.seenListeners.add(l); return { dispose: () => { this.seenListeners.delete(l) } } },
   }
   resolved: Array<[string, string, string | undefined]> = []
+  activityReads: string[] = []
+  lines: Array<{ act: string; item?: string; text: string }> = []
   draft: string | undefined
   said: string[] = []
   /** The slots that share their line with words. */
@@ -339,6 +342,36 @@ describe('not found and failures', () => {
     assert.equal(a.dataset.state, 'gone')
     a.querySelector('button')!.fire('click', { stopPropagation: () => {} })
     assert.deepEqual(r.opened, [['i_abc1234', 'p9']])
+  })
+
+  test('a card drawn fresh for an item taken out reads the activity once for the issue and takes the newest removal\'s words', async () => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', docOf())
+    r.lines = [
+      { act: 'edit', item: 'p8', text: 'mudou "a" para "b"' },
+      { act: 'remove', item: 'p8', text: 'removeu "Escrever a doc" do plano' },
+      { act: 'remove', item: 'p8', text: 'removeu "Mais antiga" do plano' },
+      { act: 'remove', item: 'q7', text: 'removeu "Qual "canal"?" de perguntas' },
+    ]
+    const a = r.slot('tether://issue/i_abc1234?item=p8'), b = r.slot('tether://issue/i_abc1234?item=q7'), c = r.slot('tether://issue/i_abc1234?item=y9')
+    r.see(a); r.see(b); r.see(c); await tick(); await tick()
+    assert.deepEqual(r.activityReads, ['i_abc1234'], 'once for the issue')
+    assert.deepEqual([a, b, c].map((s) => text(s.querySelector('.is-cit-q')!)), ['Escrever a doc', 'Qual "canal"?', 'Item retirado'])
+    assert.equal(text(a.querySelector('.is-cit-st')!), 'não está mais na issue')
+    const d = r.slot('tether://issue/i_abc1234?item=p8')
+    r.see(d); await tick()
+    assert.equal(text(d.querySelector('.is-cit-q')!), 'Escrever a doc')
+    assert.deepEqual(r.activityReads, ['i_abc1234'], 'kept with the document')
+    r.event('i_abc1234', summary()); await tick(); await tick()
+    assert.deepEqual(r.activityReads, ['i_abc1234', 'i_abc1234'], 'dropped with it on the issue\'s event')
+  })
+
+  test('a found item never reads the activity', async () => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', docOf())
+    const a = r.slot('tether://issue/i_abc1234?item=p2')
+    r.see(a); await tick()
+    assert.deepEqual(r.activityReads, [])
   })
 
   test('an item taken out while the card is seen keeps the words it showed', async () => {

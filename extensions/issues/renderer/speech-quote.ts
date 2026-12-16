@@ -15,13 +15,15 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { PlanState } from '../schema.ts'
 import { STATE_ICON } from './marks.ts'
-import { cardView, findIssueTokens, QUOTE_TEXT, quoteRef, type CardView, type QuoteRef } from './quote-rules.ts'
+import { cardView, findIssueTokens, itemFacts, QUOTE_TEXT, quoteRef, type CardView, type QuoteRef } from './quote-rules.ts'
 
 /** The part of the client the quotes read. */
 export interface QuoteClient {
   /** One reading of an issue by number or id, kept nowhere (the quotes cache it themselves). */
   read(ref: string | number): Promise<IssueDocument>
   onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable
+  /** The issue's activity, newest first (one page): where an item taken out left its words. */
+  activity(issue: string): Promise<ReadonlyArray<{ act: string; item?: string; text: string }>>
   /** Resolves a question as the person; rejects with the reason in words. */
   resolve(issue: string, item: string, answer: string | undefined): Promise<unknown>
 }
@@ -61,6 +63,23 @@ interface Entry {
   reading?: Promise<void>
   /** An event came while the reading was out: it may predate it. */
   dirty?: true
+  /** The words of the items taken out, from the activity: read once per issue, only when a card finds its item gone with no words of its own. */
+  removed?: ReadonlyMap<string, string>
+  removing?: true
+}
+
+/** The words a removal's line carries: `removeu "<words>" de <part>` (daemon item-rules.ts / plan-rules.ts). */
+const REMOVED_LINE = /^removeu "(.*)" d[eo] /s
+
+/** Item id → its words when it was taken out: the newest removal of each (the lines come newest first). */
+export function removedWords(lines: ReadonlyArray<{ act: string; item?: string; text: string }>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const l of lines) {
+    if (l.act !== 'remove' || l.item === undefined || out.has(l.item)) continue
+    const m = REMOVED_LINE.exec(l.text)
+    if (m) out.set(l.item, m[1]!)
+  }
+  return out
 }
 
 interface Bit {
@@ -235,10 +254,25 @@ export class SpeechQuotes implements SpeechBitProvider {
     bit.stale = false
     const { item } = bit.ref
     if (!entry.doc) { this.paintMissing(bit); return }
-    const view = cardView(entry.doc, item, bit.words)
+    const gone = item !== undefined && bit.words === undefined && itemFacts(entry.doc, item) === undefined
+    // A card drawn fresh has no words of its own: the activity says what the item was, read once for the issue.
+    if (gone && !entry.removed) { this.readRemoved(bit.ref.key, entry); bit.stale = true; return }
+    const view = cardView(entry.doc, item, bit.words ?? (gone ? entry.removed?.get(item!) : undefined))
     if (!view) { this.paintMissing(bit); return }
     if (!view.gone && item !== undefined) bit.words = view.tip
     this.paintCard(bit, view, entry.doc, item)
+  }
+
+  /** Reads the issue's activity once for the entry; its quotes in view are drawn when it comes (no words found: "Item retirado"). */
+  private readRemoved(key: string, entry: Entry): void {
+    if (entry.removing || !entry.doc) return
+    entry.removing = true
+    void this.client.activity(entry.doc.summary.id).then(removedWords, () => new Map<string, string>()).then((words) => {
+      entry.removing = undefined
+      if (this.disposed || this.cache.get(key) !== entry) return
+      entry.removed = words
+      this.repaint(key)
+    })
   }
 
   private span(cls: string, ...kids: Array<Node | string>): HTMLElement {
