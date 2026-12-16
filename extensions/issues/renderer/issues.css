@@ -122,6 +122,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sum-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-bl { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
 .is-sum + .is-as { margin-left: 10px; }
+/* A folded section's news: "2 novidades". */
+.is-nw { flex: none; margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--x-alert, var(--accent)); white-space: nowrap; }
 .is-pane .is-pl { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .is-pl:hover { background: var(--bg-hover); color: var(--fg); }
 .is-sb { display: grid; gap: 2px; padding: 0 12px 10px 14px; min-width: 0; }

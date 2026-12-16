@@ -63,3 +63,61 @@ test('flip marks', () => {
   assert.deepEqual(flipMarks(false, 'channel', undefined), { issueDot: false, unread: 0, channelDot: false })
   assert.notEqual(flipMarksSig(flipMarks(true, 'channel', undefined)), flipMarksSig(flipMarks(false, 'channel', undefined)))
 })
+
+// ---- per item ----------------------------------------------------------------------------------
+
+import { countNews, itemHasNews, itemsToSee, itemsWithNews, newsWord, type NewsItem } from '../../extensions/issues/renderer/news-rules.ts'
+import { planRows } from '../../extensions/issues/renderer/plan-rows.ts'
+import { derivePlan } from '../../extensions/issues/plan-walk.ts'
+import type { PlanItem, PlanState } from '../../extensions/issues/schema.ts'
+
+const it = (id: string, updated: string, by = 'a1'): NewsItem => ({ id, updated, by })
+
+test('itemHasNews: other vs own, seen item, unseen item, never-seen issue', () => {
+  const seen = { at: '2026-12-10', items: { q1: '2026-12-11' } }
+  assert.equal(itemHasNews(it('q1', '2026-12-12'), seen, 'user'), true)
+  assert.equal(itemHasNews(it('q1', '2026-12-12', 'user'), seen, 'user'), false)
+  assert.equal(itemHasNews(it('q1', '2026-12-11'), seen, 'user'), false)
+  assert.equal(itemHasNews(it('p2', '2026-12-10T01'), seen, 'user'), true, 'unseen item: compared to the issue')
+  assert.equal(itemHasNews(it('p2', '2026-12-09'), seen, 'user'), false)
+  assert.equal(itemHasNews(it('p2', '2026-12-12'), undefined, 'user'), false)
+  assert.deepEqual([...itemsWithNews([it('q1', '2026-12-12'), it('p2', '2026-12-01')], seen, 'user')], ['q1'])
+  assert.equal(itemsWithNews([it('q1', '2026-12-12')], undefined, 'user').size, 0)
+})
+
+test('news count and word', () => {
+  assert.equal(countNews(['a', 'b', 'c'], new Set(['a', 'c', 'z'])), 2)
+  assert.equal(newsWord(1), '1 novidade')
+  assert.equal(newsWord(3), '3 novidades')
+})
+
+test('itemsToSee: shown are seen, hidden news is pinned, never-seen writes nothing', () => {
+  const seen = { at: '2026-12-10', items: {} }
+  const items = [it('a', '2026-12-12'), it('b', '2026-12-12'), it('c', '2026-12-01')]
+  assert.deepEqual(itemsToSee(items, new Set(['a']), seen), { a: '2026-12-12', b: '2026-12-10' })
+  assert.deepEqual(itemsToSee(items, new Set(['a']), undefined), {})
+  const st = store()
+  const m = createNewsMemory(() => st)
+  m.see('i1', '2026-12-10')
+  m.seeItems('i1', itemsToSee(items, new Set(['a']), m.of('i1')), '2026-12-12')
+  m.see('i1', '2026-12-12')
+  assert.deepEqual([...itemsWithNews(items, m.of('i1'), 'user')], ['b'], 'the summary advance does not swallow the hidden news')
+})
+
+const planWith = (...lines: string[]): PlanItem[] => lines.map((l) => {
+  const [id, state, parent] = l.split(' ')
+  return { id: id!, text: id!, state: state as PlanState, ...(parent ? { parent } : {}), at: 'x', by: 'a1', byName: 'ana', updated: 'x' }
+})
+
+test('plan rows: ring on the item; a folded milestone and group carry the dot', () => {
+  const plan = planWith('p1 planned', 'p2 planned p1', 'p3 planned p1', 'p4 planned', 'p5 planned p4')
+  const view = derivePlan(plan)
+  const rows = planRows(view, {}, false, new Set(['p2'])).rows
+  assert.equal(rows.find((r) => r.key === 'p1')!.kind, 'milestone')
+  assert.equal(rows.find((r) => r.key === 'p1')!.news, true, 'folded milestone')
+  assert.equal(rows.find((r) => r.key === 'p4')!.news, undefined)
+  const open = planRows(view, { p1: true }, false, new Set(['p2'])).rows
+  assert.equal(open.find((r) => r.key === 'p1')!.news, undefined, 'open milestone: only its own rows')
+  assert.equal(open.find((r) => r.key === 'p2')!.news, true)
+  assert.equal(open.find((r) => r.key === 'p3')!.news, undefined)
+})

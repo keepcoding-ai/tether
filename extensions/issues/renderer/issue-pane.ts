@@ -33,7 +33,7 @@ import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
-import { flipMarks, flipMarksSig, hasNews } from './news-rules.ts'
+import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
 import type { NewsMemory } from './news-memory.ts'
 import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
@@ -701,7 +701,8 @@ export class IssuePane {
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
-      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
+      const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
       this.drawn = doc
       this.drawnSummary = doc.summary
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
@@ -798,7 +799,12 @@ export class IssuePane {
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
   private ackPause(doc: IssueDocument | undefined): void {
     const s = doc?.summary
-    if (s && this.visible && !this.disposed) this.host.news?.see(this.issueId, s.updated)
+    if (s && this.visible && !this.disposed && this.host.news) {
+      // Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance.
+      const entries = itemsToSee(newsItemsOf(doc!), new Set(this.sections?.shown() ?? []), this.host.news.of(this.issueId))
+      this.host.news.seeItems(this.issueId, entries, s.updated)
+      this.host.news.see(this.issueId, s.updated)
+    }
     if (!s || !this.visible || this.disposed || waitingPause(s) === undefined || this.seenAt === s.pause!.at) return
     const at = s.pause!.at
     this.seenAt = at

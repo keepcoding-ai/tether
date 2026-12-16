@@ -19,6 +19,8 @@ export interface NewsMemory {
   see(issue: string, updated: string): boolean
   /** An item was seen (its section is open): its `updated` is kept. True when something changed. */
   seeItem(issue: string, item: string, updated: string, summaryUpdated: string): boolean
+  /** Many items at once (one write): each id -> the `updated` to keep. True when something changed. */
+  seeItems(issue: string, entries: Readonly<Record<string, string>>, summaryUpdated: string): boolean
   onDidChange(listener: (issue: string) => void): { dispose(): void }
 }
 
@@ -67,6 +69,15 @@ export function createNewsMemory(storage: () => NewsStorage | undefined = window
       const cur = read().get(issue)
       if (cur?.items[item] !== undefined && cur.items[item]! >= updated) return false
       write(issue, { at: cur?.at ?? summaryUpdated, items: { ...cur?.items, [item]: updated } })
+      return true
+    },
+    seeItems: (issue, entries, summaryUpdated) => {
+      const cur = read().get(issue)
+      const next = { ...cur?.items }
+      let changed = false
+      for (const [id, updated] of Object.entries(entries)) if (next[id] === undefined || next[id]! < updated) { next[id] = updated; changed = true }
+      if (!changed) return false
+      write(issue, { at: cur?.at ?? summaryUpdated, items: next })
       return true
     },
     onDidChange: (listener) => { listeners.add(listener); return { dispose: () => { listeners.delete(listener) } } },

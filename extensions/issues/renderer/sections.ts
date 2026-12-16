@@ -20,9 +20,12 @@ import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
 import { OUTSIDE_VISION } from '../words.ts'
+import { countNews, newsWord, sameNews } from './news-rules.ts'
+
+const NO_NEWS: ReadonlySet<string> = new Set()
 
 /** What the sections ask of the plan's accordion. */
-export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
+export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'> & { shown?(): readonly string[] }
 
 /** `s:<section>` and `g:<section>.<group>`: true = folded, false = open; what is absent is as the layout says. */
 export type SectionFolds = Record<string, boolean>
@@ -201,6 +204,7 @@ export class Sections implements SectionsPort {
   private readonly lines = new Map<string, HTMLElement>()
   private folds: SectionFolds
   private visible: boolean
+  private news: ReadonlySet<string> = NO_NEWS
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -238,6 +242,13 @@ export class Sections implements SectionsPort {
   /** The folds as they are (what the tab saves). */
   get state(): SectionFolds { return this.folds }
 
+  /** The ids of the items on show, unfolded: the rows of the open sections and groups, and those of the plan's open milestones. */
+  shown(): string[] {
+    const out = [...this.order]
+    for (const sec of this.secs.values()) if (sec.plan?.shown && !sec.body.hidden) out.push(...sec.plan.shown())
+    return out
+  }
+
   /** The rows in the page, by id (for the tests and the shell's own checks). */
   rowEl(id: string): HTMLElement | undefined { return this.rows.get(id)?.el }
 
@@ -245,8 +256,9 @@ export class Sections implements SectionsPort {
    * The document as it is now. `dirty`: the ids an event changed (or `all`, the first time or after a gap). Only their rows are
    * looked at; a deliverable still to be made also follows the plan, whose rows may have moved.
    */
-  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all'): void {
+  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
     if (this.disposed) return
+    if (!sameNews(news, this.news)) { this.news = news; if (dirty !== 'all') dirty = new Set([...dirty, ...news]) }
     this.last = { doc, layout, walk }
     this.render(dirty)
   }
@@ -443,11 +455,11 @@ export class Sections implements SectionsPort {
       keep.add(section.key)
       const sec = this.sec(section.key)
       const shut = this.shut(section.key)
-      this.head(sec, section, layout.light, shut)
+      this.head(sec, section, layout.light, shut, shut ? countNews(section.key === 'plan' ? walk.nodes.map((n) => n.item.id) : section.groups.flatMap((g) => g.ids), this.news) : 0)
       sec.body.hidden = shut
       if (section.key === 'plan') {
         sec.plan ??= this.o.mountPlan(sec.body)
-        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light)
+        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news)
         sec.plan.setVisible(this.visible && !shut)
       } else {
         const nodes: HTMLElement[] = []
@@ -507,10 +519,10 @@ export class Sections implements SectionsPort {
   }
 
   /** The head: only outside the light form, and redone only when what it says changed. */
-  private head(sec: Sec, view: SectionView, light: boolean, shut: boolean): void {
+  private head(sec: Sec, view: SectionView, light: boolean, shut: boolean, news = 0): void {
     if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut])
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut, news])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
@@ -523,6 +535,7 @@ export class Sections implements SectionsPort {
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
       ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
+      ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
       sec.head = head
