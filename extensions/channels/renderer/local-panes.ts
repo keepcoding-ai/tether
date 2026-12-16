@@ -16,7 +16,8 @@ import { BROADCAST_TEXT, channelLabel, packTagId, sealKey, STATE_WORDS, targetPa
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
-import type { ChannelHost, ChannelHostBroadcast } from './host.ts'
+import type { ChannelHost, ChannelHostBroadcast, ChannelHostFiles } from './host.ts'
+import type { PairPlace } from './pair-host.ts'
 import type { Marks } from './marks.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { FIVE } from './reactions.ts'
@@ -98,36 +99,26 @@ function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
 }
 
 /** The app as the channel's view sees it: every member is the app's own call, unchanged. */
-export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => readonly ChannelSummary[]): ChannelHost {
-  // Attaching files (A1): main looks at the files and stages a pasted print; the daemon copies them on `say`.
-  const filesIpc = ui.ipc<ChannelsIpc>()
+/** No files: a place without the channels' main side (the Direto with the Canais extension off) has no clip, so nothing is ever asked. */
+export const NO_FILES: ChannelHostFiles = {
+  inspect: async () => [], pick: async () => [], stageImage: async () => undefined, discard: () => {},
+  pathOf: () => '', look: async () => [], view: async path => ({ path, missing: true }),
+}
+
+/**
+ * The app's screen services that need nothing of the channels extension (links, menus, dialogs, the busy state, the hover bar):
+ * the place of a conversation of two (pair-host.ts). Any extension mounts the channel's view with it, so the Direto works with
+ * the Canais extension off; `files` is the channels' own (their main side), NO_FILES without it.
+ */
+export function localPairPlace(ui: TetherUi, files: ChannelHostFiles = NO_FILES): Required<PairPlace> {
   return {
-    broadcast: broadcastHost(ui),
-    request: (name, args) => ui.daemon.request(name, args),
-    retrier: again => ui.daemon.retrier(again),
-    onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
     toast: spec => { ui.toast.show(spec) },
-    marks,
-    channels: channelList,
-    notify: { get: id => readNotifyLevel(windowStorage(), id), set: (id, level) => writeNotifyLevel(windowStorage(), id, level) },
-    star: (channelId, on) => channelEmbeds.star(channelId, on),
-    strip: { of: (id, within) => channelEmbeds.stripOf(id, within), onDidChange: (id, listener) => channelEmbeds.onDidChangeStrip(id, listener) },
-    bits: { find: text => ui.links.findBits(text), draw: (token, slot) => ui.links.drawBit(token, slot) },
     agent: id => ui.agents.get(id),
     busy: createBusyBoard(ui),
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),
     moderatorName: () => ui.settings.get<string>('moderatorName'),
-    sendDelay: () => delayMsOf(ui.settings.get<string>(SEND_DELAY_KEY) ?? SEND_DELAY_DEFAULT),
-    files: {
-      inspect: paths => filesIpc.invoke('inspect', paths),
-      pick: () => filesIpc.invoke('pick'),
-      stageImage: name => filesIpc.invoke('stageImage', name),
-      discard: paths => { void filesIpc.invoke('discard', paths).catch(() => undefined) },
-      pathOf: file => window.tether.pathForFile(file),
-      look: paths => filesIpc.invoke('look', paths),
-      view: path => filesIpc.invoke('view', path),
-    },
+    files,
     follow: (target, opts) => ui.links.follow(target, opts),
     resolvePath: candidate => ui.links.resolvePath(candidate),
     linkMenu: (x, y, target) => { ui.links.showMenu(x, y, target) },
@@ -145,14 +136,42 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     ask: spec => ui.dialogs.ask(spec),
     run: (command, args) => ui.commands.run(command, args),
     peek: paneId => ui.panes.peek(paneId),
-    copyLink: paneId => ui.panes.copyLink(paneId),
     identityMenu: (paneId, at) => ui.panes.identityMenu(paneId, { at }),
+    writeClipboard: text => ui.shell.writeClipboard(text),
+    keyTable: () => ui.keybindings.table(),
+  }
+}
+
+export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => readonly ChannelSummary[]): ChannelHost {
+  // Attaching files (A1): main looks at the files and stages a pasted print; the daemon copies them on `say`.
+  const filesIpc = ui.ipc<ChannelsIpc>()
+  const place = localPairPlace(ui, {
+    inspect: paths => filesIpc.invoke('inspect', paths),
+    pick: () => filesIpc.invoke('pick'),
+    stageImage: name => filesIpc.invoke('stageImage', name),
+    discard: paths => { void filesIpc.invoke('discard', paths).catch(() => undefined) },
+    pathOf: file => window.tether.pathForFile(file),
+    look: paths => filesIpc.invoke('look', paths),
+    view: path => filesIpc.invoke('view', path),
+  })
+  return {
+    ...place,
+    broadcast: broadcastHost(ui),
+    request: (name, args) => ui.daemon.request(name, args),
+    retrier: again => ui.daemon.retrier(again),
+    onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
+    marks,
+    channels: channelList,
+    notify: { get: id => readNotifyLevel(windowStorage(), id), set: (id, level) => writeNotifyLevel(windowStorage(), id, level) },
+    star: (channelId, on) => channelEmbeds.star(channelId, on),
+    strip: { of: (id, within) => channelEmbeds.stripOf(id, within), onDidChange: (id, listener) => channelEmbeds.onDidChangeStrip(id, listener) },
+    bits: { find: text => ui.links.findBits(text), draw: (token, slot) => ui.links.drawBit(token, slot) },
+    sendDelay: () => delayMsOf(ui.settings.get<string>(SEND_DELAY_KEY) ?? SEND_DELAY_DEFAULT),
+    copyLink: paneId => ui.panes.copyLink(paneId),
     movePane: paneId => ui.panes.move(paneId),
     closePane: paneId => ui.panes.close(paneId),
     tabMenu: (paneId, x, y, opener) => ui.panes.showTabMenu(paneId, x, y, opener),
     tabRows: paneId => ui.panes.tabMenuEntries(paneId),
-    writeClipboard: text => ui.shell.writeClipboard(text),
-    keyTable: () => ui.keybindings.table(),
   }
 }
 
