@@ -18,7 +18,7 @@ describe('questions', () => {
   test('asked with detail, suggestion and options; resolved with the answer; reopened without it', () => {
     const asked = askQuestion(empty, { question: ' Qual\nbanco? ', detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'] }, ANA).doc
     assert.deepEqual(asked.questions[0], {
-      id: 'q1', text: 'Qual banco?', at: ANA.at, by: 'a1', byName: 'ana', updated: ANA.at, detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'], state: 'open',
+      id: 'q1', text: 'Qual banco?', at: ANA.at, by: 'a1', byName: 'ana', updated: ANA.at, updatedBy: 'a1', updatedByName: 'ana', detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'], state: 'open',
     })
     const done = resolveQuestion(asked, { item: 'q1', answer: 'pg' }, GUGA).doc
     assert.deepEqual([done.questions[0]!.state, done.questions[0]!.answer, done.questions[0]!.resolvedByName], ['resolved', 'pg', 'Guga'])

@@ -6,7 +6,7 @@ import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDelive
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import {
-  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
 
@@ -19,6 +19,39 @@ const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceo
 const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
 const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
 const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
+
+describe('who made the last change', () => {
+  const who = (i: Issue): [string | undefined, string | undefined, string] => [i.updatedBy, i.updatedByName, i.updated]
+  test('close, reopen, suspend, resume, channel and desk record the one who did it, person or agent', () => {
+    const names = (id: string): string => id
+    for (const by of [GUGA, BIA]) {
+      const mine = [by.by, by.byName, by.at] as [string, string, string]
+      const closed = closeIssue(issue(), undefined, by).issue
+      assert.deepEqual(who(closed), mine)
+      assert.deepEqual(who(reopenIssue(closed, undefined, by).issue), mine)
+      const paused = pauseIssue(issue(), 'suspended', { reason: 'espera' }, by).issue
+      assert.deepEqual(who(paused), mine)
+      assert.deepEqual(who(resumeIssue(paused, undefined, by).issue), mine)
+      assert.deepEqual(who(setChannel(issue(), 'c1', names, by).issue), mine)
+      assert.deepEqual(who(setDesk(issue(), 'd1', names, by).issue), mine)
+      assert.deepEqual(who(setIssue(issue(), { title: 'Outro' }, by).issue), mine)
+    }
+  })
+})
+
+describe('who changed an item last', () => {
+  test('a change leaves the author and records who changed it: the person in questions and deliverables, another agent in the plan', () => {
+    let doc = askQuestion(planned('a'), { question: 'q?' }, BIA).doc
+    doc = deliver(doc, { text: 'PDF', how: 'abra' }, BIA).doc
+    const q = resolveQuestion(doc, { item: doc.questions[0]!.id, answer: 'sim' }, GUGA).doc.questions[0]!
+    assert.deepEqual([q.by, q.updatedBy, q.updatedByName], ['b1', 'user', 'Guga'])
+    const p = applyItem(doc, { ids: [doc.plan[0]!.id], state: 'parked' }, BIA).doc.plan[0]!
+    assert.deepEqual([p.by, p.updatedBy, p.updatedByName], ['a1', 'b1', 'bia'])
+    const d = approve(doc, { items: [doc.deliverables[0]!.id] }, GUGA, 'user').doc.deliverables[0]!
+    assert.deepEqual([d.by, d.updatedBy, d.updatedByName], ['b1', 'user', 'Guga'])
+    assert.deepEqual([doc.questions[0]!.updatedBy, doc.plan[0]!.updatedBy], ['b1', 'a1'])
+  })
+})
 
 describe('references and ids', () => {
   test('every form is read', () => {

@@ -16,7 +16,7 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
@@ -227,7 +227,7 @@ const reasonOf = (e: unknown): string => (e as { code?: string } | null)?.code ?
 
 /** A note of the tether in the issue's activity: what the channel did not do. Never throws; the act it follows stays. */
 async function noteFailure(ctx: IssuesCtx, id: string, text: string): Promise<void> {
-  await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, updated: stamp.at }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
+  await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, ...touched(stamp) }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
 }
 
 /** The agent that carries the issue, when there is one (the person is no member of a channel by joining). */
