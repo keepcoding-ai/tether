@@ -382,6 +382,8 @@ export type Request =
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
   | { t: 'profiles-list'; id: number }
+  /** <home>/agents.json changed (the app derived, edited or removed an agent): read it now and register what it holds. */
+  | { t: 'agents-reload'; id: number }
   /** Create (no id) or edit (id) a profile. Reply: the saved `profile` and `warnings`; `invalid-profile` lists the errors. */
   | { t: 'profile-save'; id: number; profile: ProfileInput }
   /** Remove a profile; slots that use it keep their snapshot. */

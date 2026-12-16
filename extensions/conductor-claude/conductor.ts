@@ -4,6 +4,7 @@
 // echo awaited, Enter, the box checked); several lines = a bracketed paste, 400 ms, `\r` (the model receives `<pasted_content>`); `esc` once interrupts and fires no `Stop`; on a permission card the digit acts
 // with no Enter (`1` once, `2` always, `4` or `esc` denies); a new folder opens the trust dialog whose default is "No, exit":
 // down, 400 ms, enter. What no probe proved is marked `proven: false`.
+import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
@@ -223,7 +224,9 @@ function targetAnswerFile(ctx: ConductorContext): string {
  * with its own banner, footer and colors, and NO sonda ran on it yet; they still need calibration there.
  */
 export function claudeLikeConductor(kind: string): Conductor {
-  return { ...claudeConductorBase, id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && t.slot?.kind === kind ? 10 : undefined) }
+  // An agent derived from this one (src/agents/derived.ts) runs the same CLI under another command: same screen, same acts.
+  const serves = (k: string | undefined): boolean => k !== undefined && (k === kind || baseAgentOf(k) === kind)
+  return { ...claudeConductorBase, id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
 }
 
 const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {

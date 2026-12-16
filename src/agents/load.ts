@@ -10,12 +10,15 @@ import { tetherHome } from '../core/paths.ts'
 import type { Profile } from '../core/profile.ts'
 import { DaemonExtensionHost } from '../daemon/ext-host.ts'
 import type { DaemonCheck, TraceSource } from '../daemon/ext-api.ts'
+import { DerivedAgentSet, type DerivedAgent } from './derived.ts'
 import { agentRegistry } from './registry.ts'
 
 /** What a process that is not tetherd reads from disk synchronously for its extensions: the settings tree and the profiles. */
 export interface HostSources {
   settings(home: string): Record<string, unknown>
   profiles(home: string): Profile[]
+  /** The derived agents (<home>/agents.json, src/agents/derived.ts). */
+  derivedAgents?(home: string): DerivedAgent[]
 }
 let sources: HostSources | undefined
 
@@ -58,4 +61,20 @@ export function contributedTraceSources(): ReadonlyArray<TraceSource> {
   return host?.traceSources ?? []
 }
 
-agentRegistry.setLoader(() => { agentExtensionHost() })
+let derived: DerivedAgentSet | undefined
+
+/**
+ * Registers the derived agents of the home (after the extensions' agents: the lists keep that order) and keeps them in step
+ * with `agents`, when given (Electron main, right after it wrote the file); else they are read again from disk.
+ */
+export function syncDerivedAgents(agents?: readonly DerivedAgent[]): void {
+  // A list given before the first read: the lazy load (which reads the file) runs first, so it cannot undo this list after.
+  if (agents) agentRegistry.names()
+  derived ??= new DerivedAgentSet(agentRegistry)
+  derived.apply(agents ?? sources?.derivedAgents?.(tetherHome()) ?? [])
+}
+
+agentRegistry.setLoader(() => {
+  agentExtensionHost()
+  syncDerivedAgents()
+})

@@ -77,6 +77,16 @@ export interface AgentContribution {
   typing?: { submit(text: string): { data: string; waitMs?: number }[] }
   /** The confirmation the CLI shows at start for those args, which the daemon answers only when it sees it exactly. */
   channelConfirm?: ChannelConfirm
+  /**
+   * An agent the person derived from another (src/agents/derived.ts): the parts keyed by agent name (the conductor, the context
+   * gauge) treat it as `base`; `configDir`, when set, is where its sessions live (else the base's own folder).
+   */
+  derived?: { base: string; configDir?: string }
+}
+
+/** The agent whose conductor and context reader serve `name`: its base when it is a derived agent, else itself. */
+export function baseAgentOf(name: string): string {
+  return agentRegistry.get(name)?.derived?.base ?? name
 }
 
 /**

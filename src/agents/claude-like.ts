@@ -24,8 +24,12 @@ export interface ClaudeLikeSpec {
   name: string
   /** Shown in the profiles' names (`Claude`, `Claude modo dev`). */
   label: string
-  /** The config folder: `env` when set (the slot's profile env first), else `dir` under the home folder. */
-  configDir: { env: string; dir: string }
+  /**
+   * The config folder: `env` when set (the slot's profile env first), else `dir` under the home folder. `path`, when given, is
+   * a fixed folder that wins over both for the tether's own lookups (transcripts, title): a derived agent whose command sets
+   * the CLI's config folder itself (src/agents/derived.ts). It never reaches the launched process.
+   */
+  configDir: { env: string; dir: string; path?: string }
   /** The project's own settings folder (`.claude`): the status line chains the user's own command from there. */
   projectDirName: string
   /** CLAUDE* variables that survive the strip (a fork's provider settings); absent = every CLAUDE* goes. */
@@ -242,9 +246,9 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
 
 // ---- reading the CLI's files ----
 
-/** The slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>`. */
+/** A fixed `path` first; then the slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>`. */
 export function configDirOf(dir: ClaudeLikeSpec['configDir'], opts?: LookupOptions): string {
-  return opts?.env?.[dir.env] || process.env[dir.env] || join(homedir(), dir.dir)
+  return dir.path || opts?.env?.[dir.env] || process.env[dir.env] || join(homedir(), dir.dir)
 }
 
 /** Claude's project folder name for a cwd: every non-alphanumeric character becomes '-'. */

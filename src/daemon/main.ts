@@ -25,6 +25,7 @@ import { startExternals, type TetherdExternals } from './external-boot.ts'
 import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 import { DoorHost } from './door/host.ts'
 import { ProfileStore } from '../core/profile.ts'
+import { DerivedAgentStore } from '../agents/derived-store.ts'
 import { UserSettings } from '../core/user-settings.ts'
 import { createGuard } from './guard.ts'
 import { pipePath } from './protocol.ts'
@@ -102,6 +103,9 @@ async function main(): Promise<void> {
   const profileStore = new ProfileStore(home, executor, log)
   const userSettings = new UserSettings(home, executor, process.env, log)
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
+  // The derived agents (src/agents/derived.ts) are read now and registered right after the extensions' agents, before the slots load.
+  const derivedAgents = new DerivedAgentStore(home, executor, agentRegistry, log)
+  await derivedAgents.fresh()
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
   const door = new DoorHost({ log, ask: true })
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
@@ -119,10 +123,12 @@ async function main(): Promise<void> {
   const extHost = new DaemonExtensionHost({ home, log, ...external.choices, extensions: [...daemonExtensions, ...external.entries], external: external.ids, catalog: extensionCatalog(), fromSource, profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
   external.activated(extHost)
+  derivedAgents.activate()
+  derivedAgents.start()
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context })
+    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: async () => { await derivedAgents.fresh() } })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
