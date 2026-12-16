@@ -649,6 +649,18 @@ describe('the attachments section: news', () => {
     assert.equal(row(t, 'b.md').classList.contains('flash'), false)
   })
 
+  test('news that came before the list that has the file (tab behind) flashes once when drawn, even if seen in the same flush', () => {
+    const t = section()
+    t.sec.update([att('a.md', 12, 'ana')])
+    t.sec.setNews(ids())
+    t.sec.setNews(ids('b.md'))
+    t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
+    assert.ok(row(t, 'b.md').classList.contains('flash'))
+    t.sec.setNews(ids())
+    t.sec.refold()
+    assert.equal(row(t, 'b.md').classList.contains('news'), false)
+  })
+
   test('folded, the head says the news; on show the ids are the rows drawn', () => {
     const t = section({ folded: true })
     t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
