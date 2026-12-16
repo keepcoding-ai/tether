@@ -278,12 +278,16 @@ export function askWords(a: Asks): string {
   return [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : ''].filter(Boolean).join(' e ')
 }
 
-export interface Say { lead: string; text: string }
-/** What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty. */
+export interface Say { lead: string; text: string; /** The attachment a waiting delivery points to (the row draws it as a button). */ file?: string }
+/**
+ * What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty.
+ * A delivery says its title, and its file when it has one (the daemon takes the file off when the attachment leaves the issue).
+ */
 export function sayOf(s: Summary, now: number): Say {
   if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
   if (s.withYou > 0) {
     if (s.questions > 0 && s.question) return { lead: 'Pergunta', text: s.question }
+    if (s.delivered > 0 && s.delivery) return { lead: 'Entrega', text: s.delivery.text, ...(s.delivery.file ? { file: s.delivery.file } : {}) }
     if (s.delivered > 0) return { lead: 'Entrega', text: s.delivered === 1 ? 'uma para conferir' : `${s.delivered} para conferir` }
     const wait = waitingPause(s)
     if (wait) return { lead: '', text: wait }

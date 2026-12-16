@@ -6,7 +6,7 @@ import { itemFacts } from '../../extensions/issues/renderer/quote-rules.ts'
 import { reconcile } from '../../extensions/issues/renderer/doc-rules.ts'
 import { hasBlock } from '../../extensions/issues/renderer/view-rules.ts'
 import {
-  applyAsk, askTitle, countWords, devLine, editText, headCount, mergeHint, originParts, originWords, propText, replaceHint, ruleLine, ruleLines, saveKind, saveName, sharedDetail, showsWorkflow,
+  applyAsk, askTitle, countWords, devLine, editText, headCount, mergeHint, originParts, originWords, propText, replaceHint, ruleLine, ruleLines, rulesTaken, sameRules, saveKind, saveName, sharedDetail, showsWorkflow, wfTakenLine, wfTakerOf,
 } from '../../extensions/issues/renderer/wf-rules.ts'
 import type { Deviation, IssueDocument, WfRule } from '../../extensions/issues/schema.ts'
 
@@ -188,5 +188,29 @@ describe('rules and deviations in the document', () => {
     const got = reconcile(old, JSON.parse(JSON.stringify(base({ workflow: [rule(2, 'b'), rule(1, 'a')] }))) as IssueDocument)
     assert.deepEqual(got.doc.workflow!.map((r) => r.id), ['r2', 'r1'])
     assert.deepEqual(got.ids, [])
+  })
+})
+
+describe('the rules changed by somebody else while the person writes', () => {
+  test('rules that say her base or her draft tell nothing; bullets and blank lines read the same', () => {
+    assert.equal(sameRules('- a\n\n2. b', 'a\nb'), true)
+    assert.equal(rulesTaken('a\nb', 'a\nc', 'a\nb\nd'), true)
+    assert.equal(rulesTaken('a\nb', 'a\nc', '- a\n- b'), false, 'went back to her base')
+    assert.equal(rulesTaken('a\nb', 'a\nc', 'a\nc'), false, 'says what she wrote')
+  })
+
+  test('the line says who and what, and that her text wins on save; her own change elsewhere is "Você"', () => {
+    assert.equal(wfTakenLine('a', 'b', undefined), 'As regras foram mudadas enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(wfTakenLine('a', 'b', 'nobody'), 'Alguém mudou as regras enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(wfTakenLine('a', 'b', { by: 'k2', byName: 'kai' }), 'kai mudou as regras enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(wfTakenLine('', 'b', { by: 'k2', byName: 'kai' }), 'kai escreveu as regras enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(wfTakenLine('a', '', { by: 'k2', byName: 'kai' }), 'kai tirou as regras enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(wfTakenLine('a', 'b', { by: 'user', byName: 'Guga' }), 'Você mudou as regras noutra guia. Se salvar aqui, vale esta.')
+  })
+
+  test('who: the newest "workflow" line of the activity; none says nobody', () => {
+    const lines = [{ by: 'a1', byName: 'ana', act: 'describe' }, { by: 'k2', byName: 'kai', act: 'workflow' }, { by: 'a1', byName: 'ana', act: 'workflow' }]
+    assert.deepEqual(wfTakerOf(lines), { by: 'k2', byName: 'kai' })
+    assert.equal(wfTakerOf([{ by: 'a1', byName: 'ana', act: 'deviate' }]), undefined)
   })
 })

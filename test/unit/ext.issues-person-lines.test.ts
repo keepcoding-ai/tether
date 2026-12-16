@@ -14,7 +14,12 @@ import type { Channel } from '../../extensions/channels/rules.ts'
 import type { Workflows } from '../../extensions/issues/daemon/workflows.ts'
 
 const homes: string[] = []
-after(async () => { for (const h of homes) await fsIo.rm(h) })
+const stores: ReturnType<typeof openIssuesStore>[] = []
+// Dispose every store first: its delayed index write must not land in a folder being removed.
+after(async () => {
+  for (const s of stores) await s.dispose()
+  for (const h of homes) await fsIo.rm(h)
+})
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana')]
@@ -36,8 +41,10 @@ async function rig() {
   homes.push(home)
   let n = 0
   const workflows = { get: async () => ({ id: 'w_1', name: 'Padrão', line: '', rules: ['uma regra', 'outra regra'], by: 'user' }) } as unknown as Workflows
+  const store = openIssuesStore({ io: fsIo, home, random: () => (n++).toString(36).padStart(7, '0') })
+  stores.push(store)
   const ctx: ops.IssuesCtx = {
-    store: openIssuesStore({ io: fsIo, home, random: () => (n++).toString(36).padStart(7, '0') }),
+    store,
     slots: { get: (id) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS },
     channels: () => (state.off ? undefined : Promise.resolve(port)), notifier: createNotifier({ deliver: async () => { throw new Error('none') }, pending: () => [], cancel: () => false } as never, () => undefined),
     workflows,

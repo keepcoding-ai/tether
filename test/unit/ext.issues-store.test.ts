@@ -241,7 +241,7 @@ describe('after a restart', () => {
     const index = join(home, 'issues', 'index.json')
     const closedFile = join(home, 'issues', 'closed.json')
     const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
-    assert.ok(old.issues.every((e) => e.shape === 3), 'written as shape 3')
+    assert.ok(old.issues.every((e) => e.shape === 4), 'written as shape 4')
     for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
     await fsIo.writeTextAtomic(index, JSON.stringify(old))
     const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
@@ -254,7 +254,7 @@ describe('after a restart', () => {
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[3, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[4, 'doing']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  attachHead, attachLine, attachLink, attachSummary, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, openAttachment, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -55,6 +56,67 @@ describe('where the cursor is and what a pasted image becomes', () => {
   })
 })
 
+describe('the attachments: order, "mais N", the gestures and the tip', () => {
+  const at = (name: string, day: number) => ({ name, size: 1, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00` })
+  const ev = (init: object = {}) => ({ button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init })
+
+  test('the newest first; a file with no readable time goes last; equals keep the folder order', () => {
+    const list = [at('a', 3), { name: 'z', size: 1, at: 'x' }, at('b', 9), at('c', 3)]
+    assert.deepEqual(attachOrder(list).map((a) => a.name), ['b', 'a', 'c', 'z'])
+  })
+
+  test('up to six all show; seven or more show five and "mais N"; opened, all show', () => {
+    assert.deepEqual(attachSplit(6, false), { shown: 6, hidden: 0 })
+    assert.deepEqual(attachSplit(7, false), { shown: 5, hidden: 2 })
+    assert.deepEqual(attachSplit(12, false), { shown: 5, hidden: 7 })
+    assert.deepEqual(attachSplit(7, true), { shown: 7, hidden: 0 })
+    assert.equal(attachMoreText(2, false), 'mais 2')
+    assert.equal(attachMoreText(0, true), 'Só os mais recentes')
+  })
+
+  test('the gestures are the app\'s table, and the plain click peeks', () => {
+    assert.equal(attachGesture(ev(), false), 'peek')
+    assert.equal(attachGesture(ev({ ctrlKey: true }), false), 'open')
+    assert.equal(attachGesture(ev({ ctrlKey: true, altKey: true }), false), 'peek')
+    assert.equal(attachGesture(ev({ ctrlKey: true, shiftKey: true }), false), 'view')
+    assert.equal(attachGesture(ev({ button: 1 }), false), 'external')
+    assert.equal(attachGesture(ev({ metaKey: true }), true), 'open', 'Cmd on a Mac')
+    assert.equal(attachGesture(ev({ ctrlKey: true }), true), undefined, 'Ctrl on a Mac is the right click')
+    assert.equal(attachGesture(ev({ shiftKey: true }), false), undefined)
+    assert.equal(attachGesture(ev({ button: 2 }), false), undefined)
+  })
+
+  test('what has no preview opens through the app\'s plain open; the rest keeps the gesture', () => {
+    assert.deepEqual(['a.zip', 'dados.XLSX', 'a.pdf'].map(hasPreview), [false, false, false])
+    assert.deepEqual(['a.md', 'print.png', 'Makefile', 'x.ts'].map(hasPreview), [true, true, true, true])
+    assert.equal(howFor('peek', false), 'open')
+    assert.equal(howFor('external', false), 'open')
+    assert.equal(howFor('peek', true), 'peek')
+  })
+
+  test('opening an attachment: the file of the issue, through the one door, the way the gesture asked; a refusal is said', async () => {
+    const opened: string[] = []
+    const said: string[] = []
+    const ports = (fail?: string) => ({
+      pathOf: (issue: string, name: string) => (fail ? Promise.reject(new Error(fail)) : Promise.resolve(`C:/issues/${issue}/${name}`)),
+      open: (path: string, how: string) => { opened.push(`${how} ${path}`) },
+      say: (text: string) => { said.push(text) },
+    })
+    await openAttachment(ports(), 'i_1', 'r.md')
+    await openAttachment(ports(), 'i_1', 'r.md', 'open')
+    await openAttachment(ports(), 'i_1', 'a.zip', 'peek')
+    await openAttachment(ports('Não há esse anexo'), 'i_1', 'x.md', 'peek')
+    assert.deepEqual(opened, ['peek C:/issues/i_1/r.md', 'open C:/issues/i_1/r.md', 'open C:/issues/i_1/a.zip'])
+    assert.deepEqual(said, ['Não há esse anexo'])
+  })
+
+  test('the tip: name and size, then a line per gesture; with no preview, two lines', () => {
+    assert.equal(attachTip('r.md', '2 KB', false), 'r.md · 2 KB\nClique: espiar\nCtrl+clique: abrir em guia\nCtrl+Shift+clique: visualizar\nbotão do meio: abrir fora do tether')
+    assert.match(attachTip('r.md', '2 KB', true), /Cmd\+clique: abrir em guia\nCmd\+Shift\+clique: visualizar/)
+    assert.equal(attachTip('a.zip', '1 MB', false), 'a.zip · 1 MB\nSem prévia no tether\nClique: abrir fora do tether')
+  })
+})
+
 describe('the attachments as the section reads them', () => {
   test('a row: name, size, who and when; the signature changes with any of them', () => {
     const now = Date.parse('2026-12-12T15:00:00')
@@ -65,8 +127,8 @@ describe('the attachments as the section reads them', () => {
   })
 
   test('the head counts, and a refusal says its sentence after what went in', () => {
-    assert.equal(attachHead(1), '1 arquivo')
-    assert.equal(attachHead(3), '3 arquivos')
+    assert.equal(attachHead(1), '1')
+    assert.equal(attachHead(3), '3')
     assert.equal(attachSummary(2, []), undefined)
     assert.equal(attachSummary(1, ['.env: arquivo com nome de segredo.']), '1 anexado. .env: arquivo com nome de segredo.')
     assert.equal(attachSummary(0, ['a: x', 'b: y']), 'a: x b: y')
@@ -74,6 +136,29 @@ describe('the attachments as the section reads them', () => {
 })
 
 describe('the row and the event carry what the screen needs', () => {
+  test('an attachment carries a block by its own entry, whatever its name; an item by its flag; the mark is part of the row', () => {
+    const doc = new Scene('um').document()
+    const a = { name: 'p1', size: 1, at: '2026-12-12T14:10:00' }
+    const withFiles = { ...doc, attachments: [{ ...a, block: true as const }, { ...a, name: 'x"].md' }] }
+    assert.deepEqual(['file:p1', 'p1', 'file:x"].md', 'file:nao-tem'].map((k) => carriesBlock(withFiles, k)), [true, false, false, false])
+    assert.equal(carriesBlock(doc, 'file:p1'), false)
+    const now = Date.parse('2026-12-12T15:00:00')
+    assert.deepEqual([attachLine(a, now).mark, attachLine({ ...a, mark: 'pronto' }, now).mark], ['', 'pronto'])
+    assert.notEqual(attachLine(a, now).sig, attachLine({ ...a, mark: 'pronto' }, now).sig)
+  })
+
+  test('another file under the name: gone, or an id that differs, came or went; an item never is; with no id the name holds', () => {
+    const a = { name: 'r.md', size: 1, at: '2026-12-14T10:00:00Z' }
+    const now = (id?: string): Parameters<typeof otherFile>[0] => ({ attachments: [id === undefined ? a : { ...a, id }] })
+    assert.deepEqual([otherFile(now('x'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', undefined), otherFile(now(), 'p1', undefined)], [false, false, false])
+    assert.deepEqual([otherFile(now('y'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', 'x'), otherFile(now('x'), 'file:r.md', undefined), otherFile({}, 'file:r.md', undefined)], [true, true, true, true])
+    assert.deepEqual([{ code: 'other-file' }, { code: 'no-attachment' }, { code: 'offline' }, new Error('x'), undefined].map(isOtherFile), [true, true, false, false, false])
+    assert.deepEqual(['no-item', 'other-file', 'no-attachment', undefined].map((code) => [isItemGone({ code }), isOtherFile({ code })]), [[true, false], [false, true], [false, true], [false, false]])
+    assert.equal(orphanText(itemName('Montar a prateleira')), '“Montar a prateleira” foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
+    assert.deepEqual([itemName('x'.repeat(80)).length, itemName('x'.repeat(81))], [82, `“${'x'.repeat(79)}…”`])
+    assert.equal(orphanText('relatorio.pdf'), 'relatorio.pdf foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
+  })
+
   test('an item with a block says so in its row, and an event of the attachments asks for a reading', () => {
     const scene = new Scene('um\ndois')
     assert.equal('block' in rowOf(scene.document(), 'p1')!, false)
@@ -94,7 +179,7 @@ function rig() {
     let text = options.text
     const entry = { options, live: true } as { ed: LiveEditor; options: EditorOptions; live: boolean }
     entry.ed = {
-      text: () => text, cursor: () => text.length, insert: (at, t) => { text = text.slice(0, at) + t + text.slice(at) }, focus: () => undefined,
+      text: () => text, cursor: () => text.length, insert: (at, t) => { text = text.slice(0, at) + t + text.slice(at) }, replace: (t) => { text = t }, focus: () => undefined,
       dispose: () => { entry.live = false },
     }
     ;(entry as { type?: (t: string) => void }).type = (t: string) => { text = t; options.onChange() }
@@ -154,5 +239,49 @@ describe('Edit and the slot: one live editor in the window', () => {
     await new Promise((res) => setTimeout(res, TYPING_MS + 200))
     assert.deepEqual(r.saves, ['i1|p1=ab'])
     await e.finish()
+  })
+})
+
+describe('a text somebody else changed while the person writes it', () => {
+  test('taken only when the new text is neither her base nor what she has', () => {
+    assert.equal(textTaken('a', 'ab', 'x'), true)
+    assert.equal(textTaken('a', 'ab', 'a'), false, 'it went back to her base')
+    assert.equal(textTaken('a', 'ab', 'ab'), false, 'it says what she wrote')
+    assert.equal(textTaken('a', 'a', 'x'), true, 'nothing of hers unsaved still pauses: she chooses')
+  })
+
+  test('the line says who, what and how, for a block and for the description', () => {
+    const kai = { by: 'a1', byName: 'Kai' }
+    assert.equal(textTakenLine('block', 'um', 'dois', kai), 'Kai mudou o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', 'dois', kai), 'Kai mudou a descrição enquanto você escrevia.')
+    assert.equal(textTakenLine('block', '', 'dois', kai), 'Kai escreveu o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', ' ', kai), 'Kai tirou a descrição enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', 'dois', { by: 'user', byName: 'Guga' }), 'Você mudou a descrição noutra guia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', { by: 'user', byName: 'Guga' }), 'Você mudou o trecho noutra guia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', 'nobody'), 'Alguém mudou o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', undefined), 'O trecho foi mudado enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', '', undefined), 'A descrição foi tirada enquanto você escrevia.')
+    assert.equal(textTakenLine('description', '', 'dois', undefined), 'A descrição foi escrita enquanto você escrevia.')
+    assert.deepEqual([takenSeeText(false), takenSeeText(true)], ['Ver o texto novo', 'Esconder o texto novo'])
+  })
+
+  test('who: the newest act on that text in the activity; the vision alone is not the description, another item or file is not the block', () => {
+    const line = (act: string, text: string, by: string, item?: string) => ({ at: '', act, text, by, byName: by.toUpperCase(), n: 0, ...(item ? { item } : {}) })
+    const lines = [
+      line('describe', 'mudou a visão', 'v'),
+      line('block', 'trocou o bloco de p2 “x” (3 caracteres)', 'b', 'p2'),
+      line('block', 'trocou o bloco do anexo a.md.bak (3 caracteres)', 'f'),
+      line('block', 'trocou o bloco do anexo a.md (3 caracteres)', 'g'),
+      line('block', 'tirou o bloco do anexo b.md', 'h'),
+      line('describe', 'mudou a visão e a descrição', 'd'),
+      line('block', 'escreveu o bloco de p1 “y” (3 caracteres)', 'c', 'p1'),
+    ]
+    assert.deepEqual(descTakerOf(lines), { by: 'd', byName: 'D' })
+    assert.deepEqual(blockTakerOf(lines, 'p1'), { by: 'c', byName: 'C' })
+    assert.deepEqual(blockTakerOf(lines, 'p2'), { by: 'b', byName: 'B' })
+    assert.deepEqual(blockTakerOf(lines, 'file:a.md'), { by: 'g', byName: 'G' })
+    assert.deepEqual(blockTakerOf(lines, 'file:b.md'), { by: 'h', byName: 'H' })
+    assert.equal(blockTakerOf(lines, 'p3'), undefined)
+    assert.equal(descTakerOf([line('describe', 'mudou a visão', 'v')]), undefined)
   })
 })

@@ -5,7 +5,7 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-co
 import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
-import { openLink } from '../../app/renderer/link-open.ts'
+import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -21,6 +21,7 @@ import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
 import { channelMenuRows } from './renderer/channel-menu.ts'
+import { openChannelBeside } from './renderer/beside.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -65,6 +66,7 @@ const blockEditor: EditorFactory = async (parent, o) => {
     text: () => md.getText(),
     cursor: () => offsetOf(md.getText(), at.line, at.column),
     insert: (from, text) => { md.applyExternal([{ from, to: from, insert: text }]) },
+    replace: (text) => { md.applyExternal({ fullText: text }) },
     focus: () => { md.focus() },
     dispose: () => { md.dispose() },
   }
@@ -206,13 +208,13 @@ export function activate(ui: TetherUi): Disposable[] {
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
     },
-    openChannelBeside: (channel, from) => {
-      const id = channelPaneId(channel)
-      if (ui.panes.find(id)) { ui.panes.reveal(id); return }
-      const room = channelEmbeds.list().find((c) => c.id === channel)
-      if (!room || room.closed || !ui.panes.find(from)) return
-      ui.panes.open({ id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: `#${room.name}`, params: { channelId: channel } }, { target: { level: 'pane', placement: 'right' }, reference: from })
-    },
+    openChannelBeside: (channel, from) => openChannelBeside({
+      find: (paneId) => !!ui.panes.find(paneId),
+      reveal: (paneId) => { ui.panes.reveal(paneId) },
+      open: (pane, ref) => { ui.panes.open({ id: pane.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: pane.title, params: { channelId: pane.channelId } }, { target: { level: 'pane', placement: 'right' }, reference: ref }) },
+      channels: () => channelEmbeds.list(),
+      paneId: channelPaneId,
+    }, channel, from),
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
@@ -249,9 +251,11 @@ export function activate(ui: TetherUi): Disposable[] {
     files: {
       pickFile: () => window.tether.pickFile(),
       pathOf: (file) => window.tether.pathForFile(file),
-      open: (path) => { openLink({ kind: 'file', path, isDirectory: false }, { how: 'open' }) },
+      mac: IS_MAC,
+      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how }) },
       openFolder: (path) => ui.shell.openPath(path),
     },
+    freeze: () => ui.surfaces.freezeWhile('issue-folder'),
     saved: () => { ui.layout.scheduleSave() },
     now: () => Date.now(),
   }
@@ -545,6 +549,8 @@ export function activate(ui: TetherUi): Disposable[] {
       confirmRemove: (name) => ui.dialogs.ask(removeDialog(name)).then((a) => a.choice === REMOVE_GO, () => false),
     },
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
+    // A delivery's file in a row opens through the same door as the tab's attachments.
+    ...(host.files ? { files: host.files } : {}),
     now: () => Date.now(),
   }
 

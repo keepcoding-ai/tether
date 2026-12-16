@@ -23,7 +23,8 @@ class Fake implements IssuesDaemon {
   reads = 0
   read: () => unknown = () => ({})
   private readonly listeners = new Set<(e: IssueEvent) => void>()
-  request<T>(name: string): Promise<T> {
+  request<T>(name: string, args?: { name?: string }): Promise<T> {
+    if (name === 'path') return Promise.resolve({ path: `/anexos/${args?.name ?? ''}` } as T)
     if (name !== 'read') return Promise.reject(new Error(`unexpected ${name}`))
     this.reads++
     try { return Promise.resolve(this.read() as T) } catch (e) { return Promise.reject(e) }
@@ -47,7 +48,7 @@ interface Rig {
   row(id: string): FNode
 }
 
-async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown } = {}): Promise<Rig> {
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[] } = {}): Promise<Rig> {
   const fake = new Fake()
   fake.read = o.read ?? (() => clone(scene.document()))
   const client = new IssuesClient(fake)
@@ -83,6 +84,12 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     markdown: () => { markdown.asked++; return Promise.resolve<MarkdownReader>({ element: new FNode('iframe') as never, set: (t) => { markdown.set.push(t) }, dispose: () => {} }) },
     saved: () => { api.saves++ },
     now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+    ...(o.opened ? {
+      files: {
+        pickFile: () => Promise.resolve(null), pathOf: () => '', open: (path: string, how: string) => { o.opened!.push({ path, how }) }, mac: false,
+        openFolder: () => Promise.resolve({ ok: true as const }),
+      },
+    } : {}),
   }
   const api: Rig['api'] = { title: 'Issue', params: [], setTitles: [], visibility: [], saves: 0 }
   const pane = new IssuePane(host, ISSUE_ID)
@@ -189,13 +196,50 @@ describe('an event repaints only its row, in place', () => {
     for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
     const r = await setup(scene)
     const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
-    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 })
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
     for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
     r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
     const ev = r.row(qid(scene)).fire('contextmenu', { clientX: 4, clientY: 5 })
     assert.equal(ev.defaultPrevented, true)
     assert.deepEqual(r.menus, ['issues.resolve,-,issues.discuss,issues.discuss-other,-,issues.copy-link'])
+  })
+})
+
+describe('a delivery\'s file', () => {
+  const gesture = { button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
+  const delivered = (file?: string): Scene => {
+    const scene = new Scene('a')
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    scene.act((d, s) => deliver(d, { text: 'O menu medido', how: 'abra o menu', ...(file ? { file } : {}) }, s))
+    return scene
+  }
+  const did = (s: Scene): string => s.items.deliverables[0]!.id
+
+  test('shows beside the delivery\'s text as a button with its name; a click peeks it and a Ctrl+click opens it in a tab', async () => {
+    const opened: { path: string; how: string }[] = []
+    const scene = delivered('menu.png')
+    const r = await setup(scene, { opened })
+    const row = r.row(did(scene))
+    const b = row.querySelector('.is-df')!
+    assert.equal(b.dataset.file, 'menu.png')
+    assert.equal(b.querySelector('.is-df-n')!.textContent, 'menu.png')
+    assert.equal(row.querySelector('.is-ti')!.textContent, 'O menu medido')
+    assert.equal(b.listening.click ?? 0, 0, 'the list\'s one listener takes it')
+    assert.equal(b.fire('click', gesture).defaultPrevented, true)
+    b.querySelector('.is-df-n')!.fire('click', { ...gesture, ctrlKey: true })
+    await tick()
+    assert.deepEqual(opened, [{ path: '/anexos/menu.png', how: 'peek' }, { path: '/anexos/menu.png', how: 'open' }])
+  })
+
+  test('no file, or a file no longer among the attachments: the text only', async () => {
+    const plain = delivered()
+    const a = await setup(plain, { opened: [] })
+    assert.equal(a.row(did(plain)).querySelector('.is-df'), null)
+    const gone = delivered('velho.png')
+    const b = await setup(gone, { opened: [] })
+    assert.equal(b.row(did(gone)).querySelector('.is-df'), null)
+    assert.equal(b.row(did(gone)).querySelector('.is-ti')!.textContent, 'O menu medido')
   })
 })
 

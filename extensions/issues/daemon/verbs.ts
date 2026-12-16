@@ -194,7 +194,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -279,10 +279,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'deliver',
-    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
-    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone, --topics).',
+    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
+    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
     docs: {
       issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
+      file: 'The attachment of this issue to look at before approving, by its name as `issues_read` lists it. Left out, what it had stays; "" takes it out.',
       milestone: 'The plan item it belongs to.', topics: TOPICS,
     },
     positional: ['issue'],
@@ -351,9 +352,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'block',
-    description: 'Give an item a markdown block: the details that are too long for its one-line text (a design, a table, steps, a long report). It is written once and read only when someone asks: `issues_read` marks the item `[bloco]`, and `read` with that `item` brings the text. Writing again replaces it; `text: ""` takes it out (the file is kept apart, never deleted). Never put a secret in it.',
-    help: 'Dá um bloco de markdown a um item: <issue> <item> <texto> ("" tira o bloco).',
-    docs: { issue: REF, item: `The item that gets the block. ${IDS}`, text: 'The markdown. "" takes the block out.' },
+    description: 'Give an item, or an attachment (`item: "file:<name>"`), a markdown block: the details that are too long for its one-line text (a design, a table, steps, a long report). It is written once and read only when someone asks: `issues_read` marks the item or the attachment `[bloco]`, and `read` with that `item` brings the text. Writing again replaces it; `text: ""` takes it out (the file is kept apart, never deleted). Never put a secret in it.',
+    help: 'Dá um bloco de markdown a um item ou a um anexo (file:<nome>): <issue> <item> <texto> ("" tira o bloco).',
+    docs: { issue: REF, item: `What gets the block. ${IDS} An attachment is \`file:\` and its name, as in \`file:relatorio.pdf\`.`, text: 'The markdown. "" takes the block out.', fileId: 'Optional, attachments only: write only if the file still has this id.' },
     positional: ['issue', 'item', 'text'],
     async run(ctx, by, a) { return answer(await ops.setBlock(ctx, by, a)) },
   }),
@@ -380,9 +381,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'attach',
-    description: 'Attach a file to the issue: a `path` of a file on this machine (copied in, the original stays) or `content` in base64 with its `name`. A repeated name is numbered, never overwritten. A file with a secret\'s name (.env, keys, certificates, credentials) is refused. `issues_read` lists the attachments; `issues_detach` takes one out.',
-    help: 'Anexa um arquivo à issue: <issue> <caminho> (--name; ou --content em base64 com --name).',
-    docs: { issue: REF, path: 'A file of this machine, absolute.', content: 'The file as base64 (instead of `path`); needs `name`.', name: 'The name it gets in the issue. Default: the file\'s own.' },
+    description: 'Attach a file to the issue: a `path` of a file on this machine (copied in, the original stays) or `content` in base64 with its `name`. A repeated name is numbered, never overwritten. A file with a secret\'s name (.env, keys, certificates, credentials) is refused. `mark` is a short mark shown beside the name ("pronto", "6 decisões"); with `name` and no `path` or `content` it marks an attachment that is already there. `issues_read` lists the attachments; `issues_detach` takes one out.',
+    help: 'Anexa um arquivo à issue: <issue> <caminho> (--name; ou --content em base64 com --name; --mark "pronto" marca, e com --name sozinho marca um que já existe).',
+    docs: { issue: REF, path: 'A file of this machine, absolute.', content: 'The file as base64 (instead of `path`); needs `name`.', name: 'The name it gets in the issue. Default: the file\'s own. With only `mark`: the attachment to mark, as `issues_read` lists it.', mark: 'One or two words beside the name, one line, at most 24 characters. "" takes it out.' },
     positional: ['issue', 'path'],
     async run(ctx, by, a) {
       const o = await ops.attachAny(ctx, by, a)
@@ -391,7 +392,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'detach',
-    description: 'Take an attachment out of the issue (`name`, as `issues_read` lists it). The file is moved to attachments/.removed/, never deleted.',
+    description: 'Take an attachment out of the issue (`name`, as `issues_read` lists it). The file is moved to attachments/.removed/, with its block and its mark kept apart too, never deleted.',
     help: 'Tira um anexo da issue: <issue> <nome>.',
     docs: { issue: REF, name: 'The attachment\'s name.' },
     positional: ['issue', 'name'],

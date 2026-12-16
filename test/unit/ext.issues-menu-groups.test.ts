@@ -33,7 +33,7 @@ const TODAYS_IDS = [
   'issues.desk-move', 'issues.desk-out', 'issues.suspend', 'issues.hibernate', 'issues.resume', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', 'issues.attach',
   'issues.copy-link', 'issues.activity', 'issues.close', 'issues.reopen', 'issues.discuss', 'issues.discuss-other', 'issues.flip', 'issues.description',
   'issues.channel-go', 'issues.channel-tie:c1', 'issues.discuss-in:c1', 'issues.discuss-agent:a1', 'issues.discuss-none', 'issues.discuss-more', 'issues.discuss-agents',
-  'issues.resolve', 'issues.approve', 'issues.return', 'issues.mark', 'issues.edit', 'issues.remove', 'issues.attach-open', 'issues.attach-folder', 'issues.attach-out',
+  'issues.resolve', 'issues.approve', 'issues.return', 'issues.mark', 'issues.edit', 'issues.remove', 'issues.attach-peek', 'issues.attach-open', 'issues.attach-view', 'issues.attach-external', 'issues.attach-folder', 'issues.attach-out',
   'issues.block-write', 'issues.block-toggle', 'issues.block-edit', 'issues.talk-create', 'issues.talk-more', 'issues.talk-in:c1',
   'issues.pad-answer', 'issues.pad-reopen', 'issues.pad-open-tab', 'issues.pad-new', 'issues.pad-wf-new', 'issues.pad-wf-rename', 'issues.pad-wf-duplicate', 'issues.pad-wf-remove',
   'issues.wf-row-apply', 'issues.batch-desk-none', 'issues.batch-desk-d1', 'issues.list', 'issues.pad-by-x', 'issues.pad-order-x',
@@ -70,7 +70,7 @@ describe('the table', () => {
     for (const g of ['identity', 'talk', 'set', 'new', 'sleep', 'folder', 'people', 'channel', 'desk', 'workflow']) assert.ok((count.get(g) ?? 0) <= MAX_LOOSE + 6, `${g}`)
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'new').map(([id]) => id), ['issues.mine', 'issues.attach'])
     assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'sleep').map(([id]) => id), ['issues.suspend', 'issues.hibernate', 'issues.resume'])
-    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.copy-link', 'issues.activity', 'issues.swf-copy'])
+    assert.deepEqual(Object.entries(ROW_GROUPS).filter(([, g]) => g === 'folder').map(([id]) => id), ['issues.folder', 'issues.copy-link', 'issues.activity', 'issues.swf-copy'])
     assert.equal(tabGroupOf('issues.mine'), 'new')
     assert.equal(tabGroupOf('issues.rename'), undefined)
   })
@@ -178,7 +178,7 @@ describe('the issue\'s menu, state by state', () => {
     assert.deepEqual(kids('issues.channel'), ['issues.channel-swap', 'issues.channel-unlink'])
     assert.deepEqual(kids(groupId('Novo')), ['issues.mine', 'issues.attach'])
     assert.deepEqual(kids(groupId('Dormir')), ['issues.suspend', 'issues.hibernate'])
-    assert.deepEqual(kids(groupId('Pasta e link')).filter((x) => x !== ''), ['issues.copy-link', 'issues.activity', 'pane.copy-link'])
+    assert.deepEqual(kids(groupId('Pasta e link')).filter((x) => x !== ''), ['issues.folder', 'issues.copy-link', 'issues.activity', 'pane.copy-link'])
   })
 
   test('the closed issue shows "Reabrir a issue" in the block of Etiquetas, not last', async () => {

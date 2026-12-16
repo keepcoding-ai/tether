@@ -19,6 +19,7 @@ import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, q
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
 import { grouped, inBlocks } from './menu-groups.ts'
 import { itemFacts } from './quote-rules.ts'
+import { itemName, orphanText } from './block-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
@@ -78,6 +79,8 @@ export interface ActsHost {
   focusPane(): void
   /** The line under the header about the issue's own acts; undefined takes it away. */
   headNote(text: string | undefined): void
+  /** The box under the header of the texts whose item left the issue while she wrote, shared with the blocks: made on the first call. */
+  boxOfGone(): HTMLElement
   /** A flag of the issue's own acts moved (running or not). */
   changed(): void
   openActivity(): void
@@ -94,6 +97,8 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The window "Pasta da issue" (the menu's "Abrir a pasta da issue"). */
+  openFolderWindow?(): void
   /** The issue's channel comes into view (the flip, when it is offered); undefined: there is no way to it now. */
   goChannel?(): (() => void) | undefined
   /** The issue's channel opens in a panel at the right of this tab, which stays in sight; undefined: this place has no way to do it (or the channel is not open). */
@@ -128,13 +133,15 @@ interface Field {
   cancel: HTMLButtonElement
   /** The text the field started with (an edit): it is a draft only while it differs. */
   base: string
+  /** The item's words as last seen: what the line over her text says when the item is gone. */
+  words: string
   /** An answer's own parts: what the open question shows above the field (its context, its options), and "Conversar", there once it was answered by someone else. */
   above?: HTMLElement[]
   talk?: HTMLButtonElement
   /** The question was resolved with this field open (settle). */
   over?: HeldView
 }
-/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text. */
+/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text, so it has none to lose. */
 interface Newborn { el: HTMLElement; choose: HTMLButtonElement; note?: HTMLElement }
 /** The id the newborn form answers to in `busy` and `notes`; its `data-fk`. */
 const BORN = '~born'
@@ -189,7 +196,7 @@ export class Acts implements RowActs {
   private readonly own = new WeakMap<HTMLElement, Own>()
   private readonly stale = new Set<string>()
   private disposed = false
-  /** The newborn screen holds the field now (set by `born`): when it leaves with text in it, the text goes to the header's line. */
+  /** The newborn screen's form (set by `born`), kept so the focus stays through events and a hidden tab. */
   private newborn: Newborn | undefined
 
   constructor(host: ActsHost) { this.host = host }
@@ -325,6 +332,7 @@ export class Acts implements RowActs {
       want.push(own.note)
     }
     if (field) {
+      field.words = view.text
       field.input.readOnly = busy
       const over = field.over?.taken !== undefined
       this.syncSubmit(field)
@@ -464,7 +472,9 @@ export class Acts implements RowActs {
     if (talk) { talk.dataset.fa = 'talk'; talk.dataset.fk = key; talk.title = TALK_TEXT.discuss; talk.hidden = true }
     bar.append(submit, ...(talk ? [talk] : []), cancel)
     el.append(...above, input, bar)
-    return { key, kind, id, el, input, submit, cancel, base: text, above, ...(talk ? { talk } : {}) }
+    const doc = this.host.doc()
+    const words = (doc && itemFacts(doc, id)?.text) ?? id
+    return { key, kind, id, el, input, submit, cancel, base: text, words, above, ...(talk ? { talk } : {}) }
   }
 
   private open(kind: Kind, id: string): void {
@@ -555,6 +565,7 @@ export class Acts implements RowActs {
    * she emptied to write again stays while it has the focus. Called before the list is laid out.
    */
   settle(doc: IssueDocument): void {
+    this.leave(doc)
     for (const f of [...this.fields.values()]) {
       if (f.kind !== 'a') continue
       const q = doc.questions.find((x) => x.id === f.id)
@@ -725,20 +736,52 @@ export class Acts implements RowActs {
     this.after(id, near, false)
   }
 
-  /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */
-  sync(doc: IssueDocument): void {
-    if (this.fields.size === 0 && this.notes.size === 0) return
+  /**
+   * A field found no item anymore (someone took it out): it goes, and a text of hers stays in a field of its own in the box under the
+   * header, with the line of what happened and "Fechar"; nothing is sent. Done before the list is laid out, while the field still has
+   * the focus: the focus and the cursor go with the text.
+   */
+  private leave(doc: IssueDocument): void {
     const there = (kind: Kind, id: string): boolean =>
       kind === 'n' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
+    let left = false
     for (const f of [...this.fields.values()]) {
       if (there(f.kind, f.id)) continue
       const text = f.input.value
+      const typing = f.el.contains(document.activeElement)
+      const caret = document.activeElement === f.input ? [f.input.selectionStart ?? text.length, f.input.selectionEnd ?? text.length] as const : [text.length, text.length] as const
       this.fields.delete(f.key)
+      this.notes.delete(f.id)
       f.el.remove()
-      this.sections?.relayout()
-      if (text.trim() !== '' && text !== f.base) this.host.headNote(`O item ${f.id} saiu da issue enquanto você escrevia. O seu texto: ${quoted(text)}. Copie-o se quiser.`)
+      left = true
+      if (text.trim() === '' || text === f.base) continue
+      const kept = this.keep(text, f.words)
+      if (typing && this.host.visible()) { kept.focus(); kept.setSelectionRange(caret[0], caret[1]) }
     }
-    if (this.fields.size === 0) this.host.ended?.()
+    if (left && this.fields.size === 0) this.host.ended?.()
+  }
+
+  /** Her text, in a field of its own in the box of what is gone: she can read, select and copy it; "Fechar" (the pane's) takes it away. */
+  private keep(text: string, words: string): HTMLTextAreaElement {
+    const el = make('div', 'is-fl')
+    const note = make('div', 'is-blk-gone')
+    note.setAttribute('role', 'status')
+    const shut = button('is-blk-shut', 'Fechar')
+    shut.dataset.files = 'orphan-close'
+    const line = orphanText(itemName(words))
+    note.append(make('span', 'is-blk-gone-t', line), shut)
+    const input = make('textarea', 'is-in')
+    input.rows = Math.min(6, Math.max(2, text.split('\n').length))
+    input.value = text
+    input.setAttribute('aria-label', line)
+    el.append(note, input)
+    this.host.boxOfGone().append(el)
+    return input
+  }
+
+  /** The notes of items that are no more go away. */
+  sync(doc: IssueDocument): void {
+    if (this.notes.size === 0) return
     for (const id of [...this.notes.keys()]) if (id !== '' && id !== BORN && ![...doc.questions, ...doc.deliverables, ...doc.yours].some((x) => x.id === id)) this.notes.delete(id)
   }
 
@@ -783,7 +826,7 @@ export class Acts implements RowActs {
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
       row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
-      row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
@@ -932,6 +975,7 @@ export class Acts implements RowActs {
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
+      ...(this.host.openFolderWindow ? [grouped<ActMenuRow>({ id: 'issues.folder', icon: 'folder-open', label: 'Abrir a pasta da issue', run: () => { this.host.openFolderWindow!() } })] : []),
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),

@@ -113,6 +113,8 @@ issues_deliver {"issue": 12, "item": "d1", "how": "Abra relatorio.pdf; o total d
 issues_deliver {"issue": 12, "text": "Planilha de apoio", "how": "Aba Regiões", "milestone": "p2"}   # um entregável novo, já entregue
 ```
 
+Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "how": "O total de novembro está na primeira página", "file": "relatorio.pdf"}`.
+
 Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
@@ -145,7 +147,7 @@ Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_s
 
 O texto de um item cabe numa linha. O que não cabe (um desenho, uma tabela, um passo a passo, um relatório longo) vai num **bloco** de markdown do item: `issues_block {"issue": 12, "item": "p3", "text": "# …"}`. Escrever de novo troca o bloco; `"text": ""` tira (o arquivo fica guardado à parte, nada é apagado). `issues_read` só marca o item com `[bloco]`; o texto vem quando você pede o item: `issues_read {"issue": 12, "item": "p3"}`.
 
-Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
+Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. O anexo também pode ter um **trecho**, o mesmo bloco de markdown, pela chave `file:<nome>`: `issues_block {"issue": 12, "item": "file:relatorio.pdf", "text": "# …"}` escreve, e `issues_read` com esse `item` traz o texto. E pode ter uma **marca** curta ao lado do nome (uma ou duas palavras, até 24 caracteres): `"mark": "pronto"` ao anexar, ou depois com `issues_attach {"issue": 12, "name": "relatorio.pdf", "mark": "revisado"}` (`""` tira). **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
 
 ## 9. Workflow
 

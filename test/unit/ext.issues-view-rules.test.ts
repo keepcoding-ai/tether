@@ -2,7 +2,7 @@
 // their order, the header's line, the properties and every text. Documents come from the daemon's own rules (issues-screen-fixture).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
+import { askQuestion, deliver, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
   firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
@@ -213,6 +213,21 @@ describe('layoutOf: sections, order, emptiness', () => {
     const q = scene.document().questions[0]!
     const row = questionRow(q)
     assert.equal(row.kind === 'question' ? row.why : undefined, 'a obra muda com ela')
+  })
+
+  test('a waiting delivery names its file while the file is an attachment of the issue; not waiting, or the file gone, it names none', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    scene.act((d, s) => deliver(d, { text: 'O menu', how: 'abra', file: 'menu.png' }, s))
+    scene.act((d, s) => deliver(d, { text: 'O submenu', how: 'abra', file: 'velho.png' }, s))
+    scene.act((d, s) => deliver(d, { text: 'Sem arquivo', how: 'abra' }, s))
+    const [one, two, three] = scene.items.deliverables.map((d) => rowOf(scene.document(), d.id))
+    assert.ok(one?.kind === 'deliverable' && two?.kind === 'deliverable' && three?.kind === 'deliverable')
+    assert.deepEqual([one.file, two.file, three.file], ['menu.png', undefined, undefined])
+    scene.attachments = []
+    const left = rowOf(scene.document(), scene.items.deliverables[0]!.id)
+    assert.ok(left?.kind === 'deliverable')
+    assert.equal(left.file, undefined, 'taken out of the issue')
   })
 
   test('a returned deliverable says its note without a doubled stop; one not waiting keeps its way to check in the tooltip', () => {

@@ -172,6 +172,12 @@ test('the words of a row: the ask first, else what is stuck or goes on', () => {
   assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?' }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2 }), NOW), { lead: 'Entrega', text: '2 para conferir' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1 }), NOW), { lead: 'Entrega', text: 'uma para conferir' })
+  // The delivery that waits the longest: its title, and its file when it points to one.
+  const delivery = { id: 'd1', text: 'O menu medido', file: 'menu.png' }
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2, delivery }), NOW), { lead: 'Entrega', text: 'O menu medido', file: 'menu.png' })
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1, delivery: { id: 'd1', text: 'O menu medido' } }), NOW), { lead: 'Entrega', text: 'O menu medido' })
+  assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?', delivered: 1, delivery }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' }, 'the question goes first')
+  assert.equal(sayOf(issue({ withYou: 0, delivered: 1, delivery, now: 'Medir o menu', pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } }), NOW).file, undefined, 'a paused issue that waits for nobody says no delivery')
   assert.equal(sayOf(issue({ withYou: 1, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), reason: 'sem dados' } }), NOW).text, 'Ana suspendeu: sem dados')
   assert.equal(sayOf(issue({ now: 'Medir o menu' }), NOW).text, 'Medir o menu')
   assert.equal(nowOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } })), 'dormindo até você chamar')

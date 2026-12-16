@@ -43,7 +43,7 @@ export type IssueErrorCode =
   /** The vision changed again after the change the person was looking at. */
   | 'vision-changed-again'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
-  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'bad-content' | 'empty-content' | 'too-large'
+  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
 
@@ -384,11 +384,21 @@ export function askSinceOf(issue: Open, doc: ItemsDoc): string | undefined {
   return times.reduce<string | undefined>((min, t) => (min === undefined || t < min ? t : min), undefined)
 }
 
+/** The delivery that has waited for the person the longest, as the summary carries it; a closed issue, or one for an agent, has none. */
+function oldestDelivery(issue: Open, doc: ItemsDoc): Summary['delivery'] {
+  if (issue.closedAt !== undefined || issue.to !== USER) return undefined
+  const since = (d: Deliverable): string => d.deliveredAt ?? d.updated
+  let first: Deliverable | undefined
+  for (const d of doc.deliverables) if (d.state === 'delivered' && (first === undefined || since(d) < since(first))) first = d
+  return first && { id: first.id, text: first.text, ...(first.file ? { file: first.file } : {}) }
+}
+
 /** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
 export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
   const open = doc.questions.filter((q) => q.state === 'open')
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
+  const delivery = oldestDelivery(issue, doc)
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -404,6 +414,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     counts: { ...view.counts },
     ...(view.now ? { now: view.now.text } : {}),
     ...(open[0] ? { question: open[0].text } : {}),
+    ...(delivery ? { delivery } : {}),
     ...(since ? { askSince: since } : {}),
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),

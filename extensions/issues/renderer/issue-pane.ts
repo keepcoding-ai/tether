@@ -9,9 +9,11 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
-import { AttachSection } from './attachments.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { AttachSection, trackFileDrag } from './attachments.ts'
+import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
-import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
+import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
@@ -36,7 +38,7 @@ import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
-import { headCount, propText as workflowProp } from './wf-rules.ts'
+import { headCount, propText as workflowProp, wfTakerOf } from './wf-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -91,8 +93,10 @@ export interface IssueHost {
   markdown(onPress?: () => void): Promise<MarkdownReader>
   /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
   editors?: { slot: EditorSlot; factory: EditorFactory }
+  /** Holds the shown web surfaces still under a modal window (the window "Pasta da issue"), until disposed. */
+  freeze?(): { dispose(): void }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
-  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
+  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string, how: LinkHow): void; mac?: boolean; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
   headMenu?(x: number, y: number, rows: readonly ActMenuEntry[]): void
   /** The app's "Mover…" of a pane (`ui.panes.move`); absent, the menu has no such row. */
@@ -262,12 +266,22 @@ export class IssuePane {
   private sections: Sections | undefined
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
+  /** The box under the header of the texts whose item left the issue while she wrote (a block's and a field's); only while there is one. */
+  private goneBox: HTMLElement | undefined
   private attach: AttachSection | undefined
+  /** The window "Pasta da issue", while it is open. */
+  private folderWin: IssueFolder | undefined
   private attachDrawn: IssueDocument['attachments']
   /** The workflow's section (made the first time the issue has rules or the person writes them) and its gestures. */
   private wf: WorkflowSection | undefined
   private wfActs: WorkflowActs | undefined
   private descEdit: Edit | undefined
+  /** The description as the issue last had it while she writes it: a new one may be somebody else's (`checkDescription`). */
+  private descSeen = ''
+  /** The summary's `updated` her own last save of the description left: the event of it is hers. */
+  private descMine: string | undefined
+  /** A look at the description waits for her save on its way. */
+  private descWait = false
   private acts: Acts | undefined
   private bar: IssueBar | undefined
   private titleRow: HTMLElement | undefined
@@ -360,11 +374,12 @@ export class IssuePane {
       visible: () => this.visible,
       focusPane: () => { this.element.focus({ preventScroll: true }) },
       headNote: (text) => { this.paintHeadNote(text) },
+      boxOfGone: () => this.boxOfGone(),
       changed: () => { this.paintBusy() },
       ended: () => { this.settleForm() },
       openActivity: () => { this.toggleActivity(true) },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
-      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
+      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() }, openFolderWindow: () => { this.openFolderWindow() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
       editVision: (topic) => { this.sections?.editVision(topic) },
     })
@@ -385,15 +400,17 @@ export class IssuePane {
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
-      onRow: (row) => { this.blocks?.decorate(row) },
+      onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
-        onRow: (row) => { this.blocks?.decorate(row) },
+        onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
+      // A waiting delivery's file opens as its row in "Anexos" opens it.
+      ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
     })
     acts.attach(this.sections)
     const paneId = p.api.id
@@ -418,6 +435,15 @@ export class IssuePane {
       if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
       const sign = t.closest('.is-bs')
       if (sign) { const id = (sign.closest('[data-id]') as HTMLElement | null)?.dataset.id ?? (sign.closest('[data-key]') as HTMLElement | null)?.dataset.key; if (id) this.blocks?.toggle(id); return }
+      // "Fechar" on a text whose item is gone (an attachment's is its list's).
+      if (t.closest('.is-left') && t.closest('.is-blk-shut')) {
+        const field = t.closest('.is-fl')
+        if (field) field.remove()
+        else this.blocks?.dismiss(t)
+        if (this.goneBox && this.goneBox.firstElementChild === null) { this.goneBox.remove(); this.goneBox = undefined }
+        this.element.focus({ preventScroll: true })
+        return
+      }
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
@@ -450,6 +476,7 @@ export class IssuePane {
     this.ref?.dispose()
     this.blocks?.dispose()
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
+    this.folderWin?.close()
     this.attach?.dispose()
     this.wf?.dispose()
     this.sections?.dispose()
@@ -468,7 +495,11 @@ export class IssuePane {
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
-  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
+  hasDraft(): boolean {
+    return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false)
+      // An editor waiting for her choice between her text and somebody else's.
+      || (this.blocks?.paused ?? false) || (this.descEdit?.paused ?? false)
+  }
 
   /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
   private editing(): boolean {
@@ -566,9 +597,17 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
-    if (doc) this.blocks?.changed(c.ids, doc)
-    if (!this.visible) this.stale = true
-    else this.flush()
+    // In sight or not: an editor whose text somebody else changed stops saving by itself at once.
+    this.checkDescription()
+    // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
+    const draw = (): void => {
+      if (doc) this.blocks?.changed(c.ids, doc)
+      if (!this.visible) this.stale = true
+      else this.flush()
+    }
+    const steady = (): void => { if (this.sections) this.sections.steady(this.pending.all ? 'all' : this.pending.ids, draw); else draw() }
+    if (this.blocks) this.blocks.hold(steady)
+    else steady()
     if (c.summary || c.first) this.syncFlip()
     this.paintHeadOver()
   }
@@ -646,6 +685,7 @@ export class IssuePane {
       this.drawn = doc
       this.drawnSummary = doc.summary
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
+      this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
       this.acts?.sync(doc)
     }
@@ -964,6 +1004,15 @@ export class IssuePane {
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------
 
+  /** The box of the texts whose item is gone, right under the header: made for the first one, gone with the last ("Fechar"). */
+  private boxOfGone(): HTMLElement {
+    if (!this.goneBox) {
+      this.goneBox = make('div', 'is-left')
+      this.head.after(this.goneBox)
+    }
+    return this.goneBox
+  }
+
   /** The blocks under the rows and the attachments, only when the app gave the pieces (the editor, the picker). */
   private makeBlocks(): void {
     const h = this.host
@@ -972,31 +1021,24 @@ export class IssuePane {
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
         say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
+        boxOfGone: () => this.boxOfGone(),
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+        changedBy: async (id) => blockTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE }), id),
       })
     }
     const f = h.files
     if (!f) return
     this.attach = new AttachSection({
-      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path) => { f.open(path) },
-      openFolder: (path) => f.openFolder(path), strips: this.strips, onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
-      folded: () => this.folds['s:files'] ?? true,
-      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? true) }; this.keep(); this.attach?.refold() },
+      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path, how) => { f.open(path, how) }, mac: f.mac === true,
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
+      openFolder: (path) => f.openFolder(path), strips: this.strips, ...(this.blocks ? { blocks: this.blocks } : {}), onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
+      folded: () => this.folds['s:files'] ?? false,
+      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold() },
     })
     this.element.append(this.attach.element)
-    // Files dropped on the tab are attached; one listener of each kind for the whole tab.
-    const isFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-    const over = (e: Event): void => { if (isFiles(e as DragEvent)) e.preventDefault() }
-    const drop = (e: Event): void => {
-      const ev = e as DragEvent
-      if (!isFiles(ev)) return
-      ev.preventDefault()
-      ev.stopPropagation()
-      void this.attach?.take(Array.from(ev.dataTransfer?.files ?? []))
-    }
-    this.element.addEventListener('dragover', over)
-    this.element.addEventListener('drop', drop)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+    // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
+    const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
+    this.subs.push({ dispose: untrack })
   }
 
   // ---- the vision ----------------------------------------------------------------------------
@@ -1043,6 +1085,7 @@ export class IssuePane {
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
       ended: () => { this.settleForm() },
       save: (text) => this.wfActs!.write(text),
+      changedBy: async () => wfTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       say: (text) => { this.paintHeadNote(text) },
       openModel: (id) => { h.workflows?.open(id) },
     })
@@ -1062,6 +1105,22 @@ export class IssuePane {
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
+  /** "Abrir a pasta da issue": the window of `issue.md` and the attachments (one at a time; a file chosen does what a click on its name does). */
+  private openFolderWindow(): void {
+    const f = this.host.files
+    const doc = this.ref?.state().doc
+    const attach = this.attach
+    if (!f || !doc || !attach || this.folderWin?.isOpen) return
+    this.folderWin = openIssueFolder({
+      freeze: () => this.host.freeze?.() ?? { dispose: () => {} },
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)),
+      now: () => this.host.now(), mac: f.mac === true,
+      backToIssue: () => { this.element.focus({ preventScroll: true }) },
+      openFile: (name) => { void attach.open(name, 'peek') },
+      openFolder: () => { void attach.folder() },
+    }, doc.summary.title, doc.attachments, () => { this.folderWin = undefined })
+  }
+
   attachPaths(paths: readonly string[]): Promise<void> { return this.attach?.attachPaths(paths) ?? Promise.resolve() }
 
   /** The description in the editor: it takes the one live editor of the window, and saves as the blocks do. */
@@ -1073,11 +1132,15 @@ export class IssuePane {
     const box = make('div', 'is-desc-ed')
     this.desc.append(box)
     reader.element.hidden = true
+    this.descSeen = descriptionOf(doc)
+    this.descMine = undefined
     this.descEdit = new Edit({
-      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: descriptionOf(doc),
-      save: async (text) => { await h.client.setDescription(this.issueId, text) },
+      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: this.descSeen,
+      save: async (text) => { this.descMine = (await h.client.setDescription(this.issueId, text)).summary.updated },
       say: (text) => { this.paintHeadNote(text) },
       paste: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+      what: 'description',
+      changedBy: async () => descTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       onEnd: () => {
         this.descEdit = undefined
         box.remove()
@@ -1087,6 +1150,25 @@ export class IssuePane {
         this.settleForm()
       },
     })
+  }
+
+  /**
+   * The description the issue has now, while she writes it: a new text that her own save did not leave (its stamp) goes to the editor,
+   * which decides whether somebody else changed it. Her save on its way is waited for first: its answer says which stamp is hers.
+   */
+  private checkDescription(): void {
+    const e = this.descEdit
+    const doc = this.ref?.state().doc
+    if (!e || e.done || !doc || this.disposed) return
+    const now = descriptionOf(doc)
+    if (now === this.descSeen) return
+    if (e.busy) {
+      if (!this.descWait) { this.descWait = true; void e.idle().then(() => { this.descWait = false; this.checkDescription() }) }
+      return
+    }
+    this.descSeen = now
+    if (doc.summary.updated === this.descMine) return
+    e.arrived(now)
   }
 
   /** The blocks of the tab (for the tests and the shell). */
