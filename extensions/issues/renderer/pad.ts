@@ -36,7 +36,7 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
+  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
   filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
