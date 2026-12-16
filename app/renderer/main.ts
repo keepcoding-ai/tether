@@ -7763,6 +7763,11 @@ function activateRendererExtensions(): void {
           openId: () => desks.openAgentDeskId,
           lastId: () => desks.lastAgentDeskId,
           setIcon: (deskId, glyph) => desks.setPopupIcon(deskId, glyph),
+          setEmptyState: (deskId, draw) => {
+            if (!desks.isAgent(deskId)) throw new Error(`não é uma mesa de agente: ${deskId}`)
+            systemDeskEmpty.set(deskId, draw)
+            return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+          },
           mount: element => {
             $('agent-desk-slot').append(element)
             return add(toDisposable(() => { element.remove() }))

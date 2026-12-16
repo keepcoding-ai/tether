@@ -146,8 +146,44 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   let disposed = false
   let queued = false
 
+  // Each agent desk draws its own empty state ("A mesa de X ainda está vazia"), kept while the desk is an agent desk.
+  const empties = new Map<string, IDisposable>()
+  const drawEmpty = (deskId: string): HTMLElement => {
+    const owner = ownerOf(deskId)
+    const name = owner && !owner.ended ? identity(owner.owner).name : (ui.desks.list().find(d => d.id === deskId)?.name ?? 'o agente').replace(/^Mesa de /, '')
+    const box = document.createElement('div')
+    box.className = 'watermark empty-desk'
+    const glyph = document.createElement('span')
+    glyph.className = 'empty-desk-icon'
+    glyph.append(icon('cards'))
+    const title = document.createElement('p')
+    title.className = 'empty-desk-title'
+    title.textContent = AGENT_DESK.emptyTitle(name)
+    const sub = document.createElement('p')
+    sub.className = 'empty-desk-sub'
+    sub.textContent = AGENT_DESK.emptySub(name)
+    const hint = document.createElement('p')
+    hint.className = 'empty-desk-hint'
+    const kbd = document.createElement('kbd')
+    kbd.textContent = 'Ctrl+N'
+    hint.append(kbd)
+    const action = document.createElement('button')
+    action.type = 'button'
+    action.className = 'empty-desk-action'
+    action.textContent = 'Nova guia'
+    action.addEventListener('click', () => { void ui.commands.run('pane.new-tab') })
+    box.append(glyph, title, sub, hint, action)
+    return box
+  }
+  const syncEmpties = (): void => {
+    const now = new Set(ui.desks.list().filter(d => d.agent === true).map(d => d.id))
+    for (const [id, d] of empties) if (!now.has(id)) { d.dispose(); empties.delete(id) }
+    for (const id of now) if (!empties.has(id)) empties.set(id, ui.desks.agent.setEmptyState(id, () => drawEmpty(id)))
+  }
+
   const apply = (): void => {
     if (disposed) return
+    syncEmpties()
     const i = input()
     const b = agentDeskButton(i)
     shown = b
@@ -182,6 +218,6 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
     ui.desks.onDidChange(schedule),
     ui.objects.onDidChange(schedule),
     ui.agents.onDidChange(schedule),
-    { dispose() { disposed = true; mounted?.dispose(); mounted = undefined } },
+    { dispose() { disposed = true; mounted?.dispose(); mounted = undefined; for (const d of empties.values()) d.dispose(); empties.clear() } },
   ]
 }

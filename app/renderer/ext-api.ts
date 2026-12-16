@@ -496,6 +496,8 @@ export interface AgentDesks {
   lastId(): string | undefined
   /** The icon of an agent desk's header, before its name (the agent's emblem); `undefined` clears it. */
   setIcon(deskId: string, icon: Node | undefined): void
+  /** What an empty frame of agent desk `deskId` shows, in place of "Nenhum painel aberto" (as `systemDesks.setEmptyState`). Throws for an id that is not an agent desk. Released with the extension. */
+  setEmptyState(deskId: string, draw: () => HTMLElement): IDisposable
   /**
    * Puts `element` in the capsule right after the drawers (the agent desks' place, before the system pills). Disposing takes
    * it out; it also goes with the extension.

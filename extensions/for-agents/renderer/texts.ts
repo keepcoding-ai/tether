@@ -289,6 +289,8 @@ export const AGENT_DESK = {
   arrow: 'Mesas de agente',
   arrowLabel: 'Lista de mesas de agente',
   listHead: 'Mesas de agente',
+  emptyTitle: (a: string) => `A mesa de ${a} ainda está vazia`,
+  emptySub: (a: string) => `As guias que ${a} abrir nela aparecem aqui.`,
 } as const
 
 /** "Dar uma mesa a X": what the agent comes to have; nothing happens before "Dar a mesa". */

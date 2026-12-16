@@ -95,7 +95,7 @@ function fakeApp(answer: 'give' | 'cancel' = 'give') {
   const desks: DeskView[] = [{ id: 'd1', name: 'Tether', color: 'blue', asleep: false, panes: ['K'] }]
   const objects = new Map<string, unknown>()
   const listeners: Array<() => void> = []
-  const calls = { created: [] as string[], toggled: [] as string[], asked: [] as string[], icons: [] as string[], mounted: [] as El[], menu: [] as unknown[] }
+  const calls = { empties: [] as string[], created: [] as string[], toggled: [] as string[], asked: [] as string[], icons: [] as string[], mounted: [] as El[], menu: [] as unknown[] }
   let open: string | undefined
   let tabMenu: ((p: { id: string }) => Array<{ label?: string; run?: () => void }>) | undefined
   const changed = (): void => { for (const l of listeners) l() }
@@ -116,6 +116,7 @@ function fakeApp(answer: 'give' | 'cancel' = 'give') {
         openId: () => open,
         lastId: () => desks.find(d => d.agent)?.id,
         setIcon: (id: string) => { calls.icons.push(id) },
+        setEmptyState: (id: string) => { calls.empties.push(id); return { dispose() {} } },
         mount: (el: El) => { calls.mounted.push(el); return { dispose() {} } },
       },
     },
@@ -168,6 +169,7 @@ describe('giving a desk, on the app', () => {
     assert.deepEqual(app.calls.created, ['m1'], 'never a second desk')
     await app.settle()
     assert.deepEqual(app.calls.icons, ['m1'], 'the open popup\'s header wears the emblem')
+    assert.deepEqual(app.calls.empties, ['m1'], 'the desk draws its own empty state, once')
   })
 
   test('the emblem opens and the same click closes; the arrow lists the desks, the open one marked', async () => {
