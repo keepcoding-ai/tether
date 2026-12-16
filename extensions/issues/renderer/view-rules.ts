@@ -375,6 +375,7 @@ export function withHeld(layout: LayoutView, questions: readonly Question[], hel
 export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan), light: boolean = isLight(doc)): LayoutView {
   const s = doc.summary
   const closed = s.closedAt !== undefined
+  const quiet = closed || s.pause !== undefined // closed or paused: no counts beside the titles, as in the drawing
   const sections: SectionView[] = []
   const add = (section: SectionView): void => {
     if (light) { delete section.count; delete section.summary; delete section.aside }
@@ -383,7 +384,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
 
   if (doc.questions.length > 0) {
     const open = doc.questions.filter((q) => q.state === 'open').length
-    add({ key: 'needs', title: SECTION_TITLE.needs, groups: questionGroups(doc.questions, NONE_HELD), count: closed ? 0 : open, summary: open > 0 ? '' : 'tudo respondido' })
+    add({ key: 'needs', title: SECTION_TITLE.needs, groups: questionGroups(doc.questions, NONE_HELD), count: quiet ? 0 : open, summary: open > 0 ? '' : 'tudo respondido' })
   }
 
   if (doc.deliverables.length > 0) {
@@ -400,7 +401,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     const mine = s.to === USER
     add({
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
-      count: mine && !closed ? waiting.length : 0,
+      count: mine && !quiet ? waiting.length : 0,
       summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
       ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
     })
