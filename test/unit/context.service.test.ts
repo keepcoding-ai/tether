@@ -124,6 +124,27 @@ describe('ContextService', () => {
     assert.deepEqual(await c.svc.snapshot({ slotId: 's1', cwd: join(dir, 'missing') }), { supported: false, reason: 'unknown-slot' })
   })
 
+  test('a kind derived from claude: read as claude over its config folder, without "Medir"', async () => {
+    const at: (string | undefined)[] = []
+    const svc = new ContextService({
+      home: dir,
+      agentKind: id => (id === 's1' ? 'portia' : undefined),
+      derivedOf: kind => (kind === 'portia' ? { base: 'claude', configDir: join(dir, 'cfg') } : undefined),
+      readInventoryAt: async (cwd, configDir) => { at.push(configDir); return emptyInv(cwd) },
+      schedule: () => () => {},
+    })
+    writeFileSync(join(dir, 't.jsonl'), line('a', 10, 0, 1000))
+    writeFileSync(join(dir, 'context', 's1.json'), JSON.stringify({ transcript_path: join(dir, 't.jsonl') }))
+    const r = await svc.snapshot({ slotId: 's1', cwd: dir })
+    assert.ok(r.supported)
+    assert.equal(r.agent, 'portia')
+    assert.equal(r.canMeasure, false)
+    assert.ok(r.transcript && r.transcript !== 'same' && r.transcript.turns.length === 1)
+    assert.deepEqual(at, [join(dir, 'cfg')])
+    assert.deepEqual(await svc.measure({ slotId: 's1', cwd: dir }), { supported: true, ok: false, message: 'Medir não está disponível para este agente.' })
+    svc.dispose()
+  })
+
   test('measure passes the session model and folder, and reports a failure in the person\'s words', async () => {
     const { svc, measured } = setup()
     assert.match((await svc.measure({ slotId: 's1', cwd: dir, model: 'x y; rm' }) as { message: string }).message, /Ainda não sei o modelo/, 'a model that is not an id is refused')
