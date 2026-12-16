@@ -668,3 +668,4 @@ dialog.is-nw.is-fo { width: 440px; }
   .is-prr dd .aid-view { white-space: normal; }
   .is-pane.is-flipped > .is-hov > .is-hov-b { overflow-x: hidden; }
 }
+.aid-letter[data-letter]::before { content: attr(data-letter); }
