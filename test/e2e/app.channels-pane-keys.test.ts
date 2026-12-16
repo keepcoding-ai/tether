@@ -3,11 +3,10 @@
 //   1. the attributes of the plan's section 3 (toolbar, log, list and listitem names, the box off and why);
 //   2. the gestures with KEYS ONLY, no click: juntar, calar, devolver a voz, tirar (the members' box: filter, Space, Enter), encerrar (and
 //      reabrir), with the focus going back to who opened the picker, the menu or the dialog;
-//   3. the Tab order (bar, conversation, box) and the count of members in the header, which opens their box by Enter; in the box,
-//      Shift+F10 and the menu key on the row under the cursor, and its "⋯", open the member's menu (the old row's), Esc gives the box back;
-//   10. a member that does not hear says so beside the count ("não ouve", and the count's name), wide and narrow; a deafened channel
-//      leaves it to its own strip ("Canal surdo").
-//   The app's pane has no members column (the count's box lists them).
+//   3. the Tab order (bar, the members' box when open, conversation, box) and the members' rich box (the palette's "Membros do canal…");
+//      in it, Shift+F10 and the menu key on the row under the cursor, and its "⋯", open the member's menu (the old row's), Esc gives the box back;
+//   10. a member that does not hear says so on its row of the members' box ("não ouve"), wide and narrow; a deafened channel says it
+//      in its own strip ("Canal surdo").
 // The only thing done without keys is to put the focus at the start of the pane (the person arrives there by its tab or the palette).
 // Run alone: node --test test/e2e/app.channels-pane-keys.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -149,7 +148,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     const where = () => page.evaluate(() => {
       const e = document.activeElement as HTMLElement | null
       const region = e === null ? '' : e.closest('dialog.ask') ? 'dialog' : e.closest('#ctx-menu') ? 'menu' : e.closest('dialog.picker') ? 'picker'
-        : e.closest('.ch-bar') ? 'toolbar' : e.closest('.ch-msgs') ? 'log'
+        : e.closest('.ch-bar') ? 'toolbar' : e.closest('.ch-members') ? 'members' : e.closest('.ch-msgs') ? 'log'
         : e.closest('.ch-say') ? 'composer' : e === document.body ? 'body' : 'other'
       return {
         region, cls: e?.className ?? '', id: e?.dataset?.id ?? '', act: e?.dataset?.act ?? '', choice: e?.dataset?.choice ?? '',
@@ -211,18 +210,18 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     // The focus is back where the picker was opened from.
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-id') === 'channels.join')
-    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
     await pane(hz).locator('.ch-sys', { hasText: /entrou em #teclado/ }).first().waitFor()
 
-    // ---- 3. the attributes with two members, the Tab order and the count's box by keys ----
+    // ---- 3. the attributes with two members, the Tab order and the members' rich box by keys ----
     console.log('step 3: atributos, ordem do Tab e a caixa dos membros')
     const v1 = await view(hz)
-    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column: the count opens their box')
     assert.equal(v1.aria.membersBtn.hidden, false, '"Membros" is a pin of the bar (it opens the members\' box)')
     assert.equal(v1.composer?.label, 'Mensagem para o canal')
     assert.equal(v1.composer?.note, '')
-    // The header's count (it opens the members' box) and the owner's name are stops before the bar.
-    assert.deepEqual(v1.aria.tabs, ['header', 'toolbar', 'log', 'composer'], 'the DOM order is the Tab order')
+    // The header has no stop (the person owns the channel); the members' box, when open, comes between the bar and the conversation.
+    const boxOpen = await pane(hz).locator('.ch-members').isVisible()
+    assert.deepEqual(v1.aria.tabs, ['toolbar', ...(boxOpen ? ['members'] : []), 'log', 'composer'], 'the DOM order is the Tab order')
     // The same, walked with the real Tab from the accent to the box.
     const walked: string[] = []
     for (let i = 0; i < 40; i++) {
@@ -231,10 +230,9 @@ test('channel pane: the whole management by keyboard, with the attributes of the
       if (w.region === 'composer' && w.tag === 'TEXTAREA') break
       await page.keyboard.press('Tab')
     }
-    assert.deepEqual(walked, ['toolbar', 'log', 'composer'])
-    // The count in the header is a button: Enter opens "Membros de #teclado" and Esc closes it.
-    await pane(hz).locator('.ch-sub button.ch-count').focus()
-    await page.keyboard.press('Enter')
+    assert.deepEqual(walked, ['toolbar', ...(boxOpen ? ['members'] : []), 'log', 'composer'])
+    // The palette's "Membros do canal…" opens "Membros de #teclado" and Esc closes it.
+    await run('channels.members', { channel: hz })
     await picker.waitFor()
     assert.equal(await picker.locator('.pk-title').innerText(), 'Membros de #teclado')
     await page.keyboard.press('Escape')
@@ -242,8 +240,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
 
     // ---- 3b. the member's menu on its row in the box: Shift+F10, the menu key and the "⋯"; Esc closes only the menu ----
     console.log('step 3b: menu da linha na caixa')
-    await pane(hz).locator('.ch-sub button.ch-count').focus()
-    await page.keyboard.press('Enter')
+    await run('channels.members', { channel: hz })
     await picker.waitFor()
     const field = picker.locator('input')
     const rowA = picker.locator('li.pk-item', { hasText: nameA })
@@ -309,11 +306,11 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
     await pane(hz).locator('.ch-sys', { hasText: /foi tirado de #teclado/ }).first().waitFor()
-    await page.waitForFunction(() => document.querySelector('.ch-sub button.ch-count')?.textContent === '1 membro')
+    await page.waitForFunction(() => document.querySelector('.ch-sub')?.textContent?.startsWith('1 membro ·') === true)
     // ---- 8. encerrar (from the bar's "⋯"), by keys; the focus returns to the "⋯" ----
     console.log('step 8: encerrar')
-    // The box gave the focus back to the count in the header, which comes before the bar: the person walks forward to it.
-    await tabTo('⋯ of the bar', x => x.region === 'toolbar' && x.cls.includes('ch-more'))
+    // The boxes came from the palette's commands: the focus went back to the speaking box, and the person walks back to the bar's "⋯".
+    await tabTo('⋯ of the bar', x => x.region === 'toolbar' && x.cls.includes('ch-more'), 'Shift+Tab')
     await page.keyboard.press('Enter')
     await page.waitForSelector('#ctx-menu li')
     assert.equal(await pane(hz).locator('.ch-bar .ch-more').getAttribute('aria-expanded'), 'true')
@@ -340,29 +337,32 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await pane(hz).locator('.ch-closed').waitFor({ state: 'detached' })
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-id') === 'channels.join')
 
-    // ---- 10. a member that does not hear now: the warning beside the count (what the old narrow strip said) ----
+    // ---- 10. a member that does not hear now: its row in the members' box says so ----
     console.log('step 10: não ouve')
     const s = await running('surdo')
     assert.ok((await ch.join(USER, hz, s)).ok)
-    const count = pane(hz).locator('.ch-sub button.ch-count')
-    await page.waitForFunction(() => /1 não ouve agora\. Mostrar membros$/.test(document.querySelector('.ch-sub button.ch-count')?.getAttribute('aria-label') ?? ''))
-    const warn = pane(hz).locator('.ch-sub .ch-count-warn')
-    assert.equal(await warn.isVisible(), true)
-    assert.equal((await warn.innerText()).trim(), '1 não ouve')
+    /** The members' box open (the bar's "Membros" when it is closed). */
+    const openBox = async (): Promise<void> => {
+      if (!(await pane(hz).locator('.ch-members').isVisible())) await pane(hz).locator('.ch-bar [data-id="channels.members"]').click()
+      await pane(hz).locator('.ch-members').waitFor()
+    }
+    await openBox()
+    const warn = pane(hz).locator(`.ch-members .ch-mrow[data-member="${s}"] .ch-warnlbl`)
+    await warn.waitFor()
+    assert.equal((await warn.innerText()).trim(), 'não ouve')
     assert.equal(await warn.getAttribute('aria-hidden'), 'true')
-    assert.ok((await warn.getAttribute('title'))!.startsWith(`1 não ouve agora: ${ch.nameOf(s)}.`))
-    // Narrow: the header keeps the subtitle as its second line, and the warning on it.
+    assert.match((await pane(hz).locator(`.ch-members .ch-mrow[data-member="${s}"] .ch-dot`).getAttribute('aria-label'))!, /^não ouve agora/)
+    // Narrow: the box on top of the conversation, the warning on the row.
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, hz)
+    await openBox()
     assert.equal(await warn.isVisible(), true)
-    assert.match((await count.getAttribute('aria-label'))!, /1 não ouve agora\. Mostrar membros$/)
     await pane(hz).screenshot({ path: join(SHOTS, 'g9-nao-ouve-estreita.png') })
-    // A deafened channel (a reserve nobody hears): its strip says "Canal surdo" and the count's warning goes.
+    // A deafened channel (a reserve nobody hears): its strip says "Canal surdo".
     assert.ok((await ch.reserve(USER, hz, [])).ok)
     await pane(hz).locator('.ch-flip-strip .ch-flip-t', { hasText: /Canal surdo/ }).waitFor()
-    await warn.waitFor({ state: 'detached' })
     assert.ok((await ch.unreserve(USER, hz)).ok)
-    await warn.waitFor()
+    await pane(hz).locator('.ch-flip-strip .ch-flip-t', { hasText: /Canal surdo/ }).waitFor({ state: 'detached' })
 
   } finally {
     contribution.channels = savedChannels

@@ -1119,7 +1119,11 @@ export function chatsChanged(s: ChatsChanged): ChatsChanged {
 // ---- the Direto from afar (tether de bolso)
 
 /** One event of an agent's conversation (src/agents/direct-log-parse.ts DirectEvent), as a device may see it. */
-export interface DirectEventBody { id: string; kind: 'me' | 'agent' | 'activity' | 'ask'; text: string; at?: string; detail?: string; turn?: 'start' | 'end'; cut?: true }
+export interface DirectEventBody {
+  id: string; kind: 'me' | 'agent' | 'activity' | 'ask'; text: string; at?: string; detail?: string; turn?: 'start' | 'end'; cut?: true
+  /** The event's stable place in the file of the page's `epoch` (direct-log-parse.ts DirectEvent.pos). */
+  pos?: number
+}
 /** The card on the screen (extensions/for-agents/conductor-api.ts Detected). */
 export interface DirectCardBody { state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'; card?: { title: string; text: string; options: { id: string; label: string }[] } }
 export interface DirectAnswerSource { answer: unknown; home?: string }
@@ -1132,6 +1136,9 @@ const DIRECT_KINDS = ['me', 'agent', 'activity', 'ask'] as const
 const CARD_STATES = ['busy', 'idle', 'unknown', 'permission', 'question', 'dialog'] as const
 const EVENT_ID_RE = /^[\w.:#-]{1,160}$/
 const DIRECT_CURSOR_BODY_RE = /^\d{1,15}$/
+/** A file's epoch as the reader gives it (src/agents/direct-log.ts epochOf: a hash, never a path). */
+const DIRECT_EPOCH_RE = /^[0-9a-f]{16}$/
+const posOf = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined)
 const OPTION_ID_RE = /^[\w-]{1,16}$/
 /** A refusal of the extension (`with-user`, `busy`, `no-request`, ...): its code passes as it came, by shape alone. */
 const REASON_RE = /^[a-z][a-z0-9-]{0,31}$/
@@ -1151,7 +1158,7 @@ function directEvent(v: unknown, home: string | undefined): DirectEventBody | un
   if (!kind || typeof e.id !== 'string' || !EVENT_ID_RE.test(e.id)) return undefined
   const t = convText(e.text, DIRECT_EVENT_TEXT_MAX, home)
   const detail = e.detail === undefined ? undefined : convText(e.detail, DIRECT_DETAIL_MAX, home).text || undefined
-  return opt<DirectEventBody>({ id: e.id, kind, text: t.text }, { at: iso(e.at), detail, turn: oneOf(e.turn, ['start', 'end'] as const), cut: t.cut ? true : undefined })
+  return opt<DirectEventBody>({ id: e.id, kind, text: t.text }, { at: iso(e.at), detail, turn: oneOf(e.turn, ['start', 'end'] as const), cut: t.cut ? true : undefined, pos: posOf(e.pos) })
 }
 
 const directEvents = (v: unknown, home: string | undefined): DirectEventBody[] =>
@@ -1174,10 +1181,11 @@ function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolea
   const a = rec(s.answer)
   return { degraded: a.degraded === true, found: a.found === true }
 }
-/** `direct.read`: a page, chronological; `cursor` walks back, null at the start. */
-function directPage(s: DirectAnswerSource): { events: DirectEventBody[]; cursor: string | null; degraded: boolean } {
+/** `direct.read`: a page, chronological; `cursor` walks back, null at the start; `epoch` names the file the `pos` belong to. */
+function directPage(s: DirectAnswerSource): { events: DirectEventBody[]; cursor: string | null; degraded: boolean; epoch?: string } {
   const a = rec(s.answer)
-  return { events: directEvents(a.events, s.home), cursor: typeof a.cursor === 'string' && DIRECT_CURSOR_BODY_RE.test(a.cursor) ? a.cursor : null, degraded: a.degraded === true }
+  const page = { events: directEvents(a.events, s.home), cursor: typeof a.cursor === 'string' && DIRECT_CURSOR_BODY_RE.test(a.cursor) ? a.cursor : null, degraded: a.degraded === true }
+  return typeof a.epoch === 'string' && DIRECT_EPOCH_RE.test(a.epoch) ? { ...page, epoch: a.epoch } : page
 }
 const directCard = (s: DirectAnswerSource): DirectCardBody => directCardOf(s.answer, s.home)
 /** `direct.send`: typed (and whether a probe proved it), or the extension's refusal as it came. */

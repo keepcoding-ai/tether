@@ -51,7 +51,10 @@ export function renderChoices(choices: DialogChoice[], onPick: (id: string) => v
     // Enter takes the focused card: every card carries the hint, CSS shows it on the one with the focus.
     const kbd = document.createElement('kbd'); kbd.className = 'choice-key'; kbd.textContent = c.id === opts.escId ? 'Esc' : 'Enter'; kbd.setAttribute('aria-hidden', 'true')
     btn.append(kbd)
-    btn.addEventListener('click', ev => { ev.stopPropagation(); onPick(c.id) })
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation()
+      if (!c.realEvent || ev.isTrusted) onPick(c.id)
+    })
     list.append(btn)
   }
   return list
@@ -255,6 +258,21 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
       desc.append(img)
     }
 
+    let sections: HTMLElement | undefined
+    if (spec.sections?.length) {
+      sections = document.createElement('div'); sections.className = 'sections'
+      sections.tabIndex = 0 // the keyboard scrolls it
+      for (const s of spec.sections) {
+        const part = document.createElement('section')
+        const name = document.createElement('h3'); name.textContent = s.title
+        part.append(name)
+        for (const line of s.lines) { const p = document.createElement('p'); p.textContent = line; part.append(p) }
+        sections.append(part)
+      }
+      desc.append(sections)
+    }
+    if (spec.closing) { const p = document.createElement('p'); p.className = 'closing'; p.textContent = spec.closing; desc.append(p) }
+
     const remembers: { box: HTMLInputElement; choice: string }[] = []
     let picked = spec.options?.selected
     let guard: ReturnType<typeof guardTyping> | undefined
@@ -334,8 +352,8 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
 
     const onKey = (ev: KeyboardEvent): void => {
       const target = ev.target as HTMLElement
-      // Arrows inside the option list move the radio selection (native); they rove the cards everywhere else.
-      if (!(target instanceof HTMLInputElement) && roveWithArrows(choices, ev)) return
+      // Arrows inside the option list move the radio selection and over the sections they scroll (native); they rove the cards everywhere else.
+      if (!(target instanceof HTMLInputElement) && target !== sections && roveWithArrows(choices, ev)) return
       if (ev.key === 'Enter') {
         if (target instanceof HTMLButtonElement) return // the focused card/button takes it (native click)
         ev.preventDefault()

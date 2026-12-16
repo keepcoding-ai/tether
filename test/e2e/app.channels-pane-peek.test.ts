@@ -142,7 +142,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane(hz).waitFor()
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
-    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
     await pane(hz).locator('.ch-msg', { hasText: 'fala do B' }).waitFor()
 
     // ---- 1. who is clickable ----
@@ -154,7 +154,6 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     const authorB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
     assert.equal(await authorA.getAttribute('title'), 'Clique: ir para a guia · Alt+clique ou botão direito: espiar')
     assert.equal(await authorA.evaluate(e => getComputedStyle(e).textDecorationLine), 'none', 'the name does not look like a link')
-    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column')
     assert.equal(await pane(hz).locator('.ch-sub button.ch-agent').count() <= 1, true)
 
     // ---- 2. the menu of the name (right click on the author) ----

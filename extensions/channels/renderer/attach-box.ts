@@ -20,6 +20,8 @@ export interface AttachDeps {
   pathOf(file: File): string
   /** The ceilings the box counts by (absent: the app's). A host that sends from afar counts fewer and smaller files. */
   readonly limits?: AttachLimits
+  /** Who reads the files, as the box warns it (absent: the channel's members, roomNote). */
+  readonly room?: (n: number, max: number) => string
 }
 
 /** The clip's tooltip: the three ways in. */
@@ -159,7 +161,7 @@ export function createAttachBox(deps: AttachDeps, changed: () => void, work: Wor
       return d
     }))
     notesEl.hidden = notes.length === 0
-    const room = roomNote(files.length, limits.files)
+    const room = (deps.room ?? roomNote)(files.length, limits.files)
     roomEl.replaceChildren(...(room ? [glyph('lock'), el('span', '', room)] : []))
     roomEl.hidden = room === ''
     if (notify) changed()

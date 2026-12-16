@@ -8,6 +8,7 @@ import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { SlotState } from '../protocol.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
+import { DecisionHolds } from './decision.ts'
 import { DeliveryService } from './delivery.ts'
 import { DeskService } from './desks.ts'
 import { ExtRequestService } from './ext-requests.ts'
@@ -25,6 +26,8 @@ export interface DoorHostOptions {
   log: (msg: string) => void
   /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
   ask?: boolean
+  /** How long `decision-hold` waits for what is under way. Default: DECISION_SETTLE_MS. */
+  decisionSettleMs?: number
 }
 
 export class DoorHost implements DoorSeams {
@@ -49,6 +52,8 @@ export class DoorHost implements DoorSeams {
   readonly delivery: DeliveryService
   /** Resumes a pane the app suspended (an idle agent stopped to save resources) when something from outside needs it. */
   readonly suspend: SuspendWaker
+  /** The decisions only the person can take that are on her screen now: what acts on the machine refuses meanwhile. */
+  readonly decisions: DecisionHolds
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
   private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
 
@@ -78,6 +83,9 @@ export class DoorHost implements DoorSeams {
     this.requests.register('verb-list', this.verbs.handleList)
     this.requests.register('verb', this.verbs.handleRun)
     this.requests.register('ext-request', this.extRequests.handleRequest)
+    this.decisions = new DecisionHolds({ log: (msg) => this.log(msg), ...(opts.decisionSettleMs !== undefined ? { settleMs: opts.decisionSettleMs } : {}) })
+    this.requests.register('decision-hold', this.decisions.handleHold)
+    this.requests.register('decision-release', this.decisions.handleRelease)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
@@ -97,6 +105,9 @@ export class DoorHost implements DoorSeams {
     ask.register(own)
     return ask
   }
+
+  /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
+  tellPerson(name: string, payload: unknown): void { this.extRequests.eventsFor(ASK_OWNER, this.coreOwn).emit(name, payload, { to: 'person' }) }
 
   /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run. */
   async closing(): Promise<void> { await this.ask?.dispose() }
@@ -183,7 +194,7 @@ export class DoorHost implements DoorSeams {
 
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
-  connClosed(conn: number): void { this.extRequests.connClosed(conn) }
+  connClosed(conn: number): void { this.decisions.connClosed(conn); this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
   forgotten(slotId: string): Promise<void> { this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
@@ -244,6 +255,8 @@ export class DoorHost implements DoorSeams {
     const events: DoorEvents = this.extRequests.eventsFor(ext, own)
     const person: DoorPerson = {
       ask: (slotId, question) => this.ask ? this.ask.ask(slotId, question) : Promise.reject(new DoorError('bad-request', 'the person cannot be asked from here')),
+      deciding: () => this.decisions.open,
+      onDeciding: (settle) => own.add(this.decisions.guard(ext, settle)),
     }
     return { slots, desks, verbs, delivery, attention, objects, requests, events, person }
   }

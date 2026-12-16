@@ -372,6 +372,15 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     assert.equal(await chip.getAttribute('title'), 'Deploy')
     assert.equal(await page.locator(`.ch-pane[data-channel="${id}"] .ch-msg.mod .ch-who .ch-emblem`).count(), 0, 'the person\'s lines have none')
     await page.screenshot({ path: join(SHOTS_B, 'guia-emblema.png') })
+    // One chat (#44): the person's speech stands on the right, the agent's on the left, inside the same conversation.
+    const chatPane = page.locator(`.ch-pane[data-channel="${id}"]`)
+    const personBox = await chatPane.locator('.ch-msg.ch-me', { hasText: 'de novo, sem escolher' }).boundingBox()
+    const agentBox = await chatPane.locator('.ch-msg:not(.ch-me)', { hasText: 'com emblema' }).boundingBox()
+    const listBox = await chatPane.locator('.ch-msgs').boundingBox()
+    assert.ok(personBox && agentBox && listBox)
+    assert.ok(personBox.x > agentBox.x + 20, `the person's speech starts further right (${personBox.x} vs ${agentBox.x})`)
+    assert.ok(listBox.x + listBox.width - (personBox.x + personBox.width) < 30, 'the person\'s speech ends at the right edge')
+    assert.ok(agentBox.x - listBox.x < 30, 'the agent\'s speech starts at the left edge')
     assert.equal(await page.evaluate(p => window.tether.request({ t: 'set-slot-identity', slotId: p, emblem: null }).then(x => x.t), a), 'ok')
     // Closed: the box is gone, the closed notice is there.
     assert.ok((await ch.close(USER, id)).ok)

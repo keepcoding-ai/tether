@@ -18,7 +18,7 @@ import { agentRow, agentRowOf, identityMark, rowSeals, slotRowInput, type AgentR
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
 import {
-  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, tierOf, timeline,
+  batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, pauseBand, tierOf, timeline,
 } from './pause-rules.ts'
 import {
   liveMemoryTotal, pausePreview, popupGroups, resolvePopupSelection, resumePreview, sessionRows, shortFolder, type SessionRow,
@@ -100,10 +100,11 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   start.title = 'Pede a cada sessão em andamento que pare no seu passo; ninguém é interrompido'
   const cancel = el('button', 'pd-cancel'); cancel.type = 'button'; cancel.append('Cancelar pausa')
   cancel.title = 'Desfazer o pedido: as sessões seguem como estavam'
-  const resume = el('button', 'primary pd-resume'); resume.type = 'button'; resume.append(icon('arrow-clockwise'), 'Retomar')
-  foot.append(sum, el('span', 'spacer'), start, cancel, resume)
+  const resume = el('button', 'primary pd-resume'); resume.type = 'button'; resume.append(icon('arrow-clockwise'), 'Retomar todos')
+  foot.append(sum, el('span', 'spacer'), resume, cancel, start)
 
-  dlg.append(head, body, foot)
+  // The tether's state sits on top, under the title and apart from the sessions (#46): running, or paused with its way out at hand.
+  dlg.append(head, foot, body)
 
   // ---- model ----
   interface View { rows: Map<string, SessionRow>; slots: Map<string, SlotState>; batch: PauseBatch | null; groups: ReturnType<typeof popupGroups> }
@@ -276,20 +277,23 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
 
   function drawFoot(v: View): void {
     const slots = [...host.slots()]
+    foot.classList.toggle('paused', v.batch !== null)
+    foot.classList.toggle('running', v.batch === null)
     if (!v.batch) {
       const p = pausePreview(slots)
       const mem = liveMemoryTotal(slots)
-      sumMain.textContent = mem ? `${p.text} · Memória das sessões vivas: ${mem}` : p.text
-      prev.textContent = state.notice ?? ''
+      sumMain.textContent = 'Tether rodando · sinais sendo entregues normalmente'
+      prev.textContent = state.notice ?? (mem ? `${p.text} · Memória das sessões vivas: ${mem}` : p.text)
       start.replaceChildren(icon('pause'), p.buttonLabel)
       start.disabled = !p.enabled || state.busy
       start.hidden = false; cancel.hidden = true; resume.hidden = true
       return
     }
-    sumMain.textContent = followSummary(v.batch)
+    const band = pauseBand(v.batch)
+    sumMain.textContent = band?.title ?? followSummary(v.batch)
     const ok = canResume(v.batch)
     const rp = ok ? resumePreview(v.batch, slots) : undefined
-    prev.textContent = state.notice ?? (rp ? [rp.text, rp.skippedText].filter(Boolean).join(' · ') : '')
+    prev.textContent = state.notice ?? [followSummary(v.batch), ...(rp ? [rp.text, rp.skippedText] : [])].filter(Boolean).join(' · ')
     start.hidden = true; cancel.hidden = false; resume.hidden = false
     resume.disabled = !ok || state.busy
     resume.classList.toggle('ready', ok)

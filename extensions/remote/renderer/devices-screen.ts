@@ -3,7 +3,7 @@
 // what these say. Everything is a projection of what the daemon answers; nothing here decides what the daemon decides.
 import { relayUrlAllowed } from '../../../src/remote/aud.ts'
 import {
-  acceptCurrent, codeGroups, DEVICES_MAX, KEEP_RELAY, KEEP_TERMS, liveCount, modeOf, qrPayload, relayAud, remoteIcon, webUrlAllowed,
+  acceptCurrent, codeGroups, DEVICES_MAX, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, liveCount, modeOf, qrPayload, relayAud, remoteIcon, webUrlAllowed,
   type DeviceRow, type PairViewInput, type RemoteStatusInput,
 } from '../rules.ts'
 
@@ -151,6 +151,20 @@ export function keepPlan(s: ScreenStatus | undefined, keepAvailable: boolean = K
     ...(stale ? { terms: terms.text } : {}), label: stale ? 'Aceitar e ligar' : 'Ligar', voids,
     args: { relay: 'keep', ...(stale ? { accept: terms.version } : {}), ...(voids ? { confirmRelayChange: true } : {}) },
   }
+}
+
+/** Said when this screen is newer than the tetherd: the screen knows the Keep's relay is up, the old tetherd still refuses it. */
+export const STALE_DAEMON_HINT = 'O tether foi atualizado, mas uma parte dele ainda é a antiga. Reinicie o tetherd para ligar o Relay da Keep.'
+export const STALE_DAEMON_RESTART = 'Reiniciar o tetherd…'
+
+/**
+ * Whether `error` is an old tetherd refusing the Keep's relay as unavailable while this screen's code says it is up
+ * (`keepAvailable`: KEEP_RELAY.available). The old tetherd sends no code for it (always `bad-request`), only the sentence
+ * (KEEP_UNAVAILABLE on turning on, KEEP_DOWN when the portal refuses to start), so the sentence is what is matched.
+ */
+export function staleDaemonRefusal(error: string | undefined, keepAvailable: boolean = KEEP_RELAY.available): boolean {
+  if (!keepAvailable || !error) return false
+  return error.includes(KEEP_UNAVAILABLE) || error.includes(KEEP_DOWN)
 }
 
 /** The four ways of adding a device, from the open ticket: the link (QR, browser, copy) only when the page is known. */

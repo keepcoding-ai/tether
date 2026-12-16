@@ -1,10 +1,12 @@
 // The quick-open extension's renderer entry: the palette's default mode (text without `>`), the command that opens the
-// box in it (Ctrl+P) and the history of opened files, fed by every file the core opens.
+// box in it (Ctrl+P) and the history of opened files, fed by every file the core opens. The mode answers in two parts: the
+// active project's files at once, and (`more`) the other projects' files, which the box asks for once the first is drawn.
+import type { PaletteSearch } from '../../app/renderer/palette.ts'
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { QuickOpenChannels } from './ipc.ts'
 import { manifest } from './manifest.ts'
-import { QuickOpen, type QuickOpenScope } from './ui.ts'
+import { QuickOpen, type QuickOpenScope, type QuickOpenSearch } from './ui.ts'
 import { dirName, viewerOf } from '../../app/renderer/chooser-detect.ts'
 
 /** How many recent files the chooser's Arquivos lists. */
@@ -21,10 +23,20 @@ export function activate(ui: TetherUi): IDisposable[] {
   const ipc = ui.ipc<QuickOpenChannels>()
   const quickOpen = new QuickOpen({
     scope: () => scopeOf(ui),
-    search: (root, query, recent) => ipc.invoke('search', root, query, recent),
-    refresh: root => ipc.send('refresh', root),
+    search: (root, query, recent, projects) => ipc.invoke('search', root, query, recent, projects),
+    projects: () => ui.workspace.folders().map(f => ({ path: f.path, name: f.name })),
+    searchOthers: (root, query, projects) => ipc.invoke('searchOthers', root, query, projects),
+    refresh: (root, projects) => ipc.send('refresh', root, projects),
     end: () => ipc.send('end'),
     openFile: (path, opts) => ui.openers.open(path, opts),
+  })
+  // One answer for the box; `more` (first part only) resolves with the whole list drawn by its own state, so two
+  // searches never share anything but the closure of their own.
+  const present = (s: QuickOpenSearch): PaletteSearch => ({
+    pending: s.others.answer ? s.others.answer.pending : s.result.pending,
+    render: (list, idBase) => quickOpen.render(list, s, idBase),
+    emptyText: () => quickOpen.emptyText(s),
+    ...(quickOpen.canMore(s) ? { more: async () => { const m = await quickOpen.more(s); return m ? present(m) : null } } : {}),
   })
   // The history read once and kept until the next open (the chooser asks at every keystroke).
   let recent: string[] | undefined
@@ -47,8 +59,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       end: () => quickOpen.end(),
       search: async text => {
         const s = await quickOpen.search(text)
-        if (!s) return null
-        return { pending: s.result.pending, render: (list, idBase) => quickOpen.render(list, s, idBase), emptyText: () => quickOpen.emptyText(s) }
+        return s ? present(s) : null
       },
       open: (path, side) => quickOpen.open(path, side),
     }),

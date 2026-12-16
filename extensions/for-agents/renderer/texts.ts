@@ -249,7 +249,7 @@ export function closeOpenedDialog(t: CloseOpenedText): DialogSpec {
   }
 }
 
-// ---- the Direto (renderer/direct-face.ts) ----------------------------------------------------------------------------------------
+// ---- the Direto (renderer/direct-source.ts) -------------------------------------------------------------------------------------
 export const DIRECT_TEXT = {
   open: 'Abrir o Direto',
   openTip: 'Ver a conversa deste agente como chat, no lugar do terminal',

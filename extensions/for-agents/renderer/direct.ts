@@ -1,14 +1,18 @@
 // The Direto on the PC (tether de bolso): every terminal agent whose engine declares the Direto (`contributes.remote` with
 // `use: 'direct'`) gets a toggle on its pane, an icon of the pane's header (`PaneFace.toggle`) and a row of its menu ("Abrir o Direto" ↔ "Voltar ao
-// terminal"), and the command `for-agents.direct`. The face itself is direct-face.ts, mounted by the app only while on screen.
+// terminal"), and the command `for-agents.direct`. The face is the channel's own view over the agent's conversation (one chat:
+// channels/renderer/pair-host.ts, through the channels' feed `mountPair`), mounted by the app only while on screen; the
+// conversation itself is direct-source.ts. Without the Canais extension there is no Direto.
 //
 // Cost: the menu row is a Set lookup per pane asked; the daemon's feed (three event names) is heard only while at least one face
 // is on screen, by one listener each, routed by slot through a Map; a face out of view holds nothing (the app disposes it).
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { channelEmbeds } from '../../channels/renderer/embed.ts'
+import type { MountedPair } from '../../channels/renderer/pair-mount.ts'
 import { manifests } from '../../index.manifests.ts'
 import type { ExtensionManifest } from '../../types.ts'
-import { DirectFace, directStats } from './direct-face.ts'
+import { directSource, directStats, type DirectSource } from './direct-source.ts'
 import { DIRECT_TEXT as T } from './texts.ts'
 
 export const DIRECT_FACE = 'for-agents.direct'
@@ -23,33 +27,31 @@ export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
 }
 
 export function direct(ui: TetherUi): Disposable[] {
-  const engines = directEngines(manifests)
-  /** The faces on screen, by slot (one face per pane; a pane is one slot). */
-  const faces = new Map<string, DirectFace>()
-  /** What the person left in the box of a face that went out of view. Only slots she typed in. */
-  const drafts = new Map<string, string>()
+  const engines = directEngines(ui.extensions.on())
+  /** The faces on screen, by slot (one face per pane; a pane is one slot): the conversation and the view drawing it. */
+  const faces = new Map<string, { source: DirectSource; view: MountedPair }>()
   let feed: IDisposable[] = []
 
-  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does. */
-  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => kind !== undefined && engines.has(kind)
+  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does; the Direto's screen is the channels'. */
+  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => kind !== undefined && engines.has(kind) && channelEmbeds.active
   const isOn = (paneId: string): boolean => ui.panes.faceOf(paneId) === DIRECT_FACE
   const toggle = (paneId: string): void => {
     if (!offered(paneId) && !isOn(paneId)) return
     ui.panes.setFace(paneId, isOn(paneId) ? undefined : DIRECT_FACE)
   }
 
-  const route = <P extends { slot?: unknown }>(run: (f: DirectFace, p: P) => void) => (p: P): void => {
+  const route = <P extends { slot?: unknown }>(run: (s: DirectSource, p: P) => void) => (p: P): void => {
     const f = typeof p?.slot === 'string' ? faces.get(p.slot) : undefined
-    if (f) run(f, p)
+    if (f) run(f.source, p)
   }
   /** The feed is heard while a face is on screen, and only then. */
   const listen = (): void => {
     if (feed.length > 0) return
     feed = [
-      ui.daemon.onEvent<{ slot?: unknown; events?: unknown[] }>(EVENT.events, route((f, p) => f.onEvents(Array.isArray(p.events) ? p.events : []))),
-      ui.daemon.onEvent<{ slot?: unknown; card?: unknown }>(EVENT.card, route((f, p) => f.onCard(p.card))),
-      ui.daemon.onEvent<{ slot?: unknown; degraded?: unknown }>(EVENT.reset, route((f, p) => f.onReset(p.degraded === true))),
-      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const f of faces.values()) f.reconnect() })] : []),
+      ui.daemon.onEvent<{ slot?: unknown; events?: unknown[] }>(EVENT.events, route((s, p) => s.feed(Array.isArray(p.events) ? p.events : []))),
+      ui.daemon.onEvent<{ slot?: unknown; card?: unknown }>(EVENT.card, route((s, p) => s.cardEvent(p.card))),
+      ui.daemon.onEvent<{ slot?: unknown; degraded?: unknown }>(EVENT.reset, route((s, p) => s.reset(p.degraded === true))),
+      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const f of faces.values()) f.source.reconnect() })] : []),
     ]
   }
   const unlisten = (): void => { for (const d of feed) d.dispose(); feed = [] }
@@ -60,22 +62,52 @@ export function direct(ui: TetherUi): Disposable[] {
 
   const face = ui.panes.registerFace(DIRECT_FACE, {
     mount: (host, paneId) => {
-      faces.get(paneId)?.dispose()
-      listen()
-      const f = new DirectFace(host, paneId, {
-        ui,
-        toTerminal: () => { ui.panes.setFace(paneId, undefined) },
-        draftOf: slot => drafts.get(slot) ?? '',
-        keepDraft: (slot, text) => { if (text.trim() === '') drafts.delete(slot); else drafts.set(slot, text) },
-        gone: x => { if (faces.get(x.slot) === x) faces.delete(x.slot); if (faces.size === 0) unlisten() },
+      const had = faces.get(paneId)
+      if (had) { faces.delete(paneId); had.view.dispose() }
+      const source = directSource(paneId, {
+        request: (name, args) => ui.daemon.request(name, args),
+        name: () => ui.agents.nameOf(paneId),
+        back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } },
       })
-      faces.set(paneId, f)
-      return { focus: () => f.focus(), dispose: () => f.dispose() }
+      const view = channelEmbeds.mountPair(host, source)
+      if (!view) {
+        // The Canais extension went off meanwhile: the way back is all there is.
+        const p = document.createElement('p')
+        p.className = 'fa-direct-off'
+        p.textContent = T.degraded
+        host.append(p)
+        return { focus: () => {}, dispose: () => { p.remove() } }
+      }
+      view.element.classList.add('fa-direct')
+      view.element.dataset.slot = paneId
+      faces.set(paneId, { source, view })
+      listen()
+      let gone = false
+      return {
+        focus: () => view.focus(),
+        dispose: () => {
+          if (gone) return
+          gone = true
+          if (faces.get(paneId)?.view === view) faces.delete(paneId)
+          view.dispose()
+          if (faces.size === 0) unlisten()
+        },
+      }
     },
     toggle: paneId => (offered(paneId) || isOn(paneId) ? row(paneId) : undefined),
   })
 
-  ui.test.expose('direct', () => ({ engines: [...engines], faces: [...faces.values()].map(f => f.probe()), listening: feed.length > 0, stats: { ...directStats }, drafts: Object.fromEntries(drafts) }))
+  /** What the tests read of a face: the conversation's state and what the view draws of it. */
+  const probe = (f: { source: DirectSource; view: MountedPair }) => {
+    const s = f.source.probe()
+    const v = f.view.snapshot()
+    const rows = (v?.rows ?? []).filter(r => r.kind === 'say' || r.kind === 'notice')
+    return { ...s, loaded: s.loaded && v?.loaded === true, rows: rows.length, built: v?.built ?? 0, draft: v?.composer?.text ?? '', error: v?.composer?.error ?? '' }
+  }
+  ui.test.expose('direct', () => {
+    const list = [...faces.values()]
+    return { engines: [...engines], faces: list.map(probe), listening: feed.length > 0, stats: { ...directStats, rowsBuilt: list.reduce((n, f) => n + (f.view.snapshot()?.built ?? 0), 0) } }
+  })
   return [
     face,
     ui.panes.tabMenu(p => (offered(p.id, p.agent) || isOn(p.id) ? [row(p.id)] : []), { place: 'top' }),
@@ -84,6 +116,6 @@ export function direct(ui: TetherUi): Disposable[] {
       const id = o && o.kind === 'pane' && typeof o.id === 'string' ? o.id : ui.panes.activeId()
       if (id) toggle(id)
     }),
-    toDisposable(() => { for (const f of [...faces.values()]) f.dispose(); unlisten(); drafts.clear() }),
+    toDisposable(() => { for (const f of [...faces.values()]) f.view.dispose(); faces.clear(); unlisten() }),
   ]
 }

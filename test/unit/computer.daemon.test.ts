@@ -1,7 +1,8 @@
 // Computer use through a test tetherd (own home and pipe, in process; a fake agent process, no LLM, no screen): an agent
 // launched with a profile that has `extensions.computer.serve` gets an MCP file declaring `tether-computer`, and the agent
 // itself, with the key of its env, lists the tools over the daemon's HTTP host. The agent prints only what it found, never
-// the key. A slot of a profile without the option gets nothing.
+// the key. A slot of a profile without the option gets nothing. With a decision only the person can take open in that tetherd,
+// the agent's act is refused before its arguments are even read (wrong ones: no act ever reaches an executor here).
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +14,8 @@ import { AgentRegistry } from '../../src/agents/registry.ts'
 import type { AgentAdapter } from '../../src/agents/types.ts'
 import { ProfileStore } from '../../src/core/profile.ts'
 import { UserSettings } from '../../src/core/user-settings.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
@@ -45,6 +48,11 @@ if (!file) { say('COMPUTER-NONE'); setInterval(() => {}, 1000) } else {
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, init.session)
     const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, init.session)
     say('COMPUTER-TOOLS ' + cfg.type + ' ' + list.msg.result.tools.map(t => t.name).join(','))
+    for (let n = 3; ; n++) {
+      const act = await post({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'ComputerAct', arguments: { id: 'wrong', do: 'invoke' } } }, init.session)
+      say('COMPUTER-ACT ' + act.msg.result.content[0].text)
+      await new Promise(r => setTimeout(r, 200))
+    }
   })().catch(e => say('COMPUTER-FAILED ' + e.message))
   setInterval(() => {}, 1000)
 }
@@ -72,8 +80,9 @@ describe('computer use in a test tetherd', () => {
     const profileStore = new ProfileStore(home, executor, log)
     const userSettings = new UserSettings(home, executor, process.env, log)
     await userSettings.fresh()
+    const door = new DoorHost({ log })
     const host = new DaemonExtensionHost({
-      home, log, agents: registry, executor, profileStore, settings: userSettings,
+      home, log, door, agents: registry, executor, profileStore, settings: userSettings,
       extensions: daemonIndex.filter(e => e.manifest.id === 'claude' || e.manifest.id === 'computer'),
     })
     host.activate()
@@ -86,7 +95,7 @@ describe('computer use in a test tetherd', () => {
       title: async (b) => b.title,
     }
     const daemon: Daemon = await startDaemon({
-      home, pipe: uniquePipe(home), readyFallbackMs: 60_000, minAgentAgeMs: 0, memoryIntervalMs: 0, log,
+      home, door, pipe: uniquePipe(home), readyFallbackMs: 60_000, minAgentAgeMs: 0, memoryIntervalMs: 0, log,
       executor, profileStore, userSettings, adapters: { claude: fakeClaude }, transformPlan: (plan, meta, state) => host.transformPlan(plan, meta, state), onSlot: host.emitSlot,
     })
     const rec = await Recorder.connect(daemon.pipe)
@@ -107,6 +116,14 @@ describe('computer use in a test tetherd', () => {
       assert.equal(cfg.mcpServers[MCP_SERVER_NAME]?.type, 'http')
       assert.match(cfg.mcpServers[MCP_SERVER_NAME]!.url, /^http:\/\/localhost:\d+\/mcp\//)
       assert.equal(on.line.trim(), `COMPUTER-TOOLS http ${TOOLS.map(t => t.name).join(',')}`, `log: ${logs.slice(-8).join(' | ')}`)
+      const app = await DaemonClient.open(daemon.pipe, 'app', { home })
+      const acts = (): string[] => [...rec.text(on.id).matchAll(/COMPUTER-ACT ([^\r\n]*)/g)].map(m => m[1]!)
+      const next = async (re: RegExp): Promise<void> => { const from = acts().length; await waitUntil(() => acts().slice(from).some(a => re.test(a)), 20_000, `${re} in ${acts().at(-1)}`) }
+      await next(/must be an element id/)
+      await app.request({ t: 'decision-hold', hold: 'h' })
+      await next(/the person is deciding/)
+      app.close()
+      await next(/must be an element id/)
       // The agent exits: the key is revoked and its MCP file goes.
       await rec.client.request({ t: 'stop', slotId: on.id })
       await waitUntil(() => { try { readFileSync(mcpFileOf(home, on.id)); return false } catch { return true } }, 30_000, 'the MCP file removed at exit')

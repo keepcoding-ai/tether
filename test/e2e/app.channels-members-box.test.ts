@@ -1,8 +1,8 @@
 // E2E of the members' box of a channel (the core's rich picker, in pages): a tetherd in this process on a private home and pipe,
 // with the channels extension's record and requests on its door and three fake `claude` agents (no LLM); the real app on the same
 // pipe, hidden window. Nothing touches the person's tether.
-//   1. a narrow pane has no members column nor strip; the count in the header opens "Membros de #obra" over the conversation, the
-//      pack "membros · 2" on, the members marked; the conversation does not move;
+//   1. a narrow pane starts with its members' box closed and no strip; the palette's "Membros do canal…" opens "Membros de #obra" over
+//      the conversation, the pack "membros · 2" on, the members marked; the conversation does not move;
 //   2. the text and a state chip narrow the pages;
 //   3. the pack off lists every agent: marking the one outside calls only it; unmarking a member takes nobody out;
 //   4. "Chamar agente…" opens the same box with the pack off;
@@ -142,16 +142,15 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
     await pane.locator('.ch-msgs .ch-msg').first().waitFor()
 
-    // ---- 1. narrow pane: no members column nor strip; the count opens the box over the conversation, which does not move ----
+    // ---- 1. narrow pane: the members' box starts closed, no strip; the palette's command opens the rich box over the conversation, which does not move ----
     console.log('step 1')
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(520, 760) })
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow') === true, id)
-    assert.equal(await pane.locator('.ch-members').count(), 0, 'the pane has no members column')
+    assert.equal(await pane.locator('.ch-members:visible').count(), 0, 'the narrow pane starts with its members\' box closed')
     assert.equal(await pane.locator('.ch-fold:visible').count(), 0, 'nor the narrow strip')
     const convBefore = await pane.locator('.ch-conv').boundingBox()
-    const count = pane.locator('.ch-sub button.ch-count')
-    assert.equal(await count.innerText(), '2 membros')
-    await count.click()
+    assert.match((await pane.locator('.ch-sub').textContent()) ?? '', /^2 membros · dono: /)
+    await page.evaluate(i => window.__tether.ext.channels.run('channels.members', { channel: i }), id)
     await picker.waitFor()
     assert.equal(await picker.locator('.pk-title').innerText(), 'Membros de #obra')
     assert.equal(await chip('pack:members').getAttribute('aria-pressed'), 'true', 'the pack of the members starts on')
@@ -190,7 +189,7 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await picker.locator('.pk-confirm').click()
     await waitUntil(() => ch.store.get(id)!.members[c] !== undefined, 15_000, 'vigia joined')
     assert.ok(ch.store.get(id)!.members[a] !== undefined, 'unmarking a member did not take it out')
-    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-count`)?.textContent === '3 membros', id)
+    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-sub`)?.textContent?.startsWith('3 membros ·') === true, id)
 
     // ---- 4. "Chamar agente…" opens the same box with the pack off ----
     console.log('step 4')

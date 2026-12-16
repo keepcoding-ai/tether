@@ -89,12 +89,14 @@ export const TEXT = {
   offline: 'offline',
   back: 'Voltar',
   lock: 'Trancar',
-  lockTip: 'Trancar este aparelho: para voltar, a biometria',
+  lockTip: 'Trancar este aparelho: para voltar, a confirmação do aparelho',
   noChats: 'Nenhuma conversa agora. Os agentes que estiverem rodando no tether aparecem aqui.',
   noItems: 'Nada para mostrar aqui ainda.',
   noScope: 'Este aparelho não tem permissão para ver as conversas. Libere em Aparelhos, no tether do computador.',
   failed: 'Não consegui ler as conversas. Tento de novo quando algo mudar.',
   noDirect: 'sem permissão para abrir',
+  /** The row of a Direto on a device that was not protected when paired: it is shut because this device only reads. */
+  noDirectReadOnly: 'só leitura: pareie de novo e proteja para escrever',
   pick: 'Escolha uma conversa ou um item.',
   onPc: 'Abre no tether do computador: este app ainda não tem uma tela para isto.',
   gone: 'Esta conversa terminou no tether.',
@@ -154,12 +156,12 @@ const byCallThenName = (a: ConvRow, b: ConvRow): number =>
   Number(b.calls) - Number(a.calls) || a.name.localeCompare(b.name, 'pt-BR') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /** The rows of "Conversas": the Diretos, then the rooms; in each, who calls the person first, then by name. */
-export function conversationRows(chats: Chats, entries: readonly CatalogEntry[]): { directs: ConvRow[]; rooms: ConvRow[] } {
+export function conversationRows(chats: Chats, entries: readonly CatalogEntry[], readOnlyDevice = false): { directs: ConvRow[]; rooms: ConvRow[] } {
   const titles = engineTitles(entries)
   const directs = chats.directs.map((d): ConvRow => ({
     key: `direct:${d.id}`, kind: 'direct', id: d.id, name: d.name, engine: d.engine,
     sub: [titles.get(d.engine) ?? d.engine, d.desk?.name ?? ''].filter(Boolean).join(' · '),
-    state: chats.direct ? STATE_TEXT[d.state] : TEXT.noDirect, calls: d.state === 'asks', count: 0,
+    state: chats.direct ? STATE_TEXT[d.state] : readOnlyDevice ? TEXT.noDirectReadOnly : TEXT.noDirect, calls: d.state === 'asks', count: 0,
     ...(chats.direct ? {} : { closed: true as const }),
   })).sort(byCallThenName)
   const rooms = chats.rooms.map((r): ConvRow => ({
@@ -283,7 +285,7 @@ export function thinkingOf(f: { work: Work; card: CardKind; listed: DirectState 
 /** A write the portal itself refused (before the agent's extension answered), in words the note under the box can end with. */
 export function portalRefusal(why: 'no-credential' | 'no-scope' | 'slow-down' | 'gone' | 'failed'): string {
   switch (why) {
-    case 'no-credential': return 'este aparelho só acompanha. Proteja-o com a biometria para escrever'
+    case 'no-credential': return 'este aparelho só acompanha. Pareie de novo e proteja-o com a biometria para escrever'
     case 'no-scope': return 'este aparelho não tem permissão para escrever aos agentes'
     case 'slow-down': return 'muitos gestos seguidos; espere um instante'
     case 'gone': return 'sem conexão com a máquina agora'

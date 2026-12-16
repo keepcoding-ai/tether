@@ -4,9 +4,13 @@
 //
 // Requests (the person's: her app, and the remote portal for a device that holds `direct` / `direct:write`, which reaches only
 // these pairs by src/remoted/reach.ts; any other client is refused with `app-only`):
-//   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded }      a page, newest first; `cursor` walks back
+//   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded, epoch? }   a page, newest first; `cursor` walks back;
+//                                               each event's `pos` is its stable place in the file of `epoch` (direct-log.ts)
 //   direct.card   { slot }                   -> Detected                           what the screen asks now (conductor `detect`)
-//   direct.send   { slot, text }             -> { ok: true, proven } | { ok: false, reason }   reason `with-user` keeps a draft
+//   direct.send   { slot, text, files? }     -> { ok: true, proven } | { ok: false, reason, file? }   reason `with-user` keeps a draft;
+//                                               `files` (the app only): copied into <home>/direct/<slot>/files/, their paths typed
+//                                               after the text in the `anexos:` line, as a channel gives them (a file refused: its
+//                                               FileRefusal as the reason, and `file` its name)
 //   direct.answer { slot, choice }           -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card
 //   direct.open   { slot }                   -> { readers, degraded, found }       joins the feed (ref-counted per connection)
 //   direct.close  { slot }                   -> { readers }                        leaves it
@@ -21,6 +25,7 @@
 // the slot's own state changes and on the transcript's growth, with no timer. The face opens first and then reads the page:
 // an event may repeat a line of that page, and the ids (stable, from the transcript) say so.
 import { watch as fsWatch } from 'node:fs'
+import { join } from 'node:path'
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { readDirectLog, readDirectTail, DIRECT_LOG_PARSERS, type DirectCarry, type DirectEvent } from '../../../src/agents/direct-log.ts'
@@ -34,6 +39,8 @@ import { chunksOf } from './context.ts'
 import type { WriteChunk } from './guard.ts'
 import { targetFor } from './watch.ts'
 import { DIRECT_EVENT, DIRECT_REQUEST } from '../../../src/remote/direct.ts'
+import { withFiles, type FileSource } from '../../channels/attachments.ts'
+import { nodeDisk, parseSources, storeFiles } from '../../channels/daemon/files.ts'
 
 // The names are pure (src/remote/direct.ts), so the remote's reach names the same requests without loading this file.
 export { DIRECT_REQUEST, DIRECT_EVENT }
@@ -44,8 +51,11 @@ const NAMED_CHOICES = ['yes', 'session', 'always', 'no']
 
 export type DirectApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'agents' | 'profiles' | 'io' | 'home' | 'log'>
 
-export type DirectSend = { ok: true; proven: boolean } | { ok: false; reason: string }
+export type DirectSend = { ok: true; proven: boolean } | { ok: false; reason: string; file?: string }
 export type DirectAnswer = { ok: true; card: string; proven: boolean } | { ok: false; reason: string }
+
+/** The folder of a Direto's files: `<home>/direct/<slot>/files` (a slot id's other characters, as `:`, are no path's). */
+export const directFilesDir = (home: string, slotId: string): string => join(home, 'direct', slotId.replace(/[^\w-]/g, '_'), 'files')
 
 /** Watches one file; `onChange` on every change of it (coalesced by the service). */
 export type FileWatch = (file: string, onChange: () => void, onError: (e: Error) => void) => IDisposable
@@ -135,7 +145,7 @@ export class DirectService {
   // ---- reads --------------------------------------------------------------------------------------
 
   /** A page of the conversation, newest first (direct-log.ts). A slot with no reader for its engine is `degraded`. */
-  async read(slotId: string, cursor?: string | null, limit?: number): Promise<{ events: DirectEvent[]; cursor: string | null; degraded: boolean }> {
+  async read(slotId: string, cursor?: string | null, limit?: number): Promise<{ events: DirectEvent[]; cursor: string | null; degraded: boolean; epoch?: string }> {
     const s = this.slot(slotId)
     const d = this.open.get(slotId)
     const ref = d && d.session === s.binding?.sessionId && d.ref ? d.ref : await this.locate(s)
@@ -172,10 +182,13 @@ export class DirectService {
    * The person's text, typed through the engine's conductor as she would type it (no envelope). Never over her: with a draft of
    * hers in the box or her typing just now, `with-user` and nothing is typed (the face keeps the text). The delivery's window is
    * claimed while it types, so no message of the tether starts in the middle; one already being typed answers `busy`.
+   * `files` are copied by the channel's rules (storeFiles: no secret, folder or file too large) into the Direto's folder and
+   * typed after the text as the `anexos:` line (withFiles), the same the agents get in a channel; a refusal copies nothing,
+   * and a send that does not go takes the copies back.
    */
-  async send(slotId: string, text: string): Promise<DirectSend> {
+  async send(slotId: string, text: string, files: readonly FileSource[] = []): Promise<DirectSend> {
     this.slot(slotId)
-    if (typeof text !== 'string' || text.trim() === '') throw new DoorError('bad-request', 'text: texto obrigatório')
+    if (typeof text !== 'string' || (text.trim() === '' && files.length === 0)) throw new DoorError('bad-request', 'text: texto obrigatório (ou files)')
     if (!this.api.slots.userFree(slotId)) return { ok: false, reason: 'with-user' }
     await this.api.slots.awake(slotId, 'direto: enviar')
     const target = targetFor(this.api, slotId)
@@ -183,16 +196,23 @@ export class DirectService {
     if (!conductor) return { ok: false, reason: 'unsupported' }
     const claim = this.api.delivery.claim(slotId, 'direto')
     let typed = false
+    let copies: string[] = []
     try {
       if (!this.api.delivery.quiet(slotId, { ignoreDirty: true })) return { ok: false, reason: 'busy' }
+      const stored = files.length === 0 ? { ok: true as const, files: [] } : await storeFiles(directFilesDir(this.api.home, slotId), files)
+      if (!stored.ok) return { ok: false, reason: stored.error, file: stored.file }
+      copies = stored.files.map(f => f.path)
       typed = true
-      const r = await conductor.send!(this.context(target), text)
+      const r = await conductor.send!(this.context(target), withFiles(text, stored.files))
       if (r.unsent) return { ok: false, reason: 'unsent' }
+      copies = []
       return { ok: true, proven: r.proven }
     } catch (e) {
       return this.refusal(slotId, 'send', e)
     } finally {
       claim.release(typed)
+      // The text did not reach the agent: nobody will read the copies.
+      for (const c of copies) await nodeDisk.rm(c).catch(() => undefined)
     }
   }
 
@@ -472,7 +492,12 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
     api.requests.handle(DIRECT_REQUEST.send, (a, ctx) => {
       personOnly(ctx)
       const x = argsOf(a)
-      return service.send(slotArg(x), typeof x.text === 'string' ? x.text : '')
+      const files = parseSources(x.files)
+      if (files === 'bad-request') throw new DoorError('bad-request', 'files: uma lista de { path, name? } com caminhos absolutos')
+      if (files === 'too-many') return { ok: false, reason: 'too-many' }
+      // Files only from the app: a device's uploads come by the portal's own folder, which the Direto does not take yet.
+      if (files.length > 0 && ctx.client !== 'app') throw new DoorError('app-only', 'anexos no Direto só pelo app')
+      return service.send(slotArg(x), typeof x.text === 'string' ? x.text : '', files)
     }),
     api.requests.handle(DIRECT_REQUEST.answer, (a, ctx) => {
       personOnly(ctx)

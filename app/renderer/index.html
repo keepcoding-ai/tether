@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' tether-ext:; style-src 'self' 'unsafe-inline' tether-ext:; img-src 'self' data: blob: tether-ext:; font-src 'self' tether-ext:">
   <title>tether</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="../dist/dockview.css">
@@ -29,7 +29,6 @@
   <link rel="stylesheet" href="door/picker.css">
   <link rel="stylesheet" href="../../extensions/explorer/renderer/explorer.css">
   <link rel="stylesheet" href="../../extensions/for-agents/renderer/inventory.css">
-  <link rel="stylesheet" href="../../extensions/for-agents/renderer/direct.css">
   <link rel="stylesheet" href="../../extensions/web-bridge/web-bridge.css">
   <link rel="stylesheet" href="../../extensions/browser/browser.css">
   <link rel="stylesheet" href="../../extensions/computer/computer.css">
@@ -109,6 +108,8 @@
     </div>
     </div>
   </header>
+  <!-- The pause in sight (#46): fixed under the toolbar while the tetherd keeps a pause, drawn by main.ts paintPauseBand. -->
+  <div id="pause-band" role="status" aria-live="polite" hidden></div>
 
   <!-- The desks between the two side bars (F10, app/renderer/sidebars.ts): each side bar is a strip of pad icons, the slot
        the open pad covers and a sash; the pads' views live in #pads, over the workbench, positioned on their side. -->

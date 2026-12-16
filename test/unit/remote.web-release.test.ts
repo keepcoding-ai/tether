@@ -97,7 +97,10 @@ async function install(from: string, over: Record<string, Uint8Array<ArrayBuffer
   try { await p; return { ok: true, put, errors, asked } } catch { return { ok: false, put, errors, asked } }
 }
 
-const shellOf = (d: string): string[] => walk(d).filter(f => !['sw.js', 'release.json', 'release.sig'].includes(f)).sort()
+// The launch screens (splash/) are published but are not the shell: iOS asks for them by itself when the installed app opens, the
+// worker neither keeps nor lists them (megabytes) and the manifest does not sign them (pictures the page never runs).
+const OUTSIDE_SHELL = ['sw.js', 'release.json', 'release.sig']
+const shellOf = (d: string): string[] => walk(d).filter(f => !OUTSIDE_SHELL.includes(f) && !f.startsWith('splash/')).sort()
 const manifestOf = (d: string): ReleaseManifest => JSON.parse(readFileSync(join(d, 'release.json'), 'utf8')) as ReleaseManifest
 const signWith = (pem: string | Buffer, m: string): Uint8Array<ArrayBuffer> => bytes(sign(null, releaseMessage(new TextEncoder().encode(m)), createPrivateKey(pem)))
 
@@ -117,6 +120,16 @@ describe('the signed build', () => {
     const c = node([join(dir, 'sign-release.mjs'), 'verify', '--release-key', pub, '--dir', signed])
     assert.equal(c.code, 0, c.err)
     assert.match(c.out, /confere/)
+  })
+
+  test('every published file outside the shell is a known one or a launch screen that index.html links: a new unsigned file never passes in silence', () => {
+    const html = readFileSync(join(signed, 'index.html'), 'utf8')
+    const linked = new Set([...html.matchAll(/<link rel="apple-touch-startup-image" href="([^"]+)"/g)].map(x => x[1]))
+    const outside = walk(signed).filter(f => !shellOf(signed).includes(f))
+    assert.ok(linked.size > 0 && outside.some(f => f.startsWith('splash/')))
+    for (const f of outside) {
+      assert.ok(OUTSIDE_SHELL.includes(f) || (/^splash\/\d+x\d+\.png$/.test(f) && linked.has(f)), `${f}: published outside the shell, neither known nor a linked launch screen`)
+    }
   })
 
   test('the built worker installs it, keeping every file of the shell', async () => {

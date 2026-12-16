@@ -6,6 +6,9 @@ import type { LineColumn } from './file-open.ts'
 
 export type { IMatch, LineColumn }
 
+/** A known project (a folder of the explorer's workspace): where a pasted path may also be looked for. */
+export interface ProjectRef { path: string; name: string }
+
 export type ListSource = 'rg' | 'git' | 'walk'
 
 export interface QuickOpenItem {
@@ -19,6 +22,8 @@ export interface QuickOpenItem {
   descriptionMatch: IMatch[]
   /** Pasted path that exists but is not in the normal list (ignored or outside the root): the row says "fora da varredura". */
   unlisted?: true
+  /** The project the file belongs to when it is not the active root (a pasted path found elsewhere); `description` is relative to it. */
+  project?: ProjectRef
 }
 
 export interface QuickOpenResult {
@@ -26,8 +31,8 @@ export interface QuickOpenResult {
   /** Recently opened files under the root: all of them in history order without a query, the matching ones ranked with one. */
   recent: QuickOpenItem[]
   files: QuickOpenItem[]
-  /** The existing file a pasted path (text with a slash) names; shown first. Absent for plain names, folders, missing paths. */
-  direct?: QuickOpenItem
+  /** The existing files a pasted path (text with a slash) names: the active root's first, then the projects' in order; shown first. Absent for plain names, folders, missing paths. */
+  direct?: QuickOpenItem[]
   /** Files in the list (what was searched). */
   total: number
   source: ListSource | undefined

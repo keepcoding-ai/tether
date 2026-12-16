@@ -58,6 +58,10 @@ export interface SpeechMenuInput {
   ref: string
   /** The person may react here (the channel is open and the view does more than read). */
   canReact: boolean
+  /** The reactions are part of the conversation (ChatShape.reactions). Absent: yes. */
+  reactions?: boolean
+  /** The speech has an address to copy (ChatShape.channelRefs). Absent: yes. */
+  canLink?: boolean
   /** The view answers a speech (its `say` carries a reply). */
   canReply: boolean
   /** The speech may be pinned to the channel's top (the app's view, a live message). */
@@ -119,11 +123,13 @@ export function speechRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuRow[] 
   const first: ContextMenuRow[] = []
   const answer: ContextMenuRow[] = []
   if (i.canReact) {
-    if (i.nested) first.push({ id: SPEECH_ID.reactGroup, icon: 'smiley', label: 'Reagir', run: () => {}, children: [heading(i.who), ...reactRows(i, a)] })
+    if (i.reactions === false) first.push(heading(i.who))
+    else if (i.nested) first.push({ id: SPEECH_ID.reactGroup, icon: 'smiley', label: 'Reagir', run: () => {}, children: [heading(i.who), ...reactRows(i, a)] })
     else first.push(heading(i.who), ...reactRows(i, a))
-    if (i.canReply) (i.nested ? first : answer).push({ id: SPEECH_ID.reply, icon: 'arrow-u-up-left', label: REF_TEXT.reply, pin: 'icon', run: () => a.reply() })
+    if (i.canReply) (i.nested || i.reactions === false ? first : answer).push({ id: SPEECH_ID.reply, icon: 'arrow-u-up-left', label: REF_TEXT.reply, pin: 'icon', run: () => a.reply() })
   }
-  const second: ContextMenuRow[] = [{ id: SPEECH_ID.copyLink, icon: 'link', label: READ_TEXT.copyLink, hint: i.ref, pin: 'icon', run: () => a.copyLink() }]
+  // A speech with no address of its own (a conversation of two) has no link to copy.
+  const second: ContextMenuRow[] = i.canLink === false ? [] : [{ id: SPEECH_ID.copyLink, icon: 'link', label: READ_TEXT.copyLink, hint: i.ref, pin: 'icon', run: () => a.copyLink() }]
   // Pin it to the top of the channel (her gesture of the app, any live speech): the strip and this speech change, nothing else.
   // Its two faces are one slot, so a mark of "Fixar mensagem" holds for "Desafixar".
   if (i.canReact && i.canPin) {

@@ -2,7 +2,7 @@
    one thing on screen at a time, targets of 44 px, the type of the page); the tablet (768 px on) is derived from it by
    putting the list and what is open side by side, and the desk and the TV follow the tablet (the TV by the page's larger
    ramp, app.css). The build puts this file LAST: it has the last word over the sheets of the shared screens it hosts
-   (the channel's view inside `.bl-rr`, the Direto's face inside `.bl-direct`). Colours are the app's tokens; the orange
+   (the channel's view inside `.bl-rr`, and inside `.bl-direct` for the Direto). Colours are the app's tokens; the orange
    (--x-alert) only ever means "needs you". No :has(), nothing animated at rest. */
 
 .app[data-view="home"] { width: 100%; max-width: none; margin: 0; padding: 0; }
@@ -28,7 +28,10 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
   flex: none; display: inline-grid; place-items: center; width: var(--target); height: var(--target); padding: 0;
   border: 0; border-radius: 50%; background: none; color: var(--fg); font: inherit; font-size: 1.25rem; cursor: pointer;
 }
-.bl-brand { color: var(--accent); }
+.bl-brand { color: var(--fg); }
+.bl-brand svg { display: block; width: 1.625rem; height: auto; overflow: visible; }
+.bl-brand [fill="#1b1b1f"] { fill: currentColor; }
+.bl-brand [stroke="#1b1b1f"] { stroke: currentColor; }
 @media (hover: hover) { :is(button.bl-brand, .bl-ib, .bl-row):hover { background: var(--bg-hover); } }
 :is(button.bl-brand, .bl-ib, .bl-row, .bl-tab, .bl-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bl-push[data-state="on"] { color: var(--accent); }
@@ -97,45 +100,19 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .bl-gen p { margin: 0; }
 .bl-gen-ic { font-size: 2.5rem; color: var(--accent); }
 
-/* ---- the Direto: the app's face (extensions/for-agents/renderer/direct.css), at the size of a hand */
+/* ---- the Direto: the channel's own view (one chat: extensions/channels/renderer/pair-host.ts), at the size of a hand */
 .bl-direct { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.bl-direct .fa-direct { font: inherit; font-size: .9375rem; }
-/* The head of the PC's face names the agent and leads to its terminal: here the shell's own head does the first, and
-   there is no terminal to go to. */
-.bl-direct :is(.fa-dr-head, .fa-dr-degraded .fa-dr-back) { display: none; }
-.bl-direct .fa-dr-list { padding: .75rem; gap: .5rem; scrollbar-width: thin; overscroll-behavior: contain; }
-.bl-direct .fa-dr-edge { font-size: .8125rem; }
-/* A row keeps its height when the list is longer than the screen (a line of activity hides its overflow, and would shrink to nothing). */
-.bl-direct .fa-dr-list > * { flex: none; }
-.bl-direct .fa-dr-bubble { max-width: min(78ch, 86%); padding: .5rem .75rem; border-radius: 1rem; }
-.bl-direct .fa-dr-row.me .fa-dr-bubble { border-bottom-right-radius: .25rem; }
-.bl-direct .fa-dr-row.agent .fa-dr-bubble { border-bottom-left-radius: .25rem; }
-.bl-direct .fa-dr-bubble.md pre, .bl-direct .fa-dr-bubble.md code { font-size: .8125rem; }
-.bl-direct .fa-dr-act { font-size: .8125rem; white-space: normal; overflow-wrap: anywhere; }
-.bl-direct .fa-dr-detail { font-size: .8125rem; }
-.bl-direct .fa-dr-card { margin: 0 .75rem .5rem; padding: .75rem; border-radius: var(--radius); }
-.bl-direct .fa-dr-card-kind { font-size: .8125rem; }
-.bl-direct .fa-dr-card-text { font-size: .8125rem; }
-.bl-direct .fa-dr-card-opts { gap: .5rem; margin-top: .625rem; }
-.bl-direct .fa-dr-opt { min-height: var(--target); padding: 0 1rem; border-radius: var(--radius); font: inherit; font-weight: 600; }
-.bl-direct .fa-dr-note { margin: 0 .75rem .375rem; font-size: .875rem; }
-.bl-direct .fa-dr-compose { padding: .5rem .5rem calc(var(--sab) + .5rem); gap: .5rem; background: var(--desk-bg); }
-.bl[data-kb="up"] .bl-direct .fa-dr-compose { padding-bottom: .5rem; }
+.bl-direct > .ch-pane { flex: 1 1 auto; min-height: 0; font: inherit; font-size: .9375rem; }
+/* The pane's head names the agent: here the shell's own head does it. */
+.bl-direct .ch-head { display: none; }
+.bl-direct .ch-pcard { margin: 0 .75rem .5rem; padding: .75rem; border-radius: var(--radius); }
+.bl-direct .ch-pcard-opt { min-height: var(--target); padding: 0 1rem; border-radius: var(--radius); font: inherit; font-weight: 600; }
 /* 16 px in the box: a phone's browser zooms into a smaller field. */
-.bl-direct .fa-dr-box { min-height: var(--target); max-height: 30vh; resize: none; padding: .625rem .75rem; border-radius: 1.25rem; font: inherit; font-size: 1rem; line-height: 1.35; }
-.bl-direct .fa-dr-send { min-height: var(--target); padding: 0 1rem; border-radius: 1.25rem; font: inherit; font-weight: 600; }
+.bl-direct .ch-field { font-size: 1rem; }
+.bl-direct .ch-foot { padding-bottom: var(--sab); }
+.bl[data-kb="up"] .bl-direct .ch-foot { padding-bottom: 0; }
 .bl-link { color: var(--accent); overflow-wrap: anywhere; }
 
-/* "pensando…": drawn only while the agent works, and only while the Direto is on screen. */
-.bl-think { flex: none; display: flex; align-items: center; gap: .25rem; padding: .25rem 1rem .5rem; font-size: .875rem; color: var(--bl-dim); }
-.bl-think-dot { width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; opacity: .45; }
-.bl-think-t { margin-left: .25rem; }
-@media (prefers-reduced-motion: no-preference) {
-  .bl-think-dot { animation: bl-think 1.2s ease-in-out infinite; }
-  .bl-think-dot:nth-child(2) { animation-delay: .2s; }
-  .bl-think-dot:nth-child(3) { animation-delay: .4s; }
-}
-@keyframes bl-think { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
 
 /* ---- a room: the channel's view inside the two boxes its sheets were written for (regency.css `.rr`, `.rg`), here with
    nothing else of that casing: both lose their own page-sized layout and fill what is open. */
@@ -170,9 +147,7 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .bl[data-layout="tablet"] .bl-top { border-bottom: 1px solid var(--border); padding-left: .75rem; padding-right: .75rem; }
 .bl[data-layout="tablet"] .bl-dh { padding-top: .25rem; padding-left: 1rem; }
 .bl[data-layout="tablet"] .bl-tabs { padding-top: .5rem; }
-.bl[data-layout="tablet"] .bl-direct .fa-dr-list { padding: 1rem 1.25rem; }
-.bl[data-layout="tablet"] .bl-direct .fa-dr-compose { padding: .625rem 1rem calc(var(--sab) + .625rem); }
-.bl[data-layout="tablet"] .bl-direct .fa-dr-card { margin: 0 1.25rem .625rem; }
+.bl[data-layout="tablet"] .bl-direct .ch-pcard { margin: 0 1.25rem .625rem; }
 .bl[data-layout="tablet"] .bl-off-in { align-items: flex-start; }
 
 /* ---- the items (5b1, src/items-view.ts, src/items-lists.ts): an items' list in the left column, one issue, board or

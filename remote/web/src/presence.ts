@@ -24,6 +24,8 @@ export type PresenceFail =
   | 'cancelled'
   /** No platform authenticator with user verification here, or no ES256 on it. */
   | 'no-biometrics'
+  /** This browser has no WebAuthn at all (`PublicKeyCredential` or `navigator.credentials` missing): only reading. */
+  | 'no-webauthn'
   /** The browser refused the ceremony for another reason (security, state). */
   | 'browser-refused'
   /** The machine did not accept the registration or the proof. */
@@ -35,25 +37,37 @@ export type PresenceFail =
   /** Nothing is registered on this device: it only reads. */
   | 'no-credential'
 
-export type PresenceOutcome<T = object> = ({ ok: true } & T) | { ok: false; fail: PresenceFail }
+/** `error` is the name of the browser's own error (NotAllowedError...), kept only to be shown in one discreet line. */
+export type PresenceOutcome<T = object> = ({ ok: true } & T) | { ok: false; fail: PresenceFail; error?: string }
 
-/** Whether this browser can offer a platform authenticator with user verification. Never throws. */
-export async function biometricsAvailable(): Promise<boolean> {
+/** Whether the browser has WebAuthn at all. Only without it the device reads only; with it, the ceremony itself decides. */
+export function webauthnPresent(): boolean {
+  return typeof PublicKeyCredential !== 'undefined' && !!navigator.credentials
+}
+
+/**
+ * What the browser answers to "is there a platform authenticator with user verification?". A hint to be shown, never a
+ * verdict: Safari on iOS answers false in cases where the ceremony may still work (iOS 26.2 changed it), so `create()`
+ * inside the person's tap is the one that decides. Undefined when it cannot be asked. Never throws.
+ */
+export async function biometricsAvailable(): Promise<boolean | undefined> {
   try {
-    if (typeof PublicKeyCredential === 'undefined' || !navigator.credentials) return false
+    if (!webauthnPresent()) return undefined
     return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
-  } catch { return false }
+  } catch { return undefined }
 }
 
 const buf = (b: Uint8Array): ArrayBuffer => b.slice().buffer as ArrayBuffer
 const bytesOf = (b: ArrayBuffer): Bytes => new Uint8Array(b.slice(0))
 
 function browserFail(e: unknown): PresenceFail {
-  const name = e instanceof DOMException ? e.name : ''
+  const name = errorName(e)
   if (name === 'NotAllowedError' || name === 'AbortError') return 'cancelled'
   if (name === 'NotSupportedError') return 'no-biometrics'
   return 'browser-refused'
 }
+
+const errorName = (e: unknown): string => (e instanceof Error || e instanceof DOMException ? e.name : typeof e === 'object' && e && 'name' in e ? String((e as { name: unknown }).name) : 'Error')
 
 function replyFail(r: Reply): PresenceFail {
   return r.status === -1 ? 'cut' : 'house-refused'
@@ -88,7 +102,7 @@ export async function registerPresence(o: { fresh: Live; challenge: Uint8Array; 
     })
     if (!(c instanceof PublicKeyCredential)) return { ok: false, fail: 'browser-refused' }
     cred = c
-  } catch (e) { return { ok: false, fail: browserFail(e) } }
+  } catch (e) { return { ok: false, fail: browserFail(e), error: errorName(e) } }
   const res = cred.response as AuthenticatorAttestationResponse
   if (o.fresh.ended) return { ok: false, fail: 'too-late' }
   const r = await o.fresh.request(REGISTER, {

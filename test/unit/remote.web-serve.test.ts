@@ -27,6 +27,8 @@ describe('the static server of the built client', () => {
     writeFileSync(join(dist, 'release.sig'), 'sig')
     writeFileSync(join(dist, 'manifest.webmanifest'), '{}')
     writeFileSync(join(dist, 'icons', 'icon.svg'), '<svg/>')
+    writeFileSync(join(dist, 'apple-touch-icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    writeFileSync(join(dist, 'favicon.ico'), Buffer.from([0, 0, 1, 0]))
     writeFileSync(join(base, 'secret.txt'), 'outside the folder')
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const server = createWebServer(dist) as import('node:http').Server
@@ -60,6 +62,9 @@ describe('the static server of the built client', () => {
     assert.match(root.body, /<title>t<\/title>/)
     assert.equal((await get('/manifest.webmanifest')).headers['content-type'], 'application/manifest+json')
     assert.equal((await get('/icons/icon.svg')).headers['content-type'], 'image/svg+xml')
+    // The files iOS and the browsers ask for at the root.
+    assert.equal((await get('/apple-touch-icon.png')).headers['content-type'], 'image/png')
+    assert.equal((await get('/favicon.ico')).headers['content-type'], 'image/x-icon')
   })
 
   test('the files whose version is read afresh are no-cache; the others may rest a minute', async () => {

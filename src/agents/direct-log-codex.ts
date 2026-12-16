@@ -6,13 +6,13 @@
 // The turn: what the person sent opens it; the agent's message of `phase: "final_answer"` closes it (the ones before it in
 // the turn are `commentary`), and so does `turn_aborted`. A rollout older than `phase` marks no end. A message is always one
 // whole line, so nothing is joined. An image she sent is `input_image` between two wrapper texts (`<image ...>`, `</image>`).
-import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedEvent } from './direct-log-parse.ts'
+import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedLineEvent } from './direct-log-parse.ts'
 
 type Ev = EventDraft
 
 const MARKERS = ['"type":"response_item"', '"type":"compacted"', '_approval_request"', '"type":"turn_aborted"']
 
-export function codexLine(line: string, ref: LineRef): ParsedEvent[] {
+export function codexLine(line: string, ref: LineRef): ParsedLineEvent[] {
   if (!MARKERS.some((m) => line.includes(m))) return []
   let o: unknown
   try { o = JSON.parse(line) } catch { return [] }
