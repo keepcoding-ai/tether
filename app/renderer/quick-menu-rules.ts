@@ -6,6 +6,8 @@ import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { deskLabel, type SessionRow } from '../../src/daemon/sessions-query.ts'
 import { SESSION_STATE_LABEL, isLiveState, type SessionStateId } from '../../src/daemon/sessions-vocab.ts'
 import { formatAgo } from './sessions-rules.ts'
+import type { PauseBatch } from '../../src/daemon/pause.ts'
+import { activeEntries, pauseBand, stoppedAtStep } from './pause-rules.ts'
 
 export const QUICK_MENU_MAX_LINES = 12
 export const QUICK_SEARCH_LIMIT = 8
@@ -13,7 +15,7 @@ export const QUICK_SEARCH_LIMIT = 8
 const CALLING_SHOWN = 5
 const NO_DESK = 'Sem mesa'
 
-export type QuickAction = 'pause' | 'follow'
+export type QuickAction = 'pause' | 'follow' | 'resume-all' | 'cancel-pause'
 
 export interface QuickLine {
   kind: 'calling' | 'recent' | 'result' | 'more' | 'loose'
@@ -73,12 +75,37 @@ export function titleOf(name: string | undefined, start: string | undefined): { 
 
 const buttonOf = (state: SessionStateId): string => (isLiveState(state) ? 'Ir' : 'Reabrir')
 
-const footerOf = (s: SessionsSummary | undefined): QuickFooterItem[] => {
-  const working = s?.byState.working ?? 0
-  return [
-    { action: 'pause', label: 'Pausar todos…', enabled: working > 0, title: working > 0 ? `Pedir pausa aos ${working} que trabalham` : 'Ninguém trabalhando agora' },
-    { action: 'follow', label: 'Acompanhar…', enabled: true },
-  ]
+// The pause is the tether's state, not a gesture on sessions: it lives in the block on top (pauseState), not in the footer.
+const footerOf = (_s: SessionsSummary | undefined): QuickFooterItem[] => [{ action: 'follow', label: 'Acompanhar…', enabled: true }]
+
+/** A session the pause holds, for the menu's two groups ("Parou na pausa", "Seguradas pela pausa"). */
+export interface QuickPauseRow { slotId: string; note?: string }
+
+/**
+ * The tether's state, on top of the menu, apart from the sessions: running (with "Pausar…", only when someone works) or paused, read
+ * from the tetherd's batch: since when, how long ago, what it holds, "Retomar todos" and "Cancelar pausa", and who stopped or is held.
+ */
+export type QuickPauseState =
+  | { kind: 'running'; canPause: boolean; pauseTitle: string }
+  | { kind: 'paused'; title: string; ago: string; text: string; busy: boolean; act: 'resume' | 'cancel'; stopped: QuickPauseRow[]; held: QuickPauseRow[] }
+
+
+export function pauseState(batch: PauseBatch | null | undefined, working: number, now: number): QuickPauseState {
+  const band = pauseBand(batch)
+  if (!band || !batch) {
+    return { kind: 'running', canPause: working > 0, pauseTitle: working > 0 ? `Pedir pausa aos ${working} que trabalham` : 'Ninguém trabalhando agora' }
+  }
+  const live = activeEntries(batch).filter(e => e.state !== 'resumed' && e.state !== 'resume-skipped')
+  const row = (e: (typeof live)[number]): QuickPauseRow => ({ slotId: e.slotId, ...(e.note ? { note: e.note } : {}) })
+  // "Parou na pausa": stopped at its own step (with its note, when it left one). "Seguradas": the rest it holds (stopping, or idle).
+  const stopped = live.filter(stoppedAtStep).map(row)
+  const held = live.filter(e => !stoppedAtStep(e)).map(row)
+  const noted = stopped.some(r => r.note !== undefined)
+  const parts: string[] = []
+  if (stopped.length > 0) parts.push(`${stopped.length === 1 ? '1 parou' : `${stopped.length} pararam`}${noted ? (stopped.length === 1 ? ' e deixou nota' : ' e deixaram nota') : ''}`)
+  if (held.length > 0) parts.push(held.length === 1 ? '1 está segurada' : `${held.length} estão seguradas`)
+  const text = `Nenhum sinal chega às guias.${parts.length > 0 ? ` ${parts.join('; ')}.` : ''}`
+  return { kind: 'paused', title: band.title, ago: formatAgo(now - Date.parse(batch.createdAt)), text, busy: band.busy, act: band.act, stopped, held }
 }
 
 /**

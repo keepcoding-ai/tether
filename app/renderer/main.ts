@@ -56,6 +56,7 @@ import { FramesPad } from './frames-pad.ts'
 import { countAttention, escAction } from './drawer-rules.ts'
 import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
+import { pauseBand, pauseTabMark } from './pause-rules.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
 import { setSelectMenu, type SelectMenu } from './select-button.ts'
@@ -3633,7 +3634,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
-    case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
+    case 'pause': setPause(ev.batch); break
     case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
     case 'object': door.objectEvent(ev); break
@@ -3870,6 +3871,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   startErrors.clear()
   void syncHabits()
   void procsStore.refresh(layoutRestored)
+  void readPause()
   await refreshSlots()
   if (!layoutRestored) {
     await restoreLayout()
@@ -4070,6 +4072,61 @@ function startSuspendSweep(): void {
 }
 
 let pauseBatch: PauseBatch | null = null
+
+/**
+ * The pause is the tetherd's (it keeps it in pause.json across restarts): the window asks for it at each connection and follows its
+ * `pause` event, so a reopened app shows it paused. The screen never keeps it on its own.
+ */
+async function readPause(): Promise<void> {
+  const r = await window.tether.request({ t: 'pause-get' })
+  if (r.t !== 'error') setPause((r as { pause?: PauseBatch | null }).pause ?? null)
+}
+
+function setPause(batch: PauseBatch | null): void {
+  pauseBatch = batch && batch.state !== 'closed' ? batch : null
+  refreshSessions()
+  refreshSessionsDialog()
+  quickMenu?.onPauseChanged()
+  paintPauseBand()
+  for (const t of paneTabs.values()) t.refresh()
+}
+
+/** The band at the top of the window while a pause is on: what it holds, "Retomar" and "Ver quem parou". */
+function paintPauseBand(): void {
+  const band = $('pause-band')
+  const view = pauseBand(pauseBatch)
+  band.hidden = view === undefined
+  document.body.classList.toggle('tether-paused', view !== undefined)
+  if (!view) { band.replaceChildren(); return }
+  const words = document.createElement('div')
+  words.className = 'pb-words'
+  const title = document.createElement('strong')
+  title.textContent = view.title
+  const text = document.createElement('span')
+  text.textContent = view.text
+  words.append(title, text)
+  const resume = document.createElement('button')
+  resume.type = 'button'
+  resume.className = 'pb-resume'
+  resume.textContent = 'Retomar'
+  resume.disabled = view.busy
+  resume.title = view.act === 'resume' ? 'Retomar as guias que pararam' : 'Encerrar a pausa: as guias voltam a receber'
+  resume.addEventListener('click', () => {
+    resume.disabled = true
+    void window.tether.request({ t: view.act === 'resume' ? 'pause-resume' : 'pause-cancel' }).then(r => {
+      if (r.t === 'error') { resume.disabled = false; console.warn(`tether: retomar recusado (${r.message})`) }
+    })
+  })
+  const who = document.createElement('button')
+  who.type = 'button'
+  who.className = 'pb-who'
+  who.textContent = 'Ver quem parou'
+  who.addEventListener('click', () => openPauseDialog())
+  const mark = document.createElement('span')
+  mark.className = 'pb-icon'
+  mark.append(icon('pause-circle'))
+  band.replaceChildren(mark, words, resume, who)
+}
 /** The background processes (tether proc): the core keeps the list, the processes extension draws it (TetherUi.procs). */
 const procsStore = new ProcsStore(body => window.tether.request(body))
 let sessionsMenu: SessionsMenu | undefined
@@ -4162,6 +4219,9 @@ function setupSessionsMenu(): void {
     openPause: openPauseDialog,
     slotOf: id => slots.get(id),
     profileExtensions: profileExtensionsOf,
+    pause: () => pauseBatch,
+    titleOf: id => { const s = slots.get(id); return s ? panelTitle(s) : undefined },
+    placeOf: id => placeOf(id),
   })
 }
 
@@ -7503,7 +7563,7 @@ function registerCorePaneTypes(): void {
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
     work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
-      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id) }),
+      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id) }),
       close: id => { void closePanel(id) },
       rename: (id, name) => { void renameSlot(id, name) },
     }),

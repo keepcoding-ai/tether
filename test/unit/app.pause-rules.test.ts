@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { PauseBatch, PauseEntry, PauseEntryState } from '../../src/daemon/pause.ts'
 import { STILL_FINISHING_MS } from '../../src/daemon/pause.ts'
 import { derivedLabel } from '../../src/daemon/pause.ts'
-import { pauseAction, buttonTitle, entryLabel, canResume, counter, counterText, entryText, entryTone, hasBatch, orderedEntries, summaryText, toneColor, tierOf, stateLabel, formatElapsed, formatClock, timeline, resolveSelection, followSummary, batchElapsedText, canRemoveEntry, agentPauseState, pausedCount } from '../../app/renderer/pause-rules.ts'
+import { pauseAction, buttonTitle, entryLabel, canResume, counter, counterText, entryText, entryTone, hasBatch, orderedEntries, summaryText, toneColor, tierOf, stateLabel, formatElapsed, formatClock, timeline, resolveSelection, followSummary, batchElapsedText, canRemoveEntry, agentPauseState, pausedCount, pauseBand, pauseTabMark, PAUSE_HELD_TEXT, PAUSE_TAB_TIP } from '../../app/renderer/pause-rules.ts'
 
 const T0 = '2026-01-01T00:00:00.000Z'
 const t0 = Date.parse(T0)
@@ -223,4 +223,47 @@ describe('pauseAction', () => {
   test('with a batch it is not offered', () => {
     assert.equal(pauseAction([{ turn: 'busy' }], batch([entry('a', 'preparing')])).enabled, false)
   })
+})
+
+/** An agent that was working when the pause came and stopped at its step. */
+const worked = (slotId: string): PauseEntry => entry(slotId, 'stopped', { history: [{ state: 'listening', at: T0 }, { state: 'stopped', at: T0 }] })
+
+describe('the pause in sight (#46): the band and the tab mark, read from the tetherd batch', () => {
+  test('no batch, or a closed one: no band and no mark', () => {
+    assert.equal(pauseBand(null), undefined)
+    assert.equal(pauseBand(batch([entry('a', 'stopped')], 'closed')), undefined)
+    assert.equal(pauseTabMark(null, 'a'), undefined)
+  })
+
+  test('paused: since when, what it holds, and "Retomar" resumes who stopped', () => {
+    const b = pauseBand(batch([worked('a'), entry('b', 'preparing')], 'paused'))!
+    assert.match(b.title, /^Tether pausado desde \d\d:\d\d$/)
+    assert.equal(b.text, `${PAUSE_HELD_TEXT} 1 guia parou e espera retomar. 1 guia ainda está parando.`)
+    assert.equal(b.act, 'resume')
+    assert.equal(b.busy, false)
+  })
+
+  test('nobody stopped yet: "Retomar" drops the pause; resuming is busy', () => {
+    const p = pauseBand(batch([entry('a', 'listening'), entry('b', 'queued')]))!
+    assert.match(p.title, /^Pausando o tether desde/)
+    assert.equal(p.act, 'cancel')
+    assert.equal(pauseBand(batch([entry('a', 'stopped')], 'resuming'))!.busy, true)
+  })
+
+  test('each tab: held while stopping, stopped once it stopped, nothing once out of the pause', () => {
+    const b = batch([entry('a', 'preparing'), worked('b'), entry('c', 'resumed'), entry('d', 'removed')])
+    assert.deepEqual(pauseTabMark(b, 'a'), { state: 'held', tip: PAUSE_TAB_TIP.held })
+    assert.deepEqual(pauseTabMark(b, 'b'), { state: 'stopped', tip: PAUSE_TAB_TIP.stopped })
+    assert.equal(pauseTabMark(b, 'c'), undefined)
+    assert.equal(pauseTabMark(b, 'd'), undefined)
+    assert.equal(pauseTabMark(b, 'zz'), undefined)
+  })
+})
+
+test('an agent idle when the pause came is "held", not "stopped": only a stop at its own step says it stopped', () => {
+  const b = batch([entry('a', 'stopped', { history: [{ state: 'queued', at: T0 }, { state: 'stopped', at: T0 }] }), entry('b', 'stopped', { history: [{ state: 'listening', at: T0 }, { state: 'stopped', at: T0 }] })], 'paused')
+  assert.equal(pauseTabMark(b, 'a')!.state, 'held')
+  assert.equal(pauseTabMark(b, 'b')!.state, 'stopped')
+  assert.equal(pauseBand(b)!.text, `${PAUSE_HELD_TEXT} 1 guia parou e espera retomar.`)
+  assert.equal(pauseBand(b)!.act, 'resume')
 })

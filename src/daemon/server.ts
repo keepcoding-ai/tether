@@ -754,6 +754,7 @@ class DaemonImpl implements Daemon {
       broadcastState: (slotId) => this.broadcastState(this.slot(slotId)),
       broadcast: (event, kinds) => this.broadcast(event, kinds),
       paused: (slotId) => this.pauseHolds(slotId),
+      pausedSince: (slotId) => (this.pauseHolds(slotId) ? this.batch?.createdAt : undefined),
     }
   }
 

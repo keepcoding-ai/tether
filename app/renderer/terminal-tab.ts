@@ -8,6 +8,7 @@ import { engineOf } from './agent-ui.ts'
 import type { IconName } from './icons.ts'
 import { hintParam } from './loading.ts'
 import type { PaneTabFacts, PaneTabMark, PaneTabPane, PaneTabSpec, PaneTabView } from './pane-tab-rules.ts'
+import type { PauseTabMark } from './pause-rules.ts'
 import { rondaMarkTooltip } from './ronda-rules.ts'
 import { effectiveStatus, panelTooltip } from './slot-text.ts'
 import { SUSPENDED_TIP } from './suspend.ts'
@@ -23,6 +24,8 @@ export interface SlotTabState {
   suspended: boolean
   /** The person marked the pane "Não suspender". */
   noSuspend: boolean
+  /** The tetherd's pause holds this agent (pause-rules.ts pauseTabMark). */
+  pause?: PauseTabMark | undefined
 }
 
 const iconOf = (kind: string): IconName => engineOf(kind).icon as IconName
@@ -31,7 +34,7 @@ const iconOf = (kind: string): IconName => engineOf(kind).icon as IconName
 const rondaTip = rondaMarkTooltip
 
 /** The view of a terminal's tab. The title is the pane's. */
-export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, suspended, noSuspend }: SlotTabState, now?: number): PaneTabView {
+export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, suspended, noSuspend, pause }: SlotTabState, now?: number): PaneTabView {
   if (!s && !daemonReady) {
     // Before the daemon answers: what the layout remembers of the pane, and a "starting" dot.
     const hint = hintParam(pane.params)
@@ -45,6 +48,7 @@ export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, s
   if (!s) return { icon: 'question', tooltip: `Slot ${pane.id} (desconhecido)`, status: { kind: 'error' } }
   const status = effectiveStatus(s)
   const marks: PaneTabMark[] = []
+  if (pause) marks.push({ kind: 'pause', state: pause.state, tip: pause.tip })
   if (s.unsafe) marks.push({ kind: 'unsafe' })
   if (s.ronda) marks.push({ kind: 'ronda', tip: rondaTip(s.ronda, now) })
   if (noSuspend && s.kind !== 'shell') marks.push({ kind: 'no-suspend' }) // a shell is never suspended

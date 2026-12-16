@@ -287,3 +287,56 @@ export function pausedCount(batch: PauseBatch | null | undefined): number {
   if (!batch) return 0
   return batch.entries.filter(e => agentPauseState(batch, e.slotId, 0).kind !== 'none').length
 }
+
+// ---------- the pause in sight (the band at the top of the window, the mark on each tab) ----------
+
+/**
+ * The band at the top of the window while the tetherd keeps a pause (undefined: none). It is read from the daemon's batch, never from
+ * what the screen remembers, so it comes back with the app. `act`: "Retomar" resumes the agents that stopped; with none stopped yet it
+ * drops the pause (the agents still stopping carry on as they see fit). Nothing resumes by itself.
+ */
+export interface PauseBand { title: string; text: string; act: 'resume' | 'cancel'; busy: boolean }
+
+/**
+ * The entry stopped at its own step: it was working when the pause came (it went through listening) and stopped, with or without a
+ * note. An agent already idle is born stopped (no step to finish): the pause holds it, it did not stop.
+ */
+export function stoppedAtStep(e: PauseEntry): boolean {
+  return STOPPED.has(e.state) && e.history.some(h => IN_PROGRESS.has(h.state))
+}
+
+export const PAUSE_HELD_TEXT = 'Nenhum sinal está sendo entregue às guias: canais, rondas e pedidos ficam guardados até você retomar.'
+
+export function pauseBand(batch: PauseBatch | null | undefined): PauseBand | undefined {
+  if (!hasBatch(batch)) return undefined
+  const since = formatClock(batch.createdAt).slice(0, 5)
+  const live = activeEntries(batch).filter(e => e.state !== 'resumed' && e.state !== 'resume-skipped')
+  const done = live.filter(stoppedAtStep).length
+  const stopping = live.filter(e => IN_PROGRESS.has(e.state) || e.state === 'queued').length
+  const parts = [PAUSE_HELD_TEXT]
+  if (done > 0) parts.push(done === 1 ? '1 guia parou e espera retomar.' : `${done} guias pararam e esperam retomar.`)
+  if (stopping > 0) parts.push(stopping === 1 ? '1 guia ainda está parando.' : `${stopping} guias ainda estão parando.`)
+  const title = batch.state === 'resuming' ? 'Retomando o tether…'
+    : batch.state === 'pausing' ? `Pausando o tether desde ${since}` : `Tether pausado desde ${since}`
+  const stopped = activeEntries(batch).some(e => STOPPED.has(e.state))
+  return { title, text: parts.join(' '), act: stopped ? 'resume' : 'cancel', busy: batch.state === 'resuming' }
+}
+
+/**
+ * The mark on an agent's tab while the pause holds it: "stopped" once it stopped at its own step (stoppedAtStep), "held" otherwise
+ * (still stopping, or idle and held from the start).
+ */
+export interface PauseTabMark { state: 'held' | 'stopped'; tip: string }
+
+export const PAUSE_TAB_TIP = {
+  held: 'Em pausa: o que chegar a esta guia fica guardado até você retomar',
+  stopped: 'Parou na pausa: espera você retomar',
+} as const
+
+export function pauseTabMark(batch: PauseBatch | null | undefined, slotId: string): PauseTabMark | undefined {
+  const s = agentPauseState(batch, slotId, 0)
+  if (s.kind === 'none') return undefined
+  const e = batch?.entries.find(x => x.slotId === slotId)
+  const state = e && stoppedAtStep(e) ? 'stopped' : 'held'
+  return { state, tip: PAUSE_TAB_TIP[state] }
+}

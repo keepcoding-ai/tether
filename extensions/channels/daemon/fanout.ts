@@ -893,6 +893,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const waited = key !== undefined && pending.get(key)?.receipt === r.id ? untrack(key) : undefined
     // What waited in the queue and was let go with its own text has been read (a merged notice has no `reads`).
     if (waited?.reads !== undefined && reachedPane(r)) noteRead(waited.channel, r.slotId, waited.reads)
+    // What waited went (a pause let go, the pane came back): the person's views read the members again, so "guardada" goes (#46).
+    if (waited) { const ch = store.get(waited.channel); if (ch) emitChannel(ch) }
     if (r.unsent || (r.state !== 'inside' && r.state !== 'typed')) return
     const s = slotOf(r.slotId)
     if (!s) return
