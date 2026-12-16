@@ -429,16 +429,18 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const quotes = speech.locator('.is-quote[data-state="found"]')
     assert.equal(await quotes.count(), 2, 'the token and the link are both quotes')
     const issueQuote = quotes.filter({ hasNot: page.locator('[data-item]') }).first()
-    const itemQuote = speech.locator('.is-quote-btn[data-item]').first()
-    assert.equal(await issueQuote.locator('.is-quote-state').innerText(), 'andando', 'the issue\'s quote shows its stage now')
-    assert.equal(await itemQuote.locator('.is-quote-text').innerText(), 'Tarefa a')
+    const itemQuote = speech.locator('.is-cit[data-item]').first()
+    assert.equal(await issueQuote.locator('.is-cite .is-cit-st').innerText(), 'andando', 'the issue\'s quote shows its stage now')
+    assert.equal(await itemQuote.locator('.is-cit-q').innerText(), 'Tarefa a')
+    assert.equal(await itemQuote.locator('.is-cit-ti').innerText(), 'Levantar a planta', 'the item\'s card names its issue')
+    assert.match(await itemQuote.locator('.is-cit-pt').innerText(), /plano/i, 'and the part it lives in')
     // (one source for the words: extensions/issues/words.ts)
-    assert.equal(await itemQuote.locator('.is-quote-state').innerText(), 'fazendo', 'the item\'s quote shows the item\'s state')
+    assert.equal(await itemQuote.locator('.is-cit-st').innerText(), 'fazendo', 'the item\'s quote shows the item\'s state')
     // live: the state changes with the issue
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'done' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'feito', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-cit[data-item] .is-cit-st`)?.textContent === 'feita', hz)
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'doing' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'fazendo', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-cit[data-item] .is-cit-st`)?.textContent === 'fazendo', hz)
     // the click: the issue's tab at the item, the milestone unfolded
     await activate(`channel:${hz}`)
     await itemQuote.click()
@@ -539,7 +541,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
       for (const scheme of ['light', 'dark'] as const) {
         await setTheme(scheme)
         await strip(hz).waitFor()
-        await chPane(hz).locator('.is-quote-btn').first().waitFor()
+        await chPane(hz).locator('.is-cit, .is-cite').first().waitFor()
         await page.screenshot({ path: join(SHOTS, `ch-${kind}-${scheme}.png`) })
       }
     }
