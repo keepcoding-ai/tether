@@ -95,6 +95,8 @@
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+/* Where a conversation starts (ChatWords.start), above its first speech: a quiet line, as the day's. */
+.ch-start { text-align: center; font-size: .846em; color: var(--fg-dim); padding: 4px 0; }
 .ch-sys { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--fg-dim); font-size: .885em; line-height: 1.4; text-align: center; padding: 2px 0; }
 .ch-sys svg.ph { width: 13px; height: 13px; }
 .ch-sys time { opacity: .85; }
@@ -140,7 +142,7 @@
 .ch-em.crown { box-shadow: 0 0 0 1.5px hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); }
 .ch-em.me { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); }
 
-.ch-newbar { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; box-shadow: var(--shadow); }
+.ch-newbar { position: absolute; z-index: 4; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; box-shadow: var(--shadow); }
 .ch-newbar[hidden], .ch-members[hidden], .ch-mutebar[hidden] { display: none; }
 .ch-mutebar { display: flex; align-items: center; gap: 7px; padding: 5px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 11.5px; color: var(--fg-dim); }
 .ch-mutebar svg.ph { width: 13px; height: 13px; }
@@ -207,7 +209,9 @@
 .ch-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say-error { font-size: 12px; color: var(--fg-dim); border-left: 3px solid var(--fg-dim); padding: 2px 8px; }
 .ch-say-error[hidden] { display: none; }
-.ch-say-hint kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
+/* The keys of the box, one line under it, in every conversation and every width (it wraps when short of room). */
+.ch-say-keys { font-size: 11px; line-height: 1.5; color: var(--fg-dim); }
+.ch-say-hint kbd, .ch-say-keys kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
@@ -279,7 +283,7 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-say[hidden], .ch-say-to[hidden] { display: none; }
 /* The box before anyone hears: dimmed, field and send button off. */
 .ch-say.off .ch-field { opacity: .6; cursor: not-allowed; }
-.ch-say.off .ch-say-hint { visibility: hidden; }
+.ch-say.off .ch-say-hint, .ch-say.off .ch-say-keys { visibility: hidden; }
 .ch-l2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding-left: 23px; min-height: 20px; }
 .ch-state { font-size: 11px; color: var(--fg-dim); }
 .ch-state[data-tone="on"]::before, .ch-state[data-tone="wait"]::before, .ch-state[data-tone="off"]::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--fg-dim); }
@@ -735,8 +739,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
 
 /* "Fulano está pensando…": a strip laid over the foot of the messages, just above the box. It has no height in the layout (the chat never moves),
-   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. */
-.ch-thinking { position: absolute; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
+   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. It stacks above the
+   speeches' stuck foot (.ch-mfoot, z 2: else the foot, opaque, hides it) and below the "ir ao fim" arrow (.ch-newbar, z 4). */
+.ch-thinking { position: absolute; z-index: 3; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
 .ch-thinking.on { opacity: 1; }
 .ch-thinking.on.near { opacity: 0; }
 .ch-thinking:not(.on) .ch-thinking-dots { animation: none; }

@@ -111,6 +111,8 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
     id: directChannelId(slot),
     other: { id: slot, name: () => deps.name() },
     degradedText: T.degraded,
+    // The Direto's own words in the channel's view, where a channel's would be wrong.
+    words: { loading: T.loading, start: T.start, empty: T.empty, failed: T.failed, when: T.when },
     ...(deps.back ? { back: deps.back } : {}),
     ...(deps.thinking ? { thinking: deps.thinking } : {}),
     open,

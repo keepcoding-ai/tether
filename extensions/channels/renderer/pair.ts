@@ -3,6 +3,7 @@
 // portal's lines); pair-host.ts makes of them a ChannelHost, and the channel's view is the screen of both.
 
 import type { FileSource } from '../attachments.ts'
+import type { ChatWords } from './host.ts'
 
 export interface PairDisposable { dispose(): void }
 
@@ -57,6 +58,8 @@ export interface PairSource {
   readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable }
   /** The words of the degraded state. */
   readonly degradedText?: string
+  /** The conversation's own words where a channel's would be wrong (loading, start, empty, failed, each speech's time). Absent: a channel's. */
+  readonly words?: ChatWords
   /** Closes the conversation (the reader at the other end). */
   close(): void
 }

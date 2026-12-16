@@ -263,6 +263,8 @@ export const DIRECT_TEXT = {
   empty: 'Nada ainda nesta conversa.',
   degraded: 'O Direto não está disponível para este agente: a conversa dele não pode ser lida.',
   failed: (m: string) => `Não foi possível abrir o Direto: ${m}`,
+  /** A speech's tooltip: its date and time in full. */
+  when: (at: string) => new Date(at).toLocaleString('pt-BR'),
   placeholder: 'Mensagem para o agente (Enter envia, Shift+Enter quebra a linha)',
   send: 'Enviar',
   boxLabel: 'Mensagem para o agente',

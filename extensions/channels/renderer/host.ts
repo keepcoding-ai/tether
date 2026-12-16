@@ -108,6 +108,20 @@ export interface ChatShape {
   holdMax?: number
 }
 
+/** A conversation's own words where a channel's would be wrong (the Direto's): each one absent, the channel's own. */
+export interface ChatWords {
+  /** While the first page is read (a channel: "Lendo o canal…"). */
+  loading?: string
+  /** Above the first speech once the conversation's start is held (a channel: nothing). */
+  start?: string
+  /** Nothing said yet, in one line (a channel: "Ninguém falou ainda" and a line of help). */
+  empty?: string
+  /** The first page could not be read (a channel: "Não consegui ler o canal: …"). */
+  failed?: (message: string) => string
+  /** Each speech's tooltip, from its time (ISO): the date and time in full (a channel: the hour, on a continued speech only). */
+  when?: (at: string) => string
+}
+
 /** A card the other side of a conversation of two raises (a permission, a question), answered by one of its options. */
 export interface PairCardView { kind: string; title: string; text?: string; options: ReadonlyArray<{ id: string; label: string }> }
 
@@ -128,6 +142,8 @@ export interface ChannelHostPair {
 export interface ChannelHost {
   /** What the conversation has (ChatShape). Absent: a channel, everything on. */
   readonly shape?: ChatShape
+  /** A conversation's own words (ChatWords), by its channel id. Absent, or undefined for it: a channel's. */
+  words?(channelId: string): ChatWords | undefined
   /** What only a conversation of two has (the card, the way back, the degraded state). Absent: none. */
   readonly pair?: ChannelHostPair
   /** The broadcast's screen (P8b). Absent (the remote): a broadcast is read only there. */

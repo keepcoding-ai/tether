@@ -131,7 +131,8 @@ export function placeholderOf(words: ReturnType<typeof sayWords>, s: { enabled: 
 /** The field's height: one line, and the most it grows to before it scrolls inside. */
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
-export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
+/** The keys of the box, as read in the line under it: the same in every conversation. */
+export const KEYS_HINT = 'Enter envia · Shift+Enter nova linha · \\+Enter nova linha'
 export const SAY_OFF_NOTE = 'A caixa de fala está desligada: ninguém ouve ainda. Chame um agente para falar.'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -335,6 +336,9 @@ export function createComposer(opts: ComposerOptions): Composer {
   error.setAttribute('role', 'alert')
   error.hidden = true
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
+  // The keys, always under the box (KEYS_HINT with the keys as keys).
+  const keys = el('div', 'ch-say-keys')
+  keys.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
@@ -403,14 +407,12 @@ export function createComposer(opts: ComposerOptions): Composer {
     // The clip stays in the box (the menu's "Arquivo ou imagem" is the same road): one button at its left, in every conversation that can attach.
     clipBtn.classList.add('ch-clip-in')
     inline.append(...(box ? [clipBtn] : []), field, sendBtn)
-    field.title = FIELD_HINT
   } else {
     clipBtn.classList.add('ch-plus')
     clipBtn.replaceChildren(glyph('plus'))
     emojiBtn.classList.add('ch-emoji-in')
     inline.append(...(box ? [clipBtn] : []), field, emojiBtn, sendBtn)
     if (opts.poll) bar.append(pollBtn)
-    field.title = FIELD_HINT
   }
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
   const listId = `ch-mention-${++composerSeq}`
@@ -458,7 +460,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, keys, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
