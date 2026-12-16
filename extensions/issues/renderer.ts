@@ -192,6 +192,7 @@ export function activate(ui: TetherUi): Disposable[] {
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
     chipKey: (id, name) => ownerChip(id, name, false, true).key,
     agentLinks,
+    agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },

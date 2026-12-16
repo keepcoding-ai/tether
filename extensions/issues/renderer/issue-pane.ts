@@ -102,6 +102,8 @@ export interface IssueHost {
   chipKey?(id: string, name: string): string
   /** What the names drawn as plain text (the history) need to lead to the agent's tab; absent: they stay text. */
   agentLinks?: AgentLinkDeps
+  /** Told when an agent's pane appeared, was renamed, went to sleep or ended (by slot id): the badges drawn for it are redone. */
+  agentChanged?(listener: (slot: string) => void): IDisposable
   /** The tab's chip stands for another view now (the flip was used, or stopped being offered). */
   chipChanged?(paneId: string): void
   /** The issues with this tag: the pad "Issues" filtered by it. */
@@ -201,6 +203,8 @@ export class IssuePane {
   private deskWatched: string | undefined
   private deskWord = ''
   private deskWatching: IDisposable | undefined
+  /** The agents whose badge this screen has drawn: only their changes redo it. */
+  private readonly badged = new Set<string>()
   /** The issue the pause waits for and the hearing of its closing (only while the pause waits for one and cannot return yet). */
   private backWatched: string | undefined
   private backWatching: IDisposable | undefined
@@ -427,6 +431,8 @@ export class IssuePane {
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
     this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    const heard = this.host.agentChanged?.((slot) => { this.onAgentChanged(slot) })
+    if (heard) this.subs.push(heard)
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
     if (vis) this.subs.push(vis)
     this.title.textContent = paneTitle(this.api.title)
@@ -776,6 +782,15 @@ export class IssuePane {
     this.watched = id
     if (id === undefined || this.disposed) return
     this.watching = this.host.onChannel(id, () => { this.onChannelChanged() })
+  }
+
+  /** An agent whose badge is on this screen changed: the header and the sections that draw it are redone (when next in sight if hidden). */
+  private onAgentChanged(slot: string): void {
+    if (this.disposed || !this.badged.has(slot)) return
+    this.headDirty = true
+    this.pending.all = true
+    if (!this.visible) this.stale = true
+    else this.flush()
   }
 
   private onChannelChanged(): void {
@@ -1295,6 +1310,7 @@ export class IssuePane {
 
   /** The identity badge the app draws for an agent (the host's), or the name alone. */
   private chip(id: string, name: string): HTMLElement {
+    this.badged.add(id)
     const c = this.host.chip?.(id, name)
     if (c) return c
     const e = make('span', 'aid-view')
