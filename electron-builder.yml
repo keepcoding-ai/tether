@@ -21,6 +21,7 @@ buildDependenciesFromSource: false
 icon: brand/assets/app/tether.ico
 files:
   - package.json
+  - bin/**
   - app/dist/**
   - app/renderer/**
   - app/shared/**
@@ -44,8 +45,13 @@ files:
   - from: extensions/skills/library/tether-dev/references/api
     to: extensions/skills/library/tether-dev/references/api
     filter: "*.d.ts"
+  # Same for a nested node_modules: the vendored browser server ships its own, and auditVendor checks every file of it.
+  - from: extensions/browser/vendor/tether-browser/node_modules
+    to: extensions/browser/vendor/tether-browser/node_modules
+    filter: "**/*"
 # Binaries and files read by a process outside Electron (rg, node-pty's conpty, the daemon's .ts) cannot live in the asar.
 asarUnpack:
+  - bin/**
   - node_modules/@vscode/ripgrep-*/**
   - app/shared/**
   - brand/brand.json
