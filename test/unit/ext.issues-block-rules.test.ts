@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, openAttachment, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
   blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
@@ -92,6 +92,22 @@ describe('the attachments: order, "mais N", the gestures and the tip', () => {
     assert.equal(howFor('peek', false), 'open')
     assert.equal(howFor('external', false), 'open')
     assert.equal(howFor('peek', true), 'peek')
+  })
+
+  test('opening an attachment: the file of the issue, through the one door, the way the gesture asked; a refusal is said', async () => {
+    const opened: string[] = []
+    const said: string[] = []
+    const ports = (fail?: string) => ({
+      pathOf: (issue: string, name: string) => (fail ? Promise.reject(new Error(fail)) : Promise.resolve(`C:/issues/${issue}/${name}`)),
+      open: (path: string, how: string) => { opened.push(`${how} ${path}`) },
+      say: (text: string) => { said.push(text) },
+    })
+    await openAttachment(ports(), 'i_1', 'r.md')
+    await openAttachment(ports(), 'i_1', 'r.md', 'open')
+    await openAttachment(ports(), 'i_1', 'a.zip', 'peek')
+    await openAttachment(ports('Não há esse anexo'), 'i_1', 'x.md', 'peek')
+    assert.deepEqual(opened, ['peek C:/issues/i_1/r.md', 'open C:/issues/i_1/r.md', 'open C:/issues/i_1/a.zip'])
+    assert.deepEqual(said, ['Não há esse anexo'])
   })
 
   test('the tip: name and size, then a line per gesture; with no preview, two lines', () => {

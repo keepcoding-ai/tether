@@ -14,7 +14,7 @@ import { ATTACH_MAX_BYTES } from '../../efforts/paste-rules.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, howFor, splitFiles, type PastedFile } from './block-rules.ts'
+import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, openAttachment, splitFiles, type PastedFile } from './block-rules.ts'
 import type { Blocks } from './blocks.ts'
 import type { IssuesClient } from './client.ts'
 import type { ItemStrips } from './item-strip.ts'
@@ -305,7 +305,8 @@ export class AttachSection {
 
   /** Opens the file the way the gesture asked, through the app's one door (a file with no preview goes out of the tether, and the app refuses what would run). */
   async open(name: string, how: LinkHow = 'peek'): Promise<void> {
-    try { this.p.open(await this.p.client.pathOf(this.p.issue, name), howFor(how, hasPreview(name))) } catch (e) { this.p.say(e instanceof Error ? e.message : String(e)) }
+    const p = this.p
+    await openAttachment({ pathOf: (issue, file) => p.client.pathOf(issue, file), open: (path, way) => { p.open(path, way) }, say: (text) => { p.say(text) } }, p.issue, name, how)
   }
 
   async folder(): Promise<void> {

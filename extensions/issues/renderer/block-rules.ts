@@ -161,6 +161,18 @@ export function attachGesture(ev: LinkGestureEvent, mac: boolean): LinkHow | und
   return plain ? 'peek' : undefined
 }
 
+/** What opening an attachment asks of the app: where the file is, the app's one door for a file, and the line for a refusal. */
+export interface AttachOpener {
+  pathOf(issue: string, name: string): Promise<string>
+  open(path: string, how: LinkHow): void
+  say(text: string): void
+}
+
+/** Opens an attachment of `issue` the way `how` asks (a file with no preview goes out of the tether); a refusal is said, never thrown. */
+export async function openAttachment(p: AttachOpener, issue: string, name: string, how: LinkHow = 'peek'): Promise<void> {
+  try { p.open(await p.pathOf(issue, name), howFor(how, hasPreview(name))) } catch (e) { p.say(e instanceof Error ? e.message : String(e)) }
+}
+
 /** The tooltip of the name: the file and its size, then one line per gesture. */
 export function attachTip(name: string, size: string, mac: boolean): string {
   const head = size ? `${name} · ${size}` : name
