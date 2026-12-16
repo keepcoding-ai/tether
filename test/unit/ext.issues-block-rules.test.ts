@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
   carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -222,5 +223,49 @@ describe('Edit and the slot: one live editor in the window', () => {
     await new Promise((res) => setTimeout(res, TYPING_MS + 200))
     assert.deepEqual(r.saves, ['i1|p1=ab'])
     await e.finish()
+  })
+})
+
+describe('a text somebody else changed while the person writes it', () => {
+  test('taken only when the new text is neither her base nor what she has', () => {
+    assert.equal(textTaken('a', 'ab', 'x'), true)
+    assert.equal(textTaken('a', 'ab', 'a'), false, 'it went back to her base')
+    assert.equal(textTaken('a', 'ab', 'ab'), false, 'it says what she wrote')
+    assert.equal(textTaken('a', 'a', 'x'), true, 'nothing of hers unsaved still pauses: she chooses')
+  })
+
+  test('the line says who, what and how, for a block and for the description', () => {
+    const kai = { by: 'a1', byName: 'Kai' }
+    assert.equal(textTakenLine('block', 'um', 'dois', kai), 'Kai mudou o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', 'dois', kai), 'Kai mudou a descrição enquanto você escrevia.')
+    assert.equal(textTakenLine('block', '', 'dois', kai), 'Kai escreveu o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', ' ', kai), 'Kai tirou a descrição enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', 'dois', { by: 'user', byName: 'Guga' }), 'Você mudou a descrição noutra guia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', { by: 'user', byName: 'Guga' }), 'Você mudou o trecho noutra guia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', 'nobody'), 'Alguém mudou o trecho enquanto você escrevia.')
+    assert.equal(textTakenLine('block', 'um', 'dois', undefined), 'O trecho foi mudado enquanto você escrevia.')
+    assert.equal(textTakenLine('description', 'um', '', undefined), 'A descrição foi tirada enquanto você escrevia.')
+    assert.equal(textTakenLine('description', '', 'dois', undefined), 'A descrição foi escrita enquanto você escrevia.')
+    assert.deepEqual([takenSeeText(false), takenSeeText(true)], ['Ver o texto novo', 'Esconder o texto novo'])
+  })
+
+  test('who: the newest act on that text in the activity; the vision alone is not the description, another item or file is not the block', () => {
+    const line = (act: string, text: string, by: string, item?: string) => ({ at: '', act, text, by, byName: by.toUpperCase(), n: 0, ...(item ? { item } : {}) })
+    const lines = [
+      line('describe', 'mudou a visão', 'v'),
+      line('block', 'trocou o bloco de p2 “x” (3 caracteres)', 'b', 'p2'),
+      line('block', 'trocou o bloco do anexo a.md.bak (3 caracteres)', 'f'),
+      line('block', 'trocou o bloco do anexo a.md (3 caracteres)', 'g'),
+      line('block', 'tirou o bloco do anexo b.md', 'h'),
+      line('describe', 'mudou a visão e a descrição', 'd'),
+      line('block', 'escreveu o bloco de p1 “y” (3 caracteres)', 'c', 'p1'),
+    ]
+    assert.deepEqual(descTakerOf(lines), { by: 'd', byName: 'D' })
+    assert.deepEqual(blockTakerOf(lines, 'p1'), { by: 'c', byName: 'C' })
+    assert.deepEqual(blockTakerOf(lines, 'p2'), { by: 'b', byName: 'B' })
+    assert.deepEqual(blockTakerOf(lines, 'file:a.md'), { by: 'g', byName: 'G' })
+    assert.deepEqual(blockTakerOf(lines, 'file:b.md'), { by: 'h', byName: 'H' })
+    assert.equal(blockTakerOf(lines, 'p3'), undefined)
+    assert.equal(descTakerOf([line('describe', 'mudou a visão', 'v')]), undefined)
   })
 })

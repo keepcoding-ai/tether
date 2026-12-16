@@ -13,7 +13,7 @@ import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { AttachSection, trackFileDrag } from './attachments.ts'
 import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
-import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
+import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
@@ -276,6 +276,12 @@ export class IssuePane {
   private wf: WorkflowSection | undefined
   private wfActs: WorkflowActs | undefined
   private descEdit: Edit | undefined
+  /** The description as the issue last had it while she writes it: a new one may be somebody else's (`checkDescription`). */
+  private descSeen = ''
+  /** The summary's `updated` her own last save of the description left: the event of it is hers. */
+  private descMine: string | undefined
+  /** A look at the description waits for her save on its way. */
+  private descWait = false
   private acts: Acts | undefined
   private bar: IssueBar | undefined
   private titleRow: HTMLElement | undefined
@@ -487,7 +493,11 @@ export class IssuePane {
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
-  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
+  hasDraft(): boolean {
+    return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false)
+      // An editor waiting for her choice between her text and somebody else's.
+      || (this.blocks?.paused ?? false) || (this.descEdit?.paused ?? false)
+  }
 
   /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
   private editing(): boolean {
@@ -585,6 +595,8 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
+    // In sight or not: an editor whose text somebody else changed stops saving by itself at once.
+    this.checkDescription()
     // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
     const draw = (): void => {
       if (doc) this.blocks?.changed(c.ids, doc)
@@ -1009,6 +1021,7 @@ export class IssuePane {
         say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
         boxOfGone: () => this.boxOfGone(),
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+        changedBy: async (id) => blockTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE }), id),
       })
     }
     const f = h.files
@@ -1117,11 +1130,15 @@ export class IssuePane {
     const box = make('div', 'is-desc-ed')
     this.desc.append(box)
     reader.element.hidden = true
+    this.descSeen = descriptionOf(doc)
+    this.descMine = undefined
     this.descEdit = new Edit({
-      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: descriptionOf(doc),
-      save: async (text) => { await h.client.setDescription(this.issueId, text) },
+      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: this.descSeen,
+      save: async (text) => { this.descMine = (await h.client.setDescription(this.issueId, text)).summary.updated },
       say: (text) => { this.paintHeadNote(text) },
       paste: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+      what: 'description',
+      changedBy: async () => descTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       onEnd: () => {
         this.descEdit = undefined
         box.remove()
@@ -1131,6 +1148,25 @@ export class IssuePane {
         this.settleForm()
       },
     })
+  }
+
+  /**
+   * The description the issue has now, while she writes it: a new text that her own save did not leave (its stamp) goes to the editor,
+   * which decides whether somebody else changed it. Her save on its way is waited for first: its answer says which stamp is hers.
+   */
+  private checkDescription(): void {
+    const e = this.descEdit
+    const doc = this.ref?.state().doc
+    if (!e || e.done || !doc || this.disposed) return
+    const now = descriptionOf(doc)
+    if (now === this.descSeen) return
+    if (e.busy) {
+      if (!this.descWait) { this.descWait = true; void e.idle().then(() => { this.descWait = false; this.checkDescription() }) }
+      return
+    }
+    this.descSeen = now
+    if (doc.summary.updated === this.descMine) return
+    e.arrived(now)
   }
 
   /** The blocks of the tab (for the tests and the shell). */

@@ -485,6 +485,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-blk-shut:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-blk-ed, .is-desc-ed { min-width: 0; }
 .is-desc-ed { margin: 0; }
+/* Under an editor whose text somebody else changed while she wrote: who did it, her two choices, and the new text when she asks (blocks.ts). */
+.is-taken { display: grid; gap: 6px; min-width: 0; margin: 6px 0 2px; padding: 6px 10px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); cursor: default; }
+.is-taken .is-tl { color: var(--fg); }
+.is-taken .is-tl svg.ph { color: var(--fg-dim); }
+.is-taken-new { max-height: 240px; overflow: auto; padding-left: 18px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-dim); }
 
 /* The attachments: a section like the others; a row is the icon of its kind, a name that opens, its short mark, who put it and when, and the ⋯. */
 .is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }

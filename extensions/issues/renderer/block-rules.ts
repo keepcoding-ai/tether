@@ -1,9 +1,10 @@
 // The pure rules of the markdown blocks and of the attachments on the issue's tab: what the sign says, who may hold the one live
-// editor, where the cursor is in the text, what a pasted file becomes, and how an attachment reads in its row. No DOM, no clock.
+// editor, where the cursor is in the text, what a pasted file becomes, how an attachment reads in its row, and the words of a text
+// somebody else changed while it was being written. No DOM, no clock.
 import { sizeLabel } from '../../channels/attachments.ts'
 import { contentName, isImageType } from '../../efforts/paste-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
-import { cut } from '../rules.ts'
+import { cut, USER } from '../rules.ts'
 import type { IssueAttachment, IssueDocument } from '../schema.ts'
 import { EXTERNAL_HINT, linkGesture, openHint, viewHint, type LinkGestureEvent, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { hasBlock, whenText } from './view-rules.ts'
@@ -166,4 +167,52 @@ export function attachTip(name: string, size: string, mac: boolean): string {
   return hasPreview(name)
     ? [head, 'Clique: espiar', `${openHint(mac)}: abrir em guia`, `${viewHint(mac)}: visualizar`, `${EXTERNAL_HINT}: abrir fora do tether`].join('\n')
     : [head, 'Sem prévia no tether', 'Clique: abrir fora do tether'].join('\n')
+}
+
+// ---- the text changed by somebody else while the person writes it -----------------------------------------
+
+/** Who changed a text: an agent, or the person herself (`by` is USER) in another tab. */
+export interface TextTaker { by: string; byName: string }
+/** What is being written: the issue's description, or a block (an item's or an attachment's). */
+export type Written = 'description' | 'block'
+
+/**
+ * The text the issue has now (`now`) differs from what the editor started from or last saved (`base`) and from what she has (`draft`):
+ * somebody else changed it meanwhile, and the editor stops saving by itself until she chooses. A text that went back to her base, or says
+ * what she wrote, tells nothing.
+ */
+export const textTaken = (base: string, draft: string, now: string): boolean => now !== base && now !== draft
+
+const blankText = (t: string): boolean => t.trim() === ''
+
+/** What somebody did to the text while the person wrote, as the vision and the rules say it. No `who`: not known yet. */
+export function textTakenLine(what: Written, was: string, now: string, who: TextTaker | 'nobody' | undefined): string {
+  const gone = blankText(now)
+  const fresh = blankText(was)
+  const did = gone ? 'tirou' : fresh ? 'escreveu' : 'mudou'
+  const noun = what === 'description' ? 'a descrição' : 'o trecho'
+  if (who === undefined) {
+    const [subject, end] = what === 'description' ? ['A descrição', 'a'] : ['O trecho', 'o']
+    return `${subject} foi ${gone ? 'tirad' : fresh ? 'escrit' : 'mudad'}${end} enquanto você escrevia.`
+  }
+  if (who !== 'nobody' && who.by === USER) return `Você ${did} ${noun} noutra guia.`
+  return `${(who !== 'nobody' && who.byName) || 'Alguém'} ${did} ${noun} enquanto você escrevia.`
+}
+
+/** The words of the line's buttons and of its toggle. */
+export const TAKEN_KEEP = 'Salvar a minha'
+export const TAKEN_TAKE = 'Ficar com a nova'
+export const takenSeeText = (seen: boolean): string => (seen ? 'Esconder o texto novo' : 'Ver o texto novo')
+
+type ActLine = TextTaker & { act: string; text: string; item?: string | undefined }
+const takerOfLine = (l: ActLine | undefined): TextTaker | undefined => (l === undefined ? undefined : { by: l.by, byName: l.byName })
+
+/** The newest change of the description in the activity (newest first): who did it. A change of the vision alone is not one. */
+export const descTakerOf = (lines: readonly ActLine[]): TextTaker | undefined => takerOfLine(lines.find((l) => l.act === 'describe' && /descri[çc][ãa]o/i.test(l.text)))
+
+/** The newest write of the block `key` names in the activity (newest first): an item's by its id, an attachment's by its name in the words. */
+export function blockTakerOf(lines: readonly ActLine[], key: string): TextTaker | undefined {
+  const file = attachmentName(key)
+  const ofFile = (t: string): boolean => t.endsWith(` anexo ${file}`) || t.includes(` anexo ${file} (`)
+  return takerOfLine(lines.find((l) => l.act === 'block' && (file === undefined ? l.item === key : ofFile(l.text))))
 }

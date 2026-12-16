@@ -9,13 +9,17 @@
 // made), so a person never has two half-written texts. Saving happens on blur, on close and, only while the person types, a moment
 // after the last key (the timer is born with the key and dies with the save: none at rest).
 //
+// Somebody else changes the text being written (an agent, or the person in another tab): the editor stops saving by itself and a line
+// under it says who, shows the new text when asked, and lets her choose: her text saved now, or the new one in the editor (`arrived`).
+// Her own save coming back is not somebody else's: the owner of the editor leaves it out (the item's `updated`, the description's stamp).
+//
 // What is being written outlives its row. A row that leaves the page with its item still in the issue (a fold, the plan's window) takes
 // the block with it and the next row of the item gets it back (`decorate`). An item or attachment taken out of the issue leaves the text
 // behind, tied to nothing (`orphan`): an attachment's where it was, every item's in one box on top of the issue's body.
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
+import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
@@ -72,7 +76,16 @@ export interface EditPorts {
   say(text: string): void
   /** Files pasted into the editor; the owner attaches them and answers the link to put in. */
   paste?(files: File[]): Promise<{ name: string; path: string }[]>
+  /** What is written, for the words of the line when somebody else changes it meanwhile. */
+  what: Written
+  /** Who changed the text last (the activity); absent or failed, the line says it without a name. */
+  changedBy?(): Promise<TextTaker | undefined>
+  /** She chose the text somebody else wrote: it is the issue's and the editor's now. */
+  adopted?(text: string): void
 }
+
+/** Somebody else's text, come while she wrote: what it says, who wrote it (not known yet: undefined), and whether she asked to see it. */
+interface Taken { now: string; who: TextTaker | 'nobody' | undefined; seen: boolean }
 
 /** One session of writing: starts when it gets the slot, ends saved. */
 export class Edit {
@@ -83,8 +96,17 @@ export class Edit {
   private ended = false
   private cut = false
   private saving: Promise<void> = Promise.resolve()
+  /** How many of her saves are on their way. */
+  private flying = 0
+  /** Somebody else changed the text: no saving by itself until she chooses. */
+  private taken: Taken | undefined
+  /** The issue's text that came while a save of hers was on its way: looked at when it lands. */
+  private waiting: string | undefined
+  /** The line under the editor while the text is taken; its buttons are made once, so the one she is on keeps the keyboard. */
+  private line: { box: HTMLElement; words: HTMLElement; see: HTMLButtonElement; text: HTMLElement } | undefined
   readonly started: Promise<void>
   private readonly onPaste = (ev: Event): void => { void this.pasted(ev as ClipboardEvent) }
+  private readonly onLine = (ev: Event): void => { this.pressed(ev.target as HTMLElement) }
 
   constructor(p: EditPorts) {
     this.p = p
@@ -96,12 +118,20 @@ export class Edit {
   /** Gives the keyboard back to the editor, at the cursor it had. */
   focus(): void { this.ed?.focus() }
   get done(): boolean { return this.ended }
+  /** Somebody else changed the text and she has not chosen yet: nothing is saved by itself. */
+  get paused(): boolean { return this.taken !== undefined && !this.ended }
+  /** A save of hers is on its way. */
+  get busy(): boolean { return this.flying > 0 }
+  /** Settles once no save of hers is on its way. */
+  idle(): Promise<void> { return this.saving }
 
   /** What was being written about is gone: nothing is saved from here on, and the editor stays with its text until `end`. Another editor may open meanwhile. */
   sever(): void {
     if (this.ended || this.cut) return
     this.cut = true
     if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+    this.taken = this.waiting = undefined
+    this.paintTaken()
     this.p.slot.release(this.p.key)
   }
 
@@ -109,29 +139,42 @@ export class Edit {
     const { p } = this
     await p.slot.take(p.key, () => this.finish())
     if (this.ended) return
-    const ed = await p.factory(p.container, { text: p.text, host: p.host, onChange: () => { this.typed() }, onBlur: () => { void this.flush() } })
+    const ed = await p.factory(p.container, this.options(p.text))
     if (this.ended) { ed.dispose(); return }
     this.ed = ed
     if (p.paste) p.container.addEventListener('paste', this.onPaste, true)
     ed.focus()
   }
 
+  private options(text: string): EditorOptions {
+    return { text, host: this.p.host, onChange: () => { this.typed() }, onBlur: () => { void this.flush() } }
+  }
+
   private typed(): void {
-    if (this.cut) return
+    if (this.cut || this.taken) return
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush() }, TYPING_MS)
   }
 
-  /** Saves what differs from what was last saved. */
+  /** Saves what differs from what was last saved; nothing while somebody else's text waits for her choice. */
   flush(): Promise<void> {
     if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
     const ed = this.ed
-    if (!ed || this.cut) return this.saving
+    if (!ed || this.cut || this.taken) return this.saving
     const text = ed.text()
     if (text === this.base) return this.saving
+    return this.write(text)
+  }
+
+  private write(text: string): Promise<void> {
+    this.flying++
     this.saving = this.saving.then(async () => {
-      if (this.cut) return
-      try { await this.p.save(text); this.base = text } catch (e) { if (!this.cut) this.p.say(e instanceof Error ? e.message : String(e)) }
+      try {
+        if (this.cut) return
+        try { await this.p.save(text); this.base = text } catch (e) { if (!this.cut) this.p.say(e instanceof Error ? e.message : String(e)) }
+      } finally {
+        if (--this.flying === 0 && this.waiting !== undefined) { const now = this.waiting; this.waiting = undefined; this.arrived(now) }
+      }
     })
     return this.saving
   }
@@ -142,7 +185,8 @@ export class Edit {
     await this.started.catch(() => undefined)
     if (this.ended) return
     await this.flush()
-    if (this.ended || this.cut) return
+    // Somebody else's text waits for her choice: the editor stays, and nothing was saved over it.
+    if (this.ended || this.cut || this.taken) return
     if (this.ed && this.ed.text() !== this.base) return
     this.end()
   }
@@ -156,9 +200,114 @@ export class Edit {
     this.ed?.dispose()
     this.ed = undefined
     this.p.container.replaceChildren()
+    this.taken = this.waiting = undefined
+    this.paintTaken()
     // Severed, it gave the slot back already: the key may be another editor's now.
     if (!this.cut) this.p.slot.release(this.p.key)
     this.p.onEnd()
+  }
+
+  // ---- somebody else's text ------------------------------------------------------------------
+
+  /**
+   * The text the issue has now, when it may be somebody else's (the owner left out its own saves). One that says her base or her text
+   * tells nothing; another stops the saving by itself and shows the line. Her save on its way is waited for: it moves the base.
+   */
+  arrived(now: string): void {
+    if (this.ended || this.cut) return
+    if (this.flying > 0) { this.waiting = now; return }
+    const draft = this.ed?.text() ?? this.base
+    if (!textTaken(this.base, draft, now)) {
+      // What she has is what the issue says now: there is nothing to save.
+      if (now === draft) this.base = now
+      if (this.taken) { this.taken = undefined; this.paintTaken() }
+      return
+    }
+    if (this.taken?.now === now) return
+    if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+    const t: Taken = this.taken = { now, who: undefined, seen: this.taken?.seen ?? false }
+    void (this.p.changedBy?.() ?? Promise.resolve(undefined)).catch(() => undefined).then((who) => {
+      if (this.taken !== t) return
+      t.who = who ?? 'nobody'
+      this.paintTaken()
+    })
+    this.paintTaken()
+  }
+
+  /** The line under the editor: made with the first change, its words and the new text painted again, gone when she chose. */
+  private paintTaken(): void {
+    const t = this.taken
+    if (!t) { this.line?.box.remove(); this.line = undefined; return }
+    const l = this.line ?? (this.line = this.makeLine())
+    l.words.replaceChildren(icon('pencil-simple'), textTakenLine(this.p.what, this.base, t.now, t.who))
+    const shows = t.now.trim() !== ''
+    l.see.hidden = !shows
+    l.see.textContent = takenSeeText(t.seen)
+    l.see.setAttribute('aria-expanded', String(t.seen))
+    l.text.hidden = !(t.seen && shows)
+    l.text.textContent = t.seen && shows ? t.now : ''
+  }
+
+  private makeLine(): NonNullable<Edit['line']> {
+    const box = make('div', 'is-taken')
+    const words = make('span', 'is-tl')
+    words.setAttribute('role', 'status')
+    const press = (kind: string, className: string, text: string): HTMLButtonElement => {
+      const b = make('button', className, text)
+      b.type = 'button'
+      b.dataset.tk = kind
+      return b
+    }
+    const see = press('see', 'is-ac quiet', takenSeeText(false))
+    const buttons = make('div', 'is-fb')
+    buttons.append(press('keep', 'is-ac pri', TAKEN_KEEP), press('take', 'is-ac', TAKEN_TAKE), see)
+    const text = make('div', 'is-taken-new')
+    text.hidden = true
+    box.append(words, buttons, text)
+    box.addEventListener('click', this.onLine)
+    this.p.container.after(box)
+    return { box, words, see, text }
+  }
+
+  private pressed(target: HTMLElement): void {
+    const t = this.taken
+    const kind = (target.closest('[data-tk]') as HTMLElement | null)?.dataset.tk
+    if (!t || kind === undefined) return
+    if (kind === 'see') { t.seen = !t.seen; this.paintTaken() }
+    else if (kind === 'keep') void this.keepMine()
+    else if (kind === 'take') void this.takeNew(t.now)
+  }
+
+  /** "Salvar a minha": her text goes now, over the other's, and the saving by itself comes back from it. */
+  private keepMine(): Promise<void> {
+    this.taken = undefined
+    this.paintTaken()
+    const ed = this.ed
+    if (!ed) return this.saving
+    ed.focus()
+    return this.write(ed.text())
+  }
+
+  /** "Ficar com a nova": the editor is made again with the new text, nothing is sent, and the saving by itself goes on from it. */
+  private async takeNew(now: string): Promise<void> {
+    this.taken = undefined
+    this.paintTaken()
+    this.base = now
+    this.p.adopted?.(now)
+    const old = this.ed
+    if (!old) return
+    this.ed = undefined
+    old.dispose()
+    this.p.container.replaceChildren()
+    let ed: LiveEditor
+    try { ed = await this.p.factory(this.p.container, this.options(now)) } catch (e) {
+      this.p.say(e instanceof Error ? e.message : String(e))
+      this.end()
+      return
+    }
+    if (this.ended) { ed.dispose(); return }
+    this.ed = ed
+    ed.focus()
   }
 
   private async pasted(ev: ClipboardEvent): Promise<void> {
@@ -208,6 +357,8 @@ export interface BlocksPorts {
   ended?(): void
   /** An image pasted into an editor, put onto the issue: its name and where it is. */
   attachImages(files: File[]): Promise<{ name: string; path: string }[]>
+  /** Who wrote the block of `id` last (the activity), for the line when somebody else changes what is being written. */
+  changedBy?(id: string): Promise<TextTaker | undefined>
 }
 
 interface Entry {
@@ -257,6 +408,8 @@ export class Blocks {
   get editing(): string | undefined { return this.writer?.id }
   /** The ids of the items and attachments in the issue whose block is being written. */
   get written(): string[] { return [...this.entries.values()].filter(writing).map((e) => e.id) }
+  /** A block being written waits for the person's choice between her text and somebody else's: it is a draft of the tab. */
+  get paused(): boolean { for (const e of this.entries.values()) if (writing(e) && e.edit!.paused) return true; return false }
   /** The element being written in (an item's or attachment's own first, then one left behind). */
   get writingElement(): HTMLElement | undefined { return this.writer?.el }
   private get writer(): Entry | undefined { for (const e of [...this.entries.values(), ...this.lost]) if (writing(e)) return e; return undefined }
@@ -537,6 +690,9 @@ export class Blocks {
       },
       say: (text) => { this.say(e, text) },
       paste: (files) => this.p.attachImages(files),
+      what: 'block',
+      changedBy: () => this.p.changedBy?.(id) ?? Promise.resolve(undefined),
+      adopted: (text) => { e.text = text },
       onEnd: () => {
         e.edit = undefined
         box.remove()
@@ -559,6 +715,7 @@ export class Blocks {
    * An attachment has no `updated` and no event names it: what says it may have changed is a new `attachments` list (one per reading of
    * the issue), and then the open ones are read again, in silence, and painted only when the text differs. One that is gone, or is
    * another file under the same name, closes the reading; what is being written stays, tied to nothing (`orphan`).
+   * What is being written is read again, whether the tab is in sight or not, and its editor decides whether somebody else changed it.
    */
   changed(ids: readonly string[], doc: IssueDocument): void {
     const listed = doc.attachments !== this.files
@@ -573,11 +730,20 @@ export class Blocks {
       if (item) e.words = item.text
       if (!carriesBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
       if (item !== undefined && item.updated === e.mine) continue
-      if (e.edit && !e.edit.done) continue
+      if (writing(e)) { void this.reread(e); continue }
       if (!carriesBlock(doc, id)) continue
       if (this.p.visible()) e.loading = this.load(e)
       else e.stale = true
     }
+  }
+
+  /** The text of a block being written, read now for its editor (`Edit.arrived`); a late answer, or one for an editor that ended, is dropped. */
+  private async reread(e: Entry): Promise<void> {
+    const run = ++e.run
+    let text: string
+    try { text = await this.p.client.block(this.p.issue, e.id) } catch { return }
+    if (this.gone(e, run) || !writing(e)) return
+    e.edit!.arrived(text)
   }
 
   setVisible(visible: boolean): void {

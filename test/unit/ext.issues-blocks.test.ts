@@ -13,6 +13,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
+import { applyBlock } from '../../extensions/issues/item-rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ItemsDoc, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { EditorSlot, type EditorOptions } from '../../extensions/issues/renderer/blocks.ts'
@@ -191,16 +192,38 @@ async function tab(scene: Scene, o: { plan?: object } = {}) {
   page.createElement = (tag) => new PNode(tag)
   page.activeElement = nowhere
   const listeners = new Set<(e: IssueEvent) => void>()
-  const state = { asked: [] as string[], refuse: '', editors: [] as FakeEditor[], slow: undefined as Promise<void> | undefined, wire: undefined as Promise<void> | undefined }
+  const state = {
+    asked: [] as string[], refuse: '', editors: [] as FakeEditor[], slow: undefined as Promise<void> | undefined, wire: undefined as Promise<void> | undefined,
+    /** The blocks' texts the daemon has (else "trecho de <id>"); with `real`, her writes go into the scene and leave their event in `echo`. */
+    blocks: {} as Record<string, string>, real: false, echo: undefined as IssueEvent | undefined,
+    /** What the activity answers, the newest first. */
+    activity: [] as object[],
+    /** The reading piece's press (to write the description). */
+    press: undefined as (() => void) | undefined,
+  }
   const daemon: IssuesDaemon = {
     request: async <T>(name: string, args: unknown): Promise<T> => {
-      const a = args as { item?: string; text?: string }
-      if (name === 'read') return (a.item === undefined ? JSON.parse(JSON.stringify(scene.document())) : { block: `trecho de ${a.item}` }) as T
+      const a = args as { item?: string; text?: string; description?: string }
+      if (name === 'read') return (a.item === undefined ? JSON.parse(JSON.stringify(scene.document())) : { block: state.blocks[a.item] ?? `trecho de ${a.item}` }) as T
+      if (name === 'activity') return state.activity as T
+      if (name === 'set' && a.description !== undefined) {
+        state.asked.push(`descrição=${a.description}`)
+        const ev = scene.set({ description: 'mudou a descrição' }, PERSON)
+        // The daemon keeps the body its own way (a line at the end): only the stamp says the event is hers.
+        scene.description = `${a.description}\n`
+        state.echo = { ...ev, description: true }
+        await state.wire
+        return { acted: true, summary: ev.summary, rev: ev.rev, items: [], removed: [] } as T
+      }
       if (name !== 'block') throw new Error(`unexpected ${name}`)
       state.asked.push(`${a.item}=${a.text}`)
+      if (state.real) {
+        state.blocks[a.item!] = a.text!
+        state.echo = scene.act((d, st) => applyBlock(d, { item: a.item!, on: a.text !== '', text: a.text! }, st), PERSON)
+      }
       await state.wire
       if (state.refuse) throw Object.assign(new Error('recusado'), { code: state.refuse })
-      return { items: [] } as T
+      return { items: state.real ? state.echo!.items ?? [] : [] } as T
     },
     onEvent: <T>(name: string, l: (p: T) => void) => { if (name === 'issue') listeners.add(l as never); return { dispose: () => {} } },
   }
@@ -215,7 +238,7 @@ async function tab(scene: Scene, o: { plan?: object } = {}) {
     onChannel: () => quiet, desks: { list: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
     agents: () => [], say: () => {}, saved: () => {}, now: () => Date.parse('2026-12-12T12:00:00.000Z'),
     mountPlan: (options) => new PlanAccordion(options),
-    markdown: async () => ({ element: new PNode('iframe') as never, set: () => {}, dispose: () => {} }),
+    markdown: async (onPress) => { state.press = onPress; return { element: new PNode('iframe') as never, set: () => {}, dispose: () => {} } },
     editors: {
       slot,
       factory: async (parent, options) => {
@@ -543,5 +566,187 @@ describe('what is being written when the row leaves the page and the item stays'
     await t.emit(t.scene.item({ ids: [y], done: true }, PERSON))
     has(t, e, y, 'refreshed')
     assert.deepEqual([t.typing(e), e.focused], [true, 1])
+  })
+})
+
+// ---- the text somebody else changes while she writes it --------------------------------------------------------------------
+
+const KAI = { id: 'a2', name: 'Kai' }
+const lineOf = (t: Awaited<ReturnType<typeof tab>>): FNode | null => t.el.querySelector('.is-taken')
+const lined = (t: Awaited<ReturnType<typeof tab>>): boolean => lineOf(t) !== null
+const words = (t: Awaited<ReturnType<typeof tab>>): string => lineOf(t)?.querySelector('.is-tl')?.textContent ?? ''
+const choice = (t: Awaited<ReturnType<typeof tab>>, kind: 'keep' | 'take' | 'see'): FNode | undefined => lineOf(t)?.querySelectorAll('button').find((b) => b.dataset.tk === kind)
+
+describe('a block somebody else changes while she writes it', () => {
+  /** The plan's task with a block "um", her editor open on it with "um, meu" typed (the timer of the saving by itself running). */
+  async function writing(c: { mock: { timers: { enable(o: object): void } } }) {
+    c.mock.timers.enable({ apis: ['setTimeout'] })
+    const s = every()
+    const { p } = idsOf(s)
+    s.act((d, st) => applyBlock(d, { item: p, on: true, text: 'um' }, st))
+    const t = await tab(s)
+    t.state.blocks[p] = 'um'
+    const e = await t.write(p, 'um, meu')
+    assert.equal(e.options.text, 'um', 'the editor starts from the block')
+    return { t, e, p }
+  }
+  /** Kai writes the block: the activity says so, the event comes. */
+  async function kaiWrites(t: Awaited<ReturnType<typeof tab>>, p: string, text: string): Promise<void> {
+    t.state.blocks[p] = text
+    t.state.activity = [{ at: '', by: KAI.id, byName: KAI.name, act: 'block', item: p, text: `trocou o bloco de ${p}`, n: 2 }]
+    await t.emit(t.scene.act((d, st) => applyBlock(d, { item: p, on: true, text }, st), KAI))
+  }
+
+  test('the saving by itself stops, at rest, on blur, on close and out of sight; the line says who; the focus and the cursor stay; the tab has a draft', async (c) => {
+    const { t, e, p } = await writing(c)
+    await kaiWrites(t, p, 'do Kai')
+    assert.equal(words(t), 'Kai mudou o trecho enquanto você escrevia.')
+    assert.deepEqual([t.typing(e), e.cursor, e.text, t.pane.hasDraft()], [true, 3, 'um, meu', true])
+    ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); await settle()
+    e.text = 'um, meu, mais'; e.options.onChange()
+    ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); await settle()
+    e.options.onBlur(); await settle()
+    t.pane.toggleBlock(p); await settle()
+    await t.show(false); await t.show(true)
+    assert.deepEqual(t.state.asked, [], 'nothing went over Kai\'s text')
+    assert.deepEqual([e.live, words(t), t.pane.hasDraft()], [true, 'Kai mudou o trecho enquanto você escrevia.', true])
+    // "Ver o texto novo" shows it, read-only; pressed again it hides.
+    await t.press(choice(t, 'see'))
+    assert.deepEqual([choice(t, 'see')!.textContent, lineOf(t)!.querySelector('.is-taken-new')!.textContent, lineOf(t)!.querySelector('.is-taken-new')!.hidden], ['Esconder o texto novo', 'do Kai', false])
+    await t.press(choice(t, 'see'))
+    assert.deepEqual([choice(t, 'see')!.textContent, lineOf(t)!.querySelector('.is-taken-new')!.hidden], ['Ver o texto novo', true])
+  })
+
+  test('"Salvar a minha" saves her text now; the line goes and the saving by itself comes back', async (c) => {
+    const { t, e, p } = await writing(c)
+    await kaiWrites(t, p, 'do Kai')
+    await t.press(choice(t, 'keep'))
+    assert.deepEqual([t.state.asked, !lined(t), t.typing(e), t.pane.hasDraft()], [[`${p}=um, meu`], true, true, false])
+    e.text = 'um, meu, de novo'; e.options.onChange()
+    ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); await settle()
+    assert.deepEqual(t.state.asked, [`${p}=um, meu`, `${p}=um, meu, de novo`])
+  })
+
+  test('"Ficar com a nova" puts the new text in the editor and sends nothing; the saving by itself goes on from it', async (c) => {
+    const { t, e, p } = await writing(c)
+    await kaiWrites(t, p, 'do Kai')
+    await t.press(choice(t, 'take'))
+    const f = t.state.editors.at(-1)!
+    assert.deepEqual([e.live, f.live, f.text, t.typing(f), !lined(t), t.state.asked, t.pane.hasDraft()], [false, true, 'do Kai', true, true, [], false])
+    ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); f.options.onBlur(); await settle()
+    assert.deepEqual(t.state.asked, [], 'the new text is the issue\'s: nothing to save')
+    f.text = 'do Kai, e meu'; f.options.onChange()
+    ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); await settle()
+    assert.deepEqual(t.state.asked, [`${p}=do Kai, e meu`])
+  })
+
+  test('her own save coming back is not somebody else\'s; nor a text equal to hers or to her base', async (c) => {
+    const { t, e, p } = await writing(c)
+    t.state.real = true
+    e.options.onBlur(); await settle()
+    assert.deepEqual(t.state.asked, [`${p}=um, meu`])
+    await t.emit(t.state.echo!)
+    assert.equal(lined(t), false)
+    // The echo before the answer: the item's stamp is not known yet, the text read is hers.
+    let answer = (): void => {}
+    t.state.wire = new Promise((r) => { answer = r })
+    e.text = 'um, meu, dois'; e.options.onBlur(); await settle()
+    await t.emit(t.state.echo!)
+    answer(); await settle()
+    assert.equal(lined(t), false)
+    t.state.wire = undefined
+    t.state.real = false
+    // Somebody writes what she has, or her base: nothing to tell.
+    await kaiWrites(t, p, 'um, meu, dois')
+    e.text = 'um, meu, dois, três'
+    await kaiWrites(t, p, 'um, meu, dois')
+    assert.deepEqual([lined(t), t.pane.hasDraft()], [false, false])
+  })
+
+  test('the item taken out while paused: the text is left behind as before, and the line goes', async (c) => {
+    const { t, e, p } = await writing(c)
+    await kaiWrites(t, p, 'do Kai')
+    await t.emit(out(t.scene, p))
+    assert.deepEqual([t.left(), lined(t), e.live, t.state.asked], [[gone('Montar a prateleira')], false, true, []])
+  })
+})
+
+describe('the description somebody else changes while she writes it', () => {
+  async function writing(c: { mock: { timers: { enable(o: object): void } } }) {
+    c.mock.timers.enable({ apis: ['setTimeout'] })
+    const s = every()
+    s.description = 'um'
+    const t = await tab(s)
+    await t.press(t.el.querySelector('.is-dsc') ?? undefined)
+    t.state.press!(); await settle()
+    const e = t.state.editors.at(-1)!
+    assert.equal(e.options.text, 'um')
+    e.text = 'um, meu'; e.cursor = 3; e.options.onChange()
+    return { t, e }
+  }
+  async function kaiWrites(t: Awaited<ReturnType<typeof tab>>, text: string): Promise<void> {
+    t.state.activity = [{ at: '', by: KAI.id, byName: KAI.name, act: 'describe', text: 'mudou a descrição', n: 2 }]
+    const ev = t.scene.set({ description: 'mudou a descrição' }, KAI)
+    t.scene.description = text
+    await t.emit({ ...ev, description: true })
+  }
+  const tick = (c: unknown): void => { (c as { mock: { timers: { tick(ms: number): void } } }).mock.timers.tick(TYPING_MS * 3) }
+
+  test('the saving by itself stops, at rest, on blur and out of sight; the line says who; the focus stays; the tab has a draft', async (c) => {
+    const { t, e } = await writing(c)
+    await kaiWrites(t, 'do Kai')
+    assert.equal(words(t), 'Kai mudou a descrição enquanto você escrevia.')
+    assert.deepEqual([t.typing(e), e.cursor, t.pane.hasDraft()], [true, 3, true])
+    tick(c); await settle()
+    e.options.onBlur(); await settle()
+    await t.show(false); await t.show(true)
+    assert.deepEqual([t.state.asked, e.live, t.pane.snapshot().descriptionEditing], [[], true, true])
+    // The person herself, in another tab.
+    t.state.activity = [{ at: '', by: PERSON.id, byName: PERSON.name, act: 'describe', text: 'mudou a descrição', n: 3 }]
+    const ev = t.scene.set({ description: 'mudou a descrição' }, PERSON)
+    t.scene.description = 'da outra guia'
+    await t.emit({ ...ev, description: true })
+    assert.equal(words(t), 'Você mudou a descrição noutra guia.')
+    assert.deepEqual(t.state.asked, [])
+  })
+
+  test('"Salvar a minha" saves her text now, and the saving by itself comes back', async (c) => {
+    const { t, e } = await writing(c)
+    await kaiWrites(t, 'do Kai')
+    await t.press(choice(t, 'keep'))
+    assert.deepEqual([t.state.asked, lined(t), t.typing(e), t.pane.hasDraft()], [['descrição=um, meu'], false, true, false])
+    await t.emit(t.state.echo!)
+    assert.equal(lined(t), false, 'her save coming back')
+    e.text = 'um, meu, mais'; e.options.onChange(); tick(c); await settle()
+    assert.deepEqual(t.state.asked, ['descrição=um, meu', 'descrição=um, meu, mais'])
+  })
+
+  test('"Ficar com a nova" puts the new text in the editor and sends nothing', async (c) => {
+    const { t, e } = await writing(c)
+    await kaiWrites(t, 'do Kai')
+    await t.press(choice(t, 'take'))
+    const f = t.state.editors.at(-1)!
+    assert.deepEqual([e.live, f.live, f.text, t.typing(f), lined(t), t.pane.hasDraft()], [false, true, 'do Kai', true, false, false])
+    tick(c); f.options.onBlur(); await settle()
+    assert.deepEqual(t.state.asked, [])
+  })
+
+  test('her own save coming back, kept its own way by the daemon, shows nothing; before or after its answer', async (c) => {
+    const { t, e } = await writing(c)
+    tick(c); await settle()
+    assert.deepEqual(t.state.asked, ['descrição=um, meu'])
+    await t.emit(t.state.echo!)
+    assert.equal(t.scene.description, 'um, meu\n', 'the issue has it its own way')
+    assert.equal(lined(t), false)
+    let answer = (): void => {}
+    t.state.wire = new Promise((r) => { answer = r })
+    e.text = 'um, meu, dois'; e.options.onBlur(); await settle()
+    await t.emit(t.state.echo!)
+    assert.equal(lined(t), false, 'her save on its way is waited for')
+    answer(); await settle()
+    assert.deepEqual([lined(t), t.pane.hasDraft(), t.state.asked.length], [false, false, 2])
+    // Then an act on something else: the description is the same.
+    await t.emit(t.scene.ask('Outra?'))
+    assert.equal(lined(t), false)
   })
 })

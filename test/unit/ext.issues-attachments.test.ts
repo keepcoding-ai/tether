@@ -536,7 +536,7 @@ describe('the mark and the block of an attachment on its row', () => {
     assert.deepEqual([t.gone().length, t.blocks.open, t.blk('a.md')!.querySelector('.is-blk-note')!.hidden], [0, ['file:a.md'], false])
   })
 
-  test('someone else writes the block: in reading it is read again, painted only when it differs; in writing it is left alone; out of sight it waits', async () => {
+  test('someone else writes the block: in reading it is read again, painted only when it differs; in writing it is read for the editor, which keeps her text and stops saving by itself; out of sight it waits', async () => {
     const list = (): IssueAttachment[] => [blocked(att('a.md', 3))]
     const t = withBlocks(list(), { 'file:a.md': 'um' })
     t.blocks.show('file:a.md'); await flush()
@@ -557,7 +557,8 @@ describe('the mark and the block of an attachment on its row', () => {
     await t.write('a.md', 'três, meu')
     t.st.texts['file:a.md'] = 'de outro'
     t.arrive(list()); await flush()
-    assert.deepEqual([t.st.reads.length, t.editors[0]!.text], [4, 'três, meu'])
+    assert.deepEqual([t.st.reads.length, t.editors[0]!.text], [5, 'três, meu'])
+    assert.equal(t.blk('a.md')!.querySelector('.is-taken')?.querySelector('.is-tl')?.textContent, 'Alguém mudou o trecho enquanto você escrevia.')
   })
 
   test('a name with quotes, brackets, a backslash or an accent opens its own row and no other', async () => {
