@@ -84,6 +84,8 @@ export interface PadDeps {
   linkify(text: string): Node
   /** Opening a file of this machine as the app opens a file link (a delivery's file in a row); absent, the file only shows. `mac`: Cmd is the link key. */
   files?: { open(path: string, how: LinkHow): void; mac?: boolean }
+  /** A delivery with no attachment, pressed in a row: the issue at that item in the quick view (`peek`) or in a tab (`open`). Absent, the press does nothing. */
+  openItem?(issue: string, item: string, how: 'peek' | 'open'): void
   now(): number
 }
 
@@ -962,12 +964,17 @@ export class IssuesPad implements PadView {
 
   // ---- gestures -----------------------------------------------------------------------------
 
-  /** A delivery's file in a row: the gestures of an attachment's name. */
+  /** A delivery's button in a row: the gestures of an attachment's name (its file, or the issue at the delivery when it has none). */
   private fileGesture(e: MouseEvent): boolean {
     const f = this.deps.files
-    if (!f) return false
     const { client } = this.deps
-    return fileGesture(e, { pathOf: (issue, name) => client.pathOf(issue, name), open: (path, how) => { f.open(path, how) }, say: (text) => { this.deps.say(text) }, mac: f.mac === true })
+    return fileGesture(e, {
+      pathOf: (issue, name) => client.pathOf(issue, name),
+      open: (path, how) => { f?.open(path, how) },
+      item: (issue, item, how) => { this.deps.openItem?.(issue, item, how) },
+      say: (text) => { this.deps.say(text) },
+      mac: f?.mac === true,
+    })
   }
 
   /** The middle button (a click event never comes of it). */

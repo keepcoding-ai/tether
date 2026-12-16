@@ -33,7 +33,7 @@ import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
-import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
+import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
 import { VisionSection } from './vision-section.ts'
 import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
@@ -265,6 +265,12 @@ export class IssuePane {
   private copied: ReturnType<typeof setTimeout> | undefined
   private readonly strip = make('div', 'is-strip')
   private readonly desc = make('div', 'is-desc')
+  /**
+   * Where the description sits: in the issue's view, in its place under the header (both boxes are only `display: contents`); over the
+   * channel, the box opens on top of the speeches, under the header, with the properties' table moved into it above the description.
+   */
+  private readonly over = make('div', 'is-hov')
+  private readonly overBox = make('div', 'is-hov-b')
   private readonly secs = make('div', 'is-secs')
   private reader: MarkdownReader | undefined
   private readerAsked = false
@@ -329,9 +335,13 @@ export class IssuePane {
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
     this.desc.hidden = true
+    this.overBox.append(this.desc)
+    this.over.append(this.overBox)
     this.head.hidden = true
     this.secs.hidden = true
-    this.element.append(this.notice, this.head, this.strip, this.desc, this.actv, this.miss, this.secs)
+    this.element.append(this.notice, this.head, this.strip, this.over, this.actv, this.miss, this.secs)
+    // Esc over the channel closes what opened on top of the speeches (the properties' table and the description), both at once.
+    this.element.addEventListener('keydown', (e) => { this.onKey(e) })
   }
 
   init(p: GroupPanelPartInitParameters): void {
@@ -352,11 +362,13 @@ export class IssuePane {
       channelMenu: (x, y) => { this.acts?.channelMenu(x, y) },
       goSection: (section) => { this.goSection(section) },
       goTag: (tag) => { this.host.openTag?.(tag) },
-      toggled: (open) => { this.memory.set(propKey(this.issueId, this.view === 'channel'), open) },
+      toggled: (open) => { this.memory.set(propKey(this.issueId, this.view === 'channel'), open); this.paintOver() },
       now: () => this.host.now(),
     }, this.memory.isOpen(propKey(this.issueId, false)))
     this.head.insertBefore(this.propBar.bar, this.pnote)
     this.head.insertBefore(this.propBar.table, this.pnote)
+    // The description too: open when the person left it open in this issue's view (the header's first paint closes it when there is none).
+    if (this.memory.isOpen(descKey(this.issueId, false))) { this.descOpen = true; this.desc.hidden = false; this.paintSign() }
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
@@ -496,11 +508,20 @@ export class IssuePane {
     this.element.remove()
   }
 
-  /** A link named an item: open the way to it, scroll, flash. Out of sight (or before the reading) it only marks it for later. */
+  /**
+   * A link named an item (a citation, an agent's quiet link, any link the core follows): open the way to it, scroll, flash. A link never
+   * turns the tab: turned to the channel (or out of sight, or before the reading) it only marks the item, shown once the person turns
+   * back to the issue. The tab's own pending item is shown again by `show`, never through here.
+   */
   reveal(item: string | undefined): void {
     if (!item || this.disposed) return
     if (!this.visible || this.drawn === undefined) { this.asked = item; return }
     this.show(item)
+  }
+
+  /** The person herself pressed a citation card of this issue: a tab turned to the channel turns back to the issue. Nothing else turns it. */
+  pressedCard(): void {
+    if (this.want === 'channel' && this.flipRoom) this.flipTo('issue')
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
@@ -548,8 +569,7 @@ export class IssuePane {
     const go = otherView(this.view)
     const move: ActMenuRow[] = o.tab === false || !this.host.move || !this.api ? [] : [{ id: 'issues.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { this.host.move?.(this.api!.id) } }]
     const set: ActMenuRow[] = [
-      // Over the channel the description has no place on the tab.
-      ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
+      ...(this.sign.hidden ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
     ]
     return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set, ...(o.tab === false ? { noTab: true } : {}) }) ?? [])]
@@ -733,6 +753,7 @@ export class IssuePane {
     this.head.hidden = false
     this.paintHead(state.doc)
     this.drawnSummary = state.doc.summary
+    this.paintDescription(state.doc)
   }
 
   private paintHead(doc: IssueDocument): void {
@@ -745,7 +766,7 @@ export class IssuePane {
     this.title.title = spoken
     this.title.setAttribute('aria-label', spoken)
     this.sign.hidden = !head.hasDescription
-    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign() }
+    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign(); this.paintOver() }
     const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
     const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id), flow)
     const desk = props.find((x) => x.key === 'desk')
@@ -755,7 +776,7 @@ export class IssuePane {
     // The light form has no line: the properties bar takes its place beside the flip and the ⋯ (the drawing's light header).
     if (this.propBar) {
       const into = head.light ? this.nl : this.head
-      const before = head.light ? this.right : this.propBar.table
+      const before = head.light ? this.right : this.view === 'channel' ? this.pnote : this.propBar.table
       if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
     }
     const sig = JSON.stringify(head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : '']))
@@ -905,6 +926,17 @@ export class IssuePane {
     if (this.chost) this.chost.hidden = next !== 'channel'
     this.element.classList.toggle('is-flipped', next === 'channel')
     this.propBar?.setOpen(this.memory.isOpen(propKey(this.issueId, next === 'channel')))
+    if (this.propBar) {
+      if (next === 'channel') this.overBox.insertBefore(this.propBar.table, this.desc)
+      else this.head.insertBefore(this.propBar.table, this.pnote)
+    }
+    // Each view has its own choice of the description, as of the table.
+    this.descOpen = !this.sign.hidden && this.memory.isOpen(descKey(this.issueId, next === 'channel'))
+    this.desc.hidden = !this.descOpen
+    this.paintSign()
+    this.paintOver()
+    const doc = this.ref?.state().doc
+    if (this.descOpen && doc) this.paintDescription(doc)
     this.applyVisible(this.tabVisible && next === 'issue')
     if (next === 'issue' && this.scrollKept !== undefined) { this.element.scrollTop = this.scrollKept; this.scrollKept = undefined }
     if (next === 'channel') this.embed?.focus()
@@ -980,7 +1012,7 @@ export class IssuePane {
 
   /**
    * Where the issue's channel can take the quote without opening anything: a place in sight that already has it, else this very pane,
-   * turned to the channel. Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
+   * turned to the channel, its box taking the quote with the keyboard (a view still loading takes it when it draws the box). Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
    */
   private converse(channel: string, quote: OutsideQuote): boolean | undefined {
     this.talk = undefined
@@ -990,8 +1022,8 @@ export class IssuePane {
     if (!this.tabVisible || this.flipRoom?.id !== channel) return undefined
     this.flipTo('channel')
     if (!this.shows(channel)) return undefined
-    this.quoteHere(quote)
-    return true
+    // The box refusing it (the view says why) leaves the quick view as the way.
+    return this.quoteHere(quote) ? true : undefined
   }
 
   /**
@@ -1201,9 +1233,11 @@ export class IssuePane {
   private openDescription(): void {
     if (this.descOpen) return
     this.descOpen = true
+    this.memory.set(descKey(this.issueId, this.view === 'channel'), true)
     this.sign.hidden = false
     this.paintSign()
     this.desc.hidden = false
+    this.paintOver()
   }
 
   private descWord(): string { return this.descOpen ? 'Recolher a descrição' : 'Abrir a descrição' }
@@ -1217,9 +1251,30 @@ export class IssuePane {
 
   private toggleDescription(): void {
     this.descOpen = !this.descOpen
+    this.memory.set(descKey(this.issueId, this.view === 'channel'), this.descOpen)
     this.paintSign()
     this.desc.hidden = !this.descOpen
-    if (this.descOpen && this.drawn) this.paintDescription(this.drawn)
+    this.paintOver()
+    const doc = this.view === 'channel' ? this.ref?.state().doc : this.drawn
+    if (this.descOpen && doc) this.paintDescription(doc)
+  }
+
+  /** Over the channel, the box on top of the speeches is there only while the table or the description is open. */
+  private paintOver(): void {
+    this.overBox.hidden = this.view === 'channel' && !this.descOpen && !(this.propBar?.open ?? false)
+  }
+
+  /** Esc over the channel closes the table and the description on top of the speeches; a field that took the key first keeps it. */
+  private onKey(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || e.defaultPrevented || this.view !== 'channel' || this.disposed) return
+    if (!this.descOpen && !(this.propBar?.open ?? false)) return
+    if ((e.target as HTMLElement | null)?.closest?.('.is-desc-ed')) return
+    e.preventDefault()
+    const inside = this.overBox.contains(document.activeElement)
+    if (this.descOpen) this.toggleDescription()
+    if (this.propBar?.open) { this.propBar.setOpen(false); this.memory.set(propKey(this.issueId, true), false) }
+    this.paintOver()
+    if (inside) this.embed?.focus()
   }
 
   /** Asks for the reading piece; a failure says its cause in the description's place and lets the next opening try again. */

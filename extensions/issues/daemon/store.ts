@@ -39,7 +39,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, touched, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
@@ -468,7 +468,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   /** An act on what goes with an attachment (its block, its mark): the issue's `updated`, one entry, and the event says the attachments changed. */
   function fileStep(cur: Loaded, who: Who, kind: 'block' | 'attach', said: string, write: () => Promise<unknown>): Step {
     const stamp = stampOf(who)
-    const issue = { ...cur.issue, updated: stamp.at }
+    const issue = { ...cur.issue, ...touched(stamp) }
     return {
       issue, description: cur.description, doc: cur.doc, changed: [], removed: [], entries: [activityEntry(stamp, kind, said)], files: true, file: 'issue',
       write: async () => { await write(); return writeIssue(issue, cur.description) },
@@ -722,7 +722,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const r = await act(id, (cur) => {
         const stamp = stampOf(who)
         const entries: ActivityEntry[] = []
-        return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
+        return { issue: { ...cur.issue, ...touched(stamp) }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
           name = await putAttachment(io, attachDir(id), o, attachFail)
           // What a file of this name, taken away by hand, left behind is not this one's.
           await dropFileBlock(id, name)
@@ -730,7 +730,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
           notes.set(name, { by: stamp.by, byName: stamp.byName, id: base36(random, ATTACH_ID_CHARS), ...(o.mark ? { mark: o.mark } : {}) })
           await writeNotes(attachDir(id), notes)
           entries.push(activityEntry(stamp, 'attach', `anexou ${name}${o.mark ? ` com a marca "${o.mark}"` : ''}`))
-          return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
+          return writeIssue({ ...cur.issue, ...touched(stamp) }, cur.description)
         } }
       })
       return { ...r, name }
@@ -771,7 +771,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       if (pointed.doc !== cur.doc) {
         return { issue: cur.issue, description: cur.description, ...pointed, files: true, file: 'items', write: async () => { await move(); return writeItems(id, pointed.doc) } }
       }
-      const issue = { ...cur.issue, updated: stamp.at }
+      const issue = { ...cur.issue, ...touched(stamp) }
       return {
         issue, description: cur.description, doc: cur.doc, changed: [], removed: [], entries: [activityEntry(stamp, 'detach', said)], files: true, file: 'issue',
         write: async () => { await move(); return writeIssue(issue, cur.description) },

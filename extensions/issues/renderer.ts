@@ -357,9 +357,10 @@ export function activate(ui: TetherUi): Disposable[] {
   const stripHandle = channelEmbeds.provideStrip(strips)
 
   // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
-  // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
-  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
-    open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
+  // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
+  // the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
+  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
+    open: (issue, item) => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
@@ -559,6 +560,14 @@ export function activate(ui: TetherUi): Disposable[] {
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     // A delivery's file in a row opens through the same door as the tab's attachments.
     ...(host.files ? { files: host.files } : {}),
+    // A delivery with no attachment: the issue at its item, in a tab by the app's own link (the core places it and asks `reveal`),
+    // or in the quick view (the issue's pane lent or built in the card, then the item revealed in it).
+    openItem: (issue, item, how) => {
+      if (how === 'open') { ui.links.follow({ kind: 'issue', id: issue, item }); return }
+      const s = spec(issue)
+      const pane = ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params })
+      if (pane) reveal(pane, item)
+    },
     now: () => Date.now(),
   }
 

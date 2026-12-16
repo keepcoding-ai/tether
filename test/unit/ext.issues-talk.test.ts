@@ -305,3 +305,107 @@ describe('the signs are the pins of the item\'s menu', () => {
     r.pane.dispose()
   })
 })
+
+describe('the flip between the issue and its channel', () => {
+  const q = CASES[0]!
+  /** A channel's view as the channels' embed gives it: the quotes its box took (it refuses while `refuse`), and the keyboard put in it. */
+  const embedded = (o: { refuse?: boolean } = {}): { quotes: OutsideQuote[]; focused: number; host: Partial<IssueHost> } => {
+    const seen = { quotes: [] as OutsideQuote[], focused: 0 }
+    const host: Partial<IssueHost> = {
+      mountChannel: ((_h: unknown, channel: string) => ({
+        element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() { seen.focused++ }, work: { pending: () => [] },
+        quote: (x: OutsideQuote) => { if (o.refuse) return false; seen.quotes.push(x); return true }, dispose() {},
+      })) as never,
+    }
+    return Object.assign(seen, { host })
+  }
+  const flipTo = (r: Talk, view: 'issue' | 'channel'): void => { r.el.all().find((e) => e.dataset.flip === view)!.fire('click') }
+  const box = (r: Talk): FNode => r.el.querySelector('.is-hov-b')!
+  const desc = (r: Talk): FNode => r.el.querySelector('.is-desc')!
+
+  test('over the channel the description opens on top of the speeches, with its own choice per view; Esc closes it and the table', async () => {
+    const scene = sceneOf([q])
+    scene.description = 'o corpo'
+    const r = await open(scene, { host: embedded().host })
+    flipTo(r, 'channel')
+    assert.equal(r.pane.shows('c_1'), true)
+    assert.equal(box(r).hidden, true, 'nothing open: no box over the speeches')
+    assert.ok(r.pane.menuRows().some((x) => x !== 'sep' && 'id' in x && x.id === 'issues.description'), 'the ⋯ offers it over the channel too')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    await tick()
+    assert.deepEqual([desc(r).hidden, box(r).hidden, desc(r).parent === box(r)], [false, false, true])
+    assert.equal(r.markdown.asked, 1, 'the reading piece is asked over the channel too')
+    flipTo(r, 'issue')
+    assert.equal(desc(r).hidden, true, 'the issue\'s view has its own choice: closed')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    flipTo(r, 'channel')
+    assert.equal(desc(r).hidden, false, 'over the channel it is still open')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    flipTo(r, 'issue')
+    assert.equal(desc(r).hidden, false, 'closing it over the channel left the issue\'s view open')
+    flipTo(r, 'channel')
+    // The table moves into the same box, above the description; both open, one Esc closes both.
+    r.el.querySelector('.is-dsc')!.fire('click')
+    r.el.querySelector('.is-pb-x')!.fire('click')
+    const table = r.el.querySelector('.is-prt')!
+    assert.deepEqual([table.parent === box(r), box(r).children.indexOf(table) < box(r).children.indexOf(desc(r)), table.hidden], [true, true, false])
+    const ev = r.el.fire('keydown', { key: 'Escape' })
+    assert.deepEqual([ev.defaultPrevented, desc(r).hidden, table.hidden, box(r).hidden], [true, true, true, true])
+    assert.equal(r.el.fire('keydown', { key: 'Escape' }).defaultPrevented, false, 'nothing open: the key goes on')
+    flipTo(r, 'issue')
+    assert.deepEqual([table.parent === r.el.querySelector('.is-head'), desc(r).hidden], [true, false], 'back in the header; the issue\'s description as she left it')
+    assert.equal(r.el.fire('keydown', { key: 'Escape' }).defaultPrevented, false, 'in the issue\'s view Esc closes nothing')
+    r.pane.dispose()
+  })
+
+  test('"Discutir" of an item turns this very tab to the channel, the citation in its box with the keyboard; no quick view', async () => {
+    const e = embedded()
+    const r = await open(sceneOf([q]), { host: e.host })
+    await r.pane.discuss(q.id)
+    assert.deepEqual([r.pane.shows('c_1'), e.quotes.map((x) => x.link), r.chan.quotes.length], [true, [issueUrl(ISSUE_ID, q.id)], 0])
+    assert.equal(r.pane.snapshot().flip.view, 'channel')
+    r.pane.dispose()
+  })
+  test('the box refusing it, or another channel: the quick view, as before', async () => {
+    const e = embedded({ refuse: true })
+    const r = await open(sceneOf([q]), { host: e.host })
+    await r.pane.discuss(q.id)
+    assert.deepEqual([e.quotes.length, r.chan.quotes.map((x) => [x.how, x.channel, x.quote?.link])], [0, [['peek', 'c_1', issueUrl(ISSUE_ID, q.id)]]])
+    r.pane.dispose()
+    const other = embedded()
+    const o = await open(sceneOf([q]), { host: other.host })
+    o.chan.list.push({ id: 'c_3', name: 'outro' })
+    press(rowOf(o, q)!, 'issues.discuss-other')
+    o.menuRow('issues.discuss-in:c_3').run()
+    assert.deepEqual([o.pane.shows('c_1'), other.quotes.length, o.chan.quotes.map((x) => [x.how, x.channel])], [false, 0, [['peek', 'c_3']]])
+    o.pane.dispose()
+  })
+
+  test('a link on a tab turned to the channel leaves it there; the item is shown when the person turns back', async () => {
+    const att = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([q, att]), { host: embedded().host })
+    flipTo(r, 'channel')
+    r.pane.reveal(att.id)
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['channel', true])
+    assert.deepEqual(rowOf(r, att)?.scrolled, [], 'nothing shown while on the channel')
+    flipTo(r, 'issue')
+    assert.deepEqual(rowOf(r, att)?.scrolled, [{ block: 'center' }], 'the item is shown')
+    r.pane.dispose()
+  })
+  test('the person pressing a card turns the tab to the issue, and the link shows the item', async () => {
+    const att = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([q, att]), { host: embedded().host })
+    flipTo(r, 'channel')
+    r.pane.pressedCard()
+    r.pane.reveal(att.id)
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
+    assert.deepEqual(rowOf(r, att)?.scrolled, [{ block: 'center' }], 'the item is shown')
+    r.pane.dispose()
+  })
+  test('pressing a card on a tab already on the issue changes nothing', async () => {
+    const r = await open(sceneOf([q]), { host: embedded().host })
+    r.pane.pressedCard()
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
+    r.pane.dispose()
+  })
+})
