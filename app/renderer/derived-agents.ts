@@ -52,7 +52,7 @@ export function fieldOfAgentError(line: string): AgentField {
   return 'general'
 }
 
-/** The last part of a command path, as the list shows it (`portia.exe`). */
+/** The last part of a command path, as the list shows it (`agent.exe`). */
 export function commandName(command: string): string {
   return command.split(/[\\/]/).filter(Boolean).pop() ?? command
 }

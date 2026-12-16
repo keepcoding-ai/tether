@@ -10,7 +10,7 @@ export interface DerivedAgent {
   /** The agent's name (SlotMeta.agent, profiles' `agent`): derived from the first name, never changed by a rename. */
   id: string
   base: DerivableBase
-  /** As a person reads it: 'Pórtia'. */
+  /** As a person reads it: 'Meu agente'. */
   name: string
   /** An icon name of the app's grid, or a `data:image/svg+xml` / `data:image/png` URL the person sent. */
   icon: string
@@ -98,7 +98,7 @@ export function validateDerivedAgent(d: DerivedAgentInput): string[] {
   return errors
 }
 
-/** "Pórtia – cliente A" → "portia-cliente-a": an agent name (AGENT_NAME_RE), never one in `taken`. */
+/** "Meu agente – cliente A" → "meu-agente-cliente-a": an agent name (AGENT_NAME_RE), never one in `taken`. */
 export function derivedIdOf(name: string, taken: Iterable<string>): string {
   const used = new Set(taken)
   used.add('shell')

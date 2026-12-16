@@ -128,8 +128,8 @@ describe('ContextService', () => {
     const at: (string | undefined)[] = []
     const svc = new ContextService({
       home: dir,
-      agentKind: id => (id === 's1' ? 'portia' : undefined),
-      derivedOf: kind => (kind === 'portia' ? { base: 'claude', configDir: join(dir, 'cfg') } : undefined),
+      agentKind: id => (id === 's1' ? 'my-agent' : undefined),
+      derivedOf: kind => (kind === 'my-agent' ? { base: 'claude', configDir: join(dir, 'cfg') } : undefined),
       readInventoryAt: async (cwd, configDir) => { at.push(configDir); return emptyInv(cwd) },
       schedule: () => () => {},
     })
@@ -137,7 +137,7 @@ describe('ContextService', () => {
     writeFileSync(join(dir, 'context', 's1.json'), JSON.stringify({ transcript_path: join(dir, 't.jsonl') }))
     const r = await svc.snapshot({ slotId: 's1', cwd: dir })
     assert.ok(r.supported)
-    assert.equal(r.agent, 'portia')
+    assert.equal(r.agent, 'my-agent')
     assert.equal(r.canMeasure, false)
     assert.ok(r.transcript && r.transcript !== 'same' && r.transcript.turns.length === 1)
     assert.deepEqual(at, [join(dir, 'cfg')])

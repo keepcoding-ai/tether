@@ -33,15 +33,15 @@ before(() => {
 after(() => { rmSync(dir, { recursive: true, force: true }) })
 
 const exec = createExecutor({ mode: 'inline' })
-const PORTIA: DerivedAgent = { id: 'portia', base: 'claude', name: 'Pórtia', icon: 'scales', color: '#12a08a', command: 'C:\\kc\\bin\\portia.exe', configDir: 'C:\\kc\\claude-config' }
+const SAMPLE: DerivedAgent = { id: 'my-agent', base: 'claude', name: 'Meu agente', icon: 'scales', color: '#12a08a', command: 'C:\\Users\\voce\\meu-agente\\bin\\agent.exe', configDir: 'C:\\Users\\voce\\meu-agente\\config' }
 const slot = (agent: string): SlotMeta => ({ v: 1, slotId: 's1', agent, cwd: project, args: ['--model', 'x'], createdAt: '2026-12-16T00:00:00Z' })
 
 describe('the file', () => {
   test('parse: well-formed entries kept, malformed and repeated ones skipped with a problem, no file = none', () => {
     assert.deepEqual(parseDerivedAgents(undefined), { agents: [] })
-    const text = JSON.stringify({ v: 1, agents: [PORTIA, { ...PORTIA }, { id: 'Bad', base: 'claude' }, { ...PORTIA, id: 'x', base: 'soul' }] })
+    const text = JSON.stringify({ v: 1, agents: [SAMPLE, { ...SAMPLE }, { id: 'Bad', base: 'claude' }, { ...SAMPLE, id: 'x', base: 'soul' }] })
     const r = parseDerivedAgents(text)
-    assert.deepEqual(r.agents, [PORTIA])
+    assert.deepEqual(r.agents, [SAMPLE])
     assert.match(r.problem ?? '', /3 agente\(s\) malformado/)
     assert.match(parseDerivedAgents('{').problem ?? '', /JSON inválido/)
     assert.match(parseDerivedAgents('{"v":2}').problem ?? '', /formato desconhecido/)
@@ -49,30 +49,30 @@ describe('the file', () => {
 
   test('round trip through the disk (sync side)', () => {
     assert.deepEqual(readDerivedAgents(home), { agents: [] })
-    writeDerivedAgents(home, [PORTIA])
-    assert.deepEqual(readDerivedAgents(home), { agents: [PORTIA] })
-    assert.equal(readFileSync(join(home, 'agents.json'), 'utf8'), derivedAgentsText([PORTIA]))
+    writeDerivedAgents(home, [SAMPLE])
+    assert.deepEqual(readDerivedAgents(home), { agents: [SAMPLE] })
+    assert.equal(readFileSync(join(home, 'agents.json'), 'utf8'), derivedAgentsText([SAMPLE]))
   })
 })
 
 describe('editing', () => {
-  const input = { base: 'claude' as const, name: 'Pórtia', icon: 'scales', command: 'C:\\kc\\bin\\portia.exe' }
+  const input = { base: 'claude' as const, name: 'Meu agente', icon: 'scales', command: 'C:\\Users\\voce\\meu-agente\\bin\\agent.exe' }
 
   test('a new agent gets an agent name from its name, never one already taken', () => {
-    assert.equal(derivedIdOf('Pórtia – cliente A', []), 'portia-cliente-a')
+    assert.equal(derivedIdOf('Meu agente – cliente A', []), 'meu-agente-cliente-a')
     assert.equal(derivedIdOf('Claude', ['claude', 'soul']), 'claude-2')
     assert.equal(derivedIdOf('42', []), 'agente-42')
     assert.equal(derivedIdOf('shell', []), 'shell-2')
-    const { agents, agent } = upsertDerivedAgent([], { ...input, color: '#12A08A', configDir: '  C:\\kc\\claude-config ' }, ['claude'])
-    assert.deepEqual(agent, { id: 'portia', base: 'claude', name: 'Pórtia', icon: 'scales', color: '#12a08a', command: 'C:\\kc\\bin\\portia.exe', configDir: 'C:\\kc\\claude-config' })
+    const { agents, agent } = upsertDerivedAgent([], { ...input, color: '#12A08A', configDir: '  C:\\Users\\voce\\meu-agente\\config ' }, ['claude'])
+    assert.deepEqual(agent, { id: 'meu-agente', base: 'claude', name: 'Meu agente', icon: 'scales', color: '#12a08a', command: 'C:\\Users\\voce\\meu-agente\\bin\\agent.exe', configDir: 'C:\\Users\\voce\\meu-agente\\config' })
     assert.deepEqual(agents, [agent])
   })
 
   test('an edit keeps the id; an empty config folder is dropped; names are unique', () => {
-    const { agents } = upsertDerivedAgent([PORTIA], { ...input, id: 'portia', name: 'Pórtia 2', configDir: '' })
-    assert.deepEqual(agents, [{ id: 'portia', base: 'claude', name: 'Pórtia 2', icon: 'scales', command: 'C:\\kc\\bin\\portia.exe' }])
-    assert.throws(() => upsertDerivedAgent([PORTIA], { ...input, name: 'PÓRTIA' }), /já existe um agente chamado "Pórtia"/)
-    assert.throws(() => upsertDerivedAgent([PORTIA], { ...input, id: 'nobody' }), DerivedAgentError)
+    const { agents } = upsertDerivedAgent([SAMPLE], { ...input, id: 'my-agent', name: 'Meu agente 2', configDir: '' })
+    assert.deepEqual(agents, [{ id: 'my-agent', base: 'claude', name: 'Meu agente 2', icon: 'scales', command: 'C:\\Users\\voce\\meu-agente\\bin\\agent.exe' }])
+    assert.throws(() => upsertDerivedAgent([SAMPLE], { ...input, name: 'MEU AGENTE' }), /já existe um agente chamado "Meu agente"/)
+    assert.throws(() => upsertDerivedAgent([SAMPLE], { ...input, id: 'nobody' }), DerivedAgentError)
   })
 
   test('validation: name, base, command, icon (grid name or an inline SVG/PNG), colour', () => {
@@ -84,51 +84,51 @@ describe('editing', () => {
   })
 
   test('remove', () => {
-    assert.deepEqual(removeDerivedAgent([PORTIA], 'portia'), [])
-    assert.throws(() => removeDerivedAgent([], 'portia'), /não encontrado/)
+    assert.deepEqual(removeDerivedAgent([SAMPLE], 'my-agent'), [])
+    assert.throws(() => removeDerivedAgent([], 'my-agent'), /não encontrado/)
   })
 })
 
 describe('the agent', () => {
   test('the plan runs the derived command with what claude would get; the config folder never reaches the process', async () => {
-    const adapter = derivedAgentContribution(PORTIA).adapter
-    const p: LaunchPlan = await adapter.plan({ slot: slot('portia'), home, extraArgs: [], profile: { args: ['--verbose'], env: {} }, exec })
-    assert.equal(p.command, PORTIA.command)
+    const adapter = derivedAgentContribution(SAMPLE).adapter
+    const p: LaunchPlan = await adapter.plan({ slot: slot('my-agent'), home, extraArgs: [], profile: { args: ['--verbose'], env: {} }, exec })
+    assert.equal(p.command, SAMPLE.command)
     assert.equal(p.args[0], '--settings')
-    assert.equal(p.args[1], join(home, 'portia-settings.json'))
+    assert.equal(p.args[1], join(home, 'my-agent-settings.json'))
     assert.ok(p.args.includes('--session-id'))
     assert.deepEqual(p.args.slice(-3), ['--verbose', '--model', 'x'])
-    assert.equal(p.env[ENV_AGENT], 'portia')
+    assert.equal(p.env[ENV_AGENT], 'my-agent')
     assert.equal(p.env.CLAUDE_CONFIG_DIR, undefined)
     assert.ok(!JSON.stringify(p).includes('claude-config'))
   })
 
   test('the config folder: fixed for the lookups, the status line keeps claude defaults (the command sets the CLI\'s own)', () => {
-    const spec = derivedSpec(PORTIA)
-    assert.equal(configDirOf(spec.configDir, { env: { CLAUDE_CONFIG_DIR: 'elsewhere' } }), PORTIA.configDir)
+    const spec = derivedSpec(SAMPLE)
+    assert.equal(configDirOf(spec.configDir, { env: { CLAUDE_CONFIG_DIR: 'elsewhere' } }), SAMPLE.configDir)
     assert.deepEqual(statusLineArgs(spec), [])
-    const plain = derivedSpec({ ...PORTIA, configDir: undefined } as DerivedAgent)
+    const plain = derivedSpec({ ...SAMPLE, configDir: undefined } as DerivedAgent)
     assert.equal(configDirOf(plain.configDir, { env: { CLAUDE_CONFIG_DIR: 'C:\\other' } }), 'C:\\other')
   })
 
   test('the transcript is looked up under the config folder', async () => {
-    const config = join(dir, 'portia-config')
+    const config = join(dir, 'my-agent-config')
     const sessionId = '11111111-2222-3333-4444-555555555555'
     const projects = join(config, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'))
     mkdirSync(projects, { recursive: true })
-    writeFileSync(join(projects, `${sessionId}.jsonl`), '{"type":"custom-title","customTitle":"Pórtia trabalha"}\n')
-    const adapter = derivedAgentContribution({ ...PORTIA, configDir: config }).adapter
-    const binding = { slotId: 's1', sessionId, cwd: project, agent: 'portia', confirmed: true, updatedAt: '2026-12-16T00:00:00Z' } as never
+    writeFileSync(join(projects, `${sessionId}.jsonl`), '{"type":"custom-title","customTitle":"Meu agente trabalha"}\n')
+    const adapter = derivedAgentContribution({ ...SAMPLE, configDir: config }).adapter
+    const binding = { slotId: 's1', sessionId, cwd: project, agent: 'my-agent', confirmed: true, updatedAt: '2026-12-16T00:00:00Z' } as never
     assert.equal(await adapter.sessionExists(binding), true)
-    assert.equal(await adapter.title?.(binding), 'Pórtia trabalha')
+    assert.equal(await adapter.title?.(binding), 'Meu agente trabalha')
   })
 
   test('the contribution: claude\'s, under the derived name, with one default profile and its base', () => {
-    const c = derivedAgentContribution(PORTIA)
-    assert.equal(c.name, 'portia')
-    assert.equal(c.adapter.name, 'portia')
-    assert.deepEqual(c.defaultProfiles(process.env, process.platform), [{ id: 'portia', name: 'Pórtia', agent: 'portia', args: [], default: true }])
-    assert.deepEqual(c.derived, { base: 'claude', configDir: PORTIA.configDir })
+    const c = derivedAgentContribution(SAMPLE)
+    assert.equal(c.name, 'my-agent')
+    assert.equal(c.adapter.name, 'my-agent')
+    assert.deepEqual(c.defaultProfiles(process.env, process.platform), [{ id: 'my-agent', name: 'Meu agente', agent: 'my-agent', args: [], default: true }])
+    assert.deepEqual(c.derived, { base: 'claude', configDir: SAMPLE.configDir })
     assert.ok(c.reservedArgs['--settings'])
     assert.ok(c.channel)
   })
@@ -139,19 +139,19 @@ describe('the registry', () => {
     const registry = new AgentRegistry()
     const logs: string[] = []
     const set = new DerivedAgentSet(registry, (m) => logs.push(m))
-    set.apply([PORTIA])
-    const first = registry.get('portia')
+    set.apply([SAMPLE])
+    const first = registry.get('my-agent')
     assert.ok(first)
-    set.apply([PORTIA])
-    assert.equal(registry.get('portia'), first)
-    set.apply([{ ...PORTIA, command: 'C:\\other.cmd' }])
-    assert.notEqual(registry.get('portia'), first)
-    set.apply([{ ...PORTIA, id: 'claude' }])
-    assert.equal(registry.has('portia'), false)
-    set.apply([{ ...PORTIA, id: 'claude' }, { ...PORTIA, id: 'claude', name: 'x' }])
-    registry.register(derivedAgentContribution({ ...PORTIA, id: 'soul' }))
+    set.apply([SAMPLE])
+    assert.equal(registry.get('my-agent'), first)
+    set.apply([{ ...SAMPLE, command: 'C:\\other.cmd' }])
+    assert.notEqual(registry.get('my-agent'), first)
+    set.apply([{ ...SAMPLE, id: 'claude' }])
+    assert.equal(registry.has('my-agent'), false)
+    set.apply([{ ...SAMPLE, id: 'claude' }, { ...SAMPLE, id: 'claude', name: 'x' }])
+    registry.register(derivedAgentContribution({ ...SAMPLE, id: 'soul' }))
     const other = new DerivedAgentSet(registry, (m) => logs.push(m))
-    other.apply([{ ...PORTIA, id: 'soul' }])
+    other.apply([{ ...SAMPLE, id: 'soul' }])
     assert.match(logs.join('\n'), /soul não registrado: o agente soul já está registrado/)
     set.dispose()
     assert.equal(registry.has('claude'), false)
@@ -160,35 +160,35 @@ describe('the registry', () => {
   test('tetherd: the store registers only once activated, and follows the file on fresh()', async () => {
     const h = join(dir, 'th-store')
     mkdirSync(h, { recursive: true })
-    writeDerivedAgents(h, [PORTIA])
+    writeDerivedAgents(h, [SAMPLE])
     const registry = new AgentRegistry()
     const store = new DerivedAgentStore(h, exec, registry)
     await store.fresh()
-    assert.equal(registry.has('portia'), false)
+    assert.equal(registry.has('my-agent'), false)
     store.activate()
-    assert.equal(registry.has('portia'), true)
-    writeDerivedAgents(h, [{ ...PORTIA, id: 'iris', name: 'Íris' }])
+    assert.equal(registry.has('my-agent'), true)
+    writeDerivedAgents(h, [{ ...SAMPLE, id: 'iris', name: 'Íris' }])
     await store.fresh()
-    assert.deepEqual([registry.has('portia'), registry.has('iris')], [false, true])
+    assert.deepEqual([registry.has('my-agent'), registry.has('iris')], [false, true])
     store.stop()
     assert.equal(registry.has('iris'), false)
   })
 
   test('the parts keyed by agent name treat a derived agent as its base: conductor and context engine', () => {
-    syncDerivedAgents([PORTIA])
+    syncDerivedAgents([SAMPLE])
     try {
-      assert.equal(baseAgentOf('portia'), 'claude')
+      assert.equal(baseAgentOf('my-agent'), 'claude')
       assert.equal(baseAgentOf('claude'), 'claude')
-      assert.equal(contextEngineOf('portia'), 'claude')
+      assert.equal(contextEngineOf('my-agent'), 'claude')
       assert.equal(contextEngineOf('claude'), 'claude')
       assert.equal(contextEngineOf('nobody'), undefined)
       const target = (kind: string) => ({ type: 'terminal', slot: { kind } }) as never
-      assert.equal(claudeConductor.match(target('portia')), 10)
+      assert.equal(claudeConductor.match(target('my-agent')), 10)
       assert.equal(claudeConductor.match(target('soul')), undefined)
-      assert.ok(agentRegistry.names().includes('portia'))
+      assert.ok(agentRegistry.names().includes('my-agent'))
     } finally {
       syncDerivedAgents([])
     }
-    assert.equal(agentRegistry.has('portia'), false)
+    assert.equal(agentRegistry.has('my-agent'), false)
   })
 })

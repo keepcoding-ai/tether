@@ -8,33 +8,33 @@ import { KIND_ICON } from '../../app/renderer/icons.ts'
 import { agentsInOrder, commandName, fieldOfAgentError } from '../../app/renderer/derived-agents.ts'
 import type { DerivedAgent } from '../../src/agents/derived-data.ts'
 
-const PORTIA: DerivedAgent = { id: 'portia', base: 'claude', name: 'Pórtia', icon: 'scales', color: '#12a08a', command: 'C:\\kc\\bin\\portia.exe' }
+const SAMPLE: DerivedAgent = { id: 'my-agent', base: 'claude', name: 'Meu agente', icon: 'scales', color: '#12a08a', command: 'C:\\Users\\voce\\meu-agente\\bin\\agent.exe' }
 
 test('apply registers an AgentUi per derived agent, re-registers on a change, drops the gone', () => {
   const claude = registerAgentUi({ name: 'claude', label: 'Claude', icon: 'sparkle', keywords: ['claude'], argsPlaceholder: '--x' })
   const soul = registerAgentUi({ name: 'soul', label: 'soul', icon: 'ghost', keywords: ['soul'], argsPlaceholder: '-g' })
   try {
-    applyDerivedAgents([PORTIA])
-    const ui = agentUi('portia')!
-    assert.equal(ui.label, 'Pórtia')
-    assert.match(ui.icon, /^derived-portia-\d+$/)
-    assert.equal(KIND_ICON['portia'], ui.icon)
-    assert.deepEqual(ui.keywords.slice(0, 2), ['portia', 'portia'])
+    applyDerivedAgents([SAMPLE])
+    const ui = agentUi('my-agent')!
+    assert.equal(ui.label, 'Meu agente')
+    assert.match(ui.icon, /^derived-my-agent-\d+$/)
+    assert.equal(KIND_ICON['my-agent'], ui.icon)
+    assert.deepEqual(ui.keywords.slice(0, 2), ['my-agent', 'meu agente'])
     assert.equal(ui.argsPlaceholder, '--x')
-    assert.deepEqual(derivedOf('claude').map(a => a.id), ['portia'])
-    assert.equal(derivedAgent('portia')?.name, 'Pórtia')
+    assert.deepEqual(derivedOf('claude').map(a => a.id), ['my-agent'])
+    assert.equal(derivedAgent('my-agent')?.name, 'Meu agente')
     // Listed right after its base, before the agents registered after it.
-    assert.deepEqual(agentUiNames(), ['claude', 'soul', 'portia'])
-    assert.deepEqual(agentsInOrder(), ['claude', 'portia', 'soul'])
+    assert.deepEqual(agentUiNames(), ['claude', 'soul', 'my-agent'])
+    assert.deepEqual(agentsInOrder(), ['claude', 'my-agent', 'soul'])
 
-    applyDerivedAgents([PORTIA])
-    assert.equal(agentUi('portia'), ui)
-    applyDerivedAgents([{ ...PORTIA, name: 'Pórtia 2' }])
-    assert.equal(agentUi('portia')!.label, 'Pórtia 2')
-    assert.notEqual(agentUi('portia')!.icon, ui.icon)
+    applyDerivedAgents([SAMPLE])
+    assert.equal(agentUi('my-agent'), ui)
+    applyDerivedAgents([{ ...SAMPLE, name: 'Meu agente 2' }])
+    assert.equal(agentUi('my-agent')!.label, 'Meu agente 2')
+    assert.notEqual(agentUi('my-agent')!.icon, ui.icon)
     // A name an extension's agent already has: skipped.
-    applyDerivedAgents([{ ...PORTIA, id: 'soul' }])
-    assert.equal(agentUi('portia'), undefined)
+    applyDerivedAgents([{ ...SAMPLE, id: 'soul' }])
+    assert.equal(agentUi('my-agent'), undefined)
     assert.equal(agentUi('soul')!.label, 'soul')
   } finally {
     applyDerivedAgents([])
@@ -45,13 +45,13 @@ test('apply registers an AgentUi per derived agent, re-registers on a change, dr
 
 test('the form: validator lines land on their fields; the list shows the command by its last part', () => {
   assert.equal(fieldOfAgentError('o agente precisa de um nome'), 'name')
-  assert.equal(fieldOfAgentError('já existe um agente chamado "Pórtia"'), 'name')
+  assert.equal(fieldOfAgentError('já existe um agente chamado "Meu agente"'), 'name')
   assert.equal(fieldOfAgentError('o comando é obrigatório: o executável que roda no lugar do agente base'), 'command')
   assert.equal(fieldOfAgentError('a pasta de config precisa ser um texto'), 'configDir')
   assert.equal(fieldOfAgentError('ícone inválido: escolha um da grade ou envie um SVG ou PNG'), 'icon')
   assert.equal(fieldOfAgentError('cor inválida (use #rrggbb)'), 'color')
   assert.equal(fieldOfAgentError('só dá para derivar de claude'), 'general')
-  assert.equal(commandName('C:\\kc\\bin\\portia.exe'), 'portia.exe')
-  assert.equal(commandName('/usr/bin/portia'), 'portia')
-  assert.equal(commandName('portia'), 'portia')
+  assert.equal(commandName('C:\\Users\\voce\\meu-agente\\bin\\agent.exe'), 'agent.exe')
+  assert.equal(commandName('/usr/bin/agent'), 'agent')
+  assert.equal(commandName('agent'), 'agent')
 })
