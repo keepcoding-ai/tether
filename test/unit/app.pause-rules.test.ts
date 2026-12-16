@@ -225,6 +225,9 @@ describe('pauseAction', () => {
   })
 })
 
+/** An agent that was working when the pause came and stopped at its step. */
+const worked = (slotId: string): PauseEntry => entry(slotId, 'stopped', { history: [{ state: 'listening', at: T0 }, { state: 'stopped', at: T0 }] })
+
 describe('the pause in sight (#46): the band and the tab mark, read from the tetherd batch', () => {
   test('no batch, or a closed one: no band and no mark', () => {
     assert.equal(pauseBand(null), undefined)
@@ -233,7 +236,7 @@ describe('the pause in sight (#46): the band and the tab mark, read from the tet
   })
 
   test('paused: since when, what it holds, and "Retomar" resumes who stopped', () => {
-    const b = pauseBand(batch([entry('a', 'stopped'), entry('b', 'preparing')], 'paused'))!
+    const b = pauseBand(batch([worked('a'), entry('b', 'preparing')], 'paused'))!
     assert.match(b.title, /^Tether pausado desde \d\d:\d\d$/)
     assert.equal(b.text, `${PAUSE_HELD_TEXT} 1 guia parou e espera retomar. 1 guia ainda está parando.`)
     assert.equal(b.act, 'resume')
@@ -248,11 +251,19 @@ describe('the pause in sight (#46): the band and the tab mark, read from the tet
   })
 
   test('each tab: held while stopping, stopped once it stopped, nothing once out of the pause', () => {
-    const b = batch([entry('a', 'preparing'), entry('b', 'stopped'), entry('c', 'resumed'), entry('d', 'removed')])
+    const b = batch([entry('a', 'preparing'), worked('b'), entry('c', 'resumed'), entry('d', 'removed')])
     assert.deepEqual(pauseTabMark(b, 'a'), { state: 'held', tip: PAUSE_TAB_TIP.held })
     assert.deepEqual(pauseTabMark(b, 'b'), { state: 'stopped', tip: PAUSE_TAB_TIP.stopped })
     assert.equal(pauseTabMark(b, 'c'), undefined)
     assert.equal(pauseTabMark(b, 'd'), undefined)
     assert.equal(pauseTabMark(b, 'zz'), undefined)
   })
+})
+
+test('an agent idle when the pause came is "held", not "stopped": only a stop at its own step says it stopped', () => {
+  const b = batch([entry('a', 'stopped', { history: [{ state: 'queued', at: T0 }, { state: 'stopped', at: T0 }] }), entry('b', 'stopped', { history: [{ state: 'listening', at: T0 }, { state: 'stopped', at: T0 }] })], 'paused')
+  assert.equal(pauseTabMark(b, 'a')!.state, 'held')
+  assert.equal(pauseTabMark(b, 'b')!.state, 'stopped')
+  assert.equal(pauseBand(b)!.text, `${PAUSE_HELD_TEXT} 1 guia parou e espera retomar.`)
+  assert.equal(pauseBand(b)!.act, 'resume')
 })

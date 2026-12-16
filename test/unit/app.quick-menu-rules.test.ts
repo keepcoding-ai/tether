@@ -70,16 +70,16 @@ describe('quick menu model', () => {
 
   test('paused: since when, how long, what it holds, and who stopped (with the note) or is held', () => {
     const at = new Date(NOW - 14 * 60_000).toISOString()
-    const e = (slotId: string, state: PauseEntry['state'], note?: string): PauseEntry => ({ slotId, kind: 'claude', state, since: at, history: [], ...(note ? { note } : {}) })
-    const b: PauseBatch = { v: 1, id: 'b', createdAt: at, state: 'paused', entries: [e('a', 'stopped', 'conferir os ramos'), e('b', 'queued'), e('c', 'preparing'), e('d', 'removed')] }
+    const e = (slotId: string, state: PauseEntry['state'], note?: string): PauseEntry => ({ slotId, kind: 'claude', state, since: at, history: [{ state: 'listening', at }, { state, at }], ...(note ? { note } : {}) })
+    const b: PauseBatch = { v: 1, id: 'b', createdAt: at, state: 'paused', entries: [e('a', 'stopped', 'conferir os ramos'), e('b', 'queued'), e('c', 'preparing'), e('d', 'removed'), { ...e('f', 'stopped'), history: [{ state: 'queued', at }, { state: 'stopped', at }] }] }
     const s = pauseState(b, 0, NOW)
     assert.equal(s.kind, 'paused')
     if (s.kind !== 'paused') return
     assert.match(s.title, /^Tether pausado desde \d\d:\d\d$/)
     assert.equal(s.ago, 'há 14 min')
-    assert.equal(s.text, 'Nenhum sinal chega às guias. 1 parou e deixou nota; 2 estão seguradas.')
+    assert.equal(s.text, 'Nenhum sinal chega às guias. 1 parou e deixou nota; 3 estão seguradas.')
     assert.deepEqual(s.stopped, [{ slotId: 'a', note: 'conferir os ramos' }])
-    assert.deepEqual(s.held.map(r => r.slotId), ['b', 'c'])
+    assert.deepEqual(s.held.map(r => r.slotId), ['b', 'c', 'f'], 'f was idle: held, not stopped')
     assert.equal(s.act, 'resume')
   })
 

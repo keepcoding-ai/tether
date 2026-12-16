@@ -7,7 +7,7 @@ import { deskLabel, type SessionRow } from '../../src/daemon/sessions-query.ts'
 import { SESSION_STATE_LABEL, isLiveState, type SessionStateId } from '../../src/daemon/sessions-vocab.ts'
 import { formatAgo } from './sessions-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
-import { activeEntries, pauseBand } from './pause-rules.ts'
+import { activeEntries, pauseBand, stoppedAtStep } from './pause-rules.ts'
 
 export const QUICK_MENU_MAX_LINES = 12
 export const QUICK_SEARCH_LIMIT = 8
@@ -89,7 +89,6 @@ export type QuickPauseState =
   | { kind: 'running'; canPause: boolean; pauseTitle: string }
   | { kind: 'paused'; title: string; ago: string; text: string; busy: boolean; act: 'resume' | 'cancel'; stopped: QuickPauseRow[]; held: QuickPauseRow[] }
 
-const STOPPED_STATES = new Set(['stopped', 'stopped-silent'])
 
 export function pauseState(batch: PauseBatch | null | undefined, working: number, now: number): QuickPauseState {
   const band = pauseBand(batch)
@@ -98,8 +97,9 @@ export function pauseState(batch: PauseBatch | null | undefined, working: number
   }
   const live = activeEntries(batch).filter(e => e.state !== 'resumed' && e.state !== 'resume-skipped')
   const row = (e: (typeof live)[number]): QuickPauseRow => ({ slotId: e.slotId, ...(e.note ? { note: e.note } : {}) })
-  const stopped = live.filter(e => STOPPED_STATES.has(e.state)).map(row)
-  const held = live.filter(e => !STOPPED_STATES.has(e.state)).map(row)
+  // "Parou na pausa": stopped at its own step (with its note, when it left one). "Seguradas": the rest it holds (stopping, or idle).
+  const stopped = live.filter(stoppedAtStep).map(row)
+  const held = live.filter(e => !stoppedAtStep(e)).map(row)
   const noted = stopped.some(r => r.note !== undefined)
   const parts: string[] = []
   if (stopped.length > 0) parts.push(`${stopped.length === 1 ? '1 parou' : `${stopped.length} pararam`}${noted ? (stopped.length === 1 ? ' e deixou nota' : ' e deixaram nota') : ''}`)
