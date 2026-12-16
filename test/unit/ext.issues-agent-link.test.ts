@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FNode } from './issues-pane-rig.ts'
-import { AGENT_GONE_TITLE, agentLinkKind, agentLinkTitle, linkAgent, type AgentLinkDeps } from '../../extensions/issues/renderer/agent-link.ts'
+import { AGENT_GONE_TITLE, goToAgent, agentLinkKind, agentLinkTitle, linkAgent, type AgentLinkDeps } from '../../extensions/issues/renderer/agent-link.ts'
 import { USER } from '../../extensions/issues/rules.ts'
 
 const rig = (): { deps: AgentLinkDeps; focused: string[] } => {
@@ -83,5 +83,34 @@ describe('linkAgent', () => {
     assert.ok(!box.classList.contains('is-agent-link'))
     press(box, 'click')
     assert.deepEqual(focused, [])
+  })
+})
+
+describe('waking', () => {
+  test('a sleeping pane: the desk wakes once, and only then the tab comes forward', async () => {
+    const order: string[] = []
+    let release!: () => void
+    const deps: AgentLinkDeps = {
+      get: () => ({ alive: true }),
+      focus: (s) => { order.push(`focus ${s}`); return true },
+      sleepingDesk: () => 'd1',
+      wake: (d) => new Promise<void>((r) => { order.push(`wake ${d}`); release = r }),
+    }
+    const box = new FNode('span')
+    linkAgent(box, 'ana', 'Ana', deps)
+    press(box, 'click')
+    assert.deepEqual(order, ['wake d1'])
+    release()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(order, ['wake d1', 'focus ana'])
+  })
+  test('an awake pane is not woken; a failed wake still tries the focus', async () => {
+    const order: string[] = []
+    const awake: AgentLinkDeps = { get: () => ({ alive: true }), focus: (s) => { order.push(`focus ${s}`); return true }, sleepingDesk: () => undefined, wake: async () => { order.push('wake') } }
+    await goToAgent('ana', awake)
+    assert.deepEqual(order, ['focus ana'])
+    order.length = 0
+    await goToAgent('ana', { ...awake, sleepingDesk: () => 'd1', wake: () => Promise.reject(new Error('no')) })
+    assert.deepEqual(order, ['focus ana'])
   })
 })

@@ -36,7 +36,7 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
-import { agentLinkKind, linkAgent, type AgentLinkDeps } from './renderer/agent-link.ts'
+import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './renderer/agent-link.ts'
 import { channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
@@ -183,7 +183,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   /** What an agent's name needs to lead to its tab. */
-  const agentLinks: AgentLinkDeps = { get: (slot) => ui.agents.get(slot), focus: (slot) => ui.agents.focus(slot) }
+  const agentLinks: AgentLinkDeps = agentLinkDeps(ui)
   const host: IssueHost = {
     client,
     linkify,
