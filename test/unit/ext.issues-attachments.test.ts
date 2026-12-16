@@ -138,7 +138,7 @@ function section(opts: { folded?: boolean; mac?: boolean; blocks?: Blocks } = {}
   const state = { folded: opts.folded ?? false, toggles: 0 }
   const ports: AttachPorts = {
     issue: 'i1',
-    client: { attach: async (_i, w) => ({ name: 'path' in w ? w.path.split('/').pop()! : w.name }) as never, detach: async () => ({}) as never, pathOf: async (_i: string, name?: string) => `/anexos/${name ?? ''}` } as never,
+    client: { attach: async (_i: unknown, w: { path: string } | { name: string }) => ({ name: 'path' in w ? w.path.split('/').pop()! : w.name }) as never, detach: async () => ({}) as never, pathOf: async (_i: string, name?: string) => `/anexos/${name ?? ''}` } as never,
     pickFile: async () => '/tmp/novo.txt', pathOf: () => '', open: (path, how) => { opened.push({ path, how }) },
     mac: opts.mac ?? false, mark: (id, name) => { const e = new FNode('span'); e.className = 'aid-view'; e.dataset.by = id; e.append(new FNode('span')); e.title = name; return e as never }, markKey: (id) => id,
     openFolder: async () => ({ ok: true }), onMenu: (item) => { menus.push(item) },

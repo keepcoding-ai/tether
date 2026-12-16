@@ -37,7 +37,7 @@ import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
-type Hooks = { panelIds(): string[] }
+type Hooks = { panelIds(): string[]; closePanel(id: string): void; activatePanel(id: string): void }
 declare const window: { __tether: Hooks & { ext: Record<string, Record<string, any>> }; tether: { request(r: unknown): Promise<any> } }
 declare const document: any
 
