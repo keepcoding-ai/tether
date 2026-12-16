@@ -552,6 +552,14 @@ export function activate(ui: TetherUi): Disposable[] {
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     // A delivery's file in a row opens through the same door as the tab's attachments.
     ...(host.files ? { files: host.files } : {}),
+    // A delivery with no attachment: the issue at its item, in a tab by the app's own link (the core places it and asks `reveal`),
+    // or in the quick view (the issue's pane lent or built in the card, then the item revealed in it).
+    openItem: (issue, item, how) => {
+      if (how === 'open') { ui.links.follow({ kind: 'issue', id: issue, item }); return }
+      const s = spec(issue)
+      const pane = ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params })
+      if (pane) reveal(pane, item)
+    },
     now: () => Date.now(),
   }
 

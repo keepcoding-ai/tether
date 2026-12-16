@@ -2,6 +2,7 @@
 // the filter chips with their suggestions, the cut of a long group, the words of a row, the months of the closed view and the strip.
 // No DOM, no clock (`now` comes in), no requests; the names and words are the ones of the validated page (tether-issue-concept).
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
+import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
@@ -278,22 +279,36 @@ export function askWords(a: Asks): string {
   return [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : ''].filter(Boolean).join(' e ')
 }
 
-export interface Say { lead: string; text: string; /** The attachment a waiting delivery points to (the row draws it as a button). */ file?: string }
+export interface Say {
+  lead: string; text: string
+  /** The attachment a waiting delivery points to (the row draws it as a button). */
+  file?: string
+  /** A waiting delivery with no attachment: its item, the row's button "entrega" that opens the issue at it. */
+  item?: string
+}
 /**
  * What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty.
- * A delivery says its title, and its file when it has one (the daemon takes the file off when the attachment leaves the issue).
+ * A delivery says its title, and its file when it has one (the daemon takes the file off when the attachment leaves the issue), else its item.
  */
 export function sayOf(s: Summary, now: number): Say {
   if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
   if (s.withYou > 0) {
     if (s.questions > 0 && s.question) return { lead: 'Pergunta', text: s.question }
-    if (s.delivered > 0 && s.delivery) return { lead: 'Entrega', text: s.delivery.text, ...(s.delivery.file ? { file: s.delivery.file } : {}) }
+    if (s.delivered > 0 && s.delivery) return { lead: 'Entrega', text: s.delivery.text, ...(s.delivery.file ? { file: s.delivery.file } : { item: s.delivery.id }) }
     if (s.delivered > 0) return { lead: 'Entrega', text: s.delivered === 1 ? 'uma para conferir' : `${s.delivered} para conferir` }
     const wait = waitingPause(s)
     if (wait) return { lead: '', text: wait }
   }
   return { lead: '', text: nowOf(s) }
 }
+
+/** The tooltip of a delivery's own button (no attachment): its title, then one line per gesture. */
+export function deliveryTip(text: string, mac: boolean): string {
+  return [`Entrega: ${text}`, 'Clique: espiar', `${openHint(mac)}: abrir em guia`, `${EXTERNAL_HINT}: abrir em guia`].join('\n')
+}
+
+/** What a gesture on a delivery's own button asks: the issue at the item in a tab (the gestures that open a file in a tab), else in the quick view. */
+export const deliveryHow = (how: LinkHow): 'peek' | 'open' => (how === 'open' || how === 'external' ? 'open' : 'peek')
 
 /** What goes on: the pause, else the task being done, else who checks the deliveries, else what is left. */
 export function nowOf(s: Summary): string {
