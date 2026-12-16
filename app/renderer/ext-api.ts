@@ -107,7 +107,8 @@ export interface PaneInfo {
 export type MenuPin = 'icon' | 'primary' | 'highlight'
 /**
  * A menu item. With `children` it is a submenu row instead: it opens its rows beside the menu (hover, click, → or Enter) and
- * `run` is not called. One level only: a child's own `children` are ignored. A submenu with no rows is drawn disabled.
+ * `run` is not called. A child with `children` of its own is a submenu inside it (one open per level: → and ← go down and up a
+ * level, Esc closes the top one). A submenu with no rows is drawn disabled.
  */
 export interface ContextMenuItem {
   /**
@@ -153,6 +154,8 @@ export interface ContextMenuItem {
   pinAt?: number
   /** The gesture that does the same, written on the right of the row ("Ctrl+clique"). */
   hint?: string
+  /** A mark of the row's state drawn on the right of the row, in place of `hint` ("aberta", a leaf and "suspensa"); the menu only, never a bar's pin. */
+  trail?: HTMLElement
   /**
    * The pin's tooltip when the label alone does not say the reach ("Pausar" → "Pausar todas as guias dos agentes"); the
    * shortcut (`hint`) still follows it. Absent: the label.

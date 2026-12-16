@@ -146,6 +146,17 @@ test('marksOf: a row without an id, with a taken id or dynamic takes no mark; a 
   assert.deepEqual(groups.map(g => t.marksOf(g)?.id), ['group:G', undefined])
 })
 
+test('marksOf: a dynamic submenu (rows an extension generates) takes no mark; a static one keeps its own', () => {
+  const rows: TreeEntry<Item>[] = [
+    { id: 'group:Mesa', dynamic: true, label: 'Mesa', children: [{ id: 'm1', dynamic: true, label: 'Ver' }, { id: 'm2', dynamic: true, label: 'Fechar' }] },
+    { id: 'group:Fixa', label: 'Fixa', children: [{ id: 'f1', label: 'F1' }, { id: 'f2', label: 'F2' }] },
+  ]
+  const t = menuTree(rows, stateFor(EMPTY, 's'), ops)
+  const sub = (label: string) => t.rows.find(e => e !== 'sep' && !('heading' in e) && e.label === label) as Item
+  assert.equal(t.marksOf(sub('Mesa')), undefined)
+  assert.equal(t.marksOf(sub('Fixa'))?.id, 'group:Fixa')
+})
+
 // ---- the levels (menu manifesto, "Níveis de customização") ----
 
 const ALL_MARKED: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'tab.rename' }], starred: ['sleep.suspend'], hidden: ['tab.peek'] } } }

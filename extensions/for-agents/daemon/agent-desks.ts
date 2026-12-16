@@ -1,8 +1,11 @@
 // What the core asks this extension when it places a pane an agent opens (`DoorDesks.placeForAgent`): the desks the agent commands,
 // the last one it opened something in, and whether a desk lets an agent open panes. The map and the rule are the core's; the
 // ownership and the inventory are this extension's, so the core is handed these answers, never the stores.
-import type { DoorAgentDesks, DoorObjects } from '../../../src/daemon/ext-api.ts'
+// Also the person's "Retomar" of an agent desk (`resume-panes`): the renderer cannot start a slot, so it asks here.
+import type { DoorAgentDesks, DoorObjects, TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { capabilityOn, OBJECT_KEYS, type Inventory } from '../rules.ts'
+import { RESUME_PANES_REQUEST, type ResumePanesArgs } from '../sleep-names.ts'
 import type { OwnershipStore } from './ownership.ts'
 
 export function agentDesks(store: Pick<OwnershipStore, 'ownedDesks'>, objects: DoorObjects): DoorAgentDesks {
@@ -14,4 +17,20 @@ export function agentDesks(store: Pick<OwnershipStore, 'ownedDesks'>, objects: D
     opened: (slotId, deskId) => { objects.set('pane', slotId, OBJECT_KEYS.lastDesk, deskId).catch(() => {}) },
     mayOpen: (deskId) => capabilityOn('open-close', objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)),
   }
+}
+
+/** Only the person asks (the app, or the remote app): an agent resumes panes through its verbs. */
+const PERSON = new Set(['app', 'remote'])
+
+/**
+ * "Retomar" on an agent desk: each suspended pane of `panes` starts again (`slots.awake`, the same resume any use of the pane
+ * does); a pane that is not suspended is left as it is. Answers at once with how many were asked; each resume goes on its own.
+ */
+export function registerResumePanes(api: Pick<TetherDaemon, 'requests' | 'slots' | 'log'>): IDisposable {
+  return api.requests.handle<Partial<ResumePanesArgs>>(RESUME_PANES_REQUEST, (args, ctx) => {
+    if (!PERSON.has(ctx.client ?? '')) return { ok: false }
+    const panes = Array.isArray(args?.panes) ? args.panes.filter((p): p is string => typeof p === 'string' && p.length > 0) : []
+    for (const p of panes) api.slots.awake(p, 'Retomar a mesa').catch((e: unknown) => api.log(`retomar ${p} falhou: ${(e as Error).message}`))
+    return { ok: true, panes: panes.length }
+  })
 }

@@ -293,7 +293,36 @@ export const AGENT_DESK = {
   listHead: 'Mesas de agente',
   emptyTitle: (a: string) => `A mesa de ${a} ainda está vazia`,
   emptySub: (a: string) => `As guias que ${a} abrir nela aparecem aqui.`,
+  /** A row of the arrow's list: the agent and how many panes its desk has ("knot-mesa · 4 guias", "revisor · vazia"). */
+  row: (a: string, panes: number) => `${a} · ${panes === 0 ? 'vazia' : plural(panes, 'guia', 'guias')}`,
+  openMark: 'aberta',
+  suspendedMark: 'suspensa',
+  asleep: (n: number) => `Hibernadas · ${n}`,
+  see: 'Ver a mesa',
+  close: 'Fechar a mesa',
+  wake: 'Despertar sem abrir',
+  suspend: 'Suspender',
+  resume: 'Retomar',
+  hibernate: 'Hibernar',
+  remove: (a: string) => `Tirar a mesa de ${a}…`,
 } as const
+
+/** "Tirar a mesa de X…": the desk becomes a common desk of the person's, with its panes in it; nothing is closed. */
+export function removeAgentDeskDialog(t: { agent: string; panes: number }): DialogSpec {
+  const n = t.panes
+  return {
+    situation: 'for-agents.remove-agent-desk',
+    tone: 'danger',
+    icon: 'link-break',
+    title: `Tirar a mesa de ${t.agent}`,
+    message: n === 0 ? 'Ela vira uma mesa comum, sua.' : n === 1 ? 'Ela vira uma mesa comum, sua, com a guia dentro. Nada é fechado.' : `Ela vira uma mesa comum, sua, com as ${n} guias dentro. Nada é fechado.`,
+    choices: [
+      { id: 'remove', icon: 'link-break', label: 'Tirar a mesa', consequence: `${t.agent} deixa de comandar esta mesa; você pode dar outra quando quiser.`, tone: 'destructive' },
+    ],
+    defaultChoice: 'remove',
+    cancelLabel: 'Cancelar',
+  }
+}
 
 /** "Dar uma mesa a X": what the agent comes to have; nothing happens before "Dar a mesa". */
 export function giveAgentDeskDialog(t: { to: string; engine?: ToEngine | undefined }): DialogSpec {

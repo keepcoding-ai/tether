@@ -1,9 +1,10 @@
 // The ≡ menu's submenu geometry (app/renderer/menu-submenus.ts): placement beside the menu, the flip to the left when
-// there is no room on the right, the viewport clamp, and the safe triangle the pointer crosses toward a submenu.
+// there is no room on the right, the viewport clamp, the safe triangle the pointer crosses toward a submenu, and the keys of
+// a submenu inside a submenu.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { followPointer, inTriangle, placeSubmenu, safeTriangle } from '../../app/renderer/menu-submenus.ts'
+import { followPointer, inTriangle, placeSubmenu, safeTriangle, submenuKey } from '../../app/renderer/menu-submenus.ts'
 
 const vp = { width: 1280, height: 800 }
 const size = { width: 260, height: 200 }
@@ -85,5 +86,46 @@ describe('safe triangle', () => {
     assert.deepEqual([b.x, c.x], [962, 962])
     assert.ok(inTriangle({ x: 980, y: 150 }, a, b, c))
     assert.ok(!inTriangle({ x: 1000, y: 400 }, a, b, c))
+  })
+})
+
+describe('a submenu inside a submenu', () => {
+  test('placed beside the submenu it opens from, as the first beside the menu; flipped left at the window edge', () => {
+    const first = { left: 398, top: 95, right: 658, bottom: 295 }
+    const p = placeSubmenu(first, { left: 402, top: 160, right: 654, bottom: 188 }, size, vp)
+    assert.deepEqual([p.side, p.left, p.top], ['right', 656, 155])
+    const edge = placeSubmenu({ left: 900, top: 95, right: 1160, bottom: 295 }, { left: 904, top: 160, right: 1156, bottom: 188 }, size, vp)
+    assert.deepEqual([edge.side, edge.left], ['left', 900 + 2 - 260])
+  })
+
+  test('the arrows move within the list the focus is in, at any level', () => {
+    for (const inSub of [false, true]) {
+      const at = { inSub, onSubRow: false }
+      assert.deepEqual(['ArrowDown', 'ArrowUp', 'Home', 'End'].map(k => submenuKey(k, at)), ['next', 'prev', 'first', 'last'])
+    }
+  })
+
+  test('→, Enter and Space open the submenu of a submenu row, in the root or inside a submenu (one level down)', () => {
+    for (const inSub of [false, true]) for (const k of ['ArrowRight', 'Enter', ' ']) assert.equal(submenuKey(k, { inSub, onSubRow: true }), 'open', `${k} inSub=${inSub}`)
+  })
+
+  test('← and Esc inside a submenu close that level alone (one level up); on the root ← is kept and Esc goes to the menu', () => {
+    assert.equal(submenuKey('ArrowLeft', { inSub: true, onSubRow: false }), 'up')
+    assert.equal(submenuKey('Escape', { inSub: true, onSubRow: true }), 'up')
+    assert.equal(submenuKey('ArrowLeft', { inSub: false, onSubRow: false }), 'swallow')
+    assert.equal(submenuKey('Escape', { inSub: false, onSubRow: false }), 'pass')
+  })
+
+  test('as before on plain rows: → is kept inside a submenu and left to the menu on the root; Enter runs the row', () => {
+    assert.equal(submenuKey('ArrowRight', { inSub: true, onSubRow: false }), 'swallow')
+    assert.equal(submenuKey('ArrowRight', { inSub: false, onSubRow: false }), 'pass')
+    assert.equal(submenuKey('Enter', { inSub: true, onSubRow: false }), 'pass')
+    assert.equal(submenuKey('a', { inSub: true, onSubRow: false }), 'pass')
+  })
+
+  test('the menu draws a submenu row at any depth, with its lead and its trail', () => {
+    const main = readFileSync(new URL('../../app/renderer/main.ts', import.meta.url), 'utf8')
+    assert.doesNotMatch(main, /item\.children && !sub/, 'no depth limit on a submenu row')
+    assert.match(main, /li\.append\(\.\.\.rowIcon\(item\.icon\), \.\.\.\(item\.lead \? \[item\.lead\] : \[\]\), document\.createTextNode\(item\.label\), \.\.\.\(m \? \[slotOf\(item, m\)\] : item\.trail \? \[item\.trail\] : \[\]\), icon\('caret-right'/)
   })
 })

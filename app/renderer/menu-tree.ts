@@ -165,7 +165,8 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
     if (item.children) {
       const stable = own(item.id !== undefined && isGroupId(item.id) ? item.id : groupId(item.label))
       const gid = stable ?? own(groupId(`${item.label}#${anon++}`))!
-      if (stable !== undefined) markableGroups.add(gid)
+      // A dynamic submenu (rows an extension generates) takes no mark, as a dynamic row takes none.
+      if (stable !== undefined && item.dynamic !== true) markableGroups.add(gid)
       groups.push({ id: gid, label: item.label, ...(item.icon ? { icon: item.icon } : {}) })
       groupItem.set(gid, item)
       if (heading) groupHeading.set(gid, heading)
