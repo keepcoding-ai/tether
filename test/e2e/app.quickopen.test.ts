@@ -449,13 +449,16 @@ test('app quick open (everywhere): a path pasted in a pane outside every project
       assert.deepEqual(rows.map(r => r.project).sort(), ['alpha', 'beta'], `"${text}": one row per project, each says its project`)
       assert.ok(rows.every(r => /README\.md$/.test(r.file!)))
       if (n === 0) await shoot(page, 'caminho-colado')
-      const second = rows[1]!
-      await page.locator('#palette-list li.pal-item[data-file]').nth(1).click()
+      // A file already open only gets its tab focused (no new note): each pass clicks a row not opened yet,
+      // the second row first, then the first.
+      const index = n === 0 ? 1 : 0
+      const picked = rows[index]!
+      await page.locator('#palette-list li.pal-item[data-file]').nth(index).click()
       await paletteOpen(page, false)
       await page.waitForFunction(count => window.__tether.notes().length > count, n)
       const opened = (await notes(page)).at(-1)!
-      assert.equal(norm(opened.path), norm(second.file!), 'the click opened the second row\'s file')
-      assert.equal(opened.text.trim(), second.project === 'alpha' ? 'readme alpha' : 'readme beta')
+      assert.equal(norm(opened.path), norm(picked.file!), `the click opened row ${index}'s file`)
+      assert.equal(opened.text.trim(), picked.project === 'alpha' ? 'readme alpha' : 'readme beta')
       n = (await notes(page)).length
       await focusPane(page, pane)
     }
