@@ -309,3 +309,5 @@ export function hasAll(screen: readonly string[], fragments: readonly string[]):
 
 /** The trust-folder dialog of a folder Claude has not met. */
 export const TRUST_DIALOG: readonly string[] = ['Quick safety check', 'Yes, I trust this folder', 'Enter to confirm']
+/** The trust dialog's row with the cursor on the answer that keeps Claude running. */
+export const TRUST_YES_SELECTED = /^\s*❯\s*Yes, I trust this folder/

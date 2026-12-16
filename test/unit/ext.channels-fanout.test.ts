@@ -568,7 +568,9 @@ describe('channels fan-out (H2)', () => {
     assert.equal(opened.channel.members[owner]!.by, 'desk')
     assert.equal(opened.channel.members[p]!.by, 'desk')
     assert.equal(opened.line.body, '#mesa1 nasceu com a mesa · owner: dentro-dono')
-    assert.ok((await inbox(p)).some((m) => m.room === 'mesa1' && /^você entrou em #mesa1 como «[^»]+» \(por a mesa\) · members: dentro-dono/.test(m.body)))
+    // A pane with no path inside that the desk brought in is told nothing, even queued: typed later, the notice would open a
+    // turn of its own next to its owner's brief (fanout.ts `joinNotices`). The owner, inside, is told.
+    assert.equal((await inbox(p)).some((m) => m.room === 'mesa1'), false, 'nothing of the desk channel queued for the pane without a path inside')
     await waitUntil(() => notes(owner).some((n) => /^você entrou em #mesa1 como «dentro-dono» \(por a mesa\)/.test(n.params!.content)), 60_000, 'the owner told')
     assert.deepEqual(await ch.desk.open('m1', { name: 'x', title: 'x', owner, panes: [] }), { ok: false, error: 'exists' })
     assert.deepEqual(await ch.close(USER, id), { ok: false, error: 'desk' }, 'never closed by hand')

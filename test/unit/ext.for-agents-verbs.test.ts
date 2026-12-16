@@ -70,6 +70,8 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   // The fake conductor's knobs and what it saw.
   const seen = { launch: [] as unknown[], boot: [] as string[], commands: [] as string[] }
   let detected: Detected = { state: 'idle' }
+  /** What the fake boot waits for before it ends (a first-open dialog being answered). */
+  let bootHold: Promise<void> | undefined
   let stopped = false
   let lastText: string | undefined
   let unregister: { dispose(): void }
@@ -87,7 +89,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
       { id: 'command', label: 'Comandos' }, { id: 'type', label: 'Digitar' }, { id: 'keys', label: 'Teclar' },
     ],
     launchArgs: (req) => { seen.launch.push(req); return { value: ['--model', req.model ?? ''], proven: req.effort === undefined } },
-    boot: async (ctx) => { seen.boot.push(ctx.target.paneId) },
+    boot: async (ctx) => { seen.boot.push(ctx.target.paneId); await bootHold },
     send: async (ctx, text) => { await ctx.write([{ data: text }, { data: '\r', waitMs: 20 }]); return { value: undefined, proven: true } },
     interrupt: async (ctx) => { await ctx.keys(['esc']); return { value: { stopped }, proven: true } },
     detect: async () => detected,
@@ -602,6 +604,30 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     await call(A, 'close', { guia: String(data(two).pane) }).catch(() => undefined)
     assert.equal(door.apiFor(EXT_ID, probe).objects.get<string>('pane', A, OBJECT_KEYS.lastDesk), 'cena', "lastUsed was written on the agent's pane object")
     await appSet('desk', 'casa', 'owner')
+  })
+
+  test('open with a brief: nothing is typed into the new pane while its boot runs; the brief goes first when the boot ends', async () => {
+    let endBoot!: () => void
+    bootHold = new Promise<void>((resolve) => { endBoot = resolve })
+    try {
+      const r = await call(A, 'open', { kind: 'soul', cwd: home, name: 'filha-boot', brief: 'tarefa-do-dono' })
+      assert.equal(r.isError, undefined, r.text)
+      const child = String(data(r).pane)
+      await waitUntil(() => screenOf(child).includes('READY'), 30_000, 'the new pane up')
+      // In the owner's desk (commanded, held) and idle: without the claim the door would type the brief now, into the dialog.
+      await sendMap(map([A, p1, p2, child], [K, p3]))
+      await waitUntil(() => seen.boot.includes(child), 10_000, 'the boot started')
+      await sleep(1500)
+      assert.equal(screenOf(child).includes('tarefa-do-dono'), false, 'nothing typed while the boot runs')
+      assert.equal(door.delivery.claimed(child), true, 'the delivery is claimed while the boot runs')
+      endBoot()
+      await waitUntil(() => screenOf(child).includes('tarefa-do-dono'), 30_000, 'the brief typed once the boot ended')
+      assert.match(screenOf(child), /de Atrium \(owner\)/)
+      await call(A, 'close', { guia: child }).catch(() => undefined)
+    } finally {
+      endBoot?.()
+      bootHold = undefined
+    }
   })
 
   test('ambiguous: a name that two panes share lists them', async () => {

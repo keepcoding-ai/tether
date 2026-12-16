@@ -1,7 +1,10 @@
 // `agents open`: a new pane in one of the owner's desks. It is born by `slots.create({ desk, onBehalfOf })`: the pane enters
 // inactive (it never takes the front) and, being in a desk of the owner, is commanded by inheritance with no data of its own.
 // The launch arguments come from the engine's conductor (`model` and `effort` included). The first-open dialogs are the conductor's
-// `boot`, run in the background: the verb does not wait for the agent to come up. `brief` is a `send` queued right after.
+// `boot`, run in the background: the verb does not wait for the agent to come up. While the boot runs, the pane's delivery is
+// claimed: a dialog (Claude's folder trust) shows no turn and no card to the door, so a queued message would be typed into the
+// dialog, its text lost and its Enter taken as the dialog's answer. `brief` is a `send` queued right after, and goes first once
+// the boot ends (the queue keeps its order).
 import { suggestFolder, suggestProfile } from '../../../../src/core/desk-habits.ts'
 import { slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { DeskMapDesk, SlotKind, SlotState } from '../../../../src/daemon/protocol.ts'
@@ -106,7 +109,11 @@ export const openVerb: VerbDef = {
     const target: ConductorTarget = { paneId, type: 'terminal', slot }
     const booter = conductorRegistry.pick(target, 'boot')
     if (booter) {
-      booter.boot!(buildContext(deps, owner, target)).catch((e: unknown) => deps.api.log(`boot de ${paneId} falhou: ${(e as Error).message}`))
+      const claim = deps.api.delivery.claim(paneId, 'abertura da guia (diálogos da primeira vez)')
+      booter.boot!(buildContext(deps, owner, target))
+        .catch((e: unknown) => deps.api.log(`boot de ${paneId} falhou: ${(e as Error).message}`))
+        // `true`: the boot may have answered a dialog, so the pane settles before the first delivery is typed.
+        .finally(() => claim.release(true))
     }
     if (brief) await deliverAsOwner(deps, caller, paneId, brief)
     return ok(`Guia ${slotTitle(slot)} aberta (${paneId}).`, { pane: paneId, state: slot.status, proven }, proven)

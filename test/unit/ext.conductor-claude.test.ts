@@ -39,6 +39,16 @@ const TRUST = [
   RULE, ' Accessing workspace:', ' \\work\\bench', '', ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source', " project, or work from your team). If not, take a moment to review what's in this folder first.",
   '', " Claude Code'll be able to read, edit, and execute files here.", '', ' Security guide', '', ' ❯ No, exit', '   Yes, I trust this folder', '', ' Enter to confirm · Esc to cancel',
 ]
+const TRUST_ON_YES = TRUST.map((r) => r.replace(' ❯ No, exit', '   No, exit').replace('   Yes, I trust', ' ❯ Yes, I trust'))
+// Claude Code 2.1.348 launched by `hands launch claude` (issue #83): the hands' line on top, the plugins warning, a lowercase footer.
+const TRUST_HANDS = [
+  'launch: claude with Agent on http://localhost:47781', RULE, ' Accessing workspace:', '', ' C:\\Users\\x\\work', '',
+  ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source',
+  " project, or work from your team). If not, take a moment to review what's in this folder first.", '',
+  " Claude Code'll be able to read, edit, and execute files here.", '', ' ⚠ This folder adds skills or plugins', '',
+  ' Files here can run code and change settings without asking. Security guide: https://code.claude.com/docs/en/security', '',
+  ' ❯ No, exit', '   Yes, I trust this folder', '', ' enter to confirm · esc to cancel',
+]
 const PASTED = [...HEAD, RULE, '❯ [Pasted text #1 +14 lines]', RULE, '  paste again to expand']
 
 // The box of Claude Code 2.1.337 at 100 columns (sonda of 05/12, captured headless): the text is 96 columns wide.
@@ -580,13 +590,30 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(claudeConductor.launchArgs!({ model: 'haiku', effort: 'low', cwd: 'x' }), { value: ['--model', 'haiku', '--effort', 'low'], proven: false })
   })
 
-  test('boot: answers the trust dialog once (down, 400 ms, enter) and ends at the prompt; with no dialog it sends no key', async () => {
-    const f = fakeCtx([TRUST, IDLE])
+  test('boot: takes the cursor to "Yes" and presses Enter only there, once, and ends at the prompt; with no dialog it sends no key', async () => {
+    const f = fakeCtx([TRUST, TRUST_ON_YES, IDLE])
     await claudeConductor.boot!(f.ctx)
-    assert.deepEqual(f.keys, [{ keys: ['down', 'enter'], gapMs: 400 }])
+    assert.deepEqual(f.keys, [{ keys: ['down'] }, { keys: ['enter'] }])
     const g = fakeCtx([IDLE])
     await claudeConductor.boot!(g.ctx)
     assert.deepEqual(g.keys, [])
+  })
+
+  test('boot: another key moved the cursor (to "Yes" first, or back to "No"): never an Enter on "No, exit"', async () => {
+    // Someone else already took the cursor to "Yes": only the Enter.
+    const f = fakeCtx([TRUST_ON_YES, IDLE])
+    await claudeConductor.boot!(f.ctx)
+    assert.deepEqual(f.keys, [{ keys: ['enter'] }])
+    // The boot's `down` crossed another `down` and the cursor wrapped back to "No": one more `down`, then the Enter on "Yes".
+    const g = fakeCtx([TRUST, TRUST, TRUST_ON_YES, IDLE])
+    await claudeConductor.boot!(g.ctx)
+    assert.deepEqual(g.keys, [{ keys: ['down'] }, { keys: ['down'] }, { keys: ['enter'] }])
+  })
+
+  test('boot: the trust dialog of Claude 2.1.348 under the hands (lowercase footer, the plugins warning) is answered', async () => {
+    const f = fakeCtx([TRUST_HANDS, TRUST_HANDS.map((r) => r.replace(' ❯ No, exit', '   No, exit').replace('   Yes, I trust', ' ❯ Yes, I trust')), IDLE])
+    await claudeConductor.boot!(f.ctx)
+    assert.deepEqual(f.keys, [{ keys: ['down'] }, { keys: ['enter'] }])
   })
 
   test('lastAnswer: the file of the pane that the Stop hook wrote; `at` is its ts', async () => {
