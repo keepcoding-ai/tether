@@ -424,6 +424,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-flip-b:hover { color: var(--fg); }
 .is-flip-b.on { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); font-weight: 600; }
 .is-flip-b:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-flip-b { position: relative; }
+.is-flip-n { min-width: 14px; padding: 0 4px; border-radius: 7px; background: color-mix(in srgb, var(--fg-dim) 22%, transparent); color: var(--fg); font-size: 10px; line-height: 14px; text-align: center; }
+.is-flip-d { width: 6px; height: 6px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
 @container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }
 .is-pane.is-flipped { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .is-pane.is-flipped > :is(.is-head, .is-strip) { flex: none; }

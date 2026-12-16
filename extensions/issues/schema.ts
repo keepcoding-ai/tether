@@ -238,7 +238,7 @@ export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 export const Summary = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
-  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, closedAt: At.optional(),
+  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */

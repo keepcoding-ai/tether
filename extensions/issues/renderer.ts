@@ -37,7 +37,9 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { RailBadge } from './renderer/rail-badge.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
-import { issueUrl, workflowUrl } from './rules.ts'
+import { createNewsMemory } from './renderer/news-memory.ts'
+import { hasNews } from './renderer/news-rules.ts'
+import { issueUrl, USER, workflowUrl } from './rules.ts'
 import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './renderer/agent-link.ts'
 import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
@@ -172,6 +174,8 @@ class WorkflowPaneShell implements IContentRenderer {
 export function activate(ui: TetherUi): Disposable[] {
   const client = new IssuesClient(ui.daemon)
   const watch = new TabWatch()
+  const news = createNewsMemory()
+  news.onDidChange((issue) => { watch.told(issue) })
   const live = new Map<string, IssuePane>()
   const asked = new Map<string, string | undefined>()
   client.start()
@@ -198,6 +202,8 @@ export function activate(ui: TetherUi): Disposable[] {
     agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
+    news,
+    channelMarks: channelEmbeds,
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
     headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows] as ContextMenuRow[], undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
@@ -642,7 +648,7 @@ export function activate(ui: TetherUi): Disposable[] {
       // The issue's menu has blocks of its own under the identity rows (to discuss | what is set on it): the core keeps the separators.
       keepsMenuSeparators: true,
       create: () => new IssuePaneShell(host, live, asked, openTabs) as unknown as IContentRenderer,
-      tab: issueTab({ summary: (id) => client.summary(id), view: (params, summary) => chipView(params, summary, channelEmbeds.list()), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
+      tab: issueTab({ summary: (id) => client.summary(id), view: (params, summary) => chipView(params, summary, channelEmbeds.list()), watch: (id, changed) => watch.watch(id, changed), news: (s) => hasNews(s, s && news.of(s.id), USER), close: (id) => { ui.panes.close(id) } }),
       has: (id) => live.has(id),
       focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },
       // The same acts as the header's ⋯. A tab whose content is not alive (not read yet) has only the link.

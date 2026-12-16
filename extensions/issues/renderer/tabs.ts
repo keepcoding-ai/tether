@@ -10,11 +10,14 @@ import { plural, tabCount, waitingPause } from './view-rules.ts'
 export const CLOSE_LABEL = 'Fechar painel'
 
 /** An issue's tab: the flag (the channel's icon while it shows the channel), the number and title (the pane's own title while the issue was not read) and, when anything waits for the person, how many. */
-export function issueTabView(title: string | undefined, summary: (Pick<Summary, 'withYou' | 'pause'> & Partial<Pick<Summary, 'number' | 'title'>>) | undefined, view: PaneView = 'issue'): PaneTabView {
+export function issueTabView(title: string | undefined, summary: (Pick<Summary, 'withYou' | 'pause'> & Partial<Pick<Summary, 'number' | 'title'>>) | undefined, view: PaneView = 'issue', news = false): PaneTabView {
   const count = summary ? tabCount(summary) : 0
   return {
     icon: view === 'channel' ? 'chats-circle' : 'flag', title: summary?.title === undefined ? paneTitle(title) : paneTitle(summary.title, summary.number),
-    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] } : {}),
+    ...(count > 0 || news ? { marks: [
+      ...(news ? [{ kind: 'unread' as const, tip: 'novidades desde a última vez que você viu' }] : []),
+      ...(count > 0 ? [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] : []),
+    ] } : {}),
   }
 }
 
@@ -34,7 +37,7 @@ export function issueTab(host: IssueTabHost): PaneTabSpec {
     describe: (pane) => {
       const issue = issueIdOf(pane.params, pane.id)
       const summary = issue ? host.summary(issue) : undefined
-      return issueTabView(pane.title, summary, host.view(pane.params, summary))
+      return issueTabView(pane.title, summary, host.view(pane.params, summary), host.news?.(summary) ?? false)
     },
     onDidChange: (id, changed) => {
       const issue = issueIdOf(undefined, id)
