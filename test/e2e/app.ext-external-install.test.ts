@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { writeDocExample } from '../doc-example.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
@@ -261,14 +262,17 @@ test('app external extension, by the screen alone: install, use, update, go back
     const countSaved = async (): Promise<void> => {
       const file = join(home, 'settings.json')
       const value = (): unknown => {
-        try { return ((JSON.parse(readFileSync(file, 'utf8')) as { extensions?: { contador?: { total?: unknown } } }).extensions?.contador)?.total } catch { return undefined }
+        try {
+          const { raw, value: tree } = parseSettings(readFileSync(file, 'utf8'))
+          return raw['extensions.contador.total'] ?? ((tree.extensions as { contador?: { total?: unknown } } | undefined)?.contador)?.total
+        } catch { return undefined }
       }
       for (let i = 0; i < 100 && value() !== 1; i++) await sleep(100)
       assert.equal(value(), 1, 'settings.json holds the count')
     }
     await screen(page)
     await page.evaluate(f => { window.__tether.proposeExtension(f) }, example)
-    await card.waitFor()
+    await page.locator('dialog[data-dialog="extension-install"]').waitFor()
     await choose(page, 'extension-install', 'install')
     await page.locator(COUNTER).waitFor()
     assert.deepEqual(run!.errors, [], 'no page errors before the restart that turns the example on')
