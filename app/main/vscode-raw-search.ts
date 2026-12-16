@@ -21,8 +21,9 @@
 //     used (VS Code stores only the row of the search that read the folder, which its first-match loop then always
 //     finds); the result is the same set of candidates, narrower;
 //   - a quoted query (exact match) never uses a row: its candidates are not a subset of the previous query's;
-//   - the candidates of a multi-word query are filtered per word (the scorer accepts the words in any order).
-import { fuzzyContains, type FuzzyScorerCache, type IItemAccessor, prepareQuery, compareItemsByFuzzyScore } from '../shared/vscode-fuzzy-scorer.ts'
+//   - the candidates of a multi-word query are filtered per word (the scorer accepts the words in any order);
+//   - sortResults hands top() only the label tiers that can reach the top N (labelTiers): same result, fewer full scores.
+import { fuzzyContains, type FuzzyScorerCache, type IItemAccessor, type IPreparedQuery, prepareQuery, compareItemsByFuzzyScore, scoreFuzzy, matchesPrefix, equalsIgnoreCase, isLinux } from '../shared/vscode-fuzzy-scorer.ts'
 import { sep } from 'node:path'
 
 // ---------- arraysFind.ts ----------
@@ -118,6 +119,73 @@ export class SearchCache<T extends RawFileMatch> {
     // exceeds config.maxResults.
     const query = prepareQuery(searchValue)
     const compare = (matchA: T, matchB: T) => compareItemsByFuzzyScore(matchA, matchB, query, true, accessor, this.scorerCache)
-    return top(results, compare, maxResults)
+    return top(labelTiers(results, query, maxResults, accessor) ?? results, compare, maxResults)
   }
+}
+
+// ---------- label tiers (not in VS Code) ----------
+
+/**
+ * Longest single-piece query for which the tiers below are provably separated. A label match scores
+ * LABEL_SCORE_THRESHOLD (1 << 16) + scoreFuzzy(label), a label prefix match LABEL_PREFIX_SCORE_THRESHOLD (1 << 17) + boost
+ * + scoreFuzzy(label), a path-only match scoreFuzzy(description + sep + label). scoreFuzzy gives the i-th query character
+ * (0-based) at most 1 (match) + 3i + 9 (run) + 1 (case) + 8 (start of word), so a query of L characters scores at most
+ * 19L + 1.5L(L - 1), which stays below 1 << 16 up to L = 202.
+ */
+const MAX_TIERED_QUERY_LENGTH = 200
+
+/**
+ * The candidates that can reach the top `maxResults` of compareItemsByFuzzyScore, in their original order, or undefined
+ * when every candidate must be scored. For a single-piece query without a path separator (preferLabelMatches in
+ * doScoreItemFuzzySingle) the comparator orders by tier first, strictly: 2 = path identity or label prefix match
+ * (score > 1 << 17), 1 = other label match (1 << 16 < score < 1 << 17), 0 = path-only match (score < 1 << 16). The tiers
+ * are computed with the scorer's own label test (scoreFuzzy on the label, matchesPrefix), which is cheap: the label is
+ * the basename. Tiers are kept from the top down until they hold `maxResults`; the rest can never enter the top N, and
+ * since top() keeps the stable order of the input among ties, dropping them changes neither the items nor their order.
+ */
+export function labelTiers<T>(results: readonly T[], query: IPreparedQuery, maxResults: number, accessor: IItemAccessor<T>): T[] | undefined {
+  const q = query.normalized
+  if (results.length <= maxResults || !q || (query.values && query.values.length > 1) || query.containsPathSeparator) return undefined
+  // scoreFuzzy indexes the lowercase query by the original's positions: a query whose length changes when lowered is left alone.
+  if (q.length > MAX_TIERED_QUERY_LENGTH || query.normalizedLowercase.length !== q.length) return undefined
+  const contiguous = query.expectContiguousMatch // sortResults scores with allowNonContiguousMatches = true
+  const label = (l: string): boolean => !!scoreFuzzy(l, q, query.normalizedLowercase, !contiguous)[0]
+  // 2 = top tier, 1 = label match, 0 = path-only (or no label), UNDECIDED = has a label, not in the top tier.
+  const UNDECIDED = 3
+  const tiers = new Uint8Array(results.length)
+  let prefix = 0
+  for (let i = 0; i < results.length; i++) {
+    const item = results[i]!
+    const l = accessor.getItemLabel(item)
+    if (!l) continue // scoreItemFuzzy: no label, no score
+    const path = accessor.getItemPath(item)
+    if ((path && (isLinux ? query.pathNormalized === path : equalsIgnoreCase(query.pathNormalized, path))) // PATH_IDENTITY_SCORE
+      || (matchesPrefix(q, l) && label(l))) {
+      tiers[i] = 2
+      prefix++
+    } else {
+      tiers[i] = UNDECIDED
+    }
+  }
+  // The other label matches are needed only when the top tier holds fewer than N. fuzzyContains is a necessary condition
+  // for a label score (the query has no path separator, the only characters considerAsEqual pairs beyond equality) and
+  // far cheaper than scoreFuzzy.
+  let labels = 0
+  if (prefix < maxResults) {
+    for (let i = 0; i < results.length; i++) {
+      if (tiers[i] !== UNDECIDED) continue
+      const l = accessor.getItemLabel(results[i]!)!
+      if (fuzzyContains(l, q) && label(l)) {
+        tiers[i] = 1
+        labels++
+      } else {
+        tiers[i] = 0
+      }
+    }
+  }
+  const floor = prefix >= maxResults ? 2 : prefix + labels >= maxResults ? 1 : 0
+  if (floor === 0) return undefined
+  const kept: T[] = []
+  for (let i = 0; i < results.length; i++) if (tiers[i] !== UNDECIDED && tiers[i]! >= floor) kept.push(results[i]!)
+  return kept
 }
