@@ -141,8 +141,8 @@ describe('the card', () => {
     assert.deepEqual(['d1', 'd2', 'd3', 'd4'].map((d) => card(d)[2]), ['espera aval', 'aprovada', 'devolvida', 'por entregar'])
     assert.equal(card('d1')[0], 'Entregas')
     assert.deepEqual([card('y1').slice(0, 3), card('y2')[2]], [['Suas tarefas', 'Conferir', 'feita'], 'por fazer'])
-    assert.deepEqual(card('r1').slice(0, 3), ['workflow', 'Teste antes de entregar', 'regra'])
-    assert.deepEqual(card('dev1').slice(0, 3), ['workflow', 'Pulei o teste', 'desvio'])
+    assert.deepEqual(card('r1').slice(0, 3), ['Workflow', 'Teste antes de entregar', 'regra'])
+    assert.deepEqual(card('dev1').slice(0, 3), ['Workflow', 'Pulei o teste', 'desvio'])
     assert.deepEqual(card('file:tela.png').slice(0, 3), ['Anexos', 'tela.png', 'imagem'])
     assert.ok(card('file:tela.png')[4] !== '', 'the file has its icon')
     assert.equal(card('file:notas.xyz')[2], 'arquivo')
@@ -172,7 +172,7 @@ describe('the live quote', () => {
     r.see(a); r.see(b)
     await tick()
     assert.deepEqual(r.reads, [12], 'one reading for both')
-    assert.equal(text(a), 'Ligar a faixa ao canalandando', 'the issue: its title and its moment')
+    assert.equal(text(a), '#12Ligar a faixa ao canalandando', 'the issue: its title and its moment')
     assert.equal(text(a), text(b))
   })
 
@@ -215,7 +215,7 @@ describe('the live quote', () => {
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p2')
     r.see(a); await tick()
-    assert.equal(text(a), 'Ligar a faixa ao canalPlanoEscrever o testefazendo')
+    assert.equal(text(a), '#12Ligar a faixa ao canalPlanoEscrever o testefazendo')
     r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'done', 'p1')] }))
     r.event('i_abc1234', summary())
     await tick()
@@ -338,7 +338,7 @@ describe('not found and failures', () => {
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p9')
     r.see(a); await tick()
-    assert.equal(text(a), 'Ligar a faixa ao canalPlanoItem retiradonão está mais na issue')
+    assert.equal(text(a), '#12Ligar a faixa ao canalPlanoItem retiradonão está mais na issue')
     assert.equal(a.dataset.state, 'gone')
     a.querySelector('button')!.fire('click', { stopPropagation: () => {} })
     assert.deepEqual(r.opened, [['i_abc1234', 'p9']])
@@ -457,8 +457,8 @@ describe('the card in the speech, per kind', () => {
     ['d3', 'Entregas', 'O menu', 'devolvida', ''],
     ['y1', 'Suas tarefas', 'Conferir', 'feita', ''],
     ['y2', 'Suas tarefas', 'Testar', 'por fazer', ''],
-    ['r1', 'workflow', 'Teste antes de entregar', 'regra', ''],
-    ['dev1', 'workflow', 'Pulei o teste', 'desvio', ''],
+    ['r1', 'Workflow', 'Teste antes de entregar', 'regra', ''],
+    ['dev1', 'Workflow', 'Pulei o teste', 'desvio', ''],
     ['file:tela.png', 'Anexos', 'tela.png', 'imagem', ''],
     ['v1', 'Visão', 'Abro de qualquer guia', 'sem entrega', ''],
   ]
@@ -468,6 +468,7 @@ describe('the card in the speech, per kind', () => {
       assert.deepEqual([part(s, '.is-cit-ti'), part(s, '.is-cit-pt'), part(s, '.is-cit-q'), part(s, '.is-cit-st'), s.querySelector('.is-cit-st')!.dataset.tone ?? ''],
         ['Ligar a faixa ao canal', want, words, state, tone])
       assert.equal(ico(s, '.is-cit-src'), 'flag')
+      assert.equal(part(s, '.is-cit-no'), '#12', 'the number comes before the title')
       assert.equal(s.querySelectorAll('button').length, item === 'q1' ? 2 : 1, 'one button; an open question has its act besides')
       s.querySelector('.is-cit')!.fire('click', { stopPropagation: () => {} })
       assert.deepEqual(r.opened, [['i_abc1234', item]])
@@ -484,6 +485,7 @@ describe('the card in the speech, per kind', () => {
     const { r, s } = await shown()
     assert.deepEqual([part(s, '.is-cite-ti'), part(s, '.is-cit-st'), s.querySelector('.is-cit-st')!.dataset.tone], ['Ligar a faixa ao canal', 'andando', 'good'])
     assert.equal(ico(s, '.is-cite'), 'flag')
+    assert.equal(part(s, '.is-cit-no'), '#12', 'the number comes before the title')
     s.querySelector('.is-cite')!.fire('click', { stopPropagation: () => {} })
     assert.deepEqual(r.opened, [['i_abc1234', undefined]])
   })

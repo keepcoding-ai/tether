@@ -1196,6 +1196,7 @@ export class IssuePane {
       strips: this.strips,
       onMenu: (id, at) => { this.acts?.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
+      who: (id, name) => ({ key: h.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
       bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),
       now: () => h.now(),
       folded: () => this.folds['s:workflow'] ?? false,

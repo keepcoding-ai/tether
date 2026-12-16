@@ -826,7 +826,7 @@ export class Acts implements RowActs {
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
       row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
-      row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Mostrar na pasta do sistema'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
@@ -878,7 +878,7 @@ export class Acts implements RowActs {
     return [
       'sep',
       ...agents.slice(0, AGENTS_IN_MENU).map((a): ActMenuRow => ({
-        id: `issues.discuss-agent:${a.id}`, icon: 'robot', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
+        id: `issues.discuss-agent:${a.id}`, icon: '', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
       })),
       ...(agents.length > AGENTS_IN_MENU ? [{ id: 'issues.discuss-agents', icon: 'magnifying-glass', label: 'Procurar um agente…', dynamic: true, run: () => { void this.pickTalker(item) } }] : []),
     ]
@@ -963,7 +963,7 @@ export class Acts implements RowActs {
       { id: 'issues.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
       ...(own.identity ?? []),
       ...this.talkRows(),
-      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
+      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', hint: 'volta a andar', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
       { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
       ...(own.set ?? []),
       ...submenu('issues.people', 'users', 'Pessoas', [
@@ -979,7 +979,7 @@ export class Acts implements RowActs {
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
-      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
+      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', hint: 'encerra', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
     ]
     return inBlocks(rows)
   }
@@ -1077,8 +1077,8 @@ export class Acts implements RowActs {
     if (s.closedAt !== undefined) return []
     const busy = this.running('pause')
     const rows: ActMenuRow[] = []
-    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy }))
-    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy }))
+    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', hint: 'ela para', run: () => { void this.pause('suspended') }, disabled: busy }))
+    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', hint: 'ela dorme', run: () => { void this.pause('hibernated') }, disabled: busy }))
     if (s.pause) rows.push(grouped({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy }))
     return rows
   }
@@ -1182,7 +1182,11 @@ export class Acts implements RowActs {
   }
 
   async unlinkChannel(): Promise<void> {
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, ''))
+    const done = await this.issueAct('channel', async () => {
+      await this.host.client.setChannel(this.host.issue, '')
+      return true
+    })
+    if (done && !this.disposed) this.host.say('Sem canal: associe ou crie quando quiser')
   }
 
   /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */

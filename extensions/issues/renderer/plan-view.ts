@@ -446,7 +446,7 @@ export class PlanAccordion {
       text.append(title, ...row.says.map(says))
     }
     if (row.why) text.append(el('span', 'pa-why', this.o.linkify(row.why)))
-    d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [el('span', 'pa-st', row.word)] : []))
+    d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [Object.assign(el('span', 'pa-st', row.word), { title: row.word })] : []))
   }
 
   // ---- gestures -----------------------------------------------------------------------------

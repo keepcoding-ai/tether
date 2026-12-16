@@ -213,6 +213,17 @@ describe('an event repaints only its row, in place', () => {
   })
 })
 
+describe('the state word of a deliverable still to come', () => {
+  test('says on hover that it is still to be delivered; the row keeps no title of its own', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
+    const r = await setup(scene)
+    const w = r.row(scene.items.deliverables[0]!.id).querySelector('.is-w')!
+    assert.ok(w.textContent.length > 0)
+    assert.equal(w.title, `${w.textContent}: ainda vai ser entregue`)
+  })
+})
+
 describe('a delivery\'s file', () => {
   const gesture = { button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
   const delivered = (file?: string): Scene => {

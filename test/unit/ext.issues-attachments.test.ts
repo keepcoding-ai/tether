@@ -274,19 +274,19 @@ describe('the attachments section on the tab', () => {
     assert.deepEqual(t.btn('r.md').title.split('\n').slice(1), ['Clique: espiar', 'Ctrl+clique: abrir em guia', 'Ctrl+Shift+clique: visualizar', 'botão do meio: abrir fora do tether'])
   })
 
-  test('the menu of the attachment: Espiar, Abrir em guia, Visualizar, Abrir fora do tether, Abrir a pasta, Tirar da issue (and no discuss or link: they come from outside)', () => {
+  test('the menu of the attachment: Abrir em guia, Espiar, Visualizar, Abrir fora do tether, Mostrar na pasta do sistema, Tirar da issue (and no discuss or link: they come from outside)', () => {
     const t = section()
     const rows = t.sec.rowsOf('r.md')
-    assert.deepEqual(rows.map((r) => (r === 'sep' ? r : r.label)), ['Espiar', 'Abrir em guia', 'Visualizar', 'Abrir fora do tether', 'Abrir a pasta', 'Tirar da issue'])
-    assert.deepEqual(rows.map((r) => (r === 'sep' ? '' : r.hint ?? '')), ['Clique', 'Ctrl+clique', 'Ctrl+Shift+clique', 'botão do meio', '', ''])
+    assert.deepEqual(rows.map((r) => (r === 'sep' ? r : r.label)), ['Abrir em guia', 'Espiar', 'Visualizar', 'Abrir fora do tether', 'Mostrar na pasta do sistema', 'Tirar da issue'])
+    assert.deepEqual(rows.map((r) => (r === 'sep' ? '' : r.hint ?? '')), ['Ctrl+clique', 'Clique', 'Ctrl+Shift+clique', 'botão do meio', '', ''])
     const zip = t.sec.rowsOf('a.zip')
-    assert.deepEqual(zip.map((r) => (r === 'sep' ? r : r.label)), ['Abrir fora do tether', 'Abrir a pasta', 'Tirar da issue'])
+    assert.deepEqual(zip.map((r) => (r === 'sep' ? r : r.label)), ['Abrir fora do tether', 'Mostrar na pasta do sistema', 'Tirar da issue'])
   })
 
   test('the menu rows ask the app for their own way', async () => {
     const t = section()
     for (const r of t.sec.rowsOf('r.md').slice(0, 4)) if (r !== 'sep') { r.run(); await flush() }
-    assert.deepEqual(t.opened.map((o) => o.how), ['peek', 'open', 'view', 'external'])
+    assert.deepEqual(t.opened.map((o) => o.how), ['open', 'peek', 'view', 'external'])
   })
 })
 
@@ -367,6 +367,16 @@ describe('the mark and the block of an attachment on its row', () => {
     assert.deepEqual(t.order(), ['a.md', 'b.md'])
     t.arrive([att('a.md', 3), att('b.md', 2)])
     assert.equal(t.sign('a.md') === null, true, 'the block was taken out: so is the sign')
+  })
+
+  test('the sign slot is the strip\'s first place on every row: with a block the sign fills it, without one the row has no sign and no has-blk, so the css keeps the slot', () => {
+    const t = withBlocks([blocked(att('a.md', 3)), att('b.md', 2)])
+    const strip = (n: string): FNode => t.row(n).children[t.row(n).children.length - 1]!
+    assert.equal(strip('a.md').children[0]!.className.includes('is-bs'), true)
+    assert.equal(t.row('a.md').className.includes('has-blk'), true)
+    assert.equal(strip('b.md').querySelectorAll('.is-bs').length, 0)
+    assert.equal(t.row('b.md').className.includes('has-blk'), false)
+    for (const n of ['a.md', 'b.md']) assert.equal(t.row(n).children[t.row(n).children.length - 2]!.className, 'is-at-by')
   })
 
   test('the menu has the rows of the block that an item has, in a block of their own; a first text is written and saved by the key of the file', async () => {

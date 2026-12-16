@@ -273,15 +273,15 @@ export class AttachSection {
     // A file with no preview has one way out of the tether (as the app's own link menu has no "Espiar" for it).
     const ways = hasPreview(name)
       ? [
-          way('issues.attach-peek', 'eye', 'Espiar', 'peek', 'Clique'),
           way('issues.attach-open', 'file', 'Abrir em guia', 'open', openHint(mac)),
+          way('issues.attach-peek', 'eye', 'Espiar', 'peek', 'Clique'),
           way('issues.attach-view', 'arrows-out', 'Visualizar', 'view', viewHint(mac)),
           way('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether', 'external', EXTERNAL_HINT),
         ]
       : [way('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether', 'external', 'Clique')]
     return inBlocks<ActMenuRow>([
       ...ways,
-      { id: 'issues.attach-folder', icon: 'folder-open', label: 'Abrir a pasta', run: () => { void this.folder() } },
+      { id: 'issues.attach-folder', icon: 'folder-open', label: 'Mostrar na pasta do sistema', run: () => { void this.folder() } },
       { id: 'issues.attach-out', icon: 'trash', label: 'Tirar da issue', run: () => { void this.out(name) }, danger: true },
       ...(this.p.blocks?.menuRows(attachmentItem(name)) ?? []),
     ])

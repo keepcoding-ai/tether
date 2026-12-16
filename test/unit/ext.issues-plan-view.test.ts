@@ -333,3 +333,11 @@ test('news: a row gaining news flashes once and keeps the flash when the mark is
   r.row('m').find('pa-ti')[0]!.fire('click')
   assert.equal(shown, 1)
 })
+
+test('the state word of a task says its state as title', () => {
+  const r = mount()
+  r.view.update(derivePlan([item('p0', undefined, 'blocked')]), [])
+  const w = r.root.find('pa-st')[0]!
+  assert.equal(w.nodes[0], 'travado')
+  assert.equal(w.title, 'travado')
+})

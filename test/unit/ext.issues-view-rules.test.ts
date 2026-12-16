@@ -207,6 +207,18 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(done.count, 0)
   })
 
+  test('counts beside the titles drop to 0 while the issue is paused, and stay when open', () => {
+    const scene = new Scene('M\n  a')
+    scene.ask('Qual escala?')
+    const doc = scene.document()
+    const counts = (d: IssueDocument): Array<number | undefined> => layoutOf(d).sections.filter((x) => x.key === 'needs' || x.key === 'deliv').map((x) => x.count)
+    assert.equal(counts(doc)[0], 1)
+    for (const kind of ['suspended', 'hibernated'] as const) {
+      const paused: IssueDocument = { ...doc, summary: { ...doc.summary, pause: { kind, by: 'x', byName: 'X', at: doc.summary.updatedAt } } }
+      assert.deepEqual(counts(paused).filter((n) => n !== 0), [], kind)
+    }
+  })
+
   test('a question row carries its why, so the person reads why it is asked', () => {
     const scene = new Scene('a')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', why: 'a obra muda com ela' }, s))
@@ -243,6 +255,21 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(next.tip, 'Como conferir: olhe')
     assert.equal(next.how, undefined)
     assert.equal(next.word, 'a fazer')
+  })
+
+  test('a redelivered one says who asked for the redo: "Você pediu: <nota>" for the person, the name for an agent', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.deliverables({ text: 'A', how: 'olhe' })
+    scene.deliver('d3')
+    const doc = scene.document()
+    const d = doc.deliverables.find((x) => x.id === 'd3')!
+    Object.assign(d, { round: 2, note: 'falta a guia estreita', decidedBy: PERSON.id })
+    const said = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.note : undefined }
+    const round = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.round : undefined }
+    assert.equal(said(), 'Você pediu: falta a guia estreita')
+    assert.equal(round(), '2ª vez')
+    Object.assign(d, { decidedBy: 'a9', decidedByName: 'Rita' })
+    assert.equal(said(), 'Rita pediu: falta a guia estreita')
   })
 
   test('deliverables: waiting, coming, returned, approved folded; the summary and the aside', () => {

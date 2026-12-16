@@ -5,6 +5,7 @@
 // No timer, no request of its own: the shared list is asked by the menu that needs it (workflow-acts.ts).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IssueDocument } from '../schema.ts'
+import { SECTION_TITLE } from '../words.ts'
 import type { IssueBar } from './issue-pane.ts'
 import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
@@ -32,6 +33,8 @@ export interface WfSectionPorts {
   changedBy?(): Promise<WfTaker | undefined>
   /** A line for what was refused or not needed. */
   say(text: string | undefined): void
+  /** The identity badge of the agent who deviated (`key`: what it shows now, so the row is redone when that changes), as the rest of the issue draws an agent. */
+  who(id: string, name: string): { key: string; build(): HTMLElement }
   /** The model's name in the origin line was pressed: opens that shared workflow's tab (a link only opens). */
   openModel(id: string): void
 }
@@ -43,7 +46,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
-type Line = RuleLine | DevLine
+/** A deviation row also knows who made it: its badge is drawn before the words. */
+type DevRow = DevLine & { by: string; byName: string }
+type Line = RuleLine | DevRow
 /** Somebody changed the rules while the person wrote: what they say now, who did it (undefined: not known yet), and whether she reads them. */
 interface Taken { now: string; who: WfTaker | 'nobody' | undefined; seen: boolean }
 interface Edit { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; see: HTMLButtonElement; cancel: HTMLButtonElement; taken: HTMLElement; note: HTMLElement; base: string; busy: boolean; was?: Taken | undefined }
@@ -215,7 +220,10 @@ export class WorkflowSection {
 
   private lines(doc: IssueDocument): Line[] {
     const now = this.p.now()
-    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d) => devLine(d, now))]
+    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d): DevRow => {
+      const l = devLine(d, now)
+      return { ...l, by: d.by, byName: d.byName, sig: `${l.sig}|${d.by}|${this.p.who(d.by, d.byName).key}` }
+    })]
   }
 
   private paint(): void {
@@ -231,9 +239,10 @@ export class WorkflowSection {
     if (sig === this.drawn) return
     this.drawn = sig
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'workflow'), make('span', 'is-fh-n', headCount(doc)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.workflow), make('span', 'is-fh-n', headCount(doc)))
     this.from.hidden = origin === undefined || shut
-    this.from.replaceChildren(...(origin ?? []).map((o) => {
+    const words = make('span', 'is-wf-fw')
+    words.append(...(origin ?? []).map((o) => {
       if (o.workflow === undefined) return document.createTextNode(o.text)
       const link = make('button', 'is-wf-model', o.text)
       link.type = 'button'
@@ -241,7 +250,9 @@ export class WorkflowSection {
       link.title = 'Abrir o workflow compartilhado'
       return link
     }))
+    this.from.replaceChildren(icon('list-checks'), words)
     this.body.hidden = shut
+    this.body.setAttribute('role', 'list')
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     if (this.edit) { this.rows.clear(); this.body.replaceChildren(this.edit.box); return }
     const keep = new Set<string>()
@@ -273,6 +284,7 @@ export class WorkflowSection {
     this.p.strips.update(strip, l.id)
     for (const c of [...el.childNodes]) { const d = (c as HTMLElement).dataset; if (d?.own === undefined && d?.block === undefined) c.remove() }
     el.dataset.k = l.kind === 'rule' ? 'rule' : 'dev'
+    el.setAttribute('role', 'listitem')
     const out: Node[] = []
     if (l.kind === 'rule') {
       const t = make('span', 'is-ti')
@@ -283,7 +295,10 @@ export class WorkflowSection {
       text.append(this.p.linkify(l.text))
       const why = make('span', 'is-p is-dv-why')
       why.append('Porque: ', this.p.linkify(l.why))
-      out.push(make('small', 'is-dv-h', l.head), text, why)
+      // The badge stands for the name: the head's words go on after it ("fez diferente, <quando>").
+      const head = make('small', 'is-dv-h')
+      head.append(this.p.who(l.by, l.byName).build(), l.head.startsWith(l.byName) ? l.head.slice(l.byName.length) : ` ${l.head}`)
+      out.push(head, text, why)
     }
     const stop = [...el.childNodes].find((c) => (c as HTMLElement).dataset?.own !== undefined) ?? strip
     for (const n of out) el.insertBefore(n, stop)

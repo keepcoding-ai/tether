@@ -687,7 +687,12 @@ export class Sections implements SectionsPort {
         } else {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
-          if (view.word) out.push(make('span', 'is-w', view.word))
+          if (view.word) {
+            const w = make('span', 'is-w', view.word)
+            // Still to come (not waiting, approved or returned): the word says so on hover, as in the drawing.
+            if (view.state !== 'approved' && view.state !== 'waiting' && view.state !== 'returned') w.title = `${view.word}: ainda vai ser entregue`
+            out.push(w)
+          }
         }
         break
       case 'yours':

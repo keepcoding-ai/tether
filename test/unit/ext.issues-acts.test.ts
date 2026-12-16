@@ -261,6 +261,10 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
       'issues.mine', 'group:Dormir', 'issues.suspend', 'issues.hibernate', 'group:Pasta e link', 'issues.copy-link', 'issues.activity', '-', 'issues.close',
     ])
 
+    assert.equal(r.menuRow('issues.suspend').hint, 'ela para')
+    assert.equal(r.menuRow('issues.hibernate').hint, 'ela dorme')
+    assert.equal(r.menuRow('issues.close').hint, 'encerra')
+
     r.picked.push({ value: 'Planta nova' })
     r.menuRow('issues.rename').run()
     await tick()
@@ -308,6 +312,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     assert.deepEqual(r.daemon.calls, [{ name: 'reopen', args: { issue: ISSUE_ID } }])
     more(r)
     assert.ok(r.menuIds().includes('issues.reopen'))
+    assert.equal(r.menuRow('issues.reopen').hint, 'volta a andar')
     assert.ok(!r.menuIds().includes('issues.close') && !r.menuIds().includes('issues.mine'))
   })
 

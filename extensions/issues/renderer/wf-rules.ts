@@ -45,7 +45,7 @@ export function devLine(d: Deviation, now: number): DevLine {
 }
 
 /**
- * Where the rules came from, in words: "modelo X e Y. Mudou aqui: 2 regras a mais, 1 a menos". A model that is no shared workflow
+ * Where the rules came from, in words: "modelo X e Y. Mudou aqui: 2 regras a mais, 1 a menos"; nothing changed, only "modelo X" (the drawing says no more). A model that is no shared workflow
  * any more reads "X, já apagado". Undefined for an issue whose rules were written by hand.
  */
 export function originWords(doc: WfDoc): string | undefined {
@@ -72,7 +72,7 @@ export function originParts(doc: WfDoc): OriginPart[] | undefined {
     if (i > 0) out.push({ text: i === names.length - 1 ? ' e ' : ', ' })
     out.push(linkable ? { text: name, workflow: ids[i]! } : { text: name })
   })
-  out.push({ text: `${doc.modelGone === true ? ', já apagado' : ''}. ${changes.length > 0 ? `Mudou aqui: ${changes.join(', ')}` : 'Igual ao modelo'}` })
+  out.push({ text: `${doc.modelGone === true ? ', já apagado' : ''}${changes.length > 0 ? `. Mudou aqui: ${changes.join(', ')}` : ''}` })
   return out
 }
 

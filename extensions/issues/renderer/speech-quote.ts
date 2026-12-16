@@ -302,11 +302,11 @@ export class SpeechQuotes implements LinkBitProvider {
     if (item) b.dataset.item = item
     if (view.kind === 'issue') {
       b.className = 'is-cite'
-      b.append(this.env.icon('flag'), this.span('is-cite-ti', view.text), this.stateOf(view))
+      b.append(this.env.icon('flag'), this.span('is-cit-no', view.no), this.span('is-cite-ti', view.text), this.stateOf(view))
     } else {
       b.className = view.gone ? 'is-cit is-cit-old' : 'is-cit'
       b.append(
-        this.span('is-cit-src', this.env.icon('flag'), this.span('is-cit-ti', view.title), this.span('is-cit-pt', view.part)),
+        this.span('is-cit-src', this.env.icon('flag'), this.span('is-cit-no', view.no), this.span('is-cit-ti', view.title), this.span('is-cit-pt', view.part)),
         this.span('is-cit-q', view.text),
         this.stateOf(view),
       )

@@ -54,7 +54,7 @@ export const PlanItem = z.object({
 
 export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean() }).strict()
 
-/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery; the older ones stay in the activity. */
+/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
 export const Deliverable = z.object({
   id: DeliverableId, ...common,
   how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),

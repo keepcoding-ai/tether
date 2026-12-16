@@ -247,6 +247,7 @@ describe('where the citation goes', () => {
     press(rowOf(r, q)!, 'issues.discuss-other')
     assert.deepEqual(r.menuIds().filter((id) => id.startsWith('issues.discuss-agent')), ['issues.discuss-agent:a1', 'issues.discuss-agent:b1', 'issues.discuss-agent:k2'])
     assert.deepEqual([r.menuRow('issues.discuss-agent:a1').hint, r.menuRow('issues.discuss-agent:b1').hint, r.menuRow('issues.discuss-agent:b1').agent], ['dono', undefined, 'b1'])
+    assert.deepEqual([r.menuRow('issues.discuss-agent:a1').icon, r.menuRow('issues.discuss-agent:b1').icon], ['', ''], 'the agent badge stands where the generic robot did')
     for (const [answer, told, words] of [
       ['fecha assim', { state: 'inside' }, 'bia recebeu'], ['', { state: 'queued' }, 'bia recebe assim que puder ouvir'], ['x', { state: 'typed', unsent: true }, 'Ficou escrito na caixa de bia, sem enviar: aperte Enter lá'],
     ] as const) {

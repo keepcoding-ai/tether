@@ -340,12 +340,14 @@ describe('the issue tab and its channel', () => {
     r.menuRow('issues.channel-unlink').run()
     await tick()
     assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: '' }])
+    assert.deepEqual(r.said, ['Sem canal: associe ou crie quando quiser'])
     const bad = await setupActs(tied())
     bad.daemon.handler = () => { throw Object.assign(new Error('o tetherd recusou'), { code: 'bad-arg' }) }
     open(bad)
     bad.menuRow('issues.channel-unlink').run()
     await tick()
     assert.match(bad.el.querySelector('.is-ne-t')?.textContent ?? '', /ligar a issue ao canal.*o tetherd recusou/)
+    assert.deepEqual(bad.said, [])
   })
 
   test('creating makes a channel named after the issue, then ties the issue to it; a refused name creates no link', async () => {

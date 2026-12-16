@@ -148,7 +148,9 @@ export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how
       ...(args.topics === undefined ? {} : { why: longText(linkWhy(was.why, { topics: args.topics }), 'why') }),
       state: 'delivered', round: was.state === 'returned' ? was.round + 1 : was.round,
       deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName,
-      note: undefined, decidedAt: undefined, decidedBy: undefined, decidedByName: undefined,
+      // A returned one keeps who asked and what (note, decidedBy*) for the redelivery to quote; only the date starts again.
+      decidedAt: undefined,
+      ...(was.state === 'returned' ? {} : { note: undefined, decidedBy: undefined, decidedByName: undefined }),
     })
     if (was.state === 'returned') finishRework(d, id)
   }
@@ -181,7 +183,7 @@ export function approve(doc: ItemsDoc, args: { items: readonly string[]; said?: 
   for (const id of new Set(args.items)) {
     const was = itemAt(d, 'deliverables', id)
     if (was.state !== 'delivered') throw wrongState(was)
-    patchItem(d, 'deliverables', id, { state: 'approved', decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
+    patchItem(d, 'deliverables', id, { state: 'approved', note: undefined, decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
     record(d, 'approve', `aprovou ${quoted(was.text)}${said}`, id)
   }
   return commit(d)
