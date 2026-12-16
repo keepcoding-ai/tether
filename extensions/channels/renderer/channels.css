@@ -207,7 +207,9 @@
 .ch-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say-error { font-size: 12px; color: var(--fg-dim); border-left: 3px solid var(--fg-dim); padding: 2px 8px; }
 .ch-say-error[hidden] { display: none; }
-.ch-say-hint kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
+/* The keys of the box, one line under it, in every conversation and every width (it wraps when short of room). */
+.ch-say-keys { font-size: 11px; line-height: 1.5; color: var(--fg-dim); }
+.ch-say-hint kbd, .ch-say-keys kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
@@ -279,7 +281,7 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-say[hidden], .ch-say-to[hidden] { display: none; }
 /* The box before anyone hears: dimmed, field and send button off. */
 .ch-say.off .ch-field { opacity: .6; cursor: not-allowed; }
-.ch-say.off .ch-say-hint { visibility: hidden; }
+.ch-say.off .ch-say-hint, .ch-say.off .ch-say-keys { visibility: hidden; }
 .ch-l2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding-left: 23px; min-height: 20px; }
 .ch-state { font-size: 11px; color: var(--fg-dim); }
 .ch-state[data-tone="on"]::before, .ch-state[data-tone="wait"]::before, .ch-state[data-tone="off"]::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--fg-dim); }
