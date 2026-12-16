@@ -35,6 +35,7 @@ import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
+import { activeDeskOf, activeDeskSender } from '../shared/active-desk.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
@@ -157,6 +158,7 @@ import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type LinkOrig
 import { linkElement } from './link-element.ts'
 import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
+import { createLinkBits } from './link-bits.ts'
 import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, normalizePlainClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
@@ -1664,19 +1666,29 @@ function popupEscPlace(target: EventTarget | null): PopupEscInput['at'] {
   return el.closest('.xterm, input, textarea, select, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .cm-editor') ? 'content' : 'chrome'
 }
 
+/**
+ * Makes `panel` the active one of its group. Already active there, only its group is activated: dockview's setActive on the active
+ * panel takes its content out of the DOM and puts it back, and Chromium resets the scroll of everything inside it to the top.
+ */
+function activateKeepingScroll(panel: IDockviewPanel | undefined): void {
+  if (!panel) return
+  if (panel.group.activePanel === panel) panel.group.api.setActive()
+  else panel.api.setActive()
+}
+
 /** Shows a place again. Unlike revealPane, it never starts an ended agent. */
 function goBackTo(to: Destination): void {
   if (to.pane !== undefined && peekCard?.paneId === to.pane) peekCard.close({ restoreFocus: false })
   setFocusedPad(undefined)
   if (to.desk !== desks.activeDeskId) desks.switchTo(to.desk)
-  if (to.deskPane !== undefined) desks.getPanel(to.deskPane)?.api.setActive()
+  if (to.deskPane !== undefined) activateKeepingScroll(desks.getPanel(to.deskPane))
   const pane = to.pane
   if (pane === undefined) return
   const pad = to.in === 'pad' ? framePadOf(pane) : undefined
   if (pad) {
     sidebars?.render() // a panel pad shows the pane that just became active
     sidebars?.open(pad.padId, false)
-    pad.desk.getPanel(pane)?.api.setActive()
+    activateKeepingScroll(pad.desk.getPanel(pane))
     setFocusedPad(pad)
   }
   // After the frames the desk switch asked for: this focus is the last one.
@@ -1695,6 +1707,9 @@ function renderSystemPills(): void {
   }))
 }
 
+/** Tells main the active desk, only when it changed (a reloaded page has sent nothing yet, so it sends once). */
+const pushActiveDesk = activeDeskSender(desk => window.tether.setActiveDesk(desk))
+
 function renderStrip(): void {
   if (!strip || !desks) return
   strip.render(desks.desks, desks.activeDeskId, deskMarkOf)
@@ -1706,6 +1721,8 @@ function renderStrip(): void {
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
   const line = tinted ? deskTokensOf(tinted, !active).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
+  // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
+  pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
@@ -6000,13 +6017,18 @@ function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOr
 setLinkMenuHandler(showLinkMenuAt)
 installMonacoLinks()
 
+/** The extensions' bits in a text to read (`ui.links.provideBits`): the issues' quote of `issue#12`, a workflow's chip (link-bits.ts). */
+const linkBits = createLinkBits()
 /** `ui.links.linkify`: links in a text to read, over the one link element; paths asked once per text while fresh (linkify-dom.ts). */
 const linkifyText = createLinkify({
+  bits: linkBits,
   element: linkElement,
   resolve: cachedPathResolver(candidate => window.tether.resolveTerminalLink(undefined, [candidate]).catch(() => null)),
   channels: () => channelRefs(),
   os: /Windows/.test(navigator.userAgent) ? 'windows' : 'posix',
 })
+// The corner card reads its texts as every surface does: a link, an issue, a pane or a file in a notice is said and opened the same way.
+askCarousel().setLinkify(text => linkifyText(text, { plainOpens: true }))
 
 // ---------- opening a file ----------
 // Ctrl+P (the quick-open extension), a terminal link and the extensions' "abrir o arquivo-fonte" open a file through the
@@ -7898,6 +7920,9 @@ function activateRendererExtensions(): void {
         showMenu: (x, y, target, origin) => showLinkMenu(x, y, target, origin),
         provideChannels: source => add(toDisposable(setChannelSource(source).dispose)),
         linkify: (text, opts) => linkifyText(text, opts),
+        provideBits: provider => add(toDisposable(linkBits.provide(provider).dispose)),
+        findBits: text => linkBits.find(text),
+        drawBit: (token, slot) => linkBits.draw(token, slot),
         registerKind: (kind, handler) => add(toDisposable(registerLinkKind(kind, handler).dispose)),
         provideBridge: source => add(toDisposable(setBridgeOpener(source).dispose)),
         provideBrowser: source => add(toDisposable(setBrowserOpener(source).dispose)),

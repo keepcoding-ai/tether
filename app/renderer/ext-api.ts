@@ -28,6 +28,7 @@ import type { LinkTarget, RegisteredLinkKind } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
 import type { LinkKindHandler } from './link-kinds.ts'
 import type { LinkifyOptions } from './linkify-dom.ts'
+import type { LinkBitProvider } from './link-bits.ts'
 import type { ChannelSource } from './channel-links.ts'
 import type { LinkElementOptions } from './link-element.ts'
 import type { BrowserOpener } from './link-menu.ts'
@@ -1232,6 +1233,15 @@ export interface TetherUi {
      * returned: each is swapped in place. The pure rule is app/shared/linkify.ts.
      */
     linkify(text: string, opts?: LinkifyOptions): DocumentFragment
+    /**
+     * An extension draws a rich bit in every text to read, in place of a bare token or link (the issues' quote of `issue#12`):
+     * `linkify` asks the providers first, and so do a channel's speech and the corner card. See link-bits.ts.
+     */
+    provideBits(provider: LinkBitProvider): IDisposable
+    /** The places of the extensions' bits in a plain text (for a surface that draws its text itself, a channel's speech). */
+    findBits(text: string): ReadonlyArray<{ start: number; end: number }>
+    /** The first provider that claims `token` draws it into `slot`; false when none does. */
+    drawBit(token: string, slot: HTMLElement): boolean
     /**
      * An extension declares how a kind of target it serves (an effort, `e_…`) opens, previews and reads: the core's opener,
      * menu and link element then serve it. With nothing registered such a link is plain text (an issue's, followed from the OS or a

@@ -33,14 +33,8 @@ export interface ComposerOptions {
   send(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void>
   /** Attaching files (A1): the clip and pasting. Absent: neither. */
   attach?: AttachDeps
-  /** The clip sits beside "Enquete" instead of at the start of the row. */
-  clipNearPoll?: boolean
   /**
-   * The app's box: one line that grows with its text (to `FIELD_MAX`), the "+" (files) at the left, the emoji and the round send button at the right, the poll in a bar below. Absent (the remote): the row of visible buttons.
-   */
-  compact?: boolean
-  /**
-   * The app's menu for the compact box (compose-menu.ts): the "+" opens it (files, emoji, poll) and its pins stand on the "para" row,
+   * The app's menu for the box (compose-menu.ts): the "+" opens it (files, emoji, poll) and its pins stand on the "para" row,
    * Emoji and Enquete by default. `bar` is the host's action bar, `open` its menu on the box's surface without the strip. Absent: the
    * "+" is the clip, the emoji sits in the box and "Enquete" in a bar below.
    */
@@ -121,9 +115,20 @@ export const SAY_PLACEHOLDER_QUOTE = 'O que você quer dizer sobre isso?'
 export const SAY_PLACEHOLDER = { on: 'Escreva para o canal…', off: 'Escreva para o canal… ninguém ouve ainda' } as const
 /** The field's accessible name, and what is announced when it goes off (a disabled field cannot take the focus to say it itself). */
 export const SAY_LABEL = { on: 'Mensagem para o canal', off: 'Mensagem para o canal, desligada: ninguém ouve ainda' } as const
-/** The compact field's height: one line, and the most it grows to before it scrolls inside. */
-/** The field's placeholder in a broadcast. */
-export const BROADCAST_PLACEHOLDER = 'Escreva para o alvo…'
+
+/** The box's words by whom it speaks to: the channel ("o canal") or, in a conversation of two, the other one by name. */
+export function sayWords(to: string | undefined): { placeholder: { on: string; off: string; files: string }; label: { on: string; off: string } } {
+  if (to === undefined) return { placeholder: { ...SAY_PLACEHOLDER, files: SAY_PLACEHOLDER_FILES }, label: SAY_LABEL }
+  return {
+    placeholder: { on: `Escreva para ${to}…`, off: `Escreva para ${to}… ninguém ouve ainda`, files: `Escreva para ${to}… (opcional com anexo)` },
+    label: { on: `Mensagem para ${to}`, off: `Mensagem para ${to}, desligada: ninguém ouve ainda` },
+  }
+}
+/** The field's placeholder: one box for every room (a broadcast's too); only a conversation of two has words of its own (sayWords). */
+export function placeholderOf(words: ReturnType<typeof sayWords>, s: { enabled: boolean; quoting: boolean; files: boolean }): string {
+  return !s.enabled ? words.placeholder.off : s.quoting ? SAY_PLACEHOLDER_QUOTE : s.files ? words.placeholder.files : words.placeholder.on
+}
+/** The field's height: one line, and the most it grows to before it scrolls inside. */
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
 export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
@@ -150,6 +155,10 @@ export interface Composer {
   setIdentities(list: readonly (Identity | undefined)[]): void
   /** How many members hear the channel: with none the box is off (its draft is kept), with one or more it is on. */
   setAudience(n: number): void
+  /** The one the box speaks to, by name, in a conversation of two (the placeholder and the label say it). Undefined: the channel. */
+  setPartner(name: string | undefined): void
+  /** Whether the conversation has recipients to choose ("para [todos]"). Off (a conversation of two): the row leaves, its pins stay. */
+  setAddressing(on: boolean): void
   /**
    * A reserved conversation lasts: a band over the box says who hears, with "Encerrar" (`end`). Undefined takes it away. The
    * same text twice touches nothing.
@@ -306,32 +315,35 @@ function caretPlace(field: HTMLTextAreaElement): CaretPlace {
 }
 
 export function createComposer(opts: ComposerOptions): Composer {
-  const compact = opts.compact === true
   const work = opts.work ?? new WorkLog()
-  const element = el('div', compact ? 'ch-say mn' : 'ch-say')
+  const element = el('div', 'ch-say mn')
   const head = el('div', 'ch-say-to')
   const pick = createSelect({ label: 'Destinatário', className: 'ch-dsel', rows: [], value: '' })
   const field = el('textarea', 'ch-field')
-  field.rows = compact ? 1 : 2
-  field.placeholder = SAY_PLACEHOLDER.on
-  field.setAttribute('aria-label', SAY_LABEL.on)
+  field.rows = 1
+  /** The words of the box: for the channel until the view says whom a conversation of two speaks to (`setPartner`). */
+  let partner: string | undefined
+  /** The conversation has someone to choose among ("para"); off, only the pieces it has are drawn. */
+  let addressing = true
+  let words = sayWords(undefined)
+  field.placeholder = words.placeholder.on
+  field.setAttribute('aria-label', words.label.on)
   // Always there (a live region must exist before its text changes); empty while the box is on. Visually hidden: the placeholder says it to the eyes.
   const note = el('div', 'ch-sr')
   note.setAttribute('role', 'status')
   const error = el('div', 'ch-say-error')
   error.setAttribute('role', 'alert')
   error.hidden = true
-  const row = el('div', 'ch-say-row')
-  const hint = el('span', 'ch-say-hint')
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
-  hint.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
   pendHint.hidden = true
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
-  if (compact) { sendBtn.classList.add('round'); sendBtn.setAttribute('aria-label', 'Enviar'); sendBtn.append(glyph('arrow-up')) } else sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
+  sendBtn.classList.add('round')
+  sendBtn.setAttribute('aria-label', 'Enviar')
+  sendBtn.append(glyph('arrow-up'))
   const paraWord = el('span', 'ch-say-para', 'para ')
   head.append(paraWord, pick.element)
   // The poll: a button next to "Enviar" and the form pinned above the whole box. The box and its draft are not touched by it.
@@ -380,19 +392,17 @@ export function createComposer(opts: ComposerOptions): Composer {
       opts.changed?.()
     },
   }) : undefined
-  // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
-  const clipNearPoll = opts.clipNearPoll === true
   // The app's box: "+" (the clip itself: it opens the file picker; with the menu there is none), the field, the emoji and the round send button on one line; "Enquete" in a bar below.
   const inline = el('div', 'ch-say-in')
   const bar = el('div', 'ch-say-bar')
   let sizeRo: ResizeObserver | undefined
   // The app's menu: the "+" opens it, the "para" row carries its pins (the menu's strip). Built after the state it reads (below).
-  const menued = compact && opts.menu !== undefined
+  const menued = opts.menu !== undefined
   let pinBar: HostBar | undefined
   if (menued) {
     inline.append(field, sendBtn)
     field.title = FIELD_HINT
-  } else if (compact) {
+  } else {
     clipBtn.classList.add('ch-plus')
     clipBtn.replaceChildren(glyph('plus'))
     emojiBtn.classList.add('ch-emoji-in')
@@ -400,7 +410,6 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (opts.poll) bar.append(pollBtn)
     field.title = FIELD_HINT
   }
-  if (!compact) row.append(...(box && !clipNearPoll ? [clipBtn] : []), emojiBtn, hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
   const listId = `ch-mention-${++composerSeq}`
   const list = el('ul', 'ch-mention-list')
@@ -447,7 +456,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll && !menued ? [bar] : [])] : [field]), pendHint, note, error, ...(compact ? [] : [row]), list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -502,11 +511,18 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (a?.done && picked() === a.set) setPicked(a.before)
   }
 
+  /** The "para" and its list stand while the conversation addresses and no broadcast row takes their place. */
+  const toShown = (): boolean => addressing && targetRow === undefined
+  const paintTo = (): void => {
+    paraWord.hidden = !toShown()
+    pick.element.hidden = !toShown()
+    paintEdit()
+  }
   const paintEdit = (): void => {
     editBar.hidden = editing === undefined
     editWho.textContent = editing ? AMEND_TEXT.editing(editing.seq) : ''
     editBar.title = editing ? AMEND_TEXT.editingAria(editing.seq) : ''
-    head.hidden = editing !== undefined || !enabled
+    head.hidden = editing !== undefined || !enabled || !(menued || toShown())
     element.classList.toggle('editing', editing !== undefined)
     pollBtn.disabled = !enabled || editing !== undefined
     clipBtn.disabled = !enabled || editing !== undefined
@@ -516,7 +532,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     const sig = `${enabled}|${editing !== undefined}`
     if (pinBar && sig !== pinSig) { pinSig = sig; pinBar.refresh() }
     // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
-    if (compact) sendBtn.setAttribute('aria-label', editing ? 'Salvar' : 'Enviar'); else sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
+    sendBtn.setAttribute('aria-label', editing ? 'Salvar' : 'Enviar')
   }
   /** Ends the edit: the box gets back its text and the speech it answered. Nothing is told (the caller does). */
   const leaveEdit = (): void => {
@@ -536,12 +552,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** The quote's card: its source (the flag, the record's title and the part of it), the words and the state's word. */
   const paintCite = (card: QuoteCard | undefined, text: string): void => {
     replyBar.classList.toggle('cite', card !== undefined)
-    if (compact) {
-      // The card stands in the same box as the words, over them; the one-line answer stays over the head.
-      inline.classList.toggle('cited', card !== undefined)
-      const place = card ? inline : element
-      if (replyBar.parentNode !== place) place.insertBefore(replyBar, card ? inline.firstChild : editBar)
-    }
+    // The card stands in the same box as the words, over them; the one-line answer stays over the head.
+    inline.classList.toggle('cited', card !== undefined)
+    const place = card ? inline : element
+    if (replyBar.parentNode !== place) place.insertBefore(replyBar, card ? inline.firstChild : editBar)
     if (!card) { cite?.remove(); return }
     if (!cite) cite = el('span', 'ch-cite')
     const src = el('span', 'ch-cite-src')
@@ -552,7 +566,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (cite.parentNode !== replyBar) replyBar.insertBefore(cite, replyX)
   }
   const paintPlaceholder = (): void => {
-    field.placeholder = !enabled ? SAY_PLACEHOLDER.off : quoting ? SAY_PLACEHOLDER_QUOTE : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : targetRow ? BROADCAST_PLACEHOLDER : SAY_PLACEHOLDER.on
+    field.placeholder = placeholderOf(words, { enabled, quoting: quoting !== undefined, files: box !== undefined && box.count() > 0 })
   }
 
   const paintReply = (): void => {
@@ -566,7 +580,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (replyX.title !== drop) { replyX.title = drop; replyX.setAttribute('aria-label', drop) }
     paintPlaceholder()
     // A quote alone is something to send: the round button follows it.
-    if (compact && !busy) sendBtn.disabled = !enabled || emptySend()
+    if (!busy) sendBtn.disabled = !enabled || emptySend()
     replySnip.textContent = snip !== '' ? ` · ${snip}` : ''
     replyBar.title = replying ? REF_TEXT.replyingAria(replying) : quoting ? REF_TEXT.quotingAria(quoting) : ''
     if (replying) replyBar.dataset.seq = String(replying.seq)
@@ -587,11 +601,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
-  /** The compact box's send button stays off while there is nothing to send (no text, no file). */
-  const emptySend = (): boolean => compact && !editing && field.value.trim() === '' && !quoting && !(box && box.count() > 0)
-  /** The compact field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
+  /** The box's send button stays off while there is nothing to send (no text, no file). */
+  const emptySend = (): boolean => !editing && field.value.trim() === '' && !quoting && !(box && box.count() > 0)
+  /** The field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
   function grow(): void {
-    if (!compact) return
     // What there is to send needs no measure: it holds also while the box is hidden.
     if (!busy) sendBtn.disabled = !enabled || emptySend()
     field.style.height = `${FIELD_MIN}px`
@@ -602,7 +615,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
   /** Every write of the field's text goes through here: the height follows it. */
   function setText(v: string): void { field.value = v; grow() }
-  if (compact && typeof ResizeObserver !== 'undefined') {
+  if (typeof ResizeObserver !== 'undefined') {
     let lastW = -1
     sizeRo = new ResizeObserver(entries => {
       const w = entries[entries.length - 1]!.contentRect.width
@@ -622,7 +635,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     form.setEnabled(enabled)
     paintReply()
     paintEdit()
-    field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
+    field.setAttribute('aria-label', enabled ? words.label.on : words.label.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
     sendBtn.title = enabled ? '' : 'Ninguém ouve ainda'
     element.classList.toggle('off', !enabled)
@@ -633,8 +646,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     setPicked(picked())
   }
   paintPick()
-  // The compact box starts with nothing to send: the round button is off from the first frame, not only after the first size read.
-  if (compact) paintEnabled()
+  // The box starts with nothing to send: the round button is off from the first frame, not only after the first size read.
+  paintEnabled()
 
   /** The chips changed: the placeholder says the text is optional while there is a file. */
   function paintFiles(): void { if (enabled) paintEnabled() }
@@ -732,7 +745,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     done()
     if (failed) {
       box?.unsend()
-      error.textContent = `Não consegui enviar: ${failed.message}`
+      // A refusal in the host's own words (a conversation of two: "o agente está ocupado") is shown as it is.
+      error.textContent = (failed as { refusal?: unknown }).refusal === true ? failed.message : `Não consegui enviar: ${failed.message}`
       error.hidden = false
     } else {
       if (typed !== '') opts.sent?.(typed)
@@ -994,6 +1008,17 @@ export function createComposer(opts: ComposerOptions): Composer {
       enabled = next
       paintEnabled()
     },
+    setAddressing(on) {
+      if (on === addressing) return
+      addressing = on
+      paintTo()
+    },
+    setPartner(name) {
+      if (name === partner) return
+      partner = name
+      words = sayWords(name)
+      paintEnabled()
+    },
     setReserved(band) {
       reservedRun = band?.end
       const text = band?.text ?? ''
@@ -1109,8 +1134,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       targetRow = row
       if (row) head.before(row)
       element.classList.toggle('bcast', row !== undefined)
-      paraWord.hidden = row !== undefined
-      pick.element.hidden = row !== undefined
+      paintTo()
       paintEnabled()
     },
     drop(dt) {

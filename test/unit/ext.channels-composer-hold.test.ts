@@ -43,7 +43,6 @@ test('with the delay on, a held speech frees the box at once: the next speech is
   made.length = 0
   const held: string[] = []
   const box = createComposer({
-    compact: true,
     send: async () => { throw new Error('the delayed send holds, it does not send') },
     pending: { hold: s => { held.push(s.text); return true }, count: () => held.length, popLast: () => undefined, sendNow: () => {} },
   })
@@ -78,7 +77,6 @@ test('an Enter while the speech before is still on its way is not lost: it goes 
   const sent: string[] = []
   let release: () => void = () => {}
   const box = createComposer({
-    compact: true,
     send: async text => { sent.push(text); if (sent.length === 1) await new Promise<void>(r => { release = r }) },
   })
   const field = made.find(n => n.className === 'ch-field')!
@@ -113,7 +111,6 @@ test('an Enter while a send is on its way is dropped when that send fails: nothi
   const sent: string[] = []
   let fail: (e: Error) => void = () => {}
   const box = createComposer({
-    compact: true,
     send: async text => { sent.push(text); if (sent.length === 1) await new Promise<void>((_r, j) => { fail = j }) },
   })
   const field = made.find(n => n.className === 'ch-field')!

@@ -156,7 +156,9 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), hz)
     const pane = page.locator(`.ch-pane[data-channel="${hz}"]`)
     await pane.waitFor()
-    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).click()
+    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    // The rich box of the members, by the palette's "Membros do canal…".
+    await page.evaluate(i => window.__tether.ext.channels.run('channels.members', { channel: i }), hz)
     await picker.waitFor()
     await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 2)
     const em = (name: string) => rows.filter({ hasText: name }).locator('.pk-engine')

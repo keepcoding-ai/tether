@@ -38,7 +38,7 @@
 .ch-pane.narrow .ch-bar .ab-act[data-pin="highlight"] { width: 28px; padding: 0; justify-content: center; }
 .ch-pane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 276px; }
+.ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 392px; }
 .ch-pane.members-off .ch-body { grid-template-columns: minmax(0, 1fr); }
 /* The members come before the conversation in the DOM (the Tab visits them first); the grid puts the column on the right. */
 .ch-body > .ch-conv { grid-column: 1; grid-row: 1; }
@@ -47,9 +47,8 @@
 .ch-msgs:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Said to a screen reader, not drawn. */
 .ch-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-/* "não ouve": the words beside the dot of the narrow row (the wide row has its second line for the state). */
-.ch-warnlbl { display: none; }
-.ch-pane.narrow .ch-warnlbl { display: inline; flex: none; font-size: 11px; line-height: 15px; white-space: nowrap; color: var(--warn); }
+/* "não ouve": the words beside the dot of the row (the row is one line: the state rides on it as a dot). */
+.ch-warnlbl { display: inline; flex: none; font-size: 11px; line-height: 15px; white-space: nowrap; color: var(--warn); }
 .ch-conv { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
 .ch-pane.members-off .ch-conv { border-right: 0; }
 /* Narrow (G7): the members are no longer a column over the conversation but a strip above it, folded or with the list down (at most 40%
@@ -64,19 +63,20 @@
 .ch-fold-hint { color: var(--fg-dim); }
 .ch-role.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); color: var(--warn); }
 .ch-role.warn svg.ph { color: var(--warn); }
-.ch-pane.narrow .ch-body { display: flex; flex-direction: column; }
-.ch-pane.narrow .ch-fold:not([hidden]) { display: flex; flex: none; order: 0; }
-.ch-pane.narrow .ch-members:not([hidden]) { order: 1; flex: none; max-height: 40%; border-left: 0; border-bottom: 1px solid var(--border); padding-top: 2px; }
-.ch-pane.narrow .ch-members .ch-sec { display: none; }
-.ch-pane.narrow .ch-conv { order: 2; flex: 1 1 0; border-right: 0; }
-.ch-pane.narrow .ch-mrow { padding: 4px 8px; }
-.ch-pane.narrow .ch-l2, .ch-pane.narrow .ch-macts { display: none; }
-.ch-nrole, .ch-dot, .ch-role.ch-closed-chip { display: none; }
-.ch-pane.narrow .ch-nrole { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.ch-pane.narrow .ch-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-dim); }
-.ch-pane.narrow .ch-dot[data-tone="on"] { background: var(--ok); }
-.ch-pane.narrow .ch-dot[data-tone="wait"] { background: var(--warn); }
-.ch-pane.narrow .ch-l1 .ch-mmore { order: 2; margin-left: auto; }
+/* The members' box is the same in every size: fixed to the right of the conversation with its height when there is room; without room
+   (`ch-mtop`, put by the pane) on top of it, with a height limit and its own scroll. Its rows are one line in both. */
+.ch-pane.ch-mtop .ch-body { display: flex; flex-direction: column; }
+.ch-pane.ch-mtop .ch-members:not([hidden]) { order: 1; flex: none; max-height: 42%; border-left: 0; border-bottom: 1px solid var(--border); }
+.ch-pane.ch-mtop .ch-conv { order: 2; flex: 1 1 0; border-right: 0; }
+.ch-mrow { padding: 4px 8px; }
+.ch-mrow .ch-l2, .ch-mrow .ch-macts { display: none; }
+.ch-role.ch-closed-chip { display: none; }
+.ch-nrole { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.ch-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-dim); margin-left: auto; }
+.ch-dot[data-tone="on"] { background: var(--ok); }
+.ch-dot[data-tone="wait"] { background: var(--warn); }
+.ch-l1 .ch-mmore { order: 2; }
+.ch-dot ~ .ch-mmore, .ch-dot ~ .ch-mbar { margin-left: 4px; }
 /* The narrow header: the name (cut with an ellipsis), the state chip and the bar on the first line; the count and the owner on a second, short line. */
 .ch-pane.narrow .ch-head { flex-wrap: nowrap; }
 .ch-pane.narrow .ch-title { flex: 1 1 auto; }
@@ -204,8 +204,6 @@
 .ch-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say-error { font-size: 12px; color: var(--fg-dim); border-left: 3px solid var(--fg-dim); padding: 2px 8px; }
 .ch-say-error[hidden] { display: none; }
-.ch-say-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
-.ch-say-sp { flex: 1; }
 .ch-say-hint kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
@@ -217,7 +215,28 @@
 .ch-empty p { margin: 0; max-width: 340px; line-height: 1.5; }
 .ch-empty p.t { font-weight: 650; font-size: 14px; color: var(--fg); }
 
-.ch-members { padding: 6px 6px 10px; background: var(--bg-2); min-width: 0; min-height: 0; overflow-y: auto; }
+.ch-members { display: flex; flex-direction: column; background: var(--bg-2); min-width: 0; min-height: 0; overflow: hidden; }
+.ch-members[hidden] { display: none; }
+.ch-members > .ch-mlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 6px 10px; }
+/* The box's head: "Membros N", the quiet "Selecionar", the accent "Adicionar" and the ✕; in the selection mode, the batch on one line. */
+.ch-sec.ch-mhead { flex: none; display: flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 6px 4px 12px; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; color: var(--fg); }
+.ch-mhead h2 { margin: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ch-mhead-n { margin-left: 5px; font-weight: 400; color: var(--fg-dim); }
+.ch-mhead-t { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ch-mhead-sp { flex: 1; }
+.ch-mhead.marked { background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.ch-mtxt { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); white-space: nowrap; cursor: pointer; }
+.ch-mtxt:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-mtxt svg.ph { width: 15px; height: 15px; }
+.ch-mtxt.ch-madd { color: var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ch-mtxt.ch-madd:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--accent); }
+.ch-mtxt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The search of a long list (the broadcast's): it keeps its width whatever the words. */
+.ch-mfind { flex: none; display: flex; gap: 6px; padding: 0 8px 6px 10px; }
+.ch-mfind-q { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 12.5px var(--ui); }
+.ch-mfind-q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.ch-mfind .ch-mfilter { border: 1px solid var(--border); height: 28px; }
+.ch-mrow.ch-me .ch-l1 { padding-left: 29px; }
 .ch-sec { padding: 10px 4px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
 .ch-mrow { display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 6px; }
 .ch-mrow:hover { background: var(--bg-hover); }
@@ -238,7 +257,6 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-act:disabled:hover { background: none; color: var(--fg-dim); }
 /* A fixed place held with nothing to show (members with nobody listed): it keeps its width so the icons beside it stay put. */
 .ch-act.ch-held { visibility: hidden; }
-.ch-sec { display: flex; align-items: center; justify-content: space-between; }
 .ch-macts { margin-left: auto; display: inline-flex; align-items: center; gap: 1px; opacity: 0; }
 .ch-l1 .ch-emblem + .ch-macts { margin-left: 4px; }
 .ch-mrow:hover .ch-macts, .ch-mrow:focus-within .ch-macts { opacity: 1; }
@@ -782,12 +800,12 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-batch { position: sticky; bottom: 0; margin: 6px 0 0; padding: 6px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--bg-hover); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px #0004; }
 .ch-batch-n { width: 100%; font-size: 12px; font-weight: 600; }
 .ch-batch-sp { flex: 1; }
-.ch-batch-act { position: relative; font: 12px/1 var(--ui); padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); cursor: pointer; }
-.ch-batch-act:hover:not([aria-disabled="true"]) { border-color: var(--accent); }
-.ch-batch-act[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.ch-batch-act { position: relative; }
+.ch-batch-act[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.ch-batch-act[aria-disabled="true"]:hover { background: none; color: var(--fg-dim); }
 .ch-batch-act.danger { color: var(--danger, #f06b6b); }
-.ch-batch-act.danger:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger, #f06b6b) 14%, transparent); border-color: var(--danger, #f06b6b); }
-.ch-batch-act em { font-style: normal; opacity: .7; margin-left: 4px; }
+.ch-batch-act.danger:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger, #f06b6b) 14%, transparent); }
+.ch-batch-act em { font-style: normal; font-size: 10.5px; opacity: .8; margin-left: -2px; }
 .ch-batch-cancel { background: none; border: 0; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
 .ch-batch-cancel:hover { color: var(--fg); background: var(--bg-hover); }
 .ch-batch-act[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
@@ -802,8 +820,12 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* The engine icon is the checkbox: it shows under the pointer, or on every row once any member is ticked (the column's class). */
 .ch-cli { position: relative; display: inline-grid; place-items: center; flex: none; min-width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }
 .ch-cli .ch-ck { display: none; position: absolute; inset: 0; place-items: center; border: 1.5px solid color-mix(in srgb, var(--fg) 35%, transparent); border-radius: 6px; color: transparent; font-size: 13px; }
-.ch-cli:hover .ch-ck, .ch-anysel .ch-cli .ch-ck { display: grid; background: var(--bg-2); }
-.ch-cli:hover > :not(.ch-ck), .ch-anysel .ch-cli > :not(.ch-ck) { visibility: hidden; }
+/* Out of the selection mode the engine icon is an icon (the pointer over it only washes it); in the mode, every one is a checkbox. */
+.ch-cli:hover { background: var(--bg-hover); }
+.ch-selmode .ch-cli .ch-ck { display: grid; background: var(--bg-2); }
+.ch-selmode .ch-cli:hover .ch-ck { border-color: var(--accent); }
+.ch-selmode .ch-cli > :not(.ch-ck) { visibility: hidden; }
+.ch-selmode .ch-mrow.ch-mpick { cursor: pointer; }
 .ch-mrow.sel .ch-cli .ch-ck { display: grid; background: var(--accent); border-color: var(--accent); color: #fff; }
 .ch-mrow.sel .ch-cli > :not(.ch-ck) { visibility: hidden; }
 .ch-mrow.ch-mpick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -848,7 +870,6 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* ---------- the broadcast (`!`, P8b): the target row, the owner's message, the quick list ---------- */
 /* The identity's states: vivo = --ok, suspenso = --warn, hibernando = --float-accent (no orange: it is "para você", P1). */
 .ch-pane { --bc-vivo: var(--ok); --bc-susp: var(--warn); --bc-hib: var(--float-accent); }
-.ch-say.bcast .ch-say-to { display: none; }
 .bc-target { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fg-dim); }
 .bc-seals, .bc-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
 .bc-lb { margin-right: 2px; }
@@ -946,3 +967,18 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-more { appearance: none; border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
 .bc-more:hover { text-decoration: underline; }
 .bc-full { grid-column: 1 / -1; margin: 0 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-2); }
+
+/* One chat: the person's rows (speech, deleted speech, poll, held speech) sit on the right, the agents' on the left; the row wears .ch-me (channel-pane.ts sideOf). */
+.ch-msgs > .ch-me { align-self: flex-end; max-width: min(78ch, 88%); border-left-width: 0; border-right: 3px solid var(--fg-dim); border-radius: 8px 3px 3px 8px; }
+.ch-msgs > .ch-pend.ch-me { border-right-style: dashed; }
+
+/* A conversation of two (pair-host.ts, the Direto): the card of a permission or a question over the box, the way out in the header. */
+.ch-pair-back { margin-left: auto; }
+.ch-pcard { margin: 0 12px 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--x-alert) 12%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
+.ch-pcard[hidden] { display: none; }
+.ch-pcard-kind { font-size: 11px; color: var(--fg-dim); }
+.ch-pcard-title { font-weight: 600; margin: 2px 0 4px; }
+.ch-pcard-text { max-height: 9em; overflow: auto; white-space: pre-wrap; font: 12px var(--mono); color: var(--fg-dim); }
+.ch-pcard-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ch-pcard-note { margin-top: 4px; font-size: 12px; color: var(--x-alert); }
+.ch-sys[data-glyph="activity"] .ch-sys-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

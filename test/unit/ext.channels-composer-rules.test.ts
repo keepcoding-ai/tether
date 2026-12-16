@@ -1,6 +1,7 @@
 // The keyboard rules of the speaking box (extensions/channels/renderer/composer-rules.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { placeholderOf, sayWords } from '../../extensions/channels/renderer/composer.ts'
 import { completeSlash, escLayer, filterSlash, lastOtherSpeech, parseSlashLine, slashArg, slashTrigger, type SlashId } from '../../extensions/channels/renderer/composer-rules.ts'
 
 const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'rename', 'poll'])
@@ -98,4 +99,14 @@ test('holdOrSend: a held speech never makes the box busy, so the next one is acc
   let busy = false
   await assert.rejects(holdOrSend(b => { busy = b }, () => false, async () => { throw new Error('daemon off') }), /daemon off/)
   assert.equal(busy, false)
+})
+
+test('the box says "o canal" in every room, a broadcast\'s too; only the Direct has words of its own', () => {
+  const room = sayWords(undefined)
+  const say = { enabled: true, quoting: false, files: false }
+  assert.equal(placeholderOf(room, say), 'Escreva para o canal…')
+  assert.ok(!placeholderOf(room, say).includes('alvo'))
+  assert.equal(placeholderOf(room, { ...say, files: true }), 'Escreva para o canal… (opcional com anexo)')
+  assert.equal(placeholderOf(room, { ...say, enabled: false }), 'Escreva para o canal… ninguém ouve ainda')
+  assert.equal(placeholderOf(sayWords('Ana'), say), 'Escreva para Ana…')
 })

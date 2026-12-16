@@ -5,17 +5,17 @@
 //   - on growth only the new bytes are read and sent as `direct.events`
 //   - `send` never types over the person (`with-user`), `answer` with no card is `no-request`
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
-import { DIRECT_EVENT, DirectService, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
+import { DIRECT_EVENT, DirectService, directFilesDir, type DirectApi, type FileWatch } from '../../extensions/for-agents/daemon/direct.ts'
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
-import { readDirectTail } from '../../src/agents/direct-log.ts'
+import { POS_PER_LINE, readDirectTail } from '../../src/agents/direct-log.ts'
 import type { TranscriptRef } from '../../src/agents/types.ts'
 import type { Binding } from '../../src/core/event.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -180,6 +180,12 @@ describe('the Direto service', () => {
     evs = emitted.filter((e) => e.name === DIRECT_EVENT.events)
     assert.equal(evs.length, 2, 'two fires in a row read once more, not twice')
     assert.deepEqual(evs[1]!.payload.events.map((e: { kind: string; text: string }) => [e.kind, e.text]), [['agent', 'segunda']])
+    // The feed and the page give each event the same place (`pos`), under the page's epoch.
+    const page1 = await service.read(SLOT)
+    assert.match(page1.epoch ?? '', /^[0-9a-f]{16}$/)
+    const fed = evs.flatMap((e) => e.payload.events as { id: string; pos: number }[]).map((e) => [e.id, e.pos])
+    assert.deepEqual(page1.events.slice(-2).map((e) => [e.id, e.pos]), fed)
+    assert.deepEqual((await service.read(SLOT, String(Math.floor(page1.events.at(-1)!.pos / POS_PER_LINE)))).events.map((e) => e.pos), page1.events.slice(0, -1).map((e) => e.pos), 'the line of a pos is the cursor of what is older')
 
     // A new session (/clear): the transcript is located again and the face is told to read the page again.
     const file2 = join(root, 'transcript2.jsonl')
@@ -189,6 +195,10 @@ describe('the Direto service', () => {
     service.stateChanged(slot)
     await service.idle()
     assert.deepEqual(emitted.filter((e) => e.name === DIRECT_EVENT.reset).map((e) => e.payload), [{ slot: SLOT, degraded: false }])
+    const page2 = await service.read(SLOT)
+    assert.match(page2.epoch ?? '', /^[0-9a-f]{16}$/)
+    assert.notEqual(page2.epoch, page1.epoch, 'another file, another epoch: the pos of the old one mean nothing here')
+    assert.equal(page2.events[0]!.pos, 0, 'the offsets restart')
     assert.equal(watchers.get(file)!.disposed, true, 'the old file is no longer watched')
     assert.equal(live(), 1)
   })
@@ -221,6 +231,27 @@ describe('the Direto service', () => {
     assert.deepEqual(written, [])
     await assert.rejects(service.send(SLOT, '  '), /text/)
     await assert.rejects(service.send('ffffffff', 'x'), (e: { code?: string }) => e.code === 'unknown-slot')
+  })
+
+  test('send with files: copied into the Direto\'s folder, their paths typed after the text in the anexos: line', async () => {
+    const src = join(root, 'print.png')
+    writeFileSync(src, 'png')
+    const r = await service.send(SLOT, 'olha [imagem 1]', [{ path: src, name: 'Captura de tela.png' }])
+    assert.deepEqual(r, { ok: true, proven: true })
+    const copy = join(directFilesDir(root, SLOT), 'Captura de tela.png')
+    assert.equal(readFileSync(copy, 'utf8'), 'png', 'the copy lives in <home>/direct/<slot>/files')
+    assert.deepEqual(written.map((w) => w.data), [`olha [imagem 1]\nanexos:\n[imagem 1] ${copy}`, '\r'])
+    written.length = 0
+    assert.deepEqual(await service.send(SLOT, '', [{ path: src, name: 'b.png' }]), { ok: true, proven: true }, 'files alone are a speech')
+    assert.match(String(written[0]?.data), /^anexos:\n\[imagem 1\] .*b\.png$/)
+    written.length = 0
+    writeFileSync(join(root, '.env'), 'X=1')
+    assert.deepEqual(await service.send(SLOT, 'segredo', [{ path: join(root, '.env') }]), { ok: false, reason: 'secret-file', file: '.env' })
+    assert.deepEqual(written, [], 'a refused file types nothing')
+    quiet = false
+    assert.deepEqual(await service.send(SLOT, 'x', [{ path: src, name: 'c.png' }]), { ok: false, reason: 'busy' })
+    assert.equal(existsSync(join(directFilesDir(root, SLOT), 'c.png')), false, 'busy: nothing copied')
+    assert.equal(directFilesDir('H', 'a:b'), join('H', 'direct', 'a_b', 'files'), 'a slot id is a safe folder')
   })
 
   test('answer reads the screen now: no card is no-request; a card is answered as an answer', async () => {

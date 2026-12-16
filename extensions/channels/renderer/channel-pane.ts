@@ -11,8 +11,8 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { PaneWork, PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
-import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
+import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
@@ -26,7 +26,7 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  addSeal, channelLabel, desksOf, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
+  addSeal, agentsCount, channelLabel, desksOf, reachedAgents, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
   tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
 } from './broadcast-rules.ts'
 import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
@@ -46,11 +46,12 @@ import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
+import type { PollArgs } from './poll-form-rules.ts'
 import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSeat } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
-import type { FileSource } from '../attachments.ts'
+import { pairRoomNote, type FileSource } from '../attachments.ts'
 import { createViewer, type ViewerSnapshot } from './viewer.ts'
 import { DROP_CLOSED, DROP_NO_FILE, DROP_SUB, DROP_TITLE, dragHasFiles } from './viewer-rules.ts'
 import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
@@ -73,7 +74,7 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
@@ -82,14 +83,20 @@ const localStorageOrUndefined = (): Storage | undefined => { try { return global
 
 /** Lines asked per page (the daemon's ceiling is 200). */
 export const PAGE_SIZE = 50
+/** Past the shape's bound of held lines (ChatShape.holdMax) this many more go at once: the list is drawn whole once per step, not per line. */
+const HOLD_STEP = 50
 /** How many channels keep their place in memory after their pane is gone (moved or closed). */
 const KEPT_MAX = 16
 /** The members' state changes without a line (a guia ficou livre): asked again this long after a line, once per pane. */
 const MEMBERS_REFRESH_MS = 1000
 /** Scrolled within this of the top: the older page is asked for. */
 const TOP_SLACK_PX = 40
-/** Under this width the members fold away by default (the narrow composition). */
+/** Under this width the pane takes the narrow composition. */
 const NARROW_PX = 560
+/** Under this width the members' box goes on top of the conversation, with a height limit, and starts closed (its rows need ~390px). */
+const MEMBERS_TOP_PX = 720
+/** Over this many members the box gets its own search. */
+const MANY_MEMBERS = 12
 /** How long after "Tirar" an emptied list still moves the focus (the dialog may take its time). */
 const JOIN_FOCUS_MS = 60_000
 
@@ -115,7 +122,7 @@ const REACT_DEFAULT_KEY = 'r'
 /** What a view that only reads says where the speaking box would be. */
 export const FOLLOW_ONLY_TEXT = 'Daqui você acompanha. Para responder, use o tether na máquina.'
 
-interface Kept { timeline: Timeline; tallies: Tallies; polls: Map<number, PollState>; scrollTop: number; stick: boolean; floor: number | undefined }
+interface Kept { timeline: Timeline; tallies: Tallies; polls: Map<number, PollState>; scrollTop: number; stick: boolean; floor: number | undefined; epoch?: string }
 
 /** What the person is doing on one poll's card, apart from the poll itself (it survives a repaint). */
 interface PollInput {
@@ -140,6 +147,8 @@ const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.som
 /** The rows without the separators that open them (a heading put over them governs their first row). */
 const dropLeadingSeps = <E,>(rows: readonly E[]): E[] => { let i = 0; while (rows[i] === 'sep') i++; return rows.slice(i) }
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
+/** One chat: the person speaks from the right, every agent from the left. The row only wears the side; channels.css places it. */
+const sideOf = (mine: boolean): string => (mine ? ' ch-me' : '')
 
 /** A target of a round as the person's `round` request pages it. */
 type RoundItem = { id: string } & RoundMember
@@ -150,6 +159,8 @@ interface RoundInfo { head?: Omit<Round, 'members'> & { open: boolean }; members
 
 /** What a test reads of a pane: text and flags, never elements. */
 export interface PaneSnapshot {
+  /** Rows built by this view so far (a line must build its own rows, not the list). */
+  built: number
   loaded: boolean
   error: string
   title: string
@@ -234,6 +245,13 @@ export type ChannelView = InstanceType<ChannelViews['View']>
 
 export function createChannelViews(host: ChannelHost) {
   const readOnly = host.readOnly === true
+  /** What the conversation has (host.ts ChatShape): everything, for a channel. */
+  const shape: ChatShape = host.shape ?? {}
+  const has = (k: keyof ChatShape): boolean => shape[k] !== false
+  /** The lines' keys are sparse (a conversation of two): no hole, a held `seq` again replaces, no floor of pages. */
+  const sparse = shape.denseSeq === false
+  /** The most lines held while the view reads the end (ChatShape.holdMax), or none. */
+  const holdMax = typeof shape.holdMax === 'number' && shape.holdMax > 0 ? shape.holdMax : undefined
   /** The view is the app's: it manages the channel and its members, goes to tabs and links (a host that converses does not). */
   const tabs = !readOnly && host.talkOnly !== true
   /** The view may manage the channel and its members: the app's, or a host that converses and manages from afar (`manageAfar`). */
@@ -244,7 +262,7 @@ export function createChannelViews(host: ChannelHost) {
    * The view answers a speech ("Responder"): the app's, whose `say` carries `reply`. A remote host's speaking does not carry it yet,
    * so its view leaves the gesture out rather than send a reply that would arrive as a plain speech.
    */
-  const replies = tabs
+  const replies = tabs || shape.quoteAsText === true
   /** A speech of another channel asked for (an address in a speech): the view of that channel shows it once it is there. */
   let wanted: { channelId: string; seq: number } | undefined
   /** An outside quote asked for a channel with no view yet: the view born for it puts it in its box, over the kept draft. */
@@ -342,7 +360,12 @@ export function createChannelViews(host: ChannelHost) {
   }
   const moderatorName = (): string => host.moderatorName() ?? DEFAULT_MODERATOR_NAME
   // Attaching files (A1): the host looks at the files and stages a pasted print; the daemon copies them on `say`.
-  const attach: AttachDeps = host.files
+  // A conversation without members (ChatShape.members off) warns that the other one reads them.
+  const attach: AttachDeps = has('members') ? host.files : {
+    inspect: paths => host.files.inspect(paths), pick: () => host.files.pick(), stageImage: name => host.files.stageImage(name),
+    discard: paths => host.files.discard(paths), pathOf: file => host.files.pathOf(file),
+    ...(host.files.limits ? { limits: host.files.limits } : {}), room: pairRoomNote,
+  }
   // The files of the speeches in the conversation (A2): a click opens like any file link, the right button is the file link's menu.
   const fileViews = createFileViews({
     look: paths => host.files.look(paths),
@@ -402,6 +425,17 @@ export function createChannelViews(host: ChannelHost) {
     private bcAgents = new Map<string, BroadcastAgent>()
     /** Lines heard before the first page came. */
     private early: Line[] = []
+    /** The epoch of the pages read (a conversation of two): a page of another one replaces what is held. */
+    private epoch: string | undefined
+    /** How many rows this view built (the tests' proof that a line builds its own row, not the list). */
+    private built = 0
+    /** The card of a conversation of two (host.pair), between the conversation and the box. */
+    private readonly pairCard = el('div', 'ch-pcard')
+    /** A card's refusal, under its buttons, until the card changes. */
+    private pairNote = ''
+    private answering = false
+    /** The conversation was last drawn degraded (host.pair). */
+    private drewDegraded = false
     /** The scroll the person left it at, as of the last scroll event seen while shown. */
     private lastTop = 0
     private pendingScroll: number | 'end' | undefined
@@ -495,6 +529,8 @@ export function createChannelViews(host: ChannelHost) {
     private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
     private readonly batchSel = new Set<string>()
     private batchBusy = false
+    /** The words in the box's own search (a long list, the broadcast's): kept across the redraws of the list. */
+    private memberQuery = ''
     private readonly memberBars = new MemberBars({ build: (row, refreshed) => this.buildMemberBar(row, refreshed), sign: m => JSON.stringify(this.menuInput(m)) })
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
@@ -567,17 +603,16 @@ export function createChannelViews(host: ChannelHost) {
     private readonly composer = createComposer({
       send: (text, to, files, reply) => this.say(text, to, files, reply),
       ...(attaches ? { attach } : {}),
-      ...(!tabs && attaches ? { clipNearPoll: true } : {}),
-      // The app's own box (not the remote's) keeps its extras in a "+" menu and grows with its text.
-      ...(tabs ? { compact: true } : {}),
-      // Its "+" opens the box's menu (files, emoji, poll) and the menu's pins stand on the "para" row: the app's action bar and menu.
-      ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
-      poll: {
-        members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
-        open: async args => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals), mode: this.bcMode } : { ...args }) },
-      },
+      // Where the host has an action bar the box keeps its extras in its "+" menu: the menu's pins stand on the row of the box (beside "para" when the conversation has it).
+      ...(!readOnly && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
+      ...(has('polls') ? {
+        poll: {
+          members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
+          open: async (args: PollArgs) => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals), mode: this.bcMode } : { ...args }) },
+        },
+      } : {}),
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
-      channels: () => channelChoices(openChannels(), this.channelId),
+      ...(has('channelRefs') ? { channels: () => channelChoices(openChannels(), this.channelId) } : {}),
       memberName: id => this.answer?.members.find(m => m.id === id)?.name,
       ownerName: () => { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? this.answer?.members.find(m => m.id === o.id)?.name : undefined },
       changed: () => this.draftSeat?.changed(),
@@ -704,7 +739,7 @@ export function createChannelViews(host: ChannelHost) {
       this.channelId = channelId
       this.element.dataset.channel = this.channelId
       const k = kept.get(this.channelId)
-      if (k) { this.timeline = k.timeline; this.tallies = new Map(k.tallies); this.pollStates = new Map(k.polls); this.floor = k.floor; this.stick = k.stick; this.lastTop = k.scrollTop; this.pendingScroll = k.stick ? 'end' : k.scrollTop }
+      if (k) { this.timeline = k.timeline; this.tallies = new Map(k.tallies); this.pollStates = new Map(k.polls); this.floor = k.floor; this.stick = k.stick; this.lastTop = k.scrollTop; this.pendingScroll = k.stick ? 'end' : k.scrollTop; this.epoch = k.epoch }
       else this.pendingScroll = 'end'
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
@@ -731,7 +766,8 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkEl.setAttribute('aria-hidden', 'true')
       this.element.addEventListener('mousemove', this.onThinkMove)
       this.element.addEventListener('mouseleave', this.onThinkLeave)
-      this.foot.append(this.thinkEl, this.composerSlot)
+      this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
+      if (host.pair) { this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
@@ -861,7 +897,7 @@ export function createChannelViews(host: ChannelHost) {
       this.msgs.addEventListener('scrollend', endGlide)
       this.ro = new ResizeObserver(() => this.onResize())
       this.ro.observe(this.element)
-      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= NARROW_PX
+      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
       document.addEventListener('visibilitychange', this.onWatch)
@@ -991,7 +1027,7 @@ export function createChannelViews(host: ChannelHost) {
       syncBusy()
       // A pane that moved to another desk is rebuilt: its place is what the new one starts from.
       // (The scroll is read from the last scroll event: by now the element has left the page and says 0.)
-      if (this.loaded) keep(this.channelId, { timeline: this.timeline, tallies: this.tallies, polls: this.pollStates, scrollTop: this.lastTop, stick: this.stick, floor: this.floor })
+      if (this.loaded) keep(this.channelId, { timeline: this.timeline, tallies: this.tallies, polls: this.pollStates, scrollTop: this.lastTop, stick: this.stick, floor: this.floor, ...(this.epoch !== undefined ? { epoch: this.epoch } : {}) })
       marks.paneChanged(this.channelId)
     }
 
@@ -1038,8 +1074,13 @@ export function createChannelViews(host: ChannelHost) {
         ])
         if (this.disposed) return
         const heldFirst = this.timeline.lines[0]?.seq
+        // A page of another epoch (the conversation started over while the view was away) replaces what was kept.
+        const epoch = (page as { epoch?: string }).epoch
+        if (epoch !== undefined && this.epoch !== undefined && epoch !== this.epoch) this.timeline = emptyTimeline()
+        if (epoch !== undefined) this.epoch = epoch
         this.timeline = this.timeline.lines.length > 0 ? mergeNewest(this.timeline, page) : applyPage(this.timeline, page, false)
         this.noteFloor(heldFirst, page.last)
+        if (this.stick) this.trimHead()
         this.absorb(page)
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
@@ -1052,8 +1093,9 @@ export function createChannelViews(host: ChannelHost) {
         const early = this.early
         this.early = []
         for (const line of early) {
-          const r = applyLine(this.timeline, line)
+          const r = applyLine(this.timeline, line, undefined, sparse)
           if (r.added) this.timeline = r.timeline
+          else if (sparse) this.timeline = replaceLine(this.timeline, line)
         }
         // An edit or a deletion heard meanwhile changes the speech the page brought (the page may predate it).
         this.timeline = foldedTimeline(this.timeline)
@@ -1135,12 +1177,15 @@ export function createChannelViews(host: ChannelHost) {
     /** The keyboard goes to the conversation. */
     focusView(): void { this.msgs.focus() }
     /** The keyboard in the speaking box (an outside quote just came in). */
-    focusBox(): void {
+    focusBox(o: { asked?: boolean } = {}): void {
       this.composer.focus()
       // Still loading: the box is not on the page yet, and takes the keyboard when it is drawn.
       this.boxWanted = !this.composerSlot.contains(this.composer.element)
+      this.boxAsked = this.boxWanted && o.asked === true
     }
     private boxWanted = false
+    /** The person opened this view to write in it (the Direto's face): the box takes the keyboard when drawn, unless a field has it. */
+    private boxAsked = false
     /** Writes the box's draft now (another view of the channel is about to read it). */
     flushDraft(): void { this.draftSeat?.flush() }
 
@@ -1167,6 +1212,7 @@ export function createChannelViews(host: ChannelHost) {
      * not kept); the bound `last - PAGE_SIZE + 1` is never below the page's true start, so no `seq` is skipped (a few are asked twice).
      */
     private noteFloor(heldFirst: number | undefined, last: number): void {
+      if (sparse) return
       const first = this.timeline.lines[0]?.seq
       if (heldFirst === undefined || (first !== undefined && first > heldFirst)) this.floor = Math.max(1, last - PAGE_SIZE + 1)
     }
@@ -1185,7 +1231,7 @@ export function createChannelViews(host: ChannelHost) {
           if (before === undefined) break
           const page = await this.ask<HistoryPage>('history', { before, limit: PAGE_SIZE })
           if (this.disposed) return
-          this.floor = Math.max(1, before - PAGE_SIZE)
+          if (!sparse) this.floor = Math.max(1, before - PAGE_SIZE)
           this.timeline = applyPage(this.timeline, page, true)
           this.absorb(page)
           this.absorbPolls(page)
@@ -1202,12 +1248,18 @@ export function createChannelViews(host: ChannelHost) {
 
     onLine(ev: LineEvent): void {
       // A member that speaks is no longer waited for in this turn.
-      if (host.busy && ev.line.from.id !== USER && this.answer?.members.some(m => m.id === ev.line.from.id)) { this.spoke.add(ev.line.from.id); this.paintThinking() }
+      if (host.busy && has('waitEndsOnLine') && ev.line.from.id !== USER && this.answer?.members.some(m => m.id === ev.line.from.id)) { this.spoke.add(ev.line.from.id); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
       if (!this.loaded) { if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
-      const r = applyLine(this.timeline, ev.line, this.quiet)
-      if (!r.added) return
+      const r = applyLine(this.timeline, ev.line, this.quiet, sparse)
+      if (!r.added) {
+        // Sparse keys: a held line again is the same speech grown; only it is drawn again.
+        if (sparse) this.heardGrown(ev.line)
+        return
+      }
       this.timeline = r.timeline
+      // A broadcast's message that reached new agents changes the header's count.
+      if (ev.line.target && this.isBroadcast()) this.paintHead()
       for (const q of this.quiet) if (q <= this.timeline.last) this.quiet.delete(q)
       if (r.gap) { void this.catchUp(); return }
       // The person's edit or deletion of a speech: that speech changes where it is (and the replies that quote it); no news, no repaint.
@@ -1219,11 +1271,140 @@ export function createChannelViews(host: ChannelHost) {
       // Her own speech always takes her to the end and clears the count.
       if ((ev.line.kind === 'message' || ev.line.kind === 'poll') && isMine(ev.line) && !this.find.isFiltering()) { this.stick = true; this.unread = 0; this.farUp = false; this.gliding = false }
       if (!this.stick) this.unread++
-      this.paintMsgs()
+      // Reading the end past the bound: the oldest go, and the list is drawn whole (once per HOLD_STEP lines).
+      const trimmed = this.stick && !this.find.isFiltering() && this.trimHead()
+      if (trimmed || !this.appendNewest()) this.paintMsgs()
       if (this.stick && !this.find.isFiltering()) this.scrollEnd()
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
+    }
+
+    /**
+     * More lines held than the shape's bound (ChatShape.holdMax): the oldest go, down to HOLD_STEP under it, and `more` brings them
+     * back by the older pages. Only while the person reads the end (the caller's). True when some went.
+     */
+    private trimHead(): boolean {
+      if (holdMax === undefined) return false
+      const next = trimmedHead(this.timeline, holdMax, holdMax - HOLD_STEP)
+      if (next === this.timeline) return false
+      this.timeline = next
+      // Dense keys: the pages asked cover from the first line held now (the floor was below what went).
+      if (!sparse) this.floor = next.lines[0]?.seq
+      return true
+    }
+
+    // ---------- a conversation of two (host.pair, sparse keys) ----------
+
+    /** A held line came again with other content (it grew): only its row is built again, in place. */
+    private heardGrown(line: Line): void {
+      const next = replaceLine(this.timeline, line)
+      if (next === this.timeline) return
+      this.timeline = next
+      const seq = String(line.seq)
+      const old = [...this.msgs.querySelectorAll<HTMLElement>('[data-seq]')].find(e => e.dataset.seq === seq && !e.classList.contains('ch-day'))
+      const row = old ? this.rows().find(r => (r.kind === 'say' || r.kind === 'notice') && r.seq === line.seq) : undefined
+      if (!old || !row || this.find.isFiltering()) { if (!old) return; this.paintMsgs() } else {
+        const fresh = this.rowEl(row)
+        old.replaceWith(fresh)
+        this.contentRo?.observe(fresh)
+      }
+      if (this.stick) this.scrollEnd()
+    }
+
+    /**
+     * New lines only at the end (sparse keys): their rows go after the last one drawn, the rest of the list stays. False when the
+     * list must be drawn whole (a search, nothing drawn yet, an empty state).
+     */
+    private appendNewest(): boolean {
+      if (!sparse || this.find.isFiltering() || this.error || this.isBroadcast()) return false
+      const m = this.msgs
+      const drawn = [...m.querySelectorAll<HTMLElement>(':scope > .ch-msg[data-seq], :scope > .ch-sys[data-seq], :scope > .ch-gone[data-seq]')].at(-1)
+      if (!drawn || m.querySelector(':scope > .ch-empty')) return false
+      const rows = this.rows()
+      const at = rows.findIndex(r => (r.kind === 'say' || r.kind === 'notice' || r.kind === 'poll') && String(r.seq) === drawn.dataset.seq)
+      if (at < 0) return false
+      let after: Element = drawn
+      for (const r of rows.slice(at + 1)) {
+        const e = this.rowEl(r)
+        after.after(e)
+        this.contentRo?.observe(e)
+        after = e
+      }
+      this.find.painted()
+      return true
+    }
+
+    /** The conversation started over (another session, /clear): what is held and kept goes, and the newest page is read again. */
+    onReset(): void {
+      if (this.disposed) return
+      kept.delete(this.channelId)
+      this.timeline = emptyTimeline()
+      this.epoch = undefined
+      this.early = []
+      this.loaded = false
+      this.unread = 0
+      this.stick = true
+      this.paintMsgs()
+      this.paintNewBar()
+      void this.load()
+    }
+
+    /** The card or the degraded state changed (host.pair). */
+    onPair(): void {
+      if (this.disposed) return
+      this.pairNote = ''
+      this.paintFoot()
+      // Only the degraded state changes the conversation itself (a card is the foot's alone).
+      const degraded = host.pair?.degraded(this.channelId) !== undefined
+      if (degraded === this.drewDegraded) return
+      this.paintHead()
+      this.paintMsgs()
+    }
+
+    /** The card of a conversation of two, drawn again from the host; hidden when none waits. */
+    private paintCard(): void {
+      const pair = host.pair
+      const card = pair && pair.degraded(this.channelId) === undefined ? pair.card(this.channelId) : undefined
+      this.pairCard.hidden = card === undefined
+      if (!card) { this.pairCard.replaceChildren(); return }
+      const kids: HTMLElement[] = [el('div', 'ch-pcard-kind', card.kind), el('div', 'ch-pcard-title', card.title || card.kind)]
+      if (card.text && card.text.trim() !== card.title.trim()) kids.push(el('div', 'ch-pcard-text', card.text))
+      const opts = el('div', 'ch-pcard-opts')
+      for (const o of card.options) {
+        const b = el('button', 'ch-btn ch-pcard-opt', o.label)
+        b.type = 'button'
+        b.dataset.choice = o.id
+        b.disabled = this.answering
+        b.addEventListener('click', () => { void this.answerCard(o.id) })
+        opts.append(b)
+      }
+      kids.push(opts)
+      if (this.pairNote) kids.push(el('div', 'ch-pcard-note', this.pairNote))
+      this.pairCard.replaceChildren(...kids)
+    }
+
+    private async answerCard(choice: string): Promise<void> {
+      const pair = host.pair
+      if (!pair || this.answering) return
+      this.answering = true
+      this.paintCard()
+      let refusal: string | undefined
+      try { refusal = await pair.answer(this.channelId, choice) } catch (e) { refusal = (e as Error).message }
+      this.answering = false
+      if (this.disposed) return
+      this.pairNote = refusal ?? ''
+      this.paintCard()
+    }
+
+    /** The way out of a conversation of two, as a button (the header's, and the degraded state's). */
+    private backBtn(className: string): HTMLButtonElement | undefined {
+      const back = host.pair?.back(this.channelId)
+      if (!back) return undefined
+      const b = el('button', className, back.label)
+      b.type = 'button'
+      b.addEventListener('click', ev => { ev.stopPropagation(); back.run() })
+      return b
     }
 
     // ---------- who read up to where ----------
@@ -1273,6 +1454,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The row of tiny avatars under a speech (at most five and "+N"), or nothing: a speech nobody else reached takes no room. */
     private readersEl(seq: number, authorId: string): HTMLElement | undefined {
+      if (!has('readers')) return undefined
       const chips = readerChips(this.readAt.get(seq) ?? [], authorId, id => this.readerName(id))
       if (!chips) return undefined
       const box = el('div', 'ch-readers')
@@ -1340,7 +1522,7 @@ export function createChannelViews(host: ChannelHost) {
     private paintPins(): void {
       const n = this.pins.length
       if (this.pinsBtn) {
-        this.pinsBtn.hidden = n === 0
+        this.pinsBtn.hidden = n === 0 || !has('pins')
         this.pinsBtn.setAttribute('aria-label', PIN_TEXT.btnAria(n))
         this.pinsBtn.title = PIN_TEXT.btnAria(n)
       }
@@ -1742,13 +1924,19 @@ export function createChannelViews(host: ChannelHost) {
       if (!row || !old || !card) return
       const a = document.activeElement
       const held = a instanceof HTMLElement && old.contains(a) ? a : undefined
-      const key = held?.dataset.key
-      const caret = held instanceof HTMLInputElement ? [held.selectionStart, held.selectionEnd] as const : undefined
+      const back = held && this.pollFocusOf(held)
       const next = this.pollCardEl(card)
       old.replaceWith(next)
       this.nameRow(row, card)
-      if (held) {
-        const again = key !== undefined ? next.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null
+      back?.(row)
+    }
+
+    /** The keyboard's place in a poll's row, read before it is drawn again: gives it (and the caret) to the same place of the new row. */
+    private pollFocusOf(held: HTMLElement): (row: HTMLElement) => void {
+      const key = held.dataset.key
+      const caret = held instanceof HTMLInputElement ? [held.selectionStart, held.selectionEnd] as const : undefined
+      return row => {
+        const again = key !== undefined ? row.querySelector<HTMLElement>(`.ch-poll [data-key="${CSS.escape(key)}"]`) : null
         // What held the focus is gone (the reason's field after sending or Esc, an option of a card that closed): the card takes it.
         if (!again) { row.focus({ preventScroll: true }); return }
         again.focus({ preventScroll: true })
@@ -2188,7 +2376,9 @@ export function createChannelViews(host: ChannelHost) {
       // The pills fold behind "+N" sooner in the narrow composition: the speeches are drawn again when it flips (the focus is kept).
       if (narrow !== this.rxNarrow) { this.rxNarrow = narrow; if (this.loaded) this.paintMsgs() }
       this.paintBar()
-      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === narrow) this.membersOpen = !narrow
+      const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
+      this.element.classList.toggle('ch-mtop', top)
+      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
       this.paintSide()
       const vis = this.visible()
       const shown = vis && !this.wasVisible
@@ -2292,7 +2482,7 @@ export function createChannelViews(host: ChannelHost) {
 
     private syncTitle(): void {
       if (!this.answer) return
-      const title = channelLabel(this.answer.channel)
+      const title = has('channelMark') ? channelLabel(this.answer.channel) : this.answer.channel.name
       if (this.frame && this.frame.title() !== title) this.frame.setTitle(title)
     }
 
@@ -2702,8 +2892,16 @@ export function createChannelViews(host: ChannelHost) {
       this.titleBox.replaceChildren()
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)
+      if (!has('members')) {
+        // A conversation of two: the other one's name, and the way out when there is one (no count, no owner).
+        this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', has('channelMark') ? h.title : this.answer.channel.name))
+        const back = this.backBtn('ch-btn ch-pair-back')
+        if (back) this.titleBox.append(back)
+        return
+      }
       const sub = el('span', 'ch-sub')
-      const count = membersCount(this.answer.members.length)
+      // A broadcast has no members: it counts the agents its messages reached.
+      const count = this.isBroadcast() ? agentsCount(reachedAgents(this.timeline.lines)) : membersCount(this.answer.members.length)
       if (this.columned()) sub.append(`${count} · dono: `)
       else {
         // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
@@ -2712,7 +2910,7 @@ export function createChannelViews(host: ChannelHost) {
         b.title = PANE_TEXT.membersBox
         b.setAttribute('aria-haspopup', 'dialog')
         // Its name says what the narrow strip said: how many, how many calados, how many do not hear now.
-        b.setAttribute('aria-label', foldAria(foldOf(this.answer), false))
+        b.setAttribute('aria-label', foldAria({ ...foldOf(this.answer), label: count }, false))
         b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
         sub.append(b)
         // Who does not hear now stays in sight beside the count (the box lists them; the count's name already says it to a reader).
@@ -2747,10 +2945,13 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The column is drawn when the person has it open and somebody is in the channel (a lone "Você" says nothing). */
-    private sideShown(): boolean { return this.columned() && (this.membersHost !== undefined || this.membersOpen) && !this.nobodyListed() }
+    private sideShown(): boolean { return has('members') && this.columned() && (this.membersHost !== undefined || this.membersOpen) && !this.nobodyListed() }
 
-    /** The view draws a members' column: in a host that holds it, or from afar (where the app's members box is not); the app's pane does not. */
-    private columned(): boolean { return this.membersHost !== undefined || !tabs }
+    /**
+     * The view draws the members' box: the same box in every size, fixed to the right of the conversation with its height when there is
+     * room, on top of it with a height limit when there is not (the core's rich box stays behind "Filtrar" of a long list).
+     */
+    private columned(): boolean { return true }
 
     /** Whether the person sees the "Membros" button: in the bar (the app's pane has none), not hidden and not holding its place. */
     private membersBtnShown(): boolean {
@@ -2770,7 +2971,7 @@ export function createChannelViews(host: ChannelHost) {
       if (this.membersBtn) {
         // Nobody listed: the place is held, invisible and out of reach (focus, reader), so the icons at its left do not jump when somebody joins.
         const held = this.nobodyListed() && this.membersHost === undefined
-        this.membersBtn.hidden = this.membersHost !== undefined
+        this.membersBtn.hidden = this.membersHost !== undefined || !has('members')
         this.membersBtn.classList.toggle('ch-held', held)
         this.membersBtn.inert = held
         this.membersBtn.setAttribute('aria-hidden', String(held))
@@ -2782,7 +2983,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The strip is drawn only in the narrow composition, with somebody in an open channel. */
-    private foldShown(): boolean { return this.membersHost === undefined && this.isNarrow() && this.answer !== undefined && !this.isClosed() && this.answer.members.length > 0 }
+    private foldShown(): boolean { return false }
 
     private paintFold(): void {
       const show = this.foldShown()
@@ -2911,12 +3112,20 @@ export function createChannelViews(host: ChannelHost) {
         }
         return
       }
+      if (host.pair) {
+        this.paintCard()
+        // A conversation that cannot be read here has no box (the conversation says why and shows the way out).
+        if (host.pair.degraded(this.channelId) !== undefined) { this.composerSlot.replaceChildren(); return }
+      }
       if (!this.answer) return
       // While a reserved conversation lasts the box addresses only who hears it (the others get nothing anyway).
       const reserved = this.answer.channel.reserved
       const talkable = reserved ? this.answer.members.filter(m => reserved.heard.includes(m.id)) : this.answer.members
       this.composer.setReserved(reserved && this.answer.channel.closed === undefined ? { text: RESERVE_TEXT.band(this.heardNames()), end: () => this.endReserve() } : undefined)
-      this.composer.setMembers(talkable.map(m => m.name))
+      this.composer.setMembers(has('members') ? talkable.map(m => m.name) : [])
+      this.composer.setAddressing(has('addressing'))
+      // A conversation of two speaks to the other one by name.
+      this.composer.setPartner(has('addressing') ? undefined : this.answer.members[0]?.name)
       this.composer.setMarks(new Map(memberRows(this.answer, undefined, noDesk).flatMap((m): Array<[string, string]> =>
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
       // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
@@ -2927,9 +3136,13 @@ export function createChannelViews(host: ChannelHost) {
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
       if (!this.boxWanted) return
       this.boxWanted = false
-      // Only while the person is still here: the keyboard is never taken from another place.
+      const asked = this.boxAsked
+      this.boxAsked = false
+      // Only while the person is still here: the keyboard is never taken from another place (from a button she pressed to open
+      // this view, it is: she asked for the box).
       const at = document.activeElement
-      if (at === null || at === document.body || this.element.contains(at)) this.composer.focus()
+      const typing = at instanceof HTMLElement && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || at.isContentEditable)
+      if (at === null || at === document.body || this.element.contains(at) || (asked && !typing)) this.composer.focus()
     }
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
@@ -2943,7 +3156,9 @@ export function createChannelViews(host: ChannelHost) {
       }
       const audRev = c?.reserved ? c.audRev ?? 0 : undefined
       try {
-        await this.ask('say', { text, ...(audRev !== undefined ? { audRev } : {}), ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+        // A conversation that quotes in the text (ChatShape.quoteAsText) carries the quoted words, not the record's reply.
+        const answering = reply === undefined ? {} : shape.quoteAsText ? { quote: this.timeline.lines.find(l => l.seq === reply)?.body ?? '' } : { reply }
+        await this.ask('say', { text, ...(audRev !== undefined ? { audRev } : {}), ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...answering })
       } catch (e) {
         if ((e as { code?: string }).code !== 'audience-changed') throw e
         void this.refreshMembers()
@@ -3049,6 +3264,9 @@ export function createChannelViews(host: ChannelHost) {
       const held = document.activeElement instanceof HTMLElement && m.contains(document.activeElement) ? document.activeElement : undefined
       const heldSeq = held?.closest<HTMLElement>('.ch-msg')?.dataset.seq
       const heldKey = held?.classList.contains('ch-pill') ? held.dataset.key : undefined
+      // A poll's card too: the reason being typed (from afar every notice of the house draws the conversation again).
+      const heldPoll = held?.closest<HTMLElement>('.ch-prow')?.dataset.seq
+      const pollBack = held && heldPoll !== undefined ? this.pollFocusOf(held) : undefined
       m.replaceChildren()
       try { this.fillMsgs(m) } finally {
         if (keepTop !== undefined && this.visible()) {
@@ -3064,6 +3282,8 @@ export function createChannelViews(host: ChannelHost) {
         const again = heldKey !== undefined ? msg?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) : undefined
         ;(again ?? msg)?.focus({ preventScroll: true })
       }
+      const pollRow = pollBack && m.querySelector<HTMLElement>(`.ch-prow[data-seq="${heldPoll}"]`)
+      if (pollRow) pollBack(pollRow)
       this.watchContent()
       this.find.painted()
     }
@@ -3106,6 +3326,16 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private fillMsgs(m: HTMLElement): void {
+      const degraded = host.pair?.degraded(this.channelId)
+      this.drewDegraded = degraded !== undefined
+      if (degraded !== undefined) {
+        const box = el('div', 'ch-empty ch-degraded')
+        box.append(el('p', 't', degraded))
+        const back = this.backBtn('ch-btn primary ch-pair-back')
+        if (back) box.append(back)
+        m.append(box)
+        return
+      }
       if (this.error) {
         const box = el('div', 'ch-empty')
         box.append(el('p', 't', this.error))
@@ -3175,7 +3405,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private pendRowEl(p: PendingSpeech, now: number): { el: HTMLElement; left: HTMLElement; ring: HTMLElement; secs: number; p: PendingSpeech } {
-      const e = el('div', 'ch-pend')
+      const e = el('div', `ch-pend${sideOf(true)}`)
       e.dataset.pend = String(p.id)
       const who = el('div', 'ch-who')
       who.append(el('span', 'ch-author', moderatorName()), el('time', '', SEND_DELAY_TEXT.when))
@@ -3428,6 +3658,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private rowEl(r: Row): HTMLElement {
+      this.built++
       if (r.kind === 'day') return el('div', 'ch-day', r.label)
       if (r.kind === 'new') {
         const e = el('div', 'ch-day ch-newline', READ_TEXT.newDivider)
@@ -3444,11 +3675,12 @@ export function createChannelViews(host: ChannelHost) {
         e.dataset.seq = String(r.seq)
         e.dataset.glyph = r.glyph
         e.append(glyph(NOTICE_ICON[r.glyph]), el('span', 'ch-sys-text', r.text), el('time', '', r.time))
+        if (r.detail) e.title = r.detail
         return e
       }
       if (r.kind === 'poll') return this.pollRowEl(r)
       // A speech she deleted is a tombstone: no menu, no bar, no reactions (it is not a `.ch-msg`), only who and when, and the words.
-      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}${r.reserved ? ' reserved' : ''}`)
+      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${sideOf(r.mine)}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}${r.reserved ? ' reserved' : ''}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       if (!r.continued) {
@@ -3471,7 +3703,7 @@ export function createChannelViews(host: ChannelHost) {
         if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
-        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), dest, el('time', '', r.time))
+        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {
@@ -3562,7 +3794,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** A poll's row: the author's header like a speech's (no "para"), then the card. It takes no reaction (only a speech does). */
     private pollRowEl(r: Extract<Row, { kind: 'poll' }>): HTMLElement {
-      const e = el('div', 'ch-prow')
+      const e = el('div', `ch-prow${sideOf(r.mine)}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       e.tabIndex = -1
@@ -3586,6 +3818,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The pills of a message, or nothing: a speech with no reaction takes no room. A closed channel's are plain text (read only). */
     private rxEl(seq: number): HTMLElement | undefined {
+      if (!has('reactions')) return undefined
       const pills = pillsOf(this.tallies.get(seq), this.reacting.get(seq))
       if (pills.length === 0) return undefined
       const box = el('div', 'ch-rx')
@@ -3854,6 +4087,8 @@ export function createChannelViews(host: ChannelHost) {
         reactKey: this.reactKeyLabel(),
         ref: this.refOf(seq),
         canReact: !this.inert(),
+        reactions: has('reactions'),
+        canLink: has('channelRefs'),
         canReply: replies,
         canPin: tabs && live,
         pinned: this.pins.some(p => p.seq === seq),
@@ -4072,7 +4307,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** Opens the reaction picker on a speech: the five with their meaning, the recent ones and the field for any other emoji. */
     openPicker(seq: number): void {
-      if (this.inert() || this.disposed) return
+      if (this.inert() || this.disposed || !has('reactions')) return
       this.closePicker(false)
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { /* keep the held ones */ }
       this.menuReturn = undefined
@@ -4294,7 +4529,7 @@ export function createChannelViews(host: ChannelHost) {
       // channel's only where the host can open it (the app); this one's only up to its last line.
       const known = channelList().filter(c => c.id === this.channelId || tabs)
       const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number }; bit?: true }> = [
-        // Another extension's bits come first: on a tie of place they win (embed.ts SpeechBitProvider).
+        // Another extension's bits come first: on a tie of place they win (app/renderer/link-bits.ts).
         ...(p.closest('a') ? [] : host.bits?.find(text) ?? []).map(r => ({ start: r.start, end: r.end, name: '', bit: true as const })),
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),
@@ -4641,7 +4876,8 @@ export function createChannelViews(host: ChannelHost) {
 
     private toggleBatch(id: string): void {
       if (this.batchSel.has(id)) this.batchSel.delete(id); else this.batchSel.add(id)
-      this.batchMode = this.batchSel.size > 0
+      // A tick turns the mode on; only "Desmarcar", Esc or closing the box turn it off (the last one unticked keeps the boxes).
+      this.batchMode = true
       this.markReturn(id, 'select')
       this.paintMembers()
     }
@@ -4723,28 +4959,88 @@ export function createChannelViews(host: ChannelHost) {
       if (back.failed.length > 0) host.toast?.({ text: failureText(act, back.failed, back.ok.length, 'desfazer'), ms: BATCH_FAIL_MS })
     }
 
-    /** The bar at the foot of the list while the selection mode is on: the count, the actions and "Cancelar". */
-    private batchBar(): HTMLElement {
-      const bar = el('div', 'ch-batch')
-      bar.setAttribute('role', 'toolbar')
-      bar.setAttribute('aria-label', 'Ações em lote')
-      const sel = this.batchMembers()
-      bar.append(el('div', 'ch-batch-n', selectedLabel(sel.length)))
-      for (const a of batchActions(sel, host.actionBar !== undefined)) {
-        const b = el('button', `ch-batch-act${a.danger ? ' danger' : ''}`, a.label)
+    /**
+     * The box's head. Out of the selection mode: "Membros N", "Selecionar" (quiet, icon only), "Adicionar" (the accent) and the ✕ that
+     * closes the box. In the mode: how many are marked, "Todos", "Desmarcar" and the batch actions, icon only, out of reach with none marked.
+     */
+    private membersHead(shown: readonly string[], selectable: boolean, total: number): HTMLElement {
+      const head = el('div', 'ch-sec ch-mhead')
+      const btn = (cls: string, label: string, icon: Parameters<typeof glyph>[0] | undefined, run: () => void): HTMLButtonElement => {
+        const b = icon ? this.actionBtn(cls, label, icon, run) : el('button', cls, label)
         b.type = 'button'
-        b.dataset.batch = a.act
-        if (a.count !== null) b.append(el('em', '', String(a.count)))
-        if (a.disabled) { b.setAttribute('aria-disabled', 'true'); b.dataset.tip = a.why ?? ''; b.title = a.why ?? '' }
-        b.addEventListener('click', () => { if (!a.disabled) void this.runBatch(a.act) })
-        bar.append(b)
+        if (!icon) b.addEventListener('click', ev => { ev.stopPropagation(); run() })
+        return b
       }
-      bar.append(el('span', 'ch-batch-sp'))
-      const cancel = el('button', 'ch-batch-cancel', 'Cancelar')
-      cancel.type = 'button'
-      cancel.addEventListener('click', () => this.setBatchMode(false))
-      bar.append(cancel)
-      return bar
+      if (this.batchMode) {
+        head.classList.add('marked')
+        head.setAttribute('role', 'toolbar')
+        head.setAttribute('aria-label', 'Ações em lote')
+        const sel = this.batchMembers()
+        const n = el('span', 'ch-mhead-t', selectedLabel(sel.length))
+        n.setAttribute('aria-live', 'polite')
+        head.append(n)
+        head.append(btn('ch-mtxt', 'Todos', undefined, () => { for (const id of shown) this.batchSel.add(id); this.paintMembers() }))
+        head.append(btn('ch-mtxt', 'Desmarcar', undefined, () => this.setBatchMode(false)))
+        head.append(el('span', 'ch-mhead-sp'))
+        const canDeafen = host.actionBar !== undefined
+        for (const a of sel.length > 0 ? batchActions(sel, canDeafen) : idleBatchActions(canDeafen)) {
+          const label = a.count !== null ? `${a.label} (${a.count})` : a.label
+          const b = btn(`ch-act ch-batch-act${a.danger ? ' danger' : ''}`, label, BATCH_ICON[a.act], () => { if (!a.disabled) void this.runBatch(a.act) })
+          b.dataset.batch = a.act
+          if (a.count !== null) b.append(el('em', '', String(a.count)))
+          if (a.disabled) { b.setAttribute('aria-disabled', 'true'); b.title = a.why ?? label }
+          head.append(b)
+        }
+        return head
+      }
+      const title = el('h2', 'ch-mhead-t', 'Membros')
+      title.append(el('span', 'ch-mhead-n', String(total)))
+      head.append(title, el('span', 'ch-mhead-sp'))
+      if (selectable) {
+        head.append(btn('ch-act ch-mpick-btn', 'Selecionar: marcar membros para agir sobre vários', 'list-checks', () => {
+          this.batchMode = true
+          this.paintMembers()
+          this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
+        }))
+      }
+      if (!this.inert() && manages() && !this.isClosed()) {
+        const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
+        add.prepend(glyph('user-plus'))
+        add.title = PANE_TEXT.joinMenu
+        add.setAttribute('aria-haspopup', 'dialog')
+        head.append(add)
+      }
+      // A host that holds the box shows it always (no ✕ there).
+      if (!this.membersHost) head.append(btn('ch-act ch-mclose', 'Fechar membros', 'x', () => { this.setBatchMode(false); this.toggleMembers() }))
+      return head
+    }
+
+    /** A long list (the broadcast's) gets its own search: the words hide the rows that do not match, and "Filtrar" opens the rich box. */
+    private membersFind(): HTMLElement {
+      const box = el('div', 'ch-mfind')
+      const input = el('input', 'ch-mfind-q')
+      input.type = 'search'
+      input.placeholder = 'Buscar membro'
+      input.setAttribute('aria-label', 'Buscar membro')
+      input.value = this.memberQuery
+      input.addEventListener('input', () => { this.memberQuery = input.value; this.filterMembers() })
+      const filter = el('button', 'ch-mtxt ch-mfilter', 'Filtrar')
+      filter.type = 'button'
+      filter.prepend(glyph('funnel'))
+      filter.title = PANE_TEXT.membersBox
+      filter.setAttribute('aria-haspopup', 'dialog')
+      filter.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
+      box.append(input, filter)
+      return box
+    }
+
+    /** Hides the rows whose name does not hold the search's words (case and accents ignored). */
+    private filterMembers(): void {
+      const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+      const q = fold(this.memberQuery.trim())
+      for (const row of this.side.querySelectorAll<HTMLElement>('.ch-mrow[data-member]')) {
+        row.hidden = q !== '' && !fold(row.dataset.name ?? '').includes(q)
+      }
     }
 
     private paintMembers(): void {
@@ -4760,28 +5056,35 @@ export function createChannelViews(host: ChannelHost) {
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
       for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
-      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document).
+      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document): in it every engine
+      // icon is a checkbox; out of it, the icons are icons (the pointer over one does not turn it).
       const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
-      // With any member ticked every engine icon is a checkbox; with none, only the one under the pointer.
-      side.classList.toggle('ch-anysel', this.batchSel.size > 0)
-      const sec = el('div', 'ch-sec')
-      sec.append(el('span', '', membersHeading(rows.length)))
-      if (selectable && !this.batchMode) {
-        const enter = el('button', 'ch-sec-act', 'Selecionar')
-        enter.type = 'button'
-        enter.addEventListener('click', () => { this.batchMode = true; this.paintMembers() })
-        sec.append(enter)
-      }
-      // The list proper: the heading above it is not one of its items.
+      const findFocused = held?.classList.contains('ch-mfind-q') === true
+      const caret = findFocused ? (held as HTMLInputElement).selectionStart : null
+      side.append(this.membersHead(rows.map(r => r.id), selectable, rows.length))
+      const find = rows.length > MANY_MEMBERS ? this.membersFind() : undefined
+      if (find) side.append(find); else this.memberQuery = ''
+      // The list proper: the heading above it is not one of its items. "Você" comes first, as in the tab's order of the people.
       const list = el('div', 'ch-mlist')
       list.setAttribute('role', 'list')
       list.setAttribute('aria-label', 'Membros')
-      side.append(sec, list)
+      side.append(list)
+      const me = el('div', 'ch-mrow ch-me')
+      me.setAttribute('role', 'listitem')
+      me.setAttribute('aria-label', MODERATOR_ARIA)
+      const meL1 = el('div', 'ch-l1')
+      const meEm = el('span', 'ch-em me')
+      meEm.append(glyph('user'))
+      meEm.title = 'lê tudo, fala em qualquer canal'
+      meL1.append(meEm, el('span', 'ch-author', 'Você'))
+      me.append(meL1)
+      list.append(me)
       for (const m of rows) {
         const row = el('div', 'ch-mrow')
         row.dataset.member = m.id
+        row.dataset.name = m.name
         row.setAttribute('role', 'listitem')
         row.setAttribute('aria-label', memberAria(m))
         hueStyle(row, m.hue)
@@ -4795,11 +5098,18 @@ export function createChannelViews(host: ChannelHost) {
           row.classList.add('ch-mpick')
           row.tabIndex = 0
           row.dataset.act = 'select'
-                    row.addEventListener('click', ev => {
+          const zoneAt = (ev: Event) => {
             const t = ev.target instanceof Element ? ev.target : undefined
-            const zone = zoneOf({ cli: t?.closest('.ch-cli') != null, identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
-            if (clickGesture(zone, false) === 'toggle') this.toggleBatch(m.id)
-          })
+            return zoneOf({ cli: t?.closest('.ch-cli') != null, identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
+          }
+          // In the selection mode the whole row ticks: caught on the way down, so the name does not open the agent.
+          row.addEventListener('click', ev => {
+            if (!this.batchMode || clickGesture(zoneAt(ev), false, true) !== 'toggle') return
+            ev.stopPropagation()
+            ev.preventDefault()
+            this.toggleBatch(m.id)
+          }, { capture: true })
+          row.addEventListener('click', ev => { if (clickGesture(zoneAt(ev), false) === 'toggle') this.toggleBatch(m.id) })
           row.addEventListener('keydown', ev => {
             if (ev.target !== row || ev.ctrlKey || ev.metaKey || ev.altKey) return
             const g = keyGesture(ev.key, false)
@@ -4910,19 +5220,11 @@ export function createChannelViews(host: ChannelHost) {
         row.append(l1, l2)
         list.append(row)
       }
-      const me = el('div', 'ch-mrow')
-      me.setAttribute('role', 'listitem')
-      me.setAttribute('aria-label', MODERATOR_ARIA)
-      const l1 = el('div', 'ch-l1')
-      const em = el('span', 'ch-em me')
-      em.append(glyph('user'))
-      l1.append(em, el('span', 'ch-author', 'Você'))
-      const l2 = el('div', 'ch-l2')
-      l2.append(el('span', 'ch-state', 'lê tudo, fala em qualquer canal'))
-      me.append(l1, l2)
-      list.append(me)
       this.memberBars.prune(side)
-      if (this.batchMode) side.append(this.batchBar())
+      if (find) {
+        this.filterMembers()
+        if (findFocused) { const q = find.querySelector('input')!; q.focus(); if (caret !== null) q.setSelectionRange(caret, caret) }
+      }
       if (this.batchNote) side.append(this.batchNote.el)
       if (held) this.returnFocus()
     }
@@ -4976,6 +5278,7 @@ export function createChannelViews(host: ChannelHost) {
         })) : [],
         muteBar: this.answer ? muteBar(this.answer) : '',
         scroll: { top: m.scrollTop, client: m.clientHeight, height: m.scrollHeight, stick: this.stick },
+        built: this.built,
         unread: this.unread, more: this.timeline.more, last: this.timeline.last, membersOpen: this.membersOpen,
         hasComposerSlot: this.element.querySelector('.ch-composer-slot') !== null,
         ...(this.viewer.snapshot() ? { viewer: this.viewer.snapshot()! } : {}),
@@ -5047,6 +5350,9 @@ export function createChannelViews(host: ChannelHost) {
     // The views go (the extension stops): what is still held comes back to the boxes' drafts, and the clock stops.
     { dispose: () => { if (!board) return; window.removeEventListener('beforeunload', onUnloadHeld); giveBack(board.takeAll()); board.dispose() } },
     host.onEvent<LineEvent>('line', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onLine(ev) }),
+    // A conversation that started over (only a host of conversations of two sends it).
+    host.onEvent<{ channelId: string }>('reset', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReset() }),
+    ...(host.pair ? [host.pair.onDidChange(channelId => { for (const p of live) if (p.channelId === channelId) p.onPair() })] : []),
     host.onEvent<ChannelEvent>('channel', ev => { for (const p of live) if (p.channelId === ev.channel.id) p.onChannel() }),
     host.onEvent<ReactionEvent>('reaction', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReaction(ev) }),
     host.onEvent<PollEvent>('poll', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onPoll(ev) }),

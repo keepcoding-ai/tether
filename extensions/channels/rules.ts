@@ -157,6 +157,8 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
 export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet' | 'round-close'
+  /** A line of what an agent does in a conversation of two (pair-host.ts): the channel's record never writes it. */
+  | 'activity'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -177,6 +179,8 @@ export interface Line {
   replyTo?: number
   /** Only on a notice: the gesture, so the pane draws it without reading the text. */
   event?: { type: LineEventType; who?: AgentId; by?: Who }
+  /** Only on an `activity` notice of a conversation of two: the longer text (the row's title). The channel's record never writes it. */
+  detail?: string
   /** Only on a reaction: the message it is on and the gesture (put or take away). `body` is ''. */
   react?: { seq: number; emoji: string; op: 'add' | 'remove' }
   /** Only on a poll: written by the tether from the verb's arguments, never from a body. `body` is ''. */

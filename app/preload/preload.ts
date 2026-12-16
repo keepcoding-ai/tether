@@ -130,6 +130,7 @@ const api: TetherApi = {
   onOpenTarget: listener => on<ToastTarget>('tether:open-target', listener),
   targetsReady: () => ipcRenderer.send('toast:ready'),
   toastReport: line => ipcRenderer.send('toast:result', line),
+  setActiveDesk: desk => ipcRenderer.send('desk:active', desk),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),

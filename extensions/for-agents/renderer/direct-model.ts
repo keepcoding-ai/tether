@@ -1,7 +1,7 @@
 // The Direto's face as data (tether de bolso, the PC face; the service is daemon/direct.ts): the events loaded so far in
 // chronological order, one per id (a reply the agent writes over several transcript lines comes again under the same id, grown:
 // it replaces the one loaded, in its place); the cursor that walks back; the card the screen asks now; the draft and the short
-// note under the box. Pure: no `ui`, no DOM. The face (direct-face.ts) draws a window of these events, never all of them.
+// note under the box. Pure: no `ui`, no DOM. The Direto draws these events through the ChannelPane (pairHost).
 
 export type DirectKind = 'me' | 'agent' | 'activity' | 'ask'
 

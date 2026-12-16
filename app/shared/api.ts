@@ -3,6 +3,7 @@
 import type { AttentionState, MuteChoice } from './os-notify.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
+import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
 import type { FontSizeCommand } from './font.ts'
@@ -292,6 +293,8 @@ export interface TetherApi {
   /** Mutes the toasts for a while; null lifts the mute. `notifications.os` is never touched. */
   attentionMute(choice: MuteChoice | null): void
   onAttention(listener: (state: AttentionState) => void): () => void
+  /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
+  setActiveDesk(desk: ActiveDesk): void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */
   onSettingsChanged(listener: (keys: string[]) => void): () => void
   /** The file's parse errors changed (empty once it parses again). */

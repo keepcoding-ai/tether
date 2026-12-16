@@ -115,7 +115,7 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1900, 760) })
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
 
     // The place of each icon, as the person sees it: the left edge of the lock, the right edge of the add's place (join and
     // reopen share it), (the members' count is in the header too).

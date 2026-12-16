@@ -26,6 +26,11 @@ export interface AskCarousel {
   onOutcome(listener: (answer: AskAnswer) => void): { dispose(): void }
   /** A click on the agent's identity opens its pane: the caller says how. Without it the identity is not a button. */
   setOpenAgent(open: ((slotId: string) => void) | undefined): void
+  /**
+   * How the title, the text and the details are read: the app's `ui.links.linkify` (links, and the extensions' bits such as the
+   * quote of `issue#12`), so a card says a link the way a channel does and a click opens it. Without it the text stays plain.
+   */
+  setLinkify(linkify: ((text: string) => Node) | undefined): void
   /** What a test reads: the item in view, its position and the open ids. */
   snapshot(): { visible: AskItem | undefined; label: string | undefined; ids: string[] }
 }
@@ -58,6 +63,14 @@ export function createAskCarousel(): AskCarousel {
   const arrived = new Map<string, number>()
   const listeners = new Set<(answer: AskAnswer) => void>()
   let openAgent: ((slotId: string) => void) | undefined
+  let linkify: ((text: string) => Node) | undefined
+  /** An element of the card whose text may carry links. */
+  const prose = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text: string): HTMLElementTagNameMap[K] => {
+    const e = el(tag, className)
+    if (linkify) e.append(linkify(text))
+    else e.textContent = text
+    return e
+  }
   let expanded = false
   let hover = false
   let focus = false
@@ -291,9 +304,9 @@ export function createAskCarousel(): AskCarousel {
     c.append(head(entry, false))
     const t = el('div', 'ask-title')
     if (item.kind === 'notice' && item.agent) t.append(el('span', 'ask-kind', 'aviso · '))
-    t.append(el('span', 'ask-text', item.title))
+    t.append(prose('span', 'ask-text', item.title))
     c.append(t)
-    if (item.body) c.append(el('div', 'ask-body', item.body))
+    if (item.body) c.append(prose('div', 'ask-body', item.body))
     const opts = optionsView(item)
     if (opts) c.append(opts)
     const bar = el('div', 'ask-b')
@@ -324,9 +337,9 @@ export function createAskCarousel(): AskCarousel {
     d.dataset['id'] = item.id
     d.setAttribute('role', 'dialog')
     d.setAttribute('aria-label', item.title)
-    d.append(head(entry, true), el('h4', 'ask-dlg-title', item.title))
-    if (item.body) d.append(el('div', 'ask-body', item.body))
-    if (item.advanced?.details) d.append(el('div', 'ask-det', item.advanced.details))
+    d.append(head(entry, true), prose('h4', 'ask-dlg-title', item.title))
+    if (item.body) d.append(prose('div', 'ask-body', item.body))
+    if (item.advanced?.details) d.append(prose('div', 'ask-det', item.advanced.details))
     const opts = optionsView(item)
     if (opts) d.append(el('div', 'ask-sec', 'Opções'), opts)
     if (item.advanced?.options?.length) {
@@ -388,6 +401,10 @@ export function createAskCarousel(): AskCarousel {
     setOpenAgent(open) {
       openAgent = open
       if (visibleEntry(state)?.item.agent) change(() => {})
+    },
+    setLinkify(next) {
+      linkify = next
+      if (visibleEntry(state)) change(() => {})
     },
     snapshot() {
       return { visible: visibleEntry(state)?.item, label: carouselLabel(state), ids: state.entries.map(e => e.item.id) }

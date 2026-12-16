@@ -6,6 +6,8 @@ import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
 import type { OutsideQuote, QuoteCard } from './speech-refs.ts'
+import type { PairSource } from './pair.ts'
+import type { MountedPair } from './pair-mount.ts'
 
 export type { OutsideQuote, QuoteCard }
 
@@ -68,6 +70,8 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   /** The directory or the marks changed. */
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  /** Mounts the channel's view over a conversation of two (pair.ts), the Direto's. */
+  mountPair?(host: HTMLElement, source: PairSource): MountedPair
   openSpeech?(channel: string, seq: number): boolean
   openWithQuote?(channel: string, quote: OutsideQuote): boolean
   peek?(channel: string, quote?: OutsideQuote): boolean
@@ -111,21 +115,6 @@ export interface ChannelStripProvider {
   onDidChange?(listener: (channelIds?: readonly string[]) => void): { dispose(): void }
 }
 
-/**
- * What another extension draws INSIDE a speech's text (a rich bit: a quote of its own record, in place of the bare token or link).
- * Plain data plus one draw: the channel knows nothing of what the bit is. The bit lives in the speech's element, so the provider
- * keeps what it must per slot and lets go of a slot that is no longer `isConnected` (a speech drawn again leaves its old slots behind).
- */
-export interface SpeechBitProvider {
-  /** The ranges of a speech's plain text this provider draws (a token like `issue#12`). Pure and cheap: called for every plain text. */
-  find(text: string): ReadonlyArray<{ start: number; end: number }>
-  /**
-   * Draws what `token` is into `slot` (an empty span the channel places in the text): a token `find` gave, or the address of a link
-   * in the speech. True when it is this provider's and `slot` is drawn; false leaves the text or the link as it was.
-   */
-  draw(token: string, slot: HTMLElement): boolean
-}
-
 export interface ChannelEmbedFeed extends ChannelEmbedActs {
   /** channels is on and publishing in this process. */
   readonly active: boolean
@@ -137,12 +126,6 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   provideLinked(provider: LinkedChannels): { dispose(): void }
   /** Another extension draws a strip in the channels' headers. Works before or after the channels publish; the handle undoes it. */
   provideStrip(provider: ChannelStripProvider): { dispose(): void }
-  /** Another extension draws bits inside speeches (see `SpeechBitProvider`). Works before or after the channels publish; the handle undoes it. */
-  provideSpeechBits(provider: SpeechBitProvider): { dispose(): void }
-  /** The ranges of a plain text some provider draws (the earlier provider wins an overlap); empty when none does. */
-  findBits(text: string): ReadonlyArray<{ start: number; end: number }>
-  /** Asks the providers, in order, to draw `token` into `slot`; true when one did. A provider that throws is logged and skipped. */
-  drawBit(token: string, slot: HTMLElement): boolean
   /** The strip of a channel: the first provider that has one; `undefined` when none does. */
   stripOf(channelId: string, within?: string): ChannelStrip | undefined
   /** The strip of this channel (and only this one) may have changed: one listener per view, told only for its channel. */
@@ -152,6 +135,8 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   onDidChange(listener: () => void): { dispose(): void }
   /** Mounts the channel's view in `host`; `undefined` while the feed is inactive. */
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
+  /** Mounts the channel's view over a conversation of two (pair.ts: the Direto); `undefined` while the feed is inactive. */
+  mountPair(host: HTMLElement, source: PairSource): MountedPair | undefined
   /** Goes to speech `seq` of a channel (id `c_…` or name); false when the feed is off or the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
   /**
@@ -206,7 +191,6 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
   // The strips: providers in order of arrival, and the views' listeners by channel (a change names its channels, so it reaches
   // only their views; a change that names none, or a provider coming or going, reaches every view).
   const strips: ChannelStripProvider[] = []
-  const bitProviders: SpeechBitProvider[] = []
   const stripListeners = new Map<string, Set<() => void>>()
   const stripTell = (l: () => void): void => { try { l() } catch (e) { console.error('channel strip listener', e) } }
   const stripChanged = (ids?: readonly string[]): void => {
@@ -236,24 +220,6 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
           stripChanged()
         },
       }
-    },
-    provideSpeechBits(provider) {
-      bitProviders.push(provider)
-      return { dispose: () => { const i = bitProviders.indexOf(provider); if (i >= 0) bitProviders.splice(i, 1) } }
-    },
-    findBits(text) {
-      if (bitProviders.length === 0) return []
-      const found: Array<{ start: number; end: number }> = []
-      for (const p of bitProviders) {
-        try { for (const r of p.find(text)) if (!found.some(f => r.start < f.end && f.start < r.end)) found.push(r) } catch (e) { console.error('speech bit provider failed in find; the next provider is asked', e) }
-      }
-      return found.sort((a, b) => a.start - b.start)
-    },
-    drawBit(token, slot) {
-      for (const p of bitProviders) {
-        try { if (p.draw(token, slot)) return true } catch (e) { console.error(`speech bit provider failed drawing "${token}"; the next provider is asked`, e) }
-      }
-      return false
     },
     stripOf,
     onDidChangeStrip(channelId, listener) {
@@ -292,6 +258,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
       return { dispose: () => { listeners.delete(listener) } }
     },
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
+    mountPair: (host, pair) => source?.mountPair?.(host, pair),
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
     peek: (channel, quote) => source?.peek?.(channel, quote) ?? false,
