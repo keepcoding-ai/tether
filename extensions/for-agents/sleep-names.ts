@@ -11,6 +11,11 @@ export const SUSPEND_EVENT = 'suspend'
 export const CLOSE_PANE_EVENT = 'close-pane'
 /** Move a pane to another desk. */
 export const MOVE_PANE_EVENT = 'move-pane'
+/**
+ * Create an agent desk for an agent (`agents give-desk`): the app makes it as the person's "Dar uma mesa" does (empty, closed,
+ * "Mesa de <agent>", marked agent) and answers `created` with its id in `desk`. The daemon writes the owner.
+ */
+export const CREATE_AGENT_DESK_EVENT = 'create-agent-desk'
 /** The request the app answers every one of them with. */
 export const HIBERNATED_REQUEST = 'hibernated'
 /**
@@ -39,7 +44,7 @@ export type DeskSleepAnswer = 'asleep' | 'partial' | 'already' | 'last-desk' | '
 /** Waking a desk: `woke` (the panes its sleep put down start again), `already` (none to wake), `no-desk`. */
 export type DeskWakeAnswer = 'woke' | 'already' | 'no-desk'
 
-export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad']
+export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created']
 
 export interface HibernateEvent { ask: string; pane: string }
 export type SuspendEvent = HibernateEvent
@@ -48,4 +53,7 @@ export type ClosePaneEvent = HibernateEvent
 export interface MovePaneEvent { ask: string; pane: string; from: string; desk: string }
 /** `spare`: panes of the desk the app leaves as they are (the owner's own, the ones with the person, the ones not the owner's). */
 export interface DeskSleepEvent { ask: string; desk: string; spare: string[] }
-export interface HibernatedArgs { ask: string; state: string; panes?: string[] }
+/** `agent`: the slot id of the agent the new desk is for (the app names the desk after it). */
+export interface CreateAgentDeskEvent { ask: string; agent: string }
+/** `desk`: the id of the desk the app created (`create-agent-desk`). */
+export interface HibernatedArgs { ask: string; state: string; panes?: string[]; desk?: string }

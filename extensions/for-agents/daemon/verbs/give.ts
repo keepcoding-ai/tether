@@ -15,7 +15,7 @@ export function ownedDeskPane(deps: VerbDeps, caller: VerbCaller, guia: string):
 }
 
 /** A live agent by slot id, or by name when unique. */
-function agentNamed(deps: VerbDeps, to: string): string | undefined {
+export function agentNamed(deps: VerbDeps, to: string): string | undefined {
   const agents = deps.api.slots.list().filter((s) => s.kind !== 'shell' && slotIsLive(s)).map((s) => s.slotId)
   return resolveIn(deps, agents, to)
 }
