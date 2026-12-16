@@ -110,6 +110,8 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     pair,
     talkOnly: true,
     ...(opts.attach ? { attachTalk: true } : {}),
+    // The conversation's own words in place of a channel's (the Direto's "Carregando a conversa…"), from its source.
+    words: channelId => held.get(channelId)?.source.words,
     request: async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
       const h = of(args.channel)
       if (name === 'members') return membersOf(h.source) as T

@@ -16,6 +16,14 @@ function fake(answers: Record<string, (args: Record<string, unknown>) => unknown
 }
 
 describe('for-agents: the Direto as a conversation of two', () => {
+  test('the Direto speaks its own words in the channel\'s view: loading, start, nothing yet, the failure, the full time', () => {
+    const w = directSource('s1', { request: fake({}).request, name: () => 'ana' }).words!
+    assert.deepEqual([w.loading, w.start, w.empty, w.failed!('sem conexão')], ['Carregando a conversa…', 'Início da conversa', 'Nada ainda nesta conversa.', 'Não foi possível abrir o Direto: sem conexão'])
+    const at = '2026-12-15T10:30:00.000Z'
+    assert.equal(w.when!(at), new Date(at).toLocaleString('pt-BR'))
+    assert.match(w.when!(at), /2026/, 'the date too, not only the hour')
+  })
+
   test('the pos per line is the daemon\'s', () => { assert.equal(POS_PER_LINE, DAEMON_POS) })
 
   test('an event is a line by its pos; without one, or of an unknown kind, it is none', () => {

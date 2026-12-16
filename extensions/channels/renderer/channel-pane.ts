@@ -11,7 +11,7 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { PaneWork, PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, ChatWords, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
@@ -248,6 +248,9 @@ export function createChannelViews(host: ChannelHost) {
   /** What the conversation has (host.ts ChatShape): everything, for a channel. */
   const shape: ChatShape = host.shape ?? {}
   const has = (k: keyof ChatShape): boolean => shape[k] !== false
+  /** A conversation's own words (host.ts ChatWords): none, for a channel. */
+  const NO_WORDS: ChatWords = {}
+  const wordsOf = (channelId: string): ChatWords => host.words?.(channelId) ?? NO_WORDS
   /** The lines' keys are sparse (a conversation of two): no hole, a held `seq` again replaces, no floor of pages. */
   const sparse = shape.denseSeq === false
   /** The most lines held while the view reads the end (ChatShape.holdMax), or none. */
@@ -1115,7 +1118,8 @@ export function createChannelViews(host: ChannelHost) {
         if (!this.retry) this.retry = host.retrier?.(() => { if (!this.disposed && !this.loaded) void this.load() })
         this.retry?.failed(e)
         const code = (e as { code?: string }).code
-        this.error = code === 'unknown-channel' ? 'Este canal não existe mais.' : `Não consegui ler o canal: ${(e as Error).message}`
+        const words = wordsOf(this.channelId)
+        this.error = code === 'unknown-channel' ? 'Este canal não existe mais.' : words.failed ? words.failed((e as Error).message) : `Não consegui ler o canal: ${(e as Error).message}`
       }
       if (this.loaded) this.armDivider()
       this.paint()
@@ -3353,7 +3357,7 @@ export function createChannelViews(host: ChannelHost) {
         m.append(box)
         return
       }
-      if (!this.loaded && this.timeline.lines.length === 0) { m.append(el('div', 'ch-empty', 'Lendo o canal…')); return }
+      if (!this.loaded && this.timeline.lines.length === 0) { m.append(el('div', 'ch-empty', wordsOf(this.channelId).loading ?? 'Lendo o canal…')); return }
       const filtering = this.find.isFiltering()
       if (this.timeline.more && !filtering) {
         const older = el('button', 'ch-btn ch-older', 'Ver anteriores')
@@ -3369,6 +3373,9 @@ export function createChannelViews(host: ChannelHost) {
       const all = this.rows()
       // While the search holds something to look for, only the speeches that match are drawn (each under its day).
       const rows = filtering ? this.find.filter(all) : all
+      const words = wordsOf(this.channelId)
+      // A conversation that says where it starts (ChatWords.start): above its first speech, once the start is held.
+      if (words.start !== undefined && !filtering && !this.timeline.more && rows.length > 0) m.append(el('div', 'ch-start', words.start))
       this.separatorAt = marks.of(this.channelId).firstToMe
       this.drewNoMembers = this.noMembers()
       this.drewClosed = this.isClosed()
@@ -3389,7 +3396,8 @@ export function createChannelViews(host: ChannelHost) {
         m.append(box)
       } else if (rows.length === 0) {
         const box = el('div', 'ch-empty')
-        box.append(el('p', 't', 'Ninguém falou ainda'), el('p', '', 'O que for dito neste canal aparece aqui.'))
+        if (words.empty !== undefined) box.append(el('p', 't', words.empty))
+        else box.append(el('p', 't', 'Ninguém falou ainda'), el('p', '', 'O que for dito neste canal aparece aqui.'))
         m.append(box)
       }
     }
@@ -3713,6 +3721,8 @@ export function createChannelViews(host: ChannelHost) {
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), ...(has('addressing') ? [dest] : []), el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
+      const when = wordsOf(this.channelId).when
+      if (when && r.at !== '') e.title = when(r.at)
       if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {
         const m = el('span', 'ch-pinmark')
         m.append(glyph('push-pin'))

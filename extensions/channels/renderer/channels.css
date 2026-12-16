@@ -95,6 +95,8 @@
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+/* Where a conversation starts (ChatWords.start), above its first speech: a quiet line, as the day's. */
+.ch-start { text-align: center; font-size: .846em; color: var(--fg-dim); padding: 4px 0; }
 .ch-sys { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--fg-dim); font-size: .885em; line-height: 1.4; text-align: center; padding: 2px 0; }
 .ch-sys svg.ph { width: 13px; height: 13px; }
 .ch-sys time { opacity: .85; }
