@@ -8,6 +8,7 @@
 //   renderer.js   browser bundle (ESM) with xterm + dockview-core
 //   dockview.css  dockview-core's stylesheet. The ESM build of dockview-core 8 ships no CSS file: the
 //                 styles exist only as a string injected by its UMD bundle, so they are extracted from it.
+//   xterm.css     @xterm/xterm's stylesheet, copied as it is
 //   palette.css   the 12 desk hues (--x-{hue}, -foreground, -text) for both schemes, generated from app/shared/palette.ts
 //   renderer.css  the stylesheets Monaco's modules import (esbuild gathers CSS imported from JS into a sibling file);
 //                 codicon.ttf (its icon font) is copied next to it
@@ -22,7 +23,7 @@
 // rasterises: it checks those manifests against the SVGs and fails, naming the command, when they are stale.
 // The Phosphor icons (@phosphor-icons/core) are inlined as strings: only the ones app/renderer/icons.ts imports.
 import { build } from 'esbuild'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertBrandAssetsFresh, copyIconAssets } from './brand-icons.ts'
@@ -51,6 +52,8 @@ function extractDockviewCss() {
 
 assertBrandAssetsFresh(root)
 extractDockviewCss()
+// @xterm/xterm is a devDependency, left out of the package: its stylesheet goes to app/dist, which is shipped.
+copyFileSync(join(root, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'), join(out, 'xterm.css'))
 writeFileSync(join(out, 'palette.css'), paletteCss())
 copyIconAssets(root, out)
 await Promise.all([
