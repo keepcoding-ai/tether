@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc as fakeDoc, FNode } from './issues-pane-rig.ts'
-import { findIssueTokens, quoteRef, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
+import { cardView, findIssueTokens, quoteRef, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { MOST_QUOTED, SpeechQuotes, type QuoteClient, type SpeechEnv } from '../../extensions/issues/renderer/speech-quote.ts'
 import type { IssueDocument, PlanItem, Question, Summary } from '../../extensions/issues/schema.ts'
 
@@ -107,6 +107,52 @@ describe('the token and the link', () => {
     assert.equal(quoteView(d, 'q1')?.state, 'aberta')
     assert.equal(quoteView(d, 'y1')?.state, 'feita')
     assert.equal(quoteView(d, 'p9'), undefined)
+  })
+})
+
+const fullDoc = (): IssueDocument => docOf({
+  description: '## Visão\n\nAnotar sem perder.\n\n- v1: Abro de qualquer guia\n',
+  questions: [{ id: 'q1', text: 'Qual canal?', state: 'open', ...common } as never, { id: 'q2', text: 'Qual cor?', state: 'answered', answer: 'azul', ...common } as never],
+  plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'doing', 'p1'), leaf('p3', 'Subir', 'blocked')],
+  deliverables: [{ id: 'd1', text: 'O cartão', state: 'delivered', ...common } as never, { id: 'd2', text: 'A lista', state: 'approved', ...common } as never, { id: 'd3', text: 'O menu', state: 'returned', ...common } as never, { id: 'd4', text: 'A barra', state: 'planned', ...common } as never],
+  yours: [{ id: 'y1', text: 'Conferir', done: true, ...common } as never, { id: 'y2', text: 'Testar', done: false, ...common } as never],
+  workflow: [{ id: 'r1', text: 'Teste antes de entregar', ...common } as never],
+  dev: [{ id: 'dev1', text: 'Pulei o teste', ...common } as never],
+  attachments: [{ name: 'tela.png', size: 1, at }, { name: 'notas.xyz', size: 1, at }],
+})
+
+describe('the card', () => {
+  const card = (item?: string, old?: string) => { const v = cardView(fullDoc(), item, old)!; return [v.part, v.text, v.state, v.tone ?? '', v.icon ?? '', v.gone ? 'gone' : ''] }
+  test('the issue itself: its title and its moment, no part', () => {
+    assert.deepEqual(card(), ['', 'Ligar a faixa ao canal', 'andando', 'good', '', ''])
+    assert.equal(cardView(fullDoc())!.title, 'Ligar a faixa ao canal')
+  })
+  test('each kind: the part, the words and the state of now in the drawing\'s words', () => {
+    assert.deepEqual(card('q1'), ['Precisa de você', 'Qual canal?', 'em aberto', '', '', ''])
+    assert.deepEqual(card('q2'), ['Precisa de você', 'Qual cor?', 'respondida', '', '', ''])
+    assert.deepEqual(card('p2'), ['Plano', 'Escrever o teste', 'fazendo', 'good', 'doing', ''])
+    assert.deepEqual(card('p1'), ['Plano', 'Marco um', 'fazendo', 'good', 'doing', ''], 'a milestone by its leaves')
+    assert.deepEqual(card('p3'), ['Plano', 'Subir', 'travado', 'warn', 'blocked', ''])
+    assert.deepEqual(['d1', 'd2', 'd3', 'd4'].map((d) => card(d)[2]), ['espera aval', 'aprovada', 'devolvida', 'por entregar'])
+    assert.equal(card('d1')[0], 'Entregas')
+    assert.deepEqual([card('y1').slice(0, 3), card('y2')[2]], [['Suas tarefas', 'Conferir', 'feita'], 'por fazer'])
+    assert.deepEqual(card('r1').slice(0, 3), ['workflow', 'Teste antes de entregar', 'regra'])
+    assert.deepEqual(card('dev1').slice(0, 3), ['workflow', 'Pulei o teste', 'desvio'])
+    assert.deepEqual(card('file:tela.png').slice(0, 3), ['Anexos', 'tela.png', 'imagem'])
+    assert.ok(card('file:tela.png')[4] !== '', 'the file has its icon')
+    assert.equal(card('file:notas.xyz')[2], 'arquivo')
+    assert.deepEqual(card('v1').slice(0, 3), ['Visão', 'Abro de qualquer guia', 'sem entrega'])
+  })
+  test('the words are cut, the tip has them all', () => {
+    const long = 'palavra '.repeat(30).trim()
+    const v = cardView(docOf({ yours: [{ id: 'y1', text: long, done: false, ...common } as never] }), 'y1')!
+    assert.ok(v.text.endsWith('…') && v.text.length <= 90)
+    assert.equal(v.tip, long)
+  })
+  test('an item no longer in the issue: its part, the old words or "Item retirado", and "não está mais na issue"', () => {
+    assert.deepEqual(card('p9', 'Escrever a doc'), ['Plano', 'Escrever a doc', 'não está mais na issue', '', '', 'gone'])
+    assert.deepEqual(card('q9'), ['Precisa de você', 'Item retirado', 'não está mais na issue', '', '', 'gone'])
+    assert.deepEqual(card('file:sumiu.pdf').slice(0, 2), ['Anexos', 'Item retirado'])
   })
 })
 

@@ -72,6 +72,13 @@ export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resol
 /** A task of the person ("tarefa": feminine). */
 export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
 
+/** An attachment's kind, as a citation says it in place of a state: by its extension, else "arquivo". */
+const FILE_KIND: Readonly<Record<string, string>> = {
+  md: 'markdown', png: 'imagem', jpg: 'imagem', jpeg: 'imagem', gif: 'imagem', webp: 'imagem', svg: 'imagem', pdf: 'PDF',
+  html: 'página', htm: 'página', xlsx: 'planilha', xls: 'planilha', csv: 'planilha', zip: 'zip', mp4: 'vídeo',
+}
+export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? 'arquivo'
+
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
 export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
