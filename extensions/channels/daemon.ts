@@ -3,9 +3,11 @@
 // moderator's requests (H4) register here over `channels.ready`.
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { interruptAsPerson } from '../for-agents/daemon/interrupt-act.ts'
+import { createScreenReaders, type ScreenReaders } from '../for-agents/screen/index.ts'
 import { wireDeskChannels } from './daemon/desk-channel.ts'
 import { wireChannels, type Channels } from './daemon/fanout.ts'
-import { registerChannelRequests } from './daemon/requests.ts'
+import { registerChannelRequests, type InterruptAgent } from './daemon/requests.ts'
 import { openStore } from './daemon/store.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 
@@ -21,9 +23,26 @@ export function channelsReady(): Promise<Channels> | undefined {
   return ready
 }
 
+/**
+ * The person's "Interromper" of a chat reaches the engines' conductors (the registry of for-agents' conductor-api.ts, where every
+ * conductor extension registers itself) through for-agents' own act. The screens it reads live only during the act: the
+ * terminal of each slot read is dropped right after, so nothing stays per agent.
+ */
+function personInterrupter(api: TetherDaemon): { interrupt: InterruptAgent; dispose(): void } {
+  let readers: ScreenReaders | undefined
+  return {
+    interrupt: async (slotId) => {
+      readers ??= createScreenReaders()
+      try { return await interruptAsPerson(api, readers, slotId, 'canal: interromper') } finally { readers.drop(slotId) }
+    },
+    dispose: () => { readers?.dispose(); readers = undefined },
+  }
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
   const channels = wireChannels(api, (a) => openStore(a.io, a.home, { log: (m) => a.log(m) }))
   ready = channels.ready
-  return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready),
-    { dispose: () => { if (ready === channels.ready) ready = undefined } }]
+  const interrupter = personInterrupter(api)
+  return [api.delivery.enable(), ...channels.disposables, ...registerChannelRequests(api, channels.ready, undefined, undefined, undefined, interrupter.interrupt), ...registerVerbs(api, channels.ready), ...wireDeskChannels(api, channels.ready),
+    interrupter, { dispose: () => { if (ready === channels.ready) ready = undefined } }]
 }

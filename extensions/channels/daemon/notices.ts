@@ -82,6 +82,14 @@ export const forgottenLine = (room: string, who: string): string => `${who} saiu
 export const removedLine = (room: string, who: string): string => `${who} foi tirado de #${room}`
 export const mutedLine = (room: string, who: string, by: string): string => `${who} foi calado em #${room} por ${by}`
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
+/** "alfa", "alfa e beta", "alfa, beta e gama"; past NAMES_SHOWN, "… e mais N". */
+export function namesAnd(names: readonly string[], shown: number = NAMES_SHOWN): string {
+  if (names.length <= 1) return names[0] ?? ''
+  if (names.length <= shown) return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
+  return `${names.slice(0, shown).join(', ')} e mais ${names.length - shown}`
+}
+/** The person interrupted members' turns from the chat: every member reads it, so all know why they stopped. */
+export const interruptedLine = (by: string, who: readonly string[]): string => `${by} interrompeu ${namesAnd(who)}`
 export const quietLine = (room: string, by: string): string => `Canal calado por ${by}: só a pessoa fala.`
 export const unquietLine = (_room: string): string => 'O canal volta a aceitar falas.'
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
