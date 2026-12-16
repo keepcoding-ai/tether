@@ -7,7 +7,7 @@ import { folderNameOf, slotIsLive } from '../shared/agent-info.ts'
 import type { Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { DialogContext, DialogSpec } from '../shared/dialog.ts'
 import type { LeaveNotice, LeaveQuestion } from './pane-leave.ts'
-import type { LinkAssociation } from '../shared/api.ts'
+import type { DerivedAgent, LinkAssociation } from '../shared/api.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { KIND_ICON } from './icons.ts'
 import { identityOf } from './agent-identity-rules.ts'
@@ -197,6 +197,27 @@ export function deleteProfileSituation(p: Profile, users: SlotState[]): DialogSp
     choices: [
       { id: 'keep', icon: 'arrow-square-out', label: 'Manter o perfil', consequence: 'Nada muda.', tone: 'neutral' },
       { id: 'delete', icon: 'trash', label: 'Apagar o perfil', consequence, tone: 'destructive' },
+    ],
+    escChoice: 'keep',
+  }
+}
+
+/** Deleting a derived agent that has profiles: they go with it; its panes stay, unable to start until it exists again. */
+export function deleteDerivedAgentSituation(a: Pick<DerivedAgent, 'id' | 'name' | 'command'>, profiles: Profile[], users: SlotState[]): DialogSpec {
+  const n = profiles.length
+  const status = users.length === 0
+    ? { label: n === 1 ? '1 perfil' : `${n} perfis`, tone: 'dim' as const }
+    : { label: users.length === 1 ? '1 painel usa' : `${users.length} painéis usam`, tone: 'warn' as const }
+  const panes = users.length === 0 ? '' : ` ${users.length === 1 ? 'O painel dele fica' : `Os ${users.length} painéis dele ficam`} na lista como "Agente indisponível".`
+  return {
+    situation: 'delete-derived-agent',
+    tone: 'danger',
+    icon: 'trash',
+    title: `Apagar o agente "${a.name}"?`,
+    context: { icon: KIND_ICON[a.id] ?? 'terminal-window', name: a.name, lines: [a.command, profiles.map(p => p.name).join(', ')], status },
+    choices: [
+      { id: 'keep', icon: 'arrow-square-out', label: 'Manter o agente', consequence: 'Nada muda.', tone: 'neutral' },
+      { id: 'delete', icon: 'trash', label: 'Apagar o agente e os perfis dele', consequence: `${n === 1 ? 'O perfil dele também é apagado.' : `Os ${n} perfis dele também são apagados.`}${panes}`, tone: 'destructive' },
     ],
     escChoice: 'keep',
   }

@@ -4,20 +4,25 @@
 // args with a chips preview, env rows, default folder, default flag). Validation is the daemon's
 // (src/core/profile.ts): every error it returns in Portuguese lands next to the field it is about; warnings do not block a save.
 import { showToast } from './toast.ts'
-import { agentTable, agentUi, agentUiNames } from './agent-ui.ts'
+import { createSelect, type SelectButton } from './select-button.ts'
+import { agentTable, agentUi } from './agent-ui.ts'
 import type { Profile, ProfileInput, SlotState } from '../../src/daemon/protocol.ts'
 import type { ProfileAgent } from '../../src/core/profile.ts'
-import type { ProfileDeleted, ProfileSaved } from '../shared/api.ts'
+import type { DerivedAgent, DerivedAgentDeleted, DerivedAgentInput, DerivedAgentSaved, ProfileDeleted, ProfileSaved } from '../shared/api.ts'
+import { DERIVABLE_BASES } from '../../src/agents/derived-data.ts'
+import { agentsInOrder, commandName, DERIVED_COLORS, DERIVED_ICON_GRID, derivedAgent, derivedIcon, fieldOfAgentError, type AgentField } from './derived-agents.ts'
 import { formatArgs, parseArgs } from './args.ts'
 import { askDialog } from './dialog.ts'
 import { icon, KIND_ICON } from './icons.ts'
 import { profileOptions } from './profile-options.ts'
 import { isUnsafe, isUnsafeArg } from '../../src/core/unsafe.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
-import { deleteProfileSituation } from './situations.ts'
+import { deleteDerivedAgentSituation, deleteProfileSituation } from './situations.ts'
 
-/** The agents in the profile manager's order: the extensions' (registration order), then the shell. */
-export const agentOrder = (): ProfileAgent[] => [...agentUiNames(), 'shell']
+/** The agents in the profile manager's order: the extensions' (registration order), each followed by its derived agents, then the shell. */
+export const agentOrder = (): ProfileAgent[] => [...agentsInOrder(), 'shell']
+
+const isDerivable = (agent: string): boolean => (DERIVABLE_BASES as readonly string[]).includes(agent)
 export const AGENT_LABEL: Record<ProfileAgent, string> = agentTable('Shell', ui => ui.label, n => n)
 
 /** What the list shows for a profile's command line: shell profiles show the executable's args too. */
@@ -38,6 +43,43 @@ interface GroupOptions {
   mode: 'radio' | 'select'
   selectedId?: string
   onPick(id: string): void
+  /** The manager: "+ Derivar agente" on the title of an agent that can be derived from. */
+  onDerive?(base: string): void
+  /** The manager: the title of a derived agent opens its fields; its group shows even without profiles. */
+  onEditAgent?(id: string): void
+  /** The derived agent being edited (its title is marked). */
+  selectedAgent?: string
+}
+
+/** The title of an agent's group: icon and name; a derived agent's says what it comes from, a base offers to derive. */
+function groupTitle(agent: string, opts: GroupOptions): HTMLElement {
+  const d = derivedAgent(agent)
+  const h = document.createElement('h4')
+  if (d && opts.onEditAgent) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'group-agent'
+    b.title = `Editar o agente ${d.name}`
+    if (opts.selectedAgent === d.id) b.classList.add('selected')
+    b.addEventListener('click', () => opts.onEditAgent!(d.id))
+    b.append(icon(KIND_ICON[agent] ?? 'terminal-window'), document.createTextNode(AGENT_LABEL[agent]!))
+    h.append(b)
+  } else {
+    h.append(icon(KIND_ICON[agent] ?? 'terminal-window'), document.createTextNode(AGENT_LABEL[agent]!))
+  }
+  if (d) {
+    const badge = document.createElement('span'); badge.className = 'g-derived'; badge.textContent = `derivado de ${AGENT_LABEL[d.base] ?? d.base}`
+    h.append(badge)
+  } else if (opts.onDerive && isDerivable(agent)) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'g-derive'
+    b.title = `Criar um agente que herda tudo de ${AGENT_LABEL[agent]} e roda outro comando`
+    b.append(icon('plus'), document.createTextNode('Derivar agente'))
+    b.addEventListener('click', () => opts.onDerive!(agent))
+    h.append(b)
+  }
+  return h
 }
 
 /** The profiles grouped by agent, each with its name, args (small, muted), default and unsafe marks. */
@@ -48,13 +90,13 @@ export function renderProfileGroups(host: HTMLElement, profiles: Profile[], opts
   const agents = [...order, ...new Set(profiles.map(p => p.agent).filter(a => !order.includes(a)))]
   for (const agent of agents) {
     const items = profiles.filter(p => p.agent === agent)
-    if (items.length === 0) continue
+    const derived = derivedAgent(agent)
+    if (items.length === 0 && !(derived && opts.onEditAgent)) continue
     const group = document.createElement('div')
     group.className = 'profile-group'
+    if (derived) group.classList.add('derived')
     group.dataset.agent = agent
-    const h = document.createElement('h4')
-    h.append(icon(KIND_ICON[agent] ?? 'terminal-window'), document.createTextNode(AGENT_LABEL[agent]!))
-    group.append(h)
+    group.append(groupTitle(agent, opts))
     for (const p of items) {
       const row = opts.mode === 'radio' ? document.createElement('label') : document.createElement('button')
       row.className = 'profile-option'
@@ -107,7 +149,15 @@ export interface ManagerHost {
   delete(id: string): Promise<ProfileDeleted>
   /** After a save/delete without a daemon there is no `profiles` event: the host re-reads the list. */
   reload(): Promise<void>
+  pickFile(initial?: string): Promise<string | null>
+  saveAgent(input: DerivedAgentInput): Promise<DerivedAgentSaved>
+  deleteAgent(id: string): Promise<DerivedAgentDeleted>
+  /** After a derived agent is saved or deleted: the host reads the list again and registers it (derived-agents.ts). */
+  reloadAgents(): Promise<void>
 }
+
+/** The value of the icon radio that stands for the picture the person sent. */
+const UPLOADED = '__upload__'
 
 type Field = 'name' | 'agent' | 'shell' | 'args' | 'env' | 'cwd' | 'general'
 
@@ -137,13 +187,33 @@ export class ProfileManager {
   private editing: string | undefined
   /** The edited profile's `extensions` as stored: what the editor has no checkbox for (an extension that is off) is saved back as it was. */
   private extensions: NonNullable<Profile['extensions']> = {}
+  /** The derived agent's form (index.html #form-derived), shown instead of the profile's while an agent is edited or made. */
+  private readonly agentForm: HTMLFormElement
+  /** The derived agent being edited (id), or undefined for a new one; meaningful while the agent's form shows. */
+  private editingAgent: string | undefined
+  /** The picture the person sent for the agent's icon (a data: URL), when one was sent. */
+  private upload: string | undefined
+  /** "Derivado de": the agents a new one can come from. */
+  private readonly baseSelect: SelectButton
 
   constructor(host: ManagerHost) {
     this.host = host
     this.dlg = document.getElementById('dlg-profiles') as HTMLDialogElement
     this.form = document.getElementById('form-profile') as HTMLFormElement
+    this.agentForm = document.getElementById('form-derived') as HTMLFormElement
     this.list = document.getElementById('profiles-list') as HTMLElement
+    this.baseSelect = createSelect({ rows: [], value: 'claude', label: 'Derivado de', className: 'derived-base' })
+    document.getElementById('derived-base')!.append(this.baseSelect.element)
     this.wire()
+    this.wireAgent()
+  }
+
+  private get agentShown(): boolean { return !this.agentForm.hidden }
+
+  private showForm(which: 'profile' | 'agent'): void {
+    this.form.hidden = which !== 'profile'
+    this.agentForm.hidden = which !== 'agent'
+    if (which === 'profile') this.editingAgent = undefined
   }
 
   get open(): boolean { return this.dlg.open }
@@ -151,6 +221,7 @@ export class ProfileManager {
   /** Opens on `id` (or the first profile; `'new'` starts a blank one); `duplicate` then starts a copy of it, as the button does. */
   show(id?: string, opts?: { duplicate?: boolean }): void {
     const profiles = this.host.profiles()
+    this.showForm('profile')
     if (id === 'new') this.startNew()
     else this.edit(profiles.find(p => p.id === id)?.id ?? this.editing ?? profiles[0]?.id)
     if (!this.dlg.open) this.dlg.showModal()
@@ -163,7 +234,14 @@ export class ProfileManager {
   /** The list changed (a `profiles` event or a reload): redraw it; the form keeps what is being typed. */
   refresh(): void {
     const profiles = this.host.profiles()
-    renderProfileGroups(this.list, profiles, { mode: 'select', selectedId: this.editing, onPick: id => this.edit(id) })
+    renderProfileGroups(this.list, profiles, {
+      mode: 'select',
+      ...(this.agentShown ? {} : { selectedId: this.editing }),
+      onPick: id => { this.showForm('profile'); this.edit(id) },
+      onDerive: base => this.startDerive(base),
+      onEditAgent: id => this.editAgent(id),
+      ...(this.agentShown && this.editingAgent ? { selectedAgent: this.editingAgent } : {}),
+    })
     const problem = this.host.problem()
     let note = this.list.querySelector<HTMLElement>('.profiles-problem')
     if (problem) {
@@ -171,7 +249,7 @@ export class ProfileManager {
       note.replaceChildren(icon('warning'), document.createTextNode(problem))
       this.list.prepend(note)
     }
-    if (this.editing && !profiles.some(p => p.id === this.editing)) this.startNew()
+    if (!this.agentShown && this.editing && !profiles.some(p => p.id === this.editing)) this.startNew()
   }
 
   // ---- form ----
@@ -233,8 +311,10 @@ export class ProfileManager {
     const row = this.form.querySelector<HTMLElement>('.row.agents')!
     const names = agentOrder()
     if (!names.includes(current)) names.splice(names.length - 1, 0, current)
-    if (row.dataset.agents === names.join(',')) return
-    row.dataset.agents = names.join(',')
+    // The key holds each agent's icon and label too: an edited derived agent redraws its option.
+    const key = names.map(n => `${n}:${KIND_ICON[n]}:${AGENT_LABEL[n]}`).join(',')
+    if (row.dataset.agents === key) return
+    row.dataset.agents = key
     row.replaceChildren(...names.map(name => {
       const label = document.createElement('label')
       const input = document.createElement('input')
@@ -244,6 +324,20 @@ export class ProfileManager {
       label.append(input, ' ', icon(KIND_ICON[name] ?? 'terminal-window'), ` ${AGENT_LABEL[name]}`)
       return label
     }))
+    const bases = DERIVABLE_BASES.filter(b => agentUi(b))
+    if (bases.length) {
+      const derive = document.createElement('button')
+      derive.type = 'button'
+      derive.className = 'derive-link'
+      derive.title = 'Criar um agente que herda tudo de outro e roda outro comando'
+      derive.append(icon('plus'), document.createTextNode('Derivar…'))
+      derive.addEventListener('click', () => {
+        const agent = this.agent()
+        const d = derivedAgent(agent)
+        this.startDerive(d ? d.base : (bases as readonly string[]).includes(agent) ? agent : bases[0]!)
+      })
+      row.append(derive)
+    }
   }
 
   private onAgentChange(): void {
@@ -418,9 +512,251 @@ export class ProfileManager {
     this.edit(next?.id)
   }
 
+  // ---- the derived agent's form ----
+
+  private af<T extends HTMLElement>(name: string): T {
+    const el = this.agentForm.elements.namedItem(name)
+    if (!el) throw new Error(`campo ${name} não existe`)
+    return el as unknown as T
+  }
+
+  /** A new agent derived from `base`; `from` (Duplicar) starts it as a copy of another derived agent. */
+  startDerive(base: string, from?: DerivedAgent): void {
+    this.editingAgent = undefined
+    this.fillAgent({
+      id: '', base: from?.base ?? base, name: from ? `${from.name} (cópia)` : '', command: from?.command ?? '', configDir: from?.configDir ?? '',
+      icon: from?.icon ?? DERIVED_ICON_GRID[1]!, color: from?.color ?? DERIVED_COLORS[1]!,
+    })
+    this.showForm('agent')
+    this.refresh()
+    this.af<HTMLInputElement>('name').focus()
+  }
+
+  /** The fields of a derived agent (its title in the list): command, config folder, icon, colour, name. */
+  editAgent(id: string): void {
+    const a = derivedAgent(id)
+    if (!a) return
+    this.fillAgent({ id: a.id, base: a.base, name: a.name, command: a.command, configDir: a.configDir ?? '', icon: a.icon, color: a.color ?? '' })
+    this.showForm('agent')
+    this.editingAgent = a.id
+    this.refresh()
+  }
+
+  private fillAgent(v: { id: string; base: string; name: string; command: string; configDir: string; icon: string; color: string }): void {
+    this.clearAgentErrors()
+    this.upload = v.icon.startsWith('data:') ? v.icon : undefined
+    this.af<HTMLInputElement>('id').value = v.id
+    const bases = DERIVABLE_BASES.filter(b => agentUi(b) || b === v.base)
+    this.baseSelect.setOptions(bases.map(b => ({ value: b, label: AGENT_LABEL[b] ?? b, icon: KIND_ICON[b] ?? 'terminal-window' })))
+    this.baseSelect.value = v.base
+    // The base of an agent that exists stays: its profiles and sessions were made for it.
+    this.baseSelect.disabled = !!v.id
+    this.af<HTMLInputElement>('name').value = v.name
+    this.af<HTMLInputElement>('command').value = v.command
+    this.af<HTMLInputElement>('configDir').value = v.configDir
+    this.renderIconGrid(this.upload ? UPLOADED : v.icon)
+    this.renderColors(v.color)
+    document.getElementById('derived-title')!.textContent = v.id ? `Agente ${v.name}` : 'Novo agente derivado'
+    document.querySelector<HTMLElement>('#btn-derived-save .label')!.textContent = v.id ? 'Salvar agente' : 'Criar agente'
+    ;(document.getElementById('btn-derived-delete') as HTMLButtonElement).hidden = !v.id
+    ;(document.getElementById('btn-derived-duplicate') as HTMLButtonElement).hidden = !v.id
+    this.previewAgent()
+  }
+
+  private renderIconGrid(selected: string): void {
+    const host = document.getElementById('derived-icons')!
+    const color = this.agentColor()
+    const option = (value: string, el: SVGSVGElement, title: string): HTMLLabelElement => {
+      const label = document.createElement('label')
+      label.className = 'ico'
+      label.title = title
+      const input = document.createElement('input')
+      input.type = 'radio'; input.name = 'icon'; input.value = value; input.checked = value === selected
+      label.append(input, el)
+      return label
+    }
+    const grid = DERIVED_ICON_GRID.map(name => option(name, derivedIcon({ icon: name, ...(color ? { color } : {}) }), name))
+    const sent = this.upload ? [option(UPLOADED, derivedIcon({ icon: this.upload }), 'Imagem enviada')] : []
+    const send = document.createElement('button')
+    send.type = 'button'
+    send.className = 'ico up'
+    send.title = 'Usar um SVG ou PNG seu como ícone'
+    send.append(icon('tray-arrow-up'), document.createTextNode('Enviar…'))
+    send.addEventListener('click', () => (document.getElementById('derived-icon-file') as HTMLInputElement).click())
+    host.replaceChildren(...grid, ...sent, send)
+  }
+
+  private renderColors(selected: string): void {
+    const host = document.getElementById('derived-colors')!
+    host.replaceChildren(...DERIVED_COLORS.map(c => {
+      const label = document.createElement('label')
+      label.className = 'sw'
+      label.title = c
+      const input = document.createElement('input')
+      input.type = 'radio'; input.name = 'color'; input.value = c; input.checked = c === selected.toLowerCase()
+      const dot = document.createElement('span'); dot.style.background = c
+      label.append(input, dot)
+      return label
+    }))
+  }
+
+  private agentColor(): string | undefined {
+    return (new FormData(this.agentForm).get('color') as string | null) ?? undefined
+  }
+
+  private agentIcon(): string {
+    const v = (new FormData(this.agentForm).get('icon') as string | null) ?? DERIVED_ICON_GRID[0]!
+    return v === UPLOADED && this.upload ? this.upload : v
+  }
+
+  /** How the agent shows in the list and on a tab, as it is being filled. */
+  private previewAgent(): void {
+    const name = this.af<HTMLInputElement>('name').value.trim() || 'Novo agente'
+    const command = commandName(this.af<HTMLInputElement>('command').value.trim()) || 'comando'
+    const color = this.agentColor()
+    const look = { icon: this.agentIcon(), ...(color ? { color } : {}) }
+    const item = document.createElement('span'); item.className = 'profile-option selected preview-item'
+    const ic = document.createElement('span'); ic.className = 'p-icon'; ic.append(derivedIcon(look))
+    const text = document.createElement('span'); text.className = 'p-text'
+    text.append(Object.assign(document.createElement('span'), { className: 'p-name', textContent: name }), Object.assign(document.createElement('span'), { className: 'p-args', textContent: command }))
+    item.append(ic, text)
+    const tab = document.createElement('span'); tab.className = 'preview-tab'
+    tab.append(derivedIcon(look), document.createTextNode(`${name} · projeto`))
+    document.getElementById('derived-preview')!.replaceChildren(item, tab)
+  }
+
+  private readAgentForm(): DerivedAgentInput {
+    const input: DerivedAgentInput = {
+      base: this.baseSelect.value as DerivedAgentInput['base'],
+      name: this.af<HTMLInputElement>('name').value,
+      command: this.af<HTMLInputElement>('command').value.trim(),
+      icon: this.agentIcon(),
+    }
+    const id = this.af<HTMLInputElement>('id').value
+    if (id) input.id = id
+    const color = this.agentColor()
+    if (color && !input.icon.startsWith('data:')) input.color = color
+    const configDir = this.af<HTMLInputElement>('configDir').value.trim()
+    if (configDir) input.configDir = configDir
+    return input
+  }
+
+  private clearAgentErrors(): void {
+    for (const el of this.agentForm.querySelectorAll<HTMLElement>('.field-error')) { el.textContent = ''; el.hidden = true }
+    for (const el of this.agentForm.querySelectorAll<HTMLElement>('.field.invalid')) el.classList.remove('invalid')
+  }
+
+  private showAgentErrors(message: string): void {
+    this.clearAgentErrors()
+    const byField = new Map<AgentField, string[]>()
+    for (const line of message.split('\n').map(l => l.trim()).filter(Boolean)) {
+      const f = fieldOfAgentError(line)
+      byField.set(f, [...(byField.get(f) ?? []), line])
+    }
+    for (const [f, lines] of byField) {
+      const el = this.agentForm.querySelector<HTMLElement>(`.field-error[data-for=${f}]`)!
+      el.textContent = lines.join('\n')
+      el.hidden = false
+      el.closest<HTMLElement>('.field')?.classList.add('invalid')
+    }
+  }
+
+  private async saveAgent(): Promise<void> {
+    const input = this.readAgentForm()
+    const r = await this.host.saveAgent(input)
+    if (!r.ok) { this.showAgentErrors(r.message); return }
+    await this.host.reloadAgents()
+    if (!input.id) {
+      // A new agent starts with its default profile (no args): the person picks it in Novo painel at once.
+      const p = await this.host.save({ name: r.agent.name, agent: r.agent.id, args: [], default: true })
+      await this.host.reload()
+      if (p.ok) {
+        this.showForm('profile')
+        this.edit(p.profile.id)
+        showToast({ text: `Agente ${r.agent.name} criado.`, ms: 2500 })
+        return
+      }
+    } else {
+      await this.host.reload()
+    }
+    this.editAgent(r.agent.id)
+    showToast({ text: input.id ? 'Agente salvo.' : `Agente ${r.agent.name} criado.`, ms: 2500 })
+  }
+
+  private async removeAgent(): Promise<void> {
+    const a = this.editingAgent ? derivedAgent(this.editingAgent) : undefined
+    if (!a) return
+    const profiles = this.host.profiles().filter(p => p.agent === a.id)
+    if (profiles.length) {
+      const users = this.host.slots().filter(s => s.kind === a.id)
+      const answer = await askDialog(deleteDerivedAgentSituation(a, profiles, users))
+      if (answer.choice !== 'delete') return
+    }
+    for (const p of profiles) {
+      const r = await this.host.delete(p.id)
+      if (!r.ok) { this.showAgentErrors(r.message); return }
+    }
+    const r = await this.host.deleteAgent(a.id)
+    if (!r.ok) { this.showAgentErrors(r.message); return }
+    await this.host.reloadAgents()
+    await this.host.reload()
+    this.showForm('profile')
+    const next = this.host.profiles().find(x => x.agent === a.base) ?? this.host.profiles()[0]
+    this.edit(next?.id)
+    showToast({ text: `Agente ${a.name} apagado.`, ms: 2500 })
+  }
+
+  private wireAgent(): void {
+    const f = this.agentForm
+    f.addEventListener('submit', ev => { ev.preventDefault(); void this.saveAgent() })
+    f.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.ctrlKey) { ev.preventDefault(); void this.saveAgent() } })
+    f.addEventListener('input', () => this.previewAgent())
+    f.addEventListener('change', ev => {
+      // A colour paints the grid's icons too.
+      if ((ev.target as HTMLInputElement).name === 'color') this.renderIconGrid((new FormData(f).get('icon') as string | null) ?? '')
+      this.previewAgent()
+    })
+    document.getElementById('btn-derived-cancel')!.addEventListener('click', () => {
+      this.showForm('profile')
+      this.edit(this.editing ?? this.host.profiles()[0]?.id)
+    })
+    document.getElementById('btn-derived-delete')!.addEventListener('click', () => { void this.removeAgent() })
+    document.getElementById('btn-derived-duplicate')!.addEventListener('click', () => {
+      const a = this.editingAgent ? derivedAgent(this.editingAgent) : undefined
+      if (a) this.startDerive(a.base, a)
+    })
+    document.getElementById('btn-derived-command-browse')!.addEventListener('click', async () => {
+      const input = this.af<HTMLInputElement>('command')
+      const picked = await this.host.pickFile(input.value.trim() || undefined)
+      if (picked) { input.value = picked; this.previewAgent() }
+    })
+    document.getElementById('btn-derived-config-browse')!.addEventListener('click', async () => {
+      const input = this.af<HTMLInputElement>('configDir')
+      const picked = await this.host.pickFolder(input.value.trim() || undefined)
+      if (picked) input.value = picked
+    })
+    const file = document.getElementById('derived-icon-file') as HTMLInputElement
+    file.addEventListener('change', () => {
+      const picked = file.files?.[0]
+      file.value = ''
+      if (!picked) return
+      if (!/\.(svg|png)$/i.test(picked.name)) { this.showAgentErrors('ícone inválido: envie um SVG ou PNG'); return }
+      const reader = new FileReader()
+      reader.onload = () => {
+        const url = String(reader.result ?? '')
+        // Some systems name an SVG's type differently: the data URL says what the extension says.
+        const data = url.replace(/^data:[^;,]*;base64,/, `data:image/${/\.svg$/i.test(picked.name) ? 'svg+xml' : 'png'};base64,`)
+        this.upload = data
+        this.renderIconGrid(UPLOADED)
+        this.previewAgent()
+      }
+      reader.readAsDataURL(picked)
+    })
+  }
+
   private wire(): void {
     document.getElementById('btn-profiles-close')!.addEventListener('click', () => this.close())
-    document.getElementById('btn-profile-new')!.addEventListener('click', () => this.startNew(this.agent()))
+    document.getElementById('btn-profile-new')!.addEventListener('click', () => { const agent = this.agent(); this.showForm('profile'); this.startNew(agent) })
     document.getElementById('btn-profile-duplicate')!.addEventListener('click', () => this.duplicate())
     document.getElementById('btn-profile-delete')!.addEventListener('click', () => { void this.remove() })
     document.getElementById('btn-profile-env-add')!.addEventListener('click', () => { this.addEnvRow().querySelector<HTMLInputElement>('.env-key')!.focus() })

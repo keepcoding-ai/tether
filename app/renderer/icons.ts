@@ -181,6 +181,14 @@ import fileZipIcon from '@phosphor-icons/core/assets/regular/file-zip.svg'
 import fileLockIcon from '@phosphor-icons/core/assets/regular/file-lock.svg'
 import bracketsCurlyIcon from '@phosphor-icons/core/assets/regular/brackets-curly.svg'
 import gearSixIcon from '@phosphor-icons/core/assets/regular/gear-six.svg'
+// The icon grid of a derived agent (derived-agents.ts), next to sparkle and gear-six above.
+import diamond from '@phosphor-icons/core/assets/regular/diamond.svg'
+import scales from '@phosphor-icons/core/assets/regular/scales.svg'
+import bird from '@phosphor-icons/core/assets/regular/bird.svg'
+import feather from '@phosphor-icons/core/assets/regular/feather.svg'
+import moonStars from '@phosphor-icons/core/assets/regular/moon-stars.svg'
+import hexagon from '@phosphor-icons/core/assets/regular/hexagon.svg'
+import flowerLotus from '@phosphor-icons/core/assets/regular/flower-lotus.svg'
 import terminalIcon from '@phosphor-icons/core/assets/regular/terminal.svg'
 import filePlusIcon from '@phosphor-icons/core/assets/regular/file-plus.svg'
 import folderPlusIcon from '@phosphor-icons/core/assets/regular/folder-plus.svg'
@@ -371,6 +379,13 @@ const SVG = {
   'file-lock': fileLockIcon,
   'brackets-curly': bracketsCurlyIcon,
   'gear-six': gearSixIcon,
+  diamond,
+  scales,
+  bird,
+  feather,
+  'moon-stars': moonStars,
+  hexagon,
+  'flower-lotus': flowerLotus,
   'terminal': terminalIcon,
   pulse,
   gauge,
@@ -398,6 +413,41 @@ export const KIND_ICON: Record<SlotKind, IconName> = agentTable<IconName>('termi
 
 const templates = new Map<IconName, SVGSVGElement>()
 
+/**
+ * Icons made at run time, by name (a derived agent's: its grid icon in its colour, or the picture the person sent). `icon()` and
+ * `setIcon()` serve them as any other; the name is typed as an IconName where a table (KIND_ICON) hands it over.
+ */
+const custom = new Map<string, () => SVGSVGElement>()
+
+export function registerCustomIcon(name: string, build: () => SVGSVGElement): { dispose(): void } {
+  custom.set(name, build)
+  return { dispose: () => { if (custom.get(name) === build) custom.delete(name) } }
+}
+
+/** A bundled icon in a fixed colour (inline, so it wins over the `.ph` colour rules of each place). */
+export function tintedIcon(name: IconName, color: string | undefined): SVGSVGElement {
+  const el = icon(name)
+  if (color) el.style.color = color
+  return el
+}
+
+/** A picture (a data: URL the person sent) as an icon: an <svg> of the icons' frame holding it, built without parsing any text. */
+export function pictureIcon(href: string): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 256 256')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  svg.classList.add('ph')
+  const img = document.createElementNS(NS, 'image')
+  img.setAttribute('href', href)
+  img.setAttribute('width', '256')
+  img.setAttribute('height', '256')
+  img.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+  svg.append(img)
+  return svg
+}
+
 function template(name: IconName): SVGSVGElement {
   let el = templates.get(name)
   if (!el) {
@@ -413,6 +463,13 @@ function template(name: IconName): SVGSVGElement {
 
 /** A fresh inline <svg> for the icon; size and colour come from CSS (`.ph`, 1em square, currentColor). */
 export function icon(name: IconName, className?: string): SVGSVGElement {
+  const made = custom.get(name)
+  if (made) {
+    const el = made()
+    el.dataset.icon = name
+    if (className) el.classList.add(className)
+    return el
+  }
   if (!Object.hasOwn(SVG, name)) name = 'question' // a name from a manifest of an extension from outside is not checked
   const el = template(name).cloneNode(true) as SVGSVGElement
   if (className) el.classList.add(className)

@@ -200,6 +200,7 @@ import { extendProbe } from '../../src/core/perf-probe.ts'
 import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
 import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
+import { applyDerivedAgents } from './derived-agents.ts'
 import { chordOfEvent, chordOn, contributeKeybindings, formatKeys, isModifierOnly, keysLabel, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Chord, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linkKindOffSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
@@ -6250,6 +6251,15 @@ async function loadProfiles(): Promise<void> {
   setProfiles(r.profiles, r.problem)
 }
 
+/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
+async function loadDerivedAgents(): Promise<void> {
+  try {
+    applyDerivedAgents((await window.tether.listDerivedAgents()).agents)
+  } catch (err) {
+    console.error('derived agents', err)
+  }
+}
+
 function openProfiles(id?: string, opts?: { duplicate?: boolean }): void {
   const dlg = $<HTMLDialogElement>('dlg-new')
   if (dlg.open) dlg.close()
@@ -8266,6 +8276,7 @@ registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
 activateRendererExtensions()
+await loadDerivedAgents()
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
 void paintGeometry()
@@ -8277,6 +8288,10 @@ manager = new ProfileManager({
   save: input => window.tether.saveProfile(input),
   delete: id => window.tether.deleteProfile(id),
   reload: loadProfiles,
+  pickFile: initial => window.tether.pickFile(initial),
+  saveAgent: input => window.tether.saveDerivedAgent(input),
+  deleteAgent: id => window.tether.deleteDerivedAgent(id),
+  reloadAgents: loadDerivedAgents,
 })
 setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 // The pin's menu is drawn as given: no strip, no marks on its rows (the fixed level).

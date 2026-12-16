@@ -234,6 +234,65 @@
           <button type="submit" id="btn-profile-save" class="primary"><span class="i" data-icon="check"></span>Salvar <kbd>Ctrl+Enter</kbd></button>
         </footer>
       </form>
+      <!-- A derived agent (profiles.ts startDerive/editAgent, src/agents/derived.ts): shown instead of the profile's form. -->
+      <form id="form-derived" class="manager-form derived-form" novalidate hidden>
+        <input type="hidden" name="id">
+        <h3 id="derived-title" class="derived-title">Novo agente derivado</h3>
+        <p class="hint derived-lead">Herda tudo do agente base: retomar a sessão, medidor de contexto, fim de turno, skills e MCP. Só muda o que você preencher aqui.</p>
+        <div class="derived-pair">
+          <div class="field">
+            <span>Derivado de</span>
+            <span id="derived-base" class="row"><!-- profiles.ts: createSelect --></span>
+          </div>
+          <label class="field">
+            <span>Nome</span>
+            <input type="text" name="name" class="ui" placeholder="Pórtia" spellcheck="false" autocomplete="off">
+            <span class="field-error" data-for="name" hidden></span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Comando</span>
+          <span class="row">
+            <input type="text" name="command" placeholder="C:\Users\voce\keepcodium\bin\portia.exe" spellcheck="false" autocomplete="off">
+            <button type="button" id="btn-derived-command-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
+          </span>
+          <span class="hint">Roda no lugar de <code>claude.exe</code>. Recebe os mesmos argumentos que o Tether passaria ao Claude. Aceita <code>.exe</code> e <code>.cmd</code>.</span>
+          <span class="field-error" data-for="command" hidden></span>
+        </label>
+        <label class="field">
+          <span>Pasta de config</span>
+          <span class="row">
+            <input type="text" name="configDir" placeholder="(vazio: ~/.claude)" spellcheck="false" autocomplete="off">
+            <button type="button" id="btn-derived-config-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
+          </span>
+          <span class="hint">Onde este agente guarda sessões e login. O Tether procura aqui para retomar a conversa e medir o contexto. Vazio = <code>~/.claude</code>. Não muda nada no processo: quem define a pasta continua sendo o comando.</span>
+          <span class="field-error" data-for="configDir" hidden></span>
+        </label>
+        <div class="field">
+          <span>Ícone</span>
+          <span id="derived-icons" class="row derived-icons"></span>
+          <input type="file" id="derived-icon-file" accept=".svg,.png,image/svg+xml,image/png" hidden>
+          <span class="field-error" data-for="icon" hidden></span>
+        </div>
+        <div class="field">
+          <span>Cor</span>
+          <span id="derived-colors" class="row derived-colors"></span>
+          <span class="field-error" data-for="color" hidden></span>
+        </div>
+        <div class="field">
+          <span>Prévia</span>
+          <span id="derived-preview" class="row derived-preview"></span>
+          <span class="hint">Como aparece na lista, no campo <i>Agente</i> e na aba da guia. “Enviar…” aceita um SVG ou PNG próprio.</span>
+        </div>
+        <p class="field-error general" data-for="general" hidden></p>
+        <footer class="actions">
+          <button type="button" id="btn-derived-delete" class="danger"><span class="i" data-icon="trash"></span>Apagar agente…</button>
+          <button type="button" id="btn-derived-duplicate"><span class="i" data-icon="copy"></span>Duplicar</button>
+          <span class="spacer"></span>
+          <button type="button" id="btn-derived-cancel">Cancelar</button>
+          <button type="submit" id="btn-derived-save" class="primary"><span class="i" data-icon="check"></span><span class="label">Criar agente</span></button>
+        </footer>
+      </form>
     </div>
   </dialog>
 
