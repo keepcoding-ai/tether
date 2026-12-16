@@ -380,4 +380,26 @@ describe('the flip between the issue and its channel', () => {
     assert.deepEqual([o.pane.shows('c_1'), other.quotes.length, o.chan.quotes.map((x) => [x.how, x.channel])], [false, 0, [['peek', 'c_3']]])
     o.pane.dispose()
   })
+
+  test('a citation pressed while the tab shows the channel turns it back to the issue at the item', async () => {
+    const att = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([q, att]), { host: embedded().host })
+    flipTo(r, 'channel')
+    assert.equal(r.pane.shows('c_1'), true)
+    r.pane.reveal(att.id)
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
+    assert.deepEqual(rowOf(r, att)?.scrolled, [{ block: 'center' }], 'the item is shown')
+    r.pane.dispose()
+  })
+  test('out of sight, turned to the channel: the link turns the tab, and the item is shown when it comes into sight', async () => {
+    const att = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([q, att]), { host: embedded().host })
+    flipTo(r, 'channel')
+    r.show(false)
+    r.pane.reveal(att.id)
+    assert.deepEqual(rowOf(r, att)?.scrolled, [], 'nothing paid out of sight')
+    r.show(true)
+    assert.deepEqual([r.pane.snapshot().flip.view, rowOf(r, att)?.scrolled], ['issue', [{ block: 'center' }]])
+    r.pane.dispose()
+  })
 })

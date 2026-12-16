@@ -499,9 +499,14 @@ export class IssuePane {
     this.element.remove()
   }
 
-  /** A link named an item: open the way to it, scroll, flash. Out of sight (or before the reading) it only marks it for later. */
+  /**
+   * A link named an item (the person's press on a citation, in this tab's channel or elsewhere): open the way to it, scroll, flash. A tab
+   * turned to the channel turns back to the issue first, as "com você" does. Out of sight (or before the reading) it only marks it for
+   * later. The tab's own pending item is shown again by `show`, never through here, so nothing but a link turns the tab.
+   */
   reveal(item: string | undefined): void {
     if (!item || this.disposed) return
+    if (this.want === 'channel' && this.flipRoom) this.flipTo('issue')
     if (!this.visible || this.drawn === undefined) { this.asked = item; return }
     this.show(item)
   }
