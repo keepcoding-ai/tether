@@ -41,6 +41,10 @@ export const WORKFLOW_LAYOUT: PaneTypeContribution = {
 export const PAD_ID = 'issues.list'
 export const PAD_OPEN_COMMAND = 'issues.pad-open'
 
+/** The two pads that each hold ONE issue: the one of the focused tab's agent and the one of the active desk. Saved in layout.json: the ids never change. */
+export const TAB_ISSUE_PAD_ID = 'issues.tab-issue'
+export const DESK_ISSUE_PAD_ID = 'issues.desk-issue'
+
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
@@ -53,6 +57,10 @@ export const manifest: ExtensionManifest = {
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
     commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag' }],
     // Below the Processos' pad (order 30) on the left bar.
-    pads: [{ id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 40 }],
+    pads: [
+      { id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 40 },
+      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'tabs', defaultSide: 'left', scope: 'panel' },
+      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'cards', defaultSide: 'right', scope: 'desk' },
+    ],
   },
 }

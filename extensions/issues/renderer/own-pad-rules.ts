@@ -1,6 +1,7 @@
 // The pure rule of the two own pads ("Issue da guia", "Issue da mesa"): which issue a view shows, what the person's pick keeps per view
 // (it goes in layout.json) and the label after the pad's title. No DOM, no ui, no zod: the caller hands in the summaries and the facts.
 import type { Summary } from '../schema.ts'
+import { issueTitled, OWN_PAD } from '../words.ts'
 
 /** The part of a summary the rule reads. */
 export type PadIssue = Pick<Summary, 'id' | 'number' | 'stage' | 'owner' | 'desk' | 'updated' | 'pause'>
@@ -59,6 +60,27 @@ export function shownIssue(pick: OwnPick, issues: readonly PadIssue[], byRule: (
     if (s && isOpenForPad(s)) return s
   }
   return byRule()
+}
+
+/** The ⋯ rows of an own pad. The ids are stable: a person pins them (layout.json), so they never change. */
+export const OWN_ROW = { pick: 'issues.own-pick', openTab: 'issues.own-open-tab', remove: 'issues.own-remove' } as const
+export type OwnAct = keyof typeof OWN_ROW
+export interface OwnRow { act: OwnAct; id: string; label: string; icon: string }
+
+/** Which rows the ⋯ shows: the pick always; opening and taking out only when there is an issue to act on. */
+export function ownMenu(hasIssue: boolean): OwnRow[] {
+  const rows: OwnRow[] = [{ act: 'pick', id: OWN_ROW.pick, label: OWN_PAD.pick, icon: 'flag' }]
+  if (hasIssue) rows.push({ act: 'openTab', id: OWN_ROW.openTab, label: OWN_PAD.openTab, icon: 'arrow-square-out' }, { act: 'remove', id: OWN_ROW.remove, label: OWN_PAD.remove, icon: 'x' })
+  return rows
+}
+
+type PickIssue = PadIssue & Pick<Summary, 'title' | 'ownerName'>
+
+/** The rows of "Qual issue fica aqui?": the open issues, the moved last first; title and owner's name. */
+export function ownPickItems(issues: readonly PickIssue[]): { value: string; label: string; detail: string; icon: string }[] {
+  return issues.filter(isOpenForPad)
+    .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || b.number - a.number)
+    .map((s) => ({ value: s.id, label: issueTitled(s), detail: s.ownerName ?? OWN_PAD.noOwner, icon: 'flag' }))
 }
 
 /** The text after the pad's title: the panel's agent name, or the desk's name. */
