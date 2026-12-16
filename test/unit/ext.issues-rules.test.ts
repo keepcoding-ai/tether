@@ -246,7 +246,8 @@ describe('what is computed', () => {
     const b = summaryOf(iss, { ...old, updated: '2026-12-10T11:00:00Z' }, view)
     assert.deepEqual([b.updatedBy, b.updatedByName], ['a1', 'ana'], 'the items file is newer')
     const { updatedBy: _a, updatedByName: _b, ...bare } = iss
-    assert.equal('updatedBy' in summaryOf(bare as Issue, { ...old, updated: '2026-12-09T00:00:00Z', updatedBy: undefined, updatedByName: undefined }, view), false, 'old files: absent')
+    const { updatedBy: _c, updatedByName: _d, ...oldBare } = old
+    assert.equal('updatedBy' in summaryOf(bare as Issue, { ...oldBare, updated: '2026-12-09T00:00:00Z' } as typeof old, view), false, 'old files: absent')
   })
 
   test('a planned deliverable shows its milestone; a finished milestone is still doing', () => {
