@@ -1206,12 +1206,15 @@ export class Acts implements RowActs {
   async createChannel(): Promise<string | undefined> {
     const s = this.host.doc()?.summary
     if (!s) return undefined
-    return this.issueAct('channel', async () => {
+    const owner = this.ownerWord()
+    const id = await this.issueAct('channel', async () => {
       const made = await this.host.channels.create(channelNameFor(s))
       if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
       await this.host.client.setChannel(this.host.issue, made.id)
       return made.id
     })
+    if (id !== undefined && owner && !this.disposed) this.host.say(`#${channelNameFor(s)} criado, com ${owner}`)
+    return id
   }
 
   /**

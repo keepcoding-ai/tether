@@ -378,12 +378,14 @@ describe('the issue tab and its channel', () => {
     await tick()
     assert.deepEqual(r.chan.created, ['issue-1-levantar-a-planta'])
     assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_9' }])
+    assert.deepEqual(r.said, ['#issue-1-levantar-a-planta criado, com ana'])
     const bad = await setupActs(new Scene('a'))
     bad.chan.createAnswer = { refusal: 'Já existe um canal com esse nome.' }
     open(bad)
     bad.menuRow('issues.channel-create').run()
     await tick()
     assert.deepEqual(bad.daemon.named('channel'), [])
+    assert.deepEqual(bad.said, [])
     assert.match(bad.el.querySelector('.is-ne-t')?.textContent ?? '', /Já existe um canal com esse nome.*Ligar a um canal/)
   })
 
