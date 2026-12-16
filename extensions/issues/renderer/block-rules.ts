@@ -18,6 +18,35 @@ export function carriesBlock(doc: IssueDocument, key: string): boolean {
   return file === undefined ? hasBlock(doc, key) : doc.attachments?.find((a) => a.name === file)?.block === true
 }
 
+/**
+ * The items an event gave their first block: the item was in the issue before without one and carries one now (an item new to the
+ * issue, an attachment and a block that only changed are not among them). Undefined `before`: the first reading, nothing is new.
+ */
+export function bornBlocks(before: IssueDocument | undefined, ids: readonly string[], after: IssueDocument): string[] {
+  if (!before) return []
+  const known = (id: string): boolean => [before.questions, before.plan, before.yours, before.deliverables, before.workflow ?? [], before.dev ?? []].some((l) => (l as { id: string }[]).some((x) => x.id === id))
+  return ids.filter((id) => attachmentName(id) === undefined && !hasBlock(before, id) && hasBlock(after, id) && known(id))
+}
+
+/**
+ * A new block opens by itself only when it was asked for in the channel the person is in: the issue is tied to a channel and its tab
+ * is turned to it, or that channel is in sight beside it.
+ */
+export function opensBorn(o: { tied: string | undefined; turned: boolean; beside: boolean }): boolean {
+  return o.tied !== undefined && (o.turned || o.beside)
+}
+
+/** It comes into view (the least: `nearest`) only while the issue is in sight and the person is neither writing in it nor in another of its fields. */
+export function scrollsBorn(o: { inSight: boolean; writing: boolean; inField: boolean }): boolean {
+  return o.inSight && !o.writing && !o.inField
+}
+
+/** A field the keyboard writes in: an input, a text area, a list, an editable element or a frame (an editor). */
+export function isField(el: { tagName?: string; isContentEditable?: boolean } | null | undefined): boolean {
+  if (!el) return false
+  return el.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'].includes((el.tagName ?? '').toUpperCase())
+}
+
 /** Whether the attachment `key` names is no more the one that had `fileId`: gone, or another file under its name. With no id on either side the name is what there is (the time and the size change when the same file is edited in its folder). */
 export function otherFile(doc: Pick<IssueDocument, 'attachments'>, key: string, fileId: string | undefined): boolean {
   const name = attachmentName(key)

@@ -213,6 +213,12 @@ export function activate(ui: TetherUi): Disposable[] {
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
     },
+    // The channel's own panel, on the desk she is at and showing (not a tab behind another): the asking in it is in sight of her.
+    channelBeside: (channel) => {
+      const id = channelPaneId(channel)
+      const pane = ui.panes.find(id)
+      return pane !== undefined && ui.panes.deskOf(id) === ui.desks.activeId() && pane.api.isVisible !== false
+    },
     openChannelBeside: (channel, from) => openChannelBeside({
       find: (paneId) => !!ui.panes.find(paneId),
       reveal: (paneId) => { ui.panes.reveal(paneId) },

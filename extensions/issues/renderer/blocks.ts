@@ -19,7 +19,7 @@
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
+import { attachLink, bornBlocks, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
@@ -351,6 +351,8 @@ export interface BlocksPorts {
   attachImages(files: File[]): Promise<{ name: string; path: string }[]>
   /** Who wrote the block of `id` last (the activity), for the line when somebody else changes what is being written. */
   changedBy?(id: string): Promise<TextTaker | undefined>
+  /** Whether a block new to its item opens by itself now (`opensBorn`); absent, it never does. */
+  opensBorn?(): boolean
 }
 
 interface Entry {
@@ -392,6 +394,8 @@ export class Blocks {
   private disposed = false
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
   private files: IssueDocument['attachments']
+  /** The document of the last change: what a block new to its item is told apart by (`bornBlocks`). */
+  private seen: IssueDocument | undefined
 
   constructor(p: BlocksPorts) { this.p = p }
 
@@ -708,15 +712,20 @@ export class Blocks {
    * the issue), and then the open ones are read again, in silence, and painted only when the text differs. One that is gone, or is
    * another file under the same name, closes the reading; what is being written stays, tied to nothing (`orphan`).
    * What is being written is read again, whether the tab is in sight or not, and its editor decides whether somebody else changed it.
+   * A block new to its item opens by itself when `opensBorn` says so; the ids opened so are answered, for the pane to bring into view.
    */
-  changed(ids: readonly string[], doc: IssueDocument): void {
+  changed(ids: readonly string[], doc: IssueDocument): string[] {
     const listed = doc.attachments !== this.files
     this.files = doc.attachments
-    if (this.entries.size === 0) return
+    const before = this.seen
+    this.seen = doc
+    // A block new to its item, asked for in the channel the person is in, opens by itself; one that already was and changed goes on below.
+    const born = this.p.opensBorn?.() === true ? bornBlocks(before, ids, doc).filter((id) => !this.entries.has(id) && this.show(id) !== undefined) : []
+    if (this.entries.size === 0) return born
     const files = listed ? this.open.filter((id) => attachmentName(id) !== undefined) : []
     for (const id of [...ids, ...files]) {
       const e = this.entries.get(id)
-      if (!e) continue
+      if (!e || born.includes(id)) continue
       const item = itemOf(doc, id)
       if (attachmentName(id) === undefined ? item === undefined : otherFile(doc, id, e.fileId)) { this.left(e); continue }
       if (item) e.words = item.text
@@ -727,6 +736,7 @@ export class Blocks {
       if (this.p.visible()) e.loading = this.load(e)
       else e.stale = true
     }
+    return born
   }
 
   /** The text of a block being written, read now for its editor (`Edit.arrived`); a late answer, or one for an editor that ended, is dropped. */

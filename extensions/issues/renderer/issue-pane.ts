@@ -13,7 +13,7 @@ import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { AttachSection, trackFileDrag } from './attachments.ts'
 import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
-import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey } from './block-rules.ts'
+import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey, isField, opensBorn, scrollsBorn } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
@@ -65,6 +65,8 @@ export interface IssueHost {
   channelInSight?(channel: string, quote: OutsideQuote, from: string): boolean | undefined
   /** Opens the channel's panel at the right of the pane `from` (which stays in sight); when the channel already has its panel, goes to it. */
   openChannelBeside?(channel: string, from: string): void
+  /** Whether the channel's own panel is in sight now, on the desk the person is at (beside the issue); absent: never. */
+  channelBeside?(channel: string): boolean
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
   bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; /** The rows a pinned submenu opens, read at the press (ActionBarOptions.groupRows). */ groupRows?(id: string): readonly ActMenuEntry[] | undefined; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuEntry[]): void }): IssueBar
   /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
@@ -611,16 +613,27 @@ export class IssuePane {
     // In sight or not: an editor whose text somebody else changed stops saving by itself at once.
     this.checkDescription()
     // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
+    let born: string[] = []
     const draw = (): void => {
-      if (doc) this.blocks?.changed(c.ids, doc)
+      if (doc) born = this.blocks?.changed(c.ids, doc) ?? []
       if (!this.visible) this.stale = true
       else this.flush()
     }
     const steady = (): void => { if (this.sections) this.sections.steady(this.pending.all ? 'all' : this.pending.ids, draw); else draw() }
     if (this.blocks) this.blocks.hold(steady)
     else steady()
+    // After the drawing that holds the page where it is: the block that opened by itself is brought in then, the least it can.
+    if (born.length > 0) this.bringBorn(born[0]!)
     if (c.summary || c.first) this.syncFlip()
     this.paintHeadOver()
+  }
+
+  /** A block that opened by itself comes into view, the least it can, only when that takes the person from nowhere she reads or writes. */
+  private bringBorn(id: string): void {
+    const active = document.activeElement as HTMLElement | null
+    const inField = active !== null && this.element.contains(active) && isField(active)
+    if (!scrollsBorn({ inSight: this.visible, writing: this.editing(), inField })) return
+    this.blocks?.elementOf(id)?.scrollIntoView({ block: 'nearest' })
   }
 
   /** The tab itself came into or went out of sight; the issue's paints follow only when the issue is the view in force. */
@@ -1045,6 +1058,7 @@ export class IssuePane {
         boxOfGone: () => this.boxOfGone(),
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
         changedBy: async (id) => blockTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE }), id),
+        opensBorn: () => opensBorn({ tied: this.tied, turned: this.tied !== undefined && this.shows(this.tied), beside: this.tied !== undefined && h.channelBeside?.(this.tied) === true }),
       })
     }
     const f = h.files

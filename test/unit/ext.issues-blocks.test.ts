@@ -188,7 +188,7 @@ interface FakeEditor { text: string; cursor: number; live: boolean; focused: num
 
 const settle = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve() }
 
-async function tab(scene: Scene, o: { plan?: object } = {}) {
+async function tab(scene: Scene, o: { plan?: object; beside?: () => boolean } = {}) {
   page.createElement = (tag) => new PNode(tag)
   page.activeElement = nowhere
   const listeners = new Set<(e: IssueEvent) => void>()
@@ -237,6 +237,7 @@ async function tab(scene: Scene, o: { plan?: object } = {}) {
     channels: { list: () => [], create: async () => ({ refusal: '' }), openWithQuote: () => false, peek: () => false },
     onChannel: () => quiet, desks: { list: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
     agents: () => [], say: () => {}, saved: () => {}, now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+    ...(o.beside ? { channelBeside: o.beside } : {}),
     mountPlan: (options) => new PlanAccordion(options),
     markdown: async (onPress) => { state.press = onPress; return { element: new PNode('iframe') as never, set: () => {}, dispose: () => {} } },
     editors: {
@@ -748,5 +749,67 @@ describe('the description somebody else changes while she writes it', () => {
     // Then an act on something else: the description is the same.
     await t.emit(t.scene.ask('Outra?'))
     assert.equal(lined(t), false)
+  })
+})
+
+describe('a block new to its item, asked for in the channel', () => {
+  // The issue tied to #c1; the channel's panel beside it in sight, or not.
+  const tied = (): Scene => { const s = every(); s.issue = { ...s.issue, channel: 'c1' }; return s }
+  const put = (s: Scene, id: string): IssueEvent => s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'a comparação' }, st))
+  const blockOf = (t: Awaited<ReturnType<typeof tab>>, id: string): FNode | undefined => t.el.querySelectorAll('.is-blk').find((b) => b.dataset.block === id)
+
+  test('the channel beside: it opens by itself under its row, and the row comes into view the least it can', async () => {
+    const s = tied()
+    const t = await tab(s, { beside: () => true })
+    const { d } = idsOf(s)
+    await t.emit(put(s, d))
+    assert.deepEqual(t.pane.snapshot().blocks.open, [d])
+    const b = blockOf(t, d)!
+    assert.ok(t.row(d)!.contains(b), 'under its row')
+    assert.deepEqual(b.scrolled, [{ block: 'nearest' }])
+  })
+
+  test('out of the channel: the channel not in sight, or an issue tied to none; it stays shut with its sign', async () => {
+    const s = tied()
+    const away = await tab(s, { beside: () => false })
+    await away.emit(put(s, idsOf(s).d))
+    assert.deepEqual(away.pane.snapshot().blocks.open, [])
+    assert.ok(away.row(idsOf(s).d)!.querySelector('.is-bs'), 'the sign says it has one')
+    const loose = every()
+    const t = await tab(loose, { beside: () => true })
+    await t.emit(put(loose, idsOf(loose).d))
+    assert.deepEqual(t.pane.snapshot().blocks.open, [])
+  })
+
+  test('a block that was there and changed is not opened; one open is read again, as before', async () => {
+    const s = tied()
+    const { d, y } = idsOf(s)
+    const t = await tab(s, { beside: () => false })
+    await t.emit(put(s, d))
+    await t.emit(put(s, y))
+    const on = await tab(s, { beside: () => true })
+    await on.emit(s.act((dd, st) => applyBlock(dd, { item: d, on: true, text: 'outra' }, st)))
+    assert.deepEqual(on.pane.snapshot().blocks.open, [])
+  })
+
+  test('she is writing (another block, or in a field of the issue): it opens, and the page does not move', async () => {
+    const s = tied()
+    const { d, y } = idsOf(s)
+    const t = await tab(s, { beside: () => true })
+    await t.write(y, 'meu')
+    await t.emit(put(s, d))
+    assert.deepEqual(t.pane.snapshot().blocks.open.sort(), [d, y].sort())
+    assert.deepEqual(blockOf(t, d)!.scrolled, [], 'writing: no scroll')
+
+    const s2 = tied()
+    const { q } = idsOf(s2)
+    const f = await tab(s2, { beside: () => true })
+    const field = new FNode('input')
+    Object.defineProperty(field, 'tagName', { value: 'INPUT' })
+    f.el.append(field)
+    field.focus()
+    await f.emit(put(s2, q))
+    assert.deepEqual(f.pane.snapshot().blocks.open, [q])
+    assert.deepEqual(blockOf(f, q)!.scrolled, [], 'in a field: no scroll')
   })
 })

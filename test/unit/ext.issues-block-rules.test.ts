@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
   carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, openAttachment, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
-  blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine,
+  blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine, bornBlocks, isField, opensBorn, scrollsBorn,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -283,5 +283,42 @@ describe('a text somebody else changed while the person writes it', () => {
     assert.deepEqual(blockTakerOf(lines, 'file:b.md'), { by: 'h', byName: 'H' })
     assert.equal(blockTakerOf(lines, 'p3'), undefined)
     assert.equal(descTakerOf([line('describe', 'mudou a visão', 'v')]), undefined)
+  })
+})
+
+describe('a block new to its item', () => {
+  test('only an item that was there without a block and has one now; not a new item, not a block that only changed', () => {
+    const s = new Scene('a\nb\nc')
+    const before = s.document()
+    const [p1, p2, p3] = s.items.plan.map((p) => p.id) as [string, string, string]
+    s.items = { ...s.items, plan: s.items.plan.map((p) => (p.id === p2 ? { ...p, block: true } : p)) } as never
+    const mid = s.document()
+    assert.deepEqual(bornBlocks(before, [p1, p2], mid), [p2])
+    // The first reading has nothing to be new against.
+    assert.deepEqual(bornBlocks(undefined, [p2], mid), [])
+    // The block was there and changed: not new.
+    assert.deepEqual(bornBlocks(mid, [p2], mid), [])
+    // An item that came with its block is new to the issue, not to its block.
+    s.item({ add: { section: 'yours', text: 'novo' } })
+    const y = s.items.yours[0]!.id
+    s.items = { ...s.items, yours: s.items.yours.map((x) => ({ ...x, block: true })), plan: s.items.plan.map((p) => (p.id === p3 ? { ...p, block: true } : p)) } as never
+    assert.deepEqual(bornBlocks(mid, [y, p3], s.document()), [p3])
+  })
+
+  test('it opens by itself only from the channel she is in: the issue tied to it and turned to it, or the channel beside', () => {
+    assert.equal(opensBorn({ tied: 'c1', turned: true, beside: false }), true)
+    assert.equal(opensBorn({ tied: 'c1', turned: false, beside: true }), true)
+    assert.equal(opensBorn({ tied: 'c1', turned: false, beside: false }), false, 'the channel is not where she is')
+    assert.equal(opensBorn({ tied: undefined, turned: false, beside: true }), false, 'an issue with no channel')
+  })
+
+  test('it comes into view only with the issue in sight and nobody writing in it or in another of its fields', () => {
+    assert.equal(scrollsBorn({ inSight: true, writing: false, inField: false }), true)
+    assert.equal(scrollsBorn({ inSight: true, writing: true, inField: false }), false)
+    assert.equal(scrollsBorn({ inSight: true, writing: false, inField: true }), false)
+    assert.equal(scrollsBorn({ inSight: false, writing: false, inField: false }), false)
+    assert.deepEqual(['INPUT', 'textarea', 'SELECT', 'IFRAME', 'BUTTON', 'DIV'].map((tagName) => isField({ tagName })), [true, true, true, true, false, false])
+    assert.equal(isField({ tagName: 'DIV', isContentEditable: true }), true)
+    assert.equal(isField(null), false)
   })
 })
