@@ -4464,7 +4464,7 @@ export function createChannelViews(host: ChannelHost) {
       let at = 0
       for (const c of found) {
         if (c.start > at) emit(text.slice(at, c.start))
-        const slot = el('span', 'ch-path', c.text)
+        const slot = el('span', 'ch-speech-path', c.text)
         parent.append(slot)
         paths.push({ slot, text: c.text })
         at = c.end
