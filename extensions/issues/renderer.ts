@@ -202,6 +202,8 @@ export function activate(ui: TetherUi): Disposable[] {
     headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows] as ContextMenuRow[], undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     move: (paneId) => { ui.panes.move(paneId) },
+    // `ownPads` is made below; a menu opens long after, so it is there by then.
+    ownPads: { can: (k) => ownPads.canPut(k), put: (k, id) => { ownPads.put(k, id) } },
     menu: (x, y, rows, opener, surface) => { ui.menus.context(x, y, rows, opener, surface === 'item' ? ITEM_MENU : opener ? ISSUE_MENU : undefined) },
     itemPins: {
       of: (rows) => barStrip(rows as ContextMenuEntry[], getMenuState(), ITEM_SURFACE).strip.map((p) => p.item.id ?? p.id),
@@ -591,6 +593,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     pick: (spec) => ui.pick.list(spec),
     openTab: openIssue,
+    openPad: (id) => { ui.pads.open(id) },
     setBadge: (id, badge) => { ui.pads.setBadge(id, badge) },
     // The issue's own pane, as the Issues pad's detail builds it; the view mounts it only while it is shown.
     body: (id) => {

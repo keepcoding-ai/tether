@@ -36,6 +36,10 @@ export const OWN_PAD = {
   pickPlaceholder: 'Escolha uma issue',
   pickEmpty: 'Nenhuma issue aberta.',
   noOwner: 'sem dono',
+  /** The issue's own ⋯: put this issue in a pad. */
+  putIn: 'Pôr na prancheta',
+  putTab: 'Prancheta da guia',
+  putDesk: 'Prancheta da mesa',
 } as const
 
 /** The singulars of a table of [one, many]. */

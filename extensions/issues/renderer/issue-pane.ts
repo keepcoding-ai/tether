@@ -25,6 +25,7 @@ import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { issueNo, issueSpoken } from '../words.ts'
+import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
@@ -49,6 +50,8 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
+  /** Puts an issue in an own pad ("Pôr na prancheta ▸"): `can` says whether there is a focused panel / active desk to put it in. */
+  ownPads?: { can(kind: 'panel' | 'desk'): boolean; put(kind: 'panel' | 'desk', issue: string): void }
   client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
@@ -551,6 +554,7 @@ export class IssuePane {
       // Over the channel the description has no place on the tab.
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
+      ...(this.host.ownPads ? [putRows((k) => this.host.ownPads!.can(k), (k) => { this.host.ownPads!.put(k, this.issueId) }) as ActMenuRow] : []),
     ]
     return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set, ...(o.tab === false ? { noTab: true } : {}) }) ?? [])]
   }

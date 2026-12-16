@@ -37,6 +37,8 @@ export interface OwnPadDeps {
   onFocus(listener: () => void): IDisposable
   pick(spec: PickSpec<string>): Promise<string | undefined>
   openTab(issue: string): void
+  /** Opens a pad on its side bar (the app's `ui.pads.open`). */
+  openPad(padId: string): void
   setBadge(padId: string, badge: Badge | undefined): void
   /** The issue's pane, ready to be put in a view. */
   body(issue: string): OwnBody
@@ -62,6 +64,35 @@ export class OwnPads {
   private readonly deps: OwnPadDeps
 
   constructor(deps: OwnPadDeps) { this.deps = deps }
+
+  /**
+   * A pick made for a view that does not exist yet (the pad was never opened on that panel or desk): the view made next for that key
+   * takes it. One entry per kind is enough, since only the current panel or desk is ever put to; a newer put replaces it.
+   */
+  private readonly waiting: Partial<Record<OwnKind, { key: string; pick: OwnPick }>> = {}
+
+  /** Whether there is a focused panel (or an active desk) to put an issue in. */
+  canPut(kind: OwnKind): boolean { return (kind === 'panel' ? this.deps.activePanel() : this.deps.activeDesk()) !== undefined }
+
+  /** Puts the issue in the pad of the CURRENT panel or desk and opens the pad so the person sees it. */
+  put(kind: OwnKind, issue: string): void {
+    const key = kind === 'panel' ? this.deps.activePanel() : this.deps.activeDesk()
+    if (key === undefined) return
+    const pick: OwnPick = { kind: 'chosen', id: issue }
+    let view: OwnPadView | undefined
+    for (const v of this.views) if (v.kind === kind && v.key === key) view = v
+    if (view) view.put(pick)
+    else this.waiting[kind] = { key, pick }
+    this.deps.openPad(BADGE_PAD[kind])
+  }
+
+  /** What was put for this key before its view existed; taken once. */
+  take(kind: OwnKind, key: string | undefined): OwnPick {
+    const w = this.waiting[kind]
+    if (!w || w.key !== key) return undefined
+    delete this.waiting[kind]
+    return w.pick
+  }
 
   get ready(): boolean { return this.loaded }
   openIssues(): readonly Summary[] { return this.list ??= [...this.issues.values()] }
@@ -119,6 +150,8 @@ export class OwnPads {
     this.issues.clear()
     this.list = undefined
     this.pending.clear()
+    delete this.waiting.panel
+    delete this.waiting.desk
     this.loading = false
     this.loaded = false
     for (const kind of ['panel', 'desk'] as const) if (this.badged[kind] !== undefined) { this.badged[kind] = undefined; this.deps.setBadge(BADGE_PAD[kind], undefined) }
@@ -209,7 +242,10 @@ export class OwnPadView implements PadView {
     this.host = host
     this.pads = pads
     this.deps = deps
-    this.pick = parseOwnPick(host.state)
+    const saved = parseOwnPick(host.state)
+    // Nothing saved here: a pick put for this panel/desk before the pad existed becomes the view's own (and is saved).
+    const put = saved ? undefined : pads.take(kind, this.key)
+    this.pick = saved ?? put
     this.element = document.createElement('div')
     this.element.className = 'op-view'
     this.element.tabIndex = -1
@@ -217,7 +253,11 @@ export class OwnPadView implements PadView {
     this.box.className = 'op-box'
     this.element.append(this.box)
     pads.attach(this)
+    if (put) host.persist()
   }
+
+  /** Puts an issue here (from the issue's own ⋯). */
+  put(pick: OwnPick): void { this.save(pick) }
 
   /** The panel's or the desk's id this view belongs to. */
   get key(): string | undefined { return this.kind === 'panel' ? this.host.panelId : this.host.deskId }

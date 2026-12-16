@@ -74,6 +74,20 @@ export function ownMenu(hasIssue: boolean): OwnRow[] {
   return rows
 }
 
+/** Stable ids of the issue's own ⋯ rows that put it in a pad (a person pins them). */
+export const PUT_ROW = { menu: 'issues.put-in-pad', tab: 'issues.put-tab-pad', desk: 'issues.put-desk-pad' } as const
+
+export interface PutRow { id: string; icon: string; label: string; run(): void; disabled?: boolean; children?: PutRow[] }
+
+/**
+ * "Pôr na prancheta ▸": a row per pad. A row with no panel (or desk) to put it in is shown disabled, not left out: the person sees
+ * the pad exists and why it does not answer now.
+ */
+export function putRows(can: (kind: 'panel' | 'desk') => boolean, put: (kind: 'panel' | 'desk') => void): PutRow {
+  const child = (kind: 'panel' | 'desk', id: string, label: string): PutRow => ({ id, icon: 'flag', label, run: () => { put(kind) }, ...(can(kind) ? {} : { disabled: true }) })
+  return { id: PUT_ROW.menu, icon: 'flag', label: OWN_PAD.putIn, run: () => {}, children: [child('panel', PUT_ROW.tab, OWN_PAD.putTab), child('desk', PUT_ROW.desk, OWN_PAD.putDesk)] }
+}
+
 type PickIssue = PadIssue & Pick<Summary, 'title' | 'ownerName'>
 
 /** The rows of "Qual issue fica aqui?": the open issues, the moved last first; title and owner's name. */
