@@ -19,6 +19,7 @@ import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
 import { isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
+import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
 import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
@@ -206,9 +207,39 @@ const names = (a: Record<string, unknown>, key: string): string[] | undefined =>
   return v as string[]
 }
 
+/** The person's interrupt of one agent's turn (for-agents' interrupt-act.ts `interruptAsPerson`), handed in by the wiring. */
+export type InterruptAgent = (slotId: string) => Promise<PersonInterrupted>
+
+/** Without the wiring (tests, a host with no conductors): nothing is sent. */
+const NO_INTERRUPT: InterruptAgent = async () => ({ state: 'refused', reason: 'no-conductor' })
+
+/** The answer of `interrupt`: who stopped (or got the key), who was left as they were and why, and the line written (when any). */
+export interface InterruptAnswer {
+  interrupted: Array<{ id: string; name: string; state: 'stopped' | 'sent' }>
+  /** `not-busy`, `with-user` (the person is typing in that pane), `no-conductor`, `unsupported`, `conductor-failed`... */
+  skipped: Array<{ id: string; name: string; reason: string }>
+  seq?: number
+}
+
+/**
+ * Whom the person's "Interromper" reaches. One member asked: that one, when it is mid-turn. Else every member in the
+ * conversation that is mid-turn: a muted or deafened one is out of it (the "pensando" line leaves it out too), so its work,
+ * likely another conversation's, is left alone. `not-member`: the one asked is not a member. `busy` comes from the tether's
+ * own state of the slot.
+ */
+export function interruptTargets(ch: Pick<Channel, 'members'>, busy: (id: string) => boolean, agent?: string): { reach: string[]; idle: string[] } | 'not-member' {
+  if (agent !== undefined) {
+    if (!Object.hasOwn(ch.members, agent)) return 'not-member'
+    return busy(agent) ? { reach: [agent], idle: [] } : { reach: [], idle: [agent] }
+  }
+  const reach = Object.entries(ch.members).filter(([id, m]) => m.muted === undefined && m.deafened === undefined && busy(id)).map(([id]) => id)
+  return { reach, idle: [] }
+}
+
 /** Registers the requests; they wait for `ready` (the record opens once tetherd owns its pipe). */
 export function registerChannelRequests(
   api: RequestsApi, ready: Promise<Channels>, delayMs = SEEN_DELAY_MS, afarCaps = new AfarCaps(), deskOwners: Pick<DeskOwnerFeed, 'get'> = deskOwnerFeed,
+  interruptAgent: InterruptAgent = NO_INTERRUPT,
 ): IDisposable[] {
   /** The channels made from afar that still exist, for the live ceiling of `afarCaps` (memory: at most that ceiling of ids). */
   const afarMade = new AfarMade()
@@ -463,6 +494,29 @@ export function registerChannelRequests(
     }],
 
     // The person's star (a favourite): no line, no delivery, no turn; the fan-out emits the `channel` event only when it changed.
+    // The person stops the turns of the members at work (all of them, or the one `agent`): the engine's interrupt, the same act
+    // as `agents interrupt` (for-agents' interrupt-act.ts), never over her typing in that pane. One line names who stopped.
+    // An own gesture of the app (v1: the device has no button, so no pair in EXT_WRITES); nobody else, no agent.
+    ['interrupt', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, interrompe os agentes do canal')
+      const ch = channelOf(c, a)
+      if (ch.closed) throw refuse('closed', 'o canal está encerrado')
+      const agent = a.agent === undefined ? undefined : agentOf(a)
+      const who = interruptTargets(ch, (id) => api.slots.get(id)?.turn === 'busy', agent)
+      if (who === 'not-member') throw refuse('not-member', 'esse agente não é membro do canal')
+      const results = await Promise.all(who.reach.map(async (id) => ({ id, r: await interruptAgent(id) })))
+      const answer: InterruptAnswer = { interrupted: [], skipped: who.idle.map((id) => ({ id, name: c.nameOf(id), reason: 'not-busy' })) }
+      for (const { id, r } of results) {
+        if (r.state === 'stopped' || r.state === 'sent') answer.interrupted.push({ id, name: c.nameOf(id), state: r.state })
+        else answer.skipped.push({ id, name: c.nameOf(id), reason: r.state === 'refused' ? r.reason : r.state })
+      }
+      if (answer.interrupted.length > 0) {
+        const r = await c.interrupted(USER, ch.id, answer.interrupted.map((x) => x.id))
+        if (r.ok) answer.seq = r.line.seq
+      }
+      return answer
+    }],
+
     ['star', async (c, a, ctx) => {
       person(ctx)
       const ch = channelOf(c, a)

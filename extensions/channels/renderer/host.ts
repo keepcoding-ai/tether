@@ -209,6 +209,11 @@ export interface ChannelHost {
    * told once per burst. Optional: a host that cannot know (the remote) has no "pensando" line.
    */
   readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
+  /**
+   * The view may stop the turns of the members at work in this channel (the "■ Interromper" of the "pensando" line, Esc with the
+   * box empty, a member's "Interromper"), by `request('interrupt', { channel, agent? })`. Absent or false: none of the three.
+   */
+  interrupts?(channelId: string): boolean
   /** The emblem the person put on the agent's tab. */
   personEmblem(id: string): PaneEmblem | undefined
   /** An emblem changed (undefined: the library did). */

@@ -75,7 +75,7 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  interruptedLine, quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
@@ -286,6 +286,11 @@ export interface Channels {
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
   quiet(who: Who, id: ChannelId, on: boolean, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person interrupted these members' turns (requests.ts `interrupt`; the act is for-agents' interrupt-act.ts): one system
+   * line that names them, in the record for every member to read and delivered to none (they stopped and wait for her).
+   */
+  interrupted(who: Who, id: ChannelId, agents: readonly AgentId[], opts?: FromAfar): Promise<Outcome<{ line: Line }>>
   /**
    * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
    * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
@@ -2060,6 +2065,17 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         // P9: the line is in the conversation for everyone; the notice goes to the one muted.
         await tell(agent, ch, mutedNotice(ch.name, nameOf(who), opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    interrupted(who, id, agents, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (ch.closed) return fail('closed')
+        if (agents.length === 0) return fail('bad-request')
+        const line = await notice(ch, interruptedLine(nameOf(who), agents.map(nameOf)), 'interrupt', undefined, who, opts)
+        return { ok: true as const, line }
       })
     },
 

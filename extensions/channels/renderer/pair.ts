@@ -56,6 +56,11 @@ export interface PairSource {
   readonly back?: { label: string; run(): void }
   /** Whether the other one works now, when the source knows it (the phone); absent: the host's own busy state (the PC). */
   readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable }
+  /**
+   * Stops the other one's turn (the engine's interrupt, as the person asked): what happened, `stopped`/`sent`, or `not-busy` or
+   * `refused` with the `reason`. Absent: the conversation offers no "Interromper" (the phone).
+   */
+  interrupt?(): Promise<{ state: string; reason?: string }>
   /** The words of the degraded state. */
   readonly degradedText?: string
   /** The conversation's own words where a channel's would be wrong (loading, start, empty, failed, each speech's time). Absent: a channel's. */

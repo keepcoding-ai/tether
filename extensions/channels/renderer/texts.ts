@@ -603,6 +603,8 @@ export const PANE_TEXT = {
   /** The "⋯" of a member's row. */
   memberMore: (member: string): string => `Mais ações de ${member}`,
   memberBar: (member: string): string => `Ações de ${member}`,
+  /** The member's menu: stops its turn alone (the "pensando" line's button stops every one at work). */
+  interrupt: 'Interromper',
   undoFailed: (member: string): string => `Não foi possível chamar ${member} de volta.`,
 } as const
 
@@ -613,7 +615,7 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'give' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
+  | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'give' | 'talk' | 'interrupt' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
 const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
   ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
@@ -633,7 +635,7 @@ export function agentNameMenu(name: string, noDesk = false): MemberMenuEntry[] {
 }
 
 /** `noDesk`: the agent has no pane (a live session outside any desk): the way to it is the peek card alone. */
-export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean }
+export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean; /** The member is at work and the view may stop it (the app's): the menu offers "Interromper", for it alone. */ interrupt?: boolean }
 
 /**
  * The member's menu (plan 2.6), also the menu of the agent's name wherever it shows: who it is, the way to its pane (go, peek), then
@@ -646,6 +648,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
     ...goRows(m.noDesk === true),
     'sep',
     { id: 'talk', icon: ICON.channel, label: PANE_TEXT.talkTo(m.name) },
+    ...(m.interrupt === true ? [{ id: 'interrupt' as const, icon: 'stop', label: PANE_TEXT.interrupt }] : []),
     ...(m.give === true && !m.owner ? [{ id: 'give' as const, icon: 'crown-simple', label: PANE_TEXT.makeOwner }] : []),
     m.muted
       ? { id: 'unmute', icon: ICON.unmute, label: PANE_TEXT.unmute, pin: 'icon' }
@@ -659,7 +662,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
-  talk: 'channels.talk', give: 'channels.give-member', mute: 'channels.mute', unmute: 'channels.mute', deafen: 'channels.deafen', undeafen: 'channels.deafen', remove: 'channels.remove',
+  talk: 'channels.talk', interrupt: 'channels.interrupt-member', give: 'channels.give-member', mute: 'channels.mute', unmute: 'channels.mute', deafen: 'channels.deafen', undeafen: 'channels.deafen', remove: 'channels.remove',
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 

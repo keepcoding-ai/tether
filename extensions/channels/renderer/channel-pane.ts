@@ -43,7 +43,7 @@ import {
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
-import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
+import { INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, thinkingLabel, thinkingNames, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import type { PollArgs } from './poll-form-rules.ts'
@@ -491,6 +491,10 @@ export function createChannelViews(host: ChannelHost) {
     /** "Fulano está pensando…": one line over the box, text and animated dots (css), changed only when its words change. */
     private readonly thinkEl = el('div', 'ch-thinking')
     private thinkText = ''
+    /** The line offers "■ Interromper" now (someone named there, a view that may stop them); Esc with the box empty reads it too. */
+    private thinkOffer = false
+    /** An interrupt asked and not answered yet: the button and Esc wait for it. */
+    private interrupting = false
     /** The mouse is close to the line (it fades out so the last message can be read); changed only when that changes. */
     private thinkNear = false
     /** One listener for the pane: the line is over the foot of the messages, so it goes away while the mouse comes within 48px of it. */
@@ -644,6 +648,7 @@ export function createChannelViews(host: ChannelHost) {
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
       work: this.work,
+      interrupt: { can: () => this.thinkOffer && !this.interrupting, run: () => { void this.interrupt() } },
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
     private draftSeat: DraftSeat | undefined
@@ -766,7 +771,6 @@ export function createChannelViews(host: ChannelHost) {
       this.newBar.type = 'button'
       this.newBar.addEventListener('click', () => this.onBar())
       this.composerSlot.dataset.slot = 'composer'
-      this.thinkEl.setAttribute('aria-hidden', 'true')
       this.element.addEventListener('mousemove', this.onThinkMove)
       this.element.addEventListener('mouseleave', this.onThinkLeave)
       this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
@@ -3094,14 +3098,62 @@ export function createChannelViews(host: ChannelHost) {
 
     private paintThinking(): void {
       const busy = host.busy
-      const text = busy && this.answer && this.answer.channel.closed === undefined
-        ? thinkingLabel(thinkingNames(this.answer.members, id => busy.is(id), this.spoke))
-        : ''
-      if (text === this.thinkText) return
+      const names = busy && this.answer && this.answer.channel.closed === undefined
+        ? thinkingNames(this.answer.members, id => busy.is(id), this.spoke)
+        : []
+      const text = thinkingLabel(names)
+      const offer = interruptOffered(names, this.canInterrupt())
+      if (text === this.thinkText && offer === this.thinkOffer) return
       this.thinkText = text
+      this.thinkOffer = offer
       // Never `hidden`: the line has no height in the layout, so it only fades. Going away it keeps its words until it is gone.
       this.thinkEl.classList.toggle('on', text !== '')
-      if (text !== '') this.thinkEl.replaceChildren(el('span', 'ch-thinking-text', text.replace(/…$/, '')), el('span', 'ch-thinking-dots', '…'))
+      // With the button the line stays while the mouse comes to it (only its words fade, to read the last message).
+      this.thinkEl.classList.toggle('can', offer)
+      if (text === '') return
+      // The words are seen, not read aloud (they change with every turn); the button is a control like any other.
+      const words = el('span', 'ch-thinking-text', text.replace(/…$/, ''))
+      const dots = el('span', 'ch-thinking-dots', '…')
+      words.setAttribute('aria-hidden', 'true')
+      dots.setAttribute('aria-hidden', 'true')
+      this.thinkEl.replaceChildren(words, dots, ...(offer ? [this.interruptButton()] : []))
+    }
+
+    /** The view may stop the turns in this channel: the host says so (the app's, the Direto on the PC) and the channel is open. */
+    private canInterrupt(): boolean {
+      return !readOnly && this.answer !== undefined && this.answer.channel.closed === undefined && host.interrupts?.(this.channelId) === true
+    }
+
+    private interruptButton(): HTMLButtonElement {
+      const b = el('button', 'ch-interrupt') as HTMLButtonElement
+      b.type = 'button'
+      b.title = INTERRUPT_TEXT.tip
+      b.disabled = this.interrupting
+      b.append(glyph('stop'), el('span', '', INTERRUPT_TEXT.button))
+      b.addEventListener('click', () => { void this.interrupt() })
+      return b
+    }
+
+    /**
+     * Stops the turns of the members at work (or of `agent` alone, from its menu): the daemon's `interrupt`, the engine's own key.
+     * The line it writes in the channel tells everyone; a passing notice says only what the line does not (who was left as they were).
+     */
+    private async interrupt(agent?: string): Promise<void> {
+      if (this.interrupting || !this.canInterrupt()) return
+      this.interrupting = true
+      const button = (): HTMLButtonElement | null => this.thinkEl.querySelector<HTMLButtonElement>('.ch-interrupt')
+      const b = button()
+      if (b) b.disabled = true
+      try {
+        const note = interruptNote(await this.ask<InterruptResult>('interrupt', agent !== undefined ? { agent } : {}))
+        if (note) this.toast(note)
+      } catch (e) {
+        this.toast(`${INTERRUPT_TEXT.failed}${e instanceof Error && e.message ? ` ${e.message}` : ''}`)
+      } finally {
+        this.interrupting = false
+        const after = button()
+        if (after) after.disabled = false
+      }
     }
 
     private paintFoot(): void {
@@ -4670,7 +4722,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** What the member's menu and bar need to know of a row; the remote has no bar and cannot deafen. */
     private menuInput(m: MemberRow): MemberMenuInput {
-      return { name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive() }
+      return { name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive(), interrupt: this.canInterrupt() && host.busy?.is(m.id) === true }
     }
 
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
@@ -4815,6 +4867,7 @@ export function createChannelViews(host: ChannelHost) {
           remove: () => this.memberAct('remove', id),
           give: () => { void host.run(CMD.give, { channel: this.channelId, agent: id }) },
           talk: () => this.composer.address(m.name),
+          interrupt: () => { void this.interrupt(id) },
         } : {}),
       }
       // From afar there is no tab: its ways (go, the identity block, the link) are left out, and a separator left last goes too.
