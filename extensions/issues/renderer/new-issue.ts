@@ -84,6 +84,8 @@ class NewIssueDialog {
   private busy = false
   /** A picker is over the dialog. */
   private picking = false
+  /** The dim line under the lines: the issue is born tied to the chosen channel. */
+  private readonly born = make('div', 'is-nw-dim')
   private done = false
 
   constructor(host: NewIssueHost, given: NewIssueGiven, end: (made: NewIssue | undefined) => void) {
@@ -128,7 +130,8 @@ class NewIssueDialog {
       make('div', 'is-pane is-nw-b',
         make('div', 'is-nw-f', make('b', 'is-nw-l', NEW_ISSUE.title), this.title, this.titleError),
         make('div', 'is-nw-f', make('div', 'is-nw-vh', make('b', 'is-nw-l', NEW_ISSUE.vision), this.ask), this.askNote, this.edit.element),
-        make('div', 'is-nw-ls', ...LINES.map((l) => this.lines[l].el))),
+        make('div', 'is-nw-ls', ...LINES.map((l) => this.lines[l].el)),
+        this.born),
       make('div', 'is-nw-g', this.failure, this.cancel, this.go),
     )
     d.addEventListener('keydown', (e) => { this.key(e) })
@@ -275,6 +278,11 @@ class NewIssueDialog {
           : this.shared.find((w) => w.name === id || w.id === id)?.name ?? id
       b.replaceChildren(make('span', id === NOTHING ? 'is-nw-no' : '', name), icon('caret-down'))
       b.setAttribute('aria-label', `${NEW_ISSUE.lines[which].label}: ${name}`)
+    }
+    if (which === 'channel') {
+      const c = this.host.channels().find((x) => x.id === id)
+      this.born.hidden = id === NOTHING
+      this.born.textContent = id === NOTHING ? '' : NEW_ISSUE.inChannel(c?.name ?? id)
     }
     if (which === 'workflow') el.hidden = this.shared.length === 0 && id === NOTHING
     if (which === 'owner') this.paintAsk()

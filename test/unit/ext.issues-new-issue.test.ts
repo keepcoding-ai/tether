@@ -278,6 +278,18 @@ describe('the dialog', () => {
     assert.deepEqual(r.created, [{ title: 'T', owner: 'a1', to: 'k2', channel: 'c_1', workflow: 'obra' }])
   })
 
+  test('with a channel the dim line says where the issue is born; without one, or after taking it away, it is absent', async () => {
+    const dim = (r: Rig): string => { const e = r.el.querySelector('.is-nw-dim')!; return e.hidden ? '' : e.textContent }
+    assert.equal(dim(await open({ title: 'T' })), '')
+    closeNewIssue()
+    const r = await open({ title: 'T', channel: 'c_1' })
+    assert.equal(dim(r), 'Nasce ligada a #obra.')
+    await choose(r, 'channel', '')
+    assert.equal(dim(r), '')
+    await choose(r, 'channel', 'c_1')
+    assert.equal(dim(r), 'Nasce ligada a #obra.')
+  })
+
   test('Dono and Para quem are chips in sight: you by default, a click selects, the owner\'s can be taken back, no "Outro…" within the cap', async () => {
     const r = await open()
     assert.deepEqual(marks(r, 'owner'), [['a1', false], ['k2', false]])

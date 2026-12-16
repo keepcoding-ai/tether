@@ -143,6 +143,8 @@ export const NEW_ISSUE = {
     channel: { label: 'Canal, se quiser', hint: '', pick: 'Canal, se quiser', empty: 'Nenhum canal aberto com esse nome.' },
     workflow: { label: 'Workflow, se quiser', hint: '', pick: 'Workflow, se quiser', empty: 'Nenhum workflow com esse nome.' },
   },
+  /** Under the lines, when a channel is chosen. */
+  inChannel: (name: string): string => `Nasce ligada a #${name}.`,
   cancel: 'Cancelar', create: `Criar ${ISSUE_WORD.one}`, creating: 'Criando…',
 } as const
 
