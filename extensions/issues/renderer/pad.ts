@@ -14,7 +14,7 @@
 //   - the closed issues (view or search) are read with `keep: false`, so the client's cache never holds them, and they are let go
 //     of when the view is left or the search is cleared.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ContextMenuEntry, PadCrumb, PadHost, PadView } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuItem, PadCrumb, PadHost, PadView } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resource-pad.ts'
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
@@ -37,7 +37,7 @@ import {
 } from './pad-batch-rules.ts'
 import {
   askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
-  passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type Names, type Order, type Suggestion, type Term,
+  filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
 /** The agent's mark and name as a list draws it (`bare`: the mark alone, for a group's header). */
@@ -1954,9 +1954,37 @@ export class IssuesPad implements PadView {
     }
     const rows: ContextMenuEntry[] = [{ id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', pin: 'primary', run: () => { this.create() } }, 'sep']
     for (const [k, t] of BYS) rows.push({ id: `issues.pad-by-${k}`, icon: 'rows', label: `Agrupar por ${t}`, checked: this.by === k, radio: true, run: () => { this.setBy(k) } })
-    rows.push('sep')
+    rows.push('sep', ...this.filterRows(), 'sep')
     for (const [k, t] of ORDERS) rows.push({ id: `issues.pad-order-${k}`, icon: 'sliders-horizontal', label: t, checked: this.order === k, radio: true, run: () => { this.setOrder(k) } })
+    const groups = this.list.items.filter((it): it is GroupItem => it.kind === 'group')
+    if (this.mode === 'list' && groups.length > 0) {
+      const all = foldAllTo(groups.map((g) => g.open))
+      rows.push('sep', { id: 'issues.pad-fold-all', icon: all.open ? 'caret-down' : 'caret-right', label: all.label, run: () => { this.foldAll(all.open) } })
+    }
     return rows
+  }
+
+  /** The "Filtrar" block of the ⋯: the two quick filters and a submenu each for tag, owner and desk, all kept as chips like the typed ones. */
+  private filterRows(): ContextMenuEntry[] {
+    const m = filterMenuOf([...this.open.values()], this.filters, this.pool())
+    const one = (r: FilterRow, n: string): ContextMenuItem => ({ id: `issues.pad-filter-${r.k}-${n}`, icon: r.k === 'ask' ? 'warning' : r.k === 'blocked' ? 'prohibit' : '', label: r.k === 'ask' || r.k === 'blocked' ? r.label : `${r.label} (${r.count})`, checked: r.on, run: () => { this.toggleFilter(r.k, r.v) } })
+    const sub = (id: string, icon: string, label: string, list: FilterRow[]): ContextMenuItem => ({ id: `issues.pad-filter-${id}`, icon, label, run: () => {}, children: list.map((r, n) => one(r, String(n))) })
+    return [...m.quick.map((r) => one(r, 'quick')), sub('tag', 'tag', 'Por tag', m.tags), sub('owner', 'robot', 'Por dono', m.owners), sub('desk', 'cards', 'Por mesa', m.desks)]
+  }
+
+  private toggleFilter(k: Filter['k'], v: string): void {
+    const on = this.filters.some((f) => f.k === k && f.v === v)
+    this.filters = on ? this.filters.filter((f) => f.k !== k || f.v !== v) : [...this.filters, { k, v }]
+    this.filtersChanged()
+    this.host.menuChanged()
+  }
+
+  private foldAll(open: boolean): void {
+    const map = this.foldsNow
+    for (const it of this.list.items) if (it.kind === 'group') map[it.gkey] = open
+    this.listDirty = true
+    if (!this.filtering) this.host.persist()
+    this.schedule()
   }
 
   setVisible(visible: boolean): void {

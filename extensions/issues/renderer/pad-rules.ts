@@ -6,7 +6,7 @@ import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/lin
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
-import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
+import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -162,6 +162,28 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'blocked') return 'travadas'
   return f.v
 }
+
+/** A row of the "Filtrar" block of the ⋯ menu: the filter it turns on or off, its words, how many of the open issues it holds, and whether it is on. */
+export interface FilterRow { k: FilterKind; v: string; label: string; count: number; on: boolean }
+export interface FilterMenu { quick: FilterRow[]; tags: FilterRow[]; owners: FilterRow[]; desks: FilterRow[] }
+
+/**
+ * The rows of "Filtrar": the two quick ones ("espera você", "travadas"), then the tags, owners and desks of the open issues, each with its
+ * count. A tag, owner or desk no open issue holds is left out unless it is already a filter (so it can be taken off).
+ */
+export function filterMenuOf(items: readonly Summary[], filters: readonly Filter[], pool: { owners: ReadonlyMap<string, string>; desks: ReadonlyMap<string, string>; tags: readonly string[] }, deskNone = 'fora de mesa'): FilterMenu {
+  const row = (k: FilterKind, v: string, label: string): FilterRow => ({ k, v, label, count: items.reduce((n, s) => n + (filterHolds(s, { k, v }) ? 1 : 0), 0), on: filters.some((f) => f.k === k && f.v === v) })
+  const keep = (rows: FilterRow[]): FilterRow[] => rows.filter((r) => r.count > 0 || r.on)
+  return {
+    quick: [row('ask', '', 'Só o que espera você'), row('blocked', '', `Só as ${BLOCKED_ISSUES[1]}`)],
+    tags: keep(pool.tags.map((t) => row('tag', t, t))),
+    owners: keep([...pool.owners].map(([id, name]) => row('owner', id, name))),
+    desks: keep([...[...pool.desks].map(([id, name]) => row('desk', id, name)), row('desk', '', deskNone)]),
+  }
+}
+
+/** The one toggle of the group row: shut them all when any is open, open them all when none is. */
+export const foldAllTo = (open: readonly boolean[]): { label: 'Recolher os grupos' | 'Abrir os grupos'; open: boolean } => open.some(Boolean) ? { label: 'Recolher os grupos', open: false } : { label: 'Abrir os grupos', open: true }
 
 export interface Suggestion { k: TermKind; v: string; c: number; name: string }
 /** The owners, desks and tags the last word of the search starts (a prefix of any of its words), with how many issues each would leave. At most 3. */

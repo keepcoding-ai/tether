@@ -6,7 +6,7 @@ import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -278,4 +278,26 @@ test('"#16" live: hibernated, resumed and closed, the issue stays in sight once;
   assert.equal(namedNext(named, 16, at(35))?.stage, 'closed', 'a late reading does not undo the event')
   assert.equal(namedNext(named, 16, issue({ number: 7 }))?.id, 'x')
   assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
+})
+
+test('the two quick filters: "espera você" holds what waits for her, "travadas" what is all blocked; both are removable chips', () => {
+  const waits = issue({ withYou: 2, questions: 2 }), stuck = issue({ counts: { ...counts, blocked: 1 } }), busy = issue({ counts: { ...counts, blocked: 1, doing: 1 } })
+  const f = (...fs: Filter[]): string[] => [waits, stuck, busy].filter((s) => passes(s, [], fs, names)).map((s) => s.id)
+  assert.deepEqual(f({ k: 'blocked', v: '' }), [stuck.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }), [waits.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }, { k: 'blocked', v: '' }), [], 'two kinds are both')
+  assert.equal(isFiltering('', [{ k: 'blocked', v: '' }]), true)
+  assert.equal(chipName({ k: 'blocked', v: '' }, names), 'travadas')
+})
+
+test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is already a filter; the group toggle says the other way', () => {
+  const a = issue({ owner: 'a1', ownerName: 'Ana', tags: ['x'], withYou: 1, questions: 1, desk: 'd1' }), b = issue({ owner: 'a2', ownerName: 'Beto', tags: ['x', 'y'], counts: { ...counts, blocked: 1 } })
+  const pool = { owners: new Map([['a1', 'Ana'], ['a2', 'Beto'], ['a3', 'Caio']]), desks: new Map([['d1', 'Atrium'], ['d2', 'Tether']]), tags: ['x', 'y', 'z'] }
+  const m = filterMenuOf([a, b], [{ k: 'tag', v: 'z' }], pool)
+  assert.deepEqual(m.quick.map((r) => `${r.label}:${r.count}:${r.on}`), ['Só o que espera você:1:false', 'Só as travadas:1:false'])
+  assert.deepEqual(m.tags.map((r) => `${r.v}:${r.count}:${r.on}`), ['x:2:false', 'y:1:false', 'z:0:true'])
+  assert.deepEqual(m.owners.map((r) => `${r.v}:${r.count}`), ['a1:1', 'a2:1'])
+  assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
+  assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
+  assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
 })
