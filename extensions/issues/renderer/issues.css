@@ -565,3 +565,8 @@ dialog.is-nw.is-fo { width: 440px; }
 .is-fo-d { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 11.5px; color: var(--fg-dim); }
 .is-fo-t { min-width: 37px; text-align: right; font-variant-numeric: tabular-nums; }
 .is-fo-none { margin: 6px 6px 0; color: var(--fg-dim); }
+
+/* A name that leads to the agent's tab (agent-link.ts). */
+.is-agent-link { cursor: pointer; border-radius: 4px; }
+.is-agent-link:hover .aid-name, .is-agent-link.is-al-b:hover { text-decoration: underline; }
+.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

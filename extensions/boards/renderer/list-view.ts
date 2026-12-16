@@ -14,7 +14,8 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { cardView, titleButton, type CardView } from './card.ts'
+import { buildWho, cardView, titleButton, type CardView } from './card.ts'
+import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
 
@@ -30,8 +31,8 @@ export interface RowView extends CardView {
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id): RowView {
-  return { ...cardView(s, now), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<AgentLinkDeps, 'get'>): RowView {
+  return { ...cardView(s, now, links), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
@@ -46,6 +47,8 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** What the list needs from the pane at each paint. */
 export interface ListInput {
+  /** What an owner's name needs to lead to the agent's tab; absent: plain text. */
+  agentLinks?: AgentLinkDeps
   items: readonly Summary[]
   now: number
   grouping: Grouping
@@ -70,7 +73,7 @@ export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por 
 
 interface GroupEl { key: string; section: HTMLElement; head: HTMLButtonElement | undefined; label: HTMLElement | undefined; count: HTMLElement | undefined; rows: HTMLElement; more: HTMLButtonElement; sig: string }
 
-export function buildRow(v: RowView): HTMLElement {
+export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
   const row = el('div', 'bd-lr')
   row.dataset.open = v.id
   const grip = el('span', 'bd-gr')
@@ -109,8 +112,7 @@ export function buildRow(v: RowView): HTMLElement {
     b.title = 'Dizer quem dirige (O)'
     o.append(b)
   } else {
-    const who = el('span', 'bd-who')
-    who.append(icon('robot'), el('span', '', v.owner))
+    const who = buildWho(v, links)
     const oc = el('button', 'bd-oc')
     oc.type = 'button'; oc.dataset.act = 'pickat'; oc.dataset.fd = 'owner'
     oc.title = 'Mudar quem dirige (O)'
@@ -395,8 +397,8 @@ export class ListView {
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const gap = gapOf(g.key, inp.grouping)
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName))
-      const made = reconcile(ge.rows, views, (v) => v.id, rowSig, buildRow)
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks))
+      const made = reconcile(ge.rows, views, (v) => v.id, rowSig, (v) => buildRow(v, inp.agentLinks))
       this.built += made.length
       if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)
       const left = g.items.length - views.length
