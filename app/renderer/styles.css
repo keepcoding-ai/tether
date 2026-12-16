@@ -1054,6 +1054,11 @@ dialog.ask .ctx-icon .ph { width: 20px; height: 20px; }
 dialog.ask .ctx-text { flex: 1; min-width: 0; }
 dialog.ask .ctx-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.ask .ctx-line { font: 11.5px var(--mono); color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+/* A list in the block ("what the agent comes to have"): items in the UI font, each with its icon; the mark sits by the name. */
+dialog.ask .context.has-items { align-items: flex-start; }
+dialog.ask .context.has-items > .aid-mark { margin-top: 2px; }
+dialog.ask .ctx-line.ctx-item { display: flex; gap: 8px; font: 13px/1.4 var(--ui); color: var(--fg); white-space: normal; margin-top: 6px; }
+dialog.ask .ctx-item .ph { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--fg-dim); }
 dialog.ask .ask-image { display: block; max-width: 100%; max-height: 220px; margin: 0 auto 14px; border: 1px solid var(--border); border-radius: 6px; object-fit: contain; }
 dialog.ask .ctx-status { flex: none; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }
 dialog.ask .ctx-status.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }

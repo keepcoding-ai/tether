@@ -195,7 +195,10 @@ describe('the dialog', () => {
   test('says what the agent comes to have, in the design\'s words', () => {
     const d = giveAgentDeskDialog({ to: 'knot-mesa' })
     assert.equal(d.title, 'Dar uma mesa a knot-mesa')
-    assert.deepEqual(d.context, { icon: 'robot', name: 'knot-mesa passa a ter', lines: ['uma mesa própria, no máximo uma por agente', 'o comando das guias dela, como você comanda', 'as instruções de como conduzi-la'] })
+    const lines = [{ icon: 'cards', text: 'uma mesa própria, no máximo uma por agente' }, { icon: 'terminal-window', text: 'o comando das guias dela, como você comanda' }, { icon: 'book-open', text: 'as instruções de como conduzi-la' }]
+    assert.deepEqual(d.context, { icon: 'robot', name: 'knot-mesa passa a ter', lines }, 'no emblem known: the robot stands for it')
+    const mark = { type: 'letter', letter: 'K', hue: 3 } as const
+    assert.deepEqual(giveAgentDeskDialog({ to: 'knot-mesa', engine: { icon: 'ghost', mark } }).context, { mark, name: 'knot-mesa passa a ter', lines }, "the emblem alone by the name, no engine icon")
     assert.deepEqual(d.choices.map(c => [c.label, c.consequence]), [['Dar a mesa', 'A guia de knot-mesa continua onde está. Você pode tirar a mesa quando quiser.']])
     assert.equal(d.defaultChoice, 'give')
     assert.equal(d.cancelLabel, 'Cancelar')

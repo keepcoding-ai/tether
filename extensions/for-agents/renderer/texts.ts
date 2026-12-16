@@ -300,11 +300,15 @@ export function giveAgentDeskDialog(t: { to: string; engine?: ToEngine | undefin
     tone: 'info',
     icon: 'robot',
     title: `Dar uma mesa a ${t.to}`,
+    // The agent's emblem alone by the name (no engine icon), and the list with the design's icons.
     context: {
-      icon: t.engine?.icon ?? 'robot',
-      ...(t.engine ? { mark: t.engine.mark } : {}),
+      ...(t.engine ? { mark: t.engine.mark } : { icon: 'robot' }),
       name: `${t.to} passa a ter`,
-      lines: ['uma mesa própria, no máximo uma por agente', 'o comando das guias dela, como você comanda', 'as instruções de como conduzi-la'],
+      lines: [
+        { icon: 'cards', text: 'uma mesa própria, no máximo uma por agente' },
+        { icon: 'terminal-window', text: 'o comando das guias dela, como você comanda' },
+        { icon: 'book-open', text: 'as instruções de como conduzi-la' },
+      ],
     },
     choices: [
       { id: 'give', icon: 'robot', label: 'Dar a mesa', consequence: `A guia de ${t.to} continua onde está. Você pode tirar a mesa quando quiser.`, tone: 'neutral' },
