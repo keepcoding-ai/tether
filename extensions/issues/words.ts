@@ -81,7 +81,7 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
+export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
 export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
 
 // ---- the vision -------------------------------------------------------------------------------------------------------

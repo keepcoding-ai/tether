@@ -5,6 +5,7 @@
 // No timer, no request of its own: the shared list is asked by the menu that needs it (workflow-acts.ts).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IssueDocument } from '../schema.ts'
+import { SECTION_TITLE } from '../words.ts'
 import type { IssueBar } from './issue-pane.ts'
 import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
@@ -238,7 +239,7 @@ export class WorkflowSection {
     if (sig === this.drawn) return
     this.drawn = sig
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'workflow'), make('span', 'is-fh-n', headCount(doc)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.workflow), make('span', 'is-fh-n', headCount(doc)))
     this.from.hidden = origin === undefined || shut
     const words = make('span', 'is-wf-fw')
     words.append(...(origin ?? []).map((o) => {
