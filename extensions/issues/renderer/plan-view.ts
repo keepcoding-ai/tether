@@ -34,6 +34,8 @@ export interface PlanViewOptions {
   /** The folds of a restored tab, and each time the person (or a link) changes them. */
   folds?: PlanFolds
   onFolds?(folds: PlanFolds): void
+  /** The person folded or unfolded a milestone or a run, and the rows are drawn: what is on show now may be seen. */
+  onShown?(): void
   /** False when born in a tab that is not on show. */
   visible?: boolean
   /** The items whose block is being written: a row of theirs on show stays on show when the plan changes by itself. */
@@ -99,7 +101,11 @@ export class PlanAccordion {
     if (this.disposed) return
     const before = this.view
     const newsMoved = !sameNews(news, this.news)
-    if (newsMoved && this.visible && before) for (const id of news) if (!this.news.has(id)) this.flash.add(id)
+    // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
+    if (newsMoved && before) {
+      for (const id of news) if (!this.news.has(id)) this.flash.add(id)
+      for (const id of [...this.flash]) if (!news.has(id)) this.flash.delete(id)
+    }
     this.news = news
     const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
     this.view = view
@@ -388,7 +394,8 @@ export class PlanAccordion {
     // A neighbour came or went: only the numbers above changed, not what is seen.
     const seen = (r: PlanRow): unknown => ({ ...r, pos: 0, size: 0, level: 0, up: '', card: '' })
     if (was && sameData(seen(was), seen(row))) return
-    const hit = (element.classList.contains('hit') ? ' hit' : '') + (row.news ? ' news' : '') + (row.kind !== 'run' && this.flash.delete(row.key) ? ' flash' : '')
+    const flashing = (row.kind !== 'run' && this.flash.delete(row.key)) || element.classList.contains('flash')
+    const hit = (element.classList.contains('hit') ? ' hit' : '') + (row.news ? ' news' : '') + (flashing ? ' flash' : '')
     if (row.kind === 'run') {
       element.className = `pa-f${hit}`
       element.dataset.fold = ''
@@ -465,6 +472,7 @@ export class PlanAccordion {
     this.active = row.key
     this.relist(new Set(), row.key, undefined, opens ? undefined : row)
     if (opens) this.drawn.get(row.key)?.body?.classList.add('in')
+    this.o.onShown?.()
   }
 
   private go(index: number): void {

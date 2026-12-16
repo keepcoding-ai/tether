@@ -314,3 +314,22 @@ test('a row whose block is being written stays on show when the plan would fold 
   s.view.update(derivePlan([item('m'), item('a', 'm', 'done')]), ['a'])
   assert.deepEqual(s.drawn(), ['m'])
 })
+
+test('news: a row gaining news flashes once and keeps the flash when the mark is taken (seen on show); folding tells onShown', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  let shown = 0
+  const r = mount({ folds: { m: true }, onShown: () => { shown++ } })
+  r.view.update(derivePlan(plan), [], false, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  r.view.update(derivePlan(plan), [], false, new Set(['a']))
+  assert.ok(r.row('a').classList.contains('news') && r.row('a').classList.contains('flash'), 'arrives: ring and flash')
+  // She has seen it (the memory moved): the ring goes, the flash stays until its animation ends.
+  r.view.update(derivePlan(plan), [], false, new Set())
+  assert.equal(r.row('a').classList.contains('news'), false)
+  assert.ok(r.row('a').classList.contains('flash'), 'the flash is not cut short')
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  // Folding the milestone tells that the rows on show changed.
+  r.row('m').find('pa-ti')[0]!.fire('click')
+  assert.equal(shown, 1)
+})

@@ -91,6 +91,8 @@ export interface SectionsOptions {
   mountPlan(root: HTMLElement): PlanLike
   folds?: SectionFolds
   onFolds?(folds: SectionFolds): void
+  /** A section was folded or unfolded and is drawn: what is on show now may be seen. */
+  onShown?(): void
   visible?: boolean
   /** The items whose block is being written: their rows stay in the page, even in a folded group. */
   writing?(): readonly string[]
@@ -704,6 +706,7 @@ export class Sections implements SectionsPort {
     this.folds[key] = !(this.folds[key] ?? dflt)
     this.o.onFolds?.({ ...this.folds })
     this.render(new Set(), pressed)
+    this.o.onShown?.()
   }
 
   private onContext(e: MouseEvent): void {
