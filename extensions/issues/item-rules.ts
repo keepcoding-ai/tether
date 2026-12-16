@@ -7,7 +7,7 @@ import {
   type ActResult, type Draft,
 } from './plan-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
@@ -16,7 +16,7 @@ export { DELIVERABLE_STATE_NAME }
 
 const born = (text: string, why: string | undefined, stamp: Stamp) => {
   const reason = longText(why, 'why')
-  return { text: wantLine(text, 'text'), ...(reason ? { why: reason } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, updated: stamp.at }
+  return { text: wantLine(text, 'text'), ...(reason ? { why: reason } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp) }
 }
 
 // ---- questions -------------------------------------------------------------------------------
