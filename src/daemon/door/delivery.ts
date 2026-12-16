@@ -260,6 +260,7 @@ export class DeliveryService {
       },
       pathOf: (slotId) => this.pathOf(slotId),
       routeOf: (slotId) => this.routeOf(slotId),
+      pausedSince: (slotId) => this.opts.port()?.pausedSince?.(slotId),
       hasTools: (slotId) => this.hasTools(slotId),
       quiet: (slotId, opts) => this.quiet(slotId, opts),
       boxDirty: (slotId) => this.boxDirty(slotId),

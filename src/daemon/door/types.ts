@@ -320,6 +320,8 @@ export interface DoorDelivery {
   pathOf(slotId: string): 'inside' | 'terminal' | 'wait'
   /** The route a slot has, ignoring the interlock (busy, draft, settle): `pathOf` is the instant, `routeOf` is the road. */
   routeOf(slotId: string): 'inside' | 'terminal' | 'wait'
+  /** Since when the tether's pause holds the slot (ISO): what it is sent waits, kept, until the person resumes. Undefined: not held. */
+  pausedSince?(slotId: string): string | undefined
   /**
    * The slot's client has the tether's MCP tools: its MCP stream is open now or opened once in this daemon's life (sticky; a
    * client that has the tools but does not wake on a channel message, like Codex, counts). False means "not known", not "none":

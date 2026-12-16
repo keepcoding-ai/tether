@@ -75,7 +75,7 @@ import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
   agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -1129,6 +1129,9 @@ export function createChannelViews(host: ChannelHost) {
       try {
         const members = await this.ask<MembersAnswer>('members')
         if (this.disposed) return
+        // The pause's hold on the members changed (it began or let go): the person's speeches say "guardada" or no longer do.
+        const heldKey = (a: MembersAnswer | undefined): string => (a?.members ?? []).map(m => m.pausedSince ?? '').join('|')
+        const heldMoved = heldKey(this.answer) !== heldKey(members)
         this.answer = members
         // A member's tab renamed: the lines held from before take its name now (the conversation is repainted below).
         const renamed = renamedTimeline(this.timeline, members.members)
@@ -1142,7 +1145,7 @@ export function createChannelViews(host: ChannelHost) {
         this.paintBar()
         this.paintMuteBar()
         this.paintFoot()
-        if (repaint || this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
+        if (repaint || heldMoved || this.noMembers() !== this.drewNoMembers || this.isClosed() !== this.drewClosed) this.paintMsgs()
         else this.paintPolls()
         this.focusJoinIfEmptied()
         this.membersChanged()
@@ -1247,6 +1250,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     onLine(ev: LineEvent): void {
+      // The person's line: the members are read again, so a pause that holds them (their `pausedSince`) marks it "guardada".
+      if (this.loaded && ev.line.from.id === USER) void this.refreshMembers()
       // A member that speaks is no longer waited for in this turn.
       if (host.busy && has('waitEndsOnLine') && ev.line.from.id !== USER && this.answer?.members.some(m => m.id === ev.line.from.id)) { this.spoke.add(ev.line.from.id); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
@@ -3722,11 +3727,18 @@ export function createChannelViews(host: ChannelHost) {
       }
       if (r.quote) e.append(this.quoteEl(r.quote))
       const mark = r.edited ? el('span', 'ch-edited', AMEND_TEXT.edited) : undefined
+      // Said while the tether's pause holds whom it is for: kept, it reaches them when the person resumes (#46).
+      const held = this.answer && heldSpeech(r, this.answer.members) ? el('span', 'ch-held', HELD_TEXT.mark) : undefined
+      if (held) held.title = HELD_TEXT.tip
       if (r.body.trim() !== '' || !r.files?.length) {
         const sp = this.speech(r.body, r.files?.length ?? 0)
         if (mark) sp.append(mark)
+        if (held) sp.append(held)
         e.append(sp)
-      } else if (mark) e.append(mark)
+      } else {
+        if (mark) e.append(mark)
+        if (held) e.append(held)
+      }
       // The speech's files: thumbnails for the images, cards for the rest (A2).
       if (r.files?.length) e.append(fileViews.block(r.files))
       this.decorateOwner(e, r.seq)
