@@ -313,6 +313,43 @@ describe('channel work: what the page itself keeps', () => {
     assert.equal(at(view, '.ch-pr-in').value, 'falta teste')
   })
 
+  // A removed element loses the focus in a browser; here the page keeps pointing at it, so "has the keyboard" is asked of the
+  // element on screen, not only of the active one.
+  test('a repaint of the conversation while the reason is typed leaves the keyboard, the text and the caret in its field', async () => {
+    const line = { seq: 3, at: '2026-01-01T00:02:00.000Z', kind: 'message', from: who, body: 'mais uma' }
+    const repaints: Array<[string, () => void]> = [
+      ['the thin notice of the remote (the vote itself sends one)', () => events.get('stale')!({ channelId: CHANNEL })],
+      ['a new line, in the app', () => events.get('line')!({ channelId: CHANNEL, room: 'obra', line })],
+    ]
+    for (const [what, repaint] of repaints) {
+      const view = await open()
+      await reason(view, 'falta a revisão')
+      const field = at(view, '.ch-pr-in')
+      field.focus()
+      field.setSelectionRange(5, 5)
+      repaint()
+      await tick()
+      const now = at(view, '.ch-pr-in')
+      assert.notEqual(now, field, `${what}: the conversation was drawn again`)
+      assert.equal(page.activeElement === now, true, `${what}: the field on screen has the keyboard`)
+      assert.deepEqual([now.value, now.selectionStart, now.selectionEnd], ['falta a revisão', 5, 5], what)
+      // Enter goes to who has the keyboard: the reason goes with the vote.
+      page.activeElement!.fire('keydown', { key: 'Enter' })
+      assert.deepEqual(asked.pop()?.args, { channel: CHANNEL, poll: 2, vote: 2, reason: 'falta a revisão' }, what)
+      gone(view)
+    }
+  })
+
+  test('a repaint of the conversation leaves the keyboard on the option, or on the card, it was on', async () => {
+    const view = await open()
+    for (const selector of ['.ch-opt[data-n="1"]', '.ch-prow']) {
+      at(view, selector).focus()
+      events.get('stale')!({ channelId: CHANNEL })
+      await tick()
+      assert.equal(page.activeElement === at(view, selector), true, selector)
+    }
+  })
+
   test('the poll form and the quote survive a moment with nobody in the channel', async () => {
     const view = await open()
     view.replyTo(1)

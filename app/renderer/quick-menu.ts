@@ -10,7 +10,8 @@ import type { SessionRow } from '../../src/daemon/sessions-query.ts'
 import type { RequestBody } from '../shared/api.ts'
 import { agentRowOf, identityMark, identityOf, rowSeals, slotRowInput, type ProfileExtensionsOf } from './agent-identity.ts'
 import { emblemOfPanel } from './tab-emblems.ts'
-import { PROBE_TIMEOUT_MS, QUICK_SEARCH_LIMIT, menuFor, searchModel, type ProbeOutcome, standingModel, type QuickLine, type QuickModel } from './quick-menu-rules.ts'
+import { PROBE_TIMEOUT_MS, QUICK_SEARCH_LIMIT, menuFor, pauseState, searchModel, type ProbeOutcome, standingModel, type QuickLine, type QuickModel, type QuickPauseRow, type QuickPauseState } from './quick-menu-rules.ts'
+import type { PauseBatch } from '../../src/daemon/pause.ts'
 
 export interface QuickMenuHost {
   request(body: RequestBody): Promise<Reply>
@@ -26,6 +27,11 @@ export interface QuickMenuHost {
   slotOf?(slotId: string): SlotState | undefined
   /** A profile's extensions (computer use reads them). */
   profileExtensions?: ProfileExtensionsOf
+  /** The tetherd's pause (the block on top of the menu reads it; null: the tether runs). */
+  pause?(): PauseBatch | null
+  /** A session's name and where it sits, for the pause's groups. */
+  titleOf?(slotId: string): string | undefined
+  placeOf?(slotId: string): string | undefined
 }
 
 export interface QuickMenu {
@@ -36,6 +42,8 @@ export interface QuickMenu {
   onReconnect(): void
   /** The daemon said the summary changed: re-asked only while open. */
   onSessionsChanged(): void
+  /** The tetherd's pause changed: the block on top is drawn again (only while open). */
+  onPauseChanged(): void
 }
 
 const SEARCH_DEBOUNCE_MS = 120
@@ -68,7 +76,9 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
   const listEl = el('div', 'qm-list')
   const empty = el('div', 'qm-empty')
   const footer = el('div', 'qm-ft')
-  panel.append(searchBox, sum, listEl, empty, footer)
+  /** The tether's state, on top and apart from the sessions (#46). */
+  const stateEl = el('div', 'qm-state')
+  panel.append(stateEl, searchBox, sum, listEl, empty, footer)
   btn.parentElement!.append(panel)
 
   let summary: SessionsSummary | undefined
@@ -144,15 +154,72 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     s.forEach((b, i) => b.parentElement!.classList.toggle('kbd', i === kbd))
   }
 
+  let pauseNow: QuickPauseState = { kind: 'running', canPause: false, pauseTitle: '' }
+
+  function paintState(ps: QuickPauseState): void {
+    stateEl.className = `qm-state ${ps.kind}`
+    if (ps.kind === 'running') {
+      const go = el('button', 'qm-sb', 'Pausar…')
+      go.type = 'button'
+      go.dataset.act = 'pause'
+      go.disabled = !ps.canPause
+      go.title = ps.pauseTitle
+      stateEl.replaceChildren(el('span', 'qm-dot'), el('strong', 'qm-st', 'Tether rodando'), go)
+      return
+    }
+    const top = el('div', 'qm-st-top')
+    top.append(el('strong', 'qm-st', ps.title), el('small', 'qm-ago', ps.ago))
+    const resume = el('button', 'qm-sb primary', 'Retomar todos')
+    resume.type = 'button'
+    resume.dataset.act = 'resume-all'
+    resume.disabled = ps.busy
+    const cancel = el('button', 'qm-sb', 'Cancelar pausa')
+    cancel.type = 'button'
+    cancel.dataset.act = 'cancel-pause'
+    cancel.disabled = ps.busy
+    cancel.title = 'Desfazer o pedido: as sessões seguem como estavam'
+    const acts = el('div', 'qm-st-acts')
+    acts.append(resume, cancel)
+    stateEl.replaceChildren(top, el('span', 'qm-st-text', ps.text), acts)
+  }
+
+  /** The two groups of a pause in place of the standing lists: who stopped (with its note) and who the pause holds. */
+  function pauseGroups(ps: Extract<QuickPauseState, { kind: 'paused' }>): HTMLElement[] {
+    const out: HTMLElement[] = []
+    const group = (label: string, rows: readonly QuickPauseRow[], stopped: boolean): void => {
+      if (rows.length === 0) return
+      out.push(el('div', 'qm-plabel', `${label} · ${rows.length}`))
+      for (const r of rows) {
+        const line = el('div', `qm-prow${stopped ? ' stopped' : ''}`)
+        const go = el('button', 'qm-go')
+        go.type = 'button'
+        go.dataset.slot = r.slotId
+        const head = el('span', 'qm-prow-h')
+        if (stopped) head.append(el('span', 'qm-dot'))
+        head.append(el('b', 'qm-prow-n', host.titleOf?.(r.slotId) ?? r.slotId), el('small', 'qm-prow-p', host.placeOf?.(r.slotId) ?? ''))
+        go.append(head)
+        if (r.note) go.append(el('span', 'qm-prow-note', `Nota: ${r.note}`))
+        line.append(go)
+        out.push(line)
+      }
+    }
+    group('PAROU NA PAUSA', ps.stopped, true)
+    group('SEGURADAS PELA PAUSA', ps.held, false)
+    return out
+  }
+
   function render(): void {
     const m = model()
+    pauseNow = pauseState(host.pause?.() ?? null, summary?.byState.working ?? 0, Date.now())
+    paintState(pauseNow)
     rendered = summary?.v ?? -1
     sum.hidden = !m.summary
     sum.textContent = m.summary
     sum.title = 'Abrir o acompanhamento'
     const now = Date.now()
-    listEl.replaceChildren(...m.lines.map(l => lineEl(l, now)))
-    empty.hidden = !m.empty
+    const paused = pauseNow.kind === 'paused' && !text.trim() ? pauseNow : undefined
+    listEl.replaceChildren(...(paused ? pauseGroups(paused) : m.lines.map(l => lineEl(l, now))))
+    empty.hidden = paused !== undefined || !m.empty
     empty.textContent = m.empty ?? ''
     footer.replaceChildren(...m.footer.map(f => {
       const b = el('button', 'qm-fb', f.label)
@@ -226,6 +293,13 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
   function activate(target: HTMLElement): void {
     const act = target.dataset.act
     const slotId = target.dataset.slot
+    if (act === 'resume-all' || act === 'cancel-pause') {
+      // The menu stays open: the tetherd's `pause` event draws the new state in it.
+      const t = act === 'cancel-pause' || (pauseNow.kind === 'paused' && pauseNow.act === 'cancel') ? 'pause-cancel' : 'pause-resume'
+      for (const b of stateEl.querySelectorAll('button')) b.disabled = true
+      void host.request({ t }).then(r => { if (r.t === 'error') { console.warn(`tether: ${r.message}`); render() } })
+      return
+    }
     if (act === 'follow' || act === 'pause') {
       close()
       if (act === 'pause') host.openPause(); else host.openFollow()
@@ -280,5 +354,6 @@ export function createQuickMenu(host: QuickMenuHost): QuickMenu {
     contains: node => panel.contains(node) || btn.contains(node),
     onReconnect: () => { kind = undefined },
     onSessionsChanged: () => { if (isOpen()) void askSummary() },
+    onPauseChanged: () => { if (isOpen()) render() },
   }
 }

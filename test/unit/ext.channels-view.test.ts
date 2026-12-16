@@ -6,7 +6,7 @@ import type { Line } from '../../extensions/channels/rules.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import { channelIdOfPane, channelPaneId, manifest } from '../../extensions/channels/manifest.ts'
 import {
-  agentLinkOf, applyLine, applyPage, emptyTimeline, FOLD_MARKS, foldAria, foldOf, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest, muteBar, nameYou, olderCursor, rowsOf, dayLabel, NO_DESK_WAIT_HINT, WAIT_HINT,
+  HELD_TEXT, heldSpeech, agentLinkOf, applyLine, applyPage, emptyTimeline, FOLD_MARKS, foldAria, foldOf, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest, muteBar, nameYou, olderCursor, rowsOf, dayLabel, NO_DESK_WAIT_HINT, WAIT_HINT,
   type MembersAnswer, type SayRow, rowShown, seenProbes, seenUpTo,
 } from '../../extensions/channels/renderer/view-model.ts'
 
@@ -176,6 +176,11 @@ test('members: the emblem the reader gives rides on the row; a member without on
   assert.deepEqual(worn.map(r => r.name), plain.map(r => r.name), 'order and the rest are as before')
 })
 
+test('header: a broadcast shows the `!` of its tab, never the `#`', () => {
+  assert.equal(headerOf(answer({ channel: summary({ kind: 'broadcast', name: 'todos' }) })).title, '!todos')
+  assert.equal(headerOf(answer({ channel: summary({ name: 'todos' }) })).title, '#todos')
+})
+
 test('header: title with #, count, owner, closed; the person owns: "Você"', () => {
   const h = headerOf(answer())
   assert.equal(h.title, '#obra')
@@ -311,4 +316,17 @@ test('an agent name is a tether://tab link by its pane id; the person and the te
 test('the header names the owner agent id, and none when the person owns the channel', () => {
   assert.equal(headerOf(answer()).ownerId, 'a1')
   assert.equal(headerOf(answer({ channel: summary({ owner: { kind: 'user' } }) })).ownerId, undefined)
+})
+
+test('the person\'s speech says "guardada" while the tether\'s pause holds whom it is for, from before it (#46)', () => {
+  const since = '2026-12-15T19:49:00.000Z'
+  const members = [{ name: 'ink', pausedSince: since }, { name: 'rivet' }]
+  const row = (at: string, to: string[] = [], mine = true) => ({ mine, at, to: to.map(name => ({ name, you: false })) })
+  assert.equal(heldSpeech(row('2026-12-15T19:50:00.000Z'), members), true, 'to everyone: ink is held')
+  assert.equal(heldSpeech(row('2026-12-15T19:50:00.000Z', ['rivet']), members), false, 'only to rivet, who is not held')
+  assert.equal(heldSpeech(row('2026-12-15T19:50:00.000Z', ['ink']), members), true)
+  assert.equal(heldSpeech(row('2026-12-15T19:40:00.000Z'), members), false, 'said before the pause')
+  assert.equal(heldSpeech(row('2026-12-15T19:50:00.000Z', [], false), members), false, 'an agent\'s speech')
+  assert.equal(heldSpeech(row('2026-12-15T19:50:00.000Z'), [{ name: 'ink' }]), false, 'the pause let go')
+  assert.equal(HELD_TEXT.mark, 'guardada')
 })

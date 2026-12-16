@@ -19,6 +19,7 @@ test('ask:items reconciles the carousel; outcomes of agent items go back as ask:
     remove: (id: string) => { removed.push(id) },
     onOutcome: (l: (a: AskAnswer) => void) => { outcome = l; return { dispose: () => { outcome = undefined } } },
     setOpenAgent: (o: ((slotId: string) => void) | undefined) => { opener = o },
+    setLinkify: () => {},
     snapshot: () => ({ visible: undefined, label: undefined, ids: [] }),
   } satisfies AskCarousel
   let onItems: ((p: AskItemsEvent) => void) | undefined
@@ -69,6 +70,7 @@ for (const [code, logged] of [['unknown-request', 0], ['boom', 1]] as const) {
       remove: () => {},
       onOutcome: (l: (a: AskAnswer) => void) => { outcome = l; return toDisposable(() => {}) },
       setOpenAgent: () => {},
+      setLinkify: () => {},
       snapshot: () => ({ visible: undefined, label: undefined, ids: [] }),
     } satisfies AskCarousel
     const daemon: ExtDaemon = {

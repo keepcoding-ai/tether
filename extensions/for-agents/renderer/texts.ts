@@ -249,7 +249,7 @@ export function closeOpenedDialog(t: CloseOpenedText): DialogSpec {
   }
 }
 
-// ---- the Direto (renderer/direct-face.ts) ----------------------------------------------------------------------------------------
+// ---- the Direto (renderer/direct-source.ts) -------------------------------------------------------------------------------------
 export const DIRECT_TEXT = {
   open: 'Abrir o Direto',
   openTip: 'Ver a conversa deste agente como chat, no lugar do terminal',
@@ -279,3 +279,41 @@ export const DIRECT_TEXT = {
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const
+
+// ---- the agent desk (renderer/agent-desk.ts), in the approved design's words ------------------------------------------------------
+export const AGENT_DESK = {
+  give: (a: string) => `Dar uma mesa a ${a}…`,
+  open: (a: string) => `Abrir a mesa de ${a}`,
+  /** The button's tooltip: the desk, and how many panes it has ("vazia", "1 guia", "3 guias"), ", hibernada" while it sleeps. */
+  button: (desk: string, panes: number, asleep: boolean) => `${desk}: ${panes === 0 ? 'vazia' : plural(panes, 'guia', 'guias')}${asleep ? ', hibernada' : ''}`,
+  arrow: 'Mesas de agente',
+  arrowLabel: 'Lista de mesas de agente',
+  listHead: 'Mesas de agente',
+  emptyTitle: (a: string) => `A mesa de ${a} ainda está vazia`,
+  emptySub: (a: string) => `As guias que ${a} abrir nela aparecem aqui.`,
+} as const
+
+/** "Dar uma mesa a X": what the agent comes to have; nothing happens before "Dar a mesa". */
+export function giveAgentDeskDialog(t: { to: string; engine?: ToEngine | undefined }): DialogSpec {
+  return {
+    situation: 'for-agents.give-agent-desk',
+    tone: 'info',
+    icon: 'robot',
+    title: `Dar uma mesa a ${t.to}`,
+    // The agent's emblem alone by the name (no engine icon), and the list with the design's icons.
+    context: {
+      ...(t.engine ? { mark: t.engine.mark } : { icon: 'robot' }),
+      name: `${t.to} passa a ter`,
+      lines: [
+        { icon: 'cards', text: 'uma mesa própria, no máximo uma por agente' },
+        { icon: 'terminal-window', text: 'o comando das guias dela, como você comanda' },
+        { icon: 'book-open', text: 'as instruções de como conduzi-la' },
+      ],
+    },
+    choices: [
+      { id: 'give', icon: 'robot', label: 'Dar a mesa', consequence: `A guia de ${t.to} continua onde está. Você pode tirar a mesa quando quiser.`, tone: 'neutral' },
+    ],
+    defaultChoice: 'give',
+    cancelLabel: 'Cancelar',
+  }
+}

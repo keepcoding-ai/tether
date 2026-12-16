@@ -60,7 +60,7 @@ export interface ChannelHostStrips {
   onDidChange(channelId: string, listener: () => void): HostDisposable
 }
 
-/** The bits other extensions draw inside speeches (embed.ts `provideSpeechBits`): the app's host only; a remote host draws none. */
+/** The bits other extensions draw inside speeches (the core's `ui.links.provideBits`, app/renderer/link-bits.ts): the app's host only; a remote host draws none. */
 export interface ChannelHostBits {
   find(text: string): ReadonlyArray<{ start: number; end: number }>
   draw(token: string, slot: HTMLElement): boolean
@@ -74,7 +74,62 @@ export interface ChannelHostBroadcast {
   pickTarget(o: { title: string; agents: readonly BroadcastAgent[]; marked: readonly string[]; packs: readonly BoxPack[]; packOn?: string }): Promise<string[] | undefined>
 }
 
+/**
+ * What a conversation has (the channel's, when absent: everything on). A host that is a narrower conversation (the Direto, a
+ * conversation of two: pair-host.ts) turns off what it does not have, and the view leaves it out; the view never knows why.
+ */
+export interface ChatShape {
+  /** The "para …" of a speech and the box's row of recipients: a conversation of two has no addressee to choose or to say. */
+  addressing?: boolean
+  /** The "#" before the name in the header (and the tab): off, the name alone. */
+  channelMark?: boolean
+  /** The members' column, count, fold, "@" list and "para" row. Off: the other one is still known (name, colour, "pensando"). */
+  members?: boolean
+  polls?: boolean
+  pins?: boolean
+  reactions?: boolean
+  /** The avatars of "leu até aqui". */
+  readers?: boolean
+  /** "#" in the box and "Copiar link" of a speech (a speech with no address of its own). */
+  channelRefs?: boolean
+  /** "Responder" quotes the speech in the text itself (`say` carries `quote`, the words), never as a `reply` of the record. */
+  quoteAsText?: boolean
+  /**
+   * The lines' `seq` are dense (1, 2, 3…): a line that skips one is a hole and the newest page is read again. Off (sparse keys): no
+   * hole is possible, a line with a `seq` already held replaces it in place (it grew), and the older page starts at the first held.
+   */
+  denseSeq?: boolean
+  /** A member that speaks is no longer waited for in this turn. Off: lines arrive mid-turn (activity), the host's busy alone says it. */
+  waitEndsOnLine?: boolean
+  /**
+   * The most lines the view holds while it reads the end: past it the oldest go (a step at a time) and the older pages bring them
+   * back. Reading above, it grows with what the person asks. Absent: no bound.
+   */
+  holdMax?: number
+}
+
+/** A card the other side of a conversation of two raises (a permission, a question), answered by one of its options. */
+export interface PairCardView { kind: string; title: string; text?: string; options: ReadonlyArray<{ id: string; label: string }> }
+
+/** What only a conversation of two has, by its channel id (pair-host.ts): drawn by the view where a channel has nothing. */
+export interface ChannelHostPair {
+  /** The card waiting for the person now (drawn between the conversation and the box). */
+  card(channelId: string): PairCardView | undefined
+  /** Answers the card; the refusal in words, or undefined when it went. */
+  answer(channelId: string, choice: string): Promise<string | undefined>
+  /** A way out of the conversation (a button of the header, and of the degraded state). */
+  back(channelId: string): { label: string; run(): void } | undefined
+  /** The words of a conversation that cannot be read here (the box is off), or undefined. */
+  degraded(channelId: string): string | undefined
+  /** The card or the degraded state of a channel changed. */
+  onDidChange(listener: (channelId: string) => void): HostDisposable
+}
+
 export interface ChannelHost {
+  /** What the conversation has (ChatShape). Absent: a channel, everything on. */
+  readonly shape?: ChatShape
+  /** What only a conversation of two has (the card, the way back, the degraded state). Absent: none. */
+  readonly pair?: ChannelHostPair
   /** The broadcast's screen (P8b). Absent (the remote): a broadcast is read only there. */
   broadcast?: ChannelHostBroadcast
   /** Bits of other extensions inside speeches' text and links. Absent: the text and links as they are. */

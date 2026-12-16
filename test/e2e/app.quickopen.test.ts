@@ -10,9 +10,14 @@
 // (System32), no rg on PATH, the pane in a folder that is not a git repository: Ctrl+P still lists with the
 // app's rg (.gitignore honoured outside git: only rg does that); then a main process without the search handler
 // (a window reloaded over an older main) makes the box say why instead of keeping the hint.
-// Third test (F8 slice 6): Ctrl+P is scoped to the current project: two pinned projects alpha and beta, a pane in alpha's
-// subfolder lists alpha's files only and the field's placeholder names "alpha"; a pane in beta lists beta's; a pane outside
-// every project lists its own folder.
+// Third test (F8 slice 6): Ctrl+P puts the current project first: two pinned projects alpha and beta, a pane in alpha's
+// subfolder lists alpha's files first and the field's placeholder names "alpha"; the other projects' files come later under
+// "em outros projetos", each tagged with its project; a pane in beta the same the other way round; a pane outside every
+// project lists its own folder first, then every project (a folder only a shell opened is never one of the others).
+// Fourth test (the reported case): a pane in a loose folder, outside every project, pastes a relative path that two
+// projects have ("/" and "\\"): both rows show with their project, Enter opens the chosen one's file; a piece of a unique
+// name finds it in a deep folder of another project; the row the person selected stays selected when the others arrive.
+// With QUICKOPEN_SHOTS_DIR set the fourth test also photographs the pasted path, the piece of name and the empty answer.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -40,8 +45,8 @@ type Hooks = {
   openFolder(path: string): void
 }
 declare const window: { __tether: Hooks; tether: { ext: { invoke(id: string, channel: string, ...args: unknown[]): Promise<unknown> } } }
-type El = { textContent: string | null; dataset: Record<string, string>; getAttribute(n: string): string | null; querySelector(s: string): El | null }
-declare const document: { activeElement: { closest(sel: string): unknown } | null; documentElement: { dataset: Record<string, string> }; querySelectorAll(sel: string): { length: number }; querySelector(sel: string): El | null }
+type El = { textContent: string | null; classList: { contains(n: string): boolean }; dataset: Record<string, string>; getAttribute(n: string): string | null; querySelector(s: string): El | null }
+declare const document: { activeElement: { closest(sel: string): unknown } | null; documentElement: { dataset: Record<string, string> }; querySelectorAll(sel: string): El[]; querySelector(sel: string): El | null }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -50,6 +55,16 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const pipe = `\\\\.\\pipe\\tether-quickopen-${process.pid}`
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+
+const SHOTS = process.env.QUICKOPEN_SHOTS_DIR
+let shotsReady = false
+/** A photograph of the window for a person to look at; only when QUICKOPEN_SHOTS_DIR names the folder. */
+async function shoot(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return
+  if (!shotsReady) { mkdirSync(SHOTS, { recursive: true }); shotsReady = true }
+  await sleep(250)
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) })
+}
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
@@ -97,6 +112,20 @@ async function shot(app: ElectronApplication, name: string): Promise<void> {
   writeFileSync(join(artifacts, `${name}.png`), Buffer.from(b64, 'base64'))
 }
 
+
+type Row = { sep?: string; file?: string; project?: string; selected?: boolean }
+/** The list as drawn, top to bottom: separators and rows (with the project tag and whether the row is selected). */
+const rowsOf = (page: Page): Promise<Row[]> => page.evaluate(() => [...document.querySelectorAll('#palette-list > li')].map(li =>
+  li.classList.contains('pal-sep') ? { sep: li.textContent ?? '' } : { file: li.dataset.file ?? '', project: li.querySelector('.qo-project')?.textContent ?? '', selected: li.classList.contains('selected') }))
+const norm = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
+/** The files of the box's rows, split at the separator "em outros projetos": [the active project's, the others']. */
+function split(rows: Row[]): [Row[], Row[]] {
+  const at = rows.findIndex(r => r.sep === 'em outros projetos')
+  const files = (list: Row[]): Row[] => list.filter(r => r.file !== undefined)
+  return at < 0 ? [files(rows), []] : [files(rows.slice(0, at)), files(rows.slice(at))]
+}
+const names = (rows: Row[]): string[] => rows.map(r => r.file!.split(/[\\/]/).at(-1)!).sort()
+const moreDone = (page: Page) => page.waitForSelector('#palette[data-more="false"]', { timeout: 20_000 })
 
 const paletteState = (page: Page) => page.evaluate(() => window.__tether.palette())
 const paletteOpen = (page: Page, open: boolean) => page.waitForFunction(o => window.__tether.palette().open === o, open)
@@ -329,21 +358,28 @@ test('app quick open (F8 slice 6): Ctrl+P searches the project of the focused pa
       await createShell(page, cwd)
       panes[name] = (await page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
     }
-    const listed = async (): Promise<string[]> => (await paletteState(page)).shown.map(p => p.split(/[\\/]/).at(-1)!).sort()
-
-    for (const [name, files, placeholder] of [
-      ['alpha', expected.alpha, /no projeto alpha/],
-      ['beta', expected.beta, /no projeto beta/],
-      ['gamma', expected.gamma, /em gamma/],
+    const alphaFiles = expected.alpha
+    for (const [name, first, others, placeholder] of [
+      ['alpha', alphaFiles, expected.beta, /no projeto alpha e nos outros/],
+      ['beta', expected.beta, alphaFiles, /no projeto beta e nos outros/],
+      // gamma was opened by a shell only: it is not a project, so it is never among the others.
+      ['gamma', expected.gamma, [...alphaFiles, ...expected.beta], /em gamma e nos outros/],
     ] as const) {
       await focusPane(page, panes[name]!)
       await page.keyboard.press('Control+P')
       await paletteOpen(page, true)
       await page.locator('#palette-input').fill('')
       await page.keyboard.type('.ts')
-      await page.waitForFunction(n => document.querySelectorAll('#palette-list li.pal-item[data-file]').length === n, files.length, { timeout: 15_000 })
-      await sleep(400)
-      assert.deepEqual(await listed(), [...files].sort(), `${name}: only its own files`)
+      await moreDone(page)
+      await page.waitForFunction(n => document.querySelectorAll('#palette-list li.pal-item[data-file]').length === n, first.length + others.length, { timeout: 15_000 })
+      const rows = await rowsOf(page)
+      const [head, tail] = split(rows)
+      assert.deepEqual(names(head), [...first].sort(), `${name}: its own files come first`)
+      assert.deepEqual(names(tail), [...others].sort(), `${name}: then the other projects' files`)
+      assert.ok(head.every(r => !r.project), `${name}: the first part carries no project tag`)
+      assert.ok(tail.every(r => r.project === (/[\\/]alpha[\\/]/.test(r.file!) ? 'alpha' : 'beta')), `${name}: each of the others says its project`)
+      assert.equal(rows.at(-tail.length - 1)?.sep, 'em outros projetos', `${name}: the others sit under their separator`)
+      assert.ok(!rows.some(r => r.file && /c-only/.test(r.file) && name !== 'gamma'), `${name}: a folder that is not a project never shows up`)
       assert.match((await page.locator('#palette-input').getAttribute('placeholder')) ?? '', placeholder, `${name}: the scope is named`)
       await page.keyboard.press('Escape')
       await paletteOpen(page, false)
@@ -353,6 +389,116 @@ test('app quick open (F8 slice 6): Ctrl+P searches the project of the focused pa
     await paletteOpen(page, true)
     assert.doesNotMatch((await page.locator('#palette-input').getAttribute('placeholder')) ?? '', /no projeto|em gamma/)
     await page.keyboard.press('Escape')
+  } finally {
+    if (app) await killElectron(app, root).catch(e => console.error(String(e)))
+    for (const d of daemons) {
+      const r = await killOwned(d, { tree: true })
+      if (r === 'not-ours') console.error(`tetherd cleanup: pid ${d.pid} is no longer ours; not killed`)
+    }
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline && daemons.some(d => pidAlive(d.pid))) await sleep(200)
+    for (const d of [home, base]) for (let i = 0; i < 5; i++) {
+      try { rmSync(d, { recursive: true, force: true }); break } catch { await sleep(300) }
+    }
+  }
+})
+
+test('app quick open (everywhere): a path pasted in a pane outside every project finds the file in every project that has it', { timeout: 300_000 }, async () => {
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  assert.equal(build.status, 0, 'app build failed')
+  const home = mkdtempSync(join(tmpdir(), 'tether-quickopen-all-'))
+  const base = mkdtempSync(join(tmpdir(), 'tether-qo-all-'))
+  const A = join(base, 'alpha')
+  const B = join(base, 'beta')
+  const loose = join(base, 'loose')
+  const rel = 'workspace/tenants/llmproxy/atrium/README.md'
+  const unique = 'zqx-unico-wombat.md'
+  for (const [p, text] of Object.entries({
+    [`alpha/${rel}`]: 'readme alpha\n',
+    [`beta/${rel}`]: 'readme beta\n',
+    [`alpha/docs/very/deep/folder/${unique}`]: 'unico\n',
+    'loose/README.md': 'solta\n',
+    'loose/README-old.md': 'solta velha\n',
+  })) { mkdirSync(dirname(join(base, p)), { recursive: true }); writeFileSync(join(base, p), text) }
+  const daemons: Owned[] = []
+  let app: ElectronApplication | undefined
+  try {
+    let page: Page
+    ;({ app, page } = await launch(home))
+    daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    await page.evaluate(([a, b]) => { window.__tether.openFolder(a!); window.__tether.openFolder(b!) }, [A, B])
+    const before = await page.evaluate(() => window.__tether.panelIds())
+    await createShell(page, loose)
+    const pane = (await page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
+    await focusPane(page, pane)
+
+    const open = async (): Promise<void> => {
+      await page.keyboard.press('Control+P')
+      await paletteOpen(page, true)
+      await page.locator('#palette-input').fill('')
+    }
+    const close = async (): Promise<void> => { await page.keyboard.press('Escape'); await paletteOpen(page, false) }
+
+    // 1. The pasted relative path, with "/" and with "\\": both projects' files, each with its project.
+    let n = 0
+    for (const text of [rel, rel.replace(/\//g, '\\')]) {
+      await open()
+      await page.keyboard.type(text)
+      await page.waitForFunction(() => document.querySelectorAll('#palette-list li.pal-item[data-file]').length >= 2, undefined, { timeout: 20_000 })
+      const rows = (await rowsOf(page)).filter(r => r.file !== undefined)
+      assert.deepEqual(rows.map(r => r.project).sort(), ['alpha', 'beta'], `"${text}": one row per project, each says its project`)
+      assert.ok(rows.every(r => /README\.md$/.test(r.file!)))
+      if (n === 0) await shoot(page, 'caminho-colado')
+      // A file already open only gets its tab focused (no new note): each pass clicks a row not opened yet,
+      // the second row first, then the first.
+      const index = n === 0 ? 1 : 0
+      const picked = rows[index]!
+      await page.locator('#palette-list li.pal-item[data-file]').nth(index).click()
+      await paletteOpen(page, false)
+      await page.waitForFunction(count => window.__tether.notes().length > count, n)
+      const opened = (await notes(page)).at(-1)!
+      assert.equal(norm(opened.path), norm(picked.file!), `the click opened row ${index}'s file`)
+      assert.equal(opened.text.trim(), picked.project === 'alpha' ? 'readme alpha' : 'readme beta')
+      n = (await notes(page)).length
+      await focusPane(page, pane)
+    }
+
+    // 2. A piece of the unique name, in a deep folder of another project: the row says alpha and Enter opens it.
+    await open()
+    await page.keyboard.type('wombat')
+    await moreDone(page)
+    await page.waitForFunction(() => document.querySelectorAll('#palette-list li.pal-item[data-file]').length === 1, undefined, { timeout: 20_000 })
+    const [only] = (await rowsOf(page)).filter(r => r.file !== undefined)
+    assert.equal(only!.project, 'alpha')
+    assert.equal(norm(only!.file!), norm(join(A, 'docs', 'very', 'deep', 'folder', unique)))
+    await shoot(page, 'pedaco-do-nome')
+    await page.keyboard.press('Enter')
+    await paletteOpen(page, false)
+    await page.waitForFunction(count => window.__tether.notes().some(x => /zqx-unico-wombat/.test(x.path)) && window.__tether.notes().length > count, n)
+    n = (await notes(page)).length
+    await focusPane(page, pane)
+
+    // 3. The active folder's results are there, the person selects the second row; when the others arrive that file stays selected.
+    await open()
+    await page.keyboard.type('README')
+    await page.waitForFunction(() => document.querySelectorAll('#palette-list li.pal-item[data-file]').length >= 2, undefined, { timeout: 20_000 })
+    await page.keyboard.press('ArrowDown')
+    const picked = (await rowsOf(page)).filter(r => r.file !== undefined)[1]!.file!
+    assert.ok((await rowsOf(page)).filter(r => r.file !== undefined)[1]!.selected, 'the second row is selected')
+    await moreDone(page)
+    await page.waitForFunction(() => document.querySelectorAll('#palette-list li.pal-sep').length >= 2, undefined, { timeout: 20_000 })
+    const after = (await rowsOf(page)).filter(r => r.file !== undefined)
+    assert.ok(after.length > 2, 'the others arrived')
+    assert.deepEqual(after.filter(r => r.selected).map(r => r.file), [picked], 'the same file is still selected')
+    await close()
+
+    // 4. Nothing anywhere: the text says no project has it.
+    await open()
+    await page.keyboard.type('nada-disso-existe-em-lugar-nenhum')
+    await moreDone(page)
+    await page.waitForFunction(() => /em nenhum projeto/.test(document.querySelector('#palette .pal-empty')?.textContent ?? ''), undefined, { timeout: 20_000 })
+    await shoot(page, 'nenhum-projeto')
+    await close()
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {

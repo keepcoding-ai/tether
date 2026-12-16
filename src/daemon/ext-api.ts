@@ -79,7 +79,7 @@ export interface TetherDaemon extends DoorApi {
    */
   onStarted(listener: () => void): IDisposable
   /**
-   * Rewrites every launch plan (agents and shells), in registration order. F7 C3: web-bridge adds its --mcp-config to every
+   * Rewrites every launch plan (agents and shells), in registration order. The web-bridge extension adds its --mcp-config to every
    * agent. `state` is the slot as the app sees it at that launch (its tab's text, a resumed session's title).
    * A middleware may return a promise: the next one waits for it. One that takes longer than the host's ceiling (10 s) is
    * logged and skipped (the launch goes on with the plan it was given).
@@ -94,7 +94,7 @@ export interface TetherDaemon extends DoorApi {
     isActive(id: string): boolean
     /**
      * What reaches the remote app (app/shared/remote-catalog.ts) from the manifests of the extensions the person has on, fixed
-     * when tetherd activated its extensions. Memory only. The remote extension hands it to its portal (M2, the pocket app).
+     * when tetherd activated its extensions. Memory only. The remote extension hands it to its portal (the pocket app).
      */
     remoteCatalog(): readonly RemoteCatalogEntry[]
   }

@@ -2,6 +2,7 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
+import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
@@ -79,7 +80,7 @@ export interface SlotState {
   /**
    * The folder the slot was created in (SlotMeta.cwd), fixed for the slot's life. `cwd` follows the binding, and Claude's
    * SessionStart hook reports the agent's working directory at that moment (after a `cd` and a /clear or a compaction it
-   * is the subfolder), so the app's projects (F8) infer from this one. Absent on older daemons.
+   * is the subfolder), so the app's projects infer from this one. Absent on older daemons.
    */
   folder?: string
   status: SlotStatus
@@ -219,6 +220,11 @@ export interface DeskMapDesk {
   kind: 'queue' | 'system'
   asleep?: true
   /**
+   * An agent's desk (a queue desk the app opens as a popup, with no segment in its capsule). Optional and additive: an app
+   * from before it never sends it, and a daemon from before it drops it; either way the desk is an ordinary queue desk.
+   */
+  agent?: true
+  /**
    * Every pane of the desk. `type`: 'terminal' for a slot's pane (id = slotId), else the pane type id ('note', 'browser.tab'...).
    * `asleep`: the pane is hibernated in the app (layout `asleepPanes`). `suspended`: the app stopped the pane's idle agent to
    * save resources (layout `suspendedPanes`); unlike `asleep`, anything that needs the pane resumes it first. `noSuspend`: the person marked the pane
@@ -282,6 +288,7 @@ export type ErrorCode =
   | 'door-denied'       // the caller's identity does not match
   | 'unknown-verb'      // no contributed verb by that namespace and name
   | 'unknown-request'   // ext-request: no handler by that extension and name
+  | 'machine-busy'      // decision-hold refused: an act on the machine did not end in time
   | 'auth-required'     // a request before the hello, or a hello without proof (a client older than protocol 2)
   | 'auth-failed'       // the hello's proof does not match this tetherd's key (or the client found no key to prove with)
   | 'daemon-outdated'   // client side: the running tetherd predates protocol 2 and cannot check who connects
@@ -434,6 +441,15 @@ export type Request =
    */
   | { t: 'ext-request'; id: number; ext: string; name: string; args?: unknown }
   /**
+   * The app shows the person a question only she can answer: until `decision-release` of the same `hold` (a name the client
+   * chose, its own), or until this connection closes, no agent acts on the machine (door/decision.ts). `ok` only after what was
+   * under way ended; `machine-busy` when it did not in time, and then no hold stands. `app-only` to any other client. Daemons
+   * before this request answer bad-request.
+   */
+  | { t: 'decision-hold'; id: number; hold: string }
+  /** Drops that hold, also one still opening. One that is not there is `ok`. */
+  | { t: 'decision-release'; id: number; hold: string }
+  /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
    * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
@@ -551,8 +567,9 @@ export type Reply =
       id: number
       /** `exec`: the executable the daemon runs as (tetherd.exe, or the plain node when the copy failed). */
       /** `client`: the kind this connection was granted (a `remote` without its credential is `cli`). Absent on older daemons. */
-      /** `extFailed`: the extensions that failed to activate in tetherd, told only to the app. Absent on older daemons: not known. */
-      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: { id: string; error: string }[] }
+      /** `extFailed`: the extensions that failed in tetherd, told only to the app (one that fails later on: the core event EXT_FAULT_EVENT). Absent on older daemons: not known.
+       *  `extBuilds`: the build (id → digest) of each installed extension tetherd started with, told only to the app. Absent: not known. */
+      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string> }
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]

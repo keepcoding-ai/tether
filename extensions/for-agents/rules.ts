@@ -23,6 +23,8 @@ export const OBJECT_KEYS = {
   lastDesk: 'last-desk',
   /** On a pane object the person holds: an owner's open request to have it back (with-you-rules.ts `Ask`). */
   ask: 'ask',
+  /** On a desk object: the owner that received the desk while asleep and still waits to be told how to conduct it. */
+  welcome: 'welcome',
 } as const
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */
@@ -204,6 +206,23 @@ export function paneCapabilityState(cap: CapabilityId, pane: Inventory | undefin
 export function deskAcceptsOwner(kind: 'queue' | 'system'): boolean {
   return kind === 'queue'
 }
+
+/**
+ * The agent desk (`agent: true`) that `agent` owns now (a live owner), if any. An agent has at most one: the gesture that gives
+ * one opens this instead, and giving a second is refused (`refusesAgentDesk`).
+ */
+export function agentDeskOf(desks: readonly { id: string; agent?: boolean | undefined }[], ownerOf: (deskId: string) => Ownership | undefined, agent: OwnerId): string | undefined {
+  return desks.find(d => d.agent === true && ownerOfLive(ownerOf(d.id)) === agent)?.id
+}
+
+/** Giving agent desk `deskId` to `to` is refused when `to` already owns another agent desk (one agent desk per agent). */
+export function refusesAgentDesk(desks: readonly { id: string; agent?: boolean | undefined }[], ownerOf: (deskId: string) => Ownership | undefined, deskId: string, to: OwnerId): boolean {
+  if (desks.find(d => d.id === deskId)?.agent !== true) return false
+  const held = agentDeskOf(desks, ownerOf, to)
+  return held !== undefined && held !== deskId
+}
+
+const ownerOfLive = (o: Ownership | undefined): OwnerId | undefined => (o && !o.ended ? o.owner : undefined)
 
 /**
  * Who may give or revoke a pane: the person always; the live owner of the desk the pane is in, any pane of it (also one

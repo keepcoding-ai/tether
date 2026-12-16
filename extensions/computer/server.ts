@@ -9,14 +9,15 @@
 // Executor and geometry errors come back as MCP tool errors (isError) with a message the model can act on.
 //
 // With a `control` (control.ts), the mouse and keyboard tools obey the person's switch, her hands and the turn of the cursor
-// between slots (a refusal is a tool error with the reason); a ComputerBatch with such actions holds the turn throughout.
+// between slots (a refusal is a tool error with the reason); a ComputerBatch with such actions holds the turn throughout. Every
+// act on the machine, these or not, also passes `control.act`: none while the person is at a decision only she can take.
 // With a `journal` (journal.ts), every call is recorded with the thumbnails of the captures it took. An action that changes the
 // screen (SCREEN_TOOLS) and took no capture of its own gets one, small (AUTO_SHOT_SIDE) and never sent to the agent, right after
 // it: the person's replay sees every screen. The line keeps where the action aimed (`point`, screen pixels) and what its last
 // capture covers (`frame`, a screen rectangle), so the replay marks the point on the image. Read-only tools capture nothing.
 import type { McpBackend, McpTransport } from '../../src/daemon/mcp-http.ts'
 import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
-import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
+import { actsOnMachine, ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
 import { briefArgs, briefText, LOG_PAGE_MAX, SESSIONLESS_TOOLS, THUMB_SIDE, type Capture, type ComputerJournal } from './journal.ts'
 import { type ComputerSessions, SESSION_IDLE_MS, SESSION_MAX_MS, sessionView } from './sessions.ts'
@@ -472,7 +473,9 @@ export class ComputerMcp {
         refused = b.refused
       } else if (control && isGated(name)) {
         await control.admit(slotId, this.probe)
-        try { result = collect(await this.run(slotId, name, args, marks), thumbs, marks) } finally { control.done(slotId) }
+        try { result = collect(await control.act(() => this.run(slotId, name, args, marks)), thumbs, marks) } finally { control.done(slotId) }
+      } else if (control && actsOnMachine(name, args)) {
+        result = collect(await control.act(() => this.run(slotId, name, args, marks)), thumbs, marks)
       } else {
         result = collect(await this.run(slotId, name, args, marks), thumbs, marks)
       }
@@ -900,6 +903,7 @@ export class ComputerMcp {
     }
     // A batch with mouse or keyboard actions takes the turn of the cursor at its start and holds it to its end.
     const holds = !!control && list.some(item => { const t = toolOf(item); return t !== undefined && isGated(t) })
+    if (control && list.some(item => { const t = toolOf(item); return t !== undefined && actsOnMachine(t, item as Json) })) control.refuseWhileDeciding()
     if (holds) await control!.beginBatch(slotId)
     let refused: RefusalReason | undefined
     try {
@@ -917,7 +921,8 @@ export class ComputerMcp {
         const { action: _, ...args } = item as Json
         try {
           if (control && isGated(tool)) await control.admit(slotId, this.probe)
-          const out = await this.run(slotId, tool, args, marks)
+          const run = (): Promise<Outcome> => this.run(slotId, tool, args, marks)
+          const out = await (control && actsOnMachine(tool, args) ? control.act(run) : run())
           if (out.thumbs) { thumbs.push(...out.thumbs); marks.rect = out.rect }
           done.push({ index: i, action, ...out.data })
         } catch (e) {

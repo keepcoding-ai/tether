@@ -7,7 +7,10 @@
 // - a real House: the gate by `direct` / `direct:write`, the pairs, the feed only to the sessions of the devices that opened
 //   that slot, and the readers let go when the device closes, locks, loses the scope, ends its last session or is revoked.
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { readDirectLog } from '../../src/agents/direct-log.ts'
 import { OP_CODES, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { DIRECT_OPEN_PER_DEVICE, DIRECT_PAGE_MAX, DIRECT_TEXT_MAX, directArgs } from '../../src/remote/direct.ts'
 import { eventBody, LINE_BODY_MAX, resultBody } from '../../src/remote/projection.ts'
@@ -88,6 +91,25 @@ describe('the Direto from afar: arguments and projectors', () => {
     assert.deepEqual(fed, { slot: 's1', events: [{ id: 'a2', kind: 'agent', text: 'em ~' }] })
     assert.deepEqual(json(eventBody('direct.reset', { payload: { slot: 's1', degraded: true } })), { slot: 's1', degraded: true })
     assert.deepEqual(json(resultBody('direct.open', { answer: { readers: 4, degraded: false, found: true } })), { degraded: false, found: true }, 'never who else reads')
+  })
+
+  test('pos and epoch pass as the reader gave them; an odd pos or epoch is left out, the event kept', async () => {
+    const file = join(resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'fixtures', 'direct-log'), 'claude-turns.jsonl')
+    const real = await readDirectLog(file, 'claude', { limit: 4 })
+    const page = json(resultBody('direct.read', { home: HOME, answer: real })) as { events: { id: string; pos: number }[]; epoch: string }
+    assert.equal(page.epoch, real.epoch, 'the same epoch on the PC and on the phone')
+    assert.deepEqual(page.events.map((e) => [e.id, e.pos]), real.events.map((e) => [e.id, e.pos]), 'the same pos on the PC and on the phone')
+    const older = await readDirectLog(file, 'claude', { limit: 2, cursor: real.cursor })
+    const next = json(resultBody('direct.read', { home: HOME, answer: older })) as { events: { id: string; pos: number }[] }
+    assert.ok(real.cursor && next.events.length > 0 && next.events.every((e) => e.pos < page.events[0]!.pos), 'an older page is older by pos too')
+    const odd = json(resultBody('direct.read', { answer: {
+      events: [{ id: 'a', kind: 'me', text: 'x', pos: -1 }, { id: 'b', kind: 'me', text: 'x', pos: 1.5 }, { id: 'c', kind: 'me', text: 'x', pos: '7' }, { id: 'd', kind: 'me', text: 'x', pos: 2 ** 53 }],
+      cursor: null, degraded: false, epoch: 'C:\\Users\\guga\\x.jsonl',
+    } })) as { events: Record<string, unknown>[] }
+    assert.deepEqual(Object.keys(odd).sort(), ['cursor', 'degraded', 'events'], 'an epoch that is not a hash does not go')
+    assert.deepEqual(odd.events, ['a', 'b', 'c', 'd'].map((id) => ({ id, kind: 'me', text: 'x' })))
+    const fed = json(eventBody('direct.events', { payload: { slot: 's1', events: [{ id: 'a2', kind: 'agent', text: 'cresceu', pos: 4096 }] } }))
+    assert.deepEqual(fed, { slot: 's1', events: [{ id: 'a2', kind: 'agent', text: 'cresceu', pos: 4096 }] }, 'a line that grew keeps its pos in the feed')
   })
 
   test('the card; the refusals of send and answer pass as they came', () => {
@@ -175,7 +197,7 @@ describe('the Direto through a real House', () => {
   const OP = (n: keyof typeof OP_CODES): number => OP_CODES[n]
 
   before(async () => {
-    t.answers['direct.read'] = (a) => ({ events: [{ id: 'u1', kind: 'me', text: `oi ${a.limit}` }], cursor: '10', degraded: false })
+    t.answers['direct.read'] = (a) => ({ events: [{ id: 'u1', kind: 'me', text: `oi ${a.limit}`, pos: 2048 }], cursor: '10', degraded: false, epoch: '0123456789abcdef' })
     t.answers['direct.card'] = () => ({ state: 'idle' })
     t.answers['direct.send'] = (a) => (a.text === 'ocupado' ? { ok: false, reason: 'with-user' } : { ok: true, proven: true })
     t.answers['direct.answer'] = () => ({ ok: false, reason: 'no-request' })
@@ -193,7 +215,7 @@ describe('the Direto through a real House', () => {
     assert.ok(allScopes.includes('direct') && allScopes.includes('direct:write'))
     t.calls.length = 0
     assert.deepEqual(await s.request(OP('direct.open'), { slotId: 's1' }), { status: RES_STATUS.ok, body: { degraded: false, found: true } })
-    assert.deepEqual(await s.request(OP('direct.read'), { slotId: 's1', limit: 3 }), { status: RES_STATUS.ok, body: { events: [{ id: 'u1', kind: 'me', text: 'oi 3' }], cursor: '10', degraded: false } })
+    assert.deepEqual(await s.request(OP('direct.read'), { slotId: 's1', limit: 3 }), { status: RES_STATUS.ok, body: { events: [{ id: 'u1', kind: 'me', text: 'oi 3', pos: 2048 }], cursor: '10', degraded: false, epoch: '0123456789abcdef' } })
     assert.deepEqual(await s.request(OP('direct.card'), { slotId: 's1' }), { status: RES_STATUS.ok, body: { state: 'idle' } })
     assert.deepEqual(await s.request(OP('direct.send'), { slotId: 's1', text: 'olá' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: true, proven: true } })
     assert.deepEqual(await s.request(OP('direct.send'), { slotId: 's1', text: 'ocupado' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'with-user' } })
@@ -211,12 +233,12 @@ describe('the Direto through a real House', () => {
   test('the feed goes only to the devices that hold that slot open; another slot\'s says nothing', async () => {
     const from = s.events.length
     bench.house.extEvent('for-agents', 'direct.events', { slot: 'other', events: [{ id: 'x', kind: 'agent', text: 'não' }] })
-    bench.house.extEvent('for-agents', 'direct.events', { slot: 's1', events: [{ id: 'a9', kind: 'agent', text: 'sim' }] })
+    bench.house.extEvent('for-agents', 'direct.events', { slot: 's1', events: [{ id: 'a9', kind: 'agent', text: 'sim', pos: 5120 }] })
     bench.house.extEvent('for-agents', 'direct.card', { slot: 's1', card: { state: 'busy' } })
     const got = await until(() => (s.events.slice(from).length >= 2 ? s.events.slice(from) : undefined), 3_000, 'the feed')
     await tick(100)
     assert.deepEqual(s.events.slice(from).map((e) => [e.evt, e.body]), [
-      [EVT.directEvents.code, { slot: 's1', events: [{ id: 'a9', kind: 'agent', text: 'sim' }] }],
+      [EVT.directEvents.code, { slot: 's1', events: [{ id: 'a9', kind: 'agent', text: 'sim', pos: 5120 }] }],
       [EVT.directCard.code, { slot: 's1', card: { state: 'busy' } }],
     ])
     assert.equal(got.length, 2)

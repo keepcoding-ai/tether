@@ -8,7 +8,7 @@
 // turn carries `stop_reason: "end_turn"`; a message that reaches an idle agent is a `user` line, one that arrives while it
 // works is a `queued_command` attachment. A message from a channel is a `user` line marked `isMeta` with `origin.kind`
 // "channel": it is told, the other meta lines (caveats, reminders, skill bodies) are not.
-import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedEvent } from './direct-log-parse.ts'
+import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedLineEvent } from './direct-log-parse.ts'
 
 type Ev = EventDraft
 
@@ -29,7 +29,7 @@ function originOf(v: unknown): Origin | undefined {
 /** A stop reason that leaves the turn open: the agent goes on after the tool, or the API paused a long turn. */
 const OPEN_STOPS = new Set(['tool_use', 'pause_turn'])
 
-export function claudeLine(line: string, ref: LineRef): ParsedEvent[] {
+export function claudeLine(line: string, ref: LineRef): ParsedLineEvent[] {
   if (!MARKERS.some((m) => line.includes(m))) return []
   let o: unknown
   try { o = JSON.parse(line) } catch { return [] }

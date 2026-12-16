@@ -105,7 +105,7 @@ export async function bundle(entry, outfile, define, o = {}) {
       legalComments: 'none', metafile: true, charset: 'utf8', write: false, ...(define ? { define } : {}),
       loader: { '.svg': 'text' }, plugins: o.terminal ? [shellLite, xtermLite] : [shellLite],
       // The terminal's script is minified: it is the one big package of the web, loaded when a peek opens.
-      ...(o.terminal ? { minify: true } : {}),
+      ...(o.terminal || o.minify ? { minify: true } : {}),
       entryPoints: [entry], outfile: outfile ?? join(here, 'dist', 'out.js'),
     })
   } catch (e) {

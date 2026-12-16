@@ -7,7 +7,7 @@
 //     local id → uid map (DeskIds) in a file; the codec receives it and hands it back.
 //   - A pad whose state still holds an absolute path after the PATH_KEYS pass stays on the machine.
 //   - What stays on the machine: activeDesk, drawer, sidebars, systemDesks, asleepPanes, deskSleptPanes, suspendedPanes, noSuspendPanes, each desk's
-//     `asleep` and any unknown top-level key; and the view state (see restoreViewState).
+//     `asleep` and `agent` (an agent's desk: its owner lives in this machine's daemon) and any unknown top-level key; and the view state (see restoreViewState).
 import { randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import { ensureRef, fromRef, toRef, type PlaceMap, type PlaceOpts, type PlaceRef } from '../places.ts'
@@ -266,7 +266,7 @@ export function exportLayout(
     }
     if (uid === undefined || !ID_RE.test(uid) || Object.hasOwn(desks, uid)) { skipped.push(`${DESKS}/${localId}`); return }
 
-    const { asleep: _asleep, id: _id, pads, ...rest } = d
+    const { asleep: _asleep, agent: _agent, id: _id, pads, ...rest } = d
     const entity = toPlaces(rest, w) as Obj
     stripViewState(entity)
     put(entity, 'id', uid)
@@ -366,11 +366,13 @@ export function importLayout(
       continue
     }
     delete desk.asleep
+    delete desk.agent
     stripViewState(desk) // entities written before view state stayed local still carry it: ignored
     restoreViewState(desk, mine)
     if (mine) {
       put(desk, 'id', mine.id)
       if (Object.hasOwn(mine, 'asleep')) put(desk, 'asleep', mine.asleep)
+      if (Object.hasOwn(mine, 'agent')) put(desk, 'agent', mine.agent)
       if (isObject(mine.pads)) { // pads that did not travel stay; the ones that did replace the local ones
         const merged: Obj = {}
         for (const [k, v] of Object.entries(mine.pads)) put(merged, k, v)

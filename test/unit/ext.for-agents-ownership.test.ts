@@ -141,6 +141,17 @@ describe('for-agents: the ownership in the daemon (X2)', () => {
     await assert.rejects(b.fa.store.giveDesk('nenhuma', A), { code: 'unknown-desk' })
   })
 
+  test('one agent desk per agent: a second one is refused, another agent takes it', async () => {
+    const base = mapWith([A, p1, p2], [K, p3])
+    await sendMap({ ...base, desks: [...base.desks, { ...desk('ma', []), agent: true }, { ...desk('mb', []), agent: true }] })
+    await b.fa.store.giveDesk('ma', A)
+    await assert.rejects(b.fa.store.giveDesk('mb', A), { code: 'one-agent-desk' })
+    await b.fa.store.giveDesk('ma', A) // giving the same one again is no second desk
+    await b.fa.store.giveDesk('mb', K)
+    await sendMap(base) // the agent desks leave, and their owners with them
+    assert.equal(b.fa.store.deskOwnership('ma'), undefined)
+  })
+
   test('the desk\'s owner gives a pane to another: the hold and the route change to it', async () => {
     await assert.rejects(b.fa.store.givePane(p2, K, K), { code: 'not-owner' }, 'Kai is not the owner of the desk')
     await b.fa.store.givePane(p2, K, A)

@@ -1,0 +1,62 @@
+// A conversation of two (the Direto: the person and one agent), as its owner gives it to the channel's view: no DOM, no TetherUi.
+// The for-agents extension gives one on the PC (over the daemon's `direct.*`), the remote web client one on the phone (over the
+// portal's lines); pair-host.ts makes of them a ChannelHost, and the channel's view is the screen of both.
+
+import type { FileSource } from '../attachments.ts'
+
+export interface PairDisposable { dispose(): void }
+
+/** A line of the conversation. */
+export interface PairLine {
+  /** Stable and ascending in the conversation, NOT dense (the transcript's place: offset × 1024 + n): the view's `seq`. */
+  pos: number
+  /** The transcript's id (kept for the tests). */
+  id: string
+  who: 'me' | 'them' | 'activity'
+  text: string
+  at?: string
+  /** An activity's longer text (the row's title). */
+  detail?: string
+  /** The other one asks the person something (the transcript's `ask`): the line is "para você". */
+  ask?: true
+}
+
+export interface PairPage {
+  lines: PairLine[]
+  /** Older lines exist. */
+  more: boolean
+  /** The identity of what was read (another session, a /clear): a page of another epoch replaces what the view holds. */
+  epoch?: string
+}
+
+export interface PairCard { kind: string; title: string; text?: string; options: Array<{ id: string; label: string }> }
+
+export interface PairSource {
+  /** The view's channel id (`direct:<slot>`): its kept place, its draft and its sent history go by it. */
+  readonly id: string
+  /** The other one: the id its colour, name and "pensando" go by. */
+  readonly other: { id: string; name(): string }
+  /** Opens the conversation (the reader at the other end); `degraded`: it cannot be read here. */
+  open(): Promise<{ degraded?: boolean }>
+  newest(limit: number): Promise<PairPage>
+  before(pos: number, limit: number): Promise<PairPage>
+  /**
+   * Rejects with an Error whose message is the refusal in words (the box keeps the text). `files`: what the box attached (only
+   * where the host attaches, pairHost's `attach`); the other one gets their paths after the text.
+   */
+  say(text: string, files?: readonly FileSource[]): Promise<void>
+  /** New lines, or lines that grew (the same `pos` again: it replaces). */
+  onLines(listener: (lines: PairLine[]) => void): PairDisposable
+  /** The conversation started over (another session, /clear, the connection back): what is held goes, the page is read again. */
+  onReset(listener: (degraded: boolean) => void): PairDisposable
+  /** A card waiting for the person (a permission, a question). Absent: never. */
+  readonly card?: { now(): PairCard | undefined; onDidChange(listener: () => void): PairDisposable; answer(choice: string): Promise<string | undefined> }
+  /** A way out of the conversation ("Ver terminal"). */
+  readonly back?: { label: string; run(): void }
+  /** Whether the other one works now, when the source knows it (the phone); absent: the host's own busy state (the PC). */
+  readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable }
+  /** The words of the degraded state. */
+  readonly degradedText?: string
+  /** Closes the conversation (the reader at the other end). */
+  close(): void
+}

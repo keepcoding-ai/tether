@@ -26,7 +26,7 @@ export interface ContextQuery {
   get(slotId: string): ContextGauge | undefined
   /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps; `next`, present only when more follow, is the `after` of the next page. Slots never read are queued (cold batch). */
   list(filter?: ContextListFilter): ContextPage
-  /** P9: one slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
+  /** One slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
   fresh(slotId: string, waitMs?: number): Promise<ContextGauge | undefined>
   /** The "Contexto" pad's extras of the slot's last read (memory only; never part of the tool's answer). */
   extras(slotId: string): ContextExtras | undefined

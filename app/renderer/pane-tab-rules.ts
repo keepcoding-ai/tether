@@ -20,6 +20,8 @@ export interface PaneTabPane {
 
 /** What the tab shows besides its icon, title and tooltip. One of each kind; the core picks the place, the order and the look. */
 export type PaneTabMark =
+  /** The tetherd's pause holds the agent: held (stopping, or idle) or stopped (waits to be resumed). */
+  | { kind: 'pause'; state: 'held' | 'stopped'; tip: string }
   /** The shield: the agent runs without asking for permission. */
   | { kind: 'unsafe' }
   /** The agent's ronda is on. */
@@ -156,7 +158,7 @@ export interface TabType {
 }
 
 /** The order of the marks in a tab, whatever order the type gives them in. */
-export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['unsafe', 'ronda', 'no-suspend', 'lent', 'owner', 'person', 'afar', 'unread', 'count', 'saving', 'process']
+export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['pause', 'unsafe', 'ronda', 'no-suspend', 'lent', 'owner', 'person', 'afar', 'unread', 'count', 'saving', 'process']
 
 export const DEFAULT_CLOSE_LABEL = 'Fechar'
 

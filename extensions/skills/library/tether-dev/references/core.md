@@ -25,7 +25,8 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **O que é:** uma pasta `extensions/<id>/` com `manifest.ts` e até três entradas (`renderer.ts`, `main.ts`, `daemon.ts`), cada uma com `activate(api)` que devolve os disposables do que registrou. Descoberta estática por índices commitados.
 - **Como se usa:** `ExtensionManifest` (`id`, `hosts`, `requires`, `contributes`); registrar em `extensions/index.renderer.ts` / `extensions/index.main.ts` / `extensions/index.daemon.ts` e no catálogo `extensions/index.manifests.ts` (o teste `test/unit/ext.index.test.ts` barra o esquecido). Comunicação entre metades: `ui.ipc()` ↔ `main.ipc` (canais `ext:<id>:<canal>`, `app/shared/ext-ipc.ts`); `ui.daemon.request` ↔ `daemon.requests.handle` e `daemon.events.emit` ↔ `ui.daemon.onEvent`. Migrar valor antigo: `contributes.migrations` (`MigrationContribution`).
 - **Onde mora:** `extensions/types.ts`, `extensions/index.*.ts`, `app/main/ext-host.ts`, `app/shared/ext-activation.ts`, `app/shared/ext-migrations.ts`.
-- **Tela de extensões** (ligar e desligar): tipo de guia do núcleo, `app/shared/extensions-screen.ts`, `app/renderer/extensions-panel.ts`.
+- **Tela de extensões** (ligar, desligar, instalar de uma pasta, atualizar, voltar, tirar): tipo de guia do núcleo, `app/shared/extensions-screen.ts`, `app/renderer/extensions-panel.ts`.
+- **Extensão de fora** (feita por quem só tem o tether instalado): a mesma API e o mesmo manifesto, em `manifest.json` e JavaScript pronto, instalada pela pessoa nessa tela. O formato, um exemplo e os limites: [extensao-de-fora.md](./extensao-de-fora.md). Onde: `src/core/installed-extensions.ts`, `src/core/extension-install.ts`, `app/main/extension-install.ts`, `app/main/external-boot.ts`, `app/shared/ext-manifest.ts`.
 
 ## 1. Comandos e paleta de comandos
 
@@ -187,6 +188,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 24. Tema, ícones e marca
 
 - **Tema:** claro/escuro e aparência do terminal. `ui.theme.scheme/onChange/appearance/onAppearance`. Onde: `app/shared/theme.ts`, `app/renderer/terminal-theme.ts`, `app/renderer/tokens.css`. Cores só por token do tema.
+- **Peças da interface:** `ui.kit` (`icon`, `setIcon`, `actionBar`, `select`, `sumWork`, `disposable`), as mesmas do app, para quem não pode importar o núcleo. Onde: `app/renderer/ext-kit.ts`.
 - **Ícones:** os nomes válidos de `icon` em todo manifest e menu. Onde: `app/renderer/icons.ts`.
 - **Marca:** a identidade do produto, `ui`/`main`/`daemon` `.brand`. Onde: `app/shared/brand.ts`.
 

@@ -177,6 +177,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     nameOf: slotId => api.slots.get(slotId)?.name,
     ask: (slotId, question) => api.person.ask(slotId, question),
     sessionOf: slotId => sessions.current(slotId),
+    deciding: () => api.person.deciding(),
   })
   const journal = new ComputerJournal({ home: api.home, io: api.io, log })
   // The sessions' counts reach the interface coalesced: one event per tick of the loop, whatever changed in it.
@@ -246,6 +247,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       )
     }),
     api.launch.use(middleware),
+    api.person.onDeciding(() => control.settled()),
     ...wireControl(api, control, journal, sessions),
     ...wireSessions(api, sessions, control),
     api.onSlot(ev => {

@@ -10,9 +10,12 @@
 //   - the turn of the cursor between slots: the slot that did a mouse or keyboard action holds the turn for TURN_HOLD_MS,
 //     renewed at each action; a ComputerBatch holds it from its start to its end. Another slot waits up to TURN_WAIT_MS and is
 //     then refused.
+//   - above all of these, a decision only the person can take (the door's `person.deciding`): while one is on her screen, every
+//     act on the machine (`actsOnMachine`, ComputerAct and a clipboard write included) is refused, whatever window she opened:
+//     an action that waits is refused when it wakes, a batch at its next step, and `settled` says when the last one under way ended.
 // Everything is decided on the arrival of an action: no timer of its own (an expired turn is simply not live any more; a
-// waiting action sleeps, bounded by its deadline). Reads, ComputerAct (by element, without the cursor) and ComputerWait are
-// never gated. The state lives in memory with a cap (the last action of at most LAST_CAP slots; windows and questions per
+// waiting action sleeps, bounded by its deadline). Reads, ComputerAct (by element, without the cursor) and ComputerWait take
+// no turn and obey no switch. The state lives in memory with a cap (the last action of at most LAST_CAP slots; windows and questions per
 // live slot, gone with `forget`). Pure apart from the clock.
 import type { AskAnswer } from '../../app/shared/ask-rules.ts'
 import type { PersonQuestion } from '../../src/daemon/door/types.ts'
@@ -58,12 +61,23 @@ export const GATED_TOOLS: ReadonlySet<string> = new Set([
 
 export const isGated = (tool: string): boolean => GATED_TOOLS.has(tool)
 
-export type RefusalReason = 'paused' | 'person' | 'turn'
+/** The tools that change nothing on the machine. What is not here acts, so a tool added later is refused until someone lists it. */
+export const READING_TOOLS: ReadonlySet<string> = new Set([
+  'ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerWait', 'ComputerElements', 'ComputerWindows',
+  'ComputerControl', 'ComputerLog', 'ComputerSession',
+])
+
+/** Whether a call (a batch: ask of each of its steps) does something to the machine, with or without the mouse and the keyboard. */
+export const actsOnMachine = (tool: string, args: Readonly<Record<string, unknown>>): boolean =>
+  !READING_TOOLS.has(tool) && !(tool === 'ComputerClipboard' && args.mode === 'read')
+
+export type RefusalReason = 'paused' | 'person' | 'turn' | 'deciding'
 
 export const REFUSAL_PAUSED = 'the person paused computer use; wait until they resume'
 export const REFUSAL_PERSON = 'the person is using the mouse/keyboard; try again in a moment'
 export const REFUSAL_DECLINED = 'the person declined; talk to them before trying again'
 export const REFUSAL_NO_ANSWER = 'no answer: the question stays on the person\'s screen; try again later'
+export const REFUSAL_DECIDING = 'the person is deciding whether to install an extension; only they can answer it. Wait until they finish'
 export const refusalTurn = (name: string): string => `another agent (${name}) is using the mouse; try again`
 
 /** An action the control did not let through; the message is what the model reads. */
@@ -134,6 +148,8 @@ export interface ComputerControlOptions {
   /** The slot's active computer session now (sessions.ts `current`): a use window ends with the session it was used in. */
   sessionOf?(slotId: string): string | undefined
   askWaitMs?: number
+  /** A decision only the person can take is on her screen now (the door's `person.deciding`). Default: never. */
+  deciding?(): boolean
 }
 
 /** A slot the person let in: until `until`, or until the session it is bound to is no longer the slot's active one. */
@@ -156,6 +172,10 @@ export class ComputerControl {
   private readonly askFn: ComputerControlOptions['ask']
   private readonly sessionOf: (slotId: string) => string | undefined
   private readonly askWaitMs: number
+  private readonly deciding: () => boolean
+  /** The acts on the machine under way, and who waits for the last one to end. */
+  private acting = 0
+  private idle: Array<() => void> = []
   /** No sleep given: the answer's wait uses its own timer, cleared when the answer comes first. */
   private readonly realClock: boolean
   private readonly windows = new Map<string, UseWindow>()
@@ -191,6 +211,7 @@ export class ComputerControl {
     this.sessionOf = slotId => { try { return sessionOf?.(slotId) } catch { return undefined } }
     this.askWaitMs = o.askWaitMs ?? ASK_WAIT_MS
     this.realClock = o.sleep === undefined
+    this.deciding = o.deciding ?? (() => false)
   }
 
   get control(): ComputerControlMode { return this.mode }
@@ -229,6 +250,27 @@ export class ComputerControl {
   /** The person is active now: her last physical input is less than PERSON_IDLE_MS old. */
   personActive(): boolean { return this.personAt !== null && this.now() - this.personAt < this.personIdleMs }
 
+  /** Throws while a decision only the person can take is on her screen. */
+  refuseWhileDeciding(): void { if (this.deciding()) throw new ControlRefusal('deciding', REFUSAL_DECIDING) }
+
+  /**
+   * Runs one act on the machine (after `admit`, when it is a gated one), counted from this very check to its end: what a
+   * decision that opens meanwhile waits for. Refused when one is open.
+   */
+  async act<T>(run: () => Promise<T>): Promise<T> {
+    this.refuseWhileDeciding()
+    this.acting++
+    try { return await run() } finally {
+      if (--this.acting === 0) for (const done of this.idle.splice(0)) done()
+    }
+  }
+
+  /** A decision opened: the actions waiting for the turn wake to their refusal; resolves when no act is under way. */
+  settled(): Promise<void> {
+    this.wakeWaiting()
+    return this.acting === 0 ? Promise.resolve() : new Promise(r => { this.idle.push(r) })
+  }
+
   /**
    * Lets a gated action of `slotId` through, or throws ControlRefusal: paused → refused at once; the turn held by another
    * slot → waits for it (up to waitMs, then refused); the person active (asked through `probe`) and no use window of this
@@ -242,6 +284,7 @@ export class ComputerControl {
       if (probe) {
         const r = await probe().catch(() => undefined)
         if (r) this.notePerson(r.hook, r.idleMs)
+        this.refuseWhileDeciding() // before her card: there is nothing to ask of her now
       }
       if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
       if (this.refused.has(slotId) || (this.personActive() && !this.windowOpen(slotId))) {
@@ -386,6 +429,7 @@ export class ComputerControl {
       p = q
     }
     const a = await this.within(p, this.askWaitMs)
+    this.refuseWhileDeciding() // whatever she answered (a "Liberar" keeps its window for later)
     if (a === TIMED_OUT) throw new ControlRefusal('person', REFUSAL_NO_ANSWER)
     if (a === undefined) throw new ControlRefusal('person', REFUSAL_PERSON)
     if (a.outcome === 'answered' && a.actionId === ASK_GRANT) return
@@ -431,6 +475,7 @@ export class ComputerControl {
     // The sleep toward a wake time is reused while that time stands (the holder's every action wakes the waiter).
     let pending: { until: number; done: Promise<void> } | undefined
     for (;;) {
+      this.refuseWhileDeciding()
       if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
       const t = this.now()
       const h = this.live(t)
@@ -454,10 +499,14 @@ export class ComputerControl {
     return this.wake.promise
   }
 
-  private changed(): void {
+  private wakeWaiting(): void {
     const w = this.wake
     this.wake = undefined
     w?.resolve()
+  }
+
+  private changed(): void {
+    this.wakeWaiting()
     if (this.stateListeners.length === 0) return
     const s = this.state()
     for (const l of this.stateListeners) l(s)

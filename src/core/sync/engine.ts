@@ -8,6 +8,8 @@
 // when it was in the base and left the projection. So what this machine never had (a slot whose place is pending here,
 // an entity a newer version wrote) and what an import could not fully restore (an unmapped place) is never
 // overwritten or deleted by this machine, and a sync with nothing new writes nothing.
+import { manifests } from '../../../extensions/index.manifests.ts'
+import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry } from '../../../app/shared/installed-extensions.ts'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -67,6 +69,29 @@ export interface SyncPorts {
 export interface SyncEngineOpts extends LayoutCodecOpts {
   /** Extra dotted settings paths that stay on the machine (added to the codec's defaults). */
   localSettings?: readonly string[]
+  /** The ids of the product's extensions (default: the catalog's manifests): never "from outside", whatever a registry says. */
+  productExtensions?: readonly string[]
+  /** Who is from outside on this machine (default: read from the registry of installed extensions, once per operation). */
+  isOutside?: (id: string) => boolean
+}
+
+const PRODUCT_EXTENSION_IDS: readonly string[] = manifests.map((m) => m.id)
+
+/**
+ * Who is an extension from outside here: an id of the registry (<home>/extensions/installed.json: installed, removed, or
+ * failed to read but with an id) that is not the product's. A registry that exists but cannot be read or understood makes every
+ * id that is not the product's count as outside; no registry, none. Read only, never throws.
+ */
+export function outsideExtensions(home: string, productIds: readonly string[] = PRODUCT_EXTENSION_IDS): (id: string) => boolean {
+  const product = new Set(productIds)
+  let text: string
+  try { text = readFileSync(join(home, EXTENSIONS_DIR, INSTALLED_FILE), 'utf8') } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? () => false : (id) => !product.has(id)
+  }
+  const reg = readRegistry(text)
+  if (reg.failed.some((f) => f.id === INSTALLED_FILE)) return (id) => !product.has(id)
+  const ids = new Set([...reg.entries.map((e) => e.id), ...reg.removed.map((e) => e.id), ...reg.failed.map((f) => f.id)])
+  return (id) => ids.has(id) && !product.has(id)
 }
 
 export interface SyncEngineDeps {
@@ -253,7 +278,7 @@ function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngine
     }
   }
   skipped.push(...l.skipped)
-  const st = exportSettings(work.settings, work.keybindings, opts.localSettings)
+  const st = exportSettings(work.settings, work.keybindings, opts.localSettings, opts.isOutside)
   Object.assign(entities, st.entities)
   leaks.push(...st.leaks)
   const covered = new Set(OWNED_COLLECTIONS.filter((c) => (layoutOk || !LAYOUT_COLLECTIONS.includes(c)) && (c !== HABITS_COLLECTION || work.habits !== undefined)))
@@ -329,7 +354,11 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   const parse = (text: string | undefined): unknown => { if (text === undefined) return undefined; try { return JSON.parse(text) } catch { return undefined } }
 
+  /** This operation's options: who is from outside is read once. */
+  const operation = (): SyncEngineOpts => ({ ...opts, isOutside: opts.isOutside ?? outsideExtensions(home, opts.productExtensions) })
+
   async function exportNow(): Promise<ExportReport> {
+    const opts = operation()
     const work = await ports.read()
     const state = readState(home)
     const proj = project(work, readPlaceMap(home), readDeskIds(home), opts)
@@ -399,6 +428,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   }
 
   async function importNow(): Promise<ImportReport> {
+    const opts = operation()
     const { entities, skipped: unreadable, locked, lockedArgs } = await readFolder()
     const work = await ports.read()
     // A profile or slot whose args this machine cannot open: the one it already has keeps its own args (so its next export
@@ -419,14 +449,14 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     // export: the folder copy is older, so it must not overwrite it. Keep the local value and leave the old base
     // entry in place, so the next export sees the difference and sends it.
     const baseBefore = readState(home).base
-    const localProj = exportSettings(work.settings, work.keybindings, opts.localSettings).entities['settings'] ?? {}
+    const localProj = exportSettings(work.settings, work.keybindings, opts.localSettings, opts.isOutside).entities['settings'] ?? {}
     const keepLocal = ['settings', 'keybindings'].filter((id) => {
       const old = baseBefore[`settings/${id}`]
       return old !== undefined && id in localProj && old !== sha(serializeEntity(localProj[id]))
     })
     const folderSettings = { ...(entities['settings'] ?? {}) }
     for (const id of keepLocal) delete folderSettings[id]
-    const se = importSettings({ ...entities, settings: folderSettings }, { settings: work.settings, keybindings: work.keybindings }, opts.localSettings)
+    const se = importSettings({ ...entities, settings: folderSettings }, { settings: work.settings, keybindings: work.keybindings }, opts.localSettings, opts.isOutside)
 
     // A desk's habit edited here after the last export is newer than the folder's copy: it stays (and goes out next export).
     // One this machine never synced is merged with the incoming one; any other takes the incoming one.

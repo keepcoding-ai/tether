@@ -2,11 +2,11 @@
 // agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the person's tether.
 //   1. an empty channel shows "Ninguém no canal ainda." with a "Juntar agente" button, and the header has the same gesture;
 //   2. the header button opens the agent picker of THIS channel; picking joins the agent and the empty state goes;
-//   3. the pane has no column nor "+"; the "⋯" opens the tab's menu; a closed channel has no join button nor empty state, a common one has
+//   3. the members' box opens by itself only with room, and has no "+"; the "⋯" opens the tab's menu; a closed channel has no join button nor empty state, a common one has
 //      "Reabrir canal" as its accent and a desk one has no accent;
-//   4. the member's gestures (its name in the conversation, the "⋯" of its row in the box of the count): "calar" and "devolver a voz"
+//   4. the member's gestures (its name in the conversation, the "⋯" of its row in the members' rich box): "calar" and "devolver a voz"
 //      act at once, "tirar do canal" asks first; a row's menu closes the box and then runs ("Falar com" leaves the keys in the speaking box);
-//   5. a member that does not hear now is warned beside the count, with how many are calados in the count's name (the old narrow strip).
+//   5. a member that does not hear now is warned on its row of the members' box, beside its "calado".
 // Run alone: node --test test/e2e/app.channels-pane-manage.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -200,12 +200,12 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.keyboard.press('Enter')
     await waitUntil(() => a in members(hz), 10_000, 'a joined by the header button')
     await pane(hz).locator('.ch-nobody').waitFor({ state: 'detached' })
-    // A member came: the box is on again and there is no column (the count in the header and the "Membros" pin open the box).
+    // A member came: the box is on again; the members' box opens by itself only with room (else the "Membros" pin opens it).
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     assert.equal((await view(hz))!.composer?.placeholder, 'Escreva para o canal…')
     assert.equal(await pane(hz).locator('.ch-composer-slot textarea').isDisabled(), false)
-    assert.equal((await view(hz))!.column.shown, false, 'no column: the count in the header and the "Membros" pin open the box')
-    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
+    assert.equal((await view(hz))!.column.shown, !(await pane(hz).evaluate(e => e.classList.contains('ch-mtop'))), 'the members\' box opens by itself only with room')
+    await pane(hz).locator('.ch-sub', { hasText: '1 membro' }).waitFor()
     await page.screenshot({ path: join(SHOTS, 'canal-com-membro.png') })
 
     // With a member the accent carries its text while the bar has room (the action bar gives it up first when short); the column has no "+".
@@ -226,7 +226,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, {
       // The person's two gestures on the whole channel (quiet, deafen) sit with the gestures on its agents.
       Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'],
@@ -247,8 +247,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     console.log('step 3')
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
-    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column')
-    // The member speaks: its name in the conversation opens the member's menu (the count of members opens the box).
+    // The member speaks: its name in the conversation opens the member's menu.
     assert.ok((await ch.say(a, hz, { body: 'fala do A' })).ok)
     const authorA = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameA }).first()
     await authorA.waitFor()
@@ -269,14 +268,14 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
     const muted = await menuShape(page)
-    assert.deepEqual(muted.root.slice(0, 9), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…'])
+    assert.deepEqual(muted.root.slice(0, 9), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…'])
     assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    // The member's row in the count's box has the same menu by its "⋯" (the old row's): who it is, the way, then the acts.
+    // The member's row in the members' rich box (the palette's "Membros do canal…") has the same menu by its "⋯" (the old row's): who it is, the way, then the acts.
     const rowMenu = async (): Promise<void> => {
-      await pane(hz).locator('.ch-sub button.ch-count').click()
+      await run('channels.members', { channel: hz })
       await picker.waitFor()
       const rowA = picker.locator('li.pk-item', { hasText: nameA })
       await rowA.waitFor()
@@ -371,7 +370,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     console.log('step 6')
     assert.ok((await ch.join(USER, hz, a)).ok)
     await run('channels.open', { channel: hz })
-    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
+    await pane(hz).locator('.ch-sub', { hasText: '1 membro' }).waitFor()
     // The desk holds three columns (the channel and the two agents): the window sizes put the channel's own pane above 560 px and at ~520.
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
@@ -410,19 +409,26 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     const of = mesa2.channel.id
     await run('channels.open', { channel: of })
     await resize(1900, 760)
-    await pane(of).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
-    // The member that does not hear now (its guia is with the person): the warning beside the count, by name (G3, G7).
-    const ofCount = pane(of).locator('.ch-sub button.ch-count')
-    const ofWarn = pane(of).locator('.ch-sub .ch-count-warn')
+    await pane(of).locator('.ch-sub', { hasText: '2 membros' }).waitFor()
+    // The member that does not hear now (its guia is with the person): its row in the members' box says so (G3, G7).
+    const ofBox = async (): Promise<void> => {
+      if (!(await pane(of).locator('.ch-members').isVisible())) await pane(of).locator('.ch-bar [data-id="channels.members"]').click()
+      await pane(of).locator('.ch-members').waitFor()
+    }
+    await ofBox()
+    const ofRow = pane(of).locator(`.ch-members .ch-mrow[data-member="${s}"]`)
+    const ofWarn = ofRow.locator('.ch-warnlbl')
     await ofWarn.waitFor()
-    assert.equal((await ofWarn.innerText()).trim(), '1 não ouve')
-    assert.ok((await ofWarn.getAttribute('title'))!.startsWith(`1 não ouve agora: ${ch.nameOf(s)}.`))
-    assert.equal(await ofCount.getAttribute('aria-label'), '2 membros, 1 não ouve agora. Mostrar membros')
-    // The one that does not hear is also muted: the count's name counts both, as the narrow strip did; narrow, the warning stays.
+    assert.equal((await ofWarn.innerText()).trim(), 'não ouve')
+    // The one that does not hear is also muted: the row says "calado" beside the
+    // warning "não ouve"; narrow, the warning stays.
     assert.ok((await ch.mute(USER, of, s)).ok)
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .ch-sub button.ch-count`)?.getAttribute('aria-label') === '2 membros, 1 calado, 1 não ouve agora. Mostrar membros', of)
+    await waitUntil(() => members(of)[s]?.muted !== undefined, 10_000, 's muted')
+    await ofRow.locator('.ch-nrole .ch-muted-chip', { hasText: 'calado' }).waitFor()
+    assert.equal(await ofWarn.isVisible(), true)
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, of)
+    await ofBox()
     assert.equal(await ofWarn.isVisible(), true)
     // The header settles a frame after the narrow switch: wait for it, then hold it to the two lines.
     await page.waitForFunction(id => (document.querySelector<HTMLElement>(`.ch-pane[data-channel="${id}"] .ch-head`)?.clientHeight ?? 99) < 72, of, { timeout: 5_000 }).catch(() => {})

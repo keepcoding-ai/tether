@@ -60,7 +60,8 @@ export interface Waiting { kind: 'waiting' | 'done'; at?: string }
 /** Everything the models read: the layout and this extension's data, out of the mirror. */
 export interface MenuFacts {
   panes: readonly { id: string; type: string; deskId?: string | undefined; title: string; agent: boolean }[]
-  desks: readonly { id: string; name: string }[]
+  /** `agent`: an agent desk (`ui.desks.agent`), absent on a common one. */
+  desks: readonly { id: string; name: string; agent?: boolean }[]
   paneOwner: ReadonlyMap<string, Ownership>
   paneHand: ReadonlyMap<string, Hand>
   deskOwner: ReadonlyMap<string, Ownership>
@@ -306,7 +307,7 @@ export function readFacts(ui: TetherUi): MenuFacts {
   const map = <T>(kind: 'desk' | 'pane', key: string): Map<string, T> => new Map(ui.objects.entries<T>(kind, key))
   const facts: MenuFacts = {
     panes: ui.panes.all().map(p => ({ id: p.id, type: p.type, deskId: deskOf.get(p.id), title: titleOf(ui, p), agent: p.agent !== undefined })),
-    desks: desks.map(d => ({ id: d.id, name: d.name })),
+    desks: desks.map(d => ({ id: d.id, name: d.name, ...(d.agent ? { agent: true } : {}) })),
     paneOwner: map<Ownership>('pane', OBJECT_KEYS.owner),
     paneHand: map<Hand>('pane', OBJECT_KEYS.hand),
     deskOwner: map<Ownership>('desk', OBJECT_KEYS.owner),

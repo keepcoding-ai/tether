@@ -113,7 +113,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1900, 760) })
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    await pane.locator('.ch-sub', { hasText: '2 membros' }).waitFor()
 
     // 1. the button, and the choice with nobody ticked.
     const btn = pane.locator('.ch-head [data-id="channels.reserve"]')

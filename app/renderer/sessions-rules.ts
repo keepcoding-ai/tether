@@ -5,7 +5,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { DialogSpec } from '../shared/dialog.ts'
-import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, orderedEntries, pauseAction } from './pause-rules.ts'
+import { buttonTitle as pauseButtonTitle, counter as pauseCounter, hasBatch, orderedEntries, pauseAction, stoppedAtStep } from './pause-rules.ts'
 
 export { pauseAction }
 
@@ -350,7 +350,7 @@ export function shortFolder(cwd: string): string {
   return parts.length <= 2 ? parts.join('/') || cwd : parts.slice(-2).join('/')
 }
 
-export type PopupGroupId = 'attention' | 'busy' | 'idle' | 'pause' | 'outside'
+export type PopupGroupId = 'attention' | 'busy' | 'idle' | 'stopped' | 'pause' | 'outside'
 
 export interface PopupGroup {
   id: PopupGroupId
@@ -361,21 +361,24 @@ export interface PopupGroup {
 
 const GROUP_OF: Record<Exclude<TurnState, 'ended'>, PopupGroupId> = { attention: 'attention', busy: 'busy', idle: 'idle' }
 const GROUP_TITLE: Record<PopupGroupId, string> = {
-  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', pause: 'Na pausa', outside: 'Fora da pausa',
+  attention: 'Pedem atenção', busy: 'Em andamento', idle: 'Ociosas', stopped: 'Parou na pausa', pause: 'Seguradas pela pausa', outside: 'Fora da pausa',
 }
 
 /**
  * The popup's groups from the rows (sessionRows order; ended ones are not shown here). Without a pause: attention, busy,
- * idle. With one: the batch's sessions first ("Na pausa", in the pause's order), then every other live session together
- * ("Fora da pausa"). Empty groups are left out.
+ * idle. With one: the batch's sessions first, in the pause's order: those that stopped at their own step ("Parou na pausa") and
+ * the rest it holds ("Seguradas pela pausa"); then every other live session together ("Fora da pausa"). Empty groups are left out.
  */
 export function popupGroups(rows: readonly SessionRow[], batch: PauseBatch | null | undefined): PopupGroup[] {
   const live = rows.filter(r => r.state !== 'ended')
   const out: PopupGroup[] = []
   if (hasBatch(batch)) {
-    const inBatch = orderedEntries(batch).map(e => e.slotId)
-    const member = new Set(inBatch)
-    if (inBatch.length > 0) out.push({ id: 'pause', title: GROUP_TITLE.pause, slotIds: inBatch })
+    const entries = orderedEntries(batch)
+    const member = new Set(entries.map(e => e.slotId))
+    const stopped = entries.filter(stoppedAtStep).map(e => e.slotId)
+    const held = entries.filter(e => !stoppedAtStep(e)).map(e => e.slotId)
+    if (stopped.length > 0) out.push({ id: 'stopped', title: GROUP_TITLE.stopped, slotIds: stopped })
+    if (held.length > 0) out.push({ id: 'pause', title: GROUP_TITLE.pause, slotIds: held })
     const rest = live.filter(r => !member.has(r.slotId)).map(r => r.slotId)
     if (rest.length > 0) out.push({ id: 'outside', title: GROUP_TITLE.outside, slotIds: rest })
     return out

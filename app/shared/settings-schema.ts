@@ -44,9 +44,19 @@ const EXTENSIONS_DISABLED: Json = {
   description: 'Extensões desativadas (valem a partir do próximo início do app).',
 }
 
+const USER_EXTENSIONS_ENABLED: Json = {
+  type: 'array', items: { type: 'string' }, default: [],
+  description: 'Extensões do usuário ligadas, pelo id do manifest.json (valem a partir do próximo início do app).',
+}
+
+const USER_EXTENSIONS_DIRS: Json = {
+  type: 'array', items: { type: 'string' }, default: [],
+  description: 'Pastas de extensões do usuário além de ~/.tether/extensions/*; cada uma tem manifest.json e main.ts.',
+}
+
 /** The schema of settings.json for the nodes registered now (core first, then extensions, as the registry orders them). */
 export function generateSettingsSchema(nodes: readonly ConfigurationNode[]): Json {
-  const flat: Record<string, Json> = { 'extensions.enabled': EXTENSIONS_ENABLED, 'extensions.disabled': EXTENSIONS_DISABLED }
+  const flat: Record<string, Json> = { 'extensions.enabled': EXTENSIONS_ENABLED, 'extensions.disabled': EXTENSIONS_DISABLED, 'userExtensions.enabled': USER_EXTENSIONS_ENABLED, 'userExtensions.dirs': USER_EXTENSIONS_DIRS }
   for (const node of nodes) {
     const prefix = node.prefix ?? `extensions.${node.id}`
     for (const [key, s] of Object.entries(node.properties)) {
