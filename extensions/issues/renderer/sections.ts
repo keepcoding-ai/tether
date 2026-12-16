@@ -708,8 +708,8 @@ export class Sections implements SectionsPort {
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
           if (view.word) {
             const w = make('span', 'is-w', view.word)
-            // Still to come (not waiting, approved or returned): the word says so on hover, as in the drawing.
-            if (view.state !== 'approved' && view.state !== 'waiting' && view.state !== 'returned') w.title = `${view.word}: ainda vai ser entregue`
+            // Still to come (not delivered or approved): the word says so on hover, as in the drawing.
+            if (view.state !== 'approved' && view.state !== 'delivered') w.title = `${view.word}: ainda vai ser entregue`
             out.push(w)
           }
         }

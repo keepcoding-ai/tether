@@ -214,7 +214,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     const counts = (d: IssueDocument): Array<number | undefined> => layoutOf(d).sections.filter((x) => x.key === 'needs' || x.key === 'deliv').map((x) => x.count)
     assert.equal(counts(doc)[0], 1)
     for (const kind of ['suspended', 'hibernated'] as const) {
-      const paused: IssueDocument = { ...doc, summary: { ...doc.summary, pause: { kind, by: 'x', byName: 'X', at: doc.summary.updatedAt } } }
+      const paused: IssueDocument = { ...doc, summary: { ...doc.summary, pause: { kind, by: 'x', byName: 'X', at: doc.summary.updated } } }
       assert.deepEqual(counts(paused).filter((n) => n !== 0), [], kind)
     }
   })
