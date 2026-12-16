@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { compareItemsByFuzzyScore, type FuzzyScorerCache, prepareQuery, scoreItemFuzzy } from '../../app/shared/vscode-fuzzy-scorer.ts'
 import { SearchCache, labelTiers, top } from '../../app/main/vscode-raw-search.ts'
 import { type FileEntry, fileEntry, relAccessor } from '../../app/main/file-entry.ts'
+import { rankFiles } from '../../app/main/file-index.ts'
+import { floorOf, Shard, slices } from '../../app/main/file-index-shard.ts'
 
 /** Deterministic PRNG (mulberry32): the lists are the same on every run. */
 function rng(seed: number): () => number {
@@ -83,4 +85,36 @@ test('labelTiers: other query shapes are scored whole', () => {
   // fewer label matches than N: every tier goes to top()
   const few = ['a/b/r/x.ts', 'a/b/c/r.ts', 'r/r/r/q.ts'].map(fileEntry)
   assert.equal(labelTiers(few, prepareQuery('r'), 2, relAccessor), undefined)
+})
+
+test('shards in two rounds: the tops above the floor of the summed counts merge into the one-round answer', () => {
+  // The floor must cut where a slice alone would not: fewer label matches per slice than N, enough across the slices.
+  // The reference is the merge of the shards' tops without a floor (the answer before the two rounds).
+  let cutByTheSum = 0
+  for (const [n, seed, shards, opts] of [[8000, 7, 2, {}], [12000, 42, 4, { fresh: true }]] as const) {
+    const rels = paths(n, seed)
+    const parts = slices(rels, shards).map(r => new Shard(r))
+    const plain = slices(rels, shards).map(r => new Shard(r))
+    for (const max of [100, 512]) {
+      for (const q of QUERIES) {
+        const floor = floorOf(parts.map(p => p.count(q, max, opts)), max)
+        const local = parts.map(p => (p as unknown as { counted: { marks?: { prefix: number; labels: number } } }).counted.marks)
+        if (floor > 0 && local.some(m => m && m.prefix + m.labels < max)) cutByTheSum++
+        const merged = rankFiles([], q, max, undefined, parts.flatMap(p => p.top(q, max, opts, floor).rels).map(fileEntry)).best.map(b => b.entry.rel)
+        const want = rankFiles([], q, max, undefined, plain.flatMap(p => p.top(q, max, opts).rels).map(fileEntry)).best.map(b => b.entry.rel)
+        assert.deepEqual(merged, want, `${shards} shards, max ${max}, ${JSON.stringify(opts)}, ${JSON.stringify(q)}`)
+      }
+    }
+  }
+  assert.ok(cutByTheSum >= 8, `floors cut by the sum only: ${cutByTheSum}`)
+})
+
+test('shards in two rounds: a top without its count (or for another query) filters and answers by itself', () => {
+  const entries = paths(8000, 5).map(fileEntry)
+  const [a, b] = slices(entries.map(e => e.rel), 2).map(r => new Shard(r))
+  a!.count('rea', 100)
+  b!.count('rea', 100)
+  const [c, d] = slices(entries.map(e => e.rel), 2).map(r => new Shard(r))
+  assert.deepEqual(a!.top('readme', 100).rels, c!.top('readme', 100).rels)
+  assert.deepEqual(b!.top('readme', 100).rels, d!.top('readme', 100).rels)
 })

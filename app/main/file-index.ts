@@ -9,7 +9,8 @@
 // The model is VS Code's search session (app/main/vscode-raw-search.ts): the list is read when the box opens
 // (`refresh`), every keystroke is answered from it, and it is dropped when the box closes (`close`). Nothing
 // watches the folder and nothing re-lists while the box is open: a file created meanwhile shows up the next time
-// the box opens. `pending` is true only while the first listing of the session runs.
+// the box opens. `pending` is true only while the first listing of the session runs. The scoring shards' copy of the
+// list is the exception: it outlives the session (without its cache) and is reused when the next listing is the same.
 //
 // The lists of the other projects (app/main/file-index-projects.ts) outlive the box instead: `reread` replaces one only
 // when the new one is complete, `best` ranks it, `rest` drops what the searches cached, `forget` drops the list.
@@ -238,8 +239,33 @@ interface Entry {
   usedAt: number
   /** The id the shard workers know this session's list by; 0 while they hold none. */
   sid: number
+  /** listDigest of the list the shards hold under `sid`: a closed session's list stays there for the next one. */
+  digest: string | undefined
   /** Why the last listing failed (cleared by the next one that succeeds). */
   error: string | undefined
+}
+
+/**
+ * A fingerprint of a list as a set of paths (rg lists in parallel: the order changes from one listing to the next, and
+ * the shards' answer does not depend on it): the count and, per path, two 32-bit hashes (FNV-1a and a multiply-xorshift
+ * one) summed separately. The shards' copy is reused only for a list with the same fingerprint.
+ */
+export function listDigest(rels: readonly string[]): string {
+  let a = 0
+  let b = 0
+  for (const r of rels) {
+    let h1 = 0x811c9dc5
+    let h2 = 0x9e3779b9 ^ r.length
+    for (let i = 0; i < r.length; i++) {
+      const c = r.charCodeAt(i)
+      h1 = Math.imul(h1 ^ c, 0x01000193)
+      h2 = Math.imul(h2 ^ c, 0x5bd1e995)
+      h2 ^= h2 >>> 15
+    }
+    a = (a + (h1 >>> 0)) % 0x100000000
+    b = (b + (h2 >>> 0)) % 0x100000000
+  }
+  return `${rels.length}:${a.toString(16)}:${b.toString(16)}`
 }
 
 /** A list shorter than this is scored in the one worker: cutting it up would cost more than it saves. */
@@ -271,6 +297,7 @@ export class FileIndex {
   private dropShards(e: Entry): void {
     if (e.sid) this.pool?.drop(e.sid)
     e.sid = 0
+    e.digest = undefined
   }
 
   private key(root: string): string {
@@ -281,7 +308,7 @@ export class FileIndex {
     const key = this.key(root)
     let e = this.entries.get(key)
     if (!e) {
-      e = { root, files: [], source: undefined, truncated: false, listMs: undefined, version: 0, building: undefined, generation: 0, abort: undefined, cache: new SearchCache<FileEntry>(), usedAt: 0, sid: 0, error: undefined }
+      e = { root, files: [], source: undefined, truncated: false, listMs: undefined, version: 0, building: undefined, generation: 0, abort: undefined, cache: new SearchCache<FileEntry>(), usedAt: 0, sid: 0, digest: undefined, error: undefined }
       this.entries.set(key, e)
       this.evict()
     }
@@ -297,9 +324,14 @@ export class FileIndex {
     this.entries.delete(oldest[0])
   }
 
-  /** The session's list and cache are dropped (rawSearchService.clearCache); a listing still running is killed. */
-  private reset(e: Entry): void {
-    this.dropShards(e)
+  /**
+   * The session's list and cache are dropped (rawSearchService.clearCache); a listing still running is killed. With
+   * `keepShards` the shards keep their copy of the list (only their search cache goes): the next session reuses it
+   * when its listing reads the same paths, instead of sending and rebuilding the whole list.
+   */
+  private reset(e: Entry, keepShards = false): void {
+    if (keepShards && e.sid) this.pool?.rest(e.sid)
+    else this.dropShards(e)
     e.generation++
     e.abort?.abort()
     e.abort = undefined
@@ -331,10 +363,15 @@ export class FileIndex {
       e.source = list.source
       e.truncated = list.truncated
       e.listMs = list.ms
-      this.dropShards(e)
       e.version++
       e.cache = new SearchCache<FileEntry>()
       e.error = undefined
+      // The shards get the list as soon as it is read, so the first keystroke does not wait for the copy; the same
+      // list as the one they kept from the previous session is not sent again.
+      if (this.sharded(e)) {
+        const digest = listDigest(list.files)
+        if (e.digest !== digest) { this.dropShards(e); this.loadShards(e, digest) }
+      } else this.dropShards(e)
     }, err => {
       if (e.generation !== generation) return
       e.error = err instanceof Error ? err.message : String(err)
@@ -348,14 +385,19 @@ export class FileIndex {
     const e = this.entry(root)
     this.pool?.warm()
     if (e.building && e.version === 0) return // the listing of this session is already running
-    this.reset(e)
+    this.reset(e, true)
     void this.build(e)
   }
 
-  /** The box closed: the session's list and cache go (VS Code's clearCache). */
+  /**
+   * The box closed: the session's list and cache go (VS Code's clearCache). The shards keep the list of the last
+   * session closed (one root's at most: an earlier closed one is dropped), for the next opening.
+   */
   close(root: string): void {
     const e = this.entries.get(this.key(root))
-    if (e) this.reset(e)
+    if (!e) return
+    for (const o of this.entries.values()) if (o !== e && o.version === 0 && !o.building) this.dropShards(o)
+    this.reset(e, true)
   }
 
   /**
@@ -390,10 +432,12 @@ export class FileIndex {
     return this.pool !== undefined && !this.pool.broken && e.files.length >= (this.opts.parallelMin ?? PARALLEL_MIN_FILES)
   }
 
-  private loadShards(e: Entry): void {
+  private loadShards(e: Entry, digest?: string): void {
     if (e.sid) return
     e.sid = this.nextSid++
-    this.pool!.load(e.sid, e.files.map(f => f.rel))
+    const rels = e.files.map(f => f.rel)
+    e.digest = digest ?? listDigest(rels)
+    this.pool!.load(e.sid, rels)
   }
 
   /**
