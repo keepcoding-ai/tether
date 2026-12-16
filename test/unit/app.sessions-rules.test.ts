@@ -279,6 +279,13 @@ describe('popup: groups and previews', () => {
     assert.deepEqual(popupGroups(rowsOf([mk('p0'), mk('p1')]), batch).map(x => x.id), ['pause'])
   })
 
+  test('with a pause: who stopped at its own step apart from who the pause holds (#46)', () => {
+    const batch = batchOf('stopped', 'preparing', 'stopped')
+    ;(batch.entries[0] as { history: unknown[] }).history = [{ state: 'listening', at: ago(MIN) }, { state: 'stopped', at: ago(MIN) }]
+    const g = popupGroups(rowsOf([mk('p0'), mk('p1', { turn: 'busy' }), mk('p2')]), batch)
+    assert.deepEqual(g.map(x => [x.title, x.slotIds]), [['Parou na pausa', ['p0']], ['Seguradas pela pausa', ['p1', 'p2']]])
+  })
+
   test('selection stays while the session is listed, else the first row', () => {
     const g = popupGroups(rowsOf(mixed), null)
     assert.equal(resolvePopupSelection(g, 'b2'), 'b2')

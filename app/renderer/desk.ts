@@ -635,6 +635,11 @@ export class Desk {
   }
 
   get frameIds(): string[] { return this.grid.panels.map(p => p.id) }
+  /** Draws the empty frames' placeholder again: dockview keeps the watermark it made, and what this desk shows empty may change after it was born. */
+  repaintEmpty(): void {
+    const createWatermarkComponent = this.host.dockviewOptions().createWatermarkComponent
+    for (const f of this.frames.values()) f.dock.updateOptions({ createWatermarkComponent })
+  }
   /** The desk's own element (`.desk`): the builder's pill measures the boards against it. */
   get element(): HTMLElement { return this.container }
 

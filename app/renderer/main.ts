@@ -46,7 +46,7 @@ import { attentionLines, BadgeBoard, effectiveAttention, routedAttention, SealBo
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
 import { deskTokens, deskTokensOf, readDeskColor, SPECIAL_DESK_COLOR, specialDeskTokens, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
-import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
+import { cleanDeskName, cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { drawerView, type DrawerView } from './drawer.ts'
 import { ActiveDrawer, drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, popupKeyLabel, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
@@ -56,6 +56,7 @@ import { FramesPad } from './frames-pad.ts'
 import { countAttention, escAction } from './drawer-rules.ts'
 import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
+import { pauseBand, pauseTabMark } from './pause-rules.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
 import { closedSessionsOf, closedSignature, type ClosedSession } from './closed-sessions-rules.ts'
 import { setSelectMenu, type SelectMenu } from './select-button.ts'
@@ -81,7 +82,7 @@ import { endedLabel, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
-import { emptyDeskView, renderEmptyDeskView } from './empty-desk-view.ts'
+import { emptyDeskView, renderEmptyDeskView, setOwnEmptyState } from './empty-desk-view.ts'
 import { popupEscCloses, type PopupEscInput } from './special-desk-rules.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
 import { BRAND } from '../shared/brand.ts'
@@ -335,6 +336,8 @@ const statusRegistry = new StatusRegistry()
 const systemDeskRegistry = new SystemDeskRegistry()
 /** The empty state an extension drew for its system desk (`systemDesks.setEmptyState`), by desk id. */
 const systemDeskEmpty = new Map<string, () => HTMLElement>()
+/** Draws a mounted desk's empty frames again (its own empty state came or went after the desk was born); none before setupDock. */
+const repaintEmptyDesk = (deskId: string): void => { (desks as DeskSet | undefined)?.desk(deskId)?.repaintEmpty() }
 /** The "new tab" an extension gave its system desk's "+" and Ctrl+Shift+T (`systemDesks.setNewTab`), by desk id. */
 const systemDeskNewTab = new Map<string, () => void>()
 /** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
@@ -517,7 +520,7 @@ function commandContext(): CommandContext {
   const pad = sidebars?.current()
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
-    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.desks.length, drawerOpen: drawer.isOpen, peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
+    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
     pads: padRegistry.all().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
@@ -848,7 +851,7 @@ function setupDock(): void {
   const bar = $('toolbar')
   strip = new DeskSwitch($('desk-switch'), bar, [bar.querySelector<HTMLElement>('.tb-left')!, bar.querySelector<HTMLElement>('.tb-right')!], {
     switchTo: id => desks.switchTo(id),
-    create: () => { createBlankDesk('after', desks.desks.at(-1)?.id) },
+    create: () => { createBlankDesk('after', desks.commonDesks.at(-1)?.id) },
     rename: (id, name) => desks.rename(id, name),
     recolor: (id, color) => desks.recolor(id, color),
     menu: (id, x, y) => showDeskMenu(id, x, y),
@@ -921,6 +924,8 @@ function setupDock(): void {
     onPopupBack: () => { closePopupDesk() },
     popupCloseIcon: () => icon('x'),
     popupKey: id => {
+      // An agent desk has no command of its own in the core: no chip.
+      if (desks.isAgent(id)) return ''
       const n = desks.isDrawer(id) ? drawerNumberOf(id) : undefined
       const command = n !== undefined ? drawerToggleCommand(n) : `desk.system.${id}`
       return popupKeyLabel(ownKeysOf(keyTable().bindings, keyDefaults(), command).map(b => keysLabel(b.keys)), shortcutHint(command))
@@ -1543,7 +1548,8 @@ function fixedPills(): PillTarget[] {
  * A desk among them with no main pane is never a place to go back to (return-place-rules.ts isDeskTarget).
  */
 function toggleTargets(): PillTarget[] {
-  return [...desks.drawerDesks.map((d): PillTarget => ({ kind: 'desk', id: d.id })), ...fixedPills()]
+  // The agent desks toggle as a drawer does: a desk with no main pane, never a place to go back to.
+  return [...desks.drawerDesks.map((d): PillTarget => ({ kind: 'desk', id: d.id })), ...desks.agentDesks.map((d): PillTarget => ({ kind: 'desk', id: d.id })), ...fixedPills()]
 }
 
 /**
@@ -1563,7 +1569,7 @@ function placeNow(): Place {
   const deskPane = desks.activePanel?.id
   const desk = desks.activeDeskId
   return {
-    desk, index: desks.desks.findIndex(d => d.id === desk),
+    desk, index: desks.commonDesks.findIndex(d => d.id === desk),
     ...(pane !== undefined ? { pane } : {}), ...(deskPane !== undefined ? { deskPane } : {}),
   }
 }
@@ -1605,7 +1611,7 @@ function toggleTarget(id: string): void {
   clearTimeout(placeTimer)
   placeTimer = undefined
   const step = toggleStep(returnPlaces, target, targets, { ...(layoutRestored ? { now: placeNow() } : {}), limit: desks.allDeskIds.length, inFront: targetInFront(target, targets), world: {
-    queue: desks.desks, system: [...desks.systemDesks, ...desks.drawerDesks].map(d => d.id), returnDesk: desks.returnDeskId,
+    queue: desks.commonDesks, system: [...desks.systemDesks, ...desks.drawerDesks].map(d => d.id), returnDesk: desks.returnDeskId,
     panes: desk => desks.desk(desk)?.panels.map(p => p.id) ?? [],
     active: desk => desks.desk(desk)?.activePanel?.id,
     inPad: (pane, desk, deskPane) => {
@@ -1712,12 +1718,13 @@ const pushActiveDesk = activeDeskSender(desk => window.tether.setActiveDesk(desk
 
 function renderStrip(): void {
   if (!strip || !desks) return
-  strip.render(desks.desks, desks.activeDeskId, deskMarkOf)
+  // The capsule's segments are the common desks: an agent desk opens from its own button (ui.desks.agent), as a drawer does.
+  strip.render(desks.commonDesks, desks.activeDeskId, deskMarkOf)
   renderSystemPills()
-  const active = desks.desks.find(d => d.id === desks.activeDeskId)
+  const active = desks.commonDesks.find(d => d.id === desks.activeDeskId)
   // On the workbench: the line spans the window (over the side bars) and the pads' frames take the colour for the F6 outline.
-  // A system desk showing tints the line with its own colour, not with the last queue desk's.
-  const tinted = active ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === desks.activeDeskId)
+  // A system desk showing tints the line with its own colour, not with the last queue desk's; an agent desk, the special grey.
+  const tinted = active ?? [...desks.systemDesks, ...desks.drawerDesks, ...desks.agentDesks].find(d => d.id === desks.activeDeskId)
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
   const line = tinted ? deskTokensOf(tinted, !active).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
@@ -1775,7 +1782,8 @@ function isLiveSlot(s: SlotState): boolean {
  * itself is saved, and a pane that would still lose something keeps the desk open ('unsaved').
  */
 async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<'unsaved' | undefined> {
-  if (desks.desks.length <= 1 || desks.isSystem(id)) return
+  // The last common desk never closes; an agent desk does not count, and always may.
+  if (desks.isSystem(id) || !desks.desk(id) || (!desks.isAgent(id) && desks.commonDesks.length <= 1)) return
   // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
   const deskPads = [...framePads].filter(p => p.deskId === id)
   // The pads of the desk's panels stay with their panels (which move with the desk, or close with it): they only join the question.
@@ -1838,10 +1846,15 @@ async function carryDesk(id: string, neighbour: string, pads: readonly FramesPad
  */
 async function hibernateDesk(id: string, ask = true): Promise<void> {
   if (desks.isSystem(id)) return
-  const awake = desks.desks.filter(d => !d.asleep)
-  if (awake.length <= 1 || !awake.some(d => d.id === id)) return
+  const agent = desks.isAgent(id)
+  // The last awake common desk never sleeps; an agent desk does not count, and always may.
+  const awake = desks.commonDesks.filter(d => !d.asleep)
+  const info = desks.desks.find(d => d.id === id)
+  if (!info || info.asleep || (!agent && awake.length <= 1)) return
   await hibernatePanes(deskPanes(id).map(p => p.id), `da mesa "${deskName(id)}"`, () => {
-    if (desks.activeDeskId === id) {
+    // An open agent desk closes: the person goes back to the desk below.
+    if (desks.activeDeskId === id && agent) closePopupDesk()
+    else if (desks.activeDeskId === id) {
       const i = awake.findIndex(d => d.id === id)
       desks.switchTo((awake[i + 1] ?? awake[i - 1])!.id)
     }
@@ -1906,8 +1919,10 @@ async function hibernateDeskFor(id: string, spare: readonly string[]): Promise<{
     await hibernatePanes(targets, `da mesa "${deskName(id)}"`, () => { for (const t of targets) deskSleptPanes.add(t) }, false)
     return { state: 'partial', panes: targets }
   }
-  if (desks.desks.filter(d => !d.asleep).length <= 1) return { state: 'last-desk', panes: [] }
-  if (desks.activeDeskId === id) return { state: 'in-view', panes: [] }
+  // An agent desk never is the last desk, and an open one closes (hibernateDesk): only a common desk in view stays awake.
+  const agent = desks.isAgent(id)
+  if (!agent && desks.commonDesks.filter(d => !d.asleep).length <= 1) return { state: 'last-desk', panes: [] }
+  if (!agent && desks.activeDeskId === id) return { state: 'in-view', panes: [] }
   await hibernateDesk(id, false)
   return { state: 'asleep', panes: targets }
 }
@@ -1956,26 +1971,31 @@ function showDeskMenu(id: string, x: number, y: number, opener?: HTMLElement, op
  * without bringing it forward (manager-menu-rules.ts). `at`: where "Cor…" opens.
  */
 function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: ManagerMenuOptions): MenuEntry[] {
-  const index = desks.desks.findIndex(d => d.id === id)
+  // Positions are the capsule's (the common desks); an agent desk has none, so no "Mover" rows (index -1, count 0).
+  const agent = desks.isAgent(id)
+  const row = desks.commonDesks
+  const index = agent ? -1 : row.findIndex(d => d.id === id)
+  const count = agent ? 0 : row.length
+  const info = desks.desks.find(d => d.id === id)
   const stay = opts ? { stay: true } : undefined
   const items: MenuItem[] = [
     { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => strip.startRename(id) },
-    { id: 'desk.color', icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, desks.desks[index]?.color ?? 'blue', p.x, p.y) } },
+    { id: 'desk.color', icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, info?.color ?? 'blue', p.x, p.y) } },
     { id: 'desk.new-before', icon: 'arrow-line-left', label: 'Nova mesa antes', run: () => { createBlankDesk('before', id, stay) } },
     { id: 'desk.new', icon: 'arrow-line-right', label: 'Nova mesa depois', run: () => { createBlankDesk('after', id, stay) } },
   ]
   if (index > 0) items.push({ id: 'desk.move-left', icon: 'arrow-line-left', label: 'Mover para a esquerda', run: () => desks.move(id, index - 1) })
-  if (index < desks.desks.length - 1) items.push({ id: 'desk.move-right', icon: 'arrow-line-right', label: 'Mover para a direita', run: () => desks.move(id, index + 1) })
+  if (index >= 0 && index < count - 1) items.push({ id: 'desk.move-right', icon: 'arrow-line-right', label: 'Mover para a direita', run: () => desks.move(id, index + 1) })
   if (index > 1) items.push({ id: 'desk.move-first', icon: 'arrow-line-left', label: 'Mover para o início', run: () => desks.move(id, 0) })
-  if (index < desks.desks.length - 2) items.push({ id: 'desk.move-last', icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, desks.desks.length - 1) })
-  if (!desks.desks[index]?.asleep && desks.desks.filter(d => !d.asleep).length > 1) items.push({ id: 'desk.hibernate', icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
-  if (desks.desks.length > 1) items.push({ id: 'desk.close', icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
+  if (index >= 0 && index < count - 2) items.push({ id: 'desk.move-last', icon: 'arrow-line-right', label: 'Mover para o fim', run: () => desks.move(id, count - 1) })
+  if (!info?.asleep && (agent || row.filter(d => !d.asleep).length > 1)) items.push({ id: 'desk.hibernate', icon: 'moon', label: 'Hibernar mesa', run: () => { void hibernateDesk(id) } })
+  if (agent || row.length > 1) items.push({ id: 'desk.close', icon: 'x', label: 'Fechar mesa…', danger: true, run: () => { void closeDesk(id) } })
   if (!opts) return withDeskMenuGroup<MenuEntry>(items, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, DESK_MENU_ANCHORS)
   const rename = opts.rename
   const managed = managerDeskItems<MenuEntry>(items, {
     place: children => ({ id: 'desk.place', icon: 'arrows-left-right', label: DESK_PLACE_LABEL, run: () => {}, children }),
     ...(rename ? { rename: { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => rename() } } : {}),
-    ...(desks.desks[index]?.asleep ? { wake: { id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
+    ...(info?.asleep ? { wake: { id: 'desk.wake', icon: 'sun', label: WAKE_DESK_LABEL, run: () => { wakeDesk(id, undefined, opts.onWake) } } } : {}),
   }, itemOfEntry)
   const grouped = withDeskMenuGroup<MenuEntry>(managed, fromExtMenu(door.deskMenuItems(id)), SEP, idOfEntry, ['desk.hibernate', 'desk.wake', 'desk.close'])
   const go: MenuItem | undefined = opts.goLast ? { id: 'desk.go', icon: 'arrow-right', label: GO_DESK_LABEL, pin: 'primary', run: () => { revealDesk(id) } } : undefined
@@ -1991,7 +2011,8 @@ function focusedPoint(): { x: number; y: number } {
 
 /** "Ir até a mesa": a queue desk comes forward (a sleeping one wakes), a system desk or the drawer opens. */
 function revealDesk(id: string): boolean {
-  if (desks.isSystem(id)) { if (desks.activeDeskId !== id) { notePlace(); enterSystemDesk(id) } return true }
+  // An agent desk opens over the desk the person is on, as a drawer does (a sleeping one wakes on the way in).
+  if (desks.isSystem(id) || desks.isAgent(id)) { if (desks.activeDeskId !== id) { notePlace(); enterSystemDesk(id) } return true }
   const desk = desks.desks.find(d => d.id === id)
   if (!desk) return false
   desks.switchTo(id) // onSwitch wakes a sleeping desk, as a click on its moon entry does
@@ -2011,7 +2032,7 @@ function renameDeskTo(id: string, name: string): boolean {
 function deskViews(): DeskView[] {
   return desks.desks.map(d => {
     const padPanes = [...framePads].filter(p => p.deskId === d.id || (p.panelId !== undefined && desks.deskOf(p.panelId) === d.id)).flatMap(p => p.desk.panels.map(x => x.id))
-    return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, panes: [...(desks.desk(d.id)?.panels ?? []).map(p => p.id), ...padPanes] }
+    return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, ...(d.agent ? { agent: true } : {}), panes: [...(desks.desk(d.id)?.panels ?? []).map(p => p.id), ...padPanes] }
   })
 }
 
@@ -3633,7 +3654,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       break
     case 'profiles': setProfiles(ev.profiles, undefined); break
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
-    case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
+    case 'pause': setPause(ev.batch); break
     case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
     case 'object': door.objectEvent(ev); break
@@ -3870,6 +3891,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   startErrors.clear()
   void syncHabits()
   void procsStore.refresh(layoutRestored)
+  void readPause()
   await refreshSlots()
   if (!layoutRestored) {
     await restoreLayout()
@@ -4070,6 +4092,61 @@ function startSuspendSweep(): void {
 }
 
 let pauseBatch: PauseBatch | null = null
+
+/**
+ * The pause is the tetherd's (it keeps it in pause.json across restarts): the window asks for it at each connection and follows its
+ * `pause` event, so a reopened app shows it paused. The screen never keeps it on its own.
+ */
+async function readPause(): Promise<void> {
+  const r = await window.tether.request({ t: 'pause-get' })
+  if (r.t !== 'error') setPause((r as { pause?: PauseBatch | null }).pause ?? null)
+}
+
+function setPause(batch: PauseBatch | null): void {
+  pauseBatch = batch && batch.state !== 'closed' ? batch : null
+  refreshSessions()
+  refreshSessionsDialog()
+  quickMenu?.onPauseChanged()
+  paintPauseBand()
+  for (const t of paneTabs.values()) t.refresh()
+}
+
+/** The band at the top of the window while a pause is on: what it holds, "Retomar" and "Ver quem parou". */
+function paintPauseBand(): void {
+  const band = $('pause-band')
+  const view = pauseBand(pauseBatch)
+  band.hidden = view === undefined
+  document.body.classList.toggle('tether-paused', view !== undefined)
+  if (!view) { band.replaceChildren(); return }
+  const words = document.createElement('div')
+  words.className = 'pb-words'
+  const title = document.createElement('strong')
+  title.textContent = view.title
+  const text = document.createElement('span')
+  text.textContent = view.text
+  words.append(title, text)
+  const resume = document.createElement('button')
+  resume.type = 'button'
+  resume.className = 'pb-resume'
+  resume.textContent = 'Retomar'
+  resume.disabled = view.busy
+  resume.title = view.act === 'resume' ? 'Retomar as guias que pararam' : 'Encerrar a pausa: as guias voltam a receber'
+  resume.addEventListener('click', () => {
+    resume.disabled = true
+    void window.tether.request({ t: view.act === 'resume' ? 'pause-resume' : 'pause-cancel' }).then(r => {
+      if (r.t === 'error') { resume.disabled = false; console.warn(`tether: retomar recusado (${r.message})`) }
+    })
+  })
+  const who = document.createElement('button')
+  who.type = 'button'
+  who.className = 'pb-who'
+  who.textContent = 'Ver quem parou'
+  who.addEventListener('click', () => openPauseDialog())
+  const mark = document.createElement('span')
+  mark.className = 'pb-icon'
+  mark.append(icon('pause-circle'))
+  band.replaceChildren(mark, words, resume, who)
+}
 /** The background processes (tether proc): the core keeps the list, the processes extension draws it (TetherUi.procs). */
 const procsStore = new ProcsStore(body => window.tether.request(body))
 let sessionsMenu: SessionsMenu | undefined
@@ -4162,6 +4239,9 @@ function setupSessionsMenu(): void {
     openPause: openPauseDialog,
     slotOf: id => slots.get(id),
     profileExtensions: profileExtensionsOf,
+    pause: () => pauseBatch,
+    titleOf: id => { const s = slots.get(id); return s ? panelTitle(s) : undefined },
+    placeOf: id => placeOf(id),
   })
 }
 
@@ -5666,6 +5746,18 @@ async function createItemOn(spec: { deskId: string; itemId: string; cwd: string;
 }
 
 /** A new queue desk that the person does not switch to (TetherUi.desks.create): one blank frame, named and coloured when asked. */
+/**
+ * A new agent desk (ext-api AgentDesks.create): empty, marked, after the last desk and not brought forward; it opens later
+ * over the desk the person is on. Named "Mesa de <agent>".
+ */
+function createAgentDesk(agentName: string): string {
+  const name = cleanDeskName(`Mesa de ${agentName}`) ?? 'Mesa de agente'
+  const id = desks.create('after', desks.desks.at(-1)?.id, { activate: false, agent: true, name })
+  scheduleSave()
+  renderStrip()
+  return id
+}
+
 function createDeskStaying(spec?: { after?: string; name?: string; color?: string }): string {
   // An unknown `after` (or a system desk in view) appends it at the end of the queue.
   const id = createBlankDesk('after', spec?.after ?? desks.activeDeskId, { stay: true })
@@ -6478,15 +6570,16 @@ const commandHost: CommandHost = {
   },
   closePane: id => { void closePanel(id) },
   createDesk: side => { createBlankDesk(side) },
-  cycleDesk: step => desks.switchTo(cycleDesk(desks.desks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
+  // Positions and the cycle are the capsule's (the common desks); from a system desk or an agent desk, they start at the way back.
+  cycleDesk: step => desks.switchTo(cycleDesk(desks.commonDesks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) || desks.isAgent(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
   moveActiveDesk: where => {
-    const last = desks.desks.length - 1
-    const at = desks.desks.findIndex(d => d.id === desks.activeDeskId)
+    const last = desks.commonDesks.length - 1
+    const at = desks.commonDesks.findIndex(d => d.id === desks.activeDeskId)
     if (at < 0) return
     const to = where === 'left' ? at - 1 : where === 'right' ? at + 1 : where === 'first' ? 0 : last
     if (to !== at && to >= 0 && to <= last) desks.move(desks.activeDeskId, to)
   },
-  goToDesk: position => { const id = deskAt(desks.desks, position); if (id) desks.switchTo(id) },
+  goToDesk: position => { const id = deskAt(desks.commonDesks, position); if (id) desks.switchTo(id) },
   toggleBuilder: () => { if (isBuilder()) leaveBuilder(); else setBuilder(true) },
   deskActions: () => { if (desks.isSystem(desks.activeDeskId)) return; const r = document.querySelector('#desk-switch .seg.on')?.getBoundingClientRect(); showDeskMenu(desks.activeDeskId, r?.left ?? 200, (r?.bottom ?? 40) + 4) },
   closeDesk: () => { if (!desks.isSystem(desks.activeDeskId)) void closeDesk(desks.activeDeskId) },
@@ -7503,7 +7596,7 @@ function registerCorePaneTypes(): void {
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
     work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
-      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id) }),
+      stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id), pause: pauseTabMark(pauseBatch, id) }),
       close: id => { void closePanel(id) },
       rename: (id, name) => { void renameSlot(id, name) },
     }),
@@ -7815,10 +7908,26 @@ function activateRendererExtensions(): void {
         },
         close: async (deskId, opts) => {
           if (!desks.desks.some(d => d.id === deskId)) return 'no-desk'
-          if (desks.desks.length <= 1) return 'last-desk'
+          if (!desks.isAgent(deskId) && desks.commonDesks.length <= 1) return 'last-desk'
           if (desks.activeDeskId === deskId) return 'in-view'
           if ((await closeDesk(deskId, opts.panes)) === 'unsaved') return 'unsaved'
           return desks.desks.some(d => d.id === deskId) ? 'refused' : 'closed'
+        },
+        agent: {
+          create: spec => createAgentDesk(spec.agentName),
+          toggle: deskId => { if (!desks.isAgent(deskId)) return false; toggleTarget(deskId); return true },
+          setMarked: (deskId, marked) => desks.setAgent(deskId, marked),
+          openId: () => desks.openAgentDeskId,
+          lastId: () => desks.lastAgentDeskId,
+          setIcon: (deskId, glyph) => desks.setPopupIcon(deskId, glyph),
+          setEmptyState: (deskId, draw) => {
+            if (!desks.isAgent(deskId)) throw new Error(`não é uma mesa de agente: ${deskId}`)
+            return add(toDisposable(setOwnEmptyState(systemDeskEmpty, deskId, draw, repaintEmptyDesk)))
+          },
+          mount: element => {
+            $('agent-desk-slot').append(element)
+            return add(toDisposable(() => { element.remove() }))
+          },
         },
       },
       create: {
@@ -8057,8 +8166,7 @@ function activateRendererExtensions(): void {
         toggle: deskId => { ownSystemDesk(deskId); desks.toggleSystem(deskId) },
         setEmptyState: (deskId, draw) => {
           ownSystemDesk(deskId)
-          systemDeskEmpty.set(deskId, draw)
-          return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+          return add(toDisposable(setOwnEmptyState(systemDeskEmpty, deskId, draw, repaintEmptyDesk)))
         },
         setNewTab: (deskId, run) => {
           ownSystemDesk(deskId)

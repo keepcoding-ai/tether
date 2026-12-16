@@ -685,3 +685,16 @@ export function popGroups(list: readonly ChannelSummary[], marksOf: (id: string)
 
 /** The popover's rows, all groups flattened in the rule's order (folding is a matter of the screen, not of the rows). */
 export const popRows = (list: readonly ChannelSummary[], marksOf: (id: string) => MarksOf): PopRow[] => popGroups(list, marksOf).flatMap(g => g.rows)
+
+/** The person's speech while the tether's pause holds whom it is said to (#46): kept by the tether, it reaches them when she resumes. */
+export const HELD_TEXT = { mark: 'guardada', tip: 'O tether está pausado: esta fala fica guardada e chega quando você retomar' } as const
+
+/**
+ * A speech of the person is "guardada" while the pause that holds one of whom it is said to (everyone, or those of `to`) began
+ * before it: read from the tetherd (the members' `pausedSince`), so it holds after a restart and goes when the pause lets go.
+ */
+export function heldSpeech(r: Pick<SayRow, 'mine' | 'at' | 'to'>, members: readonly Pick<MemberInfo, 'name' | 'pausedSince'>[]): boolean {
+  if (!r.mine) return false
+  const at = Date.parse(r.at)
+  return members.some(m => m.pausedSince !== undefined && (r.to.length === 0 || r.to.some(t => t.name === m.name)) && at >= Date.parse(m.pausedSince))
+}
