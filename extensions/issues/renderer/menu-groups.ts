@@ -88,6 +88,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.pad-tab': 'pad-row',
   'issues.pad-new': 'pad',
   'issues.pad-wf-new': 'pad',
+  'issues.pad-fold-all': 'pad-fold',
   'issues.pad-wf-rename': 'pad-wf',
   'issues.pad-wf-duplicate': 'pad-wf',
   'issues.pad-wf-remove': 'pad-wf',
@@ -120,6 +121,7 @@ export const ROW_FAMILIES: readonly (readonly [prefix: string, group: string])[]
   ['issues.desk-to-', 'desk'],
   ['issues.pad-by-', 'pad'],
   ['issues.pad-order-', 'pad'],
+  ['issues.pad-filter-', 'pad-filter'],
 ]
 
 /** The group of a row id, or undefined when the table does not know it. */
