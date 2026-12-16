@@ -42,7 +42,7 @@ describe('linkAgent', () => {
     const row = new FNode('div'); const box = new FNode('span'); row.append(box)
     let rowClicks = 0
     row.addEventListener('click', () => { rowClicks++ })
-    assert.equal(linkAgent(box, 'ana', 'Ana', deps), 'link')
+    assert.equal(linkAgent(box as unknown as HTMLElement, 'ana', 'Ana', deps), 'link')
     assert.equal(box.title, agentLinkTitle('Ana'))
     assert.equal(box.title, 'Ir para a guia de Ana')
     assert.ok(box.classList.contains('is-agent-link'))
@@ -56,7 +56,7 @@ describe('linkAgent', () => {
   test('Enter and Space follow it, other keys do not', () => {
     const { deps, focused } = rig()
     const box = new FNode('span')
-    linkAgent(box, 'ana', 'Ana', deps)
+    linkAgent(box as unknown as HTMLElement, 'ana', 'Ana', deps)
     const enter = press(box, 'keydown', { key: 'Enter' })
     assert.equal(enter.ev.defaultPrevented, true)
     press(box, 'keydown', { key: ' ' })
@@ -66,7 +66,7 @@ describe('linkAgent', () => {
   test('the person keeps her badge as it is', () => {
     const { deps, focused } = rig()
     const box = new FNode('span'); box.title = 'você'
-    assert.equal(linkAgent(box, USER, 'você', deps), 'person')
+    assert.equal(linkAgent(box as unknown as HTMLElement, USER, 'você', deps), 'person')
     assert.equal(box.title, 'você')
     assert.equal(box.getAttribute('tabindex'), null)
     assert.deepEqual(box.listening, {})
@@ -76,7 +76,7 @@ describe('linkAgent', () => {
   test('a gone agent: no link, the title says so', () => {
     const { deps, focused } = rig()
     const box = new FNode('span')
-    assert.equal(linkAgent(box, 'dead', 'Dina', deps), 'gone')
+    assert.equal(linkAgent(box as unknown as HTMLElement, 'dead', 'Dina', deps), 'gone')
     assert.equal(box.title, AGENT_GONE_TITLE)
     assert.equal(box.title, 'não está mais aberto')
     assert.equal(box.getAttribute('tabindex'), null)
@@ -97,7 +97,7 @@ describe('waking', () => {
       wake: (d) => new Promise<void>((r) => { order.push(`wake ${d}`); release = r }),
     }
     const box = new FNode('span')
-    linkAgent(box, 'ana', 'Ana', deps)
+    linkAgent(box as unknown as HTMLElement, 'ana', 'Ana', deps)
     press(box, 'click')
     assert.deepEqual(order, ['wake d1'])
     release()

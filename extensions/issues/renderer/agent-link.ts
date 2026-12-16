@@ -37,14 +37,8 @@ export function agentLinkKind(slot: string, deps: Pick<AgentLinkDeps, 'get'>): A
 export const agentLinkTitle = (name: string): string => `Ir para a guia de ${name}`
 export const AGENT_GONE_TITLE = 'não está mais aberto'
 
-/** Minimal slice of an element the wiring needs (a real element or the tests' fake). */
-interface LinkBox {
-  title: string
-  classList: { add(c: string): void }
-  setAttribute(k: string, v: string): void
-  addEventListener(type: string, fn: (e: never) => void): void
-}
-interface LinkEvent { key?: string; preventDefault(): void; stopPropagation(): void }
+/** The slice of an element the wiring needs (a real element, or the tests' fake cast to one). */
+type LinkBox = Pick<HTMLElement, 'title' | 'classList' | 'setAttribute' | 'addEventListener'>
 
 /** Turns a badge into a link to the agent's tab, or marks it as gone; the person's badge is left as it is. Returns what was done. */
 export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentLinkDeps): AgentLinkKind {
@@ -55,9 +49,9 @@ export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentL
   box.classList.add('is-agent-link')
   box.setAttribute('role', 'link')
   box.setAttribute('tabindex', '0')
-  const go = (e: LinkEvent): void => { e.stopPropagation(); e.preventDefault(); void goToAgent(slot, deps) }
-  box.addEventListener('click', go as (e: never) => void)
-  box.addEventListener('keydown', ((e: LinkEvent) => { if (e.key === 'Enter' || e.key === ' ') go(e) }) as (e: never) => void)
+  const go = (e: Event): void => { e.stopPropagation(); e.preventDefault(); void goToAgent(slot, deps) }
+  box.addEventListener('click', go)
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e) })
   return kind
 }
 
