@@ -13,6 +13,12 @@ export const CLOSE_PANE_EVENT = 'close-pane'
 export const MOVE_PANE_EVENT = 'move-pane'
 /** The request the app answers every one of them with. */
 export const HIBERNATED_REQUEST = 'hibernated'
+/**
+ * The person's "Retomar" of an agent desk (renderer/agent-desk.ts asks, daemon/agent-desks.ts does it): the suspended panes
+ * `{ panes }` start again, each resuming its session. The renderer cannot start a slot; the daemon's `slots.awake` does.
+ */
+export const RESUME_PANES_REQUEST = 'resume-panes'
+export interface ResumePanesArgs { panes: string[] }
 
 /** A pane: put to sleep, asleep already, or no pane of that slot in the window. */
 export type SleepAnswer = 'asleep' | 'already' | 'no-pane'

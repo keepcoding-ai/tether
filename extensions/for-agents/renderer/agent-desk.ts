@@ -3,16 +3,19 @@
 // de X" once it has one), the dialog that gives it, and the button in the capsule after the drawers (the emblem of the agent
 // desk used last, and the arrow with the list). The desk is born by `ui.desks.agent.create` and the owner is the same write
 // as giving any desk (gestures.ts `writes`), so the daemon's notice of a desk received reaches the agent as it always does.
-// The models are pure (`agentDeskTabRow`, `agentDeskButton`, `agentDeskList`); `agentDesk(ui)` is the thin part.
-import type { ContextMenuRow, DeskView, TetherUi } from '../../../app/renderer/ext-api.ts'
+// The arrow's menu (slice 2) manages each desk without opening it: a submenu per awake desk, the hibernated ones under
+// "Hibernadas · N" (`agentDeskMenu`, `agentDeskManage`). The models are pure (`agentDeskTabRow`, `agentDeskButton`,
+// `agentDeskList`, `agentDeskMenu`); `agentDesk(ui)` is the thin part.
+import type { ContextMenuItem, ContextMenuRow, DeskView, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { identityOf, type Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { ownerEmblem } from '../../../app/renderer/desk-owner.ts'
 import { icon } from '../../../app/renderer/icons.ts'
-import { OBJECT_KEYS, agentDeskOf, type OwnerId, type Ownership } from '../rules.ts'
+import { OBJECT_KEYS, agentDeskOf, type Hand, type OwnerId, type Ownership } from '../rules.ts'
+import { RESUME_PANES_REQUEST, type ResumePanesArgs } from '../sleep-names.ts'
 import { writes } from './gestures.ts'
 import { readFacts, type MenuFacts } from './menus.ts'
-import { AGENT_DESK, giveAgentDeskDialog } from './texts.ts'
+import { AGENT_DESK, L, giveAgentDeskDialog, removeAgentDeskDialog } from './texts.ts'
 
 // ---- the models, pure ----------------------------------------------------------------------------------------------------------
 
@@ -29,12 +32,18 @@ export function agentDeskTabRow(f: MenuFacts, paneId: string): AgentDeskTabRow |
   return deskId !== undefined ? { do: 'open', agent: paneId, deskId, label: AGENT_DESK.open(name) } : { do: 'give', agent: paneId, label: AGENT_DESK.give(name) }
 }
 
-/** What the button reads: the desks, who owns each, the agent desk open now and the one used last (`ui.desks.agent`). */
+/** What the button and the arrow's menu read: the desks, who owns each, the agent desk open now and the one used last (`ui.desks.agent`). */
 export interface AgentDeskInput {
   desks: readonly Pick<DeskView, 'id' | 'name' | 'agent' | 'asleep' | 'panes'>[]
   ownerOf(deskId: string): Ownership | undefined
   openId: string | undefined
   lastId: string | undefined
+  /** The agent's name; absent: the desk's name without "Mesa de ". */
+  nameOf?(owner: OwnerId): string
+  /** Whether a pane is an agent's and whether it is suspended (`ui.desks.tree()`); absent: neither. */
+  paneOf?(paneId: string): { agent: boolean; suspended: boolean } | undefined
+  /** The person's hand on the desk ("Pausar X nesta mesa", "Assumir o comando da mesa"). */
+  handOf?(deskId: string): Hand | undefined
 }
 
 /** The button: one for any number of agent desks, wearing the emblem of the one used last. Undefined: no agent desk, no button. */
@@ -48,32 +57,119 @@ export function agentDeskButton(i: AgentDeskInput): AgentDeskButton | undefined 
   return { deskId: d.id, ...(owner !== undefined ? { owner } : {}), open: i.openId === d.id, title: AGENT_DESK.button(d.name, d.panes.length, d.asleep) }
 }
 
-/** The arrow's list: one row per agent desk, the open one marked. The management of each desk (slice 2) goes in these rows. */
-export interface AgentDeskListRow { deskId: string; label: string; owner?: OwnerId; open: boolean }
+/** What a row of a desk's management stands for; `agentDesk` does it. */
+export type AgentDeskAct =
+  | { do: 'toggle' | 'wake-open' | 'wake' | 'suspend' | 'resume' | 'hibernate' | 'pause' | 'unpause' | 'take' | 'return' | 'inventory' | 'remove'; deskId: string }
+  | { do: 'go-owner'; owner: OwnerId }
 
+export interface AgentDeskItem { id: string; icon: string; label: string; act: AgentDeskAct; danger?: true }
+export type AgentDeskEntry = AgentDeskItem | 'sep'
+
+/** A row of the arrow's list: one agent desk, and the submenu that manages it. */
+export interface AgentDeskListRow {
+  deskId: string
+  /** The agent's name ("knot-mesa"). */
+  agent: string
+  owner?: OwnerId
+  /** "knot-mesa · 4 guias". */
+  label: string
+  open: boolean
+  /** Every agent pane of the desk is suspended (and it has one at least). */
+  suspended: boolean
+  asleep: boolean
+  /** The desk's management, in the design's order. */
+  manage: AgentDeskEntry[]
+}
+
+/** The arrow's menu: the awake agent desks, then the hibernated ones (in "Hibernadas · N"). */
+export interface AgentDeskMenu { awake: AgentDeskListRow[]; asleep: AgentDeskListRow[] }
+
+const item = (verb: string, deskId: string, icon: string, label: string, act: AgentDeskAct, danger = false): AgentDeskItem =>
+  ({ id: `for-agents.agent-desk.${verb}:${deskId}`, icon, label, act, ...(danger ? { danger: true as const } : {}) })
+
+/** A desk's management (the design's `manage`): "Ver a mesa" first, "Tirar a mesa de X…" last. */
+export function agentDeskManage(r: Pick<AgentDeskListRow, 'deskId' | 'agent' | 'owner' | 'open' | 'suspended' | 'asleep'>, hand?: Hand): AgentDeskEntry[] {
+  const id = r.deskId
+  const goTo = r.owner !== undefined ? [item('go-owner', id, 'arrow-square-out', L.goTo(r.agent), { do: 'go-owner', owner: r.owner })] : []
+  const take = item('remove', id, 'link-break', AGENT_DESK.remove(r.agent), { do: 'remove', deskId: id }, true)
+  if (r.asleep) {
+    return [
+      item('see', id, 'eye', AGENT_DESK.see, { do: 'wake-open', deskId: id }),
+      item('wake', id, 'sun', AGENT_DESK.wake, { do: 'wake', deskId: id }),
+      'sep', ...goTo, ...(goTo.length ? ['sep' as const] : []), take,
+    ]
+  }
+  const owned: AgentDeskEntry[] = r.owner === undefined ? [] : [
+    'sep',
+    hand?.why === 'paused'
+      ? item('pause', id, 'play', L.resumeDesk(r.agent), { do: 'unpause', deskId: id })
+      : item('pause', id, 'pause', L.pauseDesk(r.agent), { do: 'pause', deskId: id }),
+    hand?.why === 'taken'
+      ? item('take', id, 'arrow-u-up-left', L.returnDesk(r.agent), { do: 'return', deskId: id })
+      : item('take', id, 'hand-grabbing', L.takeDesk, { do: 'take', deskId: id }),
+    item('inventory', id, 'sliders-horizontal', L.inventoryDesk(r.agent), { do: 'inventory', deskId: id }),
+  ]
+  return [
+    item('see', id, 'eye', r.open ? AGENT_DESK.close : AGENT_DESK.see, { do: 'toggle', deskId: id }), ...goTo, 'sep',
+    r.suspended
+      ? item('suspend', id, 'play', AGENT_DESK.resume, { do: 'resume', deskId: id })
+      : item('suspend', id, 'leaf', AGENT_DESK.suspend, { do: 'suspend', deskId: id }),
+    item('hibernate', id, 'moon', AGENT_DESK.hibernate, { do: 'hibernate', deskId: id }),
+    ...owned, 'sep', take,
+  ]
+}
+
+/** The agent panes of a desk, as the menu counts them for "suspensa". */
+export function agentPanesOf(i: Pick<AgentDeskInput, 'paneOf'>, panes: readonly string[]): { agents: string[]; suspended: string[] } {
+  const agents = panes.filter(p => i.paneOf?.(p)?.agent === true)
+  return { agents, suspended: agents.filter(p => i.paneOf?.(p)?.suspended === true) }
+}
+
+/** One row per agent desk, the open one marked; each with its management. */
 export function agentDeskList(i: AgentDeskInput): AgentDeskListRow[] {
   return i.desks.filter(d => d.agent === true).map(d => {
-    const owner = i.ownerOf(d.id)?.owner
-    return { deskId: d.id, label: d.name, ...(owner !== undefined ? { owner } : {}), open: i.openId === d.id }
+    const o = i.ownerOf(d.id)
+    const owner = o && !o.ended ? o.owner : undefined
+    const agent = owner !== undefined && i.nameOf ? i.nameOf(owner) : (o?.ended?.name ?? d.name.replace(/^Mesa de /, ''))
+    const { agents, suspended } = agentPanesOf(i, d.panes)
+    const r = { deskId: d.id, agent, ...(owner !== undefined ? { owner } : {}), label: AGENT_DESK.row(agent, d.panes.length), open: i.openId === d.id, suspended: agents.length > 0 && suspended.length === agents.length, asleep: d.asleep }
+    return { ...r, manage: agentDeskManage(r, i.handOf?.(d.id)) }
   })
+}
+
+/** The arrow's menu: the awake desks in the list, the hibernated ones only under "Hibernadas · N". */
+export function agentDeskMenu(i: AgentDeskInput): AgentDeskMenu {
+  const all = agentDeskList(i)
+  return { awake: all.filter(r => !r.asleep), asleep: all.filter(r => r.asleep) }
 }
 
 // ---- the app -------------------------------------------------------------------------------------------------------------------
 
 /** What draws the button's pictures: the owner's emblem as the core draws it on a desk's owner (desk-owner.ts), and the arrow. */
-export interface AgentDeskArt { emblem(owner: Identity | undefined): Node[]; caret(): Node }
+export interface AgentDeskArt { emblem(owner: Identity | undefined): Node[]; caret(): Node; /** The mark of a suspended desk. */ leaf(): Node }
 
 const ART: AgentDeskArt = {
   // A desk with no owner shows the desk's icon.
   emblem: owner => (owner ? ownerEmblem({ identity: owner }, undefined) : [icon('cards')]),
   caret: () => icon('caret-down'),
+  leaf: () => icon('leaf'),
 }
 
 export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] {
   const w = writes(ui)
   const warn = (what: string) => (e: unknown): void => { console.error(`for-agents: ${what}: ${(e as Error).message}`) }
   const ownerOf = (deskId: string): Ownership | undefined => ui.objects.get<Ownership>('desk', deskId, OBJECT_KEYS.owner)
-  const input = (): AgentDeskInput => ({ desks: ui.desks.list(), ownerOf, openId: ui.desks.agent.openId(), lastId: ui.desks.agent.lastId() })
+  /** Each pane's state as the tree has it (read once per menu): an agent's, suspended. */
+  const paneOf = (): AgentDeskInput['paneOf'] => {
+    const agents = new Set(ui.panes.all().filter(p => p.agent !== undefined).map(p => p.id))
+    const suspended = new Set(ui.desks.tree().desks.flatMap(d => d.panes.filter(p => p.suspended).map(p => p.id)))
+    return id => ({ agent: agents.has(id), suspended: suspended.has(id) })
+  }
+  // The button reads the desks alone on every change; the menu (one gesture) reads the panes and the hands too.
+  const input = (menu = false): AgentDeskInput => ({
+    desks: ui.desks.list(), ownerOf, openId: ui.desks.agent.openId(), lastId: ui.desks.agent.lastId(),
+    ...(menu ? { nameOf: (id: OwnerId) => ui.agents.nameOf(id), paneOf: paneOf(), handOf: (id: string) => ui.objects.get<Hand>('desk', id, OBJECT_KEYS.hand) } : {}),
+  })
   const identity = (agent: OwnerId) => {
     const name = ui.agents.nameOf(agent)
     return identityOf({ kind: ui.agents.get(agent)?.kind ?? 'shell', name, seed: agent, emblem: ui.panes.personEmblem(agent) })
@@ -103,6 +199,82 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
     await w.give({ kind: 'desk', id: deskId }, agent)
   }
 
+  /** The agent panes of a desk now, and which of them are suspended (the tree has both). */
+  const panesNow = (deskId: string): { agents: string[]; suspended: string[] } => {
+    const d = ui.desks.list().find(x => x.id === deskId)
+    return d ? agentPanesOf({ paneOf: paneOf() }, d.panes) : { agents: [], suspended: [] }
+  }
+
+  /** "Tirar a mesa de X…": the confirmation, then the owner goes and the mark goes: a common desk of hers, nothing closed. */
+  async function remove(deskId: string): Promise<void> {
+    const row = agentDeskList(input(true)).find(x => x.deskId === deskId)
+    if (!row) return
+    const answer = await ui.dialogs.ask(removeAgentDeskDialog({ agent: row.agent, panes: ui.desks.list().find(d => d.id === deskId)?.panes.length ?? 0 }))
+    if (answer.choice !== 'remove') return
+    if (ui.desks.agent.openId() === deskId) ui.desks.agent.toggle(deskId)
+    if (ownerOf(deskId)) await w.revoke({ kind: 'desk', id: deskId })
+    ui.desks.agent.setMarked(deskId, false)
+  }
+
+  /** What a row of a desk's management does. */
+  function act(a: AgentDeskAct): void {
+    const done = (p: Promise<unknown>): void => { p.catch(warn(`agent-desk ${a.do}`)) }
+    if (a.do === 'go-owner') { ui.agents.focus(a.owner); return }
+    const id = a.deskId
+    const desk = { kind: 'desk' as const, id }
+    switch (a.do) {
+      case 'toggle': ui.desks.agent.toggle(id); return
+      case 'wake-open': done(ui.desks.wake(id).then(() => { open(id) })); return
+      case 'wake': done(ui.desks.wake(id)); return
+      // Every agent pane of the desk at once; the ones that cannot (a shell, one hibernated alone) stay as they are.
+      case 'suspend': done(Promise.all(panesNow(id).agents.map(p => ui.panes.suspend(p)))); return
+      case 'resume': done(ui.daemon.request(RESUME_PANES_REQUEST, { panes: panesNow(id).suspended } satisfies ResumePanesArgs)); return
+      // A desk in view does not sleep: the open popup closes first, as the person would.
+      case 'hibernate': if (ui.desks.agent.openId() === id) ui.desks.agent.toggle(id); done(ui.desks.hibernate(id)); return
+      case 'pause': done(w.hand(desk, 'paused')); return
+      case 'unpause': case 'return': done(w.handBack(desk)); return
+      case 'take': done(w.hand(desk, 'taken')); return
+      case 'inventory': void ui.commands.run('for-agents.inventory', desk); return
+      case 'remove': done(remove(id)); return
+    }
+  }
+
+  /** The marks on the right of a desk's row: "aberta" in a pill, the leaf and "suspensa". */
+  const trailOf = (r: AgentDeskListRow): HTMLElement | undefined => {
+    if (!r.open && !r.suspended) return undefined
+    const trail = document.createElement('span')
+    trail.className = 'agent-desk-trail'
+    if (r.open) {
+      const pill = document.createElement('span')
+      pill.className = 'agent-desk-open'
+      pill.textContent = AGENT_DESK.openMark
+      trail.append(pill)
+    }
+    if (r.suspended) trail.append(art.leaf(), AGENT_DESK.suspendedMark)
+    return trail
+  }
+
+  const manageRows = (entries: readonly AgentDeskEntry[]): ContextMenuRow[] => entries.map(e => (e === 'sep' ? 'sep' : {
+    id: e.id, dynamic: true, icon: e.icon, label: e.label, ...(e.danger ? { danger: true } : {}), run: () => act(e.act),
+  }))
+  /** A desk's row: its emblem, "X · N guias", its marks, and its management as a submenu. */
+  const deskRow = (r: AgentDeskListRow): ContextMenuItem => {
+    const trail = trailOf(r)
+    return {
+      id: `for-agents.agent-desk:${r.deskId}`, dynamic: true, icon: r.owner !== undefined ? '' : 'cards', label: r.label,
+      ...(r.owner !== undefined ? { agent: r.owner } : {}), ...(trail ? { trail } : {}),
+      run: () => {}, children: manageRows(r.manage),
+    }
+  }
+  const menuRows = (m: AgentDeskMenu): ContextMenuRow[] => [
+    { heading: AGENT_DESK.listHead },
+    ...m.awake.map(deskRow),
+    ...(m.asleep.length > 0 ? [
+      ...(m.awake.length > 0 ? ['sep' as const] : []),
+      { id: 'for-agents.agent-desk.asleep', dynamic: true, icon: 'moon', label: AGENT_DESK.asleep(m.asleep.length), run: () => {}, children: m.asleep.map(deskRow) },
+    ] : []),
+  ]
+
   const tabRows = (paneId: string): ContextMenuRow[] => {
     const row = agentDeskTabRow(readFacts(ui), paneId)
     if (!row) return []
@@ -130,12 +302,7 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   bolt.addEventListener('click', () => { if (shown) ui.desks.agent.toggle(shown.deskId) })
   arrow.addEventListener('click', () => {
     const r = split.getBoundingClientRect()
-    const rows: ContextMenuRow[] = [{ heading: AGENT_DESK.listHead }, ...agentDeskList(input()).map(d => ({
-      id: `for-agents.agent-desk:${d.deskId}`, dynamic: true, icon: 'cards', label: d.label, checked: d.open,
-      ...(d.owner !== undefined ? { agent: d.owner } : {}),
-      run: () => { ui.desks.agent.toggle(d.deskId) },
-    }))]
-    ui.menus.context(r.left, r.bottom + 6, rows, arrow, { menu: 'agent-desks', strip: false, label: AGENT_DESK.listHead })
+    ui.menus.context(r.left, r.bottom + 6, menuRows(agentDeskMenu(input(true))), arrow, { menu: 'agent-desks', strip: false, label: AGENT_DESK.listHead })
   })
 
   let mounted: IDisposable | undefined
