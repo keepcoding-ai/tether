@@ -305,3 +305,56 @@ describe('the signs are the pins of the item\'s menu', () => {
     r.pane.dispose()
   })
 })
+
+describe('the flip between the issue and its channel', () => {
+  const q = CASES[0]!
+  /** A channel's view as the channels' embed gives it: the quotes its box took (it refuses while `refuse`), and the keyboard put in it. */
+  const embedded = (o: { refuse?: boolean } = {}): { quotes: OutsideQuote[]; focused: number; host: Partial<IssueHost> } => {
+    const seen = { quotes: [] as OutsideQuote[], focused: 0 }
+    const host: Partial<IssueHost> = {
+      mountChannel: ((_h: unknown, channel: string) => ({
+        element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() { seen.focused++ }, work: { pending: () => [] },
+        quote: (x: OutsideQuote) => { if (o.refuse) return false; seen.quotes.push(x); return true }, dispose() {},
+      })) as never,
+    }
+    return Object.assign(seen, { host })
+  }
+  const flipTo = (r: Talk, view: 'issue' | 'channel'): void => { r.el.all().find((e) => e.dataset.flip === view)!.fire('click') }
+  const box = (r: Talk): FNode => r.el.querySelector('.is-hov-b')!
+  const desc = (r: Talk): FNode => r.el.querySelector('.is-desc')!
+
+  test('over the channel the description opens on top of the speeches, with its own choice per view; Esc closes it and the table', async () => {
+    const scene = sceneOf([q])
+    scene.description = 'o corpo'
+    const r = await open(scene, { host: embedded().host })
+    flipTo(r, 'channel')
+    assert.equal(r.pane.shows('c_1'), true)
+    assert.equal(box(r).hidden, true, 'nothing open: no box over the speeches')
+    assert.ok(r.pane.menuRows().some((x) => x !== 'sep' && 'id' in x && x.id === 'issues.description'), 'the ⋯ offers it over the channel too')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    await tick()
+    assert.deepEqual([desc(r).hidden, box(r).hidden, desc(r).parent === box(r)], [false, false, true])
+    assert.equal(r.markdown.asked, 1, 'the reading piece is asked over the channel too')
+    flipTo(r, 'issue')
+    assert.equal(desc(r).hidden, true, 'the issue\'s view has its own choice: closed')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    flipTo(r, 'channel')
+    assert.equal(desc(r).hidden, false, 'over the channel it is still open')
+    r.el.querySelector('.is-dsc')!.fire('click')
+    flipTo(r, 'issue')
+    assert.equal(desc(r).hidden, false, 'closing it over the channel left the issue\'s view open')
+    flipTo(r, 'channel')
+    // The table moves into the same box, above the description; both open, one Esc closes both.
+    r.el.querySelector('.is-dsc')!.fire('click')
+    r.el.querySelector('.is-pb-x')!.fire('click')
+    const table = r.el.querySelector('.is-prt')!
+    assert.deepEqual([table.parent === box(r), box(r).children.indexOf(table) < box(r).children.indexOf(desc(r)), table.hidden], [true, true, false])
+    const ev = r.el.fire('keydown', { key: 'Escape' })
+    assert.deepEqual([ev.defaultPrevented, desc(r).hidden, table.hidden, box(r).hidden], [true, true, true, true])
+    assert.equal(r.el.fire('keydown', { key: 'Escape' }).defaultPrevented, false, 'nothing open: the key goes on')
+    flipTo(r, 'issue')
+    assert.deepEqual([table.parent === r.el.querySelector('.is-head'), desc(r).hidden], [true, false], 'back in the header; the issue\'s description as she left it')
+    assert.equal(r.el.fire('keydown', { key: 'Escape' }).defaultPrevented, false, 'in the issue\'s view Esc closes nothing')
+    r.pane.dispose()
+  })
+})

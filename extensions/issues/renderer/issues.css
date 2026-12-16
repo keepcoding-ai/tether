@@ -427,12 +427,19 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }
 .is-pane.is-flipped { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .is-pane.is-flipped > :is(.is-head, .is-strip) { flex: none; }
-/* Over the channel the table opens on top of the speeches; the description has no place there. */
+/* Over the channel the table and the description open on top of the speeches, under the header, in one box that scrolls (the code
+   moves the table into it). In the issue's view both boxes are only their content. */
+.is-hov, .is-hov-b { display: contents; }
 .is-pane.is-flipped > .is-head { z-index: 4; }
-.is-pane.is-flipped > .is-head > .is-prt { position: absolute; top: calc(100% - 9px); left: 12px; right: 12px; max-height: min(46vh, 380px); margin: 0; overflow-y: auto; border-radius: 0 0 8px 8px; background: var(--bg-2); box-shadow: var(--shadow); scrollbar-width: thin; }
-.is-pane.is-flipped > .is-head.light > .is-prt { top: calc(100% - 5px); left: 14px; right: 8px; }
-.is-pane.is-flipped .is-dsc { display: none; }
-.is-pane.is-flipped > :is(.is-left, .is-desc, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
+.is-pane.is-flipped > .is-hov { display: block; position: relative; flex: none; height: 0; z-index: 4; }
+.is-pane.is-flipped > .is-hov > .is-hov-b { display: block; position: absolute; top: 0; left: 12px; right: 12px; max-height: min(46vh, 380px); overflow-y: auto; border-radius: 0 0 8px 8px; background: var(--bg-2); box-shadow: var(--shadow); scrollbar-width: thin; }
+.is-pane.is-flipped > .is-head + .is-strip[hidden] + .is-hov > .is-hov-b { top: -9px; }
+.is-pane.is-flipped > .is-head.light + .is-strip[hidden] + .is-hov > .is-hov-b { top: -5px; }
+.is-pane.is-flipped > .is-head.light ~ .is-hov > .is-hov-b { left: 14px; right: 8px; }
+.is-pane.is-flipped .is-hov-b > .is-prt { margin: 0; }
+.is-pane.is-flipped .is-hov-b > .is-desc { border-bottom: 0; }
+.is-pane.is-flipped .is-hov-b > .is-prt:not([hidden]) + .is-desc { border-top: 1px solid var(--border); }
+.is-pane.is-flipped > :is(.is-left, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
 
 /* The light form's open answer field shows the question's why, detail and suggestion above it; the full form has them in the row. */
