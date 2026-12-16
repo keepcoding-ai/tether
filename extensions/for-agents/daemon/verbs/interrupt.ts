@@ -1,8 +1,9 @@
-// `agents interrupt`: the engine's interrupt on a pane that is in a turn. The act is the conductor's; when it confirms on the
-// screen that the agent stopped (`stopped: true`) the extension tells the door the turn is done (`attention.signal`), because
-// no engine reports it after an interrupt and the turn would stay busy for ever.
-import { conductorRegistry } from '../../conductor-api.ts'
+// `agents interrupt`: the engine's interrupt on a pane that is in a turn. The act is the conductor's, through interrupt-act.ts
+// (the same act the person's "Interromper" of a chat runs): when the conductor confirms on the screen that the agent stopped
+// (`stopped: true`) the act tells the door the turn is done (`attention.signal`), because no engine reports it after an
+// interrupt and the turn would stay busy for ever.
 import { buildContext } from '../context.ts'
+import { interruptWith } from '../interrupt-act.ts'
 import { commanded, conductorFor, GUIA_PROP, ok, refuse, touch, wantString, type VerbDef } from './common.ts'
 
 export const interruptVerb: VerbDef = {
@@ -17,14 +18,9 @@ export const interruptVerb: VerbDef = {
     const ctx = buildContext(deps, caller.slotId, target)
     const why = deps.gate.check(paneId, caller.slotId)
     if (why) refuse(why, 'a guia está com a pessoa agora; nada foi enviado')
-    const detect = conductorRegistry.pick(target, 'detect')
-    if (detect && (await detect.detect!(ctx)).state === 'idle') refuse('not-busy', 'o agente não está em turno')
-    const r = await conductor.interrupt!(ctx)
-    if (r.value.stopped) {
-      try { deps.api.attention.signal(paneId, 'done') } catch (e) { deps.api.log(`attention.signal de ${paneId} falhou: ${(e as Error).message}`) }
-    }
+    const r = await interruptWith(deps.api, conductor, target, ctx)
+    if (r.state === 'not-busy') refuse('not-busy', 'o agente não está em turno')
     touch(deps, paneId, caller.slotId, 'interrupt')
-    const state = r.value.stopped ? 'stopped' : 'sent'
-    return ok(r.value.stopped ? 'Interrompido: o agente parou.' : 'Interrupção enviada; a parada não foi confirmada.', { interrupted: true, state, proven: r.proven }, r.proven)
+    return ok(r.state === 'stopped' ? 'Interrompido: o agente parou.' : 'Interrupção enviada; a parada não foi confirmada.', { interrupted: true, state: r.state, proven: r.proven }, r.proven)
   },
 }

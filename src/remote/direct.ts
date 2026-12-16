@@ -7,6 +7,8 @@
 
 export const DIRECT_REQUEST = {
   read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', open: 'direct.open', close: 'direct.close',
+  /** The app only (no line from afar yet): the person interrupts the agent's turn. */
+  interrupt: 'direct.interrupt',
 } as const
 export const DIRECT_EVENT = { events: 'direct.events', card: 'direct.card', reset: 'direct.reset' } as const
 
