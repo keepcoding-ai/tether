@@ -14,7 +14,7 @@ export interface ActiveDesk {
   hex: string
 }
 
-/** What `desks` offers an extension (main's TetherMain and the user extensions). */
+/** What `desks` offers an extension (main's TetherMain). */
 export interface ExtDesks {
   /** The desk the person is on now; undefined until the window has told main. */
   active(): ActiveDesk | undefined
@@ -22,12 +22,8 @@ export interface ExtDesks {
   onDidChangeActive(listener: (desk: ActiveDesk | undefined) => void): IDisposable
 }
 
-/** The former name, while app/shared/user-ext.ts has its own loader. */
-export type UserExtDesks = ExtDesks
-
 /** Desks where the window's active desk does not reach (a child process): nothing is active and nothing ever changes. */
 export const inertExtDesks: ExtDesks = { active: () => undefined, onDidChangeActive: () => toDisposable(() => {}) }
-export const inertUserExtDesks: ExtDesks = inertExtDesks
 
 const isHue = (c: unknown): c is HueName => typeof c === 'string' && Object.hasOwn(HUES, c)
 const SPECIAL_HEX = (): string => oklchHex(specialDeskColors('dark').fill)

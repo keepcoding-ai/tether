@@ -179,9 +179,14 @@ export interface RegistryContent {
   unread: unknown[]
   /** Something of the file would be lost when it is written back: the original has to be kept first. */
   lossy: boolean
+  /**
+   * The person's own folders already went through their one move to this registry (src/core/installed-extensions.ts
+   * moveUserFolders): an id put in `userExtensions.enabled` afterwards turns nothing on. Absent in a registry from before it.
+   */
+  userFoldersMoved?: true
 }
 
-const KNOWN_FIELDS: readonly string[] = ['v', 'extensions', 'removed']
+const KNOWN_FIELDS: readonly string[] = ['v', 'extensions', 'removed', 'userFoldersMoved']
 
 /** Everything the registry's text says. Never throws. */
 export function readRegistry(text: string): RegistryContent {
@@ -191,7 +196,7 @@ export function readRegistry(text: string): RegistryContent {
   if (!isPlainObject(file)) return broken('formato inesperado')
   if (file.v !== INSTALLED_FORMAT) return broken(`formato ${String(file.v)} desconhecido (este Tether lê o ${INSTALLED_FORMAT})`)
   if (!Array.isArray(file.extensions)) return broken('sem a lista de extensões')
-  let lossy = Object.keys(file).some(k => !KNOWN_FIELDS.includes(k))
+  let lossy = Object.keys(file).some(k => !KNOWN_FIELDS.includes(k)) || (file.userFoldersMoved !== undefined && file.userFoldersMoved !== true)
   const entries = new Map<string, InstalledEntry>()
   const failed: ExtensionFailure[] = []
   const unread: unknown[] = []
@@ -223,11 +228,12 @@ export function readRegistry(text: string): RegistryContent {
     if (!isPlainObject(raw) || identityProblem(raw) || typeof raw.removedAt !== 'string' || removed.has(raw.id as string)) lossy = true
     else if (!entries.has(raw.id as string)) removed.set(raw.id as string, raw as unknown as RemovedEntry)
   }
-  return { entries: [...entries.values()], removed: [...removed.values()], failed, unread, lossy }
+  return { entries: [...entries.values()], removed: [...removed.values()], failed, unread, lossy, ...(file.userFoldersMoved === true ? { userFoldersMoved: true as const } : {}) }
 }
 
-export function registryText({ entries, removed, unread }: Pick<RegistryContent, 'entries' | 'removed' | 'unread'>): string {
-  return JSON.stringify({ v: INSTALLED_FORMAT, extensions: [...entries, ...unread], ...(removed.length ? { removed } : {}) }, null, 2)
+/** The registry's text; whoever writes it back passes `userFoldersMoved` as it read it, so the one move stays done. */
+export function registryText({ entries, removed, unread, userFoldersMoved }: Pick<RegistryContent, 'entries' | 'removed' | 'unread' | 'userFoldersMoved'>): string {
+  return JSON.stringify({ v: INSTALLED_FORMAT, extensions: [...entries, ...unread], ...(removed.length ? { removed } : {}), ...(userFoldersMoved ? { userFoldersMoved } : {}) }, null, 2)
 }
 
 /** The registry's text: the entries whose fields hold, what stays of the removed ones, and what was left out. Never throws. */

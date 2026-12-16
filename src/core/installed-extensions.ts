@@ -178,17 +178,16 @@ const samePath = (a: string, b: string): boolean => process.platform === 'win32'
  * Each folder of the person's own extensions (`userExtensions`, app/shared/user-ext.ts) that is on and not in the registry joins it
  * as an entry linked to the folder, and goes on there: its id moves from `userExtensions.enabled` to `extensions.enabled` (it was
  * already on, so it counts as confirmed) and its remembered state from `user:<id>` to `<id>` when that has none. One whose id is
- * the product's or another's, or that the registry would not run, stays where it was, and the log says why. Running again changes
- * nothing. Answers the ids that moved. Never throws.
+ * the product's or another's, or that the registry would not run, stays where it was, and the log says why. It happens once: the
+ * first run marks the registry (`userFoldersMoved`), even with nothing to move, and from then on an id put in `userExtensions.enabled`
+ * turns nothing on (code written to settings.json must not run without the person confirming it); the log names it. Answers the
+ * ids that moved. Never throws.
  */
 export async function moveUserFolders(deps: UserFolderMoveDeps): Promise<string[]> {
   const why = (id: string, reason: string): void => deps.log(`extensão de usuário ${id}: não passou para as de fora: ${reason}`)
   try {
     const settings = readUserExtensionsSettings(deps.readFile())
-    if (!settings.enabled.length) return []
     const base = join(deps.home, EXTENSIONS_DIR)
-    const found = await discoverUserExtensions(deps.userDir, settings, { skipRoot: samePath(join(deps.userDir, EXTENSIONS_DIR), base) })
-    if (!found.active.length) return []
     let reg: RegistryContent & { text?: string }
     try {
       const text = await readFile(join(base, INSTALLED_FILE), 'utf8')
@@ -198,11 +197,18 @@ export async function moveUserFolders(deps: UserFolderMoveDeps): Promise<string[
       reg = { entries: [], removed: [], failed: [], unread: [], lossy: false }
     }
     if (reg.failed.some(f => f.id === INSTALLED_FILE)) { deps.log(`extensões de usuário: não passaram para as de fora: ${INSTALLED_FILE} não pôde ser lido`); return [] }
+    if (reg.userFoldersMoved) {
+      for (const id of settings.enabled) if (!reg.entries.some(e => e.id === id)) deps.log(`extensão de usuário ${id}: para ligar, confirme em Extensões`)
+      return []
+    }
+    const active = settings.enabled.length
+      ? (await discoverUserExtensions(deps.userDir, settings, { skipRoot: samePath(join(deps.userDir, EXTENSIONS_DIR), base) })).active
+      : []
     const taken = new Set(deps.taken)
     const product = productPaneIdentities()
     const added: InstalledEntry[] = []
     const moved: string[] = []
-    for (const c of found.active) {
+    for (const c of active) {
       const { id } = c
       if (!isExternalId(id)) { why(id, 'o id precisa de letras minúsculas sem acento, números e hífen, começando por letra'); continue }
       if (taken.has(id)) { why(id, 'este id já é de uma extensão do Tether'); continue }
@@ -221,15 +227,14 @@ export async function moveUserFolders(deps: UserFolderMoveDeps): Promise<string[
       added.push({ ...draft, displayName: manifest.displayName, version: manifest.version, hosts: manifest.hosts, paneTypes })
       moved.push(id)
     }
-    if (added.length) {
-      const ids = new Set(added.map(e => e.id))
-      if (reg.text !== undefined && reg.lossy) {
-        const stamp = new Date((deps.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-')
-        await deps.exec.run('writeTextAtomicDir', [join(base, `installed-${stamp}.bak.json`), reg.text])
-      }
-      const text = registryText({ entries: [...reg.entries, ...added], removed: reg.removed.filter(r => !ids.has(r.id)), unread: reg.unread })
-      await deps.exec.run('writeTextAtomicDir', [join(base, INSTALLED_FILE), text])
+    // Written even with nothing added: the mark is what makes this the only time.
+    const ids = new Set(added.map(e => e.id))
+    if (reg.text !== undefined && reg.lossy) {
+      const stamp = new Date((deps.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-')
+      await deps.exec.run('writeTextAtomicDir', [join(base, `installed-${stamp}.bak.json`), reg.text])
     }
+    const text = registryText({ entries: [...reg.entries, ...added], removed: reg.removed.filter(r => !ids.has(r.id)), unread: reg.unread, userFoldersMoved: true })
+    await deps.exec.run('writeTextAtomicDir', [join(base, INSTALLED_FILE), text])
     if (moved.length) {
       const file = deps.readFile()
       const ext = readExtensionsSettings(file.extensions)

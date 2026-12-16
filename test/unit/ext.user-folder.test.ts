@@ -11,7 +11,7 @@ import type { TetherMain } from '../../app/main/ext-api.ts'
 import { MainExtensionHost, type MainHostDeps } from '../../app/main/ext-host.ts'
 import type { ProductExtensions } from '../../app/shared/ext-product.ts'
 import { externalEntries } from '../../app/shared/external-ext.ts'
-import { EXTENSIONS_DIR, INSTALLED_FILE, LINK_DIGEST, type InstalledEntry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
+import { EXTENSIONS_DIR, INSTALLED_FILE, LINK_DIGEST, readRegistry, registryText, type InstalledEntry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
 import { readExtensionsSettings, writeExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { importInstalled, moveUserFolders, readInstalledExtensions, type InstalledExtension } from '../../src/core/installed-extensions.ts'
@@ -147,5 +147,59 @@ describe('a folder of the person own extensions becomes a linked entry', () => {
     assert.match(installed.extensions[0]!.blocked ?? '', /não existe mais/)
     assert.ok(result.failed.some(f => f.id === 'gone-away'))
     assert.ok(result.active.includes(HOUSE.id))
+  })
+})
+
+describe('the move of the person own folders happens once', () => {
+  /** A folder of the person's own extensions with id `id`, as user-ext asks it (no hosts, no engines). */
+  function userFolder(id: string): string {
+    const folder = join(newDir(), id)
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'manifest.json'), JSON.stringify({ id, version: '1', displayName: id }))
+    writeFileSync(join(folder, 'main.js'), 'export const activate = () => {}\n')
+    return folder
+  }
+  const marked = (h: ReturnType<typeof homeWith>): unknown => (JSON.parse(readFileSync(h.registryPath, 'utf8')) as Record<string, unknown>).userFoldersMoved
+  const enabledOf = (h: ReturnType<typeof homeWith>): string[] => readExtensionsSettings(h.readFile().extensions).enabled
+
+  test('after the first move, an id put in userExtensions.enabled turns nothing on, and the log says why', async () => {
+    const first = userFolder('first-one')
+    const h = homeWith({ userExtensions: { dirs: [first], enabled: ['first-one'] } })
+    assert.deepEqual(await h.move(), ['first-one'])
+    assert.equal(marked(h), true)
+
+    const later = userFolder('later-one')
+    h.writeFile({ ...h.readFile(), userExtensions: { dirs: [first, later], enabled: ['later-one'] } })
+    const registry = readFileSync(h.registryPath, 'utf8')
+    assert.deepEqual(await h.move(), [])
+    assert.equal(readFileSync(h.registryPath, 'utf8'), registry, 'installed.json stays as it was')
+    assert.deepEqual(enabledOf(h), ['first-one'])
+    assert.ok(h.logs.includes('extensão de usuário later-one: para ligar, confirme em Extensões'), h.logs.join('\n'))
+    const installed = await readInstalledExtensions(h.home, [HOUSE.id])
+    assert.deepEqual(installed.extensions.map(x => x.manifest.id), ['first-one'])
+  })
+
+  test('a home with nothing to move is marked too, and an id put later turns nothing on', async () => {
+    const h = homeWith({})
+    assert.deepEqual(await h.move(), [])
+    assert.deepEqual(JSON.parse(readFileSync(h.registryPath, 'utf8')), { v: 1, extensions: [], userFoldersMoved: true })
+
+    const later = userFolder('later-two')
+    h.writeFile({ ...h.readFile(), userExtensions: { dirs: [later], enabled: ['later-two'] } })
+    assert.deepEqual(await h.move(), [])
+    assert.deepEqual(enabledOf(h), [])
+    assert.ok(h.logs.includes('extensão de usuário later-two: para ligar, confirme em Extensões'), h.logs.join('\n'))
+    assert.deepEqual((await readInstalledExtensions(h.home, [HOUSE.id])).extensions, [])
+  })
+
+  test('a registry without the mark reads as before; the mark goes back on every write; anything but true is lossy', () => {
+    const entry: InstalledEntry = { id: 'kept', displayName: 'Kept', hosts: ['main'], paneTypes: [], version: '1', digest: LINK_DIGEST, source: 'C:/x', installedAt: '2026-12-15T00:00:00.000Z', files: {}, link: 'C:/x' }
+    const old = readRegistry(JSON.stringify({ v: 1, extensions: [entry] }))
+    assert.deepEqual(old, { entries: [entry], removed: [], failed: [], unread: [], lossy: false })
+    assert.equal(registryText(old), JSON.stringify({ v: 1, extensions: [entry] }, null, 2))
+    const now = readRegistry(registryText({ ...old, userFoldersMoved: true }))
+    assert.equal(now.userFoldersMoved, true)
+    assert.equal(now.lossy, false)
+    assert.equal(readRegistry(JSON.stringify({ v: 1, extensions: [], userFoldersMoved: 'yes' })).lossy, true)
   })
 })

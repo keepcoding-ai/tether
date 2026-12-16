@@ -34,7 +34,6 @@ import { type MainNotices, TrayNotices } from './tray-notices.ts'
 import { inertMainDaemon, type MainExtDaemon } from './ext-daemon.ts'
 import { BRAND } from '../shared/brand.ts'
 import { ActiveDeskHub, parseActiveDesk } from '../shared/active-desk.ts'
-import { discoverUserExtensions, loadUserExtensions, type UserExtensionsSettings } from '../shared/user-ext.ts'
 
 import type { ExtensionSwitched, ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
 import type { ObjectKind } from '../../src/daemon/protocol.ts'
@@ -78,8 +77,6 @@ export interface MainHostDeps {
   objects?: MainDoorObjects
   /** Extension requests and events over main's connection to tetherd; absent: requests reject and nothing is heard. */
   daemon?: MainExtDaemon
-  /** `userExtensions.enabled` and `.dirs` of settings.json; absent: no user extensions. */
-  userExtensions?(): UserExtensionsSettings
   /** A system notification (main.ts displayToast); absent in the unit tests (nothing shown). */
   toast?(ext: string, title: string, body: string): void
 }
@@ -196,26 +193,6 @@ export class MainExtensionHost {
     this.owned.delete(id)
     this.result = { ...this.result, active: this.result.active.filter(x => x !== id), failed: [...this.result.failed, { id, error }] }
     try { this.store.delete(own) } catch (e) { this.deps.log(`extensões: ${id} não devolveu tudo o que registrou: ${e instanceof Error ? e.message : String(e)}`) }
-  }
-
-  /** Loads the person's own extensions (app/shared/user-ext.ts) after the repo's; every failure stays in its own extension and in the log. */
-  async activateUser(): Promise<void> {
-    const settings = this.deps.userExtensions?.()
-    if (!settings) return
-    const found = await discoverUserExtensions(this.deps.userDir, settings)
-    const loaded = await loadUserExtensions(found.active, {
-      log: msg => this.deps.log(msg),
-      desks: this.activeDesk,
-      stateOf: id => ({
-        get: <T>(key: string) => stateOf(this.deps.readFile(), `user:${id}`)[key] as T | undefined,
-        update: (key, value) => this.deps.writeFile(withState(this.deps.readFile(), `user:${id}`, key, value)),
-      }),
-    })
-    this.store.add(toDisposable(() => loaded.dispose()))
-    const refused = [...found.refused.map(r => `${r.id ?? r.folder} (${r.reason})`), ...loaded.failed.map(f => `${f.id} (${f.error})`)]
-    if (found.active.length || found.off.length || refused.length) {
-      this.deps.log(`extensões de usuário: ativas ${loaded.active.join(', ') || '—'}; desligadas ${found.off.map(c => c.id).join(', ') || '—'}; recusadas ${refused.join('; ') || '—'}`)
-    }
   }
 
   /** The manifests' one-time moves of values the core kept (every extension of the index, enabled or not). */
