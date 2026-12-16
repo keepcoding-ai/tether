@@ -32,7 +32,7 @@ import { WorkflowUses } from './workflow-uses.ts'
 import { cutWords, headCount, hiddenOf, MAX_PAGES, movedBy, PAGE, searchArgs } from './pad-cut-rules.ts'
 import { bindRow, createRow, fileGesture, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
-  applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
+  applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, oneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
@@ -64,7 +64,7 @@ export interface PadDeps {
   /** From a `dragstart`: the drag of the issue's tab (`ui.panes.beginDragOf`); false when it cannot start. */
   beginDrag(id: string, ev: DragEvent): boolean
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
-  menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
+  menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[], via: PadVia): void
   /** The creation gesture ("Nova issue"): the dialog, which starts with the title given, and the request. Answers the issue made, or undefined when the person left. */
   create(title?: string): Promise<string | undefined>
   /** The form of "Suspender…" / "Hibernar…" (the reason, when it may come back); undefined when the person left. */
@@ -111,7 +111,9 @@ interface Resolve {
   undoItem: string | undefined
 }
 /** The note that follows a batch: what it did, and the plan that reverses exactly that. */
-interface BatchNote { text: string; plan: UndoStep[]; busy: boolean }
+interface BatchNote { text: string; plan: UndoStep[]; busy: boolean; /** The issue the note's "Ver na lista" goes to (a reopened one). */ go?: string }
+/** An act of the row's menu, taken through the batch path with that one issue. */
+export type PadVia = (act: BatchAct, desk?: string) => void
 const BOX_GROUP = 'moment.you'
 /** The key of an issue's row in that group. */
 const youKey = (id: string): string => `${BOX_GROUP}|${id}`
@@ -436,8 +438,10 @@ export class IssuesPad implements PadView {
       b.append(el('span', 'ip-bl', BATCH_LABEL[act]), el('i', 'ip-bk'))
       this.barActs.append(b)
     }
-    const undo = btn('ip-lnk', 'bundo', 'Desfazer', 'Desfazer este lote (Ctrl+Z)')
-    this.barNote.append(el('span', 'ip-bt'), undo, btn('ip-lnk', 'bnote-x', 'Fechar'))
+    const undo = btn('ip-lnk', 'bundo', 'Desfazer', 'Desfazer (Ctrl+Z)')
+    const go = btn('ip-lnk', 'bgo', 'Ver na lista')
+    go.hidden = true
+    this.barNote.append(el('span', 'ip-bt'), undo, go, btn('ip-lnk', 'bnote-x', 'Fechar'))
     this.bar.hidden = true
     this.bar.append(this.barHead, this.barActs, this.barNote)
     this.listBox.append(this.bar)
@@ -830,6 +834,7 @@ export class IssuesPad implements PadView {
     if (this.focusBox) this.takeFocusBox()
     if (this.answered) this.takeNext()
     if (this.afterReopen) this.takeRefocus()
+    if (this.showId) this.takeShow()
   }
   private rendering = false
 
@@ -1002,6 +1007,7 @@ export class IssuesPad implements PadView {
       case 'bxundo': { const bid = row?.dataset.id; if (bid) void this.undoBox(bid); break }
       case 'bxx': { const bid = row?.dataset.id; if (bid) this.closeBox(bid); break }
       case 'bundo': void this.undoBatch(); break
+      case 'bgo': { const g = this.note?.go; if (g) this.showInList(g); break }
       case 'bnote-x': this.note = undefined; this.barDirty = true; this.schedule(); break
       case 'tab': if (id) this.deps.openTab(id); break
       case 'menu': if (id) this.rowMenu(id, t); break
@@ -1209,10 +1215,7 @@ export class IssuesPad implements PadView {
       for (let i = at - 1; i >= 0 && near.length < 2; i--) if (view.items[i]!.kind === 'issue') near.push(view.items[i]!.key)
       this.afterReopen = { mode: this.mode, near, gone: key }
     }
-    try {
-      await this.deps.client.reopen(id)
-      this.deps.say('Issue reaberta: voltou para a lista.')
-    } catch (e) { this.afterReopen = undefined; this.deps.say(e instanceof Error ? e.message : String(e)) }
+    if (!(await this.runOne('reopen', id))) this.afterReopen = undefined
   }
 
   /** Once the reopened row is gone (the event came, the view was rebuilt) and nothing in the pad holds the keyboard, give it to the row that took its place. */
@@ -1333,8 +1336,9 @@ export class IssuesPad implements PadView {
         b.disabled = r.c === 0
       })
     } else if (noting) {
-      const [text, undo] = Array.from(this.barNote.children) as HTMLElement[]
+      const [text, undo, go] = Array.from(this.barNote.children) as HTMLElement[]
       if (text!.textContent !== this.note!.text) text!.textContent = this.note!.text
+      go!.hidden = this.note!.go === undefined
       ;(undo as HTMLButtonElement).disabled = this.note!.busy
     }
   }
@@ -1370,30 +1374,76 @@ export class IssuesPad implements PadView {
       target = await this.askDesk(opener)
       if (target === undefined || this.disposed) return
     }
+    await this.perform(act, chosen, target, false)
+  }
+
+  /** An act from one row's menu: the batch path with a one-item choice, so the note and the undo are the same. True when it was done. */
+  private async runOne(act: BatchAct, id: string, desk?: string): Promise<boolean> {
+    const s = this.env.summary(id)
+    if (!s || this.batching) return false
+    return this.perform(act, [s], act === 'desk' ? desk ?? '' : undefined, true)
+  }
+
+  private async perform(act: BatchAct, chosen: Summary[], target: string | undefined, one: boolean): Promise<boolean> {
     const hit = chosen.filter((s) => applies(act, s, target))
-    if (hit.length === 0) { this.deps.say(`${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return }
+    if (hit.length === 0) { this.deps.say(one ? `${BATCH_LABEL[act]}: não vale para esta issue agora.` : `${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return false }
     let ask: PauseAsk | undefined
     if (act === 'suspend' || act === 'hibernate') {
       ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? issueTitled(hit[0]!) : `${hit.length} issues`)
-      if (ask === undefined || this.disposed) return
+      if (ask === undefined || this.disposed) return false
     }
     this.batching = true
     const results = await Promise.allSettled(hit.map((s) => this.apply(act, s.id, ask, target)))
     this.batching = false
-    if (this.disposed) return
+    if (this.disposed) return false
     const done = hit.filter((_, i) => results[i]!.status === 'fulfilled')
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (failed.length > 0) {
       const why = failed[0]!.reason
-      this.deps.say(`${BATCH_LABEL[act]}: ${failed.length} de ${hit.length} não foram. ${why instanceof Error ? why.message : String(why)}`)
+      const reason = why instanceof Error ? why.message : String(why)
+      this.deps.say(one ? reason : `${BATCH_LABEL[act]}: ${failed.length} de ${hit.length} não foram. ${reason}`)
     }
-    if (done.length === 0) return
+    if (done.length === 0) return false
     const plan = undoPlan(act, done, target)
     const ids = [...this.sel]
     this.sel.clear()
     this.anchor = undefined
-    this.note = { text: doneWords(act, done.length), plan, busy: false }
+    const first = done[0]!
+    const text = one
+      ? oneWords(act, first.title, { lost: first.withYou, desk: target ? this.deps.desks.nameOf(target) ?? target : '' })
+      : doneWords(act, done.length)
+    this.note = { text, plan, busy: false, ...(one && act === 'reopen' ? { go: first.id } : {}) }
     this.pickChanged(ids)
+    this.barDirty = true
+    this.schedule()
+    return true
+  }
+
+  /** "Ver na lista": the list (leaving the closed view or a detail), the row brought into sight. */
+  private showInList(id: string): void {
+    if (this.mode === 'detail') this.disposeDetail()
+    if (this.mode === 'closed') this.dropClosed()
+    this.stack.length = 0
+    this.mode = 'list'
+    this.side = 'issues'
+    this.showId = id
+    this.listDirty = true
+    this.host.persist()
+    this.paintMode()
+    this.paintCrumb()
+    this.schedule()
+  }
+  private showId: string | undefined
+
+  private takeShow(): void {
+    const id = this.showId
+    if (!id || this.mode !== 'list') { this.showId = undefined; return }
+    const at = this.list.items.findIndex((i) => i.kind === 'issue' && i.id === id)
+    this.showId = undefined
+    if (at < 0) return
+    this.list.rows.setScrollTop(this.list.topOf(at))
+    this.rendering = true
+    this.schedule()
   }
 
   /** Reverses exactly the last batch: each issue goes back to what it was before it. */
@@ -1668,7 +1718,7 @@ export class IssuesPad implements PadView {
     if (shown('reopen')) extra.push({ id: 'issues.pad-reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir', run: () => { void this.reopen(id, row?.dataset.key) } })
     extra.push({ id: 'issues.pad-open-tab', icon: 'arrow-square-out', label: 'Abrir em guia', run: () => { this.deps.openTab(id) } }, 'sep')
     const r = opener.getBoundingClientRect()
-    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra)
+    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra, (act, desk) => { void this.runOne(act, id, desk) })
   }
 
   /**
