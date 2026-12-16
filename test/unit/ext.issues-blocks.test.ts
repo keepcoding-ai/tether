@@ -672,7 +672,7 @@ describe('a block somebody else changes while she writes it', () => {
 })
 
 describe('the description somebody else changes while she writes it', () => {
-  async function writing(c: { mock: { timers: { enable(o: object): void } } }) {
+  async function writing(c: Pick<import('node:test').TestContext, 'mock'>) {
     c.mock.timers.enable({ apis: ['setTimeout'] })
     const s = every()
     s.description = 'um'
