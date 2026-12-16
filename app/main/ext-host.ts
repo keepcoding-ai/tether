@@ -142,7 +142,7 @@ export class MainExtensionHost {
   async activateUser(): Promise<void> {
     const settings = this.deps.userExtensions?.()
     if (!settings) return
-    const found = discoverUserExtensions(this.deps.userDir, settings)
+    const found = await discoverUserExtensions(this.deps.userDir, settings)
     const loaded = await loadUserExtensions(found.active, {
       log: msg => this.deps.log(msg),
       desks: this.activeDesk,

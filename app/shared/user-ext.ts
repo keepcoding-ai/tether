@@ -2,8 +2,8 @@
 // `userExtensions.dirs`), each with a `manifest.json` and a `main.ts` (or `main.mjs`/`main.js`). Electron main imports them
 // after the repo's own extensions, only the ids the person listed in `userExtensions.enabled`. Everything here is
 // isolated: one that fails to be found, imported or activated is refused with a reason and never takes the others down.
-// Discovery is synchronous and reads the disk; loading takes the importer as a parameter so tests need no real import.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+// Discovery is async (fs/promises: main must not block on the disk) and reads the disk; loading takes the importer as a parameter so tests need no real import.
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { IDisposable } from './vscode-lifecycle.ts'
@@ -57,20 +57,21 @@ export function readUserExtensionsSettings(tree: unknown): UserExtensionsSetting
 }
 
 /** The folders to inspect: the children of `<userDir>/extensions`, then each folder of `dirs` itself. */
-function candidateFolders(userDir: string, dirs: readonly string[]): string[] {
+async function candidateFolders(userDir: string, dirs: readonly string[]): Promise<string[]> {
   const out: string[] = []
   const root = join(userDir, 'extensions')
   try {
-    for (const d of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const d of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       const p = join(root, d.name)
-      if (d.isDirectory() || (d.isSymbolicLink() && isDir(p))) out.push(p)
+      if (d.isDirectory() || (d.isSymbolicLink() && await isDir(p))) out.push(p)
     }
   } catch { /* no extensions folder: nothing to find */ }
   for (const d of dirs) out.push(resolve(d))
   return [...new Set(out)]
 }
 
-const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
+const isDir = async (p: string): Promise<boolean> => { try { return (await stat(p)).isDirectory() } catch { return false } }
+const exists = async (p: string): Promise<boolean> => { try { await stat(p); return true } catch { return false } }
 
 const inside = (root: string, file: string): boolean => {
   const rel = relative(root, file)
@@ -78,11 +79,11 @@ const inside = (root: string, file: string): boolean => {
 }
 
 /** Reads and validates one folder: the candidate, or why not. */
-function inspect(folder: string): UserExtCandidate | UserExtRefusal {
-  if (!isDir(folder)) return { folder, reason: 'a pasta não existe' }
+async function inspect(folder: string): Promise<UserExtCandidate | UserExtRefusal> {
+  if (!await isDir(folder)) return { folder, reason: 'a pasta não existe' }
   let manifest: Record<string, unknown>
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8'))
+    const parsed: unknown = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'))
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('não é um objeto')
     manifest = parsed as Record<string, unknown>
   } catch (e) {
@@ -93,11 +94,12 @@ function inspect(folder: string): UserExtCandidate | UserExtRefusal {
   if (typeof id !== 'string' || !USER_EXT_ID.test(id)) return { folder, reason: 'manifest: id ausente ou fora de [a-z0-9_-]' }
   if (typeof version !== 'string' || !version.trim()) return { id, folder, reason: 'manifest: version ausente' }
   if (typeof displayName !== 'string' || !displayName.trim()) return { id, folder, reason: 'manifest: displayName ausente' }
-  const name = USER_EXT_ENTRIES.find(n => existsSync(join(folder, n)))
+  let name: string | undefined
+  for (const n of USER_EXT_ENTRIES) if (await exists(join(folder, n))) { name = n; break }
   if (!name) return { id, folder, reason: 'sem main.ts, main.mjs ou main.js' }
   try {
-    const entry = realpathSync(join(folder, name))
-    if (!inside(realpathSync(folder), entry)) return { id, folder, reason: `${name} resolve para fora da pasta` }
+    const entry = await realpath(join(folder, name))
+    if (!inside(await realpath(folder), entry)) return { id, folder, reason: `${name} resolve para fora da pasta` }
     return { id, version, displayName, folder, entry }
   } catch (e) {
     return { id, folder, reason: `${name} ilegível (${e instanceof Error ? e.message : String(e)})` }
@@ -105,8 +107,8 @@ function inspect(folder: string): UserExtCandidate | UserExtRefusal {
 }
 
 /** Finds the user extensions and sorts them: to load, not enabled, refused (duplicated ids are all refused). */
-export function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings): UserExtDiscovery {
-  const found = candidateFolders(userDir, settings.dirs).map(inspect)
+export async function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings): Promise<UserExtDiscovery> {
+  const found = await Promise.all((await candidateFolders(userDir, settings.dirs)).map(inspect))
   const refused: UserExtRefusal[] = []
   const valid: UserExtCandidate[] = []
   for (const f of found) ('entry' in f ? valid : refused).push(f as never)
