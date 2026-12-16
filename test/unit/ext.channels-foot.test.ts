@@ -95,6 +95,19 @@ describe('the speech foot: always there, and the hover bar enters its slot', () 
     assert.ok(z('.ch-newbar') > z('.ch-mfoot'), 'the arrow is above the foot')
   })
 
+  test('"X está pensando…" stacks above the stuck foot (it was hidden under it) and below the "go to the end" arrow', () => {
+    const css = readFileSync(new URL('../../extensions/channels/renderer/channels.css', import.meta.url), 'utf8')
+    const z = (selector: string): number => {
+      const rule = css.split('\n').find(l => l.startsWith(selector + ' {'))
+      assert.ok(rule, `a rule for ${selector}`)
+      const m = /z-index:\s*(\d+)/.exec(rule)
+      assert.ok(m, `${selector} has its own z-index`)
+      return Number(m[1])
+    }
+    assert.ok(z('.ch-thinking') > z('.ch-mfoot'), 'the line is above the opaque stuck foot')
+    assert.ok(z('.ch-thinking') < z('.ch-newbar'), 'the arrow stays above the line')
+  })
+
   test('while the "go to the end" arrow shows, the foot keeps clear of it: its padding grows, its height does not', () => {
     const css = readFileSync(new URL('../../extensions/channels/renderer/channels.css', import.meta.url), 'utf8')
     const rule = css.split('\n').find(l => l.includes('.ch-newbar.jump:not([hidden])') && l.includes('.ch-mfoot'))

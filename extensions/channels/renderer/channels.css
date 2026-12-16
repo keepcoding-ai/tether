@@ -140,7 +140,7 @@
 .ch-em.crown { box-shadow: 0 0 0 1.5px hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); }
 .ch-em.me { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); }
 
-.ch-newbar { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; box-shadow: var(--shadow); }
+.ch-newbar { position: absolute; z-index: 4; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; box-shadow: var(--shadow); }
 .ch-newbar[hidden], .ch-members[hidden], .ch-mutebar[hidden] { display: none; }
 .ch-mutebar { display: flex; align-items: center; gap: 7px; padding: 5px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 11.5px; color: var(--fg-dim); }
 .ch-mutebar svg.ph { width: 13px; height: 13px; }
@@ -735,8 +735,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
 
 /* "Fulano está pensando…": a strip laid over the foot of the messages, just above the box. It has no height in the layout (the chat never moves),
-   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. */
-.ch-thinking { position: absolute; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
+   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. It stacks above the
+   speeches' stuck foot (.ch-mfoot, z 2: else the foot, opaque, hides it) and below the "ir ao fim" arrow (.ch-newbar, z 4). */
+.ch-thinking { position: absolute; z-index: 3; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
 .ch-thinking.on { opacity: 1; }
 .ch-thinking.on.near { opacity: 0; }
 .ch-thinking:not(.on) .ch-thinking-dots { animation: none; }
