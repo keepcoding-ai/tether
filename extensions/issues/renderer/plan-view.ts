@@ -103,8 +103,9 @@ export class PlanAccordion {
     const newsMoved = !sameNews(news, this.news)
     // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
     if (newsMoved && before) {
-      for (const id of news) if (!this.news.has(id)) this.flash.add(id)
-      for (const id of [...this.flash]) if (!news.has(id)) this.flash.delete(id)
+      // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
+      for (const id of news) if (!this.news.has(id) && view.at.has(id)) this.flash.add(id)
+      for (const id of [...this.flash]) if (!view.at.has(id)) this.flash.delete(id)
     }
     this.news = news
     const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
@@ -370,7 +371,7 @@ export class PlanAccordion {
       this.drawn.set(row.key, d)
       this.paint(d, row)
       touched = true
-    } else if (!sameData(d.row, row)) { this.paint(d, row, d.row); if (d.actions) this.o.strips.update(d.actions, row.key); touched = true }
+    } else if (!sameData(d.row, row) || (row.kind !== 'run' && this.flash.has(row.key))) { this.paint(d, row, d.row); if (d.actions) this.o.strips.update(d.actions, row.key); touched = true }
     d.row = row
     if (touched && d.actions && this.o.onRow) {
       const { element, card } = d
@@ -393,8 +394,8 @@ export class PlanAccordion {
     set('aria-current', row.kind === 'milestone' && row.here ? 'step' : undefined)
     // A neighbour came or went: only the numbers above changed, not what is seen.
     const seen = (r: PlanRow): unknown => ({ ...r, pos: 0, size: 0, level: 0, up: '', card: '' })
-    if (was && sameData(seen(was), seen(row))) return
     const flashing = (row.kind !== 'run' && this.flash.delete(row.key)) || element.classList.contains('flash')
+    if (was && sameData(seen(was), seen(row)) && (!flashing || element.classList.contains('flash'))) return
     const hit = (element.classList.contains('hit') ? ' hit' : '') + (row.news ? ' news' : '') + (flashing ? ' flash' : '')
     if (row.kind === 'run') {
       element.className = `pa-f${hit}`

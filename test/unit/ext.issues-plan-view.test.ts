@@ -333,3 +333,18 @@ test('news: a row gaining news flashes once and keeps the flash when the mark is
   r.row('m').find('pa-ti')[0]!.fire('click')
   assert.equal(shown, 1)
 })
+
+test('news arrives while hidden and is seen on return in the same update: the row flashes once, without the ring', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  const r = mount({ folds: { m: true } })
+  r.view.update(derivePlan(plan), [], false, new Set())
+  r.view.setVisible(false)
+  r.view.update(derivePlan(plan), [], false, new Set(['a']))
+  r.view.update(derivePlan(plan), [], false, new Set())
+  r.view.setVisible(true)
+  assert.ok(r.row('a').classList.contains('flash'), 'flashes on its first drawing')
+  assert.equal(r.row('a').classList.contains('news'), false)
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  r.view.update(derivePlan(plan), ['a'], false, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false, 'only once')
+})
