@@ -12,6 +12,20 @@ import { hasBlock, whenText } from './view-rules.ts'
 /** The sign on a row that has a block: its words say what the next press does. */
 export function signTitle(open: boolean): string { return open ? 'Recolher o trecho' : 'Abrir o trecho' }
 
+/** The ids of the items of the issue that carry a markdown block (questions, plan, yours, deliverables, workflow, deviations). */
+export function blockIds(doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'> & Partial<Pick<IssueDocument, 'workflow' | 'dev'>>): Set<string> {
+  const out = new Set<string>()
+  for (const list of [doc.questions, doc.plan, doc.yours, doc.deliverables, doc.workflow ?? [], doc.dev ?? []] as { id: string; block?: true }[][]) {
+    for (const x of list) if (x.block === true) out.add(x.id)
+  }
+  return out
+}
+
+/** The blocks that ARRIVED: carried by `now` and not by `before`. With no `before` (the first reading) nothing arrived: what was there is not news. A block the person closed, or one that only changed, is in `before` and never comes back here. */
+export function arrivedBlocks(before: ReadonlySet<string> | undefined, now: ReadonlySet<string>): string[] {
+  return before === undefined ? [] : [...now].filter((id) => !before.has(id))
+}
+
 /** Whether what a key names carries a markdown block: an attachment (`file:<name>`) by its entry in the list, else an item by its own flag. */
 export function carriesBlock(doc: IssueDocument, key: string): boolean {
   const file = attachmentName(key)

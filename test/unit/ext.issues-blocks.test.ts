@@ -334,14 +334,29 @@ describe('what is being written in the block of an item that is taken out of the
     })
   }
 
+  test('a block that arrives opens by itself; one she closed stays closed when the issue is read again', async () => {
+    const t = await tab(every())
+    const { p } = idsOf(t.scene)
+    const reading = async (): Promise<void> => { t.scene.items = { ...t.scene.items, rev: t.scene.items.rev + 5 } as never; await t.emit({ id: ISSUE_ID, rev: t.scene.items.rev, summary: t.scene.document().summary }); await settle() }
+    assert.deepEqual(t.pane.blockState()!.open, [])
+    t.scene.items = { ...t.scene.items, plan: t.scene.items.plan.map((x) => (x.id === p ? { ...x, block: true as const } : x)) }
+    await reading()
+    assert.deepEqual(t.pane.blockState()!.open, [p])
+    t.pane.toggleBlock(p); await settle()
+    assert.deepEqual(t.pane.blockState()!.open, [])
+    await reading()
+    assert.deepEqual(t.pane.blockState()!.open, [], 'the same block, read again, stays closed')
+  })
+
   test('a block only being read closes, and so does an editor still on its way', async () => {
     const t = await tab(every())
-    t.scene.items = { ...t.scene.items, plan: t.scene.items.plan.map((p) => ({ ...p, block: true as const })) }
+    const { p: target } = idsOf(t.scene)
+    t.scene.items = { ...t.scene.items, plan: t.scene.items.plan.map((p) => (p.id === target ? { ...p, block: true as const } : p)) }
     await t.emit({ id: ISSUE_ID, rev: t.scene.items.rev + 5, summary: t.scene.document().summary })
     const { p, y } = idsOf(t.scene)
-    t.pane.toggleBlock(p); await settle()
+    await settle() // the block arrived with the reading: it opened by itself
     assert.deepEqual(t.pane.blockState()!.open, [p])
-    await t.emit(out(t.scene, p))
+    await t.emit(out(t.scene, p)); await settle()
     assert.deepEqual([t.pane.blockState()!.open, t.left(), t.el.querySelectorAll('.is-blk').length], [[], [], 0])
     let ready = (): void => {}
     t.state.slow = new Promise((r) => { ready = r })
