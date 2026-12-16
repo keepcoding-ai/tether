@@ -438,7 +438,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     assert.equal(await itemQuote.locator('.is-cit-st').innerText(), 'fazendo', 'the item\'s quote shows the item\'s state')
     // live: the state changes with the issue
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'done' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-cit[data-item] .is-cit-st`)?.textContent === 'feita', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-cit[data-item] .is-cit-st`)?.textContent === 'feito', hz)
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'doing' })
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-cit[data-item] .is-cit-st`)?.textContent === 'fazendo', hz)
     // the click: the issue's tab at the item, the milestone unfolded
