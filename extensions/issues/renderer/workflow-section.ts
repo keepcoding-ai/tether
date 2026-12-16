@@ -9,7 +9,7 @@ import type { IssueBar } from './issue-pane.ts'
 import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { place } from './sections.ts'
-import { devLine, devsOf, editText, headCount, originParts, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
+import { devLine, devsOf, editText, headCount, originParts, ruleLine, ruleLines, rulesOf, rulesTaken, sameRules, saveKind, showsWorkflow, wfTakenLine, type DevLine, type RuleLine, type WfTaker } from './wf-rules.ts'
 
 export interface WfSectionPorts {
   linkify(text: string): Node
@@ -28,6 +28,8 @@ export interface WfSectionPorts {
   ended?(): void
   /** Writes the rules of the person's text; rejects with the cause in words. */
   save(text: string): Promise<void>
+  /** Who changed the rules last; undefined when the activity does not say. */
+  changedBy?(): Promise<WfTaker | undefined>
   /** A line for what was refused or not needed. */
   say(text: string | undefined): void
   /** The model's name in the origin line was pressed: opens that shared workflow's tab (a link only opens). */
@@ -42,6 +44,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 }
 
 type Line = RuleLine | DevLine
+/** Somebody changed the rules while the person wrote: what they say now, who did it (undefined: not known yet), and whether she reads them. */
+interface Taken { now: string; who: WfTaker | 'nobody' | undefined; seen: boolean }
+interface Edit { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; see: HTMLButtonElement; cancel: HTMLButtonElement; taken: HTMLElement; note: HTMLElement; base: string; busy: boolean; was?: Taken | undefined }
 
 export const WF_FIELD_HELP = 'Uma regra por linha, do jeito que você falaria.'
 
@@ -55,7 +60,7 @@ export class WorkflowSection {
   private bar: IssueBar | undefined
   private doc: IssueDocument | undefined
   private drawn: string | undefined
-  private edit: { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; note: HTMLElement; base: string; busy: boolean } | undefined
+  private edit: Edit | undefined
   private disposed = false
   private readonly click = (e: Event): void => { this.onClick(e) }
   private readonly context = (e: Event): void => { this.onContext(e as MouseEvent) }
@@ -90,6 +95,7 @@ export class WorkflowSection {
   update(doc: IssueDocument): void {
     if (this.disposed) return
     this.doc = doc
+    this.checkTaken(doc)
     this.paint()
   }
 
@@ -114,11 +120,18 @@ export class WorkflowSection {
     const cancel = make('button', 'is-ac', 'Cancelar')
     cancel.type = 'button'
     cancel.dataset.wf = 'cancel'
+    const see = make('button', 'is-ac', 'Ver as regras novas')
+    see.type = 'button'
+    see.dataset.wf = 'see'
+    see.hidden = true
+    const taken = make('div', 'is-wf-tk')
+    taken.setAttribute('role', 'status')
+    taken.hidden = true
     const note = make('p', 'is-wf-note', WF_FIELD_HELP)
     const buttons = make('div', 'is-fb')
-    buttons.append(save, cancel)
-    box.append(input, buttons, note)
-    this.edit = { box, input, save, note, base, busy: false }
+    buttons.append(save, see, cancel)
+    box.append(input, buttons, taken, note)
+    this.edit = { box, input, save, see, cancel, taken, note, base, busy: false }
     input.addEventListener('input', this.input)
     this.drawn = undefined
     this.paint()
@@ -138,6 +151,44 @@ export class WorkflowSection {
   private onInput(): void {
     const e = this.edit
     if (e) e.note.textContent = WF_FIELD_HELP
+  }
+
+  /** The rules moved under the field. Her own save leaves everything for its end; rules that say her base or her draft tell nothing. */
+  private checkTaken(doc: IssueDocument): void {
+    const e = this.edit
+    if (!e || e.busy) return
+    const now = editText(doc)
+    if (!rulesTaken(e.base, e.input.value, now)) e.was = undefined
+    else if (!e.was || !sameRules(e.was.now, now)) {
+      const t: Taken = e.was = { now, who: undefined, seen: e.was?.seen ?? false }
+      void (this.p.changedBy?.() ?? Promise.resolve(undefined)).catch(() => undefined).then((who) => {
+        if (this.edit !== e || e.was !== t) return
+        t.who = who ?? 'nobody'
+        this.paintTaken()
+      })
+    }
+    this.paintTaken()
+  }
+
+  /** The line over the field's buttons when the rules changed meanwhile, the new rules when she asks, and the buttons' words. */
+  private paintTaken(): void {
+    const e = this.edit
+    if (!e) return
+    const t = e.was
+    e.save.textContent = t ? 'Salvar assim mesmo' : 'Salvar'
+    e.cancel.textContent = t ? 'Descartar' : 'Cancelar'
+    e.cancel.classList.toggle('quiet', t !== undefined)
+    const lines = t ? ruleLines(t.now) : []
+    e.see.hidden = lines.length === 0
+    e.see.textContent = t?.seen ? 'Esconder as regras novas' : 'Ver as regras novas'
+    e.see.setAttribute('aria-expanded', String(t?.seen === true))
+    e.taken.hidden = t === undefined
+    if (!t) { e.taken.replaceChildren(); return }
+    const line = make('span', 'is-tl')
+    line.append(icon('pencil-simple'), wfTakenLine(e.base, t.now, t.who))
+    const list = make('ol', 'is-wf-new')
+    list.append(...lines.map((l) => make('li', '', l)))
+    e.taken.replaceChildren(line, ...(t.seen && lines.length > 0 ? [list] : []))
   }
 
   private async submit(): Promise<void> {
@@ -249,6 +300,7 @@ export class WorkflowSection {
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'save') { void this.submit(); return }
     if (kind === 'cancel') { this.close(); return }
+    if (kind === 'see') { const w = this.edit?.was; if (w) { w.seen = !w.seen; this.paintTaken() } return }
     this.p.strips.click(t)
   }
 

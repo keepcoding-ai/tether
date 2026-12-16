@@ -38,7 +38,7 @@ import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
-import { headCount, propText as workflowProp } from './wf-rules.ts'
+import { headCount, propText as workflowProp, wfTakerOf } from './wf-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -266,6 +266,8 @@ export class IssuePane {
   private sections: Sections | undefined
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
+  /** The box under the header of the texts whose item left the issue while she wrote (a block's and a field's); only while there is one. */
+  private goneBox: HTMLElement | undefined
   private attach: AttachSection | undefined
   /** The window "Pasta da issue", while it is open. */
   private folderWin: IssueFolder | undefined
@@ -366,6 +368,7 @@ export class IssuePane {
       visible: () => this.visible,
       focusPane: () => { this.element.focus({ preventScroll: true }) },
       headNote: (text) => { this.paintHeadNote(text) },
+      boxOfGone: () => this.boxOfGone(),
       changed: () => { this.paintBusy() },
       ended: () => { this.settleForm() },
       openActivity: () => { this.toggleActivity(true) },
@@ -425,7 +428,14 @@ export class IssuePane {
       const sign = t.closest('.is-bs')
       if (sign) { const id = (sign.closest('[data-id]') as HTMLElement | null)?.dataset.id ?? (sign.closest('[data-key]') as HTMLElement | null)?.dataset.key; if (id) this.blocks?.toggle(id); return }
       // "Fechar" on a text whose item is gone (an attachment's is its list's).
-      if (t.closest('.is-left') && t.closest('.is-blk-shut')) { this.blocks?.dismiss(t); this.element.focus({ preventScroll: true }); return }
+      if (t.closest('.is-left') && t.closest('.is-blk-shut')) {
+        const field = t.closest('.is-fl')
+        if (field) field.remove()
+        else this.blocks?.dismiss(t)
+        if (this.goneBox && this.goneBox.firstElementChild === null) { this.goneBox.remove(); this.goneBox = undefined }
+        this.element.focus({ preventScroll: true })
+        return
+      }
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
@@ -980,6 +990,15 @@ export class IssuePane {
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------
 
+  /** The box of the texts whose item is gone, right under the header: made for the first one, gone with the last ("Fechar"). */
+  private boxOfGone(): HTMLElement {
+    if (!this.goneBox) {
+      this.goneBox = make('div', 'is-left')
+      this.head.after(this.goneBox)
+    }
+    return this.goneBox
+  }
+
   /** The blocks under the rows and the attachments, only when the app gave the pieces (the editor, the picker). */
   private makeBlocks(): void {
     const h = this.host
@@ -988,7 +1007,7 @@ export class IssuePane {
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
         say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
-        placeGone: (box) => { this.head.after(box) },
+        boxOfGone: () => this.boxOfGone(),
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
       })
     }
@@ -1051,6 +1070,7 @@ export class IssuePane {
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
       ended: () => { this.settleForm() },
       save: (text) => this.wfActs!.write(text),
+      changedBy: async () => wfTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       say: (text) => { this.paintHeadNote(text) },
       openModel: (id) => { h.workflows?.open(id) },
     })
