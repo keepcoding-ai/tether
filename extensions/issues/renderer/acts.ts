@@ -878,7 +878,7 @@ export class Acts implements RowActs {
     return [
       'sep',
       ...agents.slice(0, AGENTS_IN_MENU).map((a): ActMenuRow => ({
-        id: `issues.discuss-agent:${a.id}`, icon: 'robot', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
+        id: `issues.discuss-agent:${a.id}`, icon: '', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
       })),
       ...(agents.length > AGENTS_IN_MENU ? [{ id: 'issues.discuss-agents', icon: 'magnifying-glass', label: 'Procurar um agente…', dynamic: true, run: () => { void this.pickTalker(item) } }] : []),
     ]
