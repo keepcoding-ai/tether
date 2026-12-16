@@ -94,6 +94,10 @@ test('app external extension, by the screen alone: install, use, update, go back
   if (SHOTS) mkdirSync(SHOTS, { recursive: true })
   writeSource(folder, '1.0.0')
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: isolated } }))
+  const nothingInstalled = (): boolean => {
+    const file = join(home, 'extensions', 'installed.json')
+    return !existsSync(file) || ((JSON.parse(readFileSync(file, 'utf8')) as { extensions?: unknown[] }).extensions ?? []).length === 0
+  }
   const registry = (): { extensions: { id: string; version: string; previous?: { version: string } }[]; removed?: { id: string }[] } => JSON.parse(readFileSync(join(home, 'extensions', 'installed.json'), 'utf8')) as never
   let run: Run | undefined
 
@@ -166,11 +170,11 @@ test('app external extension, by the screen alone: install, use, update, go back
     assert.ok(await card.isVisible(), 'a click made by a script does not answer')
     await page.keyboard.press('Escape')
     await card.waitFor({ state: 'detached' })
-    assert.ok(!existsSync(join(home, 'extensions', 'installed.json')), 'cancelled: nothing installed')
+    assert.ok(nothingInstalled(), 'cancelled: nothing installed')
 
     await page.evaluate(f => { window.__tether.proposeExtension(f) }, folder)
     await card.waitFor()
-    assert.ok(!existsSync(join(home, 'extensions', 'installed.json')), 'a folder given beforehand only shows the card')
+    assert.ok(nothingInstalled(), 'a folder given beforehand only shows the card')
     await choose(page, 'extension-install', 'install')
     await page.locator(ROW).waitFor()
     assert.match(await page.locator(`${ROW} .ext-pending`).innerText(), /Liga depois de "Reiniciar o app"/)

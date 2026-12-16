@@ -282,3 +282,40 @@ test('the app page takes scripts, styles, images and fonts of the scheme, and no
   assert.deepEqual(csp.get('default-src'), ["'self'"])
   assert.deepEqual(csp.get('script-src'), ["'self'", 'tether-ext:'])
 })
+
+describe('main: what an extension from outside gets beyond the product\'s', () => {
+  const base = mkdtempSync(join(tmpdir(), 'tether-external-api-'))
+  after(() => rmSync(base, { recursive: true, force: true }))
+
+  test('its folder, a log line under its id and the active desk, whose subscription goes when it is discarded', async () => {
+    installExternal(base, EXTERNAL_PROBE)
+    const probe = (await readInstalledExtensions(base, [])).extensions[0]!
+    const sync = new Map<string, (e: unknown, ...a: unknown[]) => void>()
+    const logged: string[] = []
+    const own: ExtensionEntry<TetherMain> = { manifest: { id: 'own', version: '1', displayName: 'Own', hosts: ['main'] }, activate: api => { assert.equal(api.folder, undefined, 'none for the product\'s own') } }
+    const catalog: ExtensionManifest[] = [own.manifest, probe.manifest]
+    const host = new MainExtensionHost([own], {
+      catalog, product: { builtin: [], default: ['own'], companions: {} }, home: base, userDir: base, dist: base,
+      ipc: { on: (ch: string, fn: never) => { sync.set(ch, fn) }, handle: () => {}, removeHandler: () => {}, removeListener: () => {} } as unknown as MainHostDeps['ipc'],
+      broadcast: () => {}, window: () => undefined, readSettings: () => readExtensionsSettings({ enabled: ['external-probe'] }), writeSettings: () => {}, readFile: () => ({}), writeFile: () => {}, log: msg => { logged.push(msg) },
+    })
+    let api: TetherMain | undefined
+    const seen: (string | undefined)[] = []
+    const entry: ExtensionEntry<TetherMain> = {
+      manifest: probe.manifest,
+      activate: a => { api = a; a.desks.onDidChangeActive(d => { seen.push(d?.hex) }) },
+    }
+    assert.deepEqual(host.activate([probe], [entry]).active, ['own', 'external-probe'])
+    assert.equal(api!.folder, probe.dir)
+    api!.log('oi')
+    assert.ok(logged.includes('[external-probe] oi'), logged.join('\n'))
+    assert.equal(api!.desks.active(), undefined, 'nothing until the window tells main')
+    const desk = { id: 'd1', name: 'Mesa', color: 'blue', special: false, hex: '#1a2b3c' }
+    sync.get('desk:active')!({}, desk)
+    assert.deepEqual(api!.desks.active(), desk)
+    assert.deepEqual(seen, ['#1a2b3c'])
+    host.discard('external-probe', 'teste')
+    sync.get('desk:active')!({}, { ...desk, hex: '#000000' })
+    assert.deepEqual(seen, ['#1a2b3c'], 'the subscription went with the extension')
+  })
+})

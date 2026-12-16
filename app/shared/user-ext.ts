@@ -1,18 +1,13 @@
-// User extensions: folders the person keeps outside the repo (`<userDir>/extensions/*` and the folders of the setting
-// `userExtensions.dirs`), each with a `manifest.json` and a `main.ts` (or `main.mjs`/`main.js`). Electron main imports them
-// after the repo's own extensions, only the ids the person listed in `userExtensions.enabled`. Everything here is
-// isolated: one that fails to be found, imported or activated is refused with a reason and never takes the others down.
-// Discovery is async (fs/promises: main must not block on the disk) and reads the disk; loading takes the importer as a parameter so tests need no real import.
+// The person's own extension folders (`<userDir>/extensions/*` and the folders of the setting `userExtensions.dirs`), each with
+// a `manifest.json` and a `main.ts` (or `main.mjs`/`main.js`). Main passes the ones listed in `userExtensions.enabled` once to the
+// registry of the extensions from outside (src/core/installed-extensions.ts moveUserFolders); the loader of the ones from outside
+// is who loads them. Here: reading the setting and finding the folders, each refused with a reason when it does not hold.
+// Discovery is async (fs/promises: main must not block on the disk).
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import type { IDisposable } from './vscode-lifecycle.ts'
-import { inertUserExtDesks, type UserExtDesks } from './active-desk.ts'
-export type { ActiveDesk, UserExtDesks } from './active-desk.ts'
 
 export const USER_EXT_ID = /^[a-z0-9_-]+$/
 export const USER_EXT_ENTRIES = ['main.ts', 'main.mjs', 'main.js'] as const
-export const USER_EXT_ACTIVATE_TIMEOUT_MS = 5000
 
 /** What `userExtensions.*` in settings.json holds. */
 export interface UserExtensionsSettings {
@@ -56,11 +51,11 @@ export function readUserExtensionsSettings(tree: unknown): UserExtensionsSetting
   return { enabled: [...new Set(strings(o.enabled))], dirs: [...new Set(strings(o.dirs))] }
 }
 
-/** The folders to inspect: the children of `<userDir>/extensions`, then each folder of `dirs` itself. */
-async function candidateFolders(userDir: string, dirs: readonly string[]): Promise<string[]> {
+/** The folders to inspect: the children of `<userDir>/extensions` (unless `skipRoot`), then each folder of `dirs` itself. */
+async function candidateFolders(userDir: string, dirs: readonly string[], skipRoot = false): Promise<string[]> {
   const out: string[] = []
   const root = join(userDir, 'extensions')
-  try {
+  if (!skipRoot) try {
     for (const d of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       const p = join(root, d.name)
       if (d.isDirectory() || (d.isSymbolicLink() && await isDir(p))) out.push(p)
@@ -106,9 +101,12 @@ async function inspect(folder: string): Promise<UserExtCandidate | UserExtRefusa
   }
 }
 
-/** Finds the user extensions and sorts them: to load, not enabled, refused (duplicated ids are all refused). */
-export async function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings): Promise<UserExtDiscovery> {
-  const found = await Promise.all((await candidateFolders(userDir, settings.dirs)).map(inspect))
+/**
+ * Finds the user extensions and sorts them: to load, not enabled, refused (duplicated ids are all refused). `skipRoot`: the
+ * children of `<userDir>/extensions` are not looked at (it is the home's folder of the installed ones).
+ */
+export async function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings, opts: { skipRoot?: boolean } = {}): Promise<UserExtDiscovery> {
+  const found = await Promise.all((await candidateFolders(userDir, settings.dirs, opts.skipRoot)).map(inspect))
   const refused: UserExtRefusal[] = []
   const valid: UserExtCandidate[] = []
   for (const f of found) ('entry' in f ? valid : refused).push(f as never)
@@ -120,75 +118,4 @@ export async function discoverUserExtensions(userDir: string, settings: UserExte
     else (settings.enabled.includes(c.id) ? out.active : out.off).push(c)
   }
   return out
-}
-
-/** One extension's remembered values (a Memento, like the repo extensions' `state`). */
-export interface UserExtState {
-  get<T>(key: string): T | undefined
-  update(key: string, value: unknown): void
-}
-
-/** What a user extension's `activate` receives. */
-export interface TetherUserExtMain {
-  id: string
-  /** Writes `[user:<id>] msg` to the app log. */
-  log(msg: string): void
-  state: UserExtState
-  folder: string
-  desks: UserExtDesks
-}
-
-export interface UserExtModule {
-  activate?(main: TetherUserExtMain): IDisposable | IDisposable[] | void | Promise<IDisposable | IDisposable[] | void>
-  deactivate?(): void
-}
-
-export interface UserExtLoadDeps {
-  log(msg: string): void
-  stateOf(id: string): UserExtState
-  /** The active-desk feed; defaults to an inert one (no desk ever known). */
-  desks?: UserExtDesks
-  /** Defaults to a dynamic import of the file's URL (a non-literal specifier, which the bundled main keeps as is). */
-  importer?(entry: string): Promise<UserExtModule>
-  timeoutMs?: number
-}
-
-export interface UserExtLoadResult {
-  active: string[]
-  failed: { id: string; error: string }[]
-  dispose(): void
-}
-
-const defaultImporter = (entry: string): Promise<UserExtModule> => import(pathToFileURL(entry).href) as Promise<UserExtModule>
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-
-async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined
-  try {
-    return await Promise.race([p, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`activate passou de ${ms} ms`)), ms) })])
-  } finally { clearTimeout(timer) }
-}
-
-/** Imports and activates each candidate, one at a time; a failure of one (import or activate, 5 s) is recorded and the next goes on. */
-export async function loadUserExtensions(list: readonly UserExtCandidate[], deps: UserExtLoadDeps): Promise<UserExtLoadResult> {
-  const importer = deps.importer ?? defaultImporter
-  const result: UserExtLoadResult = { active: [], failed: [], dispose: () => {} }
-  const cleanups: (() => void)[] = []
-  for (const c of list) {
-    const main: TetherUserExtMain = { id: c.id, folder: c.folder, state: deps.stateOf(c.id), desks: deps.desks ?? inertUserExtDesks, log: msg => deps.log(`[user:${c.id}] ${msg}`) }
-    let mod: UserExtModule
-    try { mod = await importer(c.entry) } catch (e) { result.failed.push({ id: c.id, error: `import: ${messageOf(e)}` }); continue }
-    try {
-      const made = await withTimeout(Promise.resolve(mod.activate?.(main)), deps.timeoutMs ?? USER_EXT_ACTIVATE_TIMEOUT_MS)
-      for (const d of Array.isArray(made) ? made : made ? [made] : []) cleanups.push(() => d.dispose())
-      if (mod.deactivate) cleanups.push(() => mod.deactivate!())
-      result.active.push(c.id)
-    } catch (e) { result.failed.push({ id: c.id, error: `activate: ${messageOf(e)}` }) }
-  }
-  result.dispose = () => {
-    for (const fn of cleanups.splice(0).reverse()) {
-      try { fn() } catch (e) { deps.log(`[user] falha ao encerrar: ${messageOf(e)}`) }
-    }
-  }
-  return result
 }
