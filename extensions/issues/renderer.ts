@@ -24,6 +24,7 @@ import { channelMenuRows } from './renderer/channel-menu.ts'
 import { openChannelBeside } from './renderer/beside.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
+import { agentMark } from './renderer/prop-bar.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
@@ -536,6 +537,8 @@ export function activate(ui: TetherUi): Disposable[] {
   const ownerChip = (slot: string | undefined, name: string | undefined, bare: boolean, compact = false, link = true): ReturnType<OwnerChip> => {
     if (!slot) return { key: '', build: () => undefined }
     const pane = ui.agents.get(slot)
+    // No pane to read: the same mark with the initial (agentMark), not the bare name.
+    if (!pane) return { key: `x|${name ?? slot}`, build: () => agentMark(slot, name ?? slot) }
     const shown = pane ? ui.agents.nameOf(slot) : name ?? slot
     const identity = pane ? identityOf({ kind: pane.kind, name: shown, seed: slot, emblem: ui.panes.personEmblem(slot) }) : undefined
     const mark = identity?.mark

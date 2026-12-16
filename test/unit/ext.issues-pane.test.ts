@@ -696,3 +696,14 @@ describe('unfolding is seeing', () => {
     assert.equal(row.classList.contains('news'), false)
   })
 })
+
+describe('the mark of an agent that is not live', () => {
+  test('it carries the initial and the name, the same one for the deviation and the attachment', async () => {
+    const { agentMark } = await import('../../extensions/issues/renderer/prop-bar.ts')
+    const e = agentMark('slot-ana', 'ana') as unknown as FNode
+    assert.equal(e.classList.contains('aid-view'), true)
+    assert.equal(e.querySelectorAll('.aid-letter').length, 1, 'one letter square')
+    assert.equal(e.querySelectorAll('.aid-letter')[0]!.textContent, 'A', 'the initial, upper-cased')
+    assert.equal(e.querySelectorAll('.aid-name')[0]!.textContent, 'ana')
+  })
+})
