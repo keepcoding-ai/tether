@@ -61,7 +61,7 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     const x = d as Partial<DeskMapDesk>
     if (typeof x.id !== 'string' || typeof x.name !== 'string' || (x.kind !== 'queue' && x.kind !== 'system')) return undefined
     if (!Array.isArray(x.panes) || !x.panes.every(isPane)) return undefined
-    desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), panes: x.panes.map(paneOf) })
+    desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), panes: x.panes.map(paneOf) })
   }
   const onScreen = (r as { onScreen?: unknown }).onScreen
   return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }

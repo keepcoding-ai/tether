@@ -1519,6 +1519,11 @@ dialog.term-theme footer .spacer { flex: 1; }
 .popup-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .popup-name { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--special-desk-text); font-weight: 600; white-space: nowrap; }
 .popup-name .ph { width: 13px; height: 13px; }
+/* The icon's place in the name (desk-set.ts popupHead): no box of its own, the icon sits in the name's row. */
+.popup-icon { display: contents; }
+/* The place of the agent desks' button in the capsule, after the drawers (ui.desks.agent.mount); empty, it takes no room. */
+.agent-desk-slot { display: inline-flex; align-items: center; flex: none; }
+.agent-desk-slot:empty { display: none; }
 /* The popup's desk: inside the frame, so the side bars' flush extension (#dock --desk-ext-*) does not reach it. */
 .desk-set > .desk-layer.popup > .popup-body { position: relative; flex: 1; min-height: 0; --desk-ext-l: 0px; --desk-ext-r: 0px; background: var(--desk-bg); }
 /* Nothing hidden animates. Every place the window keeps mounted but hidden (visibility:hidden, so it keeps its size)
