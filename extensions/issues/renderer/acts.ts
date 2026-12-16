@@ -1182,7 +1182,11 @@ export class Acts implements RowActs {
   }
 
   async unlinkChannel(): Promise<void> {
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, ''))
+    const done = await this.issueAct('channel', async () => {
+      await this.host.client.setChannel(this.host.issue, '')
+      return true
+    })
+    if (done && !this.disposed) this.host.say('Sem canal: associe ou crie quando quiser')
   }
 
   /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */
