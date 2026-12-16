@@ -605,3 +605,13 @@ dialog.is-nw.is-fo { width: 440px; }
 .is-agent-link { cursor: pointer; border-radius: 4px; }
 .is-agent-link:hover .aid-name, .is-agent-link.is-al-b:hover { text-decoration: underline; }
 .is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Narrow pane: each property stacks, name over value, and nothing scrolls sideways. */
+@container pane (max-width: 199px) {
+  .is-prt, .is-prt-dl { min-width: 0; max-width: 100%; }
+  .is-prt-dl { padding-left: 14px; overflow-wrap: anywhere; }
+  .is-prr { grid-template-columns: minmax(0, 1fr); gap: 0; align-items: start; padding: 3px 0; }
+  .is-prr dd { min-width: 0; }
+  .is-prr dd .aid-view { white-space: normal; }
+  .is-pane.is-flipped > .is-hov > .is-hov-b { overflow-x: hidden; }
+}
