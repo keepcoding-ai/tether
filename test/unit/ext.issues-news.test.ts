@@ -121,3 +121,17 @@ test('plan rows: ring on the item; a folded milestone and group carry the dot', 
   assert.equal(open.find((r) => r.key === 'p2')!.news, true)
   assert.equal(open.find((r) => r.key === 'p3')!.news, undefined)
 })
+
+test('itemHasNews: the last author is updatedBy, falling back to by', () => {
+  const seen = { at: '2026-12-10', items: {} }
+  assert.equal(itemHasNews({ id: 'q1', updated: '2026-12-12', by: 'a1', updatedBy: 'user' }, seen, 'user'), false, 'the person edited an agent item')
+  assert.equal(itemHasNews({ id: 'q1', updated: '2026-12-12', by: 'user', updatedBy: 'a1' }, seen, 'user'), true, 'an agent edited her item')
+  assert.equal(itemHasNews({ id: 'q1', updated: '2026-12-12', by: 'user' }, seen, 'user'), false, 'old file: by')
+})
+
+test('hasNews: an issue-only change by the person is no news; by an agent it is', () => {
+  const seen = { at: '2026-12-10' }
+  assert.equal(hasNews({ updated: '2026-12-11', updatedBy: 'user' }, seen, 'user'), false)
+  assert.equal(hasNews({ updated: '2026-12-11', updatedBy: 'a1' }, seen, 'user'), true)
+  assert.equal(hasNews({ updated: '2026-12-11' }, seen, 'user'), true)
+})

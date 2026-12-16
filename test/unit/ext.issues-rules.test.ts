@@ -235,6 +235,20 @@ describe('what is computed', () => {
     assert.equal(s.updated, BIA.at, 'the later of the issue and its items')
   })
 
+  test('summary updatedBy: the newer of the issue and its items file; unknown when old files lack it', () => {
+    const d = emptyItems(ANA)
+    const base = issue()
+    const view = derivePlan(d.plan)
+    const iss = { ...base, updated: '2026-12-10T10:00:00Z', updatedBy: 'u1', updatedByName: 'Gu' }
+    const old = { ...d, updated: '2026-12-10T09:00:00Z', updatedBy: 'a1', updatedByName: 'ana' }
+    const a = summaryOf(iss, old, view)
+    assert.deepEqual([a.updatedBy, a.updatedByName], ['u1', 'Gu'], 'issue-only change: the issue stamp')
+    const b = summaryOf(iss, { ...old, updated: '2026-12-10T11:00:00Z' }, view)
+    assert.deepEqual([b.updatedBy, b.updatedByName], ['a1', 'ana'], 'the items file is newer')
+    const { updatedBy: _a, updatedByName: _b, ...bare } = iss
+    assert.equal('updatedBy' in summaryOf(bare as Issue, { ...old, updated: '2026-12-09T00:00:00Z', updatedBy: undefined, updatedByName: undefined }, view), false, 'old files: absent')
+  })
+
   test('a planned deliverable shows its milestone; a finished milestone is still doing', () => {
     const at = (outline: string): string => {
       const d = applyItem(planned(outline), { add: { section: 'deliverables', text: 'PDF', milestone: 'p1' } }, ANA).doc

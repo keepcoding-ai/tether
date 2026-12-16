@@ -22,11 +22,11 @@ export const flipMarksSig = (m: FlipMarks): string => `${m.issueDot ? 1 : 0}.${m
 // ---- the items ---------------------------------------------------------------------------------
 
 /** What the rules need of an item: its id, its last change, and its author (`by`: the item's own field, who wrote it; the schema keeps no author per change). */
-export interface NewsItem { id: string; updated: string; by: string }
+export interface NewsItem { id: string; updated: string; by: string; updatedBy?: string }
 
 /** The item changed after what was seen of it, and its author is not the person. An item never seen while the issue was: what was seen of the issue (`at`) is the mark. Never seen issue: no news. */
 export function itemHasNews(item: NewsItem, seen: Seen | undefined, me: string): boolean {
-  if (!seen || item.by === me) return false
+  if (!seen || (item.updatedBy ?? item.by) === me) return false
   return item.updated > (seen.items[item.id] ?? seen.at)
 }
 

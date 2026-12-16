@@ -399,7 +399,9 @@ function oldestDelivery(issue: Open, doc: ItemsDoc): Summary['delivery'] {
 /** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
 export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
   // Who made the last change: the items file's own stamp when it is the newer of the two files.
-  const last = (doc.updated >= issue.updated && doc.updatedBy ? { id: doc.updatedBy, name: doc.updatedByName } : undefined)
+  const fromDoc = doc.updated >= issue.updated
+  const lastId = fromDoc ? doc.updatedBy : issue.updatedBy
+  const last = lastId ? { id: lastId, name: fromDoc ? doc.updatedByName : issue.updatedByName } : undefined
   const open = doc.questions.filter((q) => q.state === 'open')
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
