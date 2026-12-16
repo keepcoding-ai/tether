@@ -117,6 +117,7 @@ export const ROW_FAMILIES: readonly (readonly [prefix: string, group: string])[]
   ['issues.discuss-agent:', 'list'],
   ['issues.talk-in:', 'list'],
   ['issues.batch-desk-', 'pad'],
+  ['issues.desk-to-', 'desk'],
   ['issues.pad-by-', 'pad'],
   ['issues.pad-order-', 'pad'],
 ]

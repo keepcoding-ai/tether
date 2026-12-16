@@ -971,7 +971,7 @@ export class Acts implements RowActs {
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
       ]),
       ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
-      ...submenu('issues.desk', 'squares-four', 'Mesa', this.deskRows(doc.summary.desk !== undefined)),
+      ...this.deskRows(doc.summary.desk),
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
@@ -1064,12 +1064,17 @@ export class Acts implements RowActs {
     return channelRowIds(linked).map((id) => by[id]!)
   }
 
-  /** The rows about the desk: always one to take the issue to a desk; the one to take it out only while it is in one. */
-  private deskRows(inDesk: boolean): ActMenuRow[] {
+  /** "Levar para": a submenu with each desk (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
+  private deskRows(current: string | undefined): ActMenuRow[] {
     const busy = this.running('desk')
-    const rows: ActMenuRow[] = [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para uma mesa…', run: () => { void this.moveToDesk() }, disabled: busy }]
-    if (inDesk) rows.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Tirar da mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
-    return rows
+    const kids: ActMenuEntry[] = this.host.desks.list().map((d): ActMenuRow => d.id === current
+      ? { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, hint: 'está aqui', run: () => {}, disabled: true }
+      : { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
+    if (current !== undefined) {
+      if (kids.length > 0) kids.push('sep')
+      kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
+    }
+    return [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para', children: kids, run: () => {}, disabled: kids.length === 0 }]
   }
 
   /** The rows about the pause: to suspend or hibernate (not the one it already is), and to resume only while paused. A closed issue has none. */
@@ -1168,13 +1173,10 @@ export class Acts implements RowActs {
     return this.tieChannel(chosen)
   }
 
-  /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
-  async moveToDesk(): Promise<void> {
-    const current = this.host.doc()?.summary.desk
-    const items = this.host.desks.list().map((d) => ({ value: d.id, label: d.name, icon: 'squares-four', ...(d.id === current ? { detail: 'atual' } : {}) }))
-    const chosen = await this.host.pick<string>({ title: 'Levar a issue para uma mesa', placeholder: 'Escolha uma mesa', emptyText: 'Nenhuma mesa aberta.', items })
-    if (chosen === undefined || this.disposed || chosen === current) return
-    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, chosen))
+  /** Takes the issue to the desk; the one it is already in asks nothing. */
+  async moveToDesk(deskId: string): Promise<void> {
+    if (deskId === this.host.doc()?.summary.desk) return
+    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, deskId))
   }
 
   async takeOutOfDesk(): Promise<void> {
