@@ -344,6 +344,9 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-mfoot { position: sticky; bottom: -12px; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 30px; min-width: 0; background: var(--frame-bg); }
 .ch-msg.mod > .ch-mfoot { background: var(--bg-2); }
 .ch-mfoot > .ch-readers { margin-top: 0; }
+/* The round "go to the end" button sits at the bottom right of the visible area, where a stuck foot ends: while it shows, the foot (readers and hover bar)
+   keeps clear of it, so the button never hides the bar's last icon. Padding only: the foot's height does not change. */
+.ch-msgs-wrap:has(> .ch-newbar.jump:not([hidden])) .ch-mfoot { padding-right: 32px; }
 .ch-hbslot { flex: none; position: relative; align-self: stretch; display: flex; align-items: center; min-width: 0; }
 .ch-hb { display: flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); box-shadow: var(--shadow); opacity: 0; transition: opacity .1s; }
 .ch-msg:hover .ch-hb, .ch-msg:focus-within .ch-hb { opacity: 1; }
