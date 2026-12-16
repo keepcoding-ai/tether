@@ -19,7 +19,7 @@ import { isUnsafe, isUnsafeArg } from '../../src/core/unsafe.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import { deleteDerivedAgentSituation, deleteProfileSituation } from './situations.ts'
 
-/** The agents in the profile manager's order: the extensions' (registration order), each followed by its derived agents, then the shell. */
+/** The agents in the profile manager's order: the native agents, then the derived ones (alphabetical, each a top-level section), then the shell. */
 export const agentOrder = (): ProfileAgent[] => [...agentsInOrder(), 'shell']
 
 const isDerivable = (agent: string): boolean => (DERIVABLE_BASES as readonly string[]).includes(agent)
@@ -94,7 +94,6 @@ export function renderProfileGroups(host: HTMLElement, profiles: Profile[], opts
     if (items.length === 0 && !(derived && opts.onEditAgent)) continue
     const group = document.createElement('div')
     group.className = 'profile-group'
-    if (derived) group.classList.add('derived')
     group.dataset.agent = agent
     group.append(groupTitle(agent, opts))
     for (const p of items) {

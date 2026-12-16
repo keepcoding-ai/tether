@@ -1487,8 +1487,7 @@ button[hidden] { display: none !important; }
 
 /* --- derived agents in the profile manager (profiles.ts, index.html #form-derived) --- */
 .manager-form[hidden] { display: none; }
-.profile-group.derived { margin-left: 14px; padding-left: 8px; border-left: 1px dashed var(--border); }
-.profile-group h4 .g-derived { margin-left: auto; font-size: 10px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--fg-dim); background: var(--bg-3); padding: 1px 7px; border-radius: 999px; }
+.profile-group h4 .g-derived { margin-left: auto; font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--fg-dim); opacity: .7; }
 .profile-group h4 .g-derive { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--accent); background: none; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 6px; padding: 1px 7px; }
 .profile-group h4 .g-derive:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .profile-group h4 .g-derive .ph { width: 11px; height: 11px; }

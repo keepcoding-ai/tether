@@ -23,9 +23,9 @@ test('apply registers an AgentUi per derived agent, re-registers on a change, dr
     assert.equal(ui.argsPlaceholder, '--x')
     assert.deepEqual(derivedOf('claude').map(a => a.id), ['my-agent'])
     assert.equal(derivedAgent('my-agent')?.name, 'Meu agente')
-    // Listed right after its base, before the agents registered after it.
+    // A derived agent is a section of its own, after the native ones.
     assert.deepEqual(agentUiNames(), ['claude', 'soul', 'my-agent'])
-    assert.deepEqual(agentsInOrder(), ['claude', 'my-agent', 'soul'])
+    assert.deepEqual(agentsInOrder(), ['claude', 'soul', 'my-agent'])
 
     applyDerivedAgents([SAMPLE])
     assert.equal(agentUi('my-agent'), ui)

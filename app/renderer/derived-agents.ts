@@ -26,18 +26,13 @@ export function derivedOf(base: string): DerivedAgent[] {
   return list.filter(a => a.base === base)
 }
 
-/** The agents with an AgentUi, each base followed by its derived agents (registration order otherwise), without 'shell'. */
+/** The agents with an AgentUi, without 'shell': the native ones (registration order), then the derived ones, alphabetical by name. Each derived agent is a section of its own. */
 export function agentsInOrder(): string[] {
   const names = agentUiNames()
-  const derived = new Set(list.map(a => a.id))
-  const out: string[] = []
-  for (const n of names) {
-    if (derived.has(n)) continue
-    out.push(n)
-    for (const d of derivedOf(n)) if (names.includes(d.id)) out.push(d.id)
-  }
-  for (const n of names) if (!out.includes(n)) out.push(n) // a derived agent whose base has no AgentUi
-  return out
+  const byId = new Map(list.map(a => [a.id, a]))
+  const native = names.filter(n => !byId.has(n))
+  const derived = names.filter(n => byId.has(n)).sort((x, y) => byId.get(x)!.name.localeCompare(byId.get(y)!.name, 'pt-BR'))
+  return [...native, ...derived]
 }
 
 export type AgentField = 'name' | 'command' | 'configDir' | 'icon' | 'color' | 'general'
