@@ -147,14 +147,14 @@ const manifest = (id: string, extra: Partial<ExtensionManifest> = {}): Extension
 
 describe('Electron main extension host', () => {
   /** By default the catalog is `list`, all of it at the `default` level. */
-  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}, catalog: readonly ExtensionManifest[] = list.map(e => e.manifest), product: ProductExtensions = { builtin: [], default: catalog.map(m => m.id), companions: {} }, daemonFailed: MainHostDeps['daemonFailed'] = () => undefined) {
+  function setup(list: ExtensionEntry<TetherMain>[], initial: unknown = {}, catalog: readonly ExtensionManifest[] = list.map(e => e.manifest), product: ProductExtensions = { builtin: [], default: catalog.map(m => m.id), companions: {} }, daemonFailed: MainHostDeps['daemonFailed'] = () => undefined, nextCatalog = catalog) {
     const ipc = fakeIpc()
     let stored = readExtensionsSettings(initial)
     let file: Record<string, unknown> = {}
     const logs: string[] = []
     let writes = 0
     const host = new MainExtensionHost(list, {
-      catalog, product, home: 'H', userDir: 'H', dist: 'D', ipc: ipc.main, broadcast: ipc.broadcast, window: () => undefined,
+      catalog, nextCatalog, product, home: 'H', userDir: 'H', dist: 'D', ipc: ipc.main, broadcast: ipc.broadcast, window: () => undefined,
       readSettings: () => stored, writeSettings: s => { stored = s; writes++ }, log: m => logs.push(m), daemonFailed,
       readFile: () => ({ ...file, extensions: writeExtensionsSettings(stored) }),
       writeFile: f => { file = f; stored = readExtensionsSettings(f.extensions) },
@@ -224,6 +224,34 @@ describe('Electron main extension host', () => {
     }
     assert.deepEqual(registered({}), ['core', 'def'])
     assert.deepEqual(registered({ enabled: ['exp'], disabled: ['core', 'def'] }), ['core', 'exp'])
+  })
+
+  test('the switch turns one from outside off, never on', async () => {
+    const catalog = [manifest('ours')]
+    const t = setup([], { disabled: ['ours', 'far'] }, catalog, { builtin: [], default: [], companions: {} })
+    catalog.push(manifest('far'))
+    const set = async (id: string, on: boolean) => { await t.ipc.renderer.invoke('extensions:set-enabled', id, on); const { enabled, disabled } = t.stored(); return { enabled, disabled } }
+    assert.deepEqual(await set('far', true), { enabled: [], disabled: ['ours', 'far'] })
+    assert.equal(t.writes(), 0)
+    assert.deepEqual(await set('ours', true), { enabled: ['ours'], disabled: ['far'] })
+    t.host.setEnabled('far', true) // as main does with the answer to the question
+    assert.deepEqual(await set('far', false), { enabled: ['ours'], disabled: ['far'] })
+  })
+
+  test('the switch writes nothing and says it asks when one from outside would run again; with none, one use turns it on', async () => {
+    const catalog = [manifest('ours'), manifest('under'), manifest('mine', { requires: ['ours'] })]
+    const start = (enabled: string[]) => {
+      const t = setup([], { enabled, disabled: ['ours', 'under'] }, [...catalog], { builtin: [], default: [], companions: {} }, undefined, [...catalog, manifest('far', { requires: ['ours'] })])
+      return { t, set: (id: string, on: boolean) => t.ipc.renderer.invoke('extensions:set-enabled', id, on) }
+    }
+    const waits = start(['far'])
+    assert.deepEqual(await waits.set('ours', true), { enabled: ['far'], disabled: ['ours', 'under'], asks: true })
+    assert.equal(waits.t.writes(), 0)
+    assert.deepEqual(await waits.set('under', true), { enabled: ['far', 'under'], disabled: ['ours'] }, 'it wakes nobody')
+    assert.deepEqual(await waits.set('under', false), { enabled: ['far'], disabled: ['ours', 'under'] })
+    const none = start(['mine'])
+    assert.deepEqual(await none.set('ours', true), { enabled: ['mine', 'ours'], disabled: ['under'] }, 'one of the product that runs again is not asked about')
+    assert.equal(none.t.writes(), 1)
   })
 
   test('the switch: the whole catalog and the product\'s list decide what it writes, and only a change is written', async () => {

@@ -27,7 +27,7 @@ export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
 }
 
 export function direct(ui: TetherUi): Disposable[] {
-  const engines = directEngines(manifests)
+  const engines = directEngines(ui.extensions.on())
   /** The faces on screen, by slot (one face per pane; a pane is one slot): the conversation and the view drawing it. */
   const faces = new Map<string, { source: DirectSource; view: MountedPair }>()
   let feed: IDisposable[] = []

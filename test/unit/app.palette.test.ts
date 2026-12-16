@@ -5,10 +5,12 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { contrast, deskBackground, FOREGROUND_DARK, FOREGROUND_LIGHT, hexLuminance, HUE_NAMES, HUES, hueColors, MIN_CONTRAST, oklchLuminance, paletteCss, schemeVars } from '../../app/shared/palette.ts'
+import { contrast, deskBackground, FOREGROUND_DARK, FOREGROUND_LIGHT, hexLuminance, HUE_NAMES, HUES, hueColors, hueHex, MIN_CONTRAST, oklchHex, oklchLuminance, paletteCss, schemeVars } from '../../app/shared/palette.ts'
 import { WINDOW_BACKGROUND } from '../../app/shared/theme.ts'
 
 const SCHEMES = ['light', 'dark'] as const
+
+const channels = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
 
 describe('palette rules', () => {
   test('12 distinct hues, the names the picker and the layout use', () => {
@@ -99,5 +101,41 @@ describe('generated stylesheet', () => {
     const styles = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'renderer', 'tokens.css'), 'utf8')
     assert.ok(styles.includes(`--desk-bg: ${WINDOW_BACKGROUND.dark};`), 'dark --desk-bg')
     assert.ok(styles.includes(`--desk-bg: ${WINDOW_BACKGROUND.light};`), 'light --desk-bg')
+  })
+})
+
+describe('palette hex', () => {
+  test('every hue, both schemes: the fill is #rrggbb', () => {
+    for (const scheme of SCHEMES) {
+      for (const name of HUE_NAMES) {
+        assert.match(hueHex(name, scheme), /^#[0-9a-f]{6}$/, `${scheme} ${name}`)
+      }
+    }
+  })
+
+  test('hueHex is the hex of the real fill the stylesheet writes', () => {
+    for (const scheme of SCHEMES) {
+      for (const name of HUE_NAMES) {
+        assert.equal(hueHex(name, scheme), oklchHex(hueColors(name, scheme).fill), `${scheme} ${name}`)
+      }
+    }
+  })
+
+  test('a neutral grey converts to the sRGB value by hand: oklch(0.5 0 0) = #636363', () => {
+    // linear = 0.125 per channel; 1.055 * 0.125^(1/2.4) - 0.055 = 0.3886 → 99 = 0x63
+    assert.equal(oklchHex({ l: 0.5, c: 0, h: 0 }), '#636363')
+  })
+
+  test('a hue base colour matches an independent conversion within 1 per channel', () => {
+    // oklch(0.58 0.22 260) computed outside the module with the OKLab → LMS → sRGB chain: #1770f9
+    const got = channels(oklchHex({ l: 0.58, c: 0.22, h: 260 }))
+    const want = channels('#1770f9')
+    got.forEach((v, i) => assert.ok(Math.abs(v - (want[i] as number)) <= 1, `channel ${i}: ${v} vs ${want[i]}`))
+  })
+
+  test('out-of-gamut colours are clipped into the channel range, never NaN or overflow', () => {
+    assert.equal(oklchHex({ l: 1, c: 0, h: 0 }), '#ffffff')
+    assert.equal(oklchHex({ l: 0, c: 0, h: 0 }), '#000000')
+    assert.match(oklchHex({ l: 0.5, c: 0.4, h: 150 }), /^#[0-9a-f]{6}$/)
   })
 })

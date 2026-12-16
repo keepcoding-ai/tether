@@ -11,6 +11,9 @@
 // watches the folder and nothing re-lists while the box is open: a file created meanwhile shows up the next time
 // the box opens. `pending` is true only while the first listing of the session runs.
 //
+// The lists of the other projects (app/main/file-index-projects.ts) outlive the box instead: `reread` replaces one only
+// when the new one is complete, `best` ranks it, `rest` drops what the searches cached, `forget` drops the list.
+//
 // Search: VS Code's scorer (app/shared/vscode-fuzzy-scorer.ts) over the relative paths, with VS Code's file
 // accessor (label = file name, description = folder relative to the root, path = relative path) and its
 // comparator; a query that extends an earlier one of the session is filtered from that one's candidates, and only
@@ -22,7 +25,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { type FuzzyScorerCache, type IItemAccessor, type IMatch, prepareQuery, scoreItemFuzzy } from '../shared/vscode-fuzzy-scorer.ts'
 import { SearchCache } from './vscode-raw-search.ts'
 import { type FileEntry, fileEntry, relAccessor } from './file-entry.ts'
-import { ShardPool, STALE } from './file-index-shard.ts'
+import { outside, ShardPool, STALE } from './file-index-shard.ts'
 import type { ListSource, QuickOpenItem, QuickOpenResult } from '../shared/quick-open.ts'
 import { externalPath } from '../shared/unpacked-path.ts'
 
@@ -189,7 +192,7 @@ export function isInside(root: string, abs: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
-function toItem(root: string, f: FileEntry, score: { labelMatch?: IMatch[]; descriptionMatch?: IMatch[] } | undefined): QuickOpenItem {
+export function toItem(root: string, f: FileEntry, score: { labelMatch?: IMatch[]; descriptionMatch?: IMatch[] } | undefined): QuickOpenItem {
   const d = f.description
   return {
     path: join(root, f.rel),
@@ -247,6 +250,10 @@ export interface FileIndexOptions extends Omit<ListOptions, 'onBatch' | 'signal'
   shards?: { path: string; size: number }
   /** Lists shorter than this are scored in this thread (default PARALLEL_MIN_FILES). */
   parallelMin?: number
+  /** How many roots keep a list (default MAX_ROOTS). */
+  maxRoots?: number
+  /** Lists a root (default listFiles). */
+  list?: typeof listFiles
 }
 
 /** The per-root lists (one search session each) and their searches. */
@@ -283,7 +290,7 @@ export class FileIndex {
   }
 
   private evict(): void {
-    if (this.entries.size <= MAX_ROOTS) return
+    if (this.entries.size <= (this.opts.maxRoots ?? MAX_ROOTS)) return
     const oldest = [...this.entries.entries()].sort((a, b) => a[1].usedAt - b[1].usedAt)[0]
     if (!oldest) return
     this.reset(oldest[1])
@@ -306,15 +313,19 @@ export class FileIndex {
     e.error = undefined
   }
 
-  /** Reads the root's list; while it runs, `files` fills as rg prints (the search can answer from the part read). */
-  private build(e: Entry): Promise<void> {
+  /**
+   * Reads the root's list; while it runs, `files` fills as rg prints (the search can answer from the part read). With
+   * `keep` the list in use stays as it is until the new one is complete, and stays for good when the listing fails.
+   */
+  private build(e: Entry, keep = false, max = this.opts.max): Promise<void> {
     if (e.building) return e.building
     const generation = e.generation
     const partial: FileEntry[] = []
-    e.files = partial
+    if (!keep) e.files = partial
     const ac = new AbortController()
     e.abort = ac
-    e.building = listFiles(e.root, { ...this.opts, signal: ac.signal, onBatch: (b: string[]) => { if (e.generation === generation) for (const f of b) partial.push(fileEntry(f)) } }).then(list => {
+    const onBatch = (b: string[]): void => { if (e.generation === generation) for (const f of b) partial.push(fileEntry(f)) }
+    e.building = (this.opts.list ?? listFiles)(e.root, { ...this.opts, ...(max !== undefined ? { max } : {}), signal: ac.signal, ...(keep ? {} : { onBatch }) }).then(list => {
       if (e.generation !== generation) return
       e.files = list.files.map(fileEntry)
       e.source = list.source
@@ -345,6 +356,66 @@ export class FileIndex {
   close(root: string): void {
     const e = this.entries.get(this.key(root))
     if (e) this.reset(e)
+  }
+
+  /**
+   * Reads the root's list again (at most `max` files) while the one in use keeps answering `best`; resolves with what
+   * the index holds for the root then. `error` says why this reading failed.
+   */
+  async reread(root: string, max: number): Promise<{ files: number; truncated: boolean; error: string | undefined }> {
+    const e = this.entry(root)
+    e.error = undefined
+    await this.build(e, true, max)
+    // The shards get the list now, so the first search does not wait for the copy.
+    if (this.sharded(e)) this.loadShards(e)
+    return { files: e.files.length, truncated: e.truncated, error: e.error }
+  }
+
+  /** The root's list, its cache and a listing still running all go. */
+  forget(root: string): void {
+    const e = this.entries.get(this.key(root))
+    if (!e) return
+    this.reset(e)
+    this.entries.delete(this.key(root))
+  }
+
+  /** The lists stay; what the searches cached over them (it grows with every query) goes. */
+  rest(): void {
+    for (const e of this.entries.values()) e.cache = new SearchCache<FileEntry>()
+    this.pool?.rest()
+  }
+
+  /** Is this list long enough for the shards, and are they there? */
+  private sharded(e: Entry): boolean {
+    return this.pool !== undefined && !this.pool.broken && e.files.length >= (this.opts.parallelMin ?? PARALLEL_MIN_FILES)
+  }
+
+  private loadShards(e: Entry): void {
+    if (e.sid) return
+    e.sid = this.nextSid++
+    this.pool!.load(e.sid, e.files.map(f => f.rel))
+  }
+
+  /**
+   * Candidates of a `reread` root that hold its best `max` for the query (each shard's own best, not merged): for a
+   * ranking across roots. Empty without a complete list; null when a newer search (`seq`) replaced this one. The paths
+   * under `exclude` (excludeKey form) are left out before scoring. Every call scores with a cache of its own: these lists
+   * are large and live long, and a session cache over them grows by hundreds of MB per keystroke and is never freed.
+   */
+  async best(root: string, query: string, max: number, seq: number, exclude?: string): Promise<readonly FileEntry[] | null> {
+    const e = this.entries.get(this.key(root))
+    if (!e || e.version === 0) return []
+    if (this.sharded(e)) {
+      const pool = this.pool!
+      const generation = e.generation
+      this.loadShards(e)
+      let rels: string[] | typeof STALE
+      try { rels = await pool.search(e.sid, query, max, seq, { fresh: true, ...(exclude ? { exclude } : {}) }) } catch { rels = STALE }
+      if (e.generation !== generation) return [] // forgotten meanwhile
+      if (!pool.broken) return rels === STALE ? null : rels.map(fileEntry)
+    }
+    const cache = new SearchCache<FileEntry>()
+    return cache.sortResults(outside(cache.getResultsFromCache(query, e.files), exclude), query, max, relAccessor)
   }
 
   /** The list for a root, reading it when there is none (tests and measurements). */
@@ -418,10 +489,10 @@ export class FileIndex {
     const b = this.begin(root, query, recentPaths)
     const { e, pending, failed, recentRels, q } = b
     const pool = this.pool
-    if (!pool || pool.broken || q === '' || pending || failed !== undefined || e.files.length < (this.opts.parallelMin ?? PARALLEL_MIN_FILES)) return this.search(root, query, recentPaths, max)
+    if (!pool || q === '' || pending || failed !== undefined || !this.sharded(e)) return this.search(root, query, recentPaths, max)
     const generation = e.generation
     const recent = rankFiles(recentRels.map(fileEntry), q, max).best.map(m => toItem(root, m.entry, m))
-    if (!e.sid) { e.sid = this.nextSid++; pool.load(e.sid, e.files.map(f => f.rel)) }
+    this.loadShards(e)
     const n = max + recent.length
     let rels: string[] | typeof STALE
     try { rels = await pool.search(e.sid, q, n, seq) } catch { rels = STALE }

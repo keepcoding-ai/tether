@@ -7,7 +7,7 @@
 // clear (the box is a tool over the work, the way VS Code shows it), and the look is the app's dialog language.
 import type { CommandRegistry } from './commands.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
-import { initialInput, parsePaletteInput, rankCommands, type PaletteMode, type RankedCommand } from './palette-rules.ts'
+import { FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, rankCommands, selectionAfterRedraw, type PaletteMode, type RankedCommand } from './palette-rules.ts'
 import { shortcutOf } from './shortcuts.ts'
 import { rangeRuns } from './word-filter.ts'
 
@@ -33,6 +33,13 @@ export interface PaletteSearch {
   render(list: HTMLUListElement, idBase: string): number
   /** The text under the list when it came back with no rows. */
   emptyText(): string
+  /**
+   * Asks for the later part of the same search (e.g. the files of the other projects). Resolves with the WHOLE list to
+   * show (first part + later part), drawn by its own render/emptyText; null: nothing new (or a newer search replaced
+   * this one). `pending: true`: ask `more()` again after MORE_POLL_MS. Called only once the first answer is drawn and no
+   * longer pending.
+   */
+  more?(): Promise<PaletteSearch | null>
 }
 
 /**
@@ -70,16 +77,28 @@ export class CommandPalette {
   private readonly registry: CommandRegistry
   /** The mode without `>`, when an extension registered one (quick open: files of the focused pane's folder). */
   private readonly provider: () => PaletteModeProvider | undefined
-  private fileSeq = 0
   /** The field's own placeholder (the markup's), put back whenever the mode shows none of its own. */
   private readonly basePlaceholder: string
-  private pollTimer: ReturnType<typeof setTimeout> | undefined
+  /** The person moved the selection by key since the text last changed. */
+  private moved = false
+  private readonly files: FilesFlow<PaletteSearch>
 
   constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined = () => undefined) {
     this.dialog = dialog
     this.registry = registry
     this.provider = provider
     this.input = dialog.querySelector<HTMLInputElement>('input')!
+    this.files = new FilesFlow<PaletteSearch>({
+      search: text => this.provider()!.search(text),
+      alive: () => this.dialog.open && this.mode === 'default',
+      current: text => this.dialog.open && this.input.value === text,
+      draw: (s, sameText, part) => this.drawFiles(s, sameText, part),
+      setMore: expected => { this.dialog.dataset.more = String(expected) },
+      schedule: (fn, ms) => setTimeout(fn, ms),
+      cancel: h => clearTimeout(h as ReturnType<typeof setTimeout>),
+      pollMs: PENDING_POLL_MS,
+      morePollMs: MORE_POLL_MS,
+    })
     this.basePlaceholder = this.input.placeholder
     this.list = dialog.querySelector<HTMLUListElement>('ul')!
     this.empty = dialog.querySelector<HTMLElement>('.pal-empty')!
@@ -142,10 +161,10 @@ export class CommandPalette {
     }
     const n = this.list.querySelectorAll('li.pal-item').length
     switch (ev.key) {
-      case 'ArrowDown': ev.preventDefault(); if (n) this.select((this.selected + 1) % n); break
-      case 'ArrowUp': ev.preventDefault(); if (n) this.select((this.selected - 1 + n) % n); break
-      case 'PageDown': ev.preventDefault(); if (n) this.select(Math.min(n - 1, this.selected + PAGE)); break
-      case 'PageUp': ev.preventDefault(); if (n) this.select(Math.max(0, this.selected - PAGE)); break
+      case 'ArrowDown': ev.preventDefault(); if (n) { this.moved = true; this.select((this.selected + 1) % n) } break
+      case 'ArrowUp': ev.preventDefault(); if (n) { this.moved = true; this.select((this.selected - 1 + n) % n) } break
+      case 'PageDown': ev.preventDefault(); if (n) { this.moved = true; this.select(Math.min(n - 1, this.selected + PAGE)) } break
+      case 'PageUp': ev.preventDefault(); if (n) { this.moved = true; this.select(Math.max(0, this.selected - PAGE)) } break
       case 'Enter': ev.preventDefault(); {
         const li = this.list.querySelectorAll<HTMLElement>('li.pal-item')[this.selected]
         if (li?.dataset.file) void this.openFile(li.dataset.file, ev.ctrlKey || ev.metaKey) // Ctrl+Enter: beside
@@ -169,12 +188,17 @@ export class CommandPalette {
   }
 
   /** Quick Open's rows: the search runs in main (a worker); an answer that arrives after a newer keystroke is dropped. */
-  private async renderFiles(text: string): Promise<void> {
-    const qo = this.provider()!
-    const seq = ++this.fileSeq
-    if (this.pollTimer) { clearTimeout(this.pollTimer); this.pollTimer = undefined }
-    const s = await qo.search(text)
-    if (!s || seq !== this.fileSeq || !this.dialog.open || this.mode !== 'default') return
+  private renderFiles(text: string): Promise<void> {
+    return this.files.run(text)
+  }
+
+  /** Draws one answer. The same text keeps the person's row (by file) and the scroll; a new text starts at the first row. */
+  private drawFiles(s: PaletteSearch, sameText: boolean, part: 'first' | 'more'): void {
+    const rows = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')]
+    const prevFile = rows[this.selected]?.dataset.file
+    const prevIndex = this.selected
+    const scrollTop = this.list.scrollTop
+    if (!sameText) this.moved = false
     this.list.replaceChildren()
     this.ranked = []
     const n = s.render(this.list, `pal-opt-${++this.seq}`)
@@ -183,12 +207,13 @@ export class CommandPalette {
       this.empty.textContent = s.emptyText()
       this.empty.hidden = false
       this.input.removeAttribute('aria-activedescendant')
-    } else {
-      this.empty.hidden = true
-      this.select(0, false)
+      return
     }
-    // The list is still being read: ask again with the same text while the box shows it.
-    if (s.pending) this.pollTimer = setTimeout(() => { this.pollTimer = undefined; if (this.dialog.open && this.input.value === text) void this.renderFiles(text) }, PENDING_POLL_MS)
+    this.empty.hidden = true
+    const files = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.file ?? '')
+    if (sameText) this.list.scrollTop = scrollTop
+    // A selection the person never moved by key must stay visible after the redraw.
+    this.select(selectionAfterRedraw({ files, sameText, moved: this.moved, part, prevFile, prevIndex }), !this.moved)
   }
 
   private render(): void {
@@ -204,11 +229,13 @@ export class CommandPalette {
         this.empty.hidden = false
         this.input.removeAttribute('aria-activedescendant')
       }
+      if (this.dialog.dataset.mode !== mode) this.files.forget()
       this.dialog.dataset.mode = mode
       void this.renderFiles(this.input.value)
       return
     }
-    this.fileSeq++
+    this.files.cancel()
+    this.files.forget()
     this.list.replaceChildren()
     this.ranked = mode === 'commands' ? rankCommands(this.registry.available(), query, this.registry.recents()) : []
     this.dialog.dataset.mode = mode

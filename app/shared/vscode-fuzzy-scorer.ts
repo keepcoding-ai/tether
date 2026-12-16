@@ -43,7 +43,7 @@ const _platform: string = (globalThis as { process?: { platform?: string } }).pr
 		return userAgent.indexOf('Windows') >= 0 ? 'win32' : userAgent.indexOf('Macintosh') >= 0 ? 'darwin' : 'linux';
 	})();
 const isWindows = _platform === 'win32';
-const isLinux = _platform === 'linux';
+export const isLinux = _platform === 'linux';
 const sep = isWindows ? '\\' : '/';
 
 // --- strings.ts ---
@@ -111,7 +111,7 @@ function isLowerAsciiLetter(code: number): boolean {
 	return code >= CharCode.a && code <= CharCode.z;
 }
 
-function equalsIgnoreCase(a: string, b: string): boolean {
+export function equalsIgnoreCase(a: string, b: string): boolean {
 	return a.length === b.length && compareSubstringIgnoreCase(a, b) === 0;
 }
 
@@ -157,7 +157,7 @@ export interface IMatch {
 	end: number;
 }
 
-const matchesPrefix = (word: string, wordToMatchAgainst: string): IMatch[] | null => _matchesPrefix(true, word, wordToMatchAgainst);
+export const matchesPrefix = (word: string, wordToMatchAgainst: string): IMatch[] | null => _matchesPrefix(true, word, wordToMatchAgainst);
 
 function _matchesPrefix(ignoreCase: boolean, word: string, wordToMatchAgainst: string): IMatch[] | null {
 	if (!wordToMatchAgainst || wordToMatchAgainst.length < word.length) {
