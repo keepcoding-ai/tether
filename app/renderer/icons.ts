@@ -476,6 +476,11 @@ export function icon(name: IconName, className?: string): SVGSVGElement {
   return el
 }
 
+/** The icon for a name from outside (a manifest, a derived agent): a bundled or run-time one, else the question mark. One place, so every list shows a derived agent's own icon. */
+export function iconByName(name: string): SVGSVGElement {
+  return icon(name as IconName)
+}
+
 /** Replaces the children of `host` with the icon (headers and tabs re-render on every state change). */
 export function setIcon(host: HTMLElement, name: IconName): void {
   if (host.dataset.icon === name) return

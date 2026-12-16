@@ -18,7 +18,7 @@ import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAd
 import type { AdjustedChoice } from './chooser-rules.ts'
 import { LEVEL_HINT, LEVEL_LABEL, PLACEMENT_LABEL, TARGETS, targetKey, type Placement, type Target } from './create.ts'
 import { highlightRuns } from './fuzzy.ts'
-import { icon, ICON_NAMES, type IconName } from './icons.ts'
+import { iconByName, type IconName } from './icons.ts'
 import { defaultOf } from './profiles.ts'
 import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
@@ -26,8 +26,7 @@ import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations 
 import { folderSuffix } from '../shared/tether-folder.ts'
 import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
 
-const ICON_SET = new Set<string>(ICON_NAMES)
-const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
+const iconEl = (name: string): SVGSVGElement => iconByName(name)
 const PAGE = 8
 const PLACEHOLDER = 'O que abrir aqui?  ou  > ~ @ / # :  (? ajuda)'
 

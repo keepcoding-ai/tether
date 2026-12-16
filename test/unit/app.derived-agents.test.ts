@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { agentUi, agentUiNames, registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { applyDerivedAgents, derivedAgent, derivedOf } from '../../app/renderer/derived-agents.ts'
-import { KIND_ICON } from '../../app/renderer/icons.ts'
+import { KIND_ICON, iconByName } from '../../app/renderer/icons.ts'
 import { agentsInOrder, commandName, fieldOfAgentError } from '../../app/renderer/derived-agents.ts'
 import type { DerivedAgent } from '../../src/agents/derived-data.ts'
 
@@ -54,4 +54,19 @@ test('the form: validator lines land on their fields; the list shows the command
   assert.equal(commandName('C:\\Users\\voce\\meu-agente\\bin\\agent.exe'), 'agent.exe')
   assert.equal(commandName('/usr/bin/agent'), 'agent')
   assert.equal(commandName('agent'), 'agent')
+})
+
+test('a name from outside resolves to the derived agent icon, an unknown one to the question mark', () => {
+  const claude = registerAgentUi({ name: 'claude', label: 'Claude', icon: 'sparkle', keywords: ['claude'], argsPlaceholder: '--x' })
+  try {
+    applyDerivedAgents([SAMPLE])
+    const name = agentUi('my-agent')!.icon
+    const prev = (globalThis as { document?: unknown }).document
+    const svg = () => { const el: Record<string, unknown> = { dataset: {}, style: {}, classList: { add() {} }, setAttribute() {}, append() {} }; el.cloneNode = () => el; return el }
+    ;(globalThis as { document?: unknown }).document = { createElementNS: svg, createElement: () => ({ content: { firstElementChild: svg() } }) }
+    try {
+      assert.equal(iconByName(name).dataset.icon, name)
+      assert.equal(iconByName('nope-icon').dataset.icon, 'question')
+    } finally { (globalThis as { document?: unknown }).document = prev }
+  } finally { applyDerivedAgents([]); claude.dispose() }
 })

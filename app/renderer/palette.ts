@@ -6,17 +6,16 @@
 // recently used first, then the others by title, under two separators. A modal <dialog>, so the terminals get no key while it is up; the backdrop is
 // clear (the box is a tool over the work, the way VS Code shows it), and the look is the app's dialog language.
 import type { CommandRegistry } from './commands.ts'
-import { icon, ICON_NAMES, type IconName } from './icons.ts'
+import { iconByName } from './icons.ts'
 import { FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, rankCommands, selectionAfterRedraw, type PaletteMode, type RankedCommand } from './palette-rules.ts'
 import { shortcutOf } from './shortcuts.ts'
 import { rangeRuns } from './word-filter.ts'
 
 const PAGE = 8
-const ICON_SET = new Set<string>(ICON_NAMES)
 
 /** Commands name icons as strings (the registry stays pure); an unknown name falls back to a neutral mark. */
 function iconEl(name: string): SVGSVGElement {
-  return icon((ICON_SET.has(name) ? name : 'question') as IconName)
+  return iconByName(name)
 }
 
 /** While a mode's list is still being read, the box asks again this often. */
