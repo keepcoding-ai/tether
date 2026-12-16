@@ -141,8 +141,8 @@ describe('the card', () => {
     assert.deepEqual(['d1', 'd2', 'd3', 'd4'].map((d) => card(d)[2]), ['espera aval', 'aprovada', 'devolvida', 'por entregar'])
     assert.equal(card('d1')[0], 'Entregas')
     assert.deepEqual([card('y1').slice(0, 3), card('y2')[2]], [['Suas tarefas', 'Conferir', 'feita'], 'por fazer'])
-    assert.deepEqual(card('r1').slice(0, 3), ['workflow', 'Teste antes de entregar', 'regra'])
-    assert.deepEqual(card('dev1').slice(0, 3), ['workflow', 'Pulei o teste', 'desvio'])
+    assert.deepEqual(card('r1').slice(0, 3), ['Workflow', 'Teste antes de entregar', 'regra'])
+    assert.deepEqual(card('dev1').slice(0, 3), ['Workflow', 'Pulei o teste', 'desvio'])
     assert.deepEqual(card('file:tela.png').slice(0, 3), ['Anexos', 'tela.png', 'imagem'])
     assert.ok(card('file:tela.png')[4] !== '', 'the file has its icon')
     assert.equal(card('file:notas.xyz')[2], 'arquivo')
@@ -457,8 +457,8 @@ describe('the card in the speech, per kind', () => {
     ['d3', 'Entregas', 'O menu', 'devolvida', ''],
     ['y1', 'Suas tarefas', 'Conferir', 'feita', ''],
     ['y2', 'Suas tarefas', 'Testar', 'por fazer', ''],
-    ['r1', 'workflow', 'Teste antes de entregar', 'regra', ''],
-    ['dev1', 'workflow', 'Pulei o teste', 'desvio', ''],
+    ['r1', 'Workflow', 'Teste antes de entregar', 'regra', ''],
+    ['dev1', 'Workflow', 'Pulei o teste', 'desvio', ''],
     ['file:tela.png', 'Anexos', 'tela.png', 'imagem', ''],
     ['v1', 'Visão', 'Abro de qualquer guia', 'sem entrega', ''],
   ]
