@@ -29,7 +29,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
-const EVIDENCE = process.env.EVIDENCE_DIR ?? 'C:/atrium/.tmp/issue-83/p2-fix'
+const EVIDENCE = process.env.EVIDENCE_DIR ?? 'C:/atrium/.tmp/issue-83/p2b'
 const SOUL_STORE = process.env.HANDS_TOOLS_STORE ?? 'C:/Users/gugac/.soul'
 const SOUL_HOST = process.env.HANDS_TOOLS_HOST ?? 'http://localhost:47781'
 const SOUL_AGENT = process.env.HANDS_TOOLS_AGENT ?? 'C:/atrium/.tmp/issue-81/being'
@@ -39,8 +39,17 @@ const KIND = process.env.DRIVES_KIND ?? 'claude-soul'
 // HANDS_MODE=careful keeps the hands' default mode (to see its approval question); default skips approvals.
 const MODE_ARGS = process.env.HANDS_MODE === 'careful' ? [] : ['--dangerously-skip-permissions']
 const OPEN_ARGS = KIND === 'claude-soul' ? `kind "claude-soul" e profile "${CS_PROFILE}" (sem model)` : 'kind "claude" e model "haiku"'
-const TASK = `Use as ferramentas mcp__tether__agents_*: (1) abra uma guia do Claude Code com agents_open, ${OPEN_ARGS}, brief "Responda só com a palavra pong-83"; (2) espere a resposta com agents_last_answer na guia aberta; "ainda não tem resposta" NÃO é erro: espere uns 10 segundos e tente de novo, até 12 vezes; (3) escreva numa linha sozinha RESPOSTA-DO-CLAUDE: <o que ele respondeu>. Só se uma ferramenta RECUSAR de verdade (não a falta de resposta), escreva numa linha sozinha ERRO-DA-FERRAMENTA: <a mensagem exata> e pare.`
+const TASK = `Use as ferramentas mcp__tether__agents_*: (1) abra uma guia do Claude Code com agents_open, ${OPEN_ARGS}, brief "Responda só com a palavra pong-83"; (2) leia a resposta SÓ com agents_last_answer na guia aberta, nunca com agents_read_screen; "ainda não tem resposta" NÃO é erro: espere uns 10 segundos e tente de novo, até 12 vezes; (3) escreva numa linha sozinha RESPOSTA-DO-CLAUDE: <o texto que o agents_last_answer devolveu>. Só se uma ferramenta RECUSAR de verdade (não a falta de resposta), escreva numa linha sozinha ERRO-DA-FERRAMENTA: <a mensagem exata> e pare.`
 const GOAL = /RESPOSTA-DO-CLAUDE: pong-83/
+/** A call of agents_read_screen drawn on the hands' screen (the task's own text names the tool too, never at a line's start after a dot). */
+const READ_SCREEN_CALL = /^\s*[●⏺]\s*(?:mcp__tether__)?agents_read_screen\b/m
+/** What each agents_last_answer call returned, as the hands draws it: the call's line and the few lines under it. */
+const lastAnswers = (text: string): string[] => {
+  const lines = text.split('\n')
+  const out: string[] = []
+  lines.forEach((l, i) => { if (/^\s*[●⏺]\s*(?:mcp__tether__)?agents_last_answer\b/.test(l)) out.push(lines.slice(i, i + 4).join('\n')) })
+  return out
+}
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 /** Evidence carries no keys: any header/token-looking value is blanked. */
 const scrub = (s: string): string => s
@@ -184,7 +193,7 @@ test('hands drives a guia of another engine through the tether MCP', { timeout: 
     const paneText = (id: string): Promise<string> => page.evaluate(i => (window.__tether as any).text(i) as string, id)
     const cst = { trust: 0, chan: 0, appr: 0 }
     const deadline = Date.now() + 420_000
-    let answer = '', childId = '', childKind = '', toolError = ''
+    let answer = '', childId = '', childKind = '', toolError = '', readScreenSeen = ''
     for (let tries = 0; ; tries++, await sleep(1_500)) {
       const htext = await screenOf()
       await answerDialogs(slotId, 'hands', htext, hst, tries)
@@ -193,6 +202,7 @@ test('hands drives a guia of another engine through the tether MCP', { timeout: 
       // The child gets no answer from the test: its trust dialog is the conductor's boot, its brief the tether's delivery.
       if (childId) { const ct = await screenOf(childId); if (/Quick safety check/i.test(ct) && cst.trust++ === 0) note(`filha(${childKind}): tela de confiança da pasta (o condutor responde)`); if (tries % 20 === 0) save('child-screen-progress.txt', ct) }
       answer = await paneText(slotId)
+      if (!readScreenSeen && READ_SCREEN_CALL.test(answer + '\n' + htext)) { readScreenSeen = (answer + '\n' + htext).match(READ_SCREEN_CALL)![0]; note('o agente chamou agents_read_screen') }
       // The task's own text, echoed in the pane, says `ERRO-DA-FERRAMENTA: <a mensagem exata>` (wrapped at any column): a real one never starts with `<`.
       const err = answer.match(/ERRO-DA-FERRAMENTA:[^\n]*/g)?.find(l => !/ERRO-DA-FERRAMENTA:\s*(<|$)/.test(l))
       if (err) { toolError = err; note(`ERRO relatado pelo agente: ${err}`); break }
@@ -221,6 +231,11 @@ test('hands drives a guia of another engine through the tether MCP', { timeout: 
     save('result.txt', `kind=${KIND} mode=${MODE_ARGS.length ? 'skip' : 'careful'}\nchild=${childKind} ${childId}\ntoolError=${toolError}\ngoal=${GOAL.test(answer)}\napprovals:\n${approvals.join('\n')}\n`)
     assert.ok(childId, `no new claude/claude-soul guia appeared (toolError: ${toolError})`)
     assert.ok(GOAL.test(answer), `the hands agent did not write RESPOSTA-DO-CLAUDE: pong-83 (${toolError})`)
+    const finalText = answer + '\n' + (await screenOf())
+    assert.equal(readScreenSeen || (READ_SCREEN_CALL.exec(finalText)?.[0] ?? ''), '', 'the hands agent read the child with agents_read_screen')
+    const answers = lastAnswers(finalText)
+    note(`agents_last_answer visto ${answers.length}x; o último: ${JSON.stringify(answers.at(-1) ?? '')}`)
+    assert.ok(answers.some(a => a.includes('pong-83')), `agents_last_answer never returned pong-83: ${JSON.stringify(answers)}`)
     assert.ok(!/raw["']?\s*:\s*true/.test(answer), 'the hands agent needed agents_send raw: true')
     assert.ok(!approvals.some(a => a.startsWith('filha')), `the test answered the child: ${approvals.join('; ')}`)
   } finally {
