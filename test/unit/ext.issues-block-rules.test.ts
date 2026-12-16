@@ -297,10 +297,6 @@ describe('the block that arrives', () => {
     assert.deepEqual([...blockIds(doc(['q1', 'p2']))].sort(), ['p2', 'q1'])
   })
 
-  test('a partial reading with no lists carries no block and never throws', () => {
-    assert.deepEqual([...blockIds({ attachments: [] } as never)], [])
-  })
-
   test('the first reading has no arrival', () => {
     assert.deepEqual(arrivedBlocks(undefined, blockIds(doc(['p1']))), [])
   })

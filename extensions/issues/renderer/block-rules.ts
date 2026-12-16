@@ -15,7 +15,7 @@ export function signTitle(open: boolean): string { return open ? 'Recolher o tre
 /** The ids of the items of the issue that carry a markdown block (questions, plan, yours, deliverables, workflow, deviations). */
 export function blockIds(doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'> & Partial<Pick<IssueDocument, 'workflow' | 'dev'>>): Set<string> {
   const out = new Set<string>()
-  for (const list of [doc.questions ?? [], doc.plan ?? [], doc.yours ?? [], doc.deliverables ?? [], doc.workflow ?? [], doc.dev ?? []] as { id: string; block?: true }[][]) {
+  for (const list of [doc.questions, doc.plan, doc.yours, doc.deliverables, doc.workflow ?? [], doc.dev ?? []] as { id: string; block?: true }[][]) {
     for (const x of list) if (x.block === true) out.add(x.id)
   }
   return out
