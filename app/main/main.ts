@@ -55,10 +55,9 @@ import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './externa
 import { decisionGuard } from './decision-hold.ts'
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
-import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
+import { importInstalled, moveUserFolders, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { createExternalExtHandler } from './external-ext-scheme.ts'
 import type { TetherMain } from './ext-api.ts'
-import { readUserExtensionsSettings } from '../shared/user-ext.ts'
 import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
@@ -720,7 +719,6 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   readSettings: () => readExtensionsSettings(settings().extensions),
   writeSettings: s => saveSetting('extensions', writeExtensionsSettings(s)),
   readFile: () => settingsStore.value,
-  userExtensions: () => readUserExtensionsSettings(settings()),
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
@@ -1662,14 +1660,20 @@ async function start(): Promise<void> {
   if (outcome === 'focused-other') { app.quit(); return }
   app.on('second-instance', bringToFront)
   installScrollbarLaf(c => c === win?.webContents) // the app window has it from styles.css; every other page gets it injected
-  const installed = readInstalledExtensions(home, extensionCatalog().map(m => m.id), opensWithoutExternal(process.env) ? NO_EXTERNAL : undefined)
+  // The person's own folders that are on join the registry first, linked where they are (once; running again changes nothing).
+  const withoutExternal = opensWithoutExternal(process.env)
+  const taken = extensionCatalog().map(m => m.id)
+  const installed = (withoutExternal ? Promise.resolve() : moveUserFolders({
+    home, userDir: userHome, taken, exec: mainExec, log: msg => appLog(msg),
+    readFile: () => settingsStore.value,
+    writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
+  })).then(() => readInstalledExtensions(home, taken, withoutExternal ? NO_EXTERNAL : undefined))
   await app.whenReady()
   void panelLink.start()
   void registerTetherScheme()
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'tether.png'))
   createMenu()
   await startExtensions(await installed)
-  void extensionHost.activateUser()
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()

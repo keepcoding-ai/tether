@@ -431,6 +431,7 @@ export class ExtensionFolder {
       entries: [...reg.entries.filter(e => e.id !== id), ...(entry ? [entry] : [])],
       removed: [...reg.removed.filter(r => r.id !== id), ...(left ? [left] : [])],
       unread,
+      userFoldersMoved: reg.userFoldersMoved,
     })
     await this.deps.exec.run('writeTextAtomicDir', [join(this.base, INSTALLED_FILE), text])
   }

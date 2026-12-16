@@ -10,6 +10,8 @@ export const EXTENSIONS_DIR = 'extensions'
 export const INSTALLED_FILE = 'installed.json'
 export const INSTALLED_FORMAT = 1
 export const MANIFEST_FILE = 'manifest.json'
+/** The `digest` of an entry linked to a folder (`link`): it names no folder of its own. */
+export const LINK_DIGEST = 'link'
 
 /** What a saved pane is known by in layout.json. */
 export type PaneIdentity = Pick<PaneTypeContribution, 'id' | 'idPrefix' | 'component' | 'tabComponent'>
@@ -37,6 +39,11 @@ export interface InstalledEntry {
   formerPanes?: readonly PaneIdentity[]
   /** The build this one took the place of, with its folder still on disk. It has no `previous` of its own. */
   previous?: InstalledEntry
+  /**
+   * A folder of this computer read where it is, with no copy: its absolute path. Such an entry has `digest` LINK_DIGEST (no
+   * folder under `<id>/`), `source` the same folder, and its files are read and summed at each start (src/core/installed-extensions.ts).
+   */
+  link?: string
 }
 
 /** What stays of an extension that was taken out: who its saved panes are (of any build), so each keeps its place in the layout. */
@@ -92,6 +99,8 @@ export const idProblemText = (v: unknown): string => typeof v === 'string' && ID
  */
 export const CORE_PANE_NAMES: readonly string[] = ['empty', 'empty-tab', 'extensions', 'extensions-tab', 'issue', 'settings', 'slot-tab', 'terminal', 'web']
 export const isDigest = (v: unknown): v is string => typeof v === 'string' && DIGEST.test(v)
+/** The folder of a linked entry: an absolute path of this computer (a drive or a root), never one of the network (two separators). */
+export const isLinkPath = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/.test(v) && !/[\u0000-\u001f]/.test(v)
 /** A relative path with `/` that stays under its folder by its text alone (`.` and `..` end in a dot). */
 export const isFilePath = (v: string): boolean => v.length > 0 && v.length <= 512 && v.split('/').every(name => name !== '' && !BAD_NAME.test(name) && !isReservedName(name))
 
@@ -142,7 +151,10 @@ function identityProblem(e: Record<string, unknown>): string | undefined {
 function entryProblem(e: Record<string, unknown>): string | undefined {
   const problem = identityProblem(e)
   if (problem) return problem
-  if (!isDigest(e.digest)) return 'resumo inválido no registro'
+  if (e.link !== undefined) {
+    if (!isLinkPath(e.link)) return 'pasta ligada inválida no registro'
+    if (e.digest !== LINK_DIGEST) return 'resumo inválido no registro'
+  } else if (!isDigest(e.digest)) return 'resumo inválido no registro'
   for (const k of ['source', 'installedAt'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isPlainObject(e.files)) return 'registro sem a lista de arquivos'
   for (const [path, sum] of Object.entries(e.files)) {
@@ -167,9 +179,14 @@ export interface RegistryContent {
   unread: unknown[]
   /** Something of the file would be lost when it is written back: the original has to be kept first. */
   lossy: boolean
+  /**
+   * The person's own folders already went through their one move to this registry (src/core/installed-extensions.ts
+   * moveUserFolders): an id put in `userExtensions.enabled` afterwards turns nothing on. Absent in a registry from before it.
+   */
+  userFoldersMoved?: true
 }
 
-const KNOWN_FIELDS: readonly string[] = ['v', 'extensions', 'removed']
+const KNOWN_FIELDS: readonly string[] = ['v', 'extensions', 'removed', 'userFoldersMoved']
 
 /** Everything the registry's text says. Never throws. */
 export function readRegistry(text: string): RegistryContent {
@@ -179,7 +196,7 @@ export function readRegistry(text: string): RegistryContent {
   if (!isPlainObject(file)) return broken('formato inesperado')
   if (file.v !== INSTALLED_FORMAT) return broken(`formato ${String(file.v)} desconhecido (este Tether lê o ${INSTALLED_FORMAT})`)
   if (!Array.isArray(file.extensions)) return broken('sem a lista de extensões')
-  let lossy = Object.keys(file).some(k => !KNOWN_FIELDS.includes(k))
+  let lossy = Object.keys(file).some(k => !KNOWN_FIELDS.includes(k)) || (file.userFoldersMoved !== undefined && file.userFoldersMoved !== true)
   const entries = new Map<string, InstalledEntry>()
   const failed: ExtensionFailure[] = []
   const unread: unknown[] = []
@@ -211,11 +228,12 @@ export function readRegistry(text: string): RegistryContent {
     if (!isPlainObject(raw) || identityProblem(raw) || typeof raw.removedAt !== 'string' || removed.has(raw.id as string)) lossy = true
     else if (!entries.has(raw.id as string)) removed.set(raw.id as string, raw as unknown as RemovedEntry)
   }
-  return { entries: [...entries.values()], removed: [...removed.values()], failed, unread, lossy }
+  return { entries: [...entries.values()], removed: [...removed.values()], failed, unread, lossy, ...(file.userFoldersMoved === true ? { userFoldersMoved: true as const } : {}) }
 }
 
-export function registryText({ entries, removed, unread }: Pick<RegistryContent, 'entries' | 'removed' | 'unread'>): string {
-  return JSON.stringify({ v: INSTALLED_FORMAT, extensions: [...entries, ...unread], ...(removed.length ? { removed } : {}) }, null, 2)
+/** The registry's text; whoever writes it back passes `userFoldersMoved` as it read it, so the one move stays done. */
+export function registryText({ entries, removed, unread, userFoldersMoved }: Pick<RegistryContent, 'entries' | 'removed' | 'unread' | 'userFoldersMoved'>): string {
+  return JSON.stringify({ v: INSTALLED_FORMAT, extensions: [...entries, ...unread], ...(removed.length ? { removed } : {}), ...(userFoldersMoved ? { userFoldersMoved } : {}) }, null, 2)
 }
 
 /** The registry's text: the entries whose fields hold, what stays of the removed ones, and what was left out. Never throws. */

@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readInstalledExtensions } from '../../src/core/installed-extensions.ts'
+import { EXTENSION_API } from '../../app/shared/ext-manifest.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, isExternalId, isFilePath, parseInstalled, type InstalledEntry } from '../../app/shared/installed-extensions.ts'
 import { EXTERNAL_PROBE, installExternal } from '../install-external-ext.ts'
 
@@ -112,7 +113,7 @@ describe('reading the installed extensions', () => {
   test('a wrong manifest, another id in it, a missing host file or folder: each with its reason', async () => {
     const cases: [string, RegExp, ((e: InstalledEntry) => InstalledEntry)?][] = [
       [variant({ displayName: undefined }), /manifest\.json inválido: displayName: precisa de um texto$/],
-      [variant({ engines: { tether: '^2.0' } }), /engines\.tether: ela foi feita para a versão 2\.0 das extensões, e este Tether tem a 1\.0/],
+      [variant({ engines: { tether: '^2.0' } }), new RegExp(`engines\\.tether: ela foi feita para a versão 2\\.0 das extensões, e este Tether tem a ${EXTENSION_API.major}\\.${EXTENSION_API.minor}`)],
       [variant({ hosts: ['main', 'daemon'] }), /falta o arquivo daemon\.js/],
       [variant({}), /o id é other-probe/, e => ({ ...e, id: 'third-probe' })],
       [variant({}), /arquivo ausente ou fora da pasta: sumiu\.js/, e => ({ ...e, files: { ...e.files, 'sumiu.js': SUM } })],
