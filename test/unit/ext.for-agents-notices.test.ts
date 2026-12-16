@@ -93,8 +93,12 @@ class World {
   queue = false
   private n = 0
   private readonly stateL = new Set<Listener<SlotState>>()
+  private readonly deskL = new Set<Listener<DeskMap>>()
   private readonly objL = new Set<Listener<{ kind: 'desk' | 'pane'; id: string; key: string; value: unknown }>>()
   map: DeskMap = { desks: [{ id: 'cena', name: 'cena', kind: 'queue', panes: [{ id: 'own', type: 'terminal' }, { id: 'p1', type: 'terminal' }, { id: 'p2', type: 'terminal' }] }], drawer: [] }
+
+  /** The daemon receives a new desk map (the saved layout). */
+  setMap(map: DeskMap): void { this.map = map; for (const l of [...this.deskL]) l(map) }
 
   add(id: string, name: string): void {
     this.states.set(id, { slotId: id, kind: 'soul', name, cwd: 'C:/x', status: 'running' } as SlotState)
@@ -142,7 +146,7 @@ class World {
       ready: Promise.resolve(),
       map: (): DeskMap => this.map,
       deskOf: (id: string) => this.map.desks.find((d) => d.panes.some((p) => p.id === id)),
-      onDidChange: (): IDisposable => toDisposable(() => {}),
+      onDidChange: (l: Listener<DeskMap>): IDisposable => { this.deskL.add(l); return toDisposable(() => this.deskL.delete(l)) },
     },
     objects: {
       ready: Promise.resolve(),
@@ -528,7 +532,7 @@ describe('for-agents: giving, revoking, pausing and the answer of the turn (X4)'
     store = new OwnershipStore(w.api.objects as never, w.api.desks as never)
     w.routes.set('p1', 'own'); w.routes.set('p2', 'own')
     conductorAnswer.text = undefined; conductorAnswer.at = undefined
-    notices = new Notices(w.api as never, { store, gate: new WriteGate(store, w.api.slots as never) }, { settleMs: 10, cardWaitMs: 60, cardPollMs: 10 })
+    notices = new Notices(w.api as never, { store, gate: new WriteGate(store, w.api.slots as never) }, { settleMs: 10, cardWaitMs: 60, cardPollMs: 10, deskNameWaitMs: 400 })
     live = [w.api.slots.onState((s) => notices.stateChanged(s)), w.api.objects.onDidChange((e) => notices.objectChanged(e))]
   })
   afterEach(() => { for (const d of live) d.dispose(); notices.dispose() })
@@ -547,6 +551,29 @@ describe('for-agents: giving, revoking, pausing and the answer of the turn (X4)'
       ['kai', 'a mesa cena foi revogada'],
     ])
     for (const d of w.delivered) { assert.equal(d.msg.kind, 'notice'); assert.deepEqual(d.msg.from, system) }
+  })
+
+  test('an owner written before the map brings the desk is told by the desk\'s name when the map comes', async () => {
+    await w.api.objects.set('desk', 'nova', 'owner', own('own'))
+    await settle()
+    assert.deepEqual(lines(), [], 'the desk is not in the map yet: nothing goes with the id')
+    w.setMap({ ...w.map, desks: [...w.map.desks, { id: 'nova', name: 'Mesa de Kai', kind: 'queue', panes: [] }] })
+    await settle()
+    assert.deepEqual(lines(), [['own', deskReceivedBody('Mesa de Kai', 'nova')]])
+  })
+
+  test('a desk the map never brings is told with the id after the wait', async () => {
+    await w.api.objects.set('desk', 'fantasma', 'owner', own('own'))
+    await settle(550)
+    assert.deepEqual(lines(), [['own', deskReceivedBody('fantasma', 'fantasma')]])
+  })
+
+  test('revoked while the notice waits for the map: nothing is told as received', async () => {
+    await w.api.objects.set('desk', 'nova', 'owner', own('own'))
+    await w.api.objects.set('desk', 'nova', 'owner', undefined)
+    w.setMap({ ...w.map, desks: [...w.map.desks, { id: 'nova', name: 'Mesa de Kai', kind: 'queue', panes: [] }] })
+    await settle()
+    assert.deepEqual(lines().filter(([, b]) => b.includes('recebeu')), [])
   })
 
   test('giving a guia: the agent that gets it is told, and so is the desk owner, who now only sees; revoking tells the loser', async () => {

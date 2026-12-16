@@ -35,6 +35,9 @@ export interface NoticesWiring {
   handReason?: (paneId: string) => string | undefined
 }
 
+/** A desk just given is told by its name: the notice waits this long for the desk map to bring the desk, then goes with the id. */
+export const DESK_NAME_WAIT_MS = 5000
+
 /** How much of the last answer goes in the notice, and how many lines of a card or a screen. */
 export const ANSWER_CHARS = 600
 export const CARD_LINES = 20
@@ -159,13 +162,17 @@ export class Notices {
 
   private readonly cardWaitMs: number
   private readonly cardPollMs: number
+  private readonly deskNameWaitMs: number
+  /** Notices of a desk received that wait for the desk map to know the desk; released on dispose. */
+  private readonly nameWaits = new Set<IDisposable>()
 
-  constructor(api: NoticesApi, wiring: NoticesWiring, opts: { settleMs?: number; cardWaitMs?: number; cardPollMs?: number; readers?: ScreenReaders } = {}) {
+  constructor(api: NoticesApi, wiring: NoticesWiring, opts: { settleMs?: number; cardWaitMs?: number; cardPollMs?: number; deskNameWaitMs?: number; readers?: ScreenReaders } = {}) {
     this.api = api
     this.wiring = wiring
     this.settleMs = opts.settleMs ?? RETURN_SETTLE_MS
     this.cardWaitMs = opts.cardWaitMs ?? CARD_WAIT_MS
     this.cardPollMs = opts.cardPollMs ?? CARD_POLL_MS
+    this.deskNameWaitMs = opts.deskNameWaitMs ?? DESK_NAME_WAIT_MS
     this.readers = opts.readers ?? createScreenReaders({ joinWrapped: false })
   }
 
@@ -422,11 +429,28 @@ export class Notices {
   private received(owner: string, deskId: string): void {
     const o = this.api.slots.get(owner)
     if (o && slotIsLive(o)) {
-      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+      this.whenDeskKnown(deskId, () => {
+        // Still its owner after the wait (it may have been revoked or given on).
+        if (this.owners.get(`desk:${deskId}`) !== owner) return
+        void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+      })
       return
     }
     this.addWelcome(owner, deskId)
     void this.api.objects.set('desk', deskId, OBJECT_KEYS.welcome, owner).catch((err: unknown) => this.api.log(`marca da mesa recebida falhou: ${(err as Error).message}`))
+  }
+
+  /** The owner is written before the saved layout (300 ms) brings a new desk to the map: wait for the map to have it (at most `deskNameWaitMs`), then run `then`. */
+  private whenDeskKnown(deskId: string, then: () => void): void {
+    const known = (): boolean => this.api.desks.map()?.desks.some((d) => d.id === deskId) === true
+    if (known()) { then(); return }
+    let sub: IDisposable | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const wait: IDisposable = toDisposable(() => { sub?.dispose(); if (timer) clearTimeout(timer); this.nameWaits.delete(wait) })
+    const go = (): void => { wait.dispose(); if (!this.disposed) then() }
+    sub = this.api.desks.onDidChange(() => { if (known()) go() })
+    timer = setTimeout(go, this.deskNameWaitMs)
+    this.nameWaits.add(wait)
   }
 
   private addWelcome(owner: string, deskId: string): void {
@@ -536,6 +560,7 @@ export class Notices {
     this.disposed = true
     if (this.returnTimer) { clearTimeout(this.returnTimer); this.returnTimer = undefined }
     this.returning.clear()
+    for (const w of [...this.nameWaits]) w.dispose()
     this.readers.dispose()
   }
 }
