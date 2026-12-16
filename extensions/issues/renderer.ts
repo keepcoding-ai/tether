@@ -213,12 +213,6 @@ export function activate(ui: TetherUi): Disposable[] {
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
     },
-    // The channel's own panel, on the desk she is at and showing (not a tab behind another): the asking in it is in sight of her.
-    channelBeside: (channel) => {
-      const id = channelPaneId(channel)
-      const pane = ui.panes.find(id)
-      return pane !== undefined && ui.panes.deskOf(id) === ui.desks.activeId() && pane.api.isVisible !== false
-    },
     openChannelBeside: (channel, from) => openChannelBeside({
       find: (paneId) => !!ui.panes.find(paneId),
       reveal: (paneId) => { ui.panes.reveal(paneId) },
@@ -226,6 +220,12 @@ export function activate(ui: TetherUi): Disposable[] {
       channels: () => channelEmbeds.list(),
       paneId: channelPaneId,
     }, channel, from),
+    // The channel's own panel, on the desk she is at and showing (not a tab behind another): the asking in it is in sight of her.
+    channelBeside: (channel) => {
+      const id = channelPaneId(channel)
+      const pane = ui.panes.find(id)
+      return pane !== undefined && ui.panes.deskOf(id) === ui.desks.activeId() && pane.api.isVisible !== false
+    },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       // The pane's own openMenu decides what heads the menu (its ⋯ opens with the line over its rows); the host only draws it.
