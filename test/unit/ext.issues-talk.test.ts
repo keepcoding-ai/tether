@@ -381,25 +381,31 @@ describe('the flip between the issue and its channel', () => {
     o.pane.dispose()
   })
 
-  test('a citation pressed while the tab shows the channel turns it back to the issue at the item', async () => {
+  test('a link on a tab turned to the channel leaves it there; the item is shown when the person turns back', async () => {
     const att = CASES.find((c) => c.list === 'attachment')!
     const r = await open(sceneOf([q, att]), { host: embedded().host })
     flipTo(r, 'channel')
-    assert.equal(r.pane.shows('c_1'), true)
+    r.pane.reveal(att.id)
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['channel', true])
+    assert.deepEqual(rowOf(r, att)?.scrolled, [], 'nothing shown while on the channel')
+    flipTo(r, 'issue')
+    assert.deepEqual(rowOf(r, att)?.scrolled, [{ block: 'center' }], 'the item is shown')
+    r.pane.dispose()
+  })
+  test('the person pressing a card turns the tab to the issue, and the link shows the item', async () => {
+    const att = CASES.find((c) => c.list === 'attachment')!
+    const r = await open(sceneOf([q, att]), { host: embedded().host })
+    flipTo(r, 'channel')
+    r.pane.pressedCard()
     r.pane.reveal(att.id)
     assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
     assert.deepEqual(rowOf(r, att)?.scrolled, [{ block: 'center' }], 'the item is shown')
     r.pane.dispose()
   })
-  test('out of sight, turned to the channel: the link turns the tab, and the item is shown when it comes into sight', async () => {
-    const att = CASES.find((c) => c.list === 'attachment')!
-    const r = await open(sceneOf([q, att]), { host: embedded().host })
-    flipTo(r, 'channel')
-    r.show(false)
-    r.pane.reveal(att.id)
-    assert.deepEqual(rowOf(r, att)?.scrolled, [], 'nothing paid out of sight')
-    r.show(true)
-    assert.deepEqual([r.pane.snapshot().flip.view, rowOf(r, att)?.scrolled], ['issue', [{ block: 'center' }]])
+  test('pressing a card on a tab already on the issue changes nothing', async () => {
+    const r = await open(sceneOf([q]), { host: embedded().host })
+    r.pane.pressedCard()
+    assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
     r.pane.dispose()
   })
 })

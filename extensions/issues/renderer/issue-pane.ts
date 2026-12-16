@@ -500,15 +500,19 @@ export class IssuePane {
   }
 
   /**
-   * A link named an item (the person's press on a citation, in this tab's channel or elsewhere): open the way to it, scroll, flash. A tab
-   * turned to the channel turns back to the issue first, as "com você" does. Out of sight (or before the reading) it only marks it for
-   * later. The tab's own pending item is shown again by `show`, never through here, so nothing but a link turns the tab.
+   * A link named an item (a citation, an agent's quiet link, any link the core follows): open the way to it, scroll, flash. A link never
+   * turns the tab: turned to the channel (or out of sight, or before the reading) it only marks the item, shown once the person turns
+   * back to the issue. The tab's own pending item is shown again by `show`, never through here.
    */
   reveal(item: string | undefined): void {
     if (!item || this.disposed) return
-    if (this.want === 'channel' && this.flipRoom) this.flipTo('issue')
     if (!this.visible || this.drawn === undefined) { this.asked = item; return }
     this.show(item)
+  }
+
+  /** The person herself pressed a citation card of this issue: a tab turned to the channel turns back to the issue. Nothing else turns it. */
+  pressedCard(): void {
+    if (this.want === 'channel' && this.flipRoom) this.flipTo('issue')
   }
 
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */

@@ -352,9 +352,10 @@ export function activate(ui: TetherUi): Disposable[] {
   const stripHandle = channelEmbeds.provideStrip(strips)
 
   // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
-  // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
+  // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
+  // the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
   const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
-    open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
+    open: (issue, item) => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
