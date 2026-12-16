@@ -5,7 +5,7 @@
 // object, so the reconciler (reconcile.ts) learns of it from `objects.onDidChange` like it learns of the app's writes.
 import type { DoorDesks, DoorObjects } from '../../../src/daemon/ext-api.ts'
 import {
-  OBJECT_KEYS, deskAcceptsOwner, effective, mayGiveOrRevoke, refusesAgentDesk,
+  OBJECT_KEYS, agentDeskOf, deskAcceptsOwner, effective, mayGiveOrRevoke,
   type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
 } from '../rules.ts'
 
@@ -13,7 +13,7 @@ import {
 export type Who = 'user' | OwnerId
 
 /** Why a gesture was refused. The verbs map these to their own error table. */
-export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk'
+export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk' | 'self' | 'not-governed'
 
 export class OwnershipRefusal extends Error {
   readonly code: OwnershipRefusalCode
@@ -201,16 +201,42 @@ export class OwnershipStore {
   // ---- gestures ---------------------------------------------------------------------------------
 
   /**
-   * The person gives a desk (or passes it: a desk that has an owner changes owner and keeps its inventory and its hand).
-   * Only the person gives a desk; a system desk takes no owner; with no desk map the desk cannot be checked.
+   * Gives a desk. The person gives (or passes: a desk that has an owner changes owner and keeps its inventory and its hand)
+   * any desk but a system one. An agent gives only a new agent desk (marked agent, with no owner yet: what `agents give-desk`
+   * creates) and only to an agent it governs, never to itself (`refuseAgentGift`); `givenBy` then names it. With no desk map
+   * the desk cannot be checked.
    */
   async giveDesk(deskId: string, owner: OwnerId, by: Who = 'user'): Promise<Ownership> {
-    if (by !== 'user') throw new OwnershipRefusal('not-owner', 'só a pessoa dá uma mesa')
+    if (by !== 'user') {
+      const desk = this.desks.map()?.desks.find((d) => d.id === deskId)
+      if (desk && desk.agent !== true) throw new OwnershipRefusal('not-owner', 'uma mesa comum só a pessoa dá; um agente dá só uma mesa de agente nova')
+      if (desk && this.deskOwnership(deskId)) throw new OwnershipRefusal('not-owner', `a mesa ${desk.name} já tem dono: um agente só dá uma mesa de agente nova`)
+      this.refuseAgentGift(by, owner)
+    }
     this.deskThatAccepts(deskId, owner)
-    const value: Ownership = { owner, since: this.now(), givenBy: 'user' }
+    const value: Ownership = { owner, since: this.now(), givenBy: by }
     await this.writeOwner('desk', deskId, value)
     this.traceOwner('deu', 'desk', deskId, owner, by, this.route(by))
     return value
+  }
+
+  /**
+   * Agent `by` giving an agent desk to `to`: refused to itself (`self`) and to an agent whose own pane it does not command now
+   * (`not-governed`; governing is `effective()` on that pane, so it does not pass down a chain). `nameOf` names them in the text.
+   */
+  refuseAgentGift(by: OwnerId, to: OwnerId, nameOf: (id: OwnerId) => string = (id) => id): void {
+    if (to === by) throw new OwnershipRefusal('self', 'um agente não dá uma mesa de agente a si mesmo: quem dá uma mesa a você é a pessoa')
+    if (this.effectiveOf(to).commander !== by) {
+      throw new OwnershipRefusal('not-governed', `você não governa ${nameOf(to)}: só se dá uma mesa de agente a um agente que você comanda (a guia dele numa mesa sua, ou dada a você); governar não passa adiante`)
+    }
+  }
+
+  /** The agent desk `owner` owns now (a live owner), with its name: an agent has at most one. */
+  agentDeskOf(owner: OwnerId): { id: string; name: string } | undefined {
+    const desks = this.desks.map()?.desks ?? []
+    const id = agentDeskOf(desks, (d) => asOwnership(this.objects.get('desk', d, OBJECT_KEYS.owner)), owner)
+    const desk = id === undefined ? undefined : desks.find((d) => d.id === id)
+    return desk ? { id: desk.id, name: desk.name } : undefined
   }
 
   /** The desk of the map that takes `owner`; refuses a desk that is gone, a system desk and a second agent desk for one agent. */
@@ -219,8 +245,9 @@ export class OwnershipStore {
     const desk = desks.find((d) => d.id === deskId)
     if (!desk) throw new OwnershipRefusal('unknown-desk', `a mesa ${deskId} não existe`)
     if (!deskAcceptsOwner(desk.kind)) throw new OwnershipRefusal('system-desk', `a mesa ${desk.name} é de sistema: não recebe dono`)
-    if (refusesAgentDesk(desks, (id) => asOwnership(this.objects.get('desk', id, OBJECT_KEYS.owner)), deskId, owner)) {
-      throw new OwnershipRefusal('one-agent-desk', 'esse agente já tem uma mesa de agente: uma por agente')
+    const held = desk.agent === true ? this.agentDeskOf(owner) : undefined
+    if (held !== undefined && held.id !== deskId) {
+      throw new OwnershipRefusal('one-agent-desk', `esse agente já tem a mesa de agente ${held.name}: uma por agente`)
     }
   }
 
