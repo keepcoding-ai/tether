@@ -1474,7 +1474,7 @@ export class BoardPane {
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now())
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.host.agentLinks)
     this.drawnLay = this.layKey()
   }
 

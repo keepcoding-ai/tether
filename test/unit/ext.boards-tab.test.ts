@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { FNode } from './issues-pane-rig.ts'
+import { ownerRow } from '../../extensions/boards/renderer/panel-view.ts'
 import { buildWho, cardView, whenWord } from '../../extensions/boards/renderer/card.ts'
 import type { AgentLinkDeps } from '../../extensions/issues/renderer/agent-link.ts'
 import { boardIdOf, boardParams, boardPaneId, boardTitle, noticeOf } from '../../extensions/boards/renderer/pane-rules.ts'
@@ -95,6 +96,17 @@ describe('card', () => {
     const plain = buildWho(cardView(base, NOW), undefined) as unknown as FNode
     assert.equal(plain.getAttribute('tabindex'), null)
     assert.equal(cardView({ ...base, owner: undefined, ownerName: undefined }, NOW, links).ownerLink, undefined)
+  })
+  test('the panel\'s "Quem dirige": the name leads to the tab and stops the click; no owner or no means stays text', () => {
+    const focused: string[] = []
+    const links: AgentLinkDeps = { get: () => ({ alive: true }), focus: (id) => { focused.push(id); return true } }
+    const row = ownerRow({ slot: 's_a', name: 'Ana', by: { doing: 2 } }, links) as unknown as FNode
+    const who = row.querySelector('.bd-who')!
+    let stopped = 0
+    who.fire('click', { stopPropagation: () => { stopped++ } })
+    assert.deepEqual([focused, stopped, who.title], [['s_a'], 1, 'Ir para a guia de Ana'])
+    assert.equal((ownerRow({ slot: '', name: 'sem dono', by: {} }, links) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
+    assert.equal((ownerRow({ slot: 's_a', name: 'Ana', by: {} }) as unknown as FNode).querySelector('.bd-who')!.getAttribute('tabindex'), null)
   })
   test('without a task: blocked, or the agent checks a delivery for someone else; closed says no task', () => {
     assert.equal(cardView({ ...base, counts: { ...base.counts, blocked: 2 } }, NOW).now?.kind, 'blocked')
