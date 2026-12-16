@@ -36,7 +36,7 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
+  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
   filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
@@ -929,7 +929,8 @@ export class IssuesPad implements PadView {
     const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'encerrada' : 'encerradas'}${this.filters.length ? ', com os filtros de cima' : ': título, etiqueta, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
     box.append(icon(filt ? 'magnifying-glass' : 'check'), h, p)
     if (filt) {
-      box.append(btn('ip-btn', 'clear', 'Limpar'))
+      const alt = this.filters.length > 0 && q ? withoutChips(this.open.values(), this.terms, this.names) : 0
+      box.append(alt > 0 ? btn('ip-btn', 'dropf', `Sem os filtros aparecem ${alt}`) : btn('ip-btn', 'clear', 'Limpar'))
       if (q) { const b = btn('ip-btn quiet', 'new'); b.dataset.v = q; b.append(icon('plus'), document.createTextNode('Criar issue com este título')); box.append(b) }
     } else { const b = btn('ip-btn', 'new'); b.append(icon('plus'), document.createTextNode('Nova issue')); box.append(b) }
   }
@@ -1012,6 +1013,7 @@ export class IssuesPad implements PadView {
       case 'delf': this.filters.splice(Number(t.dataset.n), 1); this.filtersChanged(); break
       case 'addf': { const [k, ...v] = (t.dataset.v ?? '').split('|'); this.filters.push({ k: k as Filter['k'], v: v.join('|') }); this.q = this.dropLastWord(this.q); this.input.value = this.q; this.filtersChanged(); break }
       case 'clear': this.q = ''; this.input.value = ''; this.filters = []; this.filtersChanged(); break
+      case 'dropf': this.filters = []; this.filtersChanged(); break
       case 'clearq': this.q = ''; this.input.value = ''; this.filtersChanged(); this.input.focus({ preventScroll: true }); break
       case 'clearc': this.cq = ''; this.cinput.value = ''; this.askClosed(true); this.cinput.focus({ preventScroll: true }); break
       case 'cmore': void this.loadClosed(true); break

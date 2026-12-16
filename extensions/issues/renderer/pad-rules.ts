@@ -136,6 +136,13 @@ export function passes(s: Summary, terms: readonly Term[], filters: readonly Fil
   return true
 }
 
+/** How many of the items pass the search alone, with the filter chips left out (what "Sem os filtros aparecem N" offers). */
+export function withoutChips(items: Iterable<Summary>, terms: readonly Term[], names: Names): number {
+  let n = 0
+  for (const s of items) if (passes(s, terms, [], names)) n++
+  return n
+}
+
 /** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
 export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
   if (got.number !== number) return held

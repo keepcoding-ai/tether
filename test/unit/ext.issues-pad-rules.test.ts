@@ -6,7 +6,7 @@ import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -300,4 +300,12 @@ test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is alr
   assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
   assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
   assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
+})
+
+test('without the chips: how many pass the search alone, so the empty search can offer them', () => {
+  const a = issue({ title: 'Zeta um', tags: ['x'] }), b = issue({ title: 'Zeta dois', tags: ['y'] }), c = issue({ title: 'Outra' })
+  const terms = parseTerms('zeta')
+  assert.equal([a, b, c].filter((s) => passes(s, terms, [{ k: 'tag', v: 'z' }], names)).length, 0)
+  assert.equal(withoutChips([a, b, c], terms, names), 2)
+  assert.equal(withoutChips([c], terms, names), 0)
 })
