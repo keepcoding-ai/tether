@@ -95,6 +95,14 @@ describe('the speech foot: always there, and the hover bar enters its slot', () 
     assert.ok(z('.ch-newbar') > z('.ch-mfoot'), 'the arrow is above the foot')
   })
 
+  test('while the "go to the end" arrow shows, the foot keeps clear of it: its padding grows, its height does not', () => {
+    const css = readFileSync(new URL('../../extensions/channels/renderer/channels.css', import.meta.url), 'utf8')
+    const rule = css.split('\n').find(l => l.includes('.ch-newbar.jump:not([hidden])') && l.includes('.ch-mfoot'))
+    assert.ok(rule, 'a rule that moves the foot aside only while the arrow shows')
+    assert.match(rule, /padding-right:\s*\d+px/)
+    assert.doesNotMatch(rule, /(?:^|[\s{;])(?:height|min-height|margin[a-z-]*):/)
+  })
+
   test('the mouse over a speech puts the bar in that speech’s slot, and over another moves it there', async () => {
     const view = await open()
     const first = speech(view.element, 1)
