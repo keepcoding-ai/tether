@@ -145,6 +145,8 @@ export interface CardView {
   kind: ItemKind
   /** "#12" or "#12 · p3": what the click's tip names. */
   head: string
+  /** "#12": drawn apart, before the title. */
+  no: string
   title: string
   part: string
   text: string
@@ -161,7 +163,7 @@ export function cardView(doc: IssueDocument, item?: string, old?: string): CardV
   if (!kind) return undefined
   const s = doc.summary
   const head = item === undefined || kind === 'attachment' ? issueNo(s.number) : `${issueNo(s.number)} · ${item}`
-  const base = { kind, head, title: s.title, part: PART[kind] }
+  const base = { kind, head, no: issueNo(s.number), title: s.title, part: PART[kind] }
   const f = itemFacts(doc, item)
   if (!f) { const words = old ?? QUOTE_TEXT.removed; return { ...base, text: cut(words), tip: words, state: QUOTE_TEXT.itemGone, gone: true } }
   const icon = kind === 'plan' ? planState(doc, item!) : kind === 'attachment' ? fileIcon(f.text) : undefined
