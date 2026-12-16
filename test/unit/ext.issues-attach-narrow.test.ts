@@ -16,7 +16,7 @@ function rule(selector: string): string {
 }
 const decl = (body: string, prop: string): string | undefined => new RegExp(`(?:^|;|\\s)${prop}\\s*:\\s*([^;]+)`).exec(body)?.[1]?.trim()
 /** The threshold of a `@container attach (max-width: Npx)` block that holds `selector { display: none }`. */
-function hiddenBelow(selector: string): number {
+export function hiddenBelow(selector: string): number {
   const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const m = new RegExp(`@container attach \\(max-width: (\\d+)px\\)\\s*\\{[^}]*${esc}\\s*\\{\\s*display:\\s*none`).exec(css)
   assert.ok(m, `${selector} is hidden by a container query`)
@@ -72,6 +72,29 @@ describe('attachment row on a narrow section', () => {
     for (const sel of ['.is-at-t', '.is-at-by', '.is-at > .is-ia']) {
       const f = decl(rule(sel), 'flex')
       assert.ok(f === undefined || f === 'none', `${sel} does not shrink (flex ${f})`)
+    }
+  })
+
+  test('in a very narrow section the strip goes, then the avatar; the icon and the name stay', () => {
+    const strip = hiddenBelow('.is-at > .is-ia')
+    const who = hiddenBelow('.is-at > .is-at-by')
+    const time = hiddenBelow('.is-at-t')
+    assert.ok(who < strip && strip < time, 'order: mark, time, strip, avatar')
+    // widths read from the rules: strip = block sign 22 + talk 22 + caret 14 + link 22
+    assert.match(css, /\.is-pane \.is-ia > button \{[^}]*width: 22px/)
+    assert.match(css, /\.is-pane \.is-ia > \.is-ot \{ width: 14px/)
+    assert.match(css, /\.is-pane \.is-bs \{[^}]*width: 22px/)
+    const stripW = 22 + 22 + 14 + 22
+    const base = 14 + 8 + 58 + 18
+    assert.ok(base + 8 + 22 + 8 + stripW <= strip + 1, 'the strip is shown only when icon, name, avatar and strip fit')
+    assert.ok(base + 8 + 22 <= who + 1, 'the avatar is shown only when icon, name and avatar fit')
+    assert.ok(base <= 140, 'icon and name fit in 140 px')
+  })
+
+  test('hover and focus only color the pins; nothing brings a hidden strip back', () => {
+    for (const m of css.matchAll(/^[^\n{]*\.is-ia[^\n{]*\{([^}]*)\}/gm)) {
+      if (!/hover|focus-within/.test(m[0].split('{')[0]!)) continue
+      assert.doesNotMatch(m[1]!, /display\s*:|visibility\s*:|position\s*:/, m[0].slice(0, 80))
     }
   })
 })

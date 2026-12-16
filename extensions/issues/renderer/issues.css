@@ -506,6 +506,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
    the name keeps 8ch and its "…", the avatar and the row's own buttons (flex: none) stay. Keyed to the section's width, not the window's. */
 @container attach (max-width: 339px) { .is-at-m { display: none; } }
 @container attach (max-width: 299px) { .is-at-t { display: none; } }
+/* Fixed widths: icon 14, gaps 8, name 8ch (~58), padding 18, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
+   Icon + name = 98; + avatar = 128; + strip = 216. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */
+@container attach (max-width: 219px) { .is-at > .is-ia { display: none; } }
+@container attach (max-width: 139px) { .is-at > .is-at-by { display: none; } }
 .is-pane .is-at-more { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 14px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .is-at-more:hover { background: var(--bg-hover); color: var(--fg); }
 .is-at-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
