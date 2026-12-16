@@ -2,6 +2,9 @@
 // working files into two entities (export) and back (import). What is the machine's own (window geometry, remembered
 // extension state, anything listed in `localPaths`) never travels; on import the persistent wins on what travels and the
 // machine keeps what is its own. Inputs are never mutated.
+// The on/off choice of an extension installed from outside on this machine is the machine's own too: when the caller says
+// which ids are outside (`isOutside`), they do not travel in `extensions.enabled` / `extensions.disabled`, in either direction.
+// Any other id travels and is kept as it is, even one this machine does not know.
 
 /** collection → id → value */
 export type SyncEntities = Record<string, Record<string, unknown>>
@@ -41,6 +44,39 @@ function deepEqual(a: unknown, b: unknown): boolean {
     return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]))
   }
   return false
+}
+
+/** The settings lists that hold extension ids, by dotted path. */
+const CHOICE_LISTS: readonly string[] = ['extensions.enabled', 'extensions.disabled']
+
+/** Leaves the outside ids out of the choice lists; a list left with nothing to send is left out, unless it was empty already. */
+function keepTravelingChoices(root: Obj, isOutside: (id: string) => boolean): void {
+  for (const p of CHOICE_LISTS) {
+    const at = getPath(root, p)
+    if (!at.found || !Array.isArray(at.value) || at.value.length === 0) continue
+    const kept = at.value.filter((id) => typeof id !== 'string' || !isOutside(id))
+    if (kept.length === 0) cutPath(root, p)
+    else setPath(root, p, kept)
+  }
+}
+
+/** On import: the incoming lists carry no outside id (one that does is ignored); the outside ids of this machine stay as they are here. */
+function mergeOutsideChoices(merged: Obj, current: Obj, isOutside: (id: string) => boolean): void {
+  const travels = (id: unknown): boolean => typeof id !== 'string' || !isOutside(id)
+  for (const p of CHOICE_LISTS) {
+    const mine = getPath(current, p)
+    const mineList = mine.found && Array.isArray(mine.value) ? mine.value : []
+    const outside = mineList.filter((id) => !travels(id))
+    const theirs = getPath(merged, p)
+    if (theirs.found && !Array.isArray(theirs.value)) continue
+    const theirList = theirs.found ? (theirs.value as unknown[]).filter(travels) : []
+    // Same traveling part as here: keep the list exactly as it is (its order, the outside ids where they stand).
+    if (mine.found && deepEqual(mineList.filter(travels), theirList)) { setPath(merged, p, clone(mine.value)); continue }
+    const next = [...theirList, ...outside]
+    if (next.length > 0) setPath(merged, p, next)
+    else if (theirs.found && (theirs.value as unknown[]).length === 0) setPath(merged, p, [])
+    else cutPath(merged, p)
+  }
 }
 
 function getPath(root: Obj, path: string): { found: boolean; value?: unknown } {
@@ -101,9 +137,11 @@ export function exportSettings(
   settings: Record<string, unknown>,
   keybindings: unknown,
   localPaths?: readonly string[],
+  isOutside?: (id: string) => boolean,
 ): { entities: SyncEntities; leaks: string[] } {
   const traveling = clone(settings)
   for (const p of allLocal(localPaths)) cutPath(traveling, p)
+  if (isOutside) keepTravelingChoices(traveling, isOutside)
   const coll: Record<string, unknown> = { [SETTINGS_ID]: traveling }
   const entities: SyncEntities = { [COLLECTION]: coll }
   const leaks: string[] = []
@@ -119,6 +157,7 @@ export function importSettings(
   entities: SyncEntities,
   current: { settings: Record<string, unknown>; keybindings: unknown },
   localPaths?: readonly string[],
+  isOutside?: (id: string) => boolean,
 ): {
   settings: Record<string, unknown>
   keybindings: unknown
@@ -135,6 +174,7 @@ export function importSettings(
       const mine = getPath(current.settings, p)
       if (mine.found) setPath(merged, p, clone(mine.value))
     }
+    if (isOutside) mergeOutsideChoices(merged, current.settings, isOutside)
     settings = merged
   }
 

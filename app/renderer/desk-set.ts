@@ -9,10 +9,12 @@
 // both are desks like the others once on screen, with their own layer, frames, pads and arrangement. The special ones (the
 // drawers and the listed system desks: special-desk-rules.ts) open as a popup over the desk the person is on: that desk stays
 // on screen below, inert, and is the one saved as active; a popup's layer is a rounded frame with a slim header.
+// An agent's desk (DeskInfo.agent) is a queue desk that opens as a popup the same way: it keeps everything a queue desk has
+// (name, colour, sleep, its place in the file and in the daemon's map), but no segment, no position and never the way back.
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
-import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
+import { closeDesk, commonDesks, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, isCommonDesk, moveCommonDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAgent, setDeskAsleep, touchMru } from './desks.ts'
 import { deskContent, emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
 import { popupClose, type PopupClose } from './popup-head.ts'
 import { layerState, opensAsPopup, popupHeadText, underAfterSwitch } from './special-desk-rules.ts'
@@ -38,8 +40,8 @@ export interface DeskSetHost {
   popupKey?(deskId: string): string
 }
 
-/** The header of a popup desk's layer (special-desk-rules.ts): the way back and the name, written only when they change. */
-interface PopupHead { back: HTMLElement; name: HTMLElement; close: PopupClose }
+/** The header of a popup desk's layer (special-desk-rules.ts): the way back and the name, written only when they change; `icon` holds the name's icon. */
+interface PopupHead { back: HTMLElement; name: HTMLElement; close: PopupClose; icon?: HTMLElement; bar?: HTMLElement }
 
 interface Mounted { desk: Desk; layer: HTMLElement; head?: PopupHead }
 
@@ -77,6 +79,8 @@ export class DeskSet {
   private under: string | undefined
   /** The highest N ever handed out as `desk-N` (desks.ts deskSeqOf): a new desk never takes a closed desk's id. */
   private seq = 0
+  /** The agent desk the person had in front last (lastAgentDeskId). */
+  private lastAgent: string | undefined
 
   constructor(container: HTMLElement, host: DeskSetHost, theme: DockviewTheme) {
     this.container = container
@@ -104,11 +108,26 @@ export class DeskSet {
   isDrawer(id: string): boolean { return this.drawerIds.has(id) }
   /** Queue desks first, then system desks: every desk with something mounted. */
   get allDeskIds(): string[] { return [...this.row.map(d => d.id), ...this.system.keys()] }
-  /** The queue desk the person was on last (where leaving a system desk goes). */
-  get returnDeskId(): string { return this.mru.find(id => this.row.some(d => d.id === id)) ?? this.row[0]?.id ?? '' }
+  /** The common queue desk the person was on last (where leaving a system desk or an agent desk goes). */
+  get returnDeskId(): string {
+    return this.mru.find(id => this.row.some(d => d.id === id && isCommonDesk(d))) ?? commonDesks(this.row)[0]?.id ?? this.row[0]?.id ?? ''
+  }
 
-  /** Desk `id` opens as a popup over the desk the person is on (the drawers, the listed system desks: special-desk-rules.ts). */
-  isPopup(id: string): boolean { return this.system.has(id) && opensAsPopup(id, this.drawerIds.has(id)) }
+  /** The queue's common desks (desks.ts isCommonDesk), in order: the capsule's segments and the positions. */
+  get commonDesks(): readonly DeskInfo[] { return commonDesks(this.row) }
+  /** The queue's agent desks, in order. */
+  get agentDesks(): readonly DeskInfo[] { return this.row.filter(d => !isCommonDesk(d)) }
+  /** Desk `id` is an agent's desk (a queue desk marked `agent`). */
+  isAgent(id: string): boolean { return this.row.some(d => d.id === id && !isCommonDesk(d)) }
+  /** The agent desk in front now (open over the desk below), if any. */
+  get openAgentDeskId(): string | undefined { return this.isAgent(this.activeId) ? this.activeId : undefined }
+  /** The agent desk the person had in front last, while it is still an agent desk; else the first one. */
+  get lastAgentDeskId(): string | undefined {
+    return this.lastAgent !== undefined && this.isAgent(this.lastAgent) ? this.lastAgent : this.agentDesks[0]?.id
+  }
+
+  /** Desk `id` opens as a popup over the desk the person is on (the drawers, the listed system desks: special-desk-rules.ts; an agent desk). */
+  isPopup(id: string): boolean { return this.isAgent(id) || (this.system.has(id) && opensAsPopup(id, this.drawerIds.has(id))) }
   /**
    * The desk below the open popup: on screen behind it, inert. Undefined with no popup open. A desk below that left meanwhile
    * (closed, taken back) gives way to the queue desk the person was on last.
@@ -132,31 +151,84 @@ export class DeskSet {
     let deskEl = layer
     if (this.isPopup(info.id)) {
       layer.classList.add('popup', 'pop-frame')
-      const bar = document.createElement('header')
-      bar.className = 'popup-head pop-head'
-      const back = document.createElement('button')
-      back.type = 'button'
-      back.className = 'popup-back'
-      back.addEventListener('click', () => this.host.onPopupBack?.(info.id))
-      const name = document.createElement('span')
-      name.className = 'popup-name'
-      const icon = this.host.popupIcon?.(info.id)
-      const title = document.createElement('span')
-      if (icon) name.append(icon)
-      name.append(title)
-      // The one close button of the popup family (popup-head.ts): the key that closes it inside, then the ✕; it takes the way back of the pill.
-      const close = popupClose(this.host.popupCloseIcon?.() ?? document.createTextNode('×'), () => this.host.onPopupBack?.(info.id), 'popup-x')
-      bar.append(back, name, close.button)
+      head = this.popupHead(info.id)
       deskEl = document.createElement('div')
       deskEl.className = 'popup-body'
-      layer.append(bar, deskEl)
-      head = { back, name: title, close }
+      layer.append(head.bar!, deskEl)
     }
     const desk = new Desk(deskEl, this.host.deskHost(() => info.id), this.theme)
     desk.meta = { ...info }
     const m: Mounted = { desk, layer, ...(head ? { head } : {}) }
     this.mounted.set(info.id, m)
     return m
+  }
+
+  /** A popup's slim header: the way back, the icon and name, and the close button. */
+  private popupHead(id: string): PopupHead {
+    const bar = document.createElement('header')
+    bar.className = 'popup-head pop-head'
+    const back = document.createElement('button')
+    back.type = 'button'
+    back.className = 'popup-back'
+    back.addEventListener('click', () => this.host.onPopupBack?.(id))
+    const name = document.createElement('span')
+    name.className = 'popup-name'
+    // The icon's place (display: contents): an agent desk's icon is given later, from outside (setPopupIcon).
+    const iconSlot = document.createElement('span')
+    iconSlot.className = 'popup-icon'
+    const icon = this.host.popupIcon?.(id)
+    if (icon) iconSlot.append(icon)
+    const title = document.createElement('span')
+    name.append(iconSlot, title)
+    // The one close button of the popup family (popup-head.ts): the key that closes it inside, then the ✕; it takes the way back of the pill.
+    const close = popupClose(this.host.popupCloseIcon?.() ?? document.createTextNode('×'), () => this.host.onPopupBack?.(id), 'popup-x')
+    bar.append(back, name, close.button)
+    return { back, name: title, close, icon: iconSlot, bar }
+  }
+
+  /**
+   * A mounted queue desk takes or leaves the popup's shape (its agent mark changed) without remounting: the Desk's own element
+   * moves into a new frame as its body, or out of it as the layer again. `moveBefore` keeps the state of what is inside (a
+   * frame of a web page does not reload); where it is missing, a plain insert.
+   */
+  private reshape(id: string, m: Mounted, popup: boolean): void {
+    const deskEl = m.desk.element
+    const move = (parent: HTMLElement, el: HTMLElement, before: Node | null): void => {
+      const p = parent as HTMLElement & { moveBefore?: (n: Node, ref: Node | null) => void }
+      if (typeof p.moveBefore === 'function' && el.isConnected && parent.isConnected) p.moveBefore(el, before)
+      else parent.insertBefore(el, before)
+    }
+    if (popup && !m.head) {
+      const layer = document.createElement('div')
+      layer.className = 'desk-layer popup pop-frame'
+      layer.dataset.desk = id
+      const head = this.popupHead(id)
+      this.container.insertBefore(layer, deskEl)
+      layer.append(head.bar!)
+      move(layer, deskEl, null)
+      deskEl.classList.remove('desk-layer', 'inactive', 'under')
+      deskEl.removeAttribute('inert')
+      deskEl.removeAttribute('aria-hidden')
+      delete deskEl.dataset.desk
+      deskEl.classList.add('popup-body')
+      m.layer = layer
+      m.head = head
+    } else if (!popup && m.head) {
+      const old = m.layer
+      move(this.container, deskEl, old)
+      deskEl.classList.remove('popup-body')
+      deskEl.classList.add('desk-layer')
+      deskEl.dataset.desk = id
+      old.remove()
+      m.layer = deskEl
+      delete m.head
+    }
+  }
+
+  /** The icon of popup desk `id`'s header (an agent desk's emblem, given by whoever owns the mark); undefined clears it. */
+  setPopupIcon(id: string, icon: Node | undefined): void {
+    const slot = this.mounted.get(id)?.head?.icon
+    if (slot) slot.replaceChildren(...(icon ? [icon] : []))
   }
 
   /** Disposes a mounted desk and takes its layer out (a popup's Desk is inside the layer, not the layer itself). */
@@ -212,7 +284,9 @@ export class DeskSet {
     this.under = underAfterSwitch({ active: this.activeId, under: this.under }, id, d => this.isPopup(d))
     this.activeId = id
     this.pendingActive = undefined
-    if (!this.system.has(id)) this.mru = touchMru(this.mru, id)
+    // The way back is a common desk: neither a system desk nor an agent desk enters it.
+    if (this.isAgent(id)) this.lastAgent = id
+    else if (!this.system.has(id)) this.mru = touchMru(this.mru, id)
     this.paint()
     this.host.onDesksChange()
     this.host.onSwitch(id) // also when it already was the active desk: the focus goes back to its pane
@@ -281,9 +355,11 @@ export class DeskSet {
    * A new desk (one empty frame) before or after `relativeTo` (the active desk by default); it becomes active, or with
    * `activate: false` it is mounted hidden and the visible desk stays.
    */
-  create(side: 'before' | 'after', relativeTo = this.activeId, opts?: { activate?: boolean }): string {
-    const { desks, desk, seq } = insertDesk(this.row, relativeTo, side, this.seq)
-    this.row = desks
+  create(side: 'before' | 'after', relativeTo = this.activeId, opts?: { activate?: boolean; agent?: boolean; name?: string }): string {
+    const { desks, desk: fresh, seq } = insertDesk(this.row, relativeTo, side, this.seq)
+    // An agent desk is born marked, so it mounts as a popup at once.
+    const desk: DeskInfo = { ...fresh, ...(opts?.name ? { name: opts.name } : {}), ...(opts?.agent ? { agent: true } : {}) }
+    this.row = desks.map(d => (d.id === desk.id ? desk : d))
     this.seq = seq
     const m = this.mount(desk)
     m.desk.fromEmpty()
@@ -296,8 +372,34 @@ export class DeskSet {
   rename(id: string, name: string): void { if (!this.inQueue(id)) return; this.row = renameDesk(this.row, id, name); this.syncMeta(); this.host.onDesksChange() }
   recolor(id: string, color: DeskHue): void { if (!this.inQueue(id)) return; this.row = recolorDesk(this.row, id, color); this.syncMeta(); this.host.onDesksChange() }
   setAsleep(id: string, asleep: boolean): void { if (!this.inQueue(id)) return; this.row = setDeskAsleep(this.row, id, asleep); this.syncMeta(); this.host.onDesksChange() }
-  move(id: string, to: number): void { if (!this.inQueue(id)) return; this.row = moveDesk(this.row, id, to); this.host.onDesksChange() }
+  /** Moves common desk `id` to position `to` among the common desks (the capsule's order); an agent desk has no position. */
+  move(id: string, to: number): void { if (!this.inQueue(id) || this.isAgent(id)) return; this.row = moveCommonDesk(this.row, id, to); this.host.onDesksChange() }
   private inQueue(id: string): boolean { return this.row.some(d => d.id === id) }
+
+  /**
+   * Marks queue desk `id` as an agent's, or takes the mark away: it becomes a popup, or a common desk with its panes in it.
+   * Nothing is remounted nor closed (reshape). Refused (false) when it is not a queue desk, or when marking it would leave no
+   * awake common desk (the last one stays common).
+   */
+  setAgent(id: string, agent: boolean): boolean {
+    const info = this.row.find(d => d.id === id)
+    if (!info) return false
+    if ((info.agent === true) === agent) return true
+    if (agent && !this.row.some(d => d.id !== id && isCommonDesk(d) && !d.asleep)) return false
+    this.row = setDeskAgent(this.row, id, agent)
+    const m = this.mounted.get(id)
+    if (m) this.reshape(id, m, agent)
+    if (this.activeId === id) {
+      // In front: as a popup it opens over the way back; as a common desk it is simply the desk the person is on.
+      this.under = undefined
+      if (agent) this.lastAgent = id
+      else this.mru = touchMru(this.mru, id)
+    }
+    this.syncMeta()
+    this.paint()
+    this.host.onDesksChange()
+    return true
+  }
 
   /**
    * Removes desk `id` and everything mounted in it. The caller moves or closes its panes first: a pane still
@@ -305,8 +407,10 @@ export class DeskSet {
    */
   remove(id: string): boolean {
     if (!this.inQueue(id)) return false
-    // Closing a queue desk while a system desk is showing leaves the system desk showing.
-    const inSystem = this.system.has(this.activeId)
+    // The last common desk never goes (an agent desk does not count).
+    if (!this.isAgent(id) && this.commonDesks.length <= 1) return false
+    // Closing a queue desk while a system desk or another agent desk is showing leaves it showing.
+    const inSystem = this.system.has(this.activeId) || (this.isAgent(this.activeId) && this.activeId !== id)
     const next = closeDesk(this.row, id, inSystem ? this.returnDeskId : this.activeId, this.mru)
     if (!next) return false
     const m = this.mounted.get(id)
@@ -424,6 +528,7 @@ export class DeskSet {
     this.row = []
     this.mru = []
     this.under = undefined
+    this.lastAgent = undefined
   }
 
   /** Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). */
@@ -436,18 +541,28 @@ export class DeskSet {
     for (const d of queueDesks(file)) {
       if (seen.has(d.id)) continue // a duplicated id would make two desks share one name: keep the first
       seen.add(d.id)
-      const info: DeskInfo = { id: d.id, name: d.name || d.id, color: readDeskColor(d.color), ...(d.asleep === true ? { asleep: true } : {}) }
+      const info: DeskInfo = { id: d.id, name: d.name || d.id, color: readDeskColor(d.color), ...(d.asleep === true ? { asleep: true } : {}), ...(d.agent === true ? { agent: true } : {}) }
       this.row.push(info)
       this.mount(info).desk.fromJSON(d)
     }
     // The counter survives the load (and an empty file's fresh desk): kept ids are never handed out again.
     this.seq = deskSeqOf(this.row, Math.max(this.seq, deskSeqOf([], layout.deskSeq)))
     if (this.row.length === 0) { this.fromEmpty(); return }
+    // Only agent desks in the file: a fresh common desk comes first, so the app never opens on an agent desk for want of another.
+    if (this.commonDesks.length === 0) {
+      const { desks, desk, seq } = insertDesk(this.row, this.row[0]!.id, 'before', this.seq)
+      this.row = desks
+      this.seq = seq
+      this.mount(desk).desk.fromEmpty()
+    }
     for (const info of this.system.values()) this.mountSystem(info)
-    const active = resolveActiveDesk({ ...file, desks: queueDesks(file) }, new Set(this.system.keys()))
+    const resolved = resolveActiveDesk({ ...file, desks: queueDesks(file) }, new Set(this.system.keys()))
+    const first = this.commonDesks[0]!.id
+    // An agent desk is never the desk the app opens on: it opens over a common one.
+    const active = this.isAgent(resolved) ? first : resolved
     this.pendingActive = isSystemDeskId(file, layout.activeDesk) && !this.system.has(layout.activeDesk) ? layout.activeDesk : undefined
-    this.mru = [this.system.has(active) ? this.row[0]!.id : active]
-    this.activeId = this.mounted.has(active) ? active : this.row[0]!.id
+    this.mru = [this.system.has(active) ? first : active]
+    this.activeId = this.mounted.has(active) ? active : first
     this.paint()
     this.host.onDesksChange()
   }

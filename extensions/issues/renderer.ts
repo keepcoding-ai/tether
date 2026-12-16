@@ -37,6 +37,7 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
+import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './renderer/agent-link.ts'
 import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
@@ -183,6 +184,8 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
+  /** What an agent's name needs to lead to its tab. */
+  const agentLinks: AgentLinkDeps = agentLinkDeps(ui)
   const host: IssueHost = {
     client,
     linkify,
@@ -190,6 +193,8 @@ export function activate(ui: TetherUi): Disposable[] {
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
     chipKey: (id, name) => ownerChip(id, name, false, true).key,
+    agentLinks,
+    agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
@@ -212,7 +217,7 @@ export function activate(ui: TetherUi): Disposable[] {
       find: (paneId) => !!ui.panes.find(paneId),
       reveal: (paneId) => { ui.panes.reveal(paneId) },
       open: (pane, ref) => { ui.panes.open({ id: pane.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: pane.title, params: { channelId: pane.channelId } }, { target: { level: 'pane', placement: 'right' }, reference: ref }) },
-      channels: () => channelEmbeds.list(),
+      channels: () => channelEmbeds.list().map(c => ({ id: c.id, name: c.name, ...(c.closed !== undefined ? { closed: true } : {}) })),
       paneId: channelPaneId,
     }, channel, from),
     bar: (o) => createActionBar({
@@ -307,7 +312,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const wfWrites = client.onWorkflowsChanged(() => { names.invalidate(); if (wlive.size > 0) void names.refresh() })
   const wfSeen = client.onSeen(() => { names.invalidate() })
   const chips = new WorkflowChips(names, pageEnv(), { open: (id) => { ui.links.follow({ kind: 'workflow', id }) } })
-  const chipsHandle = channelEmbeds.provideSpeechBits(chips)
+  const chipsHandle = ui.links.provideBits(chips)
   ui.test.expose('workflowPane', (id: string) => { const p = wlive.get(id); return p instanceof WorkflowPane ? p.snapshot() : undefined })
 
   /** Brings the item into view in the pane: now when the pane is alive, else when it is born. */
@@ -359,7 +364,7 @@ export function activate(ui: TetherUi): Disposable[] {
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
-  const quotesHandle = channelEmbeds.provideSpeechBits(quotes)
+  const quotesHandle = ui.links.provideBits(quotes)
 
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
   const chooserHost: ChooserHost = {
@@ -464,7 +469,7 @@ export function activate(ui: TetherUi): Disposable[] {
     channels: () => channelEmbeds.list(),
     workflows: () => client.workflowList(),
     pick: (spec) => ui.pick.list(spec),
-    chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
+    chip: (id, name) => ownerChip(id, name, false, true, false).build() ?? document.createElement('span'),
     freeze: () => ui.surfaces.freezeWhile('new-issue'),
     askDraft: (issue, at) => { void askDraft(issue, at) },
   }
@@ -499,15 +504,17 @@ export function activate(ui: TetherUi): Disposable[] {
   }))
 
   /** The owner's mark and name as the pad's rows draw them (the name is read by screen readers; the list shows the mark). */
-  const ownerChip = (slot: string | undefined, name: string | undefined, bare: boolean, compact = false): ReturnType<OwnerChip> => {
+  /** `link`: the badge leads to the agent's tab (agent-link.ts); the chooser of the new issue draws plain badges. */
+  const ownerChip = (slot: string | undefined, name: string | undefined, bare: boolean, compact = false, link = true): ReturnType<OwnerChip> => {
     if (!slot) return { key: '', build: () => undefined }
     const pane = ui.agents.get(slot)
     const shown = pane ? ui.agents.nameOf(slot) : name ?? slot
     const identity = pane ? identityOf({ kind: pane.kind, name: shown, seed: slot, emblem: ui.panes.personEmblem(slot) }) : undefined
     const mark = identity?.mark
     const key = identity && mark ? `${identity.kind}|${mark.type === 'emblem' ? `e${mark.emblem.name}${mark.emblem.color}${mark.emblem.icon}` : `l${mark.letter}${mark.hue}`}|${shown}` : `x|${shown}`
+    const kind = link ? agentLinkKind(slot, agentLinks) : 'person'
     return {
-      key,
+      key: link ? `${key}|${kind}` : key,
       build: () => {
         const box = document.createElement('span')
         box.className = 'aid-view'
@@ -517,6 +524,7 @@ export function activate(ui: TetherUi): Disposable[] {
         label.className = bare && identity ? 'ip-vh' : 'aid-name'
         label.textContent = shown
         box.append(label)
+        if (link) linkAgent(box, slot, shown, agentLinks)
         return box
       },
     }

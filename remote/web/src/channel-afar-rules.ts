@@ -52,7 +52,7 @@ export function questionOf(spec: DialogSpec, proof: readonly string[] = []): Que
   const c = spec.context
   return {
     title: spec.title,
-    ...(c ? { context: { name: c.name, lines: [...c.lines], ...(c.status ? { status: c.status.label } : {}) } } : {}),
+    ...(c ? { context: { name: c.name, lines: c.lines.map(l => (typeof l === 'string' ? l : l.text)),...(c.status ? { status: c.status.label } : {}) } } : {}),
     ...(spec.message ? { lead: spec.message } : {}),
     choices: spec.choices.map(x => ({ id: x.id, label: x.label, consequence: x.consequence, tone: x.tone, ...(proof.includes(x.id) ? { proof: true as const } : {}) })),
     cancel: spec.cancelLabel ?? '',

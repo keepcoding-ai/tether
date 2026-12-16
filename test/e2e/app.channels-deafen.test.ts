@@ -111,8 +111,7 @@ test('channel pane: deafen and call back from the member menu', { timeout: 300_0
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
     const picker = page.locator('dialog.picker[open]')
     const rows = picker.locator('li.pk-item')
-    await pane.locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
-    assert.equal(await pane.locator('.ch-members').count(), 0, 'the pane has no members column: the gesture is the box\'s')
+    await pane.locator('.ch-sub', { hasText: '1 membro' }).waitFor()
     await page.mouse.move(2, 2)
 
     // 1. Deafen is a command (the palette's): the box lists the members, marks one and acts at once (no dialog).

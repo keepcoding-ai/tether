@@ -15,6 +15,17 @@ export function emptyDeskView(desk: { isDrawer: boolean; systemIcon?: IconName }
   return { icon, title: EMPTY_DESK_TITLE, hint, action: EMPTY_DESK_ACTION, command: EMPTY_DESK_COMMAND }
 }
 
+/**
+ * Keeps a desk's own empty state (an extension's) in `own`, by desk id. A desk already on screen drew its empty frames when it
+ * was born, maybe before the extension set its own, and the dock keeps that drawing: `repaint` draws them again, on set and on
+ * dispose. Returns the disposer.
+ */
+export function setOwnEmptyState(own: Map<string, () => HTMLElement>, deskId: string, draw: () => HTMLElement, repaint: (deskId: string) => void): () => void {
+  own.set(deskId, draw)
+  repaint(deskId)
+  return () => { if (own.get(deskId) === draw) { own.delete(deskId); repaint(deskId) } }
+}
+
 /** Paints the view; `run` is the command runner (the same the "+" goes through). */
 export function renderEmptyDeskView(view: EmptyDeskView, run: (command: string) => void): HTMLElement {
   const el = document.createElement('div')

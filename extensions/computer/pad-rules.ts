@@ -98,6 +98,7 @@ const REFUSED: Record<string, string> = {
   paused: 'Recusada: estava pausado',
   person: 'Recusada: você estava usando',
   turn: 'Recusada: outro agente estava usando',
+  deciding: 'Recusada: você estava decidindo se instala uma extensão',
 }
 
 export interface EntryView {

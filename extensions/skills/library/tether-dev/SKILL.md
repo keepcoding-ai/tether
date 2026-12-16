@@ -17,16 +17,18 @@ You **have the clone** when the folder you work in, or one the person names, hol
 |---|---|---|
 | Read `references/` and plan against the core | yes | yes |
 | Paths such as `app/…`, `src/…`, `extensions/…`, `test/…`, `docs/…` | open them | they do not exist there: use the API by name, do not search for them |
-| Write an extension | `extensions/<id>/`, registered in the indexes | in the person's own folder, as a draft |
-| Run it, type-check it, test it in the tether | yes | no |
+| Write an extension | `extensions/<id>/`, registered in the indexes | a folder `<id>/` of the person's own, with a `manifest.json` and ready JavaScript |
+| Put it in the tether | it is compiled with the app | the person installs the folder in ≡ › Extensões |
+| Run it, type-check it, test it in the tether | yes | no: you check what runs outside it, and the person sees it working after installing |
 | Change or fix the core | yes | no: describe it for whoever maintains the tether |
 
-**Today the installed tether has no way to load an extension made outside it.** Its extensions are fixed lists compiled into the app; turning one on or off in ≡ › Extensões only chooses among those. With only the installed tether, say this to the person before you write any code, then offer what is possible:
+**With only the installed tether, an extension is delivered and works like the tether's own:** in the list, the palette, the bars and the pads; it can be turned on and off, updated and taken out. Before writing any code, read `references/extensao-de-fora.md`: the folder, the manifest, a whole example, the limits, how to check and how to deliver. The types of everything an extension gets are in `references/api/tether-ext.d.ts`: search it for the piece you need, it is long.
 
-1. Check whether the tether already does it: settings, shortcuts, launch profiles, background processes and the rest of `references/core.md` need no extension.
-2. Deliver the plan below, and the extension's source as a draft if they want it. It runs only once it is built into the tether from its source. Say that it was neither compiled nor run.
+1. Check first whether the tether already does it: settings, shortcuts, launch profiles, background processes and the rest of `references/core.md` need no extension.
+2. Build the folder in a place of the person's, never inside the tether's installation folder or its home.
+3. Tell them the full path and the way: ≡ › Extensões › "Instalar de uma pasta…", read the card, "Instalar", then restart.
 
-Never edit or add files in the tether's installation folder, and never present a draft as installed.
+**Only the person installs, turns on, goes back to the version before and takes out.** There is no command or tool for it, and you do not look for a way around: no clicking on their screen, no writing in the tether's home or in `settings.json`. While that card or question is open, agents are kept from using the computer. Say the risk before they install: nothing isolates an extension, so it can do on this computer all that they can.
 
 ## Who decides what
 
@@ -73,7 +75,7 @@ The plan opens with the vision in a sentence, what you found that already does s
 
 A feature lives inside the core's surfaces: a new action is a command, so it reaches the palette, the ≡ menu and the shortcuts from one place. Everything in the tether is an extension: new code enters as a folder `<id>/` with `manifest.ts` and up to three halves (`renderer.ts`, `main.ts`, `daemon.ts`), with ids that never change, because the person's saved layout, shortcuts and settings name them.
 
-With the clone, the folder is `extensions/<id>/`, registered in its host's index and in `extensions/index.manifests.ts`.
+With the clone, the folder is `extensions/<id>/`, registered in its host's index and in `extensions/index.manifests.ts`. With only the installed tether, it is the folder of `references/extensao-de-fora.md`: the same manifest as data (`manifest.json`) and the same halves as ready JavaScript (`renderer.js`, `main.js`, `daemon.js`).
 
 ## How you work
 
@@ -86,14 +88,16 @@ With the clone, the folder is `extensions/<id>/`, registered in its host's index
 
 When they are available, work with the general skills: `vision` to understand what the person wants to live and what done means, and `engineer` to investigate and decide. Without them, the two sections above are the method.
 
-## How you prove it (with the clone)
+## How you prove it
+
+With the clone:
 
 - A test that fails before and passes after. A performance fix counts work per gesture in `test/e2e/app.perf-*.test.ts`; time is printed, never asserted.
 - `npm run typecheck`, the unit tests of what you touched and the `test/unit/arch.*.test.ts`; `npm run app:typecheck` gains no new error.
 - Inside a tether pane the shell carries `TETHER_*` variables that point at the live tether: unset them for every test command.
 - The app runs what was compiled: a change in the window needs `npm run app:build`, and restarting alone does not compile.
 
-Only the installed tether: there is nothing to run the code on. Go over the plan and the draft against the checklists of the references, and say plainly that this is all that was checked.
+Only the installed tether: run `node --check` on every `.js`, test the pure rules with Node, and go over the manifest and the checklists of the references. You cannot see the extension running: say so, and say what the person should see after installing. If it does not work, the row of the extension in Extensões tells the reason: ask for that text, fix the folder, and they use "Atualizar…".
 
 ## The inventory (`references/core.md`), with the clone
 
@@ -116,4 +120,4 @@ Only the installed tether: there is nothing to run the code on. Go over the plan
 - **Record what the next one needs to find,** in the place where the project keeps its conventions: the new concepts, the pieces you made shared and where they live, what you reused, what you left out and why. In the tether's clone, a piece that became part of the core goes in `references/core.md`, a concept of interface in the reference that covers it, and an experience of an extension in its `README.md`. The person does not have to read it to approve the work.
 - Say which case you were in, what changed, how you proved it (the cause, the counts before and after when it was about speed), and what was not checked.
 - With the clone: apply the inventory rule above, and update `core.md` only if the core itself gained something.
-- Only the installed tether: say where the draft is and repeat that it is not installed.
+- Only the installed tether: give the full path of the folder, the steps to install it, what to restart, what it can reach (`access`) and what they should see. It is not installed until they click "Instalar": never say that it is.

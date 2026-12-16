@@ -36,7 +36,7 @@ const FIX = `declare \`tab\` in the PaneType; if it can not say something, add a
 const TAB_NAMES = ['tether-tab', 'dv-tab', 'dv-tabs-container', 'dv-tabs-and-actions-container', 'dv-active-tab', 'dv-inactive-tab']
 /** Classes only the tab wears (checked below), so naming one is naming the tab. */
 const TAB_ONLY = [
-  'tab-fixed', 'tab-unread', 'tab-count', 'tab-saving', 'tab-process', 'tab-owner', 'ronda-mark', 'pin-mark', 'peek-mark',
+  'tab-fixed', 'tab-unread', 'tab-count', 'tab-pause', 'tab-saving', 'tab-process', 'tab-owner', 'ronda-mark', 'pin-mark', 'peek-mark',
   'tab-hidden', 'keyboard-tab', 'attention-tab', 'tab-menu', 'lead',
 ]
 /** The emblems' box: the quick view and the panel manager wear it too, so only CSS may not name it. */

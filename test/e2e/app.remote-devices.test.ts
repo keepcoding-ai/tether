@@ -34,6 +34,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { activateWith } from '../../extensions/remote/daemon.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
+import { PAIR_SCOPES, scopeWords } from '../../extensions/remote/rules.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, FakeRelay, TestDevice, until as untilSync, type DeviceSession } from '../unit/remoted.helpers.ts'
 import { killElectron } from './electron.ts'
@@ -67,6 +68,17 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const SHOTS = 'C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/capturas'
 const DESK = 'regency.main'
+/**
+ * The scopes a fresh pairing may hold ON, as a person reviewed them (not derived: a derived list would bless any new scope
+ * that is born on). Two checks use it in step 6b. (1) What the screen lists must equal PAIR_SCOPES, the source of truth: a
+ * scope that vanishes from the screen, or shows without being in the source, fails. (2) What a new pairing holds on must
+ * equal THIS list: a scope that is born on without anyone listing it here fails. When it does, decide whether the new power
+ * should be on by default (items:write and direct:write act on agents and issues from afar) and only then add it here.
+ */
+const REVIEWED_ON_AT_PAIRING = [
+  'attention', 'channels', 'regency:read', 'manage:agents', 'manage:desks', 'manage:procs', 'manage:destructive',
+  'peek:terminal:read', 'peek:terminal:write', 'peek:browser', 'peek:browser:person', 'chats', 'direct', 'direct:write', 'items', 'items:write',
+]
 
 const ext = async (c: DaemonClient, name: string, args?: Record<string, unknown>): Promise<Record<string, unknown>> =>
   (await c.request({ t: 'ext-request', ext: 'remote', name, ...(args ? { args } : {}) })).result as Record<string, unknown>
@@ -353,6 +365,18 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await canToggle.click()
     await until('the section open with its switches', async () => (await canToggle.getAttribute('aria-expanded')) === 'true' && await sw(PERSON).isVisible())
     assert.equal(await sw(PERSON).getAttribute('aria-checked'), 'true')
+    // Every scope of the source is on the screen, in its order and words; nothing else is.
+    const lines = can.locator('button[data-rr="scope"]')
+    const seen: { id: string | null; words: string | null; on: string | null }[] = []
+    for (let i = 0; i < await lines.count(); i++) {
+      const l = lines.nth(i)
+      seen.push({ id: await l.getAttribute('data-scope'), words: await l.getAttribute('aria-label'), on: await l.getAttribute('aria-checked') })
+    }
+    assert.deepEqual(seen.map(l => l.id), [...PAIR_SCOPES], 'the screen lists exactly the scopes of PAIR_SCOPES, in order')
+    assert.deepEqual(seen.map(l => l.words), scopeWords(PAIR_SCOPES), 'each switch says its scope in the person\'s words')
+    // What a new pairing holds on, on the screen and in the registry, is the reviewed list: a new scope born on fails here.
+    assert.deepEqual(seen.filter(l => l.on === 'true').map(l => l.id), REVIEWED_ON_AT_PAIRING, 'on at pairing, on screen: only what was reviewed')
+    assert.deepEqual([...heldScopes(two.id)].sort(), [...REVIEWED_ON_AT_PAIRING].sort(), 'on at pairing, in the registry: only what was reviewed')
     await shot('escopos-1440')
     await sw(PERSON).click()
     await until('the switch is off', async () => (await sw(PERSON).getAttribute('aria-checked')) === 'false')

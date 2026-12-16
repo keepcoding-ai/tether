@@ -4,7 +4,7 @@
 // renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
 // keeps every slot running whatever the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, screen, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -47,8 +47,17 @@ import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExte
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
 import { CORE_SETTINGS } from '../shared/core-settings.ts'
 import { extensions as mainExtensions } from '../../extensions/index.main.ts'
-import { manifests } from '../../extensions/index.manifests.ts'
 import { testManifests } from '../../extensions/index.manifests.test-build.ts'
+import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
+import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal } from '../shared/external-ext.ts'
+import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
+import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
+import { decisionGuard } from './decision-hold.ts'
+import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
+import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
+import { importInstalled, moveUserFolders, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
+import { createExternalExtHandler } from './external-ext-scheme.ts'
+import type { TetherMain } from './ext-api.ts'
 import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
@@ -219,11 +228,11 @@ async function readJsonAsync<T>(path: string, fallback: T): Promise<T> {
 
 /** Waits (at most ms) for the log, the settings file and every executor request in flight: before the process leaves. */
 async function drainDisk(ms = 2000): Promise<void> {
-  const settled = Promise.allSettled([appLog.flush(), settingsStore.flush(), mainExec.drain()])
+  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain()])
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { syncRunner.stop(); externalBoot.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -348,6 +357,8 @@ function connectDaemon(): Promise<void> {
       if (recoverTimer) { clearTimeout(recoverTimer); recoverTimer = undefined }
       sendConnection(connectionState())
       extDaemon.connected()
+      externalBoot.daemonTold(client.hello.extFailed)
+      extensionInstall.tetherdUses(client.hello.extBuilds)
       void syncSlots(client)
       void syncPause(client)
       void doorObjects.reload()
@@ -676,8 +687,28 @@ new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => w
 const doorObjects = new DoorObjects(body => request(body))
 /** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
 const extDaemon = new MainExtDaemon(body => request(body))
+addToCatalog(testManifests)
+/** The care of the extensions from outside (app/main/external-boot.ts): what fails is turned off, and the app opens. */
+const externalBoot: ExternalBoot = new ExternalBoot({
+  home,
+  exec: mainExec,
+  ipc: ipcMain as unknown as ExternalBootDeps['ipc'],
+  log: msg => appLog(msg),
+  isOn: id => extensionHost.isOnNext(id),
+  turnOff: id => { extensionHost.setEnabled(id, false) },
+  discard: (id, error) => extensionHost.discard(id, error),
+  settled: () => settingsStore.flush(),
+  // Out of the event that told it: the page's process may still be going away.
+  reloadWindow: stuck => setImmediate(() => {
+    if (!win || win.isDestroyed()) return
+    if (stuck) win.webContents.forcefullyCrashRenderer() // a page that loops forever never gets to a reload
+    win.webContents.reload()
+  }),
+})
+extDaemon.apiFor('core').onEvent(EXT_FAULT_EVENT, failure => externalBoot.daemonTold([failure]))
 const extensionHost = new MainExtensionHost(mainExtensions, {
-  catalog: [...manifests, ...testManifests],
+  get catalog() { return extensionCatalog() },
+  get nextCatalog() { return extensionInstall.nextCatalog(extensionCatalog()) },
   fromSource: runsFromSource(__dirname),
   home,
   userDir: userHome,
@@ -691,6 +722,7 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
+  external: externalBoot,
   trash: path => shell.trashItem(path),
   surfaces: owner => surfaces.forOwner(owner),
   agents: agentTracker,
@@ -699,6 +731,53 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   daemon: extDaemon,
   toast: (ext, title, body) => displayToast(`extension ${ext}`, title, body, () => { void openWindow() }),
 })
+
+/** Installing, updating and taking out the extensions from outside (app/main/extension-install.ts), asked by the "Extensões" screen alone. */
+const extensionInstall: ExtensionInstall = new ExtensionInstall({
+  home,
+  exec: mainExec,
+  ipc: ipcMain as unknown as ExtensionInstallDeps['ipc'],
+  log: msg => appLog(msg),
+  taken: extensionCatalog().map(m => m.id), // before the installed ones join it
+  trash: path => shell.trashItem(path),
+  guard: decisionGuard(() => daemon),
+  choose: (id, on) => {
+    const { enabled, disabled } = extensionHost.setEnabled(id, on)
+    if (on) externalBoot.turnedOn(enabled)
+    return on === (enabled.includes(id) && !disabled.includes(id))
+  },
+  choices: () => {
+    const { enabled, disabled } = readExtensionsSettings(settings().extensions)
+    return { catalog: extensionCatalog(), choices: { enabled, disabled }, product: PRODUCT_EXTENSIONS, fromSource: runsFromSource(__dirname), faults: externalBoot.report()?.faults.map(f => f.id) ?? [] }
+  },
+  replaced: (id, digest) => externalBoot.replaced(id, digest),
+})
+
+/** Set once the extensions are active: before that no window opens (its page would find no handler of theirs). */
+let extensionsActive = false
+
+/**
+ * The start of the extensions: the installed ones join the catalog, the window's scheme serves their files, and the main.js of
+ * the ones that are on is imported before everything activates. One that does not load is a failure of its own, told in "Extensões".
+ */
+async function startExtensions(installed: InstalledExtensions): Promise<void> {
+  const list = installed.extensions
+  for (const f of installed.failed) appLog(`extensão instalada ${f.id}: ${f.error}`)
+  for (const x of list) if (x.blocked !== undefined) appLog(`extensão instalada ${x.manifest.id}: ${x.blocked}`)
+  const isOn = (id: string): boolean => extensionHost.isOn(id)
+  if (list.length) addToCatalog(list.map(x => x.manifest))
+  extensionInstall.begin(installed)
+  if (list.length || installed.failed.length) await externalBoot.begin(installed)
+  if (list.length) {
+    externalBoot.guardProcess(process as unknown as ErrorSource)
+    protocol.handle(EXTERNAL_EXT_SCHEME, createExternalExtHandler({ extensions: list, isOn }))
+  }
+  const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled, { step: externalBoot.step })
+  if (loaded) await loaded
+  const { failed } = extensionHost.activate(list, entries, installed.removed, installed.apart)
+  if (list.length) externalBoot.activated(failed)
+  extensionsActive = true
+}
 
 // ---------- settings registry (the settings page's channels) ----------
 // Every editable setting is a property of the configuration registry, keyed by its storage path: the core's
@@ -960,10 +1039,12 @@ function createWindow(): void {
     void hideToTray()
   })
   // A new page (a reload too) asks again; an iframe loading inside the page (a preview) does not unseat what the page announced once.
-  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation') } })
+  created.webContents.on('did-start-navigation', details => { if (win === created && restartsPage(details)) { tetherLinkListening = false; targetMailbox.reset('page navigation'); extensionInstall.pageGone() } })
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
+  created.webContents.on('render-process-gone', (_e, gone) => { if (win === created) { extensionInstall.pageGone(); externalBoot.windowGone(gone.reason) } })
   created.on('closed', () => {
+    if (win === created) { extensionInstall.pageGone(); externalBoot.windowClosed() }
     if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset('window closed') } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
@@ -1380,7 +1461,7 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   const link = argv ? tetherUrlInArgv(argv) : undefined
   if (link && isSyncNowUrl(link)) { void syncRunner.run('link'); return } // `tether sync now` from a terminal: no window comes up
   if (link) queueTetherLink(link)
-  if (!app.isReady()) return
+  if (!extensionsActive) return // the start opens the window, and the link waits for it
   // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
   // only made when there is none, the renderer being the one to follow the link). Anything else brings the window up, as ever.
   if (!(link && win && !linkBringsWindow(link))) void openWindow() // creates the window when the app is hidden in the tray
@@ -1579,12 +1660,20 @@ async function start(): Promise<void> {
   if (outcome === 'focused-other') { app.quit(); return }
   app.on('second-instance', bringToFront)
   installScrollbarLaf(c => c === win?.webContents) // the app window has it from styles.css; every other page gets it injected
+  // The person's own folders that are on join the registry first, linked where they are (once; running again changes nothing).
+  const withoutExternal = opensWithoutExternal(process.env)
+  const taken = extensionCatalog().map(m => m.id)
+  const installed = (withoutExternal ? Promise.resolve() : moveUserFolders({
+    home, userDir: userHome, taken, exec: mainExec, log: msg => appLog(msg),
+    readFile: () => settingsStore.value,
+    writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
+  })).then(() => readInstalledExtensions(home, taken, withoutExternal ? NO_EXTERNAL : undefined))
   await app.whenReady()
   void panelLink.start()
   void registerTetherScheme()
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'tether.png'))
   createMenu()
-  extensionHost.activate()
+  await startExtensions(await installed)
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()

@@ -20,6 +20,8 @@ import { protocol, type Session, session, shell, type WebContents, type WebPrefe
 import { statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isHtmlPath } from '../shared/preview.ts'
+import { EXTERNAL_EXT_SCHEME } from '../shared/external-ext.ts'
+import { EXTERNAL_EXT_PRIVILEGES } from './external-ext-scheme.ts'
 import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, pathOfAddress } from './local-page/address.ts'
 import { openLocalRoot, type LocalFileDeps, type LocalRoot } from './local-page/files.ts'
 import { createLocalPageHandler, type LocalPageHandler } from './local-page/handler.ts'
@@ -38,9 +40,15 @@ const MAX_BLOCKED = 50
 /** The lines of the page's own console listed as "reported by the page" (counted past it too). */
 const MAX_PAGE_REPORTED = 20
 
-/** Must run once per process, before the app is ready. `registerSchemesAsPrivileged` replaces what an earlier call registered. */
+/**
+ * The preview's scheme and, in the same call, the installed extensions' (external-ext-scheme.ts): `registerSchemesAsPrivileged`
+ * replaces what an earlier call registered. Must run once per process, before the app is ready.
+ */
 export function registerPreviewScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: LOCAL_PAGE_SCHEME, privileges: { ...LOCAL_PAGE_PRIVILEGES } }])
+  protocol.registerSchemesAsPrivileged([
+    { scheme: LOCAL_PAGE_SCHEME, privileges: { ...LOCAL_PAGE_PRIVILEGES } },
+    { scheme: EXTERNAL_EXT_SCHEME, privileges: { ...EXTERNAL_EXT_PRIVILEGES } },
+  ])
 }
 
 /** Where the previews report to (the note extension's bus events). */

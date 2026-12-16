@@ -13,7 +13,7 @@ import { failedResult, fileIcon, listFailureText, parseLineSuffix, pushHistory, 
 import { QuickOpenService } from '../../extensions/quick-open/service.ts'
 import { SearchCache, top } from '../../app/main/vscode-raw-search.ts'
 import { Shard, slices } from '../../app/main/file-index-shard.ts'
-import { type FileEntry, FileIndex, findRipgrep, inspectFile, listFiles, MAX_EDITOR_BYTES, rankFiles, fileEntry, walkFiles } from '../../app/main/file-index.ts'
+import { type FileEntry, FileIndex, findRipgrep, inspectFile, listDigest, listFiles, MAX_EDITOR_BYTES, rankFiles, fileEntry, walkFiles } from '../../app/main/file-index.ts'
 
 // ---------- the scorer (VS Code's own cases) ----------
 
@@ -366,6 +366,21 @@ test('parallel scoring: the shards\' session caches narrow a chain of keystrokes
   }
 })
 
+test('parallel scoring: a fresh search with an exclude prefix leaves that folder out before the top-N and caches nothing', () => {
+  const entries = bigList(16000)
+  const prefix = `pkg1${sep}`
+  const kept = entries.filter(e => !e.rel.toLowerCase().startsWith(prefix))
+  assert.ok(kept.length < entries.length && kept.some(e => e.rel.startsWith(`pkg10${sep}`)))
+  const parts = slices(entries.map(e => e.rel), 4).map(r => new Shard(r))
+  for (const q of ['index', 'pkg1', 'claude.md', 'C']) {
+    const union = parts.flatMap(p => p.top(q, 100, { fresh: true, exclude: prefix }).rels).map(fileEntry)
+    const merged = rankFiles([], q, 100, undefined, union).best.map(b => b.entry.rel)
+    assert.ok(!merged.some(r => r.startsWith(prefix)), q)
+    assert.deepEqual(merged, rankFiles(kept, q, 100).best.map(b => b.entry.rel), q)
+  }
+  for (const p of parts) assert.equal((p as unknown as { cache: SearchCache<FileEntry> }).cache.resultsToSearchCache.size, 0)
+})
+
 test('parallel scoring: FileIndex with shard workers answers like the one-thread FileIndex; a newer search drops the older', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tether-qo-par-'))
   try {
@@ -393,4 +408,42 @@ test('parallel scoring: FileIndex with shard workers answers like the one-thread
       assert.deepEqual((await second)?.files, serial.search(dir, 'mai', []).files)
     } finally { serial.dispose(); par.dispose() }
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('parallel scoring: the shards keep a closed session\'s list and reuse it when the next listing reads the same paths', async () => {
+  const rels = bigList(1500).map(e => e.rel)
+  assert.equal(listDigest([...rels].reverse()), listDigest(rels)) // rg's order changes between listings
+  assert.notEqual(listDigest(rels.slice(1)), listDigest(rels))
+  let listing = rels
+  const list: typeof listFiles = async () => ({ files: [...listing], source: 'rg', truncated: false, ms: 0 })
+  const workerPath = fileURLToPath(new URL('../../app/main/file-index-shard-worker.ts', import.meta.url))
+  const serial = new FileIndex({ list })
+  const par = new FileIndex({ list, shards: { path: workerPath, size: 3 }, parallelMin: 100 })
+  const pool = (par as unknown as { pool: { load: (...a: unknown[]) => void } }).pool
+  let loads = 0
+  const load = pool.load.bind(pool)
+  pool.load = (...a: unknown[]) => { loads++; load(...a) }
+  const root = join(tmpdir(), 'tether-qo-resident')
+  let seq = 0
+  const session = async (files: string[], order: string[]) => {
+    listing = order
+    serial.refresh(root); par.refresh(root)
+    await serial.list(root); await par.list(root)
+    for (const q of ['C', 'claude.md', 'index', 'pkg1 main']) {
+      par.noteLatest(++seq)
+      const b = await par.searchAsync(root, q, [], 100, seq)
+      assert.deepEqual(b?.files, serial.search(root, q, [], 100).files, q)
+      assert.equal(b?.total, files.length)
+    }
+    par.close(root); serial.close(root)
+  }
+  try {
+    await session(rels, rels)
+    assert.equal(loads, 1, 'the first listing goes to the shards')
+    await session(rels, [...rels].reverse())
+    assert.equal(loads, 1, 'the same paths in another order: the shards\' copy is reused')
+    const fewer = rels.slice(0, -7)
+    await session(fewer, fewer)
+    assert.equal(loads, 2, 'a changed list is sent again')
+  } finally { serial.dispose(); par.dispose() }
 })

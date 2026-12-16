@@ -83,6 +83,8 @@ export interface SlotPort {
    * at every delivery, so it is cheap (no scan of the slots, no disk). Absent: never paused.
    */
   paused?(slotId: string): boolean
+  /** When the pause that holds the slot began (ISO; the batch's start); undefined when no pause holds it. Cheap, as `paused`. */
+  pausedSince?(slotId: string): string | undefined
 }
 
 /** What a door request handler sees of the client that asked. */

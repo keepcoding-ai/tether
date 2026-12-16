@@ -34,6 +34,13 @@ class FakeNode {
     p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, next)
     next.parentElement = p
   }
+  before(prev: FakeNode): void {
+    const p = this.parentElement
+    if (!p) return
+    prev.remove()
+    p.childNodes.splice(p.childNodes.indexOf(this), 0, prev)
+    prev.parentElement = p
+  }
 }
 
 const FRAGMENT = '#FRAGMENT'

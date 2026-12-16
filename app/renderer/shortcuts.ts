@@ -324,7 +324,8 @@ export function keybindingEntries(list: readonly KeybindingContribution[]): Defa
 }
 export function contributeKeybindings(entries: readonly DefaultEntry[]): () => void {
   contributedKeybindings.push(entries)
-  active = new KeyTable(resolvedDefaults())
+  // An unreadable key fails its own contribution: left in the list, it would fail every later one too.
+  try { active = new KeyTable(resolvedDefaults()) } catch (e) { contributedKeybindings.pop(); throw e }
   return () => {
     const i = contributedKeybindings.indexOf(entries)
     if (i !== -1) contributedKeybindings.splice(i, 1)
@@ -404,7 +405,7 @@ export class KeyTable {
   }
 
   /** The hint shown next to a command: its first binding's label ("Ctrl+Shift+T", "Ctrl+K Ctrl+S"), '' when it has none. */
-  hint(command: string, mac = IS_MAC): string {
+  hint(command: string, mac: boolean = IS_MAC): string {
     const b = this.bindings.find(x => x.command === command)
     return b ? keysLabel(b.keys, mac) : ''
   }

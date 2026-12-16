@@ -12,10 +12,12 @@ import type { MainNotices } from './tray-notices.ts'
 import type { MainDaemon } from './ext-daemon.ts'
 import type { RemoteSurfaceBridge } from './surface-bridge.ts'
 import type { ExtObjects } from '../shared/api.ts'
+import type { ExtDesks } from '../shared/active-desk.ts'
 
 export type { Brand } from '../shared/brand.ts'
 export type { RemoteSurfaceBridge } from './surface-bridge.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
+export type { ActiveDesk, ExtDesks } from '../shared/active-desk.ts'
 export type { Rect, Size, Visibility } from './surface-rules.ts'
 export type { MainDaemon } from './ext-daemon.ts'
 export type { AgentExit, AgentExitReason, AgentInfo, AgentRemoval, MainAgents } from './agents.ts'
@@ -149,6 +151,8 @@ export interface TetherMain {
   readonly userDir: string
   /** app/dist (workers, assets). */
   readonly dist: string
+  /** The folder of an extension from outside, as installed (its files, read-only); absent in the product's own. */
+  readonly folder?: string
   /** The extension's channels, typed by its channel map. */
   ipc<C extends ChannelMap>(): MainIpc<C>
   settings: ExtSettings
@@ -184,6 +188,12 @@ export interface TetherMain {
    * (app/main/ext-daemon.ts). The Browser's child process has none (inert).
    */
   daemon: MainDaemon
+  /**
+   * The desk the person is on in the window, with its colour: undefined until the window has told main. A listener runs when the
+   * active desk changes (switched, renamed or recoloured); its subscription goes with the extension. The Browser's child process
+   * has none (inert: nothing active, nothing changes).
+   */
+  desks: ExtDesks
   /** A system notification through the app's one door (icon, the bell's mute, none in e2e windows); a click opens the window. */
   toast(title: string, body: string): void
   /** The operating system's file shell. `trash` moves a file or folder to the system's trash (Electron's shell.trashItem); it rejects when it cannot. */

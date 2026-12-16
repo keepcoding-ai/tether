@@ -58,7 +58,13 @@ class FakeDesk {
   toJSON(): unknown { return { frames: { grid: {}, views: {} }, activeFrame: 'frame-1' } }
 }
 
-interface Head { back: { textContent: string; title: string }; name: { textContent: string }; key: { textContent: string; hidden: boolean } }
+interface Head { back: { textContent: string; title: string }; name: { textContent: string }; key: { textContent: string; hidden: boolean }; close: { setKey(key: string): void } }
+
+/** A popup's header as desk-set.ts paintHead uses it; `close.setKey` writes the chip the way popup-head.ts popupClose does. */
+function fakeHead(): Head {
+  const key = { textContent: '', hidden: false }
+  return { back: { textContent: '', title: '' }, name: { textContent: '' }, key, close: { setKey: (k: string) => { key.textContent = k; key.hidden = k === '' } } }
+}
 
 /** The window: two queue desks, two drawers, the Browser and the Regency, one pane each; the popups with their header. */
 function windowSet() {
@@ -73,7 +79,7 @@ function windowSet() {
   const mounted = new Map(Object.keys(panes).map(id => {
     const layer = new Layer(); const desk = new FakeDesk(panes[id]!)
     layers.set(id, layer); deskOf.set(id, desk)
-    const head: Head | undefined = opensAsPopup(id, drawerIds.has(id)) ? { back: { textContent: '', title: '' }, name: { textContent: '' }, key: { textContent: '', hidden: false } } : undefined
+    const head: Head | undefined = opensAsPopup(id, drawerIds.has(id)) ? fakeHead() : undefined
     if (head) heads.set(id, head)
     return [id, { desk, layer, ...(head ? { head } : {}) }]
   }))

@@ -1,9 +1,9 @@
-// `tether://workflow/<id>` in a channel's speech, drawn as the citations' card: "workflow compartilhado", <name>, "N regras" (the channels'
-// `provideSpeechBits`, the same path the issue quotes take: speech-quote.ts). Cost follows what is seen: a chip asks for its name only
+// `tether://workflow/<id>` in a text to read, drawn as the citations' card: "workflow compartilhado", <name>, "N regras" (the core's
+// `ui.links.provideBits`, the same path the issue quotes take: speech-quote.ts). Cost follows what is seen: a chip asks for its name only
 // once its slot is in view (`env.watch`), through the extension's ONE small name map (workflow-names.ts), which is read once for all the
 // chips and not once per chip; a chip out of view marks itself old and pays when it comes back. No timer, no polling, no subscription of
 // its own besides the map's "replaced" sign, taken with the first chip and given back with the last.
-import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
+import type { LinkBitProvider } from '../../../app/renderer/link-bits.ts'
 import { parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { QuoteEnv } from './speech-quote.ts'
@@ -35,7 +35,7 @@ interface Chip {
   run: number
 }
 
-export class WorkflowChips implements SpeechBitProvider {
+export class WorkflowChips implements LinkBitProvider {
   private readonly names: ChipNames
   private readonly env: QuoteEnv
   private readonly host: ChipHost

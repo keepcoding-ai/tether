@@ -80,6 +80,8 @@ export interface MemberInfo {
   by: string
   alive: boolean
   path: 'inside' | 'terminal' | 'wait' | 'away'
+  /** Since when the tether's pause holds it (ISO): what is said to it waits, kept, until the person resumes. Absent: not held. */
+  pausedSince?: string
   /** Not running because its desk (or its pane) sleeps: the card says "mesa dormindo" instead of "parado". */
   asleep?: true
 }
@@ -270,7 +272,8 @@ export function registerChannelRequests(
         const home = api.desks?.deskOf(id)
         const fact = home ? deskOwners.get(home.id) : undefined
         const commander = fact && !fact.ended && fact.owner !== id ? { id: fact.owner, name: c.nameOf(fact.owner) } : undefined
-        return { id, name: c.nameOf(id), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
+        const pausedSince = alive ? api.delivery.pausedSince?.(id) : undefined
+        return { id, name: c.nameOf(id), ...(pausedSince ? { pausedSince } : {}), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
       }
       const paged = pageArgsOf(a)
       // Without page arguments: every member, as before (the remote, the web and the verbs read it this way).

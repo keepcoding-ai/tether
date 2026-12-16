@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  OWNER_BLOCKS_REMOVE, batchActions, clickGesture, keyGesture, openTip, zoneOf, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
+  OWNER_BLOCKS_REMOVE, BATCH_ICON, NOTHING_MARKED, idleBatchActions, batchActions, clickGesture, keyGesture, openTip, zoneOf, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
 } from '../../extensions/channels/renderer/batch-rules.ts'
 
 const m = (id: string, o: Partial<BatchMember> = {}): BatchMember => ({ id, name: id.toUpperCase(), owner: false, muted: false, deafened: false, ...o })
@@ -71,9 +71,9 @@ test('the undo plan holds only who the act really changed (a copy, not the calle
 test('words: heading, count line and the done notice', () => {
   assert.equal(membersHeading(1), '1 membro')
   assert.equal(membersHeading(6), '6 membros')
-  assert.equal(selectedLabel(0), 'Nenhum selecionado')
-  assert.equal(selectedLabel(1), '1 selecionado')
-  assert.equal(selectedLabel(3), '3 selecionados')
+  assert.equal(selectedLabel(0), 'Nenhum marcado')
+  assert.equal(selectedLabel(1), '1 marcado')
+  assert.equal(selectedLabel(3), '3 marcados')
   assert.equal(doneText('remove', ['Kai', 'Rivet']), '2 membros retirados do canal.')
   assert.equal(doneText('undeafen', ['Ink']), 'Ink chamado de volta.')
   assert.equal(doneText('mute', ['A', 'B']), '2 membros calados.')
@@ -114,8 +114,23 @@ test('the click: the icon ticks, the identity opens, the blank and the bar do no
   assert.equal(clickGesture('bar', false), 'none')
 })
 
+test('in the selection mode the whole row ticks; the bar still acts alone', () => {
+  assert.equal(clickGesture('cli', false, true), 'toggle')
+  assert.equal(clickGesture('identity', false, true), 'toggle')
+  assert.equal(clickGesture('blank', false, true), 'toggle')
+  assert.equal(clickGesture('bar', false, true), 'none')
+})
+
+test('with nothing marked the head keeps the same buttons, out of reach', () => {
+  const idle = idleBatchActions(true)
+  assert.deepEqual(idle.map(a => a.act), ['deafen', 'mute', 'remove'])
+  assert.ok(idle.every(a => a.disabled && a.why === NOTHING_MARKED && a.ids.length === 0))
+  assert.deepEqual(idleBatchActions(false).map(a => a.act), ['mute', 'remove'])
+  for (const a of ['deafen', 'undeafen', 'mute', 'unmute', 'remove'] as const) assert.ok(BATCH_ICON[a])
+})
+
 test('"Você" never ticks (nor opens) by any zone', () => {
-  for (const z of ['cli', 'identity', 'blank', 'bar'] as const) assert.equal(clickGesture(z, true), 'none')
+  for (const z of ['cli', 'identity', 'blank', 'bar'] as const) { assert.equal(clickGesture(z, true), 'none'); assert.equal(clickGesture(z, true, true), 'none') }
   for (const k of [' ', 'Enter']) assert.equal(keyGesture(k, true), 'none')
 })
 

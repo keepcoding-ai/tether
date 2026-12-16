@@ -10,7 +10,7 @@ import type { PaneEmblem, PickItem, TetherUi } from '../../../app/renderer/ext-a
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
-import { OBJECT_KEYS, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
+import { OBJECT_KEYS, refusesAgentDesk, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
 import { ownsCount } from './holds.ts'
 import { PICK, closeOpenedDialog, giveDeskDialog, givePaneDialog, revokeDeskDialog, waitingWhat } from './texts.ts'
@@ -98,6 +98,13 @@ export function gestures(ui: TetherUi): IDisposable[] {
     recent.length = Math.min(recent.length, MAX_RECENT)
   }
 
+  /** The one write of a gift; an agent desk to an agent that already owns another is refused here (one agent desk per agent). */
+  const give = (t: Target, to: OwnerId): Promise<void> => {
+    const f = readFacts(ui)
+    if (t.kind === 'desk' && refusesAgentDesk(f.desks, id => f.deskOwner.get(id), t.id, to)) return Promise.reject(new Error(`${f.nameOf(to)} já tem uma mesa de agente`))
+    return w.give(t, to)
+  }
+
   const deskName = (f: MenuFacts, id: string): string => f.desks.find(d => d.id === id)?.name ?? id
   const paneTitle = (f: MenuFacts, id: string): string => f.panes.find(p => p.id === id)?.title ?? id
   const ownsOf = (f: MenuFacts) => (id: OwnerId): { mesas: number; guias: number } => ownsCount(f, id)
@@ -159,7 +166,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       if (answer.choice === 'back') continue
       if (answer.choice !== 'give') return
       remember(to)
-      await w.give(t, to)
+      await give(t, to)
       return
     }
   }
@@ -241,7 +248,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
 
   const commands: IDisposable[] = [
     command('for-agents.give', async (t, a) => {
-      if (typeof a.to === 'string' && a.to) { remember(a.to); await w.give(t, a.to); return }
+      if (typeof a.to === 'string' && a.to) { remember(a.to); await give(t, a.to); return }
       await giveFlow(t)
     }),
     command('for-agents.take', t => w.hand(t, 'taken')),

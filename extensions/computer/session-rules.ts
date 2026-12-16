@@ -241,7 +241,7 @@ export function actionWords(e: Pick<JournalEntry, 'tool' | 'args'>): string {
   }
 }
 
-const REFUSED_WORDS: Record<string, string> = { paused: 'recusada: estava pausado', person: 'recusada: você estava usando', turn: 'recusada: outro agente estava usando' }
+const REFUSED_WORDS: Record<string, string> = { paused: 'recusada: estava pausado', person: 'recusada: você estava usando', turn: 'recusada: outro agente estava usando', deciding: 'recusada: você estava decidindo se instala uma extensão' }
 const msText = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(1).replace('.', ',')} s` : `${Math.max(0, Math.round(ms))} ms`)
 
 /** The error of a failed action as a sentence: a batch's JSON gives its failed step's error; anything else, its first line. */

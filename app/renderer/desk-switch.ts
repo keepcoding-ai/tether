@@ -196,6 +196,9 @@ export class DeskSwitch {
     // The drawers' ⚡ (one, or one per drawer in use) come and go and the open one is pressed: their width is capsule chrome, fit again.
     const drawers = element.querySelector('#drawer-split')
     if (drawers) new MutationObserver(() => this.schedule()).observe(drawers, { childList: true, attributes: true, attributeFilter: ['aria-pressed'], subtree: true })
+    // The agent desks' place after them (ui.desks.agent.mount) is chrome too.
+    const agentSlot = element.querySelector('#agent-desk-slot')
+    if (agentSlot) new MutationObserver(() => this.schedule()).observe(agentSlot, { childList: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden'], subtree: true })
   }
 
   render(desks: readonly DeskInfo[], active: string, mark: (deskId: string) => DeskMark): void {
@@ -230,9 +233,9 @@ export class DeskSwitch {
     this.paintMore(views)
   }
 
-  /** Paints the fixed pills after the Gaveta's. Without any, the capsule is exactly what it was. */
+  /** Paints the fixed pills after the Gaveta's (and after the agent desks' place). Without any, the capsule is exactly what it was. */
   renderSystem(pills: readonly SystemPill[]): void {
-    const anchor = this.element.querySelector('#drawer-split')
+    const anchor = this.element.querySelector('#agent-desk-slot') ?? this.element.querySelector('#drawer-split')
     const sysKey = JSON.stringify([!!anchor, pills])
     // The same pills (the common case: a state event repaints the whole strip): nothing to rebuild, no room to re-measure.
     if (sysKey === this.sysKey) return

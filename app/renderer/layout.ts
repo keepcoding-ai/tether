@@ -34,6 +34,11 @@ export interface DeskLayout {
   color: DeskHue
   /** The desk is hibernated (DeskInfo.asleep). */
   asleep?: boolean
+  /**
+   * Additive (no version bump): an agent's desk (DeskInfo.agent), a queue desk that opens as a popup. Absent = a common desk,
+   * so a file from before it reads the same.
+   */
+  agent?: boolean
   frames: { grid: FrameGrid; views: Record<string, SerializedDockview> }
   activeFrame?: string
   /** v3: the saved state of this desk's per-desk pads (pad id → what its view serialized). */

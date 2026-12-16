@@ -1,5 +1,5 @@
-// `#12`, `issue#12` and an issue or item link in a channel's speech, drawn as the card of the drawing (issue title / part, the words, the CURRENT state) (the channels'
-// `provideSpeechBits`, embed.ts). Cost follows what is seen:
+// `#12`, `issue#12` and an issue or item link in a text to read (a channel's speech, the corner card, ui.links.linkify), drawn as the card
+// of the drawing (issue title / part, the words, the CURRENT state) (the core's `ui.links.provideBits`, app/renderer/link-bits.ts). Cost follows what is seen:
 //  - a quote asks the daemon only once its slot is in view (`env.watch`): a speech scrolled away, or a channel view hidden, reads nothing;
 //  - the reading is kept per issue (`cache`), shared by every quote of it, and dropped on the issue's own event; the quotes in view
 //    then read again, the ones out of view only mark "stale" and pay when they come back;
@@ -9,7 +9,7 @@
 //  - a `#12` is plain text until its issue is read, and stays so when there is none (it may be anything else with a number): no mark,
 //    no repaint; the same key as `issue#12`, so it shares the reading, the bound and the event of an issue born later;
 //  - a slot that left the page (`env.live` says no) is let go the next time something touches it.
-import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
+import type { LinkBitProvider } from '../../../app/renderer/link-bits.ts'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
@@ -100,7 +100,7 @@ export const MOST_QUOTED = 64
 
 const isNoIssue = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'no-issue'
 
-export class SpeechQuotes implements SpeechBitProvider {
+export class SpeechQuotes implements LinkBitProvider {
   private readonly client: QuoteClient
   private readonly env: SpeechEnv
   private readonly host: QuoteHost
