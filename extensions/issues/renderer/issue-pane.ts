@@ -985,7 +985,7 @@ export class IssuePane {
 
   /**
    * Where the issue's channel can take the quote without opening anything: a place in sight that already has it, else this very pane,
-   * turned to the channel. Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
+   * turned to the channel, its box taking the quote with the keyboard (a view still loading takes it when it draws the box). Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
    */
   private converse(channel: string, quote: OutsideQuote): boolean | undefined {
     this.talk = undefined
@@ -995,8 +995,8 @@ export class IssuePane {
     if (!this.tabVisible || this.flipRoom?.id !== channel) return undefined
     this.flipTo('channel')
     if (!this.shows(channel)) return undefined
-    this.quoteHere(quote)
-    return true
+    // The box refusing it (the view says why) leaves the quick view as the way.
+    return this.quoteHere(quote) ? true : undefined
   }
 
   /**
