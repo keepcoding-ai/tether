@@ -38,6 +38,8 @@ export interface NewIssueHost {
 export interface NewIssue { id: string; number: number; title: string }
 
 type Line = 'owner' | 'to' | 'channel' | 'workflow'
+/** The most chips a line of agents shows before the rest goes behind "Outro…". */
+const CHIP_CAP = 6
 const LINES: readonly Line[] = ['owner', 'to', 'channel', 'workflow']
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -63,7 +65,8 @@ class NewIssueDialog {
   private readonly askNote = make('p', 'is-nw-n')
   private readonly ports: VisionEditPorts
   private readonly edit: VisionEdit
-  private readonly lines: Record<Line, { el: HTMLElement; button: HTMLButtonElement }>
+  /** `chips`: the always-visible choices of the lines of agents (the line's `button` is then its "Outro…"). */
+  private readonly lines: Record<Line, { el: HTMLElement; button: HTMLButtonElement; chips?: HTMLElement }>
   private readonly failure = make('p', 'is-nw-e')
   private readonly cancel = button('cancel', 'is-ac quiet', NEW_ISSUE.cancel)
   private readonly go = button('create', 'is-ac pri', NEW_ISSUE.create)
@@ -175,6 +178,11 @@ class NewIssueDialog {
       case 'cancel': this.close(undefined); return
       case 'create': void this.submit(); return
       case 'ask': this.asking = !this.asking; this.unfolded = false; this.paintAsk(); return
+      case 'pick': {
+        const chip = (target.closest('[data-nw]') as HTMLElement).dataset
+        this.pickChip(chip.line as Line, chip.v ?? '')
+        return
+      }
       case 'owner': case 'to': case 'channel': case 'workflow': void this.choose(act); return
     }
     const draw = this.edit.press(target)
@@ -206,29 +214,68 @@ class NewIssueDialog {
 
   // ---- the lines --------------------------------------------------------------------------------
 
-  private line(which: Line): { el: HTMLElement; button: HTMLButtonElement } {
+  private line(which: Line): { el: HTMLElement; button: HTMLButtonElement; chips?: HTMLElement } {
     const b = button(which, 'is-nw-v')
     b.setAttribute('aria-haspopup', 'dialog')
     const { label, hint } = NEW_ISSUE.lines[which]
-    return { el: make('div', 'is-nw-r', make('span', 'is-nw-k', make('b', '', label), ...(hint ? [make('span', '', hint)] : [])), b), button: b }
+    const k = make('span', 'is-nw-k', make('b', '', label), ...(hint ? [make('span', '', hint)] : []))
+    if (which === 'owner' || which === 'to') {
+      const chips = make('div', 'is-nw-cs')
+      chips.setAttribute('role', 'group')
+      chips.setAttribute('aria-label', label)
+      return { el: make('div', 'is-nw-r is-nw-rc', k, chips), button: b, chips }
+    }
+    return { el: make('div', 'is-nw-r', k, b), button: b }
+  }
+
+  /** A press on a chip: the line takes it; on the owner's, pressing the chosen one takes it back (the drawing has no "nobody" chip). */
+  private pickChip(which: Line, value: string): void {
+    this.chosen[which] = which === 'owner' && this.chosen.owner === value ? NOTHING : value
+    this.paintLine(which)
+    this.lines[which].chips?.querySelectorAll<HTMLElement>('.is-nw-ch').forEach((c) => { if (c.dataset.v === this.chosen[which]) c.focus() })
+  }
+
+  /** The chips of a line of agents: who can be chosen (the person too, for "to"), the chosen one marked; past the cap, "Outro…". */
+  private paintChips(which: 'owner' | 'to'): void {
+    const { chips, button: more } = this.lines[which]
+    if (!chips) return
+    const id = this.chosen[which]
+    const all = agentRows(which, this.host.agents(), id).filter((r) => r.value !== NOTHING)
+    const over = all.length > CHIP_CAP
+    let shown = over ? all.slice(0, CHIP_CAP - 1) : all
+    const kept = over ? all.find((r) => r.value === id) : undefined
+    if (kept && !shown.includes(kept)) shown = [...shown, kept]
+    const made = shown.map((r) => {
+      const name = r.value === USER ? nameOf(USER, undefined) : r.label
+      const on = r.value === id
+      const c = button('pick', `is-nw-ch${on ? ' on' : ''}`, r.value === USER ? personMark(name) : this.host.chip(r.value, name))
+      c.dataset.line = which
+      c.dataset.v = r.value
+      c.setAttribute('aria-pressed', String(on))
+      c.title = name
+      return c
+    })
+    more.className = 'is-nw-ch is-nw-more'
+    more.replaceChildren(NEW_ISSUE.other)
+    more.setAttribute('aria-label', `${NEW_ISSUE.lines[which].label}: ${NEW_ISSUE.other}`)
+    more.hidden = !over
+    chips.replaceChildren(...made, more)
   }
 
   private paintLine(which: Line): void {
     const { el, button: b } = this.lines[which]
     const id = this.chosen[which]
     let name: string
-    let mark: Node
     if (which === 'owner' || which === 'to') {
       name = id === NOTHING ? NEW_ISSUE.nobody : id === USER ? nameOf(USER, undefined) : agentName(this.host.agents(), id)
-      mark = id === NOTHING ? make('span', 'is-nw-no', name) : id === USER ? personMark(name) : this.host.chip(id, name)
+      this.paintChips(which)
     } else {
       name = id === NOTHING ? NEW_ISSUE.none
         : which === 'channel' ? channelWord(id, this.host.channels().find((c) => c.id === id))
           : this.shared.find((w) => w.name === id || w.id === id)?.name ?? id
-      mark = make('span', id === NOTHING ? 'is-nw-no' : '', name)
+      b.replaceChildren(make('span', id === NOTHING ? 'is-nw-no' : '', name), icon('caret-down'))
+      b.setAttribute('aria-label', `${NEW_ISSUE.lines[which].label}: ${name}`)
     }
-    b.replaceChildren(mark, icon('caret-down'))
-    b.setAttribute('aria-label', `${NEW_ISSUE.lines[which].label}: ${name}`)
     if (which === 'workflow') el.hidden = this.shared.length === 0 && id === NOTHING
     if (which === 'owner') this.paintAsk()
     if (which === 'to') this.paintWant(id, name)
@@ -271,7 +318,9 @@ class NewIssueDialog {
     this.picking = false
     if (this.done) return
     if (got !== undefined) { this.chosen[which] = got; this.paintLine(which) }
-    this.lines[which].button.focus()
+    const back = this.lines[which].button
+    if (back.hidden) this.lines[which].chips?.querySelectorAll<HTMLElement>('.is-nw-ch').forEach((c) => { if (c.dataset.v === this.chosen[which]) c.focus() })
+    else back.focus()
   }
 
   // ---- creating ---------------------------------------------------------------------------------
@@ -318,7 +367,7 @@ class NewIssueDialog {
     this.el.setAttribute('aria-busy', String(busy))
     this.title.readOnly = busy
     for (const t of this.edit.element.querySelectorAll('textarea')) t.readOnly = busy
-    for (const b of [this.ask, this.cancel, this.go, ...LINES.map((l) => this.lines[l].button)]) b.disabled = busy
+    for (const b of [this.ask, this.cancel, this.go, ...LINES.map((l) => this.lines[l].button), ...this.el.querySelectorAll<HTMLButtonElement>('.is-nw-ch')]) b.disabled = busy
     this.go.textContent = busy ? NEW_ISSUE.creating : NEW_ISSUE.create
   }
 

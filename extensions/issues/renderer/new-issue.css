@@ -28,6 +28,14 @@ dialog.is-nw::backdrop { background: var(--backdrop); }
 .is-nw-v:disabled { opacity: .55; cursor: default; }
 .is-nw-v > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-pane .is-nw-v > svg.ph { width: 10px; height: 10px; color: var(--fg-dim); }
+.is-nw-rc { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; padding: 4px 0; }
+.is-nw-cs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.is-nw-ch { display: inline-flex; align-items: center; max-width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--border); border-radius: 13px; background: none; color: var(--fg); font-size: 12px; cursor: pointer; }
+.is-nw-ch:hover:not(:disabled) { background: var(--bg-hover); }
+.is-nw-ch.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.is-nw-ch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-nw-ch:disabled { opacity: .55; cursor: default; }
+.is-nw-ch[hidden] { display: none; }
 .is-nw-no { color: var(--fg-dim); }
 .is-nw-g { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex: none; padding: 10px 18px 12px; border-top: 1px solid var(--border); }
 .is-nw-g > .is-nw-e { flex: 1 1 100%; max-height: 30vh; overflow: auto; }

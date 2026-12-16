@@ -65,6 +65,10 @@ const type = (f: FNode, text: string): void => { f.value = text; f.fire('input')
 const phrase = (r: Rig): FNode => r.el.querySelector('.is-ve-f')!
 const topic = (r: Rig, n: number): FNode => r.el.querySelectorAll('.is-ve-t')[n]!.querySelector('.is-in')!
 const choose = async (r: Rig, line: string, value: string): Promise<void> => { r.picked.push(value); r.act(line).fire('click'); await tick() }
+const chips = (r: Rig, line: string): FNode[] => r.el.querySelectorAll('.is-nw-ch').filter((c) => c.dataset.line === line)
+/** [value, pressed] of each chip of a line; the "Outro…" button has no value. */
+const marks = (r: Rig, line: string): [string, boolean][] => chips(r, line).map((c) => [c.dataset.v ?? '', c.getAttribute('aria-pressed') === 'true'])
+const chip = (r: Rig, line: string, value: string): void => { chips(r, line).find((c) => c.dataset.v === value)!.fire('click') }
 const focused = (): string => `${doc.activeElement.tag}.${doc.activeElement.className}`
 
 afterEach(() => { closeNewIssue(); body.replaceChildren() })
@@ -247,7 +251,7 @@ describe('the dialog', () => {
   test('with no owner, or one that is not alive, there is nobody to ask: the fields are back', async () => {
     const r = await open({ owner: 'a1' })
     r.act('ask').fire('click')
-    await choose(r, 'owner', '')
+    chip(r, 'owner', 'a1')
     assert.deepEqual([r.act('ask').hidden, r.el.querySelector('.is-ve')!.hidden], [true, false])
     closeNewIssue()
     assert.equal((await open({ owner: 'd3' })).act('ask').hidden, true)
@@ -255,21 +259,58 @@ describe('the dialog', () => {
 
   test('the lines are chosen in the app\'s picker; leaving it changes nothing, and the keyboard is back on the line', async () => {
     const r = await open({ title: 'T' }, { workflows: [{ id: 'w_1', name: 'obra', line: '', rules: 2 }] })
-    assert.equal(r.act('to').getAttribute('aria-label'), 'Para quem: você')
+    assert.deepEqual(marks(r, 'to'), [['user', true], ['a1', false], ['k2', false]])
     assert.equal(phrase(r).placeholder, 'O que você quer ver quando isto estiver pronto?')
-    await choose(r, 'owner', 'a1')
-    await choose(r, 'to', 'k2')
+    chip(r, 'owner', 'a1')
+    chip(r, 'to', 'k2')
     await choose(r, 'channel', 'c_1')
     await choose(r, 'workflow', 'obra')
     r.act('channel').fire('click')
     await tick()
     assert.equal(doc.activeElement.dataset.nw, 'channel')
-    assert.deepEqual(r.picks.map((p) => p.values), [['', 'a1', 'k2'], ['user', 'a1', 'k2'], ['', 'c_1'], ['', 'obra'], ['', 'c_1']])
-    assert.deepEqual(['owner', 'to', 'channel', 'workflow'].map((l) => r.act(l).textContent), ['ana', 'kai', '#obra', 'obra'])
+    assert.deepEqual(r.picks.map((p) => p.values), [['', 'c_1'], ['', 'obra'], ['', 'c_1']])
+    assert.deepEqual(marks(r, 'owner'), [['a1', true], ['k2', false]])
+    assert.deepEqual(marks(r, 'to'), [['user', false], ['a1', false], ['k2', true]])
+    assert.deepEqual(['channel', 'workflow'].map((l) => r.act(l).textContent), ['#obra', 'obra'])
     assert.equal(phrase(r).placeholder, 'O que kai quer ver quando isto estiver pronto?')
     r.press(r.act('owner'), 'Enter', { ctrlKey: true })
     await tick()
     assert.deepEqual(r.created, [{ title: 'T', owner: 'a1', to: 'k2', channel: 'c_1', workflow: 'obra' }])
+  })
+
+  test('Dono and Para quem are chips in sight: you by default, a click selects, the owner\'s can be taken back, no "Outro…" within the cap', async () => {
+    const r = await open()
+    assert.deepEqual(marks(r, 'owner'), [['a1', false], ['k2', false]])
+    assert.deepEqual(marks(r, 'to'), [['user', true], ['a1', false], ['k2', false]])
+    assert.equal(r.act('to').hidden, true)
+    assert.equal(r.shown('Se você não escolher, é você.'), false)
+    assert.equal(r.el.all().some((e) => e.textContent.includes('Se você não escolher, é você.')), true)
+    chip(r, 'to', 'a1')
+    chip(r, 'owner', 'k2')
+    assert.deepEqual([marks(r, 'to').filter((m) => m[1]), marks(r, 'owner').filter((m) => m[1])], [[['a1', true]], [['k2', true]]])
+    chip(r, 'owner', 'k2')
+    assert.deepEqual(marks(r, 'owner').filter((m) => m[1]), [])
+    chip(r, 'to', 'a1')
+    r.act('create').fire('click')
+    type(r.title, 'T')
+    r.press(r.title, 'Enter')
+    await tick()
+    assert.deepEqual(r.created, [{ title: 'T', to: 'a1' }])
+  })
+
+  test('past the cap the chips are the first ones and "Outro…" opens the picker, whose answer stays in sight', async () => {
+    const many = Array.from({ length: 8 }, (_, n) => ({ id: `g${n}`, name: `ag${n}`, kind: 'claude' }))
+    AGENTS.push(...many)
+    try {
+      const r = await open()
+      assert.deepEqual(marks(r, 'owner').map((m) => m[0]), ['a1', 'k2', 'g0', 'g1', 'g2'])
+      assert.equal(r.act('owner').hidden, false)
+      assert.equal(r.act('owner').textContent, 'Outro…')
+      await choose(r, 'owner', 'g6')
+      assert.deepEqual(marks(r, 'owner').filter((m) => m[1]), [['g6', true]])
+      assert.equal(marks(r, 'owner').length, 6)
+      assert.deepEqual(r.picks.map((p) => p.title), ['Dono: quem dirige e cuida dela'])
+    } finally { AGENTS.length = 4 }
   })
 
   test('with no workflow saved there is no line for it; a second dialog does not open over the first', async () => {
