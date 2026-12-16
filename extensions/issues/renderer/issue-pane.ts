@@ -35,6 +35,9 @@ import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pa
 import { personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
+import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
+import type { NewsMemory } from './news-memory.ts'
+import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import { VisionSection } from './vision-section.ts'
 import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
@@ -121,6 +124,10 @@ export interface IssueHost {
   openTag?(tag: string): void
   /** Which issues have the properties bar open (prop-memory.ts); absent, this tab's own memory. */
   props?: PropMemory
+  /** What the person has seen of each issue (news-memory.ts); absent: no news marks. */
+  news?: NewsMemory
+  /** The channels' marks (their unread count and what is to the person) and when they move. */
+  channelMarks?: { marksOf(channel: string): EmbedMarks; onDidChange(listener: () => void): IDisposable }
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -483,6 +490,10 @@ export class IssuePane {
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
     this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    const newsHeard = this.host.news?.onDidChange((issue) => { if (issue === this.issueId) this.paintFlip() })
+    if (newsHeard) this.subs.push(newsHeard)
+    const marksHeard = this.host.channelMarks?.onDidChange(() => { this.paintFlip() })
+    if (marksHeard) this.subs.push(marksHeard)
     const heard = this.host.agentChanged?.((slot) => { this.onAgentChanged(slot) })
     if (heard) this.subs.push(heard)
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
@@ -729,7 +740,8 @@ export class IssuePane {
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
-      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
+      const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
       this.drawn = doc
       this.drawnSummary = doc.summary
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
@@ -828,6 +840,12 @@ export class IssuePane {
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
   private ackPause(doc: IssueDocument | undefined): void {
     const s = doc?.summary
+    if (s && this.visible && !this.disposed && this.host.news) {
+      // Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance.
+      const entries = itemsToSee(newsItemsOf(doc!), new Set(this.sections?.shown() ?? []), this.host.news.of(this.issueId))
+      this.host.news.seeItems(this.issueId, entries, s.updated)
+      this.host.news.see(this.issueId, s.updated)
+    }
     if (!s || !this.visible || this.disposed || waitingPause(s) === undefined || this.seenAt === s.pause!.at) return
     const at = s.pause!.at
     this.seenAt = at
@@ -996,7 +1014,10 @@ export class IssuePane {
     const room = this.flipRoom
     this.flip.hidden = room === undefined
     if (!room) { this.flipSig = ''; return }
-    const sig = `${room.name}|${this.view}`
+    const summary = this.ref?.state().doc?.summary ?? this.drawnSummary
+    const news = hasNews(summary, this.host.news?.of(this.issueId), USER)
+    const marks = flipMarks(news, this.view, this.host.channelMarks?.marksOf(room.id))
+    const sig = `${room.name}|${this.view}|${flipMarksSig(marks)}`
     if (sig === this.flipSig) return
     this.flipSig = sig
     const tips = flipTips(room.name)
@@ -1006,8 +1027,18 @@ export class IssuePane {
       b.title = tips[v]
       b.classList.toggle('on', v === this.view)
       b.setAttribute('aria-pressed', String(v === this.view))
+      this.paintFlipMark(v, marks)
     }
     this.bar?.changed?.()
+  }
+
+  /** The dot (and, on the channel's end, the unread number) of one end of the flip. */
+  private paintFlipMark(v: PaneView, m: ReturnType<typeof flipMarks>): void {
+    const b = this.flipBtn[v].button
+    b.querySelector('.is-flip-n')?.remove()
+    b.querySelector('.is-flip-d')?.remove()
+    if (v === 'channel' && m.unread > 0) { const n = make('span', 'is-flip-n'); n.textContent = m.unread > 99 ? '99+' : String(m.unread); b.append(n) }
+    if (v === 'issue' ? m.issueDot : m.channelDot) { const d = make('span', 'is-flip-d'); d.setAttribute('aria-hidden', 'true'); b.append(d) }
   }
 
   // ---- to discuss ------------------------------------------------------------------------------

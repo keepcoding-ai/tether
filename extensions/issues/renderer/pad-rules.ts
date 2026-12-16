@@ -383,11 +383,13 @@ export function rowAt(tops: readonly number[], px: number): number {
 
 // ---- the strip and the bar ------------------------------------------------------------------
 
+/** The issue counts as "waits for you" for the pad's strip and the rail's number: open, not hibernated, something for the person. One rule for both. */
+export const waitsForYou = (s: Summary): boolean => s.withYou > 0 && s.stage !== 'closed' && s.pause?.kind !== 'hibernated'
 export interface Strip { n: number; q: number; d: number; text: string }
 /** "3 esperam você · 2 perguntas · 1 entrega"; empty when nobody waits. */
 export function stripOf(items: Iterable<Summary>): Strip {
   let n = 0, q = 0, d = 0
-  for (const s of items) { if (s.withYou > 0) n++; q += s.questions; d += s.delivered }
+  for (const s of items) { if (waitsForYou(s)) n++; q += s.questions; d += s.delivered }
   return { n, q, d, text: stripWords(n, q, d) }
 }
 /** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */

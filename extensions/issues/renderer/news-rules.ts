@@ -1,0 +1,65 @@
+// When an issue has news for the person (pure). News is a change the person did not make since she last saw the issue.
+import type { IssueDocument, Summary } from '../schema.ts'
+import type { Seen } from './news-memory.ts'
+import type { EmbedMarks } from '../../channels/renderer/embed.ts'
+import type { PaneView } from './flip-rules.ts'
+
+/** The summary moved after what was seen, and not by the person. Never seen: no news (the first sight writes the baseline). A missing `updatedBy` counts as news. */
+export function hasNews(summary: Pick<Summary, 'updated' | 'updatedBy'> | undefined, seen: Pick<Seen, 'at'> | undefined, me: string): boolean {
+  if (!summary || !seen) return false
+  return summary.updated > seen.at && summary.updatedBy !== me
+}
+
+/** The ends of the flip: a dot on "issue" for news (while the person is on the channel; on the issue she is reading it), the channel's unread number and a dot when something is to her. */
+export interface FlipMarks { issueDot: boolean; unread: number; channelDot: boolean }
+
+export function flipMarks(news: boolean, view: PaneView, marks: Pick<EmbedMarks, 'unread' | 'toMe'> | undefined): FlipMarks {
+  return { issueDot: news && view === 'channel', unread: marks?.unread ?? 0, channelDot: (marks?.toMe ?? 0) > 0 }
+}
+
+export const flipMarksSig = (m: FlipMarks): string => `${m.issueDot ? 1 : 0}.${m.unread}.${m.channelDot ? 1 : 0}`
+
+// ---- the items ---------------------------------------------------------------------------------
+
+/** What the rules need of an item: its id, its last change, and its author (`by`: the item's own field, who wrote it; the schema keeps no author per change). */
+export interface NewsItem { id: string; updated: string; by: string; updatedBy?: string }
+
+/** The item changed after what was seen of it, and its author is not the person. An item never seen while the issue was: what was seen of the issue (`at`) is the mark. Never seen issue: no news. */
+export function itemHasNews(item: NewsItem, seen: Seen | undefined, me: string): boolean {
+  if (!seen || (item.updatedBy ?? item.by) === me) return false
+  return item.updated > (seen.items[item.id] ?? seen.at)
+}
+
+/** The items of a document that count for news (the workflow's rules do not). */
+export const newsItemsOf = (doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'>): NewsItem[] => [...doc.questions, ...doc.plan, ...doc.yours, ...doc.deliverables]
+
+/** The ids of the items with news; empty when the issue was never seen. */
+export function itemsWithNews(items: readonly NewsItem[], seen: Seen | undefined, me: string): Set<string> {
+  const out = new Set<string>()
+  if (seen) for (const it of items) if (itemHasNews(it, seen, me)) out.add(it.id)
+  return out
+}
+
+/** How many of these ids have news: the number a folded section says. */
+export const countNews = (ids: readonly string[], news: ReadonlySet<string>): number => ids.reduce((n, id) => n + (news.has(id) ? 1 : 0), 0)
+
+export const newsWord = (n: number): string => `${n} ${n === 1 ? 'novidade' : 'novidades'}`
+
+/** The same ids in the two sets (for knowing whether a drawing must be redone). */
+export const sameNews = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.size === b.size && [...a].every((id) => b.has(id))
+
+/**
+ * What to write in the memory when the person is looking: each item on show is seen at its `updated`; an item out of sight that has news
+ * and no entry is pinned at what was seen of the issue, so the summary's own advance does not swallow its news. Nothing is
+ * written for an issue never seen (its first sight is the baseline).
+ */
+export function itemsToSee(items: readonly NewsItem[], shown: ReadonlySet<string>, seen: Seen | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!seen) return out
+  for (const it of items) {
+    const was = seen.items[it.id]
+    if (shown.has(it.id)) { if (was === undefined || was < it.updated) out[it.id] = it.updated }
+    else if (was === undefined && it.updated > seen.at) out[it.id] = seen.at
+  }
+  return out
+}

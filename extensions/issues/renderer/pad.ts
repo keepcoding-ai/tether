@@ -37,7 +37,7 @@ import {
 } from './pad-batch-rules.ts'
 import {
   askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
-  passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
+  passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
 /** The agent's mark and name as a list draws it (`bare`: the mark alone, for a group's header). */
@@ -540,7 +540,7 @@ export class IssuesPad implements PadView {
     for (const s of this.open.values()) this.count(s, 1)
   }
   private count(s: Summary, sign: 1 | -1): void {
-    if (s.withYou > 0) this.tally.n += sign
+    if (waitsForYou(s)) this.tally.n += sign
     this.tally.q += sign * s.questions
     this.tally.d += sign * s.delivered
   }

@@ -398,6 +398,10 @@ function oldestDelivery(issue: Open, doc: ItemsDoc): Summary['delivery'] {
 
 /** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
 export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
+  // Who made the last change: the items file's own stamp when it is the newer of the two files.
+  const fromDoc = doc.updated >= issue.updated
+  const lastId = fromDoc ? doc.updatedBy : issue.updatedBy
+  const last = lastId ? { id: lastId, name: fromDoc ? doc.updatedByName : issue.updatedByName } : undefined
   const open = doc.questions.filter((q) => q.state === 'open')
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
@@ -411,6 +415,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.channel ? { channel: issue.channel } : {}),
     ...(issue.desk ? { desk: issue.desk } : {}),
     created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
+    ...(last ? { updatedBy: last.id, ...(last.name ? { updatedByName: last.name } : {}) } : {}),
     ...(issue.closedAt ? { closedAt: issue.closedAt } : {}),
     withYou: withYouOf(issue, doc), questions: open.length,
     delivered: count('delivered'), approved: count('approved'), deliverables: doc.deliverables.length - count('parked'),
