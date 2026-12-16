@@ -29,7 +29,6 @@ files:
   - brand/assets/app/mask.json
   - extensions/**
   - src/**
-  - node_modules/@xterm/xterm/css/xterm.css
   - "!**/*.map"
   - "!**/*.test.*"
   - "!**/test/**"
