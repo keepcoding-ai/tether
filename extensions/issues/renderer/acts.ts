@@ -1049,7 +1049,18 @@ export class Acts implements RowActs {
 
   /** Ties the issue to the channel; answers it once the daemon took it. */
   private async tieChannel(id: string): Promise<string | undefined> {
-    return (await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))) ? id : undefined
+    const owner = this.ownerWord()
+    const tied = await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
+    if (!tied) return undefined
+    const room = this.host.channels.list().find((c) => c.id === id)
+    if (owner && room && !this.disposed) this.host.say(`${owner} está em #${room.name}`)
+    return id
+  }
+
+  /** The owner as the person reads it ("você" when it is her); empty when the issue has none. */
+  private ownerWord(): string {
+    const s = this.host.doc()?.summary
+    return s?.owner ? nameOf(s.owner, s.ownerName) : ''
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */

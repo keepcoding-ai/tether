@@ -350,6 +350,27 @@ describe('the issue tab and its channel', () => {
     assert.deepEqual(bad.said, [])
   })
 
+  /** Opens the channel menu of the properties bar (an issue with no channel lists the open ones). */
+  const pressChannel = (r: ActsRig): void => {
+    r.el.querySelector('.is-pb-x')!.fire('click')
+    r.el.querySelector('[data-pv-menu]')!.fire('click')
+  }
+
+  test('tying to an existing channel says where the owner is; a refusal says nothing', async () => {
+    const r = await setupActs(new Scene('a'))
+    pressChannel(r); await tick(); await tick()
+    r.menuRow('issues.channel-tie:c_1').run()
+    await tick()
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_1' }])
+    assert.deepEqual(r.said, ['ana está em #obra'])
+    const bad = await setupActs(new Scene('a'))
+    bad.daemon.handler = () => { throw Object.assign(new Error('o tetherd recusou'), { code: 'bad-arg' }) }
+    pressChannel(bad); await tick(); await tick()
+    bad.menuRow('issues.channel-tie:c_1').run()
+    await tick()
+    assert.deepEqual(bad.said, [])
+  })
+
   test('creating makes a channel named after the issue, then ties the issue to it; a refused name creates no link', async () => {
     const r = await setupActs(new Scene('a'))
     open(r)
