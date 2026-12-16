@@ -4,7 +4,8 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SessionsSummary } from '../../src/daemon/sessions-index.ts'
 import type { SessionRow } from '../../src/daemon/sessions-query.ts'
-import { QUICK_MENU_MAX_LINES, menuFor, searchModel, standingModel, summaryText } from '../../app/renderer/quick-menu-rules.ts'
+import { QUICK_MENU_MAX_LINES, menuFor, pauseState, searchModel, standingModel, summaryText } from '../../app/renderer/quick-menu-rules.ts'
+import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 
 const NOW = Date.parse('2026-11-29T12:00:00Z')
 const zero = { calling: 0, working: 0, idle: 0, asleep: 0, suspended: 0, interrupted: 0, ended: 0 }
@@ -61,9 +62,25 @@ describe('quick menu model', () => {
     assert.equal(summaryText(summary({ calling: 1 })), '1 chama você')
   })
 
-  test('the pause item is enabled only when someone works', () => {
-    assert.equal(standingModel(summary(), NOW).footer.find(f => f.action === 'pause')?.enabled, false)
-    assert.equal(standingModel(summary({ working: 2 }), NOW).footer.find(f => f.action === 'pause')?.enabled, true)
+  test('the pause is the state on top, not a footer item: "Pausar…" only when someone works', () => {
+    assert.equal(standingModel(summary({ working: 2 }), NOW).footer.some(f => f.action === 'pause'), false)
+    assert.deepEqual(pauseState(null, 0, NOW), { kind: 'running', canPause: false, pauseTitle: 'Ninguém trabalhando agora' })
+    assert.equal((pauseState(null, 2, NOW) as { canPause: boolean }).canPause, true)
+  })
+
+  test('paused: since when, how long, what it holds, and who stopped (with the note) or is held', () => {
+    const at = new Date(NOW - 14 * 60_000).toISOString()
+    const e = (slotId: string, state: PauseEntry['state'], note?: string): PauseEntry => ({ slotId, kind: 'claude', state, since: at, history: [], ...(note ? { note } : {}) })
+    const b: PauseBatch = { v: 1, id: 'b', createdAt: at, state: 'paused', entries: [e('a', 'stopped', 'conferir os ramos'), e('b', 'queued'), e('c', 'preparing'), e('d', 'removed')] }
+    const s = pauseState(b, 0, NOW)
+    assert.equal(s.kind, 'paused')
+    if (s.kind !== 'paused') return
+    assert.match(s.title, /^Tether pausado desde \d\d:\d\d$/)
+    assert.equal(s.ago, 'há 14 min')
+    assert.equal(s.text, 'Nenhum sinal chega às guias. 1 parou e deixou nota; 2 estão seguradas.')
+    assert.deepEqual(s.stopped, [{ slotId: 'a', note: 'conferir os ramos' }])
+    assert.deepEqual(s.held.map(r => r.slotId), ['b', 'c'])
+    assert.equal(s.act, 'resume')
   })
 
   test('search results replace the lists, an ended one may appear, and an empty search says so', () => {

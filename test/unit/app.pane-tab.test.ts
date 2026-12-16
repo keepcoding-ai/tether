@@ -68,6 +68,7 @@ describe('tabPlan: attention', () => {
 
 describe('tabPlan: marks', () => {
   const all: PaneTabMark[] = [
+    { kind: 'pause', state: 'held', tip: 'Em pausa' },
     { kind: 'process', state: 'live', tip: 'No ar' },
     { kind: 'saving' },
     { kind: 'count', count: 3, tip: '3 para você' },

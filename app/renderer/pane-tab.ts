@@ -86,6 +86,10 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
       return view(el, () => {})
     }
     case 'ronda': return tipped(sign('ronda-mark', 'timer'))
+    case 'pause': {
+      const el = sign('tab-pause', 'pause')
+      return view(el, m => { if (m.kind === 'pause') { setAttr(el, 'data-state', m.state); named(el, m.tip) } })
+    }
     case 'no-suspend': return fixed(sign('pin-mark', 'lock-simple'), NO_SUSPEND_TIP)
     case 'lent': return tipped(sign('peek-mark', 'eye'))
     case 'unread': return tipped(sign('tab-unread'))
