@@ -8,7 +8,7 @@
 //   2. memory and rest: 10 agent tabs, "Issue da guia" open, focus switched across them for several rounds: the renderer's heap after the last round stays
 //      within a small bound of the heap after the first round, and ONE IssuePane is mounted (a count of the DOM); with both pads closed the daemon is
 //      asked neither for 'desk-owners' nor for the issue list. The requests are seen on the daemon side (the door's ext-request handler is wrapped in
-//      this process). Every launch is hidden; at the end the test checks that no process of this worktree or of %TEMP%/tether-* is left.
+//      this process). Every launch is hidden; at the end the test checks that no process of this worktree or of this test's private home is left.
 // Run alone, from Git Bash (TETHER_* cleared; one E2E at a time; the build is remade first, OWN_PADS_NO_BUILD=1 skips it):
 //   cd /c/atrium/.tmp/wt/issue-own-pads && env $(env | grep -o '^TETHER_[A-Za-z0-9_]*' | sed 's/^/-u /') node --import ./test/svg-hook.mjs --test --test-concurrency=1 test/e2e/app.issues-own-pads.test.ts
 // (npm run test:e2e runs the whole folder; this file alone is the line above.)
@@ -19,7 +19,6 @@ import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -187,8 +186,8 @@ async function world(): Promise<World> {
   }
 }
 
-/** The processes left that belong to this worktree or to a %TEMP%/tether-* folder (this test's own ancestors are not counted). Names and ids only. */
-async function leftovers(): Promise<string[]> {
+/** The processes left that belong to this worktree or to this world's private home (this test's own ancestors are not counted). Names and ids only. */
+async function leftovers(home: string): Promise<string[]> {
   const q = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress'
   const text = await new Promise<string>((res, rej) => {
     execFile('powershell', ['-NoProfile', '-Command', q], { encoding: 'utf8', timeout: 20_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => { if (err) rej(err); else res(stdout) })
@@ -198,7 +197,8 @@ async function leftovers(): Promise<string[]> {
   const ancestors = new Set<number>([process.pid])
   for (let p = parent.get(process.pid); p !== undefined && !ancestors.has(p); p = parent.get(p)) ancestors.add(p)
   const mine = [root, root.replace(/\//g, '\\')].map(s => s.toLowerCase())
-  const temp = join(tmpdir(), 'tether-').replace(/\//g, '\\').toLowerCase()
+  // Only THIS world's private home: other worktrees' tests run at the same time on their own %TEMP%/tether-daemon-* homes and are not ours.
+  const temp = home.replace(/\//g, '\\').toLowerCase()
   return all
     .filter(p => !ancestors.has(p.ProcessId) && p.ProcessId !== process.pid)
     .filter(p => { const c = (p.CommandLine ?? '').toLowerCase(); return mine.some(m => c.includes(m)) || c.replace(/\//g, '\\').includes(temp) })
@@ -220,12 +220,13 @@ function kit(page: Page, app: ElectronApplication) {
   const activate = (id: string): Promise<void> => page.evaluate(i => window.__tether.activatePanel(i), id)
   /** The title of the issue the VISIBLE pad view shows ('' when it shows none). A string, never an element. */
   const shownTitle = (): Promise<string> => page.evaluate(() => {
-    const views: any[] = [...document.querySelectorAll('.op-view')].filter((v: any) => v.getClientRects().length > 0)
+    // The core keeps one view per panel in the DOM; only the one in the SHOWN pad is the person's (the others stay in the page, hidden but with boxes).
+    const views: any[] = [...document.querySelectorAll('.pad.shown .op-view')]
     const t = views[0]?.querySelector('.is-pane .is-t')
     return (t?.textContent ?? '').replace(/\s+/g, ' ').trim()
   })
   const emptyText = (): Promise<string> => page.evaluate(() => {
-    const views: any[] = [...document.querySelectorAll('.op-view')].filter((v: any) => v.getClientRects().length > 0)
+    const views: any[] = [...document.querySelectorAll('.pad.shown .op-view')]
     const e = views[0]?.querySelector('.op-empty')
     return e && !e.hidden ? (e.querySelector('p')?.textContent ?? '').replace(/\s+/g, ' ').trim() : ''
   })
@@ -286,8 +287,10 @@ test('issue own pads: the tab pad follows the focus, the desk pad shows the cond
   try {
     const ana = await w.agent('ana')
     const beto = await w.agent('beto')
-    const anaMade = await w.asAgent(ana, 'create', { title: 'Issue da Ana' })
-    const betoMade = await w.asAgent(beto, 'create', { title: 'Issue do Beto' })
+    // The desk is asked for by id: an issue takes the desk its author's pane is in, and the daemon knows that only once the app has sent its desk map
+    // (the app is launched below, after the issues exist).
+    const anaMade = await w.asAgent(ana, 'create', { title: 'Issue da Ana', desk: 'desk-1' })
+    const betoMade = await w.asAgent(beto, 'create', { title: 'Issue do Beto', desk: 'desk-1' })
     assert.ok(anaMade.issue && betoMade.issue, 'both agents opened an issue')
     // Ana conducts the desk: the desk pad shows the open issue she owns.
     await w.objects.set('desk', 'desk-1', 'owner', { owner: ana, since: new Date().toISOString(), givenBy: 'user' })
@@ -375,7 +378,7 @@ test('issue own pads: the tab pad follows the focus, the desk pad shows the cond
   } finally {
     await w.close()
   }
-  assert.deepEqual(await leftovers(), [], 'no process of this worktree or of tether-* is left')
+  assert.deepEqual(await leftovers(w.home), [], 'no process of this worktree or of this test\'s private home is left')
 })
 
 test('issue own pads: 10 tabs, focus rounds: the heap stays near the first round, one IssuePane is mounted, closed pads ask nothing', { timeout: 900_000 }, async () => {
@@ -458,5 +461,5 @@ test('issue own pads: 10 tabs, focus rounds: the heap stays near the first round
   } finally {
     await w.close()
   }
-  assert.deepEqual(await leftovers(), [], 'no process of this worktree or of tether-* is left')
+  assert.deepEqual(await leftovers(w.home), [], 'no process of this worktree or of this test\'s private home is left')
 })
