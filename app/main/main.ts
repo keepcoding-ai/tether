@@ -15,6 +15,7 @@ import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { loadLayoutFile } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
+import { useBundledNode } from './bundled-node.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
@@ -155,6 +156,9 @@ startCrashReports(home, 'tether', appLog)
 if (handOffToCookieRuntime({ home, argv: process.argv, execPath: process.execPath, electronVersion: process.versions.electron, log: appLog })) process.exit(0) // the 'exit' hook above writes what the log still holds
 scheduleShortcutHeal({ home, execPath: process.execPath, electronVersion: process.versions.electron, aumid: APP_USER_MODEL_ID, appDir: join(__dirname, '..'), log: appLog }) // Start Menu: tether.lnk keeps main's AppUserModelID, no dev Electron claims it (app/shared/shortcut-heal.ts)
 
+/** The "-node" distributable: TETHER_NODE and PATH get the bundled Node (app/main/bundled-node.ts) before any child starts. */
+const bundledNodeReady = app.isPackaged && process.platform === 'win32' ? useBundledNode(process.resourcesPath, process.env, appLog) : Promise.resolve()
+
 let daemon: DaemonClient | undefined
 let connecting: Promise<void> | undefined
 let win: BrowserWindow | undefined
@@ -293,6 +297,7 @@ async function connectOnce(): Promise<DaemonClient> {
     if (e instanceof DaemonError) throw e // it answered: spawning another one would not fix a wrong version
     if (e instanceof NotTetherError) throw new Error(`o canal ${pipe} está ocupado por um programa que não é o tetherd (${e.message})`)
   }
+  await bundledNodeReady
   return checkVersion(await DaemonClient.connect({ ...daemonSpawnOptions(), client: 'app', direct: true, startTimeoutMs: DAEMON_START_TIMEOUT_MS }))
 }
 
@@ -1673,6 +1678,7 @@ async function start(): Promise<void> {
   void registerTetherScheme()
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'tether.png'))
   createMenu()
+  await bundledNodeReady
   await startExtensions(await installed)
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
