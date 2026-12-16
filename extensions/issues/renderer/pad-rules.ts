@@ -453,3 +453,6 @@ export function byStep(key: string, by: By): By | undefined {
   const at = BYS.findIndex((b) => b[0] === by)
   return BYS[(at + d + BYS.length) % BYS.length]![0]
 }
+
+/** The number on the "issues" switch button: how many wait for the person, shown only while the workflows side is up. */
+export const flipCount = (side: 'issues' | 'workflows', waiting: number): number => (side === 'workflows' && waiting > 0 ? waiting : 0)

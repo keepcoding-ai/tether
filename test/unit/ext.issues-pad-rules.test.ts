@@ -6,7 +6,7 @@ import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
+  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -332,4 +332,10 @@ test('a chorded key is not the pad\'s: only Shift may ride along', () => {
   assert.equal(plainKey({ ctrlKey: true, altKey: false, metaKey: false }), false)
   assert.equal(plainKey({ ctrlKey: false, altKey: true, metaKey: false }), false)
   assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: true }), false)
+})
+
+test('flipCount: the issues button counts the waiting ones only on the workflows side', () => {
+  assert.equal(flipCount('workflows', 3), 3)
+  assert.equal(flipCount('workflows', 0), 0)
+  assert.equal(flipCount('issues', 3), 0)
 })

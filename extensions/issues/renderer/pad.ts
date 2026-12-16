@@ -38,6 +38,7 @@ import {
 import {
   askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
   filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  flipCount,
 } from './pad-rules.ts'
 
 /** The agent's mark and name as a list draws it (`bare`: the mark alone, for a group's header). */
@@ -858,6 +859,13 @@ export class IssuesPad implements PadView {
     for (const b of Array.from(this.flip.children) as HTMLElement[]) {
       const on = b.dataset.v === this.side
       if (b.getAttribute('aria-pressed') !== String(on)) { b.setAttribute('aria-pressed', String(on)); b.classList.toggle('on', on) }
+      if (b.dataset.v === 'issues') {
+        const n = flipCount(this.side, waiting)
+        const cnt = b.querySelector('.ip-cnt') as HTMLElement | null
+        if (n === 0) cnt?.remove()
+        else if (cnt === null) b.append(el('span', 'ip-cnt', String(n)))
+        else if (cnt.textContent !== String(n)) cnt.textContent = String(n)
+      }
     }
     const issues = this.side === 'issues'
     this.search.hidden = !issues
