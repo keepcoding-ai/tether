@@ -30,6 +30,7 @@ import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { personMark, PropBar } from './prop-bar.ts'
+import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
 import { VisionSection } from './vision-section.ts'
 import { askDraftText, takerOf } from './vision-edit-rules.ts'
@@ -99,6 +100,8 @@ export interface IssueHost {
   chip?(id: string, name: string): HTMLElement
   /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
   chipKey?(id: string, name: string): string
+  /** What the names drawn as plain text (the history) need to lead to the agent's tab; absent: they stay text. */
+  agentLinks?: AgentLinkDeps
   /** The tab's chip stands for another view now (the flip was used, or stopped being offered). */
   chipChanged?(paneId: string): void
   /** The issues with this tag: the pad "Issues" filtered by it. */
@@ -1213,7 +1216,9 @@ export class IssuePane {
     const now = this.host.now()
     const lines = all.map((l) => {
       const row = make('div', 'is-al')
-      row.append(make('time', 'is-al-w', whenText(l.at, now)), make('b', 'is-al-b', nameOf(l.by, l.byName)), make('span', 'is-al-t', l.text))
+      const by = make('b', 'is-al-b', nameOf(l.by, l.byName))
+      if (l.by && this.host.agentLinks) linkAgent(by, l.by, nameOf(l.by, l.byName), this.host.agentLinks)
+      row.append(make('time', 'is-al-w', whenText(l.at, now)), by, make('span', 'is-al-t', l.text))
       return row
     })
     const out: HTMLElement[] = [head(), ...(lines.length > 0 ? lines : [make('p', 'is-miss', 'Nada foi feito nesta issue ainda.')])]

@@ -517,3 +517,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .sw-li-n { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-li-l { grid-column: 1; color: var(--fg-dim); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-li-c { grid-column: 2; grid-row: 1; color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
+
+/* A name that leads to the agent's tab (agent-link.ts). */
+.is-agent-link { cursor: pointer; border-radius: 4px; }
+.is-agent-link:hover .aid-name, .is-agent-link.is-al-b:hover { text-decoration: underline; }
+.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
