@@ -369,6 +369,16 @@ describe('the mark and the block of an attachment on its row', () => {
     assert.equal(t.sign('a.md') === null, true, 'the block was taken out: so is the sign')
   })
 
+  test('the sign slot is the strip\'s first place on every row: with a block the sign fills it, without one the row has no sign and no has-blk, so the css keeps the slot', () => {
+    const t = withBlocks([blocked(att('a.md', 3)), att('b.md', 2)])
+    const strip = (n: string): FNode => t.row(n).children[t.row(n).children.length - 1]!
+    assert.equal(strip('a.md').children[0]!.className.includes('is-bs'), true)
+    assert.equal(t.row('a.md').className.includes('has-blk'), true)
+    assert.equal(strip('b.md').querySelectorAll('.is-bs').length, 0)
+    assert.equal(t.row('b.md').className.includes('has-blk'), false)
+    for (const n of ['a.md', 'b.md']) assert.equal(t.row(n).children[t.row(n).children.length - 2]!.className, 'is-at-by')
+  })
+
   test('the menu has the rows of the block that an item has, in a block of their own; a first text is written and saved by the key of the file', async () => {
     const t = withBlocks([att('a.md', 3)])
     const labels = (): string[] => t.sec.rowsOf('a.md').map((r) => (r === 'sep' ? '|' : r.label))

@@ -524,6 +524,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 14px; border-radius: 5px; }
 .is-at:hover { background: var(--bg-hover); }
 .is-at > .is-ia { position: static; flex: none; }
+/* The block sign is the strip's first button (22 wide); a row without a block keeps its slot empty, so every row's time ends in the same column. */
+.is-at:not(.has-blk) > .is-ia { padding-left: 22px; }
 .is-at > svg.is-at-i { color: var(--fg-dim); }
 .is-pane .is-at-n { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .is-at-m { flex: none; font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
