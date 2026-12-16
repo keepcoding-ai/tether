@@ -24,6 +24,7 @@ import { commandVerb, PendingCommands } from './verbs/command.ts'
 import { compactVerb } from './verbs/compact.ts'
 import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { giveVerb } from './verbs/give.ts'
+import { giveDeskVerb } from './verbs/give-desk.ts'
 import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
 import { suspendVerb } from './verbs/suspend.ts'
 import { interruptVerb } from './verbs/interrupt.ts'
@@ -44,10 +45,10 @@ import { wakeVerb } from './verbs/wake.ts'
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
 export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou }
 
-/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; compact after context. */
+/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; compact after context. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb, compactVerb, requestVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, contextVerb, compactVerb, requestVerb,
 ]
 
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
