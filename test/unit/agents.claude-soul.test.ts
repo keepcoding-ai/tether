@@ -107,6 +107,12 @@ describe('claude-soul registration', () => {
     }
   })
 
+  test('no channel: the hands\' claude has no claude.ai login, so the door\'s channel would never open', () => {
+    const plan = { command: 'hands', args: ['launch', 'claude', '--', '--settings', 's.json'], cwd: '.', env: {} }
+    assert.equal(claudeSoulAgent.channelPlan!(plan, ['tether']), undefined)
+    assert.equal(claudeSoulAgent.channel, undefined)
+  })
+
   test('in the daemon index and the catalog', () => {
     assert.ok(daemonIndex.some((e) => e.manifest.id === 'claude-soul'))
     assert.ok(manifests.some((m) => m.id === 'claude-soul'))

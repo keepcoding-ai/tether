@@ -65,6 +65,11 @@ export const claudeSoulAgent: AgentContribution = {
     // The core puts the ronda's channel first, where the hands would take it: only the door's channel, after `--`.
     channels: 'after-prefix',
   }),
+  // No channel at all: the hands runs claude on an API key (no claude.ai login), and Claude Code then drops the development
+  // channels ("Channels are not currently available") while its MCP stream still opens. Asking for one would make the door
+  // count the pane as reachable inside and send it messages that never arrive; an undefined plan marks the run unchanneled
+  // (door/mcp.ts `wakes`), so the delivery types into the terminal instead.
+  channelPlan: () => undefined,
   // Empty args: the hands uses its last connection and shows its agent chooser.
   defaultProfiles: () => [{ id: 'claude-pela-soul', name: LABEL, agent: CLAUDE_SOUL, args: [], default: true }],
 }

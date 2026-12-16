@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -244,8 +244,8 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
   },
 
   /**
-   * The trust dialog of a folder Claude has not met: only when every fragment is on the screen, and only once, then it waits for
-   * the prompt. The channels dialog is the core's (`channelConfirm`). Ends with the prompt, the slot's end, or after BOOT_MAX_MS.
+   * The trust dialog of a folder Claude has not met: only when every fragment is on the screen, the cursor taken to "Yes" and
+   * Enter pressed once, there; then it waits for the prompt. The channels dialog is the core's (`channelConfirm`). Ends with the prompt, the slot's end, or after BOOT_MAX_MS.
    */
   async boot(ctx: ConductorContext): Promise<void> {
     const deadline = Date.now() + BOOT_MAX_MS
@@ -256,10 +256,18 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
       const read = await ctx.screen()
       const screen = read.screen
       if (!answered && hasAll(screen, TRUST_DIALOG)) {
+        // Enter only with the cursor seen on "Yes, I trust"; otherwise one `down` and a new look. A blind down+enter answers
+        // "No, exit" (and Claude quits) when another key moved the cursor in between.
+        const onYes = screen.some((row) => TRUST_YES_SELECTED.test(row))
         try {
-          await ctx.keys(['down', 'enter'], { gapMs: TRUST_GAP_MS })
-          answered = true
-          ctx.log('boot: diálogo de confiança respondido')
+          await ctx.keys([onYes ? 'enter' : 'down'])
+          if (onYes) {
+            answered = true
+            ctx.log('boot: diálogo de confiança respondido')
+          } else {
+            await sleep(TRUST_GAP_MS)
+            continue
+          }
         } catch (e) {
           // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
           if (!(asConduct(e) && e.code === 'not-commanded')) throw e
