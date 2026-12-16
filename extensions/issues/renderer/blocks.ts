@@ -202,8 +202,8 @@ export interface BlocksPorts {
   editor: EditorFactory
   say(text: string): void
   visible(): boolean
-  /** Puts in the page the box of the texts whose item is gone: made for the first one, gone with the last. Absent, it goes on top of `root`. */
-  placeGone?(box: HTMLElement): void
+  /** The page's box of the texts whose item is gone, shared with the fields of the issue (the pane keeps it). Absent, the blocks make their own on top of `root`. */
+  boxOfGone?(): HTMLElement
   /** A block's writing ended (saved or closed): the pane may settle the form it held meanwhile. */
   ended?(): void
   /** An image pasted into an editor, put onto the issue: its name and where it is. */
@@ -244,7 +244,7 @@ export class Blocks {
   private readonly entries = new Map<string, Entry>()
   /** Texts being written whose item or attachment is gone (or is another file now): out of `entries`, so the name is free for the new one; on the page until the person closes them. */
   private readonly lost = new Set<Entry>()
-  /** Where the texts whose item is gone are; only while there is one. */
+  /** Where the texts whose item is gone are, when the pane keeps no box; only while there is one. */
   private goneBox: HTMLElement | undefined
   private disposed = false
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
@@ -410,10 +410,10 @@ export class Blocks {
   }
 
   private boxOfGone(): HTMLElement {
+    if (this.p.boxOfGone) return this.p.boxOfGone()
     if (!this.goneBox) {
       this.goneBox = make('div', 'is-left')
-      if (this.p.placeGone) this.p.placeGone(this.goneBox)
-      else this.p.root.prepend(this.goneBox)
+      this.p.root.prepend(this.goneBox)
     }
     return this.goneBox
   }
@@ -437,7 +437,7 @@ export class Blocks {
     if (!kept) e.edit!.focus()
   }
 
-  /** "Fechar" on a text left behind: off the page, nothing sent. */
+  /** "Fechar" on a text left behind: off the page, nothing sent. A box the pane keeps is the pane's to take away. */
   dismiss(element: HTMLElement): void {
     for (const e of this.lost) if (e.el.contains(element)) { this.lost.delete(e); this.drop(e) }
     if (this.goneBox && this.goneBox.firstElementChild === null) { this.goneBox.remove(); this.goneBox = undefined }

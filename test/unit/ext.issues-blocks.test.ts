@@ -397,6 +397,27 @@ describe('what is being written in the block of an item that is taken out of the
     await t.show(true)
     assert.deepEqual([t.left(), t.shown(e), t.typing(e), e.focused], [[gone('Qual cor?')], true, false, 1])
   })
+
+  test('a block\'s text and a field\'s text share the one box; each "Fechar" takes its own, and the box goes with the last', async () => {
+    const t = await tab(every())
+    const { q, y } = idsOf(t.scene)
+    const e = await t.write(y, 'meu trecho')
+    const resolve = t.row(q)!.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'resolve')
+    await t.press(resolve)
+    const input = t.el.querySelectorAll('.is-fd').find((f) => f.dataset.fk === `a:${q}`)!.querySelector('.is-in')!
+    input.value = 'minha resposta'
+    page.activeElement = nowhere
+    await t.emit(out(t.scene, y))
+    await t.emit(out(t.scene, q))
+    assert.equal(t.el.querySelectorAll('.is-left').length, 1, 'one box')
+    assert.deepEqual(t.left().sort(), [gone('Comprar tinta'), gone('Qual cor?')].sort())
+    const field = t.el.querySelector('.is-fl')!
+    assert.equal(field.querySelector('textarea.is-in')!.value, 'minha resposta')
+    await t.press(field.querySelector('.is-blk-shut')!)
+    assert.deepEqual([t.el.querySelectorAll('.is-left').length, t.el.querySelectorAll('.is-fl').length, e.live], [1, 0, true], 'the block\'s text stays')
+    await t.press(t.shut())
+    assert.deepEqual([t.el.querySelectorAll('.is-left').length, e.live, t.state.asked.length], [0, false, 0])
+  })
 })
 
 describe('what is being written when the row leaves the page and the item stays', () => {

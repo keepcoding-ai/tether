@@ -9,6 +9,9 @@ import { NO_DAEMON } from '../../app/shared/api.ts'
 import { addDeliverables, askQuestion, deliver, resolveQuestion } from '../../extensions/issues/item-rules.ts'
 import { ANA, ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
+// The fake DOM has no caret: a textarea's own setSelectionRange, just enough to read where it was put.
+Object.assign(FNode.prototype, { setSelectionRange(this: { selectionStart?: number; selectionEnd?: number }, a: number, b: number) { this.selectionStart = a; this.selectionEnd = b } })
+
 const qid = (s: Scene, n = 0): string => s.items.questions[n]!.id
 const yid = (s: Scene, n = 0): string => s.items.yours[n]!.id
 
@@ -759,16 +762,61 @@ describe('someone else resolved it while the person wrote', () => {
     assert.equal(r.el.querySelectorAll('.is-ne').length, 0)
   })
 
-  test('the item removed meanwhile: the text goes to the header\'s line', async () => {
+})
+
+describe('the text of a field whose item is taken out of the issue', () => {
+  const gone = (words: string): string => `“${words}” foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.`
+  const kinds: [string, (r: ActsRig, s: Scene) => string, string][] = [
+    ['an answer', (r, s) => { const id = qid(s, 1); act(r.row(id), 'resolve').fire('click'); return id }, 'Quantos andares?'],
+    ['a return note', (r) => { act(r.row('d4'), 'return').fire('click'); return 'd4' }, 'Planta lida'],
+    ['the text of one of hers', (r, s) => { const id = yid(s); r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); r.menuRow('issues.edit').run(); return id }, 'um'],
+  ]
+  for (const [name, open, words] of kinds) {
+    test(`${name}: it lands in a field of its own under the header, with the focus and the cursor; a later header note leaves it; "Fechar" takes it away`, async () => {
+      const scene = busyScene()
+      const r = await setupActs(scene)
+      const id = open(r, scene)
+      const input = r.input(id) as FNode & { selectionStart?: number; selectionEnd?: number }
+      r.push(id, 'meu texto com mudança')
+      input.focus(); input.selectionStart = 3; input.selectionEnd = 8
+      r.daemon.emit(scene.item({ ids: [id], remove: true }))
+      await tick()
+      assert.ok(r.field(id) === undefined, 'the field of the row is not there')
+      const box = r.el.querySelectorAll('.is-left')
+      assert.equal(box.length, 1)
+      const kept = box[0]!.querySelectorAll('.is-fl')
+      assert.equal(kept.length, 1)
+      const text = kept[0]!.querySelector('textarea.is-in') as (FNode & { selectionStart?: number; selectionEnd?: number }) | null
+      assert.ok(text, 'a field holds the text')
+      assert.deepEqual([text.value, text.readOnly, kept[0]!.querySelector('.is-blk-gone-t')!.textContent], ['meu texto com mudança', false, gone(words)])
+      assert.deepEqual([doc.activeElement === text, text.selectionStart, text.selectionEnd], [true, 3, 8], 'the focus and the cursor went with it')
+      assert.equal(r.el.querySelector('.is-anote')!.textContent.includes('meu texto'), false, 'not in the header\'s line')
+      r.daemon.handler = () => { throw refusal('bad-state', 'a issue já está fechada') }
+      r.picked.push({ value: 'x' })
+      more(r)
+      r.menuRow('issues.rename').run()
+      await tick()
+      assert.match(r.el.querySelector('.is-anote')!.textContent, /já está fechada/)
+      assert.deepEqual([r.el.querySelectorAll('.is-fl').length, text.value], [1, 'meu texto com mudança'], 'a header note does not take it')
+      const calls = r.daemon.calls.length
+      kept[0]!.querySelector('.is-blk-shut')!.fire('click')
+      assert.deepEqual([r.el.querySelectorAll('.is-left').length, r.el.querySelectorAll('.is-fl').length, r.daemon.calls.length], [0, 0, calls], '"Fechar": gone, nothing sent')
+    })
+  }
+
+  test('a field without focus keeps the text too, and the focus is not taken; an untouched one leaves nothing', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
-    const y1 = yid(scene)
-    r.row(y1).fire('contextmenu', { clientX: 1, clientY: 1 })
-    r.menuRow('issues.edit').run()
+    const y1 = yid(scene), y2 = yid(scene, 1)
+    for (const id of [y1, y2]) { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); r.menuRow('issues.edit').run() }
     r.push(y1, 'um com mudança')
-    r.daemon.emit(scene.item({ ids: [y1], remove: true }))
-    assert.ok(r.field(y1) === undefined, 'it is not there')
-    assert.match(r.el.querySelector('.is-anote')!.textContent, /saiu da issue.*“um com mudança”/)
+    r.row(qid(scene)).focus()
+    r.daemon.emit(scene.item({ ids: [y1, y2], remove: true }))
+    await tick()
+    const kept = r.el.querySelectorAll('.is-fl')
+    assert.equal(kept.length, 1, 'only the changed one')
+    assert.equal(kept[0]!.querySelector('textarea.is-in')!.value, 'um com mudança')
+    assert.ok(doc.activeElement === r.row(qid(scene)), 'the focus stays where it was')
   })
 })
 
