@@ -12,6 +12,8 @@ import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules
 import { viewOf } from '../../extensions/issues/renderer/flip-rules.ts'
 import { issueTab, issueTabView, TabWatch } from '../../extensions/issues/renderer/tabs.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
+import { setRules } from '../../extensions/issues/workflow-rules.ts'
+import { readFileSync } from 'node:fs'
 import type { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
 
@@ -491,5 +493,73 @@ describe('the tab strip', () => {
     const tab = issueTab({ summary: () => ({ withYou: 3 }) as never, view: (params) => viewOf(params), watch: (id, f) => watch.watch(id, f), close: () => {} })
     assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: {} }).marks?.length, 1)
     assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: { view: 'channel' } }).icon, 'chats-circle')
+  })
+})
+
+describe('the second column', () => {
+  // The column is CSS on a wide tab and the one column on a narrow one: both read the same order of the elements.
+  const secsOf = (r: Rig): FNode => (r.pane.element as unknown as FNode).querySelector('.is-secs')!
+  const keyOf = (e: FNode): string => (e.classList.contains('is-side') ? 'side' : e.dataset.sec ?? e.className)
+  const full = (o: { yours?: boolean; rules?: boolean; files?: boolean } = {}): Scene => {
+    // Enough items for the full form even without the workflow and the attachments.
+    const scene = new Scene('a\nb\nc\nd\ne\nf\ng')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }, { text: 'Orçamento', how: 'leia' }], s))
+    if (o.yours !== false) for (const t of ['um', 'dois']) scene.item({ add: { section: 'yours', text: t } })
+    if (o.rules !== false) scene.act((d, s) => setRules(d, ['Toda planta tem escala', 'Medir duas vezes'], s, { said: 'Regras' }))
+    if (o.files !== false) scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    return scene
+  }
+
+  test('wide: the first column has needs, deliveries and plan; the second has yours, the workflow and the attachments, in this order', async () => {
+    const r = await setup(full(), { opened: [] })
+    assert.equal(r.pane.snapshot().light, false)
+    const secs = secsOf(r)
+    assert.ok(secs.classList.contains('two'))
+    // The vision on top, over both columns, as it was.
+    assert.deepEqual(secs.children.filter((e) => !e.hidden).map(keyOf), ['vision', 'needs', 'deliv', 'plan', 'side'])
+    const side = secs.querySelector('.is-side')!
+    assert.deepEqual(side.children.map(keyOf), ['yours', 'workflow', 'files'])
+    assert.deepEqual(side.children.map((e) => e.hidden === true), [false, false, false])
+    // The workflow and the attachments are no longer under the list, out of the column.
+    assert.equal((r.pane.element as unknown as FNode).children.some((e) => e.classList.contains('is-fs')), false)
+  })
+
+  test('narrow: one column in the same order (needs, deliveries, plan, yours, workflow, attachments)', async () => {
+    const r = await setup(full(), { opened: [] })
+    const order = secsOf(r).all().filter((e) => e.matches('.is-sec') || e.matches('.is-fs')).map(keyOf)
+    assert.deepEqual(order, ['vision', 'needs', 'deliv', 'plan', 'yours', 'workflow', 'files'])
+  })
+
+  test('any of the three makes the column: the attachments alone, the workflow alone; none of them, no column', async () => {
+    const files = await setup(full({ yours: false, rules: false }), { opened: [] })
+    assert.equal(files.pane.snapshot().light, false)
+    assert.ok(secsOf(files).classList.contains('two'))
+    assert.deepEqual(secsOf(files).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['files'])
+    const rules = await setup(full({ yours: false, files: false }))
+    assert.ok(secsOf(rules).classList.contains('two'))
+    assert.deepEqual(secsOf(rules).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['workflow'])
+    const none = await setup(full({ yours: false, rules: false, files: false }), { opened: [] })
+    assert.equal(secsOf(none).classList.contains('two'), false)
+    assert.equal(secsOf(none).querySelector('.is-side')!.hidden, true)
+  })
+
+  test('the light form has no second column, even with attachments; the workflow and the attachments stay after the list', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    const r = await setup(scene, { opened: [] })
+    assert.equal(r.pane.snapshot().light, true)
+    assert.equal(secsOf(r).classList.contains('two'), false)
+    assert.equal(secsOf(r).children.at(-1)!.classList.contains('is-side'), true)
+  })
+
+  test('the CSS: on a wide tab the column (and not only "Suas tarefas") goes to the second track; narrow, it is no box of its own', () => {
+    const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+    assert.match(css, /^\.is-side \{ display: contents; \}/m)
+    const wide = css.slice(css.indexOf('@container pane (min-width: 860px)'))
+    assert.match(wide, /\.is-secs\.two > \.is-side \{[^}]*grid-column: 2;/)
+    assert.match(wide, /\.is-secs\.two\.has-vision > \.is-side \{ grid-row: 2/)
+    assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
   })
 })

@@ -111,6 +111,14 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 2px 0 22px; }
 .is-sec { grid-column: 1; min-width: 0; border-bottom: 1px solid var(--border); }
 .is-sec:last-child { border-bottom: 0; }
+/* The second column (on a wide tab): "Suas tarefas", the workflow and the attachments. Narrow, its sections stand in the one column, in that order. */
+.is-side { display: contents; }
+.is-secs > .is-sec:has(+ .is-side[hidden]) { border-bottom: 0; }
+.is-side > .is-sec.yours { border-bottom: 0; }
+/* Narrow, the space at the foot of the list stays between the list and the side sections, and the line is theirs. */
+.is-secs:not(.light) > .is-sec:has(+ .is-side:not([hidden]) > .is-fs:first-child) { border-bottom: 0; }
+.is-secs:not(.light):has(> .is-side > .is-fs:not([hidden])) { padding-bottom: 0; }
+.is-secs:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 22px; }
 .is-shd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-pane .is-sh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-sh:hover { background: var(--bg-hover); }
@@ -220,6 +228,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light .is-sec { border-bottom: 0; }
 .is-secs.light .is-sb { padding: 0; }
 .is-secs.light .is-sec + .is-sec { margin-top: 3px; }
+.is-secs.light .is-sec + .is-side > .is-sec.yours { margin-top: 3px; }
+/* Light, the side sections keep the edges and the space they had under the list. */
+.is-secs.light > .is-side > .is-fs { margin: 0 -8px 0 -10px; }
+.is-secs.light:has(> .is-side > .is-fs:not([hidden])) { padding-bottom: 0; }
+.is-secs.light > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 20px; }
 .is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
 .is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }
 .is-secs.light .is-p { display: inline; margin-left: 6px; }
@@ -335,10 +348,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @container pane (min-width: 860px) {
   .is-secs.two { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); min-height: 100%; padding: 0; }
   .is-secs.two > .is-sec:nth-last-child(2) { border-bottom: 0; }
-  .is-secs.two > .is-sec.yours { grid-column: 2; grid-row: 1 / span 4; border-bottom: 0; border-left: 1px solid var(--border); padding: 2px 0 22px; }
+  .is-secs.two > .is-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; grid-column: 2; grid-row: 1 / span 4; border-left: 1px solid var(--border); padding: 2px 0 22px; }
+  .is-secs.two > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ *) { border-top: 0; }
+  .is-secs.two:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 0; }
   /* The vision takes the first row, which keeps its own height when the columns stretch. */
   .is-secs.two.has-vision { grid-template-rows: max-content; }
-  .is-secs.two.has-vision > .is-sec.yours { grid-row: 2 / span 4; }
+  .is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }
   .is-secs.two.has-vision > .is-sec.vision { border-bottom: 1px solid var(--border); }
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
   .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }

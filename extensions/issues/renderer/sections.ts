@@ -95,6 +95,9 @@ export interface SectionsOptions {
   onRow?(row: PlanRowHook): void
   /** The file of a waiting delivery, opened as its attachment row opens it (`how`: the gesture's); absent, the row shows no file. `mac`: Cmd is the link key. */
   file?: { mac: boolean; open(name: string, how: LinkHow): void }
+  /** The sections that are not the list's (the workflow, the attachments, `.is-fs`), in order: on a wide tab they go to the second column,
+   *  under "Suas tarefas"; on a narrow one, after it. Their own clicks, keys and focus stay theirs. */
+  side?(): readonly (HTMLElement | undefined)[]
 }
 
 interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
@@ -179,6 +182,9 @@ export function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void 
   })
 }
 
+/** A target inside a side section (`.is-fs`): the workflow's and the attachments' own. */
+const inSide = (t: EventTarget | Element | null): boolean => (t as HTMLElement | null)?.closest?.('.is-fs') != null
+
 /** The vision as the way to an item finds it: its topics are rows of the list, in no group. */
 const VISION: SectionView = { key: 'vision', title: SECTION_TITLE.vision, groups: [] }
 const NONE: ReadonlyMap<string, HeldView> = new Map()
@@ -212,6 +218,9 @@ export class Sections implements SectionsPort {
   /** The attachments the deliverables were drawn with. */
   private files: IssueDocument['attachments']
   private readonly empty = make('p', 'is-empty')
+  /** The second column: "Suas tarefas" and then the side sections (`side`). */
+  private readonly sideEl = make('div', 'is-side')
+  private yoursEl: HTMLElement | undefined
   private disposed = false
   private steadying = false
   private readonly handlers: [string, (e: Event) => void][]
@@ -231,6 +240,8 @@ export class Sections implements SectionsPort {
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
       ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
     ]
+    // A side section (workflow, attachments) takes its own events: the list does not read them as its rows'.
+    this.handlers = this.handlers.map(([type, on]): [string, (e: Event) => void] => [type, (e) => { if (!inSide(e.target)) on(e) }])
     for (const [type, on] of this.handlers) options.root.addEventListener(type, on)
     for (const [name, url] of markVars()) options.root.style.setProperty(name, url)
   }
@@ -412,7 +423,7 @@ export class Sections implements SectionsPort {
     if (this.form !== layout.light) { this.form = layout.light; dirty = 'all' }
     const { root } = this.o
     // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
-    const focused = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
+    const focused = root.contains(document.activeElement) && !inSide(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
     const waited = focused !== undefined && this.waits(focused)
     const near = focused === undefined ? [] : this.neighbours(focused)
     const stop = this.active === undefined ? [] : this.neighbours(this.active)
@@ -425,12 +436,12 @@ export class Sections implements SectionsPort {
     const seen = new Set<string>()
     const order: string[] = []
     root.classList.toggle('light', layout.light)
-    root.classList.toggle('two', !layout.light && layout.sections.some((s) => s.key === 'yours'))
 
     const writing = this.o.writing?.() ?? []
     const pinned = (id: string): boolean => writing.includes(id) || (this.o.acts?.pinned(id) ?? false)
 
     const els: HTMLElement[] = []
+    let yours: HTMLElement | undefined
     const keep = new Set<SectionKey>()
     const { vision } = this.o
     const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light }) ?? false
@@ -471,7 +482,8 @@ export class Sections implements SectionsPort {
         }
         place(sec.body, nodes)
       }
-      els.push(sec.el)
+      if (section.key === 'yours') yours = sec.el
+      else els.push(sec.el)
     }
     for (const [key, sec] of [...this.secs]) {
       if (keep.has(key)) continue
@@ -482,7 +494,9 @@ export class Sections implements SectionsPort {
     this.empty.textContent = layout.empty?.line ?? ''
     const form = this.o.acts?.born?.(layout.empty)
     this.empty.classList.toggle('with-form', form !== undefined)
-    place(root, layout.empty !== undefined ? [...els, this.empty, ...(form ? [form] : [])] : els)
+    this.yoursEl = yours
+    this.placeSide()
+    place(root, [...els, ...(layout.empty !== undefined ? [this.empty, ...(form ? [form] : [])] : []), this.sideEl])
     this.order = order
     // The row that held the keyboard is gone: a neighbour takes it, where the page is; she may be reading somewhere else.
     if (focused !== undefined && !seen.has(focused)) {
@@ -492,6 +506,22 @@ export class Sections implements SectionsPort {
     }
     if (this.active === undefined || !this.rows.has(this.active)) this.active = this.nearest(stop, false)
     this.stopAt(this.active ?? order[0])
+  }
+
+  /** The second column again (a side section came, went or showed): "Suas tarefas", then the side sections. Cheap: no row is looked at. */
+  side(): void {
+    if (this.disposed || !this.last) return
+    this.placeSide()
+    if (!this.o.root.contains(this.sideEl)) this.o.root.append(this.sideEl)
+  }
+
+  /** The column exists, on a wide tab and out of the light form, when any of its three is there to be seen. */
+  private placeSide(): void {
+    const extra = (this.o.side?.() ?? []).filter((e): e is HTMLElement => e !== undefined)
+    place(this.sideEl, [...(this.yoursEl ? [this.yoursEl] : []), ...extra])
+    const filled = this.yoursEl !== undefined || extra.some((e) => !e.hidden)
+    this.sideEl.hidden = !filled
+    this.o.root.classList.toggle('two', this.form === false && filled)
   }
 
   private sec(key: SectionKey): Sec {

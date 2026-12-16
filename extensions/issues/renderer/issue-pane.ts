@@ -418,6 +418,8 @@ export class IssuePane {
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
       // A waiting delivery's file opens as its row in "Anexos" opens it.
       ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
+      // The workflow and the attachments go under "Suas tarefas": its column on a wide tab, after it on a narrow one.
+      side: () => [this.wf?.element, this.attach?.element],
     })
     acts.attach(this.sections)
     const paneId = p.api.id
@@ -696,6 +698,7 @@ export class IssuePane {
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
       this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
+      this.sections?.side()
       this.acts?.sync(doc)
     }
   }
@@ -1053,7 +1056,6 @@ export class IssuePane {
       folded: () => this.folds['s:files'] ?? false,
       toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold() },
     })
-    this.element.append(this.attach.element)
     // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
     const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
     this.subs.push({ dispose: untrack })
@@ -1101,14 +1103,13 @@ export class IssuePane {
       now: () => h.now(),
       folded: () => this.folds['s:workflow'] ?? false,
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
-      ended: () => { this.settleForm() },
+      ended: () => { this.sections?.side(); this.settleForm() },
       save: (text) => this.wfActs!.write(text),
       changedBy: async () => wfTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       say: (text) => { this.paintHeadNote(text) },
       openModel: (id) => { h.workflows?.open(id) },
     })
     this.wf = wf
-    this.secs.after(wf.element)
     return wf
   }
 
@@ -1119,7 +1120,10 @@ export class IssuePane {
     if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep() }
     const wf = this.wf ?? this.makeWorkflow()
     wf.update(doc)
+    // In its place before the field takes the focus; the column is looked at again once it shows.
+    this.sections?.side()
     wf.write()
+    this.sections?.side()
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
