@@ -6,7 +6,7 @@ import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
+  filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -300,6 +300,21 @@ test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is alr
   assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
   assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
   assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
+})
+
+test('the ⋯ kinds of "Filtrar": one value is one row that says its kind, with the kind\'s icon; two or more stay a submenu', () => {
+  const row = (v: string, count: number, on = false): FilterRow => ({ k: 'tag', v, label: v, count, on })
+  const one = filterEntryOf('tag', 'tag', 'Por tag', [row('obra', 1)])
+  assert.equal(one.shape, 'row')
+  assert.equal(one.label, 'Por tag: obra (1)')
+  assert.equal(one.icon, 'tag')
+  if (one.shape === 'row') assert.equal(one.row.v, 'obra')
+  const many = filterEntryOf('tag', 'tag', 'Por tag', [row('obra', 1), row('x', 2)])
+  assert.equal(many.shape, 'submenu')
+  assert.equal(many.label, 'Por tag')
+  assert.equal(many.icon, 'tag')
+  if (many.shape === 'submenu') assert.deepEqual(many.rows.map((r) => r.v), ['obra', 'x'])
+  assert.equal(filterEntryOf('owner', 'robot', 'Por dono', []).shape, 'submenu', 'none stays the disabled submenu')
 })
 
 test('without the chips: how many pass the search alone, so the empty search can offer them', () => {
