@@ -848,6 +848,8 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .empty-desk-icon { color: var(--fg-dim); opacity: .5; }
 .empty-desk-icon svg { width: 36px; height: 36px; }
 .empty-desk-title { margin: 0; font-size: 14px; color: var(--fg-dim); }
+/* A line under the title, when a desk's own empty state says more (the agent desk's). */
+.empty-desk-sub { margin: 0; font-size: 12px; color: var(--fg-dim); }
 .empty-desk-hint { margin: 0; font-size: 12px; color: var(--fg-dim); opacity: .8; }
 .empty-desk-action { margin-top: 4px; padding: 2px 6px; background: none; border: 0; font: 12px var(--ui); color: var(--fg-dim); text-decoration: underline; cursor: pointer; }
 .empty-desk-action:hover { color: var(--fg); }

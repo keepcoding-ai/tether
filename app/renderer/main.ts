@@ -80,7 +80,7 @@ import { endedLabel, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
-import { emptyDeskView, renderEmptyDeskView } from './empty-desk-view.ts'
+import { emptyDeskView, renderEmptyDeskView, setOwnEmptyState } from './empty-desk-view.ts'
 import { popupEscCloses, type PopupEscInput } from './special-desk-rules.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
 import { BRAND } from '../shared/brand.ts'
@@ -329,6 +329,8 @@ const statusRegistry = new StatusRegistry()
 const systemDeskRegistry = new SystemDeskRegistry()
 /** The empty state an extension drew for its system desk (`systemDesks.setEmptyState`), by desk id. */
 const systemDeskEmpty = new Map<string, () => HTMLElement>()
+/** Draws a mounted desk's empty frames again (its own empty state came or went after the desk was born); none before setupDock. */
+const repaintEmptyDesk = (deskId: string): void => { (desks as DeskSet | undefined)?.desk(deskId)?.repaintEmpty() }
 /** The "new tab" an extension gave its system desk's "+" and Ctrl+Shift+T (`systemDesks.setNewTab`), by desk id. */
 const systemDeskNewTab = new Map<string, () => void>()
 /** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
@@ -7765,8 +7767,7 @@ function activateRendererExtensions(): void {
           setIcon: (deskId, glyph) => desks.setPopupIcon(deskId, glyph),
           setEmptyState: (deskId, draw) => {
             if (!desks.isAgent(deskId)) throw new Error(`não é uma mesa de agente: ${deskId}`)
-            systemDeskEmpty.set(deskId, draw)
-            return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+            return add(toDisposable(setOwnEmptyState(systemDeskEmpty, deskId, draw, repaintEmptyDesk)))
           },
           mount: element => {
             $('agent-desk-slot').append(element)
@@ -8006,8 +8007,7 @@ function activateRendererExtensions(): void {
         toggle: deskId => { ownSystemDesk(deskId); desks.toggleSystem(deskId) },
         setEmptyState: (deskId, draw) => {
           ownSystemDesk(deskId)
-          systemDeskEmpty.set(deskId, draw)
-          return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+          return add(toDisposable(setOwnEmptyState(systemDeskEmpty, deskId, draw, repaintEmptyDesk)))
         },
         setNewTab: (deskId, run) => {
           ownSystemDesk(deskId)
