@@ -17,8 +17,6 @@ import { agentRegistry } from './registry.ts'
 export interface HostSources {
   settings(home: string): Record<string, unknown>
   profiles(home: string): Profile[]
-  /** The derived agents (<home>/agents.json, src/agents/derived.ts). */
-  derivedAgents?(home: string): DerivedAgent[]
 }
 let sources: HostSources | undefined
 
@@ -62,6 +60,10 @@ export function contributedTraceSources(): ReadonlyArray<TraceSource> {
 }
 
 let derived: DerivedAgentSet | undefined
+let derivedSource: ((home: string) => DerivedAgent[]) | undefined
+
+/** Where the lazy load reads the derived agents (the CLI: derived-load-sync.ts); none = they come only through syncDerivedAgents. */
+export function setDerivedAgentsSource(source: ((home: string) => DerivedAgent[]) | undefined): void { derivedSource = source }
 
 /**
  * Registers the derived agents of the home (after the extensions' agents: the lists keep that order) and keeps them in step
@@ -71,7 +73,8 @@ export function syncDerivedAgents(agents?: readonly DerivedAgent[]): void {
   // A list given before the first read: the lazy load (which reads the file) runs first, so it cannot undo this list after.
   if (agents) agentRegistry.names()
   derived ??= new DerivedAgentSet(agentRegistry)
-  derived.apply(agents ?? sources?.derivedAgents?.(tetherHome()) ?? [])
+  if (agents) derived.apply(agents)
+  else if (derivedSource) derived.apply(derivedSource(tetherHome()))
 }
 
 agentRegistry.setLoader(() => {

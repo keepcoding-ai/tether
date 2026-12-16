@@ -37,6 +37,7 @@ import { cmdUsage } from './usage.ts'
 import { cmdTrace } from './trace.ts'
 import { contributedTraceSources } from '../agents/load.ts'
 import '../agents/load-sync.ts'
+import '../agents/derived-load-sync.ts'
 import { connectWithCause, context, lastActivity, resolveSlot, SlotNotFound, statesFromStore, tryConnect, type Context } from './slots.ts'
 
 export const USAGE = `uso: tether <comando> [opções]

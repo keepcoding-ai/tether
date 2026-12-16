@@ -30,7 +30,7 @@ import { ProfileError, removeProfile, upsertProfile } from '../../src/core/profi
 import { readProfiles, writeProfiles } from '../../src/core/profile-sync.ts'
 import '../../src/agents/load-sync.ts'
 import { syncDerivedAgents } from '../../src/agents/load.ts'
-import { readDerivedAgents, writeDerivedAgents } from '../../src/agents/derived-sync.ts'
+import { loadDerivedAgents, storeDerivedAgents } from '../../src/agents/derived-file.ts'
 import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, type DerivedAgentInput } from '../../src/agents/derived.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
 import type { ProfileInput } from '../../src/core/profile.ts'
@@ -1377,22 +1377,26 @@ ipcMain.handle('profiles:delete', async (_e, profileId: string): Promise<Profile
 // <home>/agents.json (src/agents/derived.ts): main writes it, follows it in its own registry (it validates profiles while
 // tetherd is away) and asks tetherd to read it now, so the new agent is there when the next request names it.
 
+// At start, before the window asks: main's own registry knows them for what it validates while tetherd is away.
+void loadDerivedAgents(home).then((r) => syncDerivedAgents(r.agents), () => {})
+
 async function derivedAgentsChanged(agents: Parameters<typeof syncDerivedAgents>[0]): Promise<void> {
   syncDerivedAgents(agents)
   if (daemon) await request({ t: 'agents-reload' }).catch(() => { /* its watcher reads the file a moment later */ })
 }
 
-ipcMain.handle('derived-agents:list', (): DerivedAgentsList => {
-  const r = readDerivedAgents(home)
+ipcMain.handle('derived-agents:list', async (): Promise<DerivedAgentsList> => {
+  const r = await loadDerivedAgents(home)
+  syncDerivedAgents(r.agents)
   return { agents: r.agents, ...(r.problem ? { problem: r.problem } : {}) }
 })
 
 ipcMain.handle('derived-agents:save', async (_e, input: DerivedAgentInput): Promise<DerivedAgentSaved> => {
   try {
-    const current = readDerivedAgents(home).agents
+    const current = (await loadDerivedAgents(home)).agents
     const own = new Set(current.map((a) => a.id))
     const r = upsertDerivedAgent(current, input, agentRegistry.names().filter((n) => !own.has(n)))
-    writeDerivedAgents(home, r.agents)
+    await storeDerivedAgents(home, r.agents)
     await derivedAgentsChanged(r.agents)
     return { ok: true, agent: r.agent }
   } catch (e) {
@@ -1402,8 +1406,8 @@ ipcMain.handle('derived-agents:save', async (_e, input: DerivedAgentInput): Prom
 
 ipcMain.handle('derived-agents:delete', async (_e, id: string): Promise<DerivedAgentDeleted> => {
   try {
-    const agents = removeDerivedAgent(readDerivedAgents(home).agents, id)
-    writeDerivedAgents(home, agents)
+    const agents = removeDerivedAgent((await loadDerivedAgents(home)).agents, id)
+    await storeDerivedAgents(home, agents)
     await derivedAgentsChanged(agents)
     return { ok: true }
   } catch (e) {

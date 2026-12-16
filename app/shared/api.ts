@@ -3,7 +3,7 @@
 import type { AttentionState, MuteChoice } from './os-notify.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
-import type { DerivedAgent, DerivedAgentInput } from '../../src/agents/derived.ts'
+import type { DerivedAgent, DerivedAgentInput } from '../../src/agents/derived-data.ts'
 import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
