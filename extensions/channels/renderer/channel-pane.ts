@@ -1478,12 +1478,14 @@ export function createChannelViews(host: ChannelHost) {
     private paintReaders(seq: number): void {
       const e = this.msgs.querySelector<HTMLElement>(`:scope > .ch-msg[data-seq="${seq}"]`)
       if (!e) return
-      const old = e.querySelector<HTMLElement>(':scope > .ch-readers')
+      const foot = e.querySelector<HTMLElement>(':scope > .ch-mfoot')
+      if (!foot) return
+      const old = foot.querySelector<HTMLElement>(':scope > .ch-readers')
       const line = lineAt(this.timeline.lines, seq)
       const next = line ? this.readersEl(seq, line.from.id) : undefined
       if (old && next) old.replaceWith(next)
       else if (old) old.remove()
-      else if (next) e.append(next)
+      else if (next) foot.append(next)
     }
 
     // ---------- pinned speeches ----------
@@ -3744,8 +3746,12 @@ export function createChannelViews(host: ChannelHost) {
       e.append(more)
       const rx = this.rxEl(r.seq)
       if (rx) e.append(rx)
+      // The foot is the speech's last line, always there (its room is reserved): the hover bar sits in its slot, the readers at its right.
+      const foot = el('div', 'ch-mfoot')
+      foot.append(el('span', 'ch-hbslot'))
       const rd = this.readersEl(r.seq, r.authorId)
-      if (rd) e.append(rd)
+      if (rd) foot.append(rd)
+      e.append(foot)
       this.nameMsg(e, r.seq)
       return e
     }
@@ -3886,7 +3892,7 @@ export function createChannelViews(host: ChannelHost) {
       const next = this.rxEl(seq)
       if (old && next) old.replaceWith(next)
       else if (old) old.remove()
-      else if (next) e.insertBefore(next, e.querySelector(':scope > .ch-readers') ?? (this.hb.parentElement === e ? this.hb : null))
+      else if (next) e.insertBefore(next, e.querySelector(':scope > .ch-mfoot'))
       if (heldKey !== undefined) (next?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) ?? e).focus({ preventScroll: true })
       this.nameMsg(e, seq)
       this.syncBar()
@@ -3957,7 +3963,9 @@ export function createChannelViews(host: ChannelHost) {
       this.hb.dataset.seq = msg.dataset.seq ?? ''
       // Drawn for the speech before it moves there: the bar is still in place, so what it measures is not dirty.
       this.syncBar(true)
-      if (this.hb.parentElement !== msg) msg.append(this.hb)
+      const slot = msg.querySelector<HTMLElement>(':scope > .ch-mfoot')?.querySelector<HTMLElement>(':scope > .ch-hbslot')
+      if (!slot) { this.hb.remove(); return }
+      if (this.hb.parentElement !== slot) slot.append(this.hb)
     }
 
     /** The bar is drawn again when the speech under it, or what the person gave on it, or its pin or its amend, is not what it was drawn for. */
