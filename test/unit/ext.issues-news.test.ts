@@ -135,3 +135,14 @@ test('hasNews: an issue-only change by the person is no news; by an agent it is'
   assert.equal(hasNews({ updated: '2026-12-11', updatedBy: 'a1' }, seen, 'user'), true)
   assert.equal(hasNews({ updated: '2026-12-11' }, seen, 'user'), true)
 })
+
+test('news rules: attachments are items keyed apart; flashArrivals takes the new ones of this list only', async () => {
+  const { itemsWithNews, newsItemsOf, flashArrivals, newsMoves } = await import('../../extensions/issues/renderer/news-rules.ts')
+  const doc = { questions: [], plan: [], yours: [], deliverables: [], attachments: [{ name: 'a.md', size: 1, at: '2026-12-02', by: 'a1' }, { name: 'b.md', size: 1, at: '2026-12-02', by: 'user' }, { name: 'c.md', size: 1, at: '2026-12-02' }] }
+  assert.deepEqual(newsItemsOf(doc).map((i) => i.id), ['file:a.md', 'file:b.md', 'file:c.md'])
+  assert.deepEqual([...itemsWithNews(newsItemsOf(doc), { at: '2026-12-01', items: {} }, 'user')], ['file:a.md', 'file:c.md'])
+  const flash = new Set(['x'])
+  flashArrivals(flash, new Set(['q1']), new Set(['q1', 'q2', 'p1']), (id) => id[0] === 'q')
+  assert.deepEqual([...flash], ['q2'])
+  assert.deepEqual(newsMoves(new Set(['a', 'b']), new Set(['b', 'c'])).sort(), ['a', 'c'])
+})

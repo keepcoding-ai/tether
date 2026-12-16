@@ -20,9 +20,11 @@ import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
 import { OUTSIDE_VISION } from '../words.ts'
-import { countNews, newsWord, sameNews } from './news-rules.ts'
+import { countNews, flashArrivals, newsMoves, newsWord, sameNews } from './news-rules.ts'
 
 const NO_NEWS: ReadonlySet<string> = new Set()
+/** A row of these sections: not the plan's ("p…") and not a file ("file:…"). */
+const ownRow = (id: string): boolean => id[0] !== 'p' && !id.startsWith('file:')
 
 /** What the sections ask of the plan's accordion. */
 export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'> & { shown?(): readonly string[] }
@@ -213,6 +215,8 @@ export class Sections implements SectionsPort {
   private folds: SectionFolds
   private visible: boolean
   private news: ReadonlySet<string> = NO_NEWS
+  /** The ids that just came into the news while the rows were on show: they flash once (the rule is news-rules `flashArrivals`, the plan's too). */
+  private readonly flash = new Set<string>()
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -244,7 +248,7 @@ export class Sections implements SectionsPort {
       // The middle button on a delivery's file (a click event never comes of it).
       ['auxclick', (e) => { if ((e as MouseEvent).button === 1) this.fileGesture(e as MouseEvent) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
-      ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
+      ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } else if (t.classList.contains('flash')) t.classList.remove('flash') }],
     ]
     // A side section (workflow, attachments) takes its own events: the list does not read them as its rows'.
     this.handlers = this.handlers.map(([type, on]): [string, (e: Event) => void] => [type, (e) => { if (!inSide(e.target)) on(e) }])
@@ -271,7 +275,12 @@ export class Sections implements SectionsPort {
    */
   update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
     if (this.disposed) return
-    if (!sameNews(news, this.news)) { this.news = news; if (dirty !== 'all') dirty = new Set([...dirty, ...news]) }
+    if (!sameNews(news, this.news)) {
+      // The rows of the sections other than the plan (the plan has its own) and not the files; an id that left the news is drawn again to lose its ring.
+      if (this.last) flashArrivals(this.flash, this.news, news, ownRow)
+      if (dirty !== 'all') dirty = new Set([...dirty, ...newsMoves(this.news, news)])
+      this.news = news
+    }
     this.last = { doc, layout, walk }
     this.render(dirty)
   }
@@ -520,6 +529,7 @@ export class Sections implements SectionsPort {
     }
     if (this.active === undefined || !this.rows.has(this.active)) this.active = this.nearest(stop, false)
     this.stopAt(this.active ?? order[0])
+    this.flash.clear()
   }
 
   /** The second column again (a side section came, went or showed): "Suas tarefas", then the side sections. Cheap: no row is looked at. */
@@ -615,8 +625,10 @@ export class Sections implements SectionsPort {
     const view = held ? heldRow(own, held) : own
     if (row) row.held = held
     const light = this.last?.layout.light ?? false
+    const news = this.news.has(id)
+    const flashing = this.flash.delete(id)
     const sig = JSON.stringify([view, light])
-    if (row?.sig === sig) return row
+    if (row?.sig === sig) { this.paintNews(row.el, news, flashing); return row }
     if (!row) {
       const strip = this.o.strips.make(id)
       const el = make('div', 'is-it', strip)
@@ -627,7 +639,14 @@ export class Sections implements SectionsPort {
     }
     row.sig = sig
     this.fillRow(row, view, light)
+    this.paintNews(row.el, news, flashing)
     return row
+  }
+
+  /** The news ring, and the flash once when it arrived on show. */
+  private paintNews(el: HTMLElement, news: boolean, flashing: boolean): void {
+    el.classList.toggle('news', news)
+    if (flashing) el.classList.add('flash')
   }
 
   /**

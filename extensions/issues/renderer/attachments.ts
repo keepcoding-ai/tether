@@ -14,6 +14,7 @@ import { ATTACH_MAX_BYTES } from '../../efforts/paste-rules.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
+import { countNews, flashArrivals, newsWord, sameNews } from './news-rules.ts'
 import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, openAttachment, splitFiles, type PastedFile } from './block-rules.ts'
 import type { Blocks } from './blocks.ts'
 import type { IssuesClient } from './client.ts'
@@ -85,6 +86,10 @@ export class AttachSection {
   /** Names just attached: the first draw that has them brings the row into view. */
   private fresh = new Set<string>()
   private drawn: string | undefined
+  /** The news of the issue (`file:<name>` ids) and the rows that just gained it: they flash once, by the plan's rule. */
+  private news: ReadonlySet<string> = new Set()
+  private readonly flash = new Set<string>()
+  private newsKnown = false
   private disposed = false
   private readonly click = (e: Event): void => { this.onClick(e) }
   private readonly context = (e: Event): void => { this.onContext(e as MouseEvent) }
@@ -109,9 +114,26 @@ export class AttachSection {
     this.element.addEventListener('contextmenu', this.context)
     this.element.addEventListener('auxclick', this.aux)
     this.element.addEventListener('mousedown', this.down)
+    this.element.addEventListener('animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('flash')) t.classList.remove('flash') })
   }
 
   get names(): string[] { return this.list.map((a) => a.name) }
+
+  /** The ids (`file:<name>`) of the rows on show, unfolded: what is seen when the person looks. */
+  shown(): string[] {
+    if (this.p.folded()) return []
+    const { shown } = attachSplit(this.list.length, this.all)
+    return this.list.slice(0, shown).map((a) => attachmentItem(a.name))
+  }
+
+  /** The news of the issue as it is now. True when what this section says changed (the caller draws again with `refold`). The first one only sets the baseline: nothing flashes. */
+  setNews(news: ReadonlySet<string>): boolean {
+    if (sameNews(news, this.news)) { this.newsKnown = true; return false }
+    if (this.newsKnown) flashArrivals(this.flash, this.news, news, (id) => this.list.some((a) => attachmentItem(a.name) === id))
+    this.news = news
+    this.newsKnown = true
+    return true
+  }
 
   /** The list as the last reading has it. Drawn only when it differs from what is on show (and the caller calls this only while the tab is in sight). */
   update(list: readonly IssueAttachment[] | undefined): void {
@@ -128,12 +150,14 @@ export class AttachSection {
     const lines = this.list.map((a) => attachLine(a, this.p.now()))
     const marks = this.list.map((a) => (a.byName !== undefined && a.by ? this.p.markKey(a.by, a.byName) : ''))
     const open = this.list.map((a) => this.p.blocks?.elementOf(attachmentItem(a.name)))
-    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}|${this.list[i]!.block === true}|${open[i] !== undefined}`).join('\n')}|${orphans.map((o) => o.name).join('\n')}`
+    const ids = this.list.map((a) => attachmentItem(a.name))
+    const nw = ids.map((id) => this.news.has(id))
+    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}|${this.list[i]!.block === true}|${open[i] !== undefined}|${nw[i]}`).join('\n')}|${orphans.map((o) => o.name).join('\n')}`
     if (sig === this.drawn) return
     this.drawn = sig
     this.element.hidden = this.list.length === 0 && orphans.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)), ...(shut && countNews(ids, this.news) > 0 ? [make('span', 'is-nw', newsWord(countNews(ids, this.news)))] : []))
     this.body.hidden = shut
     const keep = new Set<string>()
     const nodes: HTMLElement[] = []
@@ -144,6 +168,8 @@ export class AttachSection {
       let r = this.rows.get(l.name)
       const rsig = `${l.sig}|${marks[i]}`
       if (!r || r.sig !== rsig) { r = { ...this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
+      r.el.classList.toggle('news', nw[i]!)
+      if (this.flash.has(attachmentItem(l.name))) r.el.classList.add('flash')
       nodes.push(r.el)
       if (open[i]) nodes.push(open[i])
     }
@@ -171,6 +197,7 @@ export class AttachSection {
       const r = this.rows.get(a.name)
       if (r) this.p.blocks?.decorate({ id: attachmentItem(a.name), element: r.el, actions: r.strip, block: a.block === true, mount: (node) => { r.el.after(node) } })
     }
+    this.flash.clear()
     if (shut) return
     for (const n of [...this.fresh]) {
       const el = this.rows.get(n)?.el
