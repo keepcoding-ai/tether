@@ -431,3 +431,25 @@ export const contextOf = (n: number): string => (n > 0 ? `${n} ${n === 1 ? 'espe
 
 /** "N à vista, M de fora" (`all`: the open issues there are). */
 export const outWords = (shown: number, all: number): string => `${shown} à vista, ${all - shown} de fora`
+
+// ---- keys of the list --------------------------------------------------------------------
+
+/** Only Shift may ride along: the pad never takes a key chorded with Ctrl, Alt or Meta. */
+export const plainKey = (m: { ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean => !m.ctrlKey && !m.altKey && !m.metaKey
+
+/** What a key does in the search field: down goes to the first row, Enter opens it, Backspace in an empty field takes the last chip off. */
+export type SearchKey = 'first-focus' | 'first-open' | 'chip-pop'
+export function searchKeyOf(key: string, empty: boolean, chips: number): SearchKey | undefined {
+  if (key === 'ArrowDown') return 'first-focus'
+  if (key === 'Enter') return 'first-open'
+  if (key === 'Backspace' && empty && chips > 0) return 'chip-pop'
+  return undefined
+}
+
+/** The "Agrupar por" radios as a radio group: left and right move to the neighbour (round the ring) and select it. */
+export function byStep(key: string, by: By): By | undefined {
+  const d = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0
+  if (d === 0) return undefined
+  const at = BYS.findIndex((b) => b[0] === by)
+  return BYS[(at + d + BYS.length) % BYS.length]![0]
+}

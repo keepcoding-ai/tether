@@ -1611,6 +1611,21 @@ export class IssuesPad implements PadView {
       if (this.mode !== 'list' && !typing) { e.preventDefault(); this.back(); return }
       return
     }
+    if (t === this.input && !e.isComposing && !e.defaultPrevented && plainKey(e)) {
+      const act = searchKeyOf(e.key, this.input.value === '', this.filters.length)
+      if (act === 'chip-pop') { e.preventDefault(); this.filters.pop(); this.filtersChanged(); return }
+      if (act) {
+        const at = this.list.items.findIndex((i) => i.kind === 'issue')
+        const first = this.list.items[at]
+        if (first?.kind === 'issue') { e.preventDefault(); if (act === 'first-focus') this.focusAt(this.list, at); else this.openIssue(first.id) }
+        return
+      }
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const radio = t.closest<HTMLElement>('.ip-by [role="radio"]')
+      const next = radio && !e.isComposing && plainKey(e) ? byStep(e.key, this.by) : undefined
+      if (next) { e.preventDefault(); this.setBy(next); this.byBar.querySelector<HTMLElement>(`[data-v="${next}"]`)?.focus(); return }
+    }
     if (e.defaultPrevented || typing || e.altKey || e.metaKey) return
     if (e.key === '/' && !e.ctrlKey) {
       e.preventDefault()
@@ -1624,6 +1639,10 @@ export class IssuesPad implements PadView {
     const id = row?.dataset.id
     if (!id) return
     if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); this.deps.openTab(id); return }
+    if (e.key.toLowerCase() === 'e' && plainKey(e) && this.mode === 'list') {
+      const fb = row!.querySelector<HTMLElement>('.ip-fb[data-file]')
+      if (fb && !fb.hidden) { e.preventDefault(); fb.click(); return }
+    }
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && this.mode === 'list') { e.preventDefault(); this.openResolve(id); return }
     if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); this.pickToggle(id); return }
     if (e.key.toLowerCase() === 'm' && !e.ctrlKey) {

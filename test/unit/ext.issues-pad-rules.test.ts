@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -308,4 +308,28 @@ test('without the chips: how many pass the search alone, so the empty search can
   assert.equal([a, b, c].filter((s) => passes(s, terms, [{ k: 'tag', v: 'z' }], names)).length, 0)
   assert.equal(withoutChips([a, b, c], terms, names), 2)
   assert.equal(withoutChips([c], terms, names), 0)
+})
+
+test('the search field keys: down, Enter, and Backspace only on an empty field with chips', () => {
+  assert.equal(searchKeyOf('ArrowDown', false, 0), 'first-focus')
+  assert.equal(searchKeyOf('Enter', false, 0), 'first-open')
+  assert.equal(searchKeyOf('Backspace', true, 2), 'chip-pop')
+  assert.equal(searchKeyOf('Backspace', false, 2), undefined)
+  assert.equal(searchKeyOf('Backspace', true, 0), undefined)
+  assert.equal(searchKeyOf('a', true, 1), undefined)
+})
+
+test('the "Agrupar por" radios step round the ring with left and right only', () => {
+  assert.equal(byStep('ArrowRight', 'moment'), 'desk')
+  assert.equal(byStep('ArrowRight', 'tag'), 'moment')
+  assert.equal(byStep('ArrowLeft', 'moment'), 'tag')
+  assert.equal(byStep('ArrowLeft', 'owner'), 'desk')
+  assert.equal(byStep('ArrowDown', 'moment'), undefined)
+})
+
+test('a chorded key is not the pad\'s: only Shift may ride along', () => {
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: false }), true)
+  assert.equal(plainKey({ ctrlKey: true, altKey: false, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: true, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: true }), false)
 })
