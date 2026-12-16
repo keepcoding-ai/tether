@@ -2,15 +2,25 @@
 // (app/shared/installed-extensions.ts), the sha256 of each file against it, and each extension's manifest. Nothing of an
 // extension runs here. One whose files cannot be used comes back `blocked`, with the reason and the manifest the registry gives;
 // one that cannot even be in the catalog is in `failed`. A start never fails for either. Asynchronous fs only (both are loops).
+// An entry linked to a folder (`link`) is read where it is, as it is now: its files are summed, not checked. Here too the one
+// move of the person's own folders (app/shared/user-ext.ts) into the registry, which Electron main runs before it reads it.
 import { createHash } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { productPaneIdentities } from '../../app/shared/ext-catalog.ts'
-import { manifestOf, problemsText, productClashes, registeredManifest } from '../../app/shared/ext-manifest.ts'
+import { EXTENSION_API, manifestOf, problemsText, productClashes, registeredManifest } from '../../app/shared/ext-manifest.ts'
+import { EXTENSION_STATE_KEY, stateOf } from '../../app/shared/ext-migrations.ts'
 import { HOST_FILE, type Blockable } from '../../app/shared/external-ext.ts'
-import { EXTENSIONS_DIR, INSTALLED_FILE, MANIFEST_FILE, parseInstalled, type ExtensionFailure, type InstalledEntry } from '../../app/shared/installed-extensions.ts'
+import {
+  EXTENSIONS_DIR, INSTALLED_FILE, isExternalId, isLinkPath, isPlainObject, LINK_DIGEST, MANIFEST_FILE, parseInstalled, readRegistry, registryText,
+  type ExtensionFailure, type InstalledEntry, type RegistryContent,
+} from '../../app/shared/installed-extensions.ts'
+import { discoverUserExtensions, readUserExtensionsSettings, USER_EXT_ENTRIES } from '../../app/shared/user-ext.ts'
+import { readExtensionsSettings, writeExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
+import type { Executor } from '../exec/executor.ts'
+import { isNetworkPath } from './extension-install.ts'
 
 export interface InstalledExtension extends Blockable {
   /** The real path of its folder; empty when it is blocked. */
@@ -20,6 +30,8 @@ export interface InstalledExtension extends Blockable {
   files: Readonly<Record<string, string>>
   /** The identity of the panes other builds of it declared and this one does not; absent when there is none. */
   former?: ExtensionManifest
+  /** The file of a linked folder that main imports for its main.js (main.ts, main.mjs or main.js); absent for a copied one. */
+  entry?: string
 }
 
 export interface InstalledExtensions {
@@ -42,7 +54,48 @@ export async function realFileIn(dir: string, file: string): Promise<string | un
 /** Whether the content of a file is the one that was installed. */
 export const isContent = (body: Uint8Array, sha256: string): boolean => createHash('sha256').update(body).digest('hex') === sha256
 
+const sha256Of = (body: Uint8Array): string => createHash('sha256').update(body).digest('hex')
+
+/**
+ * The manifest.json of a person's own folder with what the registry demands and it may lack (app/shared/user-ext.ts asked only
+ * id, version and displayName): it runs in main, made for this major of the API, and says what it uses.
+ */
+function linkedManifestData(data: unknown): unknown {
+  if (!isPlainObject(data)) return data
+  return {
+    ...data,
+    ...(data.hosts === undefined ? { hosts: ['main'] } : {}),
+    ...(data.engines === undefined ? { engines: { tether: `^${EXTENSION_API.major}.0` } } : {}),
+    ...(data.access === undefined ? { access: ['uma pasta sua deste computador, lida onde está'] } : {}),
+  }
+}
+
+const NETWORK_LINK = 'a pasta está na rede, e uma extensão só roda de uma pasta deste computador'
+
+/** A linked folder as it is now: its manifest and the file main imports, each summed; nothing is checked against the registry's sums. */
+async function readLinked(entry: InstalledEntry): Promise<InstalledExtension> {
+  const link = entry.link!
+  if (isNetworkPath(link) || isNetworkPath(resolve(link))) throw new Error(NETWORK_LINK)
+  const dir = await realpath(link).catch(() => { throw new Error(`a pasta ligada não existe mais (${link})`) })
+  if (isNetworkPath(dir)) throw new Error(NETWORK_LINK)
+  const manifestPath = await realFileIn(dir, MANIFEST_FILE)
+  if (manifestPath === undefined) throw new Error(`a pasta ligada não tem ${MANIFEST_FILE}`)
+  const body = await readFile(manifestPath)
+  let data: unknown
+  try { data = JSON.parse(body.toString('utf8')) } catch (e) { throw new Error(`manifest.json inválido: ${(e as Error).message}`) }
+  const manifest = manifestOf(linkedManifestData(data))
+  if (manifest.id !== entry.id) throw new Error(`manifest.json inválido: o id é ${manifest.id}`)
+  if (manifest.hosts.length !== 1 || manifest.hosts[0] !== 'main') throw new Error(`uma pasta ligada só roda no main, e o manifest.json pede ${manifest.hosts.join(', ')}`)
+  for (const name of USER_EXT_ENTRIES) {
+    const path = await realFileIn(dir, name)
+    if (path === undefined) continue
+    return { manifest, dir, digest: LINK_DIGEST, entry: name, files: { [MANIFEST_FILE]: sha256Of(body), [name]: sha256Of(await readFile(path)) } }
+  }
+  throw new Error(`a pasta ligada não tem ${USER_EXT_ENTRIES.join(', ')}`)
+}
+
 async function readOne(root: string, entry: InstalledEntry): Promise<InstalledExtension> {
+  if (entry.link !== undefined) return readLinked(entry)
   const { id, digest, files } = entry
   const expected = join(root, id, digest)
   const dir = await realpath(expected).catch(() => { throw new Error('a pasta instalada não existe') })
@@ -100,5 +153,100 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
 
 /** Imports a host file of an installed extension into this process (app/shared/external-ext.ts externalEntries). */
 export function importInstalled(ext: InstalledExtension, file: string): Promise<unknown> {
-  return import(pathToFileURL(join(ext.dir, file)).href)
+  return import(pathToFileURL(join(ext.dir, file === HOST_FILE.main && ext.entry !== undefined ? ext.entry : file)).href)
+}
+
+// ---------- the person's own folders become linked entries ----------
+
+export interface UserFolderMoveDeps {
+  home: string
+  /** Where settings.json is; its `extensions` folder is looked into unless it is the home's (a test or dev instance). */
+  userDir: string
+  /** The ids that are not theirs to use: the product's. */
+  taken: Iterable<string>
+  exec: Pick<Executor, 'run'>
+  /** The whole settings.json object. */
+  readFile(): Record<string, unknown>
+  writeFile(file: Record<string, unknown>): void
+  log(msg: string): void
+  now?(): number
+}
+
+const samePath = (a: string, b: string): boolean => process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b)
+
+/**
+ * Each folder of the person's own extensions (`userExtensions`, app/shared/user-ext.ts) that is on and not in the registry joins it
+ * as an entry linked to the folder, and goes on there: its id moves from `userExtensions.enabled` to `extensions.enabled` (it was
+ * already on, so it counts as confirmed) and its remembered state from `user:<id>` to `<id>` when that has none. One whose id is
+ * the product's or another's, or that the registry would not run, stays where it was, and the log says why. Running again changes
+ * nothing. Answers the ids that moved. Never throws.
+ */
+export async function moveUserFolders(deps: UserFolderMoveDeps): Promise<string[]> {
+  const why = (id: string, reason: string): void => deps.log(`extensão de usuário ${id}: não passou para as de fora: ${reason}`)
+  try {
+    const settings = readUserExtensionsSettings(deps.readFile())
+    if (!settings.enabled.length) return []
+    const base = join(deps.home, EXTENSIONS_DIR)
+    const found = await discoverUserExtensions(deps.userDir, settings, { skipRoot: samePath(join(deps.userDir, EXTENSIONS_DIR), base) })
+    if (!found.active.length) return []
+    let reg: RegistryContent & { text?: string }
+    try {
+      const text = await readFile(join(base, INSTALLED_FILE), 'utf8')
+      reg = { ...readRegistry(text), text }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      reg = { entries: [], removed: [], failed: [], unread: [], lossy: false }
+    }
+    if (reg.failed.some(f => f.id === INSTALLED_FILE)) { deps.log(`extensões de usuário: não passaram para as de fora: ${INSTALLED_FILE} não pôde ser lido`); return [] }
+    const taken = new Set(deps.taken)
+    const product = productPaneIdentities()
+    const added: InstalledEntry[] = []
+    const moved: string[] = []
+    for (const c of found.active) {
+      const { id } = c
+      if (!isExternalId(id)) { why(id, 'o id precisa de letras minúsculas sem acento, números e hífen, começando por letra'); continue }
+      if (taken.has(id)) { why(id, 'este id já é de uma extensão do Tether'); continue }
+      const there = reg.entries.find(e => e.id === id)
+      if (there?.link !== undefined && samePath(there.link, c.folder)) { moved.push(id); continue } // the registry has it: only the settings were left
+      if (there || reg.unread.some(raw => isPlainObject(raw) && raw.id === id)) { why(id, 'já há uma extensão de fora com este id'); continue }
+      const folder = resolve(c.folder)
+      if (!isLinkPath(folder)) { why(id, `a pasta não é deste computador (${folder})`); continue }
+      const at = new Date((deps.now ?? Date.now)()).toISOString()
+      const draft: InstalledEntry = { id, displayName: c.displayName, hosts: ['main'], paneTypes: [], version: c.version, digest: LINK_DIGEST, source: folder, installedAt: at, files: {}, link: folder }
+      let manifest: ExtensionManifest
+      try { manifest = (await readLinked(draft)).manifest } catch (e) { why(id, (e as Error).message); continue }
+      const clash = productClashes(manifest, product)
+      if (clash.length) { why(id, `usa o que já é de uma guia do Tether (${problemsText(clash)})`); continue }
+      const paneTypes = (manifest.contributes?.paneTypes ?? []).map(({ id: type, idPrefix, component, tabComponent }) => ({ id: type, idPrefix, component, tabComponent }))
+      added.push({ ...draft, displayName: manifest.displayName, version: manifest.version, hosts: manifest.hosts, paneTypes })
+      moved.push(id)
+    }
+    if (added.length) {
+      const ids = new Set(added.map(e => e.id))
+      if (reg.text !== undefined && reg.lossy) {
+        const stamp = new Date((deps.now ?? Date.now)()).toISOString().replace(/[:.]/g, '-')
+        await deps.exec.run('writeTextAtomicDir', [join(base, `installed-${stamp}.bak.json`), reg.text])
+      }
+      const text = registryText({ entries: [...reg.entries, ...added], removed: reg.removed.filter(r => !ids.has(r.id)), unread: reg.unread })
+      await deps.exec.run('writeTextAtomicDir', [join(base, INSTALLED_FILE), text])
+    }
+    if (moved.length) {
+      const file = deps.readFile()
+      const ext = readExtensionsSettings(file.extensions)
+      const user = isPlainObject(file.userExtensions) ? file.userExtensions : {}
+      const states = isPlainObject(file[EXTENSION_STATE_KEY]) ? file[EXTENSION_STATE_KEY] : {}
+      const kept = Object.fromEntries(moved.filter(id => !Object.hasOwn(states, id) && Object.keys(stateOf(file, `user:${id}`)).length).map(id => [id, stateOf(file, `user:${id}`)]))
+      deps.writeFile({
+        ...file,
+        extensions: writeExtensionsSettings({ ...ext, enabled: [...new Set([...ext.enabled, ...moved])], disabled: ext.disabled.filter(id => !moved.includes(id)) }),
+        userExtensions: { ...user, enabled: settings.enabled.filter(id => !moved.includes(id)) },
+        ...(Object.keys(kept).length ? { [EXTENSION_STATE_KEY]: { ...states, ...kept } } : {}),
+      })
+      deps.log(`extensões de usuário: passaram para as de fora, ligadas às suas pastas: ${moved.join(', ')}`)
+    }
+    return moved
+  } catch (e) {
+    deps.log(`extensões de usuário: não passaram para as de fora: ${(e as Error).message}`)
+    return []
+  }
 }

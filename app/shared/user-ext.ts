@@ -56,11 +56,11 @@ export function readUserExtensionsSettings(tree: unknown): UserExtensionsSetting
   return { enabled: [...new Set(strings(o.enabled))], dirs: [...new Set(strings(o.dirs))] }
 }
 
-/** The folders to inspect: the children of `<userDir>/extensions`, then each folder of `dirs` itself. */
-async function candidateFolders(userDir: string, dirs: readonly string[]): Promise<string[]> {
+/** The folders to inspect: the children of `<userDir>/extensions` (unless `skipRoot`), then each folder of `dirs` itself. */
+async function candidateFolders(userDir: string, dirs: readonly string[], skipRoot = false): Promise<string[]> {
   const out: string[] = []
   const root = join(userDir, 'extensions')
-  try {
+  if (!skipRoot) try {
     for (const d of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       const p = join(root, d.name)
       if (d.isDirectory() || (d.isSymbolicLink() && await isDir(p))) out.push(p)
@@ -106,9 +106,12 @@ async function inspect(folder: string): Promise<UserExtCandidate | UserExtRefusa
   }
 }
 
-/** Finds the user extensions and sorts them: to load, not enabled, refused (duplicated ids are all refused). */
-export async function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings): Promise<UserExtDiscovery> {
-  const found = await Promise.all((await candidateFolders(userDir, settings.dirs)).map(inspect))
+/**
+ * Finds the user extensions and sorts them: to load, not enabled, refused (duplicated ids are all refused). `skipRoot`: the
+ * children of `<userDir>/extensions` are not looked at (it is the home's folder of the installed ones).
+ */
+export async function discoverUserExtensions(userDir: string, settings: UserExtensionsSettings, opts: { skipRoot?: boolean } = {}): Promise<UserExtDiscovery> {
+  const found = await Promise.all((await candidateFolders(userDir, settings.dirs, opts.skipRoot)).map(inspect))
   const refused: UserExtRefusal[] = []
   const valid: UserExtCandidate[] = []
   for (const f of found) ('entry' in f ? valid : refused).push(f as never)

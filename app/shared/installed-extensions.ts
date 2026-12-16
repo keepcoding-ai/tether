@@ -10,6 +10,8 @@ export const EXTENSIONS_DIR = 'extensions'
 export const INSTALLED_FILE = 'installed.json'
 export const INSTALLED_FORMAT = 1
 export const MANIFEST_FILE = 'manifest.json'
+/** The `digest` of an entry linked to a folder (`link`): it names no folder of its own. */
+export const LINK_DIGEST = 'link'
 
 /** What a saved pane is known by in layout.json. */
 export type PaneIdentity = Pick<PaneTypeContribution, 'id' | 'idPrefix' | 'component' | 'tabComponent'>
@@ -37,6 +39,11 @@ export interface InstalledEntry {
   formerPanes?: readonly PaneIdentity[]
   /** The build this one took the place of, with its folder still on disk. It has no `previous` of its own. */
   previous?: InstalledEntry
+  /**
+   * A folder of this computer read where it is, with no copy: its absolute path. Such an entry has `digest` LINK_DIGEST (no
+   * folder under `<id>/`), `source` the same folder, and its files are read and summed at each start (src/core/installed-extensions.ts).
+   */
+  link?: string
 }
 
 /** What stays of an extension that was taken out: who its saved panes are (of any build), so each keeps its place in the layout. */
@@ -92,6 +99,8 @@ export const idProblemText = (v: unknown): string => typeof v === 'string' && ID
  */
 export const CORE_PANE_NAMES: readonly string[] = ['empty', 'empty-tab', 'extensions', 'extensions-tab', 'issue', 'settings', 'slot-tab', 'terminal', 'web']
 export const isDigest = (v: unknown): v is string => typeof v === 'string' && DIGEST.test(v)
+/** The folder of a linked entry: an absolute path of this computer (a drive or a root), never one of the network (two separators). */
+export const isLinkPath = (v: unknown): v is string => typeof v === 'string' && v.length <= 1024 && /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/.test(v) && !/[\u0000-\u001f]/.test(v)
 /** A relative path with `/` that stays under its folder by its text alone (`.` and `..` end in a dot). */
 export const isFilePath = (v: string): boolean => v.length > 0 && v.length <= 512 && v.split('/').every(name => name !== '' && !BAD_NAME.test(name) && !isReservedName(name))
 
@@ -142,7 +151,10 @@ function identityProblem(e: Record<string, unknown>): string | undefined {
 function entryProblem(e: Record<string, unknown>): string | undefined {
   const problem = identityProblem(e)
   if (problem) return problem
-  if (!isDigest(e.digest)) return 'resumo inválido no registro'
+  if (e.link !== undefined) {
+    if (!isLinkPath(e.link)) return 'pasta ligada inválida no registro'
+    if (e.digest !== LINK_DIGEST) return 'resumo inválido no registro'
+  } else if (!isDigest(e.digest)) return 'resumo inválido no registro'
   for (const k of ['source', 'installedAt'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isPlainObject(e.files)) return 'registro sem a lista de arquivos'
   for (const [path, sum] of Object.entries(e.files)) {
