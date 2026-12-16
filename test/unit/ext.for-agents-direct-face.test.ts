@@ -5,8 +5,9 @@ import { describe, test } from 'node:test'
 import {
   cardOf, DirectModel, grown, itemOf, shifted, slideDown, slideUp, tailSpan, WINDOW_CAP, WINDOW_STEP,
 } from '../../extensions/for-agents/renderer/direct-model.ts'
-import { directEngines } from '../../extensions/for-agents/renderer/direct.ts'
+import { direct, directEngines } from '../../extensions/for-agents/renderer/direct.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 
 const ev = (id: string, kind = 'agent', text = id): Record<string, unknown> => ({ id, kind, text })
 const ids = (m: DirectModel): string[] => m.items.map(e => e.id)
@@ -140,5 +141,24 @@ describe('for-agents: the Direto face model', () => {
     const e = directEngines(manifests)
     assert.ok(e.has('claude') && e.has('codex'), [...e].join(','))
     assert.ok(!e.has('shell'))
+  })
+
+  test('the engines come from the extensions that are on in the window, not from the whole catalog', () => {
+    const outside = (id: string): ExtensionManifest => ({ id, displayName: id, contributes: { remote: [{ id: `${id}-engine`, use: 'direct', title: id }] } }) as unknown as ExtensionManifest
+    const enginesOf = (on: readonly ExtensionManifest[]): string[] => {
+      let probe: (() => { engines: string[] }) | undefined
+      const none = (): { dispose(): void } => ({ dispose() {} })
+      const ui = {
+        extensions: { on: () => on },
+        panes: { registerFace: none, tabMenu: none },
+        commands: { registerCommand: none },
+        test: { expose: (_name: string, read: () => { engines: string[] }) => { probe = read } },
+      }
+      for (const d of direct(ui as never)) d.dispose()
+      return probe!().engines
+    }
+    assert.deepEqual(enginesOf([outside('off-one')]), ['off-one-engine'])
+    assert.deepEqual(enginesOf([]), [])
+    assert.deepEqual(enginesOf(manifests.filter(m => m.id === 'claude')).includes('off-one-engine'), false)
   })
 })

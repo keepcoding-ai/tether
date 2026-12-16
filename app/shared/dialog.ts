@@ -19,7 +19,12 @@ export interface DialogChoice {
   /** What happens, in one line, consequence first. */
   consequence: string
   tone: ChoiceTone
+  /** Only a key or a click of a person takes it: one made by a script of the page is dropped. */
+  realEvent?: true
 }
+
+/** A titled part of a dialog's body. Each line is plain text and wraps. */
+export interface DialogSection { title: string; lines: string[] }
 
 /** The "which panel / what state" block under the title. */
 export interface DialogContext {
@@ -57,6 +62,10 @@ export interface DialogSpec {
   context?: DialogContext
   /** A picture under the context (the page a decision is about, as it is now): a `data:image/` address only. */
   image?: { src: string; alt: string }
+  /** Parts under the context, in a box that scrolls when they are long. */
+  sections?: DialogSection[]
+  /** One sentence right above the choices, always in view: what choosing really means. */
+  closing?: string
   /**
    * A list to pick from before choosing (radio). `{option}` in a choice's consequence is replaced by the
    * picked option's label; the answer carries the picked id as `option`.

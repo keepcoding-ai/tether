@@ -40,6 +40,10 @@ files:
   - "!node_modules/node-pty/{src,deps,scripts,third_party,typings}/**"
   # The skills library is made of .md files that agents read at run time: re-include it after the "!**/*.md" exclusion (a later positive pattern wins).
   - extensions/skills/library/**
+  # electron-builder drops every .d.ts of the app folder after the patterns above; a file set of its own is not touched by that.
+  - from: extensions/skills/library/tether-dev/references/api
+    to: extensions/skills/library/tether-dev/references/api
+    filter: "*.d.ts"
 # Binaries and files read by a process outside Electron (rg, node-pty's conpty, the daemon's .ts) cannot live in the asar.
 asarUnpack:
   - node_modules/@vscode/ripgrep-*/**
@@ -65,4 +69,6 @@ win:
 nsis:
   oneClick: false
   perMachine: false
-  allowToChangeInstallationDirectory: true
+  # A folder picked by hand can be the tether's home, and an update deletes the folder it was installed in.
+  allowToChangeInstallationDirectory: false # secret-guard:allow (the name of an option)
+  include: scripts/installer.nsh

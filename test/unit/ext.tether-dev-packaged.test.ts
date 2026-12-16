@@ -15,22 +15,15 @@ import { loadSkills, materializeSkills, skillsVersion } from '../../src/exec/ops
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const LIBRARY = join(ROOT, 'extensions', 'skills', 'library')
 const SKILL = 'tether-dev'
-const { FileMatcher } = createRequire(import.meta.url)('app-builder-lib/out/fileMatcher.js') as {
-  FileMatcher: new (from: string, to: string, macroExpander: (s: string) => string, patterns: string[]) => { createFilter(): (file: string, stat: unknown) => boolean }
-}
+const builder = createRequire(createRequire(import.meta.url).resolve('app-builder-lib/out/fileMatcher.js'))
+interface Matcher { from: string; createFilter(): (file: string, stat: unknown) => boolean }
+const { getMainFileMatchers } = builder('./fileMatcher.js') as { getMainFileMatchers(...args: unknown[]): Matcher[] }
 
-/** The `files` patterns of electron-builder.yml, as written (quotes dropped). */
-function buildFiles(): string[] {
-  const yml = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8').split(/\r?\n/)
-  const start = yml.findIndex(l => /^files:\s*$/.test(l))
-  assert.ok(start >= 0, 'electron-builder.yml has files')
-  const out: string[] = []
-  for (const l of yml.slice(start + 1)) {
-    if (/^\S/.test(l)) break
-    const m = /^\s*-\s*"?([^"#]+?)"?\s*(?:#.*)?$/.exec(l)
-    if (m) out.push(m[1]!)
-  }
-  return out
+/** The matchers electron-builder itself makes of electron-builder.yml, its own exclusions (`.d.ts` among them) included. */
+function packageMatchers(): Matcher[] {
+  const config = (builder('js-yaml') as { load(text: string): { directories: { output: string } } }).load(readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8'))
+  const info = { projectDir: ROOT, buildResourcesDir: 'build', isPrepackedAppAsar: false, config, debugLogger: { isEnabled: false } }
+  return getMainFileMatchers(ROOT, join(tmpdir(), 'unused'), (s: string) => s, {}, { info }, resolve(ROOT, config.directories.output), false)
 }
 
 /** Every file under `dir`, as absolute paths. */
@@ -39,8 +32,8 @@ function filesUnder(dir: string): string[] {
 }
 
 const keeps = (() => {
-  const filter = new FileMatcher(ROOT, join(tmpdir(), 'unused'), s => s, buildFiles()).createFilter()
-  return (file: string): boolean => filter(file, statSync(file))
+  const filters = packageMatchers().map(m => ({ from: m.from, filter: m.createFilter() }))
+  return (file: string): boolean => filters.some(m => !relative(m.from, file).startsWith('..') && m.filter(file, statSync(file)))
 })()
 
 const made: string[] = []

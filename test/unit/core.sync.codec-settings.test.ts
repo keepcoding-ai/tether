@@ -152,3 +152,69 @@ describe('importSettings', () => {
     assert.deepEqual(cur, cCopy)
   })
 })
+
+describe('the on/off choice of an extension from outside stays on the machine', () => {
+  const outside = new Set(['outer', 'z', 'q', 'evil', 'evil2', 'mine', 'other', 'gone'])
+  const isOutside = (id: string): boolean => outside.has(id)
+  const withChoices = (enabled?: unknown, disabled?: unknown): Record<string, unknown> => ({
+    theme: 'night',
+    extensions: { ...(enabled === undefined ? {} : { enabled }), ...(disabled === undefined ? {} : { disabled }), outer: { k: 1 } },
+  })
+  const travelling = (s: Record<string, unknown>): { extensions?: Record<string, unknown> } =>
+    (exportSettings(s, undefined, undefined, isOutside).entities.settings?.settings ?? {}) as { extensions?: Record<string, unknown> }
+
+  test('export leaves the outside ids out of both lists, in order, and keeps the extension\'s own settings', () => {
+    const e = travelling(withChoices(['outer', 'note', 'z', 'browser'], ['q', 'note'])).extensions!
+    assert.deepEqual(e.enabled, ['note', 'browser'])
+    assert.deepEqual(e.disabled, ['note'])
+    assert.deepEqual(e.outer, { k: 1 })
+  })
+
+  test('a list left with nothing to send is not written; an empty one stays as it was', () => {
+    const e = travelling(withChoices(['outer'], [])).extensions!
+    assert.equal('enabled' in e, false)
+    assert.deepEqual(e.disabled, [])
+    assert.equal('extensions' in travelling({ theme: 'x' }), false)
+  })
+
+  test('an id nobody calls outside travels and is kept, known here or not', () => {
+    assert.deepEqual(travelling(withChoices(['new-product', 'outer', 'note'])).extensions!.enabled, ['new-product', 'note'])
+    const incoming = { settings: { settings: withChoices(['new-product', 'note']) } }
+    const r = importSettings(incoming, { settings: withChoices(['mine']), keybindings: undefined }, undefined, isOutside)
+    assert.deepEqual((r.settings.extensions as { enabled: string[] }).enabled, ['new-product', 'note', 'mine'])
+  })
+
+  test('without the predicate nothing is filtered', () => {
+    const s = (exportSettings(withChoices(['outer']), undefined).entities.settings?.settings ?? {}) as { extensions: { enabled: string[] } }
+    assert.deepEqual(s.extensions.enabled, ['outer'])
+  })
+
+  test('import ignores an outside id that arrives and keeps the local choice of the ones here', () => {
+    const incoming = { settings: { settings: withChoices(['note', 'outer', 'evil'], ['browser', 'evil2']) } }
+    const here = withChoices(['mine', 'browser'], ['gone'])
+    const r = importSettings(incoming, { settings: here, keybindings: undefined }, undefined, isOutside)
+    const e = (r.settings.extensions as Record<string, unknown>)
+    assert.deepEqual(e.enabled, ['note', 'mine'])
+    assert.deepEqual(e.disabled, ['browser', 'gone'])
+  })
+
+  test('an outside id from an old machine turns nothing on here', () => {
+    const incoming = { settings: { settings: withChoices(['outer'], undefined) } }
+    const r = importSettings(incoming, { settings: { theme: 'night' }, keybindings: undefined }, undefined, isOutside)
+    assert.equal('extensions' in r.settings && 'enabled' in (r.settings.extensions as object), false)
+  })
+
+  test('the local lists keep their order when the product part is the same, so nothing is rewritten', () => {
+    const here = withChoices(['mine', 'note', 'other'], undefined)
+    const incoming = { settings: { settings: exportSettings(here, undefined, undefined, isOutside).entities.settings!.settings as Record<string, unknown> } }
+    const r = importSettings({ settings: incoming.settings }, { settings: here, keybindings: undefined }, undefined, isOutside)
+    assert.equal(r.changed.settings, false)
+    assert.deepEqual((r.settings.extensions as { enabled: string[] }).enabled, ['mine', 'note', 'other'])
+  })
+
+  test('the projection ignores an outside choice, so toggling one is no local change nor a removal on the other machine', () => {
+    const a = exportSettings(withChoices(['note']), undefined, undefined, isOutside).entities
+    const b = exportSettings(withChoices(['note', 'outer']), undefined, undefined, isOutside).entities
+    assert.deepEqual(a, b)
+  })
+})

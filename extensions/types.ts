@@ -2,7 +2,8 @@
 // (renderer.ts, main.ts, daemon.ts), each exporting `activate(api)` that returns the disposables of what it registered.
 // Discovery is static: one committed index per host (index.renderer.ts, index.main.ts, index.daemon.ts), plus the
 // catalog of every manifest (index.manifests.ts); a unit test fails when a folder's entry is missing from its index or its
-// manifest from the catalog (test/unit/ext.index.test.ts). Pure: read by all three hosts.
+// manifest from the catalog (test/unit/ext.index.test.ts). An extension installed on the computer comes from its own folder
+// instead (src/core/installed-extensions.ts), through the same hosts and API. Pure: read by all three hosts.
 //
 // The manifest mirrors the `contributes` of a VS Code extension's package.json (e.g. extensions/markdown-language-features
 // @7faf984: commands, keybindings, menus, configuration, customEditors): what the core needs to know before (or without)
@@ -165,7 +166,7 @@ export interface MigrationContribution {
 }
 
 /**
- * A pad ("prancheta") of a side bar (F10; VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
+ * A pad ("prancheta") of a side bar (VS Code's `contributes.viewsContainers` entry): the strip draws its icon before
  * activation, so it is data; `activate` registers what it shows (TetherUi.pads.register). Its id names it in layout.json
  * (which side it was moved to, whether it is open, its state) and is never renamed once released.
  */
@@ -291,6 +292,13 @@ export interface ExtensionManifest {
    * hosts follow its state as usual. The Regency's daemon half serves the remote screen's tree for `remote`.
    */
   daemonWhen?: string
+  /**
+   * The version of the extension API it was made for (app/shared/ext-manifest.ts EXTENSION_API): '^1.0' loads with the same major
+   * and a minor that is not newer. Required of an extension from outside; the product's are built with the API.
+   */
+  engines?: { tether: string }
+  /** What its author says it uses, and why, one short line each: shown to the person, never enforced. Required of an extension from outside. */
+  access?: readonly string[]
   /** What the core needs before activation. */
   contributes?: {
     /** Pane types this extension registers: the layout knows they exist, even with the extension off. */
@@ -302,7 +310,7 @@ export interface ExtensionManifest {
     menus?: { app?: readonly MenuItemContribution[] }
     chooser?: { groups: readonly ChooserGroupContribution[]; items: readonly ChooserItemContribution[] }
     migrations?: readonly MigrationContribution[]
-    /** Pads of the side bars (F10). */
+    /** Pads of the side bars. */
     pads?: readonly PadContribution[]
     /** Icons of the top bar's status area. */
     status?: readonly StatusContribution[]

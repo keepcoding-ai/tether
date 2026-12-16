@@ -12,6 +12,7 @@ import type { ExtObjects, SettingsFileState, SettingsList, SettingWriteResult } 
 import type { MenuItem } from '../shared/vscode-menu-registry.ts'
 import type { IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { ExtDaemon } from './door/ext-requests.ts'
+import type { UiKit } from './ext-kit.ts'
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
 import type { MenuControl } from './menu-control.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -34,6 +35,7 @@ import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { TabMenuGroup } from './tab-menu-groups.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import type { ChooserScope, ChooserSourceItem, ChooserSourceResult } from './chooser-types.ts'
 
 export type { ChooserSourceItem, ChooserSourceResult }
@@ -73,6 +75,7 @@ export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from 
 export type { ProfileView } from './profile-views.ts'
 export type { Badge, AttentionHandle, AttentionRaise } from './seal-rules.ts'
 export type { Brand } from '../shared/brand.ts'
+export type { KitBar, KitBarOptions, UiKit } from './ext-kit.ts'
 export type { MenuChoice, MenuControl, MenuSwitch } from './menu-control.ts'
 export type { SurfaceBinding, SurfaceHostState, SurfaceShieldEvent } from './surface-host.ts'
 export type { StatusBadge, StatusHandle, StatusItem, StatusState, StatusView } from './status-rules.ts'
@@ -81,7 +84,7 @@ export type { ContributedProcRecipe } from './proc-recipes.ts'
 export type { FrameDeskGroup, FrameFilter, FramePane, FrameSnapshot, PanelFrameRow, PanelFrameTree } from './panel-frames.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
 
-/** A pane as an extension sees it (F8): its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
+/** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
   id: string
   /** The pane type's id ('terminal', 'note'…). */
@@ -311,7 +314,7 @@ export interface FilePane {
 }
 
 /**
- * What a pad shows (F10): the manifest declares the pad (`contributes.pads`), `activate` registers its type. The core creates
+ * What a pad shows: the manifest declares the pad (`contributes.pads`), `activate` registers its type. The core creates
  * one view per window (scope 'global') or per desk (scope 'desk', created when that desk first shows it or has a saved
  * state), keeps every view mounted at its side bar's width while hidden (a closed pad or another desk's: nothing it holds
  * is resized or detached), and asks `serialize` when it saves layout.json.
@@ -777,6 +780,8 @@ export interface TetherUi {
   readonly id: string
   /** The product's identity (app/shared/brand.ts): name, slug, appId, accent, icon. */
   readonly brand: Brand
+  /** The pieces of the app's own interface (app/renderer/ext-kit.ts): icons, the action bar, the select. */
+  readonly kit: UiKit
   panes: {
     register(type: PaneType): IDisposable
     /** Adds a pane relative to `reference` (the active pane by default) at `target`'s level; it becomes active. */
@@ -1101,13 +1106,13 @@ export interface TetherUi {
   /** This extension's data on desks and panes (tetherd keeps it; this is a mirror). */
   objects: ExtObjects
   /**
-   * This extension's daemon half (N1): `request` asks the handler it registered with `api.requests.handle(name, ...)` and
+   * This extension's daemon half: `request` asks the handler it registered with `api.requests.handle(name, ...)` and
    * rejects with an `ExtRequestError` (`code`: `unknown-request`, `bad-request`, ...); `onEvent` hears its `api.events.emit`,
    * across reconnections. The core puts the extension's id on both.
    */
   daemon: ExtDaemon
   /**
-   * The window's projects (F8; VS Code's IWorkspaceContextService): folders inferred from the AI agents' panes plus the
+   * The window's projects (VS Code's IWorkspaceContextService): folders inferred from the AI agents' panes plus the
    * pinned ones, in order of arrival. The core owns them; an extension (the explorer) shows and edits them.
    */
   workspace: {
@@ -1160,6 +1165,11 @@ export interface TetherUi {
   }
   /** The extension's channels to its main side (`ext:<id>:<channel>`), typed by its channel map. */
   ipc<C extends ChannelMap>(): UiIpc<C>
+  /** The catalog as this window runs it. */
+  extensions: {
+    /** The manifests of the extensions that are on in this window (the product's and the installed ones), never the ones that are off or failed. */
+    on(): readonly ExtensionManifest[]
+  }
   /** The extension's settings (`extensions.<id>.<key>` of settings.json), normalized by its manifest's schema. */
   settings: {
     get<T extends SettingValue>(key: string): T | undefined
@@ -1288,7 +1298,7 @@ export interface TetherUi {
     showMode(): void
   }
   /**
-   * The AI agents (F9 §4.8). `register` tells how the app names and draws an agent the daemon side of this extension registers;
+   * The AI agents. `register` tells how the app names and draws an agent the daemon side of this extension registers;
    * the rest is a read-only view of the agents' panes (never plain shells), keyed by `slotId`, the daemon's id of the slot,
    * the same one `TetherMain.agents` and the daemon use and the one that survives a restart. `name` is what the pane's tab
    * shows; `alive` is false once the process ended; the place is where the pane is now. The interface gives an agent no colour
@@ -1321,7 +1331,7 @@ export interface TetherUi {
      */
     tabMenu(provider: (slotId: string) => ContextMenuEntry[]): IDisposable
     /**
-     * Switches the agent's ronda on or reassembles it (P11: the person does it from a screen, as the agent does with the
+     * Switches the agent's ronda on or reassembles it (the person does it from a screen, as the agent does with the
      * skill). The pane's `ronda` follows through `onDidChange`. A refusal is the answer, never thrown: `ronda-unavailable`
      * (the agent takes no channel) or `bad-request` (the interval or a text was refused; `message` is the sentence).
      */
@@ -1434,7 +1444,7 @@ export interface TetherUi {
     items(): readonly StatusView[]
     /** An icon came, went or was updated. */
     onDidChange(listener: () => void): IDisposable
-    /** Opens the icon's popover in the top bar, as a click does (P7). False when the icon is not drawn. */
+    /** Opens the icon's popover in the top bar, as a click does. False when the icon is not drawn. */
     show(id: string): boolean
   }
   /**
@@ -1508,7 +1518,7 @@ export interface TetherUi {
      */
     freezeWhile(reason: string): IDisposable
   }
-  /** The side bars' pads (F10). */
+  /** The side bars' pads. */
   pads: {
     /** What a pad of the manifest shows. */
     register(type: PadType): IDisposable
@@ -1576,7 +1586,7 @@ export interface TetherUi {
     onDidChangeFile(listener: () => void): IDisposable
   }
   /**
-   * File operations other extensions must follow (VS Code's IWorkingCopyFileService.onDidRunWorkingCopyFileOperation): the
+   * File operations other extensions must follow (VS Code's IWorkingCopyFileService.onDidRunWorkingCopyFileOperation; a name, secret-guard:allow): the
    * explorer announces a rename it made on disk, the editors whose file was at (or under) `from` move to the new path.
    */
   files: {

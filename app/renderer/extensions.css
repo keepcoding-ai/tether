@@ -2,21 +2,33 @@
 .ext-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; background: var(--frame-bg); color: var(--fg); font: 13px var(--ui); padding: 16px 20px; box-sizing: border-box; gap: 12px; container-type: inline-size; }
 .ext-pane h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
 .ext-pane p { margin: 0; }
+.ext-pane .ext-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 4px; }
+.ext-pane .ext-title h2 { margin: 0; }
+.ext-pane .ext-install { display: inline-flex; align-items: center; gap: 6px; font: 12px var(--ui); color: var(--fg); background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.ext-pane .ext-install:hover { background: var(--bg-hover); }
+.ext-pane .ext-install svg { width: 14px; height: 14px; }
+.ext-pane .ext-said { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
+.ext-pane .ext-said[data-tone="error"] { border-color: var(--err); color: var(--err); }
+.ext-pane .ext-said[hidden] { display: none; }
 .ext-pane .dim { color: var(--fg-dim); }
 .ext-pane .ext-list { display: flex; flex-direction: column; gap: 8px; outline: none; }
 .ext-pane .ext-row { position: relative; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; padding-right: 136px; display: flex; flex-direction: column; gap: 3px; }
 .ext-pane .ext-name { font-weight: 600; }
 .ext-pane code { font: 11.5px var(--mono); background: var(--bg); padding: 0 4px; border-radius: 3px; border: 1px solid var(--border); }
+.ext-pane .ext-outside { font-size: 11px; color: var(--fg-dim); border: 1px solid var(--border); border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+.ext-pane .ext-source { font-size: 12px; overflow-wrap: anywhere; }
+.ext-pane .ext-acts { margin-top: 4px; }
+.ext-pane .ext-acts .action-bar { margin-left: 0; justify-content: flex-start; }
 .ext-pane .ext-state { position: absolute; top: 10px; right: 12px; font-size: 12px; white-space: nowrap; }
 .ext-pane .ext-row[data-state="disabled"] .ext-state { color: var(--fg-dim); }
-.ext-pane .ext-row[data-state="failed"] .ext-state { color: var(--err); }
+.ext-pane .ext-row:is([data-state="failed"], [data-state="unloaded"], [data-state="fault"]) .ext-state { color: var(--err); }
 .ext-pane .ext-empty { padding: 12px 0; }
 .ext-pane .ext-toggle { position: absolute; top: 8px; right: 12px; font: 12px var(--ui); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
 .ext-pane .ext-state + .ext-toggle { top: 34px; }
 .ext-pane .ext-toggle[aria-checked="true"] { border-color: var(--accent); color: var(--accent); }
 .ext-pane .ext-toggle:hover { background: var(--bg-hover); }
 .ext-pane .ext-reason { font-size: 12px; overflow-wrap: anywhere; }
-.ext-pane .ext-row[data-state="failed"] .ext-reason { color: var(--err); }
+.ext-pane .ext-row:is([data-state="failed"], [data-state="unloaded"], [data-state="fault"]) .ext-reason { color: var(--err); }
 .ext-pane .ext-pending { font-size: 12px; color: var(--warn); }
 .ext-pane .ext-restart { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px; }
 .ext-pane .ext-restart[hidden] { display: none; }

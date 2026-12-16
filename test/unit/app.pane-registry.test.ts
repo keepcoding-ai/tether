@@ -11,7 +11,7 @@ import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
 import { manifest as boardsManifest } from '../../extensions/boards/manifest.ts'
 import { manifest as keybindingsManifest } from '../../extensions/keybindings-screen/manifest.ts'
 import { allPanelIds, planRestore, type LayoutV2 } from '../../app/renderer/layout.ts'
-import { PaneRegistry, type PaneLayout } from '../../app/renderer/pane-registry.ts'
+import { PaneRegistry, standInTypes, type PaneLayout } from '../../app/renderer/pane-registry.ts'
 import { isSlotlessPanelId } from '../../app/shared/empty.ts'
 import { DisposableStore, dispose, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 
@@ -31,6 +31,41 @@ function coreRegistry(): PaneRegistry<PaneLayout> {
   for (const l of CORE_PANE_LAYOUTS) r.register(l)
   return r
 }
+
+describe('stand-ins for the panes of an extension left out', () => {
+  const theirs = (t: Pick<PaneLayout, 'id' | 'idPrefix' | 'component'>): PaneLayout => ({
+    ...t, tabComponent: `${t.component}-tab`, hasSlot: false, remote: 'pc-only',
+    optionsOf: p => ({ id: p.id, component: t.component, tabComponent: `${t.component}-tab`, title: p.title ?? t.id, params: p.params ?? {} }),
+  })
+  const withStandIns = (...types: PaneLayout[]): PaneRegistry<PaneLayout> => {
+    const r = coreRegistry()
+    for (const t of standInTypes(r, types, 'apart')) r.register(t)
+    return r
+  }
+
+  test('a repeated type id gets one of its own, and the pane is kept by its prefix and component', () => {
+    const r = withStandIns(theirs({ id: 'note', idPrefix: 'note-x:', component: 'note-x' }))
+    const pane = { id: 'note-x:1', title: 'A', params: { zoom: 3 } }
+    assert.deepEqual([r.bySaved(pane)?.id, r.byComponent('note-x')?.id, r.isSlotless(pane.id)], ['note~2', 'note~2', true])
+    assert.deepEqual(r.optionsOf(pane), { ...pane, component: 'note-x', tabComponent: 'note-x-tab' })
+    assert.equal(r.bySaved({ id: 'note:1' })?.id, 'note')
+  })
+
+  test('the product\'s type answers for its own prefix and component, and the pane is neither dropped nor changed', () => {
+    const r = withStandIns(theirs({ id: 'note', idPrefix: 'note:', component: 'note' }))
+    const pane = { id: 'note:1', title: 'A', params: { zoom: 3 } }
+    assert.deepEqual([r.bySaved(pane)?.id, r.byComponent('note')?.id, r.isSlotless(pane.id)], ['note', 'note', true])
+    const { id, title, params, component } = r.optionsOf(pane)
+    assert.deepEqual({ id, title, params, component }, { ...pane, component: 'note' })
+  })
+
+  test('a longer prefix that goes on from the product\'s never wins over it; the content is still the stand-in\'s, not a terminal', () => {
+    const r = withStandIns(theirs({ id: 'note-x', idPrefix: 'note:x:', component: 'note-x' }))
+    assert.deepEqual([r.byId('note:x:1')?.id, r.bySaved({ id: 'note:x:1' })?.id, r.isSlotless('note:x:1')], ['note', 'note', true])
+    assert.equal(r.byComponent('note-x')?.id, 'note-x')
+    assert.equal(withStandIns(theirs({ id: 'far', idPrefix: 'far:', component: 'far' })).bySaved({ id: 'far:1' })?.id, 'far', 'the empty prefix of the terminal is nobody\'s start')
+  })
+})
 
 describe('pane registry: layout.json compatibility', () => {
   const registry = coreRegistry()
