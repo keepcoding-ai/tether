@@ -442,15 +442,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it[data-form="full"] .is-fx, .is-fx[hidden] { display: none; }
 .is-secs.light .is-it[data-fx="open"] > .is-p { display: none; }
 
-/* The quote of an issue or item in a channel's speech (speech-quote.ts): one quiet line, the state at its end; the missing one stays plain. */
+/* A citation in a channel's speech before it is read (speech-quote.ts, workflow-chips.ts): the link as written, a quiet button. */
 .is-quote { display: inline; }
 .is-quote-btn { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 0 6px; border: 1px solid var(--border, color-mix(in srgb, var(--fg) 18%, transparent)); border-radius: 5px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: inherit; font: inherit; cursor: pointer; vertical-align: baseline; }
 .is-quote-btn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
-.is-quote-head { color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.is-quote-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.is-quote-state { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
 .is-quote-plain { border-color: transparent; background: none; padding: 0; text-decoration: underline dotted; }
-.is-quote-miss { color: var(--fg-dim); font-size: 11px; }
 /* The citation as a card (speech-quote.ts): the issue's title and the part on top, the words in bold, the state of now at the right; one button. */
 .is-cit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; max-width: 520px; margin: 4px 0 2px; padding: 5px 9px 6px; border: 0; border-left: 2px solid var(--accent); border-radius: 0 6px 6px 0; background: var(--bg-3, var(--bg-2)); color: var(--fg); font: 12px var(--ui); text-align: left; cursor: pointer; }
 .is-cit:hover { background: var(--bg-hover); }
