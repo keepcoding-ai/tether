@@ -10,6 +10,8 @@ import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/rendere
 import { IssuePane, type IssueHost, type MarkdownReader } from '../../extensions/issues/renderer/issue-pane.ts'
 import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules.ts'
 import { viewOf } from '../../extensions/issues/renderer/flip-rules.ts'
+import { createNewsMemory, type NewsMemory } from '../../extensions/issues/renderer/news-memory.ts'
+import { itemsWithNews, newsItemsOf } from '../../extensions/issues/renderer/news-rules.ts'
 import { issueTab, issueTabView, TabWatch } from '../../extensions/issues/renderer/tabs.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
 import { setRules } from '../../extensions/issues/workflow-rules.ts'
@@ -42,7 +44,7 @@ class Fake implements IssuesDaemon {
 interface Rig {
   fake: Fake; scene: Scene; pane: IssuePane; client: IssuesClient
   linkified: string[]; copied: { issue: string; item: string | undefined }[]; menus: string[]
-  plan: { updates: { ids: readonly string[]; light: boolean | undefined }[]; revealed: string[]; visible: boolean[]; disposed: number; mounted: number }
+  plan: { updates: { ids: readonly string[]; light: boolean | undefined }[]; news: ReadonlySet<string>[]; shownIds: string[]; onShown: (() => void) | undefined; revealed: string[]; visible: boolean[]; disposed: number; mounted: number }
   api: { title: string; params: unknown[]; setTitles: string[]; visibility: ((e: { isVisible: boolean }) => void)[]; saves: number }
   markdown: { asked: number; set: string[] }
   show(v: boolean): void
@@ -50,7 +52,7 @@ interface Rig {
   row(id: string): FNode
 }
 
-async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[] } = {}): Promise<Rig> {
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory } = {}): Promise<Rig> {
   const fake = new Fake()
   fake.read = o.read ?? (() => clone(scene.document()))
   const client = new IssuesClient(fake)
@@ -58,7 +60,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
   const linkified: string[] = []
   const copied: Rig['copied'] = []
   const menus: string[] = []
-  const plan: Rig['plan'] = { updates: [], revealed: [], visible: [], disposed: 0, mounted: 0 }
+  const plan: Rig['plan'] = { updates: [], news: [], shownIds: [], onShown: undefined, revealed: [], visible: [], disposed: 0, mounted: 0 }
   const markdown: Rig['markdown'] = { asked: 0, set: [] }
   const host: IssueHost = {
     client,
@@ -73,10 +75,13 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     onClosed: () => ({ dispose: () => {} }),
     agents: () => [],
     say: () => {},
-    mountPlan: () => {
+    ...(o.news ? { news: o.news } : {}),
+    mountPlan: (options) => {
       plan.mounted++
+      plan.onShown = options.onShown
       const like: PlanLike = {
-        update: (_v, ids, light) => { plan.updates.push({ ids, light }) },
+        update: (_v, ids, light, news) => { plan.updates.push({ ids, light }); plan.news.push(news ?? new Set()) },
+        shown: () => plan.shownIds,
         reveal: (id) => { plan.revealed.push(id); return true },
         setVisible: (v) => { plan.visible.push(v) },
         dispose: () => { plan.disposed++ },
@@ -565,5 +570,41 @@ describe('the second column', () => {
     assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
+  })
+})
+
+describe('unfolding is seeing', () => {
+  const memory = (): NewsMemory => { const kept = new Map<string, string>(); return createNewsMemory(() => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) } })) }
+
+  test('a section unfolded, then a milestone: what is on show is written as seen and loses its news; what stays hidden keeps it', async () => {
+    const scene = new Scene('M\n  a')
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news, params: { folds: { 's:needs': true } } })
+    const doc = scene.document()
+    const asked = doc.questions.map((q) => q.id)
+    const planIds = doc.plan.map((p) => p.id)
+    const hasNews = (): string[] => [...itemsWithNews(newsItemsOf(doc), news.of(ISSUE_ID), 'user')]
+    const head = (): FNode => (r.pane.element as unknown as FNode).querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'needs')!
+    assert.equal(r.pane.snapshot().light, false)
+    assert.equal(head().querySelector('.is-nw')?.textContent, '2 novidades', 'the folded section says its news')
+    for (const id of asked) assert.ok(hasNews().includes(id), id + ' keeps news while hidden')
+    for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) has news')
+
+    head().fire('click')
+    for (const id of asked) assert.equal(news.of(ISSUE_ID)!.items[id], doc.questions.find((q) => q.id === id)!.updated, id + ' written as seen')
+    for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) still hidden: keeps its news')
+    head().fire('click')
+    assert.equal(head().querySelector('.is-nw') ?? undefined, undefined, 'folded again: no news to say')
+    for (const id of asked) assert.ok(!hasNews().includes(id))
+
+    r.plan.shownIds = [...planIds]
+    r.plan.onShown!()
+    for (const id of planIds) assert.equal(news.of(ISSUE_ID)!.items[id], doc.plan.find((p) => p.id === id)!.updated, id + ' written as seen')
+    assert.deepEqual(hasNews().filter((id) => planIds.includes(id)), [])
+    assert.ok([...r.plan.news.at(-1)!].every((id) => !planIds.includes(id)), 'the plan is told its marks are gone')
   })
 })
