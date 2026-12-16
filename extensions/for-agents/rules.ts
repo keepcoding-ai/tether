@@ -208,6 +208,23 @@ export function deskAcceptsOwner(kind: 'queue' | 'system'): boolean {
 }
 
 /**
+ * The agent desk (`agent: true`) that `agent` owns now (a live owner), if any. An agent has at most one: the gesture that gives
+ * one opens this instead, and giving a second is refused (`refusesAgentDesk`).
+ */
+export function agentDeskOf(desks: readonly { id: string; agent?: boolean | undefined }[], ownerOf: (deskId: string) => Ownership | undefined, agent: OwnerId): string | undefined {
+  return desks.find(d => d.agent === true && ownerOfLive(ownerOf(d.id)) === agent)?.id
+}
+
+/** Giving agent desk `deskId` to `to` is refused when `to` already owns another agent desk (one agent desk per agent). */
+export function refusesAgentDesk(desks: readonly { id: string; agent?: boolean | undefined }[], ownerOf: (deskId: string) => Ownership | undefined, deskId: string, to: OwnerId): boolean {
+  if (desks.find(d => d.id === deskId)?.agent !== true) return false
+  const held = agentDeskOf(desks, ownerOf, to)
+  return held !== undefined && held !== deskId
+}
+
+const ownerOfLive = (o: Ownership | undefined): OwnerId | undefined => (o && !o.ended ? o.owner : undefined)
+
+/**
  * Who may give or revoke a pane: the person always; the live owner of the desk the pane is in, any pane of it (also one
  * the person gave to another agent: `givenBy` stays in sight). A pane's own owner does not pass it on, and nobody but the
  * person gives a desk.

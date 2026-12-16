@@ -5,7 +5,7 @@
 // object, so the reconciler (reconcile.ts) learns of it from `objects.onDidChange` like it learns of the app's writes.
 import type { DoorDesks, DoorObjects } from '../../../src/daemon/ext-api.ts'
 import {
-  OBJECT_KEYS, deskAcceptsOwner, effective, mayGiveOrRevoke,
+  OBJECT_KEYS, deskAcceptsOwner, effective, mayGiveOrRevoke, refusesAgentDesk,
   type DeskFacts, type Effective, type Frozen, type Hand, type Inventory, type LastAct, type OwnerId, type Ownership, type PaneFacts,
 } from '../rules.ts'
 
@@ -13,7 +13,7 @@ import {
 export type Who = 'user' | OwnerId
 
 /** Why a gesture was refused. The verbs map these to their own error table. */
-export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk'
+export type OwnershipRefusalCode = 'not-owner' | 'not-given' | 'system-desk' | 'unknown-desk' | 'one-agent-desk'
 
 export class OwnershipRefusal extends Error {
   readonly code: OwnershipRefusalCode
@@ -206,18 +206,22 @@ export class OwnershipStore {
    */
   async giveDesk(deskId: string, owner: OwnerId, by: Who = 'user'): Promise<Ownership> {
     if (by !== 'user') throw new OwnershipRefusal('not-owner', 'só a pessoa dá uma mesa')
-    this.deskThatAccepts(deskId)
+    this.deskThatAccepts(deskId, owner)
     const value: Ownership = { owner, since: this.now(), givenBy: 'user' }
     await this.writeOwner('desk', deskId, value)
     this.traceOwner('deu', 'desk', deskId, owner, by, this.route(by))
     return value
   }
 
-  /** The desk of the map that takes an owner; refuses a desk that is gone and a system desk. */
-  private deskThatAccepts(deskId: string): void {
-    const desk = this.desks.map()?.desks.find((d) => d.id === deskId)
+  /** The desk of the map that takes `owner`; refuses a desk that is gone, a system desk and a second agent desk for one agent. */
+  private deskThatAccepts(deskId: string, owner: OwnerId): void {
+    const desks = this.desks.map()?.desks ?? []
+    const desk = desks.find((d) => d.id === deskId)
     if (!desk) throw new OwnershipRefusal('unknown-desk', `a mesa ${deskId} não existe`)
     if (!deskAcceptsOwner(desk.kind)) throw new OwnershipRefusal('system-desk', `a mesa ${desk.name} é de sistema: não recebe dono`)
+    if (refusesAgentDesk(desks, (id) => asOwnership(this.objects.get('desk', id, OBJECT_KEYS.owner)), deskId, owner)) {
+      throw new OwnershipRefusal('one-agent-desk', 'esse agente já tem uma mesa de agente: uma por agente')
+    }
   }
 
   /**
@@ -229,7 +233,7 @@ export class OwnershipStore {
   async giveDeskFor(deskId: string, owner: OwnerId, givenBy: string): Promise<{ value: Ownership; previous?: Ownership }> {
     if (!givenBy || givenBy === 'user') throw new OwnershipRefusal('not-owner', 'quem dá a mesa por uma extensão se identifica (não é a pessoa)')
     await Promise.all([this.objects.ready, this.desks.ready])
-    this.deskThatAccepts(deskId)
+    this.deskThatAccepts(deskId, owner)
     const previous = asOwnership(this.objects.get('desk', deskId, OBJECT_KEYS.owner))
     const value: Ownership = { owner, since: this.now(), givenBy }
     await this.writeOwner('desk', deskId, value)
