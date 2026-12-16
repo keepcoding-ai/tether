@@ -554,7 +554,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fh-n { font-size: 12px; color: var(--fg-dim); }
 .is-fs { grid-column: 1; min-width: 0; border-top: 1px solid var(--border); }
 /* The workflow: the line of the model it came from, a deviation's who-and-when and why, and the one field where the rules are written. */
-.is-wf-from { margin: 0 12px 4px 26px; font-size: 12px; color: var(--fg-dim); }
+.is-wf-from { display: flex; align-items: flex-start; gap: 6px; margin: 0 12px 6px 26px; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
+.is-wf-from > svg { width: 13px; height: 13px; margin-top: 3px; flex: none; }
+.is-wf-fw { min-width: 0; overflow-wrap: anywhere; }
+/* A rule is a list row: the dim disc of a list in the margin, the text at the list's indent. */
+.wf-it[data-k="rule"]::before { content: ""; position: absolute; left: 13px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--fg-dim); }
 .is-dv-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 11.5px; color: var(--fg-dim); }
 .is-dv-why { display: block; color: var(--fg-dim); }
 .wf-it[data-k="dev"] { border-left: 2px solid var(--warn); margin-left: 4px; }

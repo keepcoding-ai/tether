@@ -240,7 +240,8 @@ export class WorkflowSection {
     this.head.setAttribute('aria-expanded', String(!shut))
     this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'workflow'), make('span', 'is-fh-n', headCount(doc)))
     this.from.hidden = origin === undefined || shut
-    this.from.replaceChildren(...(origin ?? []).map((o) => {
+    const words = make('span', 'is-wf-fw')
+    words.append(...(origin ?? []).map((o) => {
       if (o.workflow === undefined) return document.createTextNode(o.text)
       const link = make('button', 'is-wf-model', o.text)
       link.type = 'button'
@@ -248,7 +249,9 @@ export class WorkflowSection {
       link.title = 'Abrir o workflow compartilhado'
       return link
     }))
+    this.from.replaceChildren(icon('list-checks'), words)
     this.body.hidden = shut
+    this.body.setAttribute('role', 'list')
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     if (this.edit) { this.rows.clear(); this.body.replaceChildren(this.edit.box); return }
     const keep = new Set<string>()
@@ -280,6 +283,7 @@ export class WorkflowSection {
     this.p.strips.update(strip, l.id)
     for (const c of [...el.childNodes]) { const d = (c as HTMLElement).dataset; if (d?.own === undefined && d?.block === undefined) c.remove() }
     el.dataset.k = l.kind === 'rule' ? 'rule' : 'dev'
+    el.setAttribute('role', 'listitem')
     const out: Node[] = []
     if (l.kind === 'rule') {
       const t = make('span', 'is-ti')

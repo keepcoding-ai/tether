@@ -237,7 +237,7 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     assert.deepEqual(await rulesOnScreen(p), DEPLOY_RULES, 'the rules are the shared ones, in order')
     const origin1 = await originOf(p)
     assert.match(origin1, /^modelo deploy\b/, `the origin line names the model: ${origin1}`)
-    assert.ok(origin1.includes('Igual ao modelo'), `no change yet: ${origin1}`)
+    assert.doesNotMatch(origin1, /Mudou aqui/, `no change yet: ${origin1}`)
 
     // ---- 2. the person edits the shared "deploy" in its tab: the issue does not change ---------------------------------------------
     await follow(`tether://workflow/${deployId}`)

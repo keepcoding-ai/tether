@@ -114,3 +114,35 @@ describe('a deviation row of the workflow', () => {
     assert.equal(rule.querySelector('.aid-view'), null, 'a rule has no badge')
   })
 })
+
+describe('the workflow section as the drawing has it', () => {
+  const withModel = async (base: string[]): Promise<ActsRig> => {
+    const s = new Scene('a')
+    const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
+    s.items = { ...s.items, workflow: [{ id: 'r1', text: 'a', ...by }, { id: 'r2', text: 'b', ...by }] } as never
+    const read = s.document.bind(s)
+    s.document = () => ({ ...read(), wf: { from: ['w_0000000'], fromName: ['deploy'], base } })
+    const r = await setupActs(s)
+    await settle()
+    return r
+  }
+
+  test('the origin line starts with the list-checks icon and, with nothing changed, says only the model', async () => {
+    const r = await withModel(['a', 'b'])
+    const from = section(r).querySelector('.is-wf-from')!
+    assert.ok(from.querySelector('svg'), 'the icon is first in the line')
+    assert.equal(from.textContent, 'modelo deploy')
+  })
+
+  test('the origin line says what changed here', async () => {
+    const r = await withModel(['a'])
+    assert.equal(section(r).querySelector('.is-wf-from')!.textContent, 'modelo deploy. Mudou aqui: 1 regra a mais')
+  })
+
+  test('each rule is a list item, and the list is the section body', async () => {
+    const r = await withModel(['a', 'b'])
+    const rows = section(r).querySelectorAll('.wf-it')
+    assert.deepEqual(rows.map((e) => e.getAttribute('role')), ['listitem', 'listitem'])
+    assert.equal(section(r).querySelector('.is-fbd')!.getAttribute('role'), 'list')
+  })
+})

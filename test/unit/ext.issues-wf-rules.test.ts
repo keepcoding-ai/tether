@@ -64,15 +64,15 @@ describe('where the rules came from', () => {
   })
 
   test('the model and what changed here, with the count of each side', () => {
-    assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c'])), 'modelo Entrega. Igual ao modelo')
+    assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c'])), 'modelo Entrega')
     assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c', 'd', 'e'])), 'modelo Entrega. Mudou aqui: 2 regras a mais')
     assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'x'])), 'modelo Entrega. Mudou aqui: 1 regra a mais, 1 a menos')
     assert.equal(originWords(wf(['Entrega'], ['a'])), 'modelo Entrega. Mudou aqui: 2 regras a menos')
   })
 
   test('two models read joined, and a deleted one says so', () => {
-    assert.equal(originWords(wf(['Entrega', 'Revisão'], ['a', 'b', 'c'])), 'modelo Entrega e Revisão. Igual ao modelo')
-    assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c'], { modelGone: true })), 'modelo Entrega, já apagado. Igual ao modelo')
+    assert.equal(originWords(wf(['Entrega', 'Revisão'], ['a', 'b', 'c'])), 'modelo Entrega e Revisão')
+    assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c'], { modelGone: true })), 'modelo Entrega, já apagado')
   })
 
   test('the model name is a link to its tab; a deleted single model is plain text', () => {
@@ -81,7 +81,7 @@ describe('where the rules came from', () => {
     assert.equal(parts.map((p) => p.text).join(''), originWords(wf(['Entrega'], ['a', 'b', 'c'])), 'the pieces say the same words')
     const gone = originParts(wf(['Entrega'], ['a', 'b', 'c'], { modelGone: true }))!
     assert.equal(gone.some((p) => p.workflow !== undefined), false, 'X, já apagado: no link')
-    assert.equal(gone.map((p) => p.text).join(''), 'modelo Entrega, já apagado. Igual ao modelo')
+    assert.equal(gone.map((p) => p.text).join(''), 'modelo Entrega, já apagado')
     const two = originParts(wf(['Entrega', 'Revisão'], ['a', 'b', 'c']))!
     assert.deepEqual(two.filter((p) => p.workflow !== undefined).map((p) => p.workflow), ['w_0000000', 'w_0000001'])
     assert.equal(originParts({ workflow: [rule(1, 'a')] }), undefined)
