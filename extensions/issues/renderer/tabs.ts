@@ -27,6 +27,8 @@ export interface IssueTabHost {
   summary(issue: string): Summary | undefined
   /** The view the tab shows, from its saved params and the issue's channel (flip-rules.ts chipView). */
   view(params: unknown, summary: Summary | undefined): PaneView
+  /** Whether the issue has news for the person since she last looked (news-rules.ts hasNews); absent = never. */
+  news?(summary: Summary | undefined): boolean
   /** `changed` runs when the issue's summary moves; ONE client listener serves every tab. */
   watch(issue: string, changed: () => void): IDisposable
   close(paneId: string): void
