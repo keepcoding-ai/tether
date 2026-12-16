@@ -963,7 +963,7 @@ export class Acts implements RowActs {
       { id: 'issues.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
       ...(own.identity ?? []),
       ...this.talkRows(),
-      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
+      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', hint: 'volta a andar', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
       { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
       ...(own.set ?? []),
       ...submenu('issues.people', 'users', 'Pessoas', [
@@ -979,7 +979,7 @@ export class Acts implements RowActs {
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
-      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
+      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', hint: 'encerra', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
     ]
     return inBlocks(rows)
   }
@@ -1077,8 +1077,8 @@ export class Acts implements RowActs {
     if (s.closedAt !== undefined) return []
     const busy = this.running('pause')
     const rows: ActMenuRow[] = []
-    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy }))
-    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy }))
+    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', hint: 'ela para', run: () => { void this.pause('suspended') }, disabled: busy }))
+    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', hint: 'ela dorme', run: () => { void this.pause('hibernated') }, disabled: busy }))
     if (s.pause) rows.push(grouped({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy }))
     return rows
   }
