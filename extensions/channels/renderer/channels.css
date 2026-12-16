@@ -339,8 +339,9 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-pill.ro:hover { background: none; }
 /* The speech's foot: its last line, always there (the room is reserved, as tall as the bar, so nothing changes size on hover). The hover bar lives in its slot, at the
    left of the readers; hover and focus only change its opacity. On a long speech the foot sticks to the bottom of the visible area while the
-   speech passes, and settles at the speech's end when the end shows (the scroller is .ch-msgs: no clipping ancestor in between). */
-.ch-mfoot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 30px; min-width: 0; background: var(--frame-bg); }
+   speech passes, and settles at the speech's end when the end shows (the scroller is .ch-msgs: no clipping ancestor in between). Its bottom offset is
+   the scroller's bottom padding (12px), so a stuck foot is the last 30px of the visible area: an opaque band, the text ends above it. */
+.ch-mfoot { position: sticky; bottom: -12px; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 30px; min-width: 0; background: var(--frame-bg); }
 .ch-msg.mod > .ch-mfoot { background: var(--bg-2); }
 .ch-mfoot > .ch-readers { margin-top: 0; }
 .ch-hbslot { flex: none; position: relative; align-self: stretch; display: flex; align-items: center; min-width: 0; }
