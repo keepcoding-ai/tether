@@ -360,8 +360,11 @@ describe('the rows in the ⋯ of a channel and of an agent', () => {
   test('an agent\'s tab: in "Novo", that agent the owner', () => {
     assert.deepEqual(press('a1'), [['Nova issue…', 'new', { owner: 'a1' }, 'a1', 'within']])
   })
-  test('none in a closed or unknown channel, nor in a tab with no agent', () => {
-    for (const id of ['channel:c_2', 'channel:c_9', 's4', 'note:1']) assert.deepEqual(press(id), [])
+  test('none in a closed or unknown channel, nor in an issue\'s own tab', () => {
+    for (const id of ['channel:c_2', 'channel:c_9', 'issue:i_1']) assert.deepEqual(press(id), [])
+  })
+  test('a tab that is no agent, no issue and no channel (shell, browser, note): the same row, the dialog with no owner and no channel', () => {
+    for (const id of ['s4', 'note:1', 'browser:2']) assert.deepEqual(press(id), [['Nova issue…', 'new', {}, id, 'within']])
   })
 })
 
