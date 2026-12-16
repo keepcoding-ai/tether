@@ -314,3 +314,11 @@ test('a row whose block is being written stays on show when the plan would fold 
   s.view.update(derivePlan([item('m'), item('a', 'm', 'done')]), ['a'])
   assert.deepEqual(s.drawn(), ['m'])
 })
+
+test('the state word of a task says its state as title', () => {
+  const r = mount()
+  r.view.update(derivePlan([item('p0', undefined, 'blocked')]), [])
+  const w = r.root.find('pa-st')[0]!
+  assert.equal(w.nodes[0], 'travado')
+  assert.equal(w.title, 'travado')
+})
