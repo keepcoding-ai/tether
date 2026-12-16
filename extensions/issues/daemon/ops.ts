@@ -271,7 +271,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
 /** The issue left `channelId`: one line there, delivered to nobody. A channel that is gone or closed has nobody to tell. */
 async function leaveChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
   try {
-    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal`, by: by.id })
+    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal.`, by: by.id })
   } catch (e) {
     await noteFailure(ctx, s.id, `a linha da saída não foi dita no canal: ${reasonOf(e)}`)
   }
