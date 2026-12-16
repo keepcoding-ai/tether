@@ -108,10 +108,10 @@ app.setName(BRAND.name)
 const layoutPath = join(home, 'layout.json')
 const recentPath = join(home, 'recent-folders.json')
 const RECENT_LIMIT = 12
-/** Max wait for a freshly spawned tetherd to answer on the pipe (TETHER_DAEMON_START_TIMEOUT_MS, in ms, for slow machines in E2E). */
+/** Max wait for a freshly spawned tetherd to answer on the pipe (TETHER_DAEMON_START_TIMEOUT_MS overrides, in ms). The first start after an install has taken over 20 s. */
 const DAEMON_START_TIMEOUT_MS = ((): number => {
   const n = Number(process.env.TETHER_DAEMON_START_TIMEOUT_MS)
-  return Number.isFinite(n) && n > 0 ? n : 15_000
+  return Number.isFinite(n) && n > 0 ? n : 60_000
 })()
 /** Interval of the perf ruler (TETHER_APP_PERF_EVERY_MS, test and diagnostic knob): a finite number of at least 500, else 60 s. */
 const APP_PERF_EVERY_MS = ((): number => {
