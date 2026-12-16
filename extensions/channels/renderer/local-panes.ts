@@ -166,6 +166,8 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     star: (channelId, on) => channelEmbeds.star(channelId, on),
     strip: { of: (id, within) => channelEmbeds.stripOf(id, within), onDidChange: (id, listener) => channelEmbeds.onDidChangeStrip(id, listener) },
     bits: { find: text => ui.links.findBits(text), draw: (token, slot) => ui.links.drawBit(token, slot) },
+    // The app's channels: the person stops the members' turns from the conversation (the daemon's `interrupt`).
+    interrupts: () => true,
     sendDelay: () => delayMsOf(ui.settings.get<string>(SEND_DELAY_KEY) ?? SEND_DELAY_DEFAULT),
     copyLink: paneId => ui.panes.copyLink(paneId),
     movePane: paneId => ui.panes.move(paneId),

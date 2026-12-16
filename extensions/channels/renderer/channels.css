@@ -748,6 +748,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-thinking-dots { display: inline-block; animation: ch-think 1.4s ease-in-out infinite; }
 @keyframes ch-think { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } .ch-thinking { transition: none; } }
+/* "■ Interromper" at the right of the line, only while someone is named there; the line holds while the mouse comes to it (only its words fade). */
+.ch-thinking.can { display: flex; align-items: center; }
+.ch-thinking.can > .ch-thinking-text, .ch-thinking.can > .ch-thinking-dots { transition: opacity .25s; }
+.ch-thinking.on.near.can { opacity: 1; background: none; }
+.ch-thinking.on.near.can > :not(.ch-interrupt) { opacity: 0; }
+.ch-interrupt { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; font: inherit; font-size: 11.5px; color: var(--err); background: transparent; border: 1px solid var(--err); border-radius: 6px; cursor: pointer; }
+.ch-thinking.on .ch-interrupt { pointer-events: auto; }
+.ch-interrupt:hover:not(:disabled), .ch-interrupt:focus-visible { background: var(--err); color: var(--frame-bg); }
+.ch-interrupt:disabled { opacity: .5; cursor: default; }
 
 /* The app's box (composer `compact`): one line that grows with its text, a "+" (files) at the left, the emoji and a round send button at the right, "Enquete" in a bar below. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }

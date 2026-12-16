@@ -15,7 +15,7 @@ import { DIRECT_TEXT as T } from './texts.ts'
  */
 export const POS_PER_LINE = 1024
 
-export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer' } as const
+export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', interrupt: 'direct.interrupt' } as const
 
 /** Counters of the Direto's requests, read by the tests (`ui.test.expose`). */
 export const directStats = { pagesRead: 0, opens: 0, closes: 0 }
@@ -30,6 +30,8 @@ export interface DirectDeps {
   name(): string
   back?: { label: string; run(): void }
   thinking?: PairSource['thinking']
+  /** The conversation offers "Interromper" (`direct.interrupt`, the app's daemon only). Absent: not offered (the phone). */
+  interrupts?: boolean
 }
 
 export interface DirectSource extends PairSource {
@@ -115,6 +117,7 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
     words: { loading: T.loading, start: T.start, empty: T.empty, failed: T.failed, when: T.when },
     ...(deps.back ? { back: deps.back } : {}),
     ...(deps.thinking ? { thinking: deps.thinking } : {}),
+    ...(deps.interrupts ? { interrupt: () => deps.request<{ state: string; reason?: string }>(DIRECT_REQ.interrupt, { slot }) } : {}),
     open,
     newest: async limit => { const p = await page(undefined, limit); loaded = true; return p },
     before: (pos, limit) => page(String(Math.floor(pos / POS_PER_LINE)), limit),

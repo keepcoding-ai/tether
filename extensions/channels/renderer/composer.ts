@@ -76,6 +76,8 @@ export interface ComposerOptions {
   pending?: { hold(s: HeldSpeech): boolean; count(): number; popLast(): HeldSpeech | undefined; sendNow(): void }
   /** Where the box says what it has and what it is doing. Absent: a log of its own (a box nobody asks). */
   work?: WorkLog
+  /** Esc with the box empty stops the members at work (the "pensando" line's "Interromper") while `can`. Absent: Esc never does. */
+  interrupt?: { can(): boolean; run(): void }
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -924,10 +926,11 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (ev.key === 'Escape' && !ev.isComposing) {
       // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
       ev.preventDefault(); ev.stopPropagation()
-      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined || quoting !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0 })
+      const interrupt = field.value.trim() === '' && opts.interrupt?.can() === true
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined || quoting !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0, interrupt })
       if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit()
       else if (layer === 'pending') { const back = opts.pending!.popLast(); if (back) api.takeBack(back) }
-      else if (layer === 'reply') cancelReply(); else field.blur()
+      else if (layer === 'reply') cancelReply(); else if (layer === 'interrupt') opts.interrupt!.run(); else field.blur()
       return
     }
     if (ev.key === 'ArrowUp' && ev.ctrlKey) { answerLast(ev); return }
