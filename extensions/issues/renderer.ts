@@ -217,7 +217,7 @@ export function activate(ui: TetherUi): Disposable[] {
       find: (paneId) => !!ui.panes.find(paneId),
       reveal: (paneId) => { ui.panes.reveal(paneId) },
       open: (pane, ref) => { ui.panes.open({ id: pane.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: pane.title, params: { channelId: pane.channelId } }, { target: { level: 'pane', placement: 'right' }, reference: ref }) },
-      channels: () => channelEmbeds.list(),
+      channels: () => channelEmbeds.list().map(c => ({ id: c.id, name: c.name, ...(c.closed !== undefined ? { closed: true } : {}) })),
       paneId: channelPaneId,
     }, channel, from),
     // The channel's own panel, on the desk she is at and showing (not a tab behind another): the asking in it is in sight of her.

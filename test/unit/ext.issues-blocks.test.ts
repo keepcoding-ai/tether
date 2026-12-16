@@ -579,7 +579,7 @@ const choice = (t: Awaited<ReturnType<typeof tab>>, kind: 'keep' | 'take' | 'see
 
 describe('a block somebody else changes while she writes it', () => {
   /** The plan's task with a block "um", her editor open on it with "um, meu" typed (the timer of the saving by itself running). */
-  async function writing(c: { mock: { timers: { enable(o: object): void } } }) {
+  async function writing(c: Pick<import('node:test').TestContext, 'mock'>) {
     c.mock.timers.enable({ apis: ['setTimeout'] })
     const s = every()
     const { p } = idsOf(s)
@@ -672,7 +672,7 @@ describe('a block somebody else changes while she writes it', () => {
 })
 
 describe('the description somebody else changes while she writes it', () => {
-  async function writing(c: { mock: { timers: { enable(o: object): void } } }) {
+  async function writing(c: Pick<import('node:test').TestContext, 'mock'>) {
     c.mock.timers.enable({ apis: ['setTimeout'] })
     const s = every()
     s.description = 'um'

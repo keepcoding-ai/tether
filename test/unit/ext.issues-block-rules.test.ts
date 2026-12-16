@@ -191,7 +191,7 @@ function rig() {
   const saves: string[] = []
   const slot = new EditorSlot()
   const edit = (key: string, text: string, ends: string[] = []) => new Edit({
-    key, slot, factory: factory as never, container, host: container, text, say: () => undefined,
+    key, slot, factory: factory as never, container, host: container, text, say: () => undefined, what: 'description',
     save: (t) => { saves.push(`${key}=${t}`); return Promise.resolve() }, onEnd: () => { ends.push(key) },
   })
   return { made, saves, slot, edit, live: () => made.filter((m) => m.live).length, type: (i: number, t: string) => (made[i] as unknown as { type(t: string): void }).type(t) }
