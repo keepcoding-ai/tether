@@ -14,7 +14,8 @@ import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { PlanState } from '../schema.ts'
-import { STATE_ICON } from './marks.ts'
+import listChecks from '@phosphor-icons/core/assets/regular/list-checks.svg'
+import { own, STATE_ICON } from './marks.ts'
 import { cardView, findIssueTokens, itemFacts, QUOTE_TEXT, quoteRef, type CardView, type QuoteRef } from './quote-rules.ts'
 
 /** The part of the client the quotes read. */
@@ -35,6 +36,8 @@ export interface QuoteEnv {
   watch(el: HTMLElement, cb: (visible: boolean) => void): IDisposable
   /** Whether the element is still in the page. */
   live(el: HTMLElement): boolean
+  /** A card's icon: `flag`, `list-checks`, a plan state, or an icon name (a file's). */
+  icon(name: string): Node
 }
 
 /** What the quotes of the issues ask of the page besides. */
@@ -43,8 +46,6 @@ export interface SpeechEnv extends QuoteEnv {
   alone(el: HTMLElement): boolean
   /** The mark of a question resolved, or that is about to be. */
   check(): Node
-  /** A card's icon: `flag`, a plan state, or an icon name (a file's). */
-  icon(name: string): Node
 }
 
 export interface QuoteHost {
@@ -395,6 +396,6 @@ export function pageEnv(): SpeechEnv {
     live: (el) => el.isConnected,
     alone: (el) => ends(el.previousSibling, /(^|\n)\s*$/) && ends(el.nextSibling, /^\s*(\n|$)/),
     check: () => icon('check'),
-    icon: (name) => (name in STATE_ICON ? STATE_ICON[name as PlanState]() : icon(name as IconName)),
+    icon: (name) => (name in STATE_ICON ? STATE_ICON[name as PlanState]() : name === 'list-checks' ? own(listChecks) : icon(name as IconName)),
   }
 }
