@@ -29,8 +29,12 @@ import { canonicalDir } from '../../src/core/paths-sync.ts'
 import { ProfileError, removeProfile, upsertProfile } from '../../src/core/profile.ts'
 import { readProfiles, writeProfiles } from '../../src/core/profile-sync.ts'
 import '../../src/agents/load-sync.ts'
+import { syncDerivedAgents } from '../../src/agents/load.ts'
+import { readDerivedAgents, writeDerivedAgents } from '../../src/agents/derived-sync.ts'
+import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, type DerivedAgentInput } from '../../src/agents/derived.ts'
+import { agentRegistry } from '../../src/agents/registry.ts'
 import type { ProfileInput } from '../../src/core/profile.ts'
-import type { ConnectionState, ProfileDeleted, ProfileSaved, ProfilesList, RequestBody, SettingsFileState, SettingsList, SettingWriteResult } from '../shared/api.ts'
+import type { ConnectionState, DerivedAgentDeleted, DerivedAgentSaved, DerivedAgentsList, ProfileDeleted, ProfileSaved, ProfilesList, RequestBody, SettingsFileState, SettingsList, SettingWriteResult } from '../shared/api.ts'
 import { NoteWatchers, writeTextAtomic } from './note-files.ts'
 import { applyThrottleSwitches, throttlingWanted } from './throttle.ts'
 import { migrateUserFiles, SettingsStore } from './settings-store.ts'
@@ -1363,6 +1367,44 @@ ipcMain.handle('profiles:delete', async (_e, profileId: string): Promise<Profile
   }
   try {
     writeProfiles(home, removeProfile(readProfiles(home).profiles, profileId))
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) }
+  }
+})
+
+// ---------- derived agents ----------
+// <home>/agents.json (src/agents/derived.ts): main writes it, follows it in its own registry (it validates profiles while
+// tetherd is away) and asks tetherd to read it now, so the new agent is there when the next request names it.
+
+async function derivedAgentsChanged(agents: Parameters<typeof syncDerivedAgents>[0]): Promise<void> {
+  syncDerivedAgents(agents)
+  if (daemon) await request({ t: 'agents-reload' }).catch(() => { /* its watcher reads the file a moment later */ })
+}
+
+ipcMain.handle('derived-agents:list', (): DerivedAgentsList => {
+  const r = readDerivedAgents(home)
+  return { agents: r.agents, ...(r.problem ? { problem: r.problem } : {}) }
+})
+
+ipcMain.handle('derived-agents:save', async (_e, input: DerivedAgentInput): Promise<DerivedAgentSaved> => {
+  try {
+    const current = readDerivedAgents(home).agents
+    const own = new Set(current.map((a) => a.id))
+    const r = upsertDerivedAgent(current, input, agentRegistry.names().filter((n) => !own.has(n)))
+    writeDerivedAgents(home, r.agents)
+    await derivedAgentsChanged(r.agents)
+    return { ok: true, agent: r.agent }
+  } catch (e) {
+    return { ok: false, message: e instanceof DerivedAgentError || e instanceof Error ? e.message : String(e) }
+  }
+})
+
+ipcMain.handle('derived-agents:delete', async (_e, id: string): Promise<DerivedAgentDeleted> => {
+  try {
+    const agents = removeDerivedAgent(readDerivedAgents(home).agents, id)
+    writeDerivedAgents(home, agents)
+    await derivedAgentsChanged(agents)
     return { ok: true }
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) }
