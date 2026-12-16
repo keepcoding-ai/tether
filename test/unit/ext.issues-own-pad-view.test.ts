@@ -46,6 +46,7 @@ function rig(issues: Summary[]) {
     onFocus: (l) => { focus.add(l); return { dispose: () => { focus.delete(l) } } },
     pick: () => Promise.resolve(state.picks.shift()),
     openTab: (id) => { opened.push(id) },
+    openPad: () => {},
     setBadge: (pad, b) => { badges.push({ pad, count: b?.count }) },
     body: (id) => { const b = new FakeBody(id); bodies.push(b); return b },
   }
@@ -196,7 +197,9 @@ describe('the pick', () => {
     await tick()
     v.setVisible(true)
     r.state.picks.push('b')
-    v.menu().find((m) => m !== 'sep' && m.id === 'issues.own-pick')!.run?.()
+    const pickEntry = v.menu().find((m) => m !== 'sep' && m.id === 'issues.own-pick')
+    if (!pickEntry || pickEntry === 'sep') throw new Error('pick entry missing')
+    pickEntry.run?.()
     await tick()
     assert.deepEqual(live(r), ['b'])
     assert.deepEqual(v.serialize(), { kind: 'chosen', id: 'b' })

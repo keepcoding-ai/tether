@@ -233,7 +233,7 @@ function kit(page: Page, app: ElectronApplication) {
     const end = Date.now() + ms
     while (!(await cond())) { if (Date.now() > end) throw new Error(`timed out after ${ms} ms waiting for ${what}`); await sleep(120) }
   }
-  const showing = (title: string): Promise<void> => until(async () => (await shownTitle()).includes(title), 15_000, `the pad to show "${title}" (shows "${await shownTitle()}")`)
+  const showing = async (title: string): Promise<void> => until(async () => (await shownTitle()).includes(title), 15_000, `the pad to show "${title}" (shows "${await shownTitle()}")`)
   /** The pads open on both sides, as small strings. */
   const openPads = (): Promise<string[]> => page.evaluate(() => {
     const s = window.__tether.sidebars()
