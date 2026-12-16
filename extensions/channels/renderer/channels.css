@@ -753,8 +753,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn.off .ch-say-in { opacity: .6; }
 .ch-say.mn .ch-field { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 200px; overflow-y: hidden; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; line-height: 20px; }
 .ch-say.mn .ch-field:focus-visible { outline: none; }
-.ch-say.mn .ch-plus, .ch-say.mn .ch-emoji-in { flex: none; width: 32px; height: 32px; border-radius: 8px; }
-.ch-say.mn .ch-emoji-in svg.ph { width: 18px; height: 18px; }
+.ch-say.mn .ch-plus, .ch-say.mn .ch-clip-in, .ch-say.mn .ch-emoji-in { flex: none; width: 32px; height: 32px; border-radius: 8px; }
+.ch-say.mn .ch-clip-in svg.ph, .ch-say.mn .ch-emoji-in svg.ph { width: 18px; height: 18px; }
 .ch-say-bar { display: flex; justify-content: flex-end; }
 .ch-say-bar .ch-pollbtn { border: 0; background: transparent; color: var(--fg-dim); }
 .ch-say-bar .ch-pollbtn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }

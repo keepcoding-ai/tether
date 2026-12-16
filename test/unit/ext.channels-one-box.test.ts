@@ -17,7 +17,8 @@ const ANA = { id: 'a1', name: 'ana', role: 'member' }
 const PERSON = { id: 'user', name: 'usuário', role: 'moderator' }
 const tick = (): Promise<void> => new Promise(resolve => { setImmediate(resolve) })
 
-const files = { inspect: async () => [], pick: async () => [], stageImage: async () => undefined, discard() {}, pathOf: () => '', look: async () => [], view: async () => ({}) }
+let pickCalls = 0
+const files = { inspect: async () => [], pick: async () => { pickCalls++; return [] }, stageImage: async () => undefined, discard() {}, pathOf: () => '', look: async () => [], view: async () => ({}) }
 /** The app's action bar, as the pieces of the box see it: the host draws it, so every conversation gets the same one. */
 const actionBar = (): { element: FakeElement; refresh(): void; dispose(): void } => ({ element: new FakeElement('div'), refresh() {}, dispose() {} })
 const services = {
@@ -134,6 +135,26 @@ describe('one chat: the same box and the same list in every conversation', () =>
     assert.ok(hiddenOf(drawn.direct.box).some(h => h.includes('ch-dsel')), 'the Direto hides the recipients\' list')
     assert.equal(drawn.direct.box.querySelectorAll('.ch-pf, .ch-pollbtn').length, 0, 'the Direto has no polls')
     assert.ok(drawn.channel.box.querySelectorAll('.ch-pf').length > 0, 'the channel has them')
+    for (const d of Object.values(drawn)) d.dispose()
+  })
+
+  test('the clip is in the box of every conversation, and it asks the same picker', async () => {
+    const drawn = {
+      channel: await drawChannel(channelOf('c_1', 'obra'), 'tab'),
+      embedded: await drawChannel(channelOf('c_2', 'obra'), 'embed'),
+      broadcast: await drawChannel(channelOf('b_1', 'todos', 'broadcast'), 'tab'),
+      direct: await drawDirect(),
+    }
+    for (const [name, d] of Object.entries(drawn)) {
+      const clip = d.box.querySelector('.ch-say-in')!.children.find(k => k.classList.contains('ch-clip'))
+      assert.ok(clip, `${name}: the clip is inside the box's line`)
+      assert.equal(clip.getAttribute('aria-label'), 'Anexar arquivo', `${name}: the clip says what it is`)
+      assert.ok(clip.children.length > 0, `${name}: the clip has its icon`)
+      const before = pickCalls
+      clip.click()
+      assert.equal(pickCalls, before + 1, `${name}: the clip opens the picker the paste's road uses`)
+      assert.equal(d.box.querySelector('.ch-say-in')!.children[0], clip, `${name}: it is the first thing in the line`)
+    }
     for (const d of Object.values(drawn)) d.dispose()
   })
 
