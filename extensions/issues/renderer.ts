@@ -16,7 +16,7 @@ import { applyPicked } from './renderer/workflow-acts.ts'
 import { WorkflowNames } from './renderer/workflow-names.ts'
 import { WorkflowChips } from './renderer/workflow-chips.ts'
 import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/workflow-pane.ts'
-import { IssuesClient } from './renderer/client.ts'
+import { IssuesClient, type IssueListPage, type ListArgs } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
@@ -35,6 +35,7 @@ import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './rende
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
+import { RailBadge } from './renderer/rail-badge.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
 import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './renderer/agent-link.ts'
@@ -345,7 +346,19 @@ export function activate(ui: TetherUi): Disposable[] {
   const heard = client.onSeen((id, summary) => { seals.seen(id, summary) })
   const presence = watch.onPresence((id) => { seals.tab(id) })
   const placed = ui.agents.onDidChange((pane) => { seals.placed(pane.slotId) })
-  seals.start((args) => client.list(args), ui.daemon.retrier(() => { void seals.reading((args) => client.list(args)) }))
+  // The number on the rail's icon: the seals and the badge ask the same first page, so the start-up reading is one request, shared.
+  const railBadge = new RailBadge((badge) => { ui.pads.setBadge(PAD_ID, badge) })
+  const railHeard = client.onSeen((id, summary) => { railBadge.seen(id, summary) })
+  const startReads = new Map<string, { page: Promise<IssueListPage>; uses: number }>()
+  const sharedRead = (args: ListArgs): Promise<IssueListPage> => {
+    const key = JSON.stringify(args)
+    let hit = startReads.get(key)
+    if (!hit) { hit = { page: client.list(args), uses: 0 }; startReads.set(key, hit) }
+    if (++hit.uses >= 2) startReads.delete(key)
+    return hit.page
+  }
+  seals.start(sharedRead, ui.daemon.retrier(() => { void seals.reading((args) => client.list(args)) }))
+  railBadge.start(sharedRead, ui.daemon.retrier(() => { void railBadge.reading((args) => client.list(args)) }))
 
   // The strip in the header of a channel the issue is tied to (renderer/channel-strip.ts): read when a channel's view asks, kept by events.
   const strips = new ChannelStrips(client, {
@@ -584,7 +597,8 @@ export function activate(ui: TetherUi): Disposable[] {
     summaries, heard, closedHeard, presence, placed, chooser, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
-    { dispose: () => { seals.dispose() } },
+    railHeard,
+    { dispose: () => { seals.dispose(); railBadge.dispose(); startReads.clear() } },
     { dispose: () => { client.dispose() } },
     wfWrites, wfSeen, chipsHandle,
     { dispose: () => { chips.dispose(); names.dispose() } },
