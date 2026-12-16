@@ -868,7 +868,7 @@ describe('light form', () => {
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])
-    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
+    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
   })
 })
 
