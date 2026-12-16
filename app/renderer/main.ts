@@ -4999,7 +4999,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     slot.append(box)
     return slot
   }
-  const rowOf = (item: MenuEntry, sub: boolean): HTMLElement => {
+  const rowOf = (item: MenuEntry): HTMLElement => {
     if (item === SEP) { const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); return sep }
     if ('heading' in item) { const hd = document.createElement('li'); hd.className = 'hd'; hd.setAttribute('role', 'presentation'); hd.textContent = item.heading; return hd }
     const li = document.createElement('li'); li.setAttribute('role', item.checked === undefined ? 'menuitem' : item.radio ? 'menuitemradio' : 'menuitemcheckbox'); li.tabIndex = -1
@@ -5007,8 +5007,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     const m = marksOf(item)
     const key = m?.id ?? item.id
     if (key !== undefined) li.dataset.rowId = key
-    if (item.children && !sub) {
-      const kids = item.children.filter(c => c === SEP || !('children' in c) || !c.children)
+    // A submenu row, at any depth: a child with children of its own is a submenu inside this one (menu-submenus.ts).
+    if (item.children) {
+      const kids = item.children
       li.classList.add('sub'); li.setAttribute('aria-haspopup', 'menu'); li.setAttribute('aria-expanded', 'false')
       if (item.disabled || !kids.some(c => c !== SEP && !('heading' in c))) li.setAttribute('aria-disabled', 'true')
       if (item.tip) li.title = item.tip
@@ -5016,8 +5017,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.setAttribute('aria-label', item.label); ul.hidden = true
       // Rows with a control (menu-control.ts) need more width than plain rows: the class says so (no :has() over the submenu).
       if (kids.some(c => c !== SEP && !('heading' in c) && c.control)) ul.classList.add('with-ctl')
-      ul.append(...kids.map(c => rowOf(c, true)))
-      li.append(...rowIcon(item.icon), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : []), icon('caret-right', 'sub-arrow'), ul)
+      ul.append(...kids.map(c => rowOf(c)))
+      // The lead (an emblem) and the trail (a mark) as on a plain row; with marks, the trail rests in the marks' slot.
+      li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : item.trail ? [item.trail] : []), icon('caret-right', 'sub-arrow'), ul)
       li.addEventListener('click', ev => { ev.stopPropagation(); if (li.getAttribute('aria-disabled') !== 'true') submenus?.handleClick(ev) })
       return li
     }
@@ -5072,8 +5074,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     menu.replaceChildren()
     controls = new WeakMap()
     if (rows.some(e => e !== SEP && 'children' in e && e.children)) submenus ??= attachSubmenus(menu)
-    if (strip) menu.append(strip, rowOf(SEP, false))
-    for (const item of rows) menu.append(rowOf(item, false))
+    if (strip) menu.append(strip, rowOf(SEP))
+    for (const item of rows) menu.append(rowOf(item))
   }
   draw()
   followPointer(menu)
@@ -5384,7 +5386,7 @@ function basePaneEntries(id: string, forManager = false, withTop = true): MenuEn
 }
 
 /**
- * An extension's menu rows (items, separators, headings, one level of submenu) as the core's menu entries, each with its id.
+ * An extension's menu rows (items, separators, headings, submenus at any depth) as the core's menu entries, each with its id.
  * `ext`: the extension that gave the rows, when the caller knows it: a row without an id gets one derived from it and its
  * label (menu-row-ids.ts). Rows that went through the door's providers have theirs already.
  */
@@ -5394,7 +5396,8 @@ function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[]
     if (e === 'sep') return SEP
     if ('heading' in e) return { heading: String(e.heading) }
     const { children, hint, agent, ...item } = e
-    const trail = hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined
+    // The row's own mark of state wins over the gesture's hint.
+    const trail = item.trail ?? (hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined)
     // A row drawn by a character (glyph) shows it between its icon (none) and its label; the pin draws it as its icon.
     const lead = agent !== undefined ? leadOf(agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
     return { ...item, icon: item.icon as IconName, ...(trail ? { trail } : {}), ...lead, ...(Array.isArray(children) ? { children: fromExtMenu(children) } : {}) }

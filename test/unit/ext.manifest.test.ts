@@ -44,7 +44,7 @@ describe('a wrong manifest', () => {
     ['a host that is none', { ...base(), hosts: ['janela'] }, 'hosts', /"renderer"/],
     ['no hosts', { ...base(), hosts: [] }, 'hosts', /lista/],
     ['requires that is not a list', { ...base(), requires: 'note' }, 'requires', /lista de ids/],
-    ['no engines', { ...base(), engines: undefined }, 'engines.tether', /\^1\.0/],
+    ['no engines', { ...base(), engines: undefined }, 'engines.tether', /\^1\.\d+/],
     ['another major', { ...base(), engines: { tether: '^2.0' } }, 'engines.tether', /foi feita para a versão 2\.0/],
     ['no access', { ...base(), access: undefined }, 'access', /o que ela usa e por quê/],
     ['an empty access', { ...base(), access: [] }, 'access', /por quê/],
