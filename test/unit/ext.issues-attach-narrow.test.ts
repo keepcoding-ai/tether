@@ -113,7 +113,8 @@ describe('item rows on a narrow section', () => {
 
   test('the plan text keeps 8ch and breaks by words', () => {
     assert.equal(decl(rule('.pa .pa-tx'), 'min-width'), '8ch')
-    assert.match(rule('.pa .pa-hd'), /minmax\(8ch, 1fr\)/)
+    assert.match(css, /@container pane \(min-width: 321px\) \{ \.pa \.pa-hd \{[^}]*minmax\(8ch, 1fr\)/)
+    assert.doesNotMatch(css, /^\.pa \.pa-hd \{/m, 'the 5-column override never beats the plan.css rule for a pane up to 320px')
   })
 
   test('the pins go below the width where text (8ch ~58) plus the row paddings no longer fit', () => {
