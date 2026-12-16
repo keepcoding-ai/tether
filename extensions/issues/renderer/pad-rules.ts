@@ -6,7 +6,7 @@ import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/lin
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
-import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
+import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -136,6 +136,13 @@ export function passes(s: Summary, terms: readonly Term[], filters: readonly Fil
   return true
 }
 
+/** How many of the items pass the search alone, with the filter chips left out (what "Sem os filtros aparecem N" offers). */
+export function withoutChips(items: Iterable<Summary>, terms: readonly Term[], names: Names): number {
+  let n = 0
+  for (const s of items) if (passes(s, terms, [], names)) n++
+  return n
+}
+
 /** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
 export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
   if (got.number !== number) return held
@@ -162,6 +169,28 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'blocked') return 'travadas'
   return f.v
 }
+
+/** A row of the "Filtrar" block of the ⋯ menu: the filter it turns on or off, its words, how many of the open issues it holds, and whether it is on. */
+export interface FilterRow { k: FilterKind; v: string; label: string; count: number; on: boolean }
+export interface FilterMenu { quick: FilterRow[]; tags: FilterRow[]; owners: FilterRow[]; desks: FilterRow[] }
+
+/**
+ * The rows of "Filtrar": the two quick ones ("espera você", "travadas"), then the tags, owners and desks of the open issues, each with its
+ * count. A tag, owner or desk no open issue holds is left out unless it is already a filter (so it can be taken off).
+ */
+export function filterMenuOf(items: readonly Summary[], filters: readonly Filter[], pool: { owners: ReadonlyMap<string, string>; desks: ReadonlyMap<string, string>; tags: readonly string[] }, deskNone = 'fora de mesa'): FilterMenu {
+  const row = (k: FilterKind, v: string, label: string): FilterRow => ({ k, v, label, count: items.reduce((n, s) => n + (filterHolds(s, { k, v }) ? 1 : 0), 0), on: filters.some((f) => f.k === k && f.v === v) })
+  const keep = (rows: FilterRow[]): FilterRow[] => rows.filter((r) => r.count > 0 || r.on)
+  return {
+    quick: [row('ask', '', 'Só o que espera você'), row('blocked', '', `Só as ${BLOCKED_ISSUES[1]}`)],
+    tags: keep(pool.tags.map((t) => row('tag', t, t))),
+    owners: keep([...pool.owners].map(([id, name]) => row('owner', id, name))),
+    desks: keep([...[...pool.desks].map(([id, name]) => row('desk', id, name)), row('desk', '', deskNone)]),
+  }
+}
+
+/** The one toggle of the group row: shut them all when any is open, open them all when none is. */
+export const foldAllTo = (open: readonly boolean[]): { label: 'Recolher os grupos' | 'Abrir os grupos'; open: boolean } => open.some(Boolean) ? { label: 'Recolher os grupos', open: false } : { label: 'Abrir os grupos', open: true }
 
 export interface Suggestion { k: TermKind; v: string; c: number; name: string }
 /** The owners, desks and tags the last word of the search starts (a prefix of any of its words), with how many issues each would leave. At most 3. */
@@ -402,3 +431,28 @@ export const contextOf = (n: number): string => (n > 0 ? `${n} ${n === 1 ? 'espe
 
 /** "N à vista, M de fora" (`all`: the open issues there are). */
 export const outWords = (shown: number, all: number): string => `${shown} à vista, ${all - shown} de fora`
+
+// ---- keys of the list --------------------------------------------------------------------
+
+/** Only Shift may ride along: the pad never takes a key chorded with Ctrl, Alt or Meta. */
+export const plainKey = (m: { ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean => !m.ctrlKey && !m.altKey && !m.metaKey
+
+/** What a key does in the search field: down goes to the first row, Enter opens it, Backspace in an empty field takes the last chip off. */
+export type SearchKey = 'first-focus' | 'first-open' | 'chip-pop'
+export function searchKeyOf(key: string, empty: boolean, chips: number): SearchKey | undefined {
+  if (key === 'ArrowDown') return 'first-focus'
+  if (key === 'Enter') return 'first-open'
+  if (key === 'Backspace' && empty && chips > 0) return 'chip-pop'
+  return undefined
+}
+
+/** The "Agrupar por" radios as a radio group: left and right move to the neighbour (round the ring) and select it. */
+export function byStep(key: string, by: By): By | undefined {
+  const d = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0
+  if (d === 0) return undefined
+  const at = BYS.findIndex((b) => b[0] === by)
+  return BYS[(at + d + BYS.length) % BYS.length]![0]
+}
+
+/** The number on the "issues" switch button: how many wait for the person, shown only while the workflows side is up. */
+export const flipCount = (side: 'issues' | 'workflows', waiting: number): number => (side === 'workflows' && waiting > 0 ? waiting : 0)

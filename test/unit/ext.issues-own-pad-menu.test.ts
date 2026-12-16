@@ -1,13 +1,13 @@
 // The ⋯ of the own pads and their picker (own-pad-rules.ts): which rows show for a view with and without an issue, the stable ids, the pick's rows.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ownMenu, ownPickItems, OWN_ROW } from '../../extensions/issues/renderer/own-pad-rules.ts'
+import { isOpenForPad, ownMenu, ownPickItems, OWN_ROW } from '../../extensions/issues/renderer/own-pad-rules.ts'
 import { manifest } from '../../extensions/issues/manifest.ts'
 
 let n = 0
-const mk = (o: { id: string; title?: string; ownerName?: string; stage?: 'planning' | 'closed'; updated?: string; hibernated?: true }) => ({
+const mk = (o: { id: string; title?: string; ownerName?: string; owner?: string; stage?: 'planning' | 'closed'; updated?: string; hibernated?: true; suspended?: true }) => ({
   id: o.id, number: ++n, title: o.title ?? `t-${o.id}`, stage: o.stage ?? 'planning', updated: o.updated ?? '2026-12-10T10:00:00.000Z',
-  ...(o.ownerName ? { ownerName: o.ownerName } : {}), ...(o.hibernated ? { pause: { kind: 'hibernated' } } : {}),
+  ...(o.ownerName ? { ownerName: o.ownerName } : {}), ...(o.hibernated ? { pause: { kind: 'hibernated' } } : {}), ...(o.suspended ? { pause: { kind: 'suspended' } } : {}), ...(o.owner ? { owner: o.owner } : {}),
 }) as never
 
 describe('the ⋯ of the own pads', () => {
@@ -23,17 +23,21 @@ describe('the ⋯ of the own pads', () => {
 })
 
 describe('the picker', () => {
-  test('lists the open issues, the moved last first, with title and owner name', () => {
+  test('lists the issues not paused, the moved last first, with title and the owner mark', () => {
     const items = ownPickItems([
-      mk({ id: 'a', title: 'Velha', ownerName: 'Ana', updated: '2026-12-01T00:00:00.000Z' }),
+      mk({ id: 'a', title: 'Velha', ownerName: 'Ana', owner: 'slot-a', updated: '2026-12-01T00:00:00.000Z' }),
       mk({ id: 'b', title: 'Nova', updated: '2026-12-09T00:00:00.000Z' }),
       mk({ id: 'c', stage: 'closed' }),
       mk({ id: 'd', hibernated: true }),
-    ])
+      mk({ id: 'e', suspended: true }),
+    ], () => 42)
     assert.deepEqual(items.map((i) => i.value), ['b', 'a'])
     assert.ok(items[0]!.label.endsWith('Nova'))
-    assert.equal(items[0]!.detail, 'sem dono')
-    assert.equal(items[1]!.detail, 'Ana')
+    assert.deepEqual([items[0]!.letter, items[0]!.hue], ['?', 0])
+    assert.deepEqual([items[1]!.letter, items[1]!.hue], ['A', 42])
+  })
+  test('the rule still keeps a suspended issue on show', () => {
+    assert.equal(isOpenForPad(mk({ id: 'e', suspended: true })), true)
   })
 })
 

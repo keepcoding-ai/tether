@@ -136,13 +136,15 @@ export const NEW_ISSUE = {
   ask: (owner: string): string => `Pedir um rascunho a ${owner}`,
   /** `written`: something is in the fields of the vision, and goes with the issue. */
   askNote: (written: boolean): string => `Ao criar, abro a conversa com o pedido escrito. Você lê e envia.${written ? ' O que você escreveu da visão vai junto.' : ''}`,
-  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar',
+  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar', other: 'Outro…',
   lines: {
     owner: { label: 'Dono', hint: 'Quem dirige e cuida dela', pick: 'Dono: quem dirige e cuida dela', empty: 'Nenhum agente com esse nome.' },
-    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
+    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval. Se você não escolher, é você.', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
     channel: { label: 'Canal, se quiser', hint: '', pick: 'Canal, se quiser', empty: 'Nenhum canal aberto com esse nome.' },
     workflow: { label: 'Workflow, se quiser', hint: '', pick: 'Workflow, se quiser', empty: 'Nenhum workflow com esse nome.' },
   },
+  /** Under the lines, when a channel is chosen. */
+  inChannel: (name: string): string => `Nasce ligada a #${name}.`,
   cancel: 'Cancelar', create: `Criar ${ISSUE_WORD.one}`, creating: 'Criando…',
 } as const
 

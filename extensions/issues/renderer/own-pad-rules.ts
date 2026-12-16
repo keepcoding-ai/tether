@@ -90,11 +90,11 @@ export function putRows(can: (kind: 'panel' | 'desk') => boolean, put: (kind: 'p
 
 type PickIssue = PadIssue & Pick<Summary, 'title' | 'ownerName'>
 
-/** The rows of "Qual issue fica aqui?": the open issues, the moved last first; title and owner's name. */
-export function ownPickItems(issues: readonly PickIssue[]): { value: string; label: string; detail: string; icon: string }[] {
-  return issues.filter(isOpenForPad)
+/** The rows of "Qual issue fica aqui?": the issues not paused (suspended and hibernated stay out, and closed), the moved last first; title and the owner's mark (initial and hue). */
+export function ownPickItems(issues: readonly PickIssue[], hueOf: (slot: string) => number = () => 0): { value: string; label: string; letter: string; hue: number; icon: string }[] {
+  return issues.filter((s) => isOpenForPad(s) && s.pause === undefined)
     .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || b.number - a.number)
-    .map((s) => ({ value: s.id, label: issueTitled(s), detail: s.ownerName ?? OWN_PAD.noOwner, icon: 'flag' }))
+    .map((s) => ({ value: s.id, label: issueTitled(s), letter: (s.ownerName ?? '').trim().charAt(0).toUpperCase() || '?', hue: s.owner ? hueOf(s.owner) : 0, icon: 'flag' }))
 }
 
 /** The text after the pad's title: the panel's agent name, or the desk's name. */

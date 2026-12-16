@@ -4,9 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+  filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -278,4 +278,64 @@ test('"#16" live: hibernated, resumed and closed, the issue stays in sight once;
   assert.equal(namedNext(named, 16, at(35))?.stage, 'closed', 'a late reading does not undo the event')
   assert.equal(namedNext(named, 16, issue({ number: 7 }))?.id, 'x')
   assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
+})
+
+test('the two quick filters: "espera você" holds what waits for her, "travadas" what is all blocked; both are removable chips', () => {
+  const waits = issue({ withYou: 2, questions: 2 }), stuck = issue({ counts: { ...counts, blocked: 1 } }), busy = issue({ counts: { ...counts, blocked: 1, doing: 1 } })
+  const f = (...fs: Filter[]): string[] => [waits, stuck, busy].filter((s) => passes(s, [], fs, names)).map((s) => s.id)
+  assert.deepEqual(f({ k: 'blocked', v: '' }), [stuck.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }), [waits.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }, { k: 'blocked', v: '' }), [], 'two kinds are both')
+  assert.equal(isFiltering('', [{ k: 'blocked', v: '' }]), true)
+  assert.equal(chipName({ k: 'blocked', v: '' }, names), 'travadas')
+})
+
+test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is already a filter; the group toggle says the other way', () => {
+  const a = issue({ owner: 'a1', ownerName: 'Ana', tags: ['x'], withYou: 1, questions: 1, desk: 'd1' }), b = issue({ owner: 'a2', ownerName: 'Beto', tags: ['x', 'y'], counts: { ...counts, blocked: 1 } })
+  const pool = { owners: new Map([['a1', 'Ana'], ['a2', 'Beto'], ['a3', 'Caio']]), desks: new Map([['d1', 'Atrium'], ['d2', 'Tether']]), tags: ['x', 'y', 'z'] }
+  const m = filterMenuOf([a, b], [{ k: 'tag', v: 'z' }], pool)
+  assert.deepEqual(m.quick.map((r) => `${r.label}:${r.count}:${r.on}`), ['Só o que espera você:1:false', 'Só as travadas:1:false'])
+  assert.deepEqual(m.tags.map((r) => `${r.v}:${r.count}:${r.on}`), ['x:2:false', 'y:1:false', 'z:0:true'])
+  assert.deepEqual(m.owners.map((r) => `${r.v}:${r.count}`), ['a1:1', 'a2:1'])
+  assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
+  assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
+  assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
+})
+
+test('without the chips: how many pass the search alone, so the empty search can offer them', () => {
+  const a = issue({ title: 'Zeta um', tags: ['x'] }), b = issue({ title: 'Zeta dois', tags: ['y'] }), c = issue({ title: 'Outra' })
+  const terms = parseTerms('zeta')
+  assert.equal([a, b, c].filter((s) => passes(s, terms, [{ k: 'tag', v: 'z' }], names)).length, 0)
+  assert.equal(withoutChips([a, b, c], terms, names), 2)
+  assert.equal(withoutChips([c], terms, names), 0)
+})
+
+test('the search field keys: down, Enter, and Backspace only on an empty field with chips', () => {
+  assert.equal(searchKeyOf('ArrowDown', false, 0), 'first-focus')
+  assert.equal(searchKeyOf('Enter', false, 0), 'first-open')
+  assert.equal(searchKeyOf('Backspace', true, 2), 'chip-pop')
+  assert.equal(searchKeyOf('Backspace', false, 2), undefined)
+  assert.equal(searchKeyOf('Backspace', true, 0), undefined)
+  assert.equal(searchKeyOf('a', true, 1), undefined)
+})
+
+test('the "Agrupar por" radios step round the ring with left and right only', () => {
+  assert.equal(byStep('ArrowRight', 'moment'), 'desk')
+  assert.equal(byStep('ArrowRight', 'tag'), 'moment')
+  assert.equal(byStep('ArrowLeft', 'moment'), 'tag')
+  assert.equal(byStep('ArrowLeft', 'owner'), 'desk')
+  assert.equal(byStep('ArrowDown', 'moment'), undefined)
+})
+
+test('a chorded key is not the pad\'s: only Shift may ride along', () => {
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: false }), true)
+  assert.equal(plainKey({ ctrlKey: true, altKey: false, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: true, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: true }), false)
+})
+
+test('flipCount: the issues button counts the waiting ones only on the workflows side', () => {
+  assert.equal(flipCount('workflows', 3), 3)
+  assert.equal(flipCount('workflows', 0), 0)
+  assert.equal(flipCount('issues', 3), 0)
 })

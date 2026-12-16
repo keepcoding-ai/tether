@@ -29,10 +29,11 @@ import { issueTitled, TAB_MENU_NAME } from './words.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuEntry, ActMenuRow } from './renderer/acts.ts'
 import { gathered } from './renderer/menu-groups.ts'
+import type { BatchAct } from './renderer/pad-batch-rules.ts'
 import { tabRows } from './renderer/tab-rows.ts'
 import { askPause } from './renderer/pause-flow.ts'
 import { OpenTabs } from './renderer/open-tabs.ts'
-import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
+import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail, type PadVia } from './renderer/pad.ts'
 import { OwnPads, OwnPadView, type OwnPadDeps } from './renderer/own-pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
@@ -460,11 +461,23 @@ export function activate(ui: TetherUi): Disposable[] {
       return then(ref.state().doc !== undefined)
     } finally { ref.dispose() }
   }
+  /** The acts the pad's batch bar also does go through the batch path with this one issue (the note and the undo come with it); the rest run as they were. */
+  const ROW_ACT: Record<string, BatchAct> = { 'issues.resume': 'resume', 'issues.suspend': 'suspend', 'issues.hibernate': 'hibernate', 'issues.close': 'close', 'issues.reopen': 'reopen', 'issues.desk-out': 'desk' }
+  const DESK_TO = 'issues.desk-to-'
+  const rewire = (rows: ActMenuEntry[], via: PadVia): ActMenuEntry[] => rows.map((r): ActMenuEntry => {
+    if (r === 'sep' || !('id' in r)) return r
+    const kids = r.children ? { children: rewire([...r.children], via) } : {}
+    const act = ROW_ACT[r.id]
+    if (act) return { ...r, ...kids, run: () => { via(act, act === 'desk' ? '' : undefined) } }
+    if (r.id.startsWith(DESK_TO)) return { ...r, ...kids, run: () => { via('desk', r.id.slice(DESK_TO.length)) } }
+    return { ...r, ...kids }
+  })
   const heldRows = (id: string): Promise<ActMenuEntry[]> => onceRead(id, () => hold(id).menuRows({ tab: false }))
-  const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
+  const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[], via: PadVia): Promise<void> => {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
-    const all = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const own0 = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const all = rewire(own0, via)
     const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
     const below = [...extra, ...gathered(all)]
     // "Guia ›": what the issue's tab can do, read now (the tab's menu changes with its state), minus the acts already below. No tab: no rows, the core draws it dimmed.
@@ -572,7 +585,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
     beginDrag: (id, ev) => ui.panes.beginDragOf(spec(id), ev),
-    menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
+    menu: (id, x, y, opener, extra, via) => { void padMenu(id, x, y, opener, extra, via) },
     create: padCreate,
     askPause: (kind, title) => askPause({
       pick: (spec) => ui.pick.list(spec),

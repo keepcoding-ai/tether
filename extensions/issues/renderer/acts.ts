@@ -716,6 +716,8 @@ export class Acts implements RowActs {
     const near = this.near(id)
     const r = await this.run(id, () => this.host.client.approve(this.host.issue, [id]))
     if (r === undefined) { this.stay(id); return }
+    const owner = this.ownerWord()
+    if (owner && !this.disposed) this.host.say(`${owner} já sabe`)
     // While the request ran the row was kept in the page: if its event came first, it goes to the folded group only now.
     if (!this.disposed && this.host.visible()) this.sections?.relayout()
     this.after(id, near)
@@ -971,7 +973,7 @@ export class Acts implements RowActs {
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
       ]),
       ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
-      ...submenu('issues.desk', 'squares-four', 'Mesa', this.deskRows(doc.summary.desk !== undefined)),
+      ...this.deskRows(doc.summary.desk),
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
@@ -1049,7 +1051,18 @@ export class Acts implements RowActs {
 
   /** Ties the issue to the channel; answers it once the daemon took it. */
   private async tieChannel(id: string): Promise<string | undefined> {
-    return (await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))) ? id : undefined
+    const owner = this.ownerWord()
+    const tied = await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
+    if (!tied) return undefined
+    const room = this.host.channels.list().find((c) => c.id === id)
+    if (owner && room && !this.disposed) this.host.say(`${owner} está em #${room.name}`)
+    return id
+  }
+
+  /** The owner as the person reads it ("você" when it is her); empty when the issue has none. */
+  private ownerWord(): string {
+    const s = this.host.doc()?.summary
+    return s?.owner ? nameOf(s.owner, s.ownerName) : ''
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
@@ -1064,12 +1077,17 @@ export class Acts implements RowActs {
     return channelRowIds(linked).map((id) => by[id]!)
   }
 
-  /** The rows about the desk: always one to take the issue to a desk; the one to take it out only while it is in one. */
-  private deskRows(inDesk: boolean): ActMenuRow[] {
+  /** "Levar para": a submenu with each desk (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
+  private deskRows(current: string | undefined): ActMenuRow[] {
     const busy = this.running('desk')
-    const rows: ActMenuRow[] = [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para uma mesa…', run: () => { void this.moveToDesk() }, disabled: busy }]
-    if (inDesk) rows.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Tirar da mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
-    return rows
+    const kids: ActMenuEntry[] = this.host.desks.list().map((d): ActMenuRow => d.id === current
+      ? { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, hint: 'está aqui', run: () => {}, disabled: true }
+      : { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
+    if (current !== undefined) {
+      if (kids.length > 0) kids.push('sep')
+      kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
+    }
+    return [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para', children: kids, run: () => {}, disabled: kids.length === 0 }]
   }
 
   /** The rows about the pause: to suspend or hibernate (not the one it already is), and to resume only while paused. A closed issue has none. */
@@ -1168,13 +1186,10 @@ export class Acts implements RowActs {
     return this.tieChannel(chosen)
   }
 
-  /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
-  async moveToDesk(): Promise<void> {
-    const current = this.host.doc()?.summary.desk
-    const items = this.host.desks.list().map((d) => ({ value: d.id, label: d.name, icon: 'squares-four', ...(d.id === current ? { detail: 'atual' } : {}) }))
-    const chosen = await this.host.pick<string>({ title: 'Levar a issue para uma mesa', placeholder: 'Escolha uma mesa', emptyText: 'Nenhuma mesa aberta.', items })
-    if (chosen === undefined || this.disposed || chosen === current) return
-    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, chosen))
+  /** Takes the issue to the desk; the one it is already in asks nothing. */
+  async moveToDesk(deskId: string): Promise<void> {
+    if (deskId === this.host.doc()?.summary.desk) return
+    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, deskId))
   }
 
   async takeOutOfDesk(): Promise<void> {
@@ -1193,12 +1208,15 @@ export class Acts implements RowActs {
   async createChannel(): Promise<string | undefined> {
     const s = this.host.doc()?.summary
     if (!s) return undefined
-    return this.issueAct('channel', async () => {
+    const owner = this.ownerWord()
+    const id = await this.issueAct('channel', async () => {
       const made = await this.host.channels.create(channelNameFor(s))
       if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
       await this.host.client.setChannel(this.host.issue, made.id)
       return made.id
     })
+    if (id !== undefined && owner && !this.disposed) this.host.say(`#${channelNameFor(s)} criado, com ${owner}`)
+    return id
   }
 
   /**

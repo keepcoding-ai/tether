@@ -16,6 +16,7 @@ import { DESK_ISSUE_PAD_ID, TAB_ISSUE_PAD_ID } from '../manifest.ts'
 import { OWN_PAD } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
 import { MAX_PAGES, PAGE } from './pad-cut-rules.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { isOpenForPad, ownMenu, ownPickItems, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type OwnPick } from './own-pad-rules.ts'
 import type { IssuesClient } from './client.ts'
 
@@ -307,7 +308,7 @@ export class OwnPadView implements PadView {
   }
 
   private async choose(): Promise<void> {
-    const id = await this.deps.pick({ title: OWN_PAD.pick, placeholder: OWN_PAD.pickPlaceholder, emptyText: OWN_PAD.pickEmpty, items: ownPickItems(this.pads.openIssues()) })
+    const id = await this.deps.pick({ title: OWN_PAD.pick, placeholder: OWN_PAD.pickPlaceholder, emptyText: OWN_PAD.pickEmpty, items: ownPickItems(this.pads.openIssues(), hueOf) })
     if (id && !this.disposed) this.save({ kind: 'chosen', id })
   }
 
