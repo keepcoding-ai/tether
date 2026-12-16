@@ -32,6 +32,8 @@ export interface WfSectionPorts {
   changedBy?(): Promise<WfTaker | undefined>
   /** A line for what was refused or not needed. */
   say(text: string | undefined): void
+  /** The identity badge of the agent who deviated (`key`: what it shows now, so the row is redone when that changes), as the rest of the issue draws an agent. */
+  who(id: string, name: string): { key: string; build(): HTMLElement }
   /** The model's name in the origin line was pressed: opens that shared workflow's tab (a link only opens). */
   openModel(id: string): void
 }
@@ -43,7 +45,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
-type Line = RuleLine | DevLine
+/** A deviation row also knows who made it: its badge is drawn before the words. */
+type DevRow = DevLine & { by: string; byName: string }
+type Line = RuleLine | DevRow
 /** Somebody changed the rules while the person wrote: what they say now, who did it (undefined: not known yet), and whether she reads them. */
 interface Taken { now: string; who: WfTaker | 'nobody' | undefined; seen: boolean }
 interface Edit { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; see: HTMLButtonElement; cancel: HTMLButtonElement; taken: HTMLElement; note: HTMLElement; base: string; busy: boolean; was?: Taken | undefined }
@@ -215,7 +219,10 @@ export class WorkflowSection {
 
   private lines(doc: IssueDocument): Line[] {
     const now = this.p.now()
-    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d) => devLine(d, now))]
+    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d): DevRow => {
+      const l = devLine(d, now)
+      return { ...l, by: d.by, byName: d.byName, sig: `${l.sig}|${d.by}|${this.p.who(d.by, d.byName).key}` }
+    })]
   }
 
   private paint(): void {
@@ -283,7 +290,10 @@ export class WorkflowSection {
       text.append(this.p.linkify(l.text))
       const why = make('span', 'is-p is-dv-why')
       why.append('Porque: ', this.p.linkify(l.why))
-      out.push(make('small', 'is-dv-h', l.head), text, why)
+      // The badge stands for the name: the head's words go on after it ("fez diferente, <quando>").
+      const head = make('small', 'is-dv-h')
+      head.append(this.p.who(l.by, l.byName).build(), l.head.startsWith(l.byName) ? l.head.slice(l.byName.length) : ` ${l.head}`)
+      out.push(head, text, why)
     }
     const stop = [...el.childNodes].find((c) => (c as HTMLElement).dataset?.own !== undefined) ?? strip
     for (const n of out) el.insertBefore(n, stop)

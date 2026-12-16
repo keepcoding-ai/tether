@@ -95,3 +95,22 @@ describe('the rules changed by somebody else while she writes', () => {
     assert.equal(r.pane.workflowState().editing, false)
   })
 })
+
+describe('a deviation row of the workflow', () => {
+  test('carries the owner\'s badge before "fez diferente" and the deviation mark (the amber border is the CSS\'s)', async () => {
+    const s = new Scene('a')
+    const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
+    s.items = { ...s.items, workflow: [{ id: 'r1', text: 'testar antes', ...by }], dev: [{ id: 'dev1', text: 'publicou sem testar', why: 'o hotfix era urgente', ...by }] } as never
+    const r = await setupActs(s)
+    await settle()
+    const row = section(r).querySelectorAll('.wf-it').find((e) => e.dataset.id === 'dev1')!
+    assert.ok(row, 'the deviation row is drawn')
+    assert.equal(row.dataset.k, 'dev')
+    const head = row.querySelector('.is-dv-h')!
+    assert.ok(head.querySelector('.aid-view'), 'the owner\'s badge is in the head')
+    assert.equal(head.querySelector('.aid-name')!.textContent, 'ana')
+    assert.match(head.textContent, /^ana fez diferente, /)
+    const rule = section(r).querySelectorAll('.wf-it').find((e) => e.dataset.id === 'r1')!
+    assert.equal(rule.querySelector('.aid-view'), null, 'a rule has no badge')
+  })
+})
