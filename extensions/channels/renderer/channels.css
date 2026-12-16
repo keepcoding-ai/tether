@@ -337,9 +337,19 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-pill.pend { opacity: .55; }
 .ch-pill.ro { cursor: default; background: none; }
 .ch-pill.ro:hover { background: none; }
-.ch-hb { position: absolute; right: 8px; top: -14px; z-index: 2; display: none; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); box-shadow: var(--shadow); }
-.ch-msg:hover > .ch-hb, .ch-msg:focus-within > .ch-hb { display: flex; }
-/* The bar inside is the core's action bar: the channel only places this floating box. */
+/* The speech's foot: its last line, always there (the room is reserved, as tall as the bar, so nothing changes size on hover). The hover bar lives in its slot, at the
+   left of the readers; hover and focus only change its opacity. On a long speech the foot sticks to the bottom of the visible area while the
+   speech passes, and settles at the speech's end when the end shows (the scroller is .ch-msgs: no clipping ancestor in between). */
+.ch-mfoot { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 30px; min-width: 0; background: var(--frame-bg); }
+.ch-msg.mod > .ch-mfoot { background: var(--bg-2); }
+.ch-mfoot > .ch-readers { margin-top: 0; }
+.ch-hbslot { flex: none; position: relative; align-self: stretch; display: flex; align-items: center; min-width: 0; }
+.ch-hb { display: flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); box-shadow: var(--shadow); opacity: 0; transition: opacity .1s; }
+.ch-msg:hover .ch-hb, .ch-msg:focus-within .ch-hb { opacity: 1; }
+/* The person's bubble is narrow and sits at the right: the bar takes no width there (the slot is 0 wide, at the left of the readers) and grows to the left, into the empty side. */
+.ch-me .ch-hbslot { width: 0; }
+.ch-me .ch-hb { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+/* The bar inside is the core's action bar: the channel only places this box. */
 /* A calm confirmation (a copy), not a refusal: the neutral frame. */
 
 /* Reactions by keyboard (R4): the speech that holds the focus, the "+" and "+N" of the pills, the "⋯" of the narrow pane, the picker. */
@@ -351,10 +361,11 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-msg-more { display: none; }
 .ch-pane.narrow .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 /* The narrow pane keeps the hover bar for a mouse (compact, icons with hints); a touch has the "⋯" only (a wide pane on a touch too). */
-.ch-pane.narrow .ch-hb { right: 36px; top: -12px; max-width: calc(100% - 8px); }
-.ch-pane.narrow .ch-msg:not(:hover) > .ch-hb { display: none; }
+.ch-pane.narrow .ch-msg:not(:hover):not(:focus-within) .ch-hb { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
-  .ch-pane.narrow .ch-hb { display: none !important; }
+  /* A touch has no hover bar: the foot keeps only the readers' line. */
+  .ch-hb { display: none !important; }
+  .ch-mfoot { min-height: 14px; }
   .ch-pane:not(.narrow) .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 }
 /* The speech's own "⋯" stays where it is (touch and narrow); the bar sits at its left. */
