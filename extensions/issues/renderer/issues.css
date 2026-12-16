@@ -109,8 +109,18 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 
 /* The sections: full-width rules between them; on a wide tab, what is only the person's goes to a column of its own. */
 .is-secs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 2px 0 22px; }
-.is-sec { grid-column: 1; min-width: 0; border-bottom: 1px solid var(--border); }
+.is-sec { grid-column: 1; min-width: 0; container: sec / inline-size; border-bottom: 1px solid var(--border); }
 .is-sec:last-child { border-bottom: 0; }
+/* sections.ts marks the list: `no-side` (nothing in the second column), `with-fs` (a workflow or attachments shown in it), `fs-first`
+   (they head it: no "Suas tarefas"); the column is always the last child, so the section over it is `:nth-last-child(2)`. */
+/* The second column (on a wide tab): "Suas tarefas", the workflow and the attachments. Narrow, its sections stand in the one column, in that order. */
+.is-side { display: contents; }
+.is-secs.no-side > .is-sec:nth-last-child(2) { border-bottom: 0; }
+.is-side > .is-sec.yours { border-bottom: 0; }
+/* Narrow, the space at the foot of the list stays between the list and the side sections, and the line is theirs. */
+.is-secs.fs-first:not(.light) > .is-sec:nth-last-child(2) { border-bottom: 0; }
+.is-secs.with-fs:not(.light) { padding-bottom: 0; }
+.is-secs:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 22px; }
 .is-shd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-pane .is-sh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-sh:hover { background: var(--bg-hover); }
@@ -201,6 +211,20 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it[data-form="full"][data-st="returned"] { padding-left: 26px; }
 .is-it[data-st="answered"] { padding-left: 22px; color: var(--fg-dim); }
 .is-it[data-st="answered"] > .is-p { display: none; }
+/* A narrow section (the column, not the pane: the wide tab has two) keeps the item's text and lets the right-hand pins go.
+   Fixed widths in a plain row: mark 26 on the left, section padding 14 + 12, pins 64 on the right (--is-sw 58 + 6); the plan's row takes up to 62 on the left.
+   The text keeps 8ch (~58): 62 + 58 + 76 = 196, so below 200 the pins go (they stay in the row's right-click menu), `--is-sw` falls to 0 for the padding
+   of every row and plan row that reads it, and the block sign's extra padding with it. The state mark on the left stays. The state words of the plan go first, below 260.
+   display:none also drops the pins from the Tab order; no :hover/:focus rule sets their display, so nothing brings them back. */
+.pa .pa-tx { min-width: 8ch; }
+@container pane (min-width: 321px) { .pa .pa-hd { grid-template-columns: auto auto minmax(8ch, 1fr) auto auto; } }
+@container sec (max-width: 199px) {
+  .is-sb { --is-sw: 0px; }
+  .is-sb .is-ia { display: none; }
+  .is-pane .is-it.has-blk, .pa-r.has-blk { padding-right: 6px; }
+  .is-it.has-blk > .is-w { right: 8px; }
+}
+@container sec (max-width: 259px) { .pa-st { display: none; } }
 .is-fl { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-pane .is-fl { color: var(--fg-dim); }
 .is-pane .is-fl:hover { background: var(--bg-hover); color: var(--fg); }
@@ -220,6 +244,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light .is-sec { border-bottom: 0; }
 .is-secs.light .is-sb { padding: 0; }
 .is-secs.light .is-sec + .is-sec { margin-top: 3px; }
+.is-secs.light .is-sec + .is-side > .is-sec.yours { margin-top: 3px; }
+/* Light, the side sections keep the edges and the space they had under the list. */
+.is-secs.light > .is-side > .is-fs { margin: 0 -8px 0 -10px; }
+.is-secs.light.with-fs { padding-bottom: 0; }
+.is-secs.light > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 20px; }
 .is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
 .is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }
 .is-secs.light .is-p { display: inline; margin-left: 6px; }
@@ -335,10 +364,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @container pane (min-width: 860px) {
   .is-secs.two { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); min-height: 100%; padding: 0; }
   .is-secs.two > .is-sec:nth-last-child(2) { border-bottom: 0; }
-  .is-secs.two > .is-sec.yours { grid-column: 2; grid-row: 1 / span 4; border-bottom: 0; border-left: 1px solid var(--border); padding: 2px 0 22px; }
+  .is-secs.two > .is-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; grid-column: 2; grid-row: 1 / span 4; border-left: 1px solid var(--border); padding: 2px 0 22px; }
+  .is-secs.two > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ *) { border-top: 0; }
+  .is-secs.two:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 0; }
   /* The vision takes the first row, which keeps its own height when the columns stretch. */
   .is-secs.two.has-vision { grid-template-rows: max-content; }
-  .is-secs.two.has-vision > .is-sec.yours { grid-row: 2 / span 4; }
+  .is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }
   .is-secs.two.has-vision > .is-sec.vision { border-bottom: 1px solid var(--border); }
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
   .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }
@@ -525,11 +556,19 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-at:hover { background: var(--bg-hover); }
 .is-at > .is-ia { position: static; flex: none; }
 .is-at > svg.is-at-i { color: var(--fg-dim); }
-.is-pane .is-at-n { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.is-at-m { flex: none; font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
+.is-pane .is-at-n { flex: 0 1 auto; min-width: 8ch; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.is-at-m { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
 .is-at-by { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; font-size: 12px; color: var(--fg-dim); }
 :is(.is-at-by, .is-fo-d) .aid-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .is-at-t { min-width: 37px; text-align: right; font-variant-numeric: tabular-nums; }
+/* A narrow row gives way in this order: the mark shrinks (its own "…", flex-shrink 4 against the name's 1) and goes, then the time goes;
+   the name keeps 8ch and its "…", the avatar and the row's own buttons (flex: none) stay. Keyed to the section's width, not the window's. */
+@container attach (max-width: 339px) { .is-at-m { display: none; } }
+@container attach (max-width: 299px) { .is-at-t { display: none; } }
+/* Fixed widths: icon 14, gaps 8, name 8ch (~58), padding 18, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
+   Icon + name = 98; + avatar = 128; + strip = 216. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */
+@container attach (max-width: 219px) { .is-at > .is-ia { display: none; } }
+@container attach (max-width: 139px) { .is-at > .is-at-by { display: none; } }
 .is-pane .is-at-more { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 14px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .is-at-more:hover { background: var(--bg-hover); color: var(--fg); }
 .is-at-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -552,7 +591,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fh:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-fhd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-fh-n { font-size: 12px; color: var(--fg-dim); }
-.is-fs { grid-column: 1; min-width: 0; border-top: 1px solid var(--border); }
+.is-fs { grid-column: 1; min-width: 0; container: attach / inline-size; border-top: 1px solid var(--border); }
 /* The workflow: the line of the model it came from, a deviation's who-and-when and why, and the one field where the rules are written. */
 .is-wf-from { margin: 0 12px 4px 26px; font-size: 12px; color: var(--fg-dim); }
 .is-dv-h { display: block; font-size: 11.5px; color: var(--fg-dim); }
