@@ -26,6 +26,22 @@ export const TAB_OPEN_TIP = 'Já aberta numa guia'
 /** The pad's submenu with what the issue's tab can do. */
 export const TAB_MENU_NAME = 'Guia'
 
+/** The two own pads ("Issue da guia", "Issue da mesa"): the rows of their ⋯, the picker and the empty state. */
+export const OWN_PAD = {
+  pick: 'Qual issue fica aqui?',
+  openTab: 'Abrir como guia',
+  remove: 'Tirar da prancheta',
+  empty: 'Nenhuma issue nesta prancheta.',
+  choose: 'Escolher uma',
+  pickPlaceholder: 'Escolha uma issue',
+  pickEmpty: 'Nenhuma issue aberta.',
+  noOwner: 'sem dono',
+  /** The issue's own ⋯: put this issue in a pad. */
+  putIn: 'Pôr na prancheta',
+  putTab: 'Prancheta da guia',
+  putDesk: 'Prancheta da mesa',
+} as const
+
 /** The singulars of a table of [one, many]. */
 const singulars = <K extends string>(table: Readonly<Record<K, readonly [string, string]>>): Readonly<Record<K, string>> =>
   Object.fromEntries(Object.entries<readonly [string, string]>(table).map(([k, [one]]) => [k, one])) as Record<K, string>

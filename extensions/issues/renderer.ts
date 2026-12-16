@@ -9,7 +9,7 @@ import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
+import { DESK_ISSUE_PAD_ID, ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, TAB_ISSUE_PAD_ID, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
 import { isListPane, LIST_TITLE, REMOVE_GO, removeDialog, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
 import { applyPicked } from './renderer/workflow-acts.ts'
@@ -32,6 +32,7 @@ import { tabRows } from './renderer/tab-rows.ts'
 import { askPause } from './renderer/pause-flow.ts'
 import { OpenTabs } from './renderer/open-tabs.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
+import { OwnPads, OwnPadView, type OwnPadDeps } from './renderer/own-pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
@@ -201,6 +202,8 @@ export function activate(ui: TetherUi): Disposable[] {
     headMenu: (x, y, rows) => { ui.menus.context(x, y, [...rows] as ContextMenuRow[], undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     move: (paneId) => { ui.panes.move(paneId) },
+    // `ownPads` is made below; a menu opens long after, so it is there by then.
+    ownPads: { can: (k) => ownPads.canPut(k), put: (k, id) => { ownPads.put(k, id) } },
     menu: (x, y, rows, opener, surface) => { ui.menus.context(x, y, rows, opener, surface === 'item' ? ITEM_MENU : opener ? ISSUE_MENU : undefined) },
     itemPins: {
       of: (rows) => barStrip(rows as ContextMenuEntry[], getMenuState(), ITEM_SURFACE).strip.map((p) => p.item.id ?? p.id),
@@ -591,8 +594,38 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   ui.test.expose('issuesPad', () => padLive?.testView())
 
+  // ---- the pads "Issue da guia" and "Issue da mesa": ONE issue each (renderer/own-pad.ts). Nothing here runs until a view is made. ------------
+
+  const ownDeps: OwnPadDeps = {
+    client,
+    ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
+    agentOf: (paneId) => chooserHost.agentOf(paneId),
+    activePanel: () => ui.panes.deskActiveId(),
+    activeDesk: () => ui.desks.activeId(),
+    onFocus: (l) => {
+      const subs = [ui.panes.onDidChangeActive(() => { l() }), ui.desks.onDidChange(l), ui.agents.onDidChange(() => { l() })]
+      return { dispose: () => { for (const s of subs) s.dispose() } }
+    },
+    pick: (spec) => ui.pick.list(spec),
+    openTab: openIssue,
+    openPad: (id) => { ui.pads.open(id) },
+    setBadge: (id, badge) => { ui.pads.setBadge(id, badge) },
+    // The issue's own pane, as the Issues pad's detail builds it; the view mounts it only while it is shown.
+    body: (id) => {
+      const shell = document.createElement('div')
+      shell.className = 'is-shell in-pad'
+      const pane = new IssuePane(padIssueHost, id)
+      shell.append(pane.element)
+      pane.init(paneInit(id, false, paneTitle(titledOf(id))))
+      return { element: shell, setVisible: (v) => { pane.setVisible(v) }, hasDraft: () => pane.hasDraft(), dispose: () => { pane.dispose(); shell.remove() } }
+    },
+  }
+  const ownPads = new OwnPads(ownDeps)
+
   return [
     ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
+    ui.pads.register({ id: TAB_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('panel', padHost, ownPads, ownDeps) }),
+    ui.pads.register({ id: DESK_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('desk', padHost, ownPads, ownDeps) }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },

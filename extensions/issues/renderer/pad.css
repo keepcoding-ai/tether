@@ -216,3 +216,14 @@
 .ip-use.changed .ip-ud { color: var(--fg); }
 .ip-use .ip-wacts { margin: 5px 6px 0 0; }
 .ip-ucl { justify-self: start; padding: 4px 8px; }
+
+/* The own pads ("Issue da guia", "Issue da mesa"): the issue's pane, or the empty state with the way to pick one. */
+.op-view { display: flex; flex-direction: column; height: 100%; min-width: 0; outline: none; }
+.op-box { flex: 1; min-height: 0; }
+.op-box:empty { display: none; }
+.op-empty { display: grid; justify-items: center; gap: 10px; padding: 24px 16px; text-align: center; font-size: 13px; color: var(--fg-dim); }
+.op-empty[hidden] { display: none; }
+.op-empty p { margin: 0; }
+.op-choose { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+.op-choose:hover { background: var(--bg-hover); }
+.op-choose:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
