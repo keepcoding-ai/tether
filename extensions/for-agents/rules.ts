@@ -23,6 +23,8 @@ export const OBJECT_KEYS = {
   lastDesk: 'last-desk',
   /** On a pane object the person holds: an owner's open request to have it back (with-you-rules.ts `Ask`). */
   ask: 'ask',
+  /** On a desk object: the owner that received the desk while asleep and still waits to be told how to conduct it. */
+  welcome: 'welcome',
 } as const
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */

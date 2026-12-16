@@ -9,7 +9,7 @@ import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycl
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import { conductorRegistry, type Conductor, type Detected } from '../../extensions/for-agents/conductor-api.ts'
 import { WriteGate } from '../../extensions/for-agents/daemon/guard.ts'
-import { Notices, finishedBody, handLine, returnedBody } from '../../extensions/for-agents/daemon/notices.ts'
+import { Notices, deskReceivedBody, finishedBody, handLine, returnedBody } from '../../extensions/for-agents/daemon/notices.ts'
 import { OwnershipStore } from '../../extensions/for-agents/daemon/ownership.ts'
 import { ScreenWatch, type WatchTimers } from '../../extensions/for-agents/daemon/watch.ts'
 import { EXT_ID } from '../../extensions/for-agents/manifest.ts'
@@ -542,8 +542,8 @@ describe('for-agents: giving, revoking, pausing and the answer of the turn (X4)'
     await w.api.objects.set('desk', 'cena', 'owner', undefined)
     await settle()
     assert.deepEqual(lines(), [
-      ['own', 'você recebeu a mesa cena'],
-      ['kai', 'você recebeu a mesa cena'], ['own', 'a mesa cena foi revogada'],
+      ['own', deskReceivedBody('cena', 'cena')],
+      ['kai', deskReceivedBody('cena', 'cena')], ['own', 'a mesa cena foi revogada'],
       ['kai', 'a mesa cena foi revogada'],
     ])
     for (const d of w.delivered) { assert.equal(d.msg.kind, 'notice'); assert.deepEqual(d.msg.from, system) }
@@ -579,6 +579,112 @@ describe('for-agents: giving, revoking, pausing and the answer of the turn (X4)'
     await settle()
     assert.deepEqual(lines(), [['own', 'você foi pausada em tudo'], ['own', 'você foi retomada']])
     assert.deepEqual(w.delivered[0]!.msg.from, system)
+  })
+
+  // ---- the desk received carries the order to conduct it, once per receiving, also for the owner that sleeps ----
+
+  describe('the desk received: the instruction to conduct it', () => {
+    const welcomed = (): [string, string][] => lines().filter(([, b]) => b.includes('conduct-desk'))
+    const restart = (): void => {
+      notices.dispose(); for (const d of live) d.dispose()
+      notices = new Notices(w.api as never, { store, gate: new WriteGate(store, w.api.slots as never) }, { settleMs: 10, cardWaitMs: 60, cardPollMs: 10 })
+      live = [w.api.slots.onState((s) => notices.stateChanged(s)), w.api.objects.onDidChange((e) => notices.objectChanged(e))]
+      notices.seed()
+    }
+
+    test('a live owner is told which desk it is and to load conduct-desk, with the essentials for an agent without the skill', async () => {
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await settle()
+      assert.equal(w.delivered.length, 1)
+      const body = w.delivered[0]!.msg.body
+      assert.equal(body, deskReceivedBody('cena', 'cena'))
+      assert.match(body, /mesa cena \(cena\)/)
+      assert.match(body, /skill conduct-desk/)
+      assert.match(body, /agents_list/)
+    })
+
+    for (const status of ['exited', 'suspended', 'hibernated'] as const) {
+      test(`an owner that is ${status}: nothing is sent (it is not woken), the notice comes when it is live again, once`, async () => {
+        w.set('kai', { status } as never)
+        await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+        await settle()
+        assert.deepEqual(lines(), [])
+        w.set('kai', { name: 'Kai' }) // a state of a sleeping slot is not a return
+        assert.deepEqual(lines(), [])
+        w.set('kai', { status: 'running' })
+        await settle()
+        assert.deepEqual(welcomed(), [['kai', deskReceivedBody('cena', 'cena')]])
+        w.set('kai', { turn: 'busy', busySince: 'x' })
+        w.set('kai', { status: 'exited' } as never); w.set('kai', { status: 'running' })
+        await settle()
+        assert.equal(welcomed().length, 1, 'coming back again does not repeat it')
+        assert.equal(w.objs.has('desk|cena|welcome'), false, 'the mark is gone once told')
+      })
+    }
+
+    test('a daemon restart in the middle: the owner that sleeps still gets it when it comes back, and a restart after it was told repeats nothing', async () => {
+      w.set('kai', { status: 'exited' } as never)
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      restart()
+      assert.deepEqual(lines(), [])
+      w.set('kai', { status: 'running' })
+      await settle()
+      assert.equal(welcomed().length, 1)
+      restart()
+      w.set('kai', { status: 'running' })
+      await settle()
+      assert.equal(welcomed().length, 1)
+    })
+
+    test('a restart with the owner already live delivers the kept mark at the seed', async () => {
+      w.set('kai', { status: 'exited' } as never)
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      w.states.set('kai', { ...w.states.get('kai')!, status: 'running' })
+      restart()
+      await settle()
+      assert.equal(welcomed().length, 1)
+    })
+
+    test('the desk taken or passed before the owner is back: it never arrives', async () => {
+      w.set('kai', { status: 'exited' } as never)
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await w.api.objects.set('desk', 'cena', 'owner', undefined)
+      w.set('kai', { status: 'running' })
+      await settle()
+      assert.deepEqual(welcomed(), [])
+      assert.equal(w.objs.has('desk|cena|welcome'), false)
+      w.set('kai', { status: 'exited' } as never)
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await w.api.objects.set('desk', 'cena', 'owner', own('own'))
+      w.set('kai', { status: 'running' })
+      await settle()
+      assert.deepEqual(welcomed(), [['own', deskReceivedBody('cena', 'cena')]])
+    })
+
+    test('the same owner written again, or a restart with the owner already there, does not repeat it', async () => {
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await w.api.objects.set('desk', 'cena', 'owner', { ...own('kai'), since: 'later' })
+      restart()
+      await settle()
+      assert.equal(welcomed().length, 1)
+    })
+
+    test('an owner from before this change is not told at the first start', async () => {
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      w.delivered.length = 0
+      restart()
+      w.set('kai', { status: 'running' })
+      await settle()
+      assert.deepEqual(lines(), [])
+    })
+
+    test('taking the desk and giving it again is a new receiving', async () => {
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await w.api.objects.set('desk', 'cena', 'owner', undefined)
+      await w.api.objects.set('desk', 'cena', 'owner', own('kai'))
+      await settle()
+      assert.equal(welcomed().length, 2)
+    })
   })
 
   const commanded = (): void => { w.objs.set('desk|cena|owner', own('own')) }

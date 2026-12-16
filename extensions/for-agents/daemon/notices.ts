@@ -46,6 +46,11 @@ export const CARD_POLL_MS = 250
 /** With the turn's start unknown (the daemon began in the middle of it), an answer written this long before its end still counts. */
 export const ANSWER_SKEW_MS = 10_000
 
+/** What an owner reads when it receives a desk: which desk, the skill to load, and the essentials in case the skill is not there. */
+export function deskReceivedBody(name: string, id: string): string {
+  return `você recebeu a mesa ${name} (${id}). Você é a regente dela: carregue a skill conduct-desk e siga-a para essa mesa. Sem a skill: responda pelas tarefas da mesa, dê cada uma a uma guia e use agents_list para ver as guias e o que você pode fazer.`
+}
+
 export const SYSTEM_FROM = { name: 'tether', id: 'tether', role: 'system' } as const
 
 // ---- the texts (contract 4.3) -------------------------------------------------------------------
@@ -148,6 +153,8 @@ export class Notices {
   private readonly owners = new Map<string, string>()
   /** The owners paused everywhere that were told. */
   private readonly frozenTold = new Set<string>()
+  /** owner -> the desks it received while asleep (mirror of the `welcome` keys), told when it is live again. */
+  private readonly welcomes = new Map<string, Set<string>>()
   private disposed = false
 
   private readonly cardWaitMs: number
@@ -167,6 +174,7 @@ export class Notices {
   /** Every state of every slot comes here; only a change of the rerouted attention does anything. */
   stateChanged(s: SlotState): void {
     if (this.disposed) return
+    if (this.welcomes.size > 0 && slotIsLive(s)) this.flushWelcomes(s.slotId)
     // The start of the turn is only in the state while it runs; the finish needs it to tell this turn's answer from the last one's.
     if (s.turn === 'busy' && s.busySince) this.turnStart.set(s.slotId, s.busySince)
     const af = s.attentionFor
@@ -321,6 +329,11 @@ export class Notices {
   seed(): void {
     for (const [id, o] of this.wiring.store.ownedPanes()) { this.noteHand(id); if (!o.ended) this.owners.set(`pane:${id}`, o.owner) }
     for (const [id, o] of this.wiring.store.ownedDesks()) if (!o.ended) this.owners.set(`desk:${id}`, o.owner)
+    // Welcomes kept across a restart: told to the owners that are live now, the others when they come back.
+    for (const [deskId, who] of this.api.objects.entries<string>('desk', OBJECT_KEYS.welcome)) {
+      if (typeof who === 'string') this.addWelcome(who, deskId)
+    }
+    for (const who of [...this.welcomes.keys()]) { const o = this.api.slots.get(who); if (o && slotIsLive(o)) this.flushWelcomes(who) }
     for (const [deskId] of this.wiring.store.ownedDesks()) {
       for (const p of this.api.desks.map()?.desks.find((d) => d.id === deskId)?.panes ?? []) this.noteHand(p.id)
     }
@@ -333,7 +346,7 @@ export class Notices {
 
   /** A change of the ownership objects: pending notices of the panes go, and a change of hand is told to the owner. */
   objectChanged(e: { kind: 'desk' | 'pane'; id: string; key: string; value?: unknown }): void {
-    if (this.disposed) return
+    if (this.disposed || e.key === OBJECT_KEYS.welcome) return
     const panes = panesAffected(this.api, this.wiring.store, e)
     for (const id of panes) this.cancelPending(id)
     if (e.key === OBJECT_KEYS.owner) this.ownerChanged(e)
@@ -381,8 +394,9 @@ export class Notices {
       void this.send(to, { kind: 'notice', from: SYSTEM_FROM, body: text }, panes).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
     }
     if (e.kind === 'desk') {
-      const name = this.api.desks.map()?.desks.find((d) => d.id === e.id)?.name ?? e.id
-      if (next !== undefined) told(next, `você recebeu a mesa ${name}`)
+      const name = this.deskNameOf(e.id)
+      this.dropWelcome(e.id, next)
+      if (next !== undefined) this.received(next, e.id)
       if (prev !== undefined) told(prev, `a mesa ${name} foi revogada`)
       return
     }
@@ -398,6 +412,51 @@ export class Notices {
       }
     }
     if (prev !== undefined && prev !== e.id) told(prev, `a guia ${name} foi revogada`, panes)
+  }
+
+  private deskNameOf(deskId: string): string {
+    return this.api.desks.map()?.desks.find((d) => d.id === deskId)?.name ?? deskId
+  }
+
+  /** A desk was received: a live owner is told now; a sleeping one gets the mark in the desk object and is told when it is live again (nothing wakes it). */
+  private received(owner: string, deskId: string): void {
+    const o = this.api.slots.get(owner)
+    if (o && slotIsLive(o)) {
+      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+      return
+    }
+    this.addWelcome(owner, deskId)
+    void this.api.objects.set('desk', deskId, OBJECT_KEYS.welcome, owner).catch((err: unknown) => this.api.log(`marca da mesa recebida falhou: ${(err as Error).message}`))
+  }
+
+  private addWelcome(owner: string, deskId: string): void {
+    let set = this.welcomes.get(owner)
+    if (!set) this.welcomes.set(owner, set = new Set())
+    set.add(deskId)
+  }
+
+  /** The desk changed hands or was taken: a welcome kept for anyone but `owner` is void (the key and the memory go). */
+  private dropWelcome(deskId: string, owner: string | undefined): void {
+    for (const [who, set] of this.welcomes) {
+      if (who === owner || !set.delete(deskId)) continue
+      if (set.size === 0) this.welcomes.delete(who)
+    }
+    const kept = this.api.objects.get<string>('desk', deskId, OBJECT_KEYS.welcome)
+    if (kept !== undefined && kept !== owner) void this.api.objects.set('desk', deskId, OBJECT_KEYS.welcome, undefined).catch(() => {})
+  }
+
+  /** The owner is live: each desk it received while asleep and still owns is told, once (the mark goes before the notice). */
+  private flushWelcomes(owner: string): void {
+    const set = this.welcomes.get(owner)
+    if (!set) return
+    this.welcomes.delete(owner)
+    for (const deskId of set) {
+      const mine = this.wiring.store.deskOwnership(deskId)
+      const kept = this.api.objects.get<string>('desk', deskId, OBJECT_KEYS.welcome)
+      void this.api.objects.set('desk', deskId, OBJECT_KEYS.welcome, undefined).catch(() => {})
+      if (kept !== owner || !mine || mine.ended || mine.owner !== owner) continue
+      void this.send(owner, { kind: 'notice', from: SYSTEM_FROM, body: deskReceivedBody(this.deskNameOf(deskId), deskId) }).catch((err: unknown) => this.api.log(`aviso da posse falhou: ${(err as Error).message}`))
+    }
   }
 
   /** "Pausar <dono> em tudo" (and back): the owner is told once. */
