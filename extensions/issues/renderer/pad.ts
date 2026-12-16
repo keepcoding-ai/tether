@@ -37,7 +37,7 @@ import {
 } from './pad-batch-rules.ts'
 import {
   askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
-  filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  filterEntryOf, filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
   flipCount,
 } from './pad-rules.ts'
 
@@ -2047,7 +2047,11 @@ export class IssuesPad implements PadView {
   private filterRows(): ContextMenuEntry[] {
     const m = filterMenuOf([...this.open.values()], this.filters, this.pool())
     const one = (r: FilterRow, n: string): ContextMenuItem => ({ id: `issues.pad-filter-${r.k}-${n}`, icon: r.k === 'ask' ? 'warning' : r.k === 'blocked' ? 'prohibit' : '', label: r.k === 'ask' || r.k === 'blocked' ? r.label : `${r.label} (${r.count})`, checked: r.on, run: () => { this.toggleFilter(r.k, r.v) } })
-    const sub = (id: string, icon: string, label: string, list: FilterRow[]): ContextMenuItem => ({ id: `issues.pad-filter-${id}`, icon, label, run: () => {}, children: list.map((r, n) => one(r, String(n))) })
+    const sub = (id: string, icon: string, label: string, list: FilterRow[]): ContextMenuItem => {
+      const e = filterEntryOf(id, icon, label, list)
+      if (e.shape === 'row') return { ...one(e.row, '0'), icon: e.icon, label: e.label }
+      return { id: `issues.pad-filter-${e.id}`, icon: e.icon, label: e.label, run: () => {}, children: e.rows.map((r, n) => one(r, String(n))) }
+    }
     return [...m.quick.map((r) => one(r, 'quick')), sub('tag', 'tag', 'Por tag', m.tags), sub('owner', 'robot', 'Por dono', m.owners), sub('desk', 'cards', 'Por mesa', m.desks)]
   }
 

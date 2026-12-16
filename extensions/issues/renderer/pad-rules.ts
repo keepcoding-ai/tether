@@ -189,6 +189,14 @@ export function filterMenuOf(items: readonly Summary[], filters: readonly Filter
   }
 }
 
+/** How a kind of the "Filtrar" block shows in the ⋯: a submenu of its values, or, with exactly one value (the core turns a one-item submenu into the item), that one row named for its kind. */
+export type FilterEntry = { shape: 'submenu'; id: string; icon: string; label: string; rows: FilterRow[] } | { shape: 'row'; id: string; icon: string; label: string; row: FilterRow }
+export function filterEntryOf(id: string, icon: string, label: string, rows: readonly FilterRow[]): FilterEntry {
+  const only = rows.length === 1 ? rows[0] : undefined
+  if (only) return { shape: 'row', id, icon, label: `${label}: ${only.label} (${only.count})`, row: only }
+  return { shape: 'submenu', id, icon, label, rows: [...rows] }
+}
+
 /** The one toggle of the group row: shut them all when any is open, open them all when none is. */
 export const foldAllTo = (open: readonly boolean[]): { label: 'Recolher os grupos' | 'Abrir os grupos'; open: boolean } => open.some(Boolean) ? { label: 'Recolher os grupos', open: false } : { label: 'Abrir os grupos', open: true }
 
