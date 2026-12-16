@@ -61,7 +61,9 @@
 
 /* The marks of an agent desk's row in the arrow's menu (renderer/agent-desk.ts trailOf): "aberta" in a pill, the leaf and "suspensa",
    on the right of the row, before the submenu's caret (the design's .menu .trail and .menu .open). */
-#ctx-menu li > .agent-desk-trail { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 22px; font: 11px var(--ui); color: var(--fg-dim); }
+#ctx-menu li > .agent-desk-trail { display: inline-flex; align-items: center; flex: 1; min-width: 0; font: 11px var(--ui); color: var(--fg-dim); }
+#ctx-menu .agent-desk-count { font: inherit; color: var(--fg-dim); white-space: pre; }
+#ctx-menu .agent-desk-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 22px; }
 #ctx-menu li > .agent-desk-trail + .sub-arrow { margin-left: 4px; }
 #ctx-menu .agent-desk-trail .ph { width: 13px; height: 13px; color: var(--fg-dim); }
 #ctx-menu .agent-desk-open { color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: 999px; padding: 0 6px; }

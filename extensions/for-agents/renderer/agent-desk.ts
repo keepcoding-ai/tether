@@ -239,18 +239,23 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
     }
   }
 
-  /** The marks on the right of a desk's row: "aberta" in a pill, the leaf and "suspensa". */
-  const trailOf = (r: AgentDeskListRow): HTMLElement | undefined => {
-    if (!r.open && !r.suspended) return undefined
+  /** What follows a desk's name: the dimmed " · N guias" beside it, then on the right "aberta" in a pill, the leaf and "suspensa". The menu draws a label as one text, so the dim part lives in the trail. */
+  const trailOf = (r: AgentDeskListRow, count: string): HTMLElement => {
     const trail = document.createElement('span')
     trail.className = 'agent-desk-trail'
+    const dim = document.createElement('span')
+    dim.className = 'agent-desk-count'
+    dim.textContent = count
+    const end = document.createElement('span')
+    end.className = 'agent-desk-end'
     if (r.open) {
       const pill = document.createElement('span')
       pill.className = 'agent-desk-open'
       pill.textContent = AGENT_DESK.openMark
-      trail.append(pill)
+      end.append(pill)
     }
-    if (r.suspended) trail.append(art.leaf(), AGENT_DESK.suspendedMark)
+    if (r.suspended) end.append(art.leaf(), AGENT_DESK.suspendedMark)
+    trail.append(dim, end)
     return trail
   }
 
@@ -259,10 +264,10 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   }))
   /** A desk's row: its emblem, "X · N guias", its marks, and its management as a submenu. */
   const deskRow = (r: AgentDeskListRow): ContextMenuItem => {
-    const trail = trailOf(r)
+    const cut = r.label.indexOf(' · ')
     return {
-      id: `for-agents.agent-desk:${r.deskId}`, dynamic: true, icon: r.owner !== undefined ? '' : 'cards', label: r.label,
-      ...(r.owner !== undefined ? { agent: r.owner } : {}), ...(trail ? { trail } : {}),
+      id: `for-agents.agent-desk:${r.deskId}`, dynamic: true, icon: r.owner !== undefined ? '' : 'cards', label: cut < 0 ? r.label : r.label.slice(0, cut),
+      ...(r.owner !== undefined ? { agent: r.owner } : {}), trail: trailOf(r, cut < 0 ? '' : r.label.slice(cut)),
       run: () => {}, children: manageRows(r.manage),
     }
   }
