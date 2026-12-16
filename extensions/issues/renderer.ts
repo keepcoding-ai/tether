@@ -549,6 +549,8 @@ export function activate(ui: TetherUi): Disposable[] {
       confirmRemove: (name) => ui.dialogs.ask(removeDialog(name)).then((a) => a.choice === REMOVE_GO, () => false),
     },
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
+    // A delivery's file in a row opens through the same door as the tab's attachments.
+    ...(host.files ? { files: host.files } : {}),
     now: () => Date.now(),
   }
 

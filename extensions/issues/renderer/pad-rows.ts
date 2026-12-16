@@ -1,10 +1,13 @@
 // The rows of the pad "Issues" (renderer/pad.ts): the DOM of a group's header, of an issue's row and of the row "mais N", made once and
 // bound only when what they say changed (a bind that writes the same value still costs a mutation record, so it writes nothing).
 // The heights are fixed, so the list is a window (VirtualRows): a row exists only while it is in view or pooled.
-import { icon } from '../../../app/renderer/icons.ts'
+import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { fileIcon } from '../../../app/shared/quick-open.ts'
 import type { RowEl } from '../../../app/renderer/resource-pad.ts'
 import type { Summary } from '../schema.ts'
 import { blockedIssuesCount, issueNo, issueSpoken, TAB_OPEN_TIP } from '../words.ts'
+import { attachGesture, attachTip, openAttachment } from './block-rules.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
 import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Term } from './pad-rules.ts'
@@ -73,9 +76,11 @@ export interface RowEnv {
   box(id: string): BoxView | undefined
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
+  /** Cmd is the link key on macOS (the file's tip says it). */
+  mac?: boolean
 }
 
-type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string; _ver?: number; _said?: string }
+type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string; _ver?: number; _said?: string; _file?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -153,7 +158,11 @@ export function createRow(kind: string): RowEl {
   l1.append(no, title, tabOn, el('span', 'ip-ask'), res)
   const l2 = el('span', 'ip-l2')
   const say = el('span', 'ip-rs')
-  say.append(el('b', 'ip-al'), el('span', 'ip-rst'))
+  // The file of a waiting delivery sits between "Entrega:" and its title (hidden when there is none).
+  const file = button('ip-fb', 'file')
+  file.tabIndex = -1
+  file.hidden = true
+  say.append(el('b', 'ip-al'), file, el('span', 'ip-rst'))
   l2.append(el('span', 'ip-ro'), el('b', 'ip-st'), say, el('span', 'ip-rv'))
   main.append(l1, l2)
   const acts = el('span', 'ip-acts')
@@ -268,6 +277,42 @@ function pill(s: Summary): HTMLElement[] {
   return out
 }
 
+/** The file button of a delivery: its kind's icon and its name, the tip of an attachment's name; redone only when the file changed. */
+function bindFile(r: Row, b: HTMLElement, name: string | undefined, mac: boolean): void {
+  setHidden(b, name === undefined)
+  const key = name === undefined ? '' : `${name}|${mac}`
+  if (r._file === key) return
+  r._file = key
+  if (name === undefined) { b.replaceChildren(); delete b.dataset.file; b.removeAttribute('title'); return }
+  b.replaceChildren(icon(fileIcon(name) as IconName), el('span', 'ip-fbn', name))
+  b.dataset.file = name
+  b.title = attachTip(name, '', mac)
+}
+
+/** What opening a delivery's file asks of the pad: where the issue's file is, the app's one door for a file, the line for a refusal. */
+export interface FilePorts {
+  pathOf(issue: string, name: string): Promise<string>
+  open(path: string, how: LinkHow): void
+  say(text: string): void
+  mac: boolean
+}
+
+/**
+ * A press on a delivery's file in a row (a click, or the middle button): the gesture an attachment's name takes, and the file opened that way.
+ * True when the press was on a file (the row then does not open the issue).
+ */
+export function fileGesture(e: MouseEvent, p: FilePorts): boolean {
+  const b = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-a]')
+  const name = b?.dataset.a === 'file' ? b.dataset.file : undefined
+  const issue = b?.closest<HTMLElement>('.ip-row')?.dataset.id
+  if (name === undefined || issue === undefined) return false
+  const how = attachGesture(e, p.mac)
+  if (how === undefined) return true
+  e.preventDefault()
+  void openAttachment(p, issue, name, how)
+  return true
+}
+
 function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const s = env.summary(item.id)
   if (!s) return
@@ -284,7 +329,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const resolving = env.box(item.id) !== undefined
   const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''
   const tabbed = env.tabOpen(item.id)
-  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.number, s.title, s.questions, s.delivered, say.lead, say.text, value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
+  const sig = [item.key, item.you, item.closed, picked, tabbed, resWord, s.number, s.title, s.questions, s.delivered, say.lead, say.text, say.file ?? '', value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.id = item.id
@@ -326,10 +371,14 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   }
   setHidden(st!, !showState)
   if (showState) { setText(st!, stateWord(state)); st!.className = `ip-st ${state}` }
-  const [lead, text] = Array.from(sayBox!.children) as HTMLElement[]
+  const [lead, file, text] = Array.from(sayBox!.children) as HTMLElement[]
   setText(lead!, say.lead ? `${say.lead}:` : '')
   setHidden(lead!, !say.lead)
+  bindFile(r, file!, say.file, env.mac === true)
+  // With a file, a row that waits says the title on a line of its own; a one-line row says the file alone.
+  sayBox!.classList.toggle('dv', say.file !== undefined)
   setText(text!, say.text)
+  setHidden(text!, say.file !== undefined && !item.you)
   setTitle(sayBox!, say.lead ? `${say.lead}: ${say.text}` : say.text)
   setText(val!, value.text)
   setTitle(val!, value.tip)

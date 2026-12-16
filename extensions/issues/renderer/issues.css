@@ -506,6 +506,13 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-at-more:hover { background: var(--bg-hover); color: var(--fg); }
 .is-at-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-at-more .ph.is-car { width: 11px; height: 11px; }
+/* A delivery's file (the tab's waiting delivery, the pad's row): the icon of its kind and its name, a button that opens it as an attachment's name does. */
+:is(.is-df, .ip-fb) { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 3px; border: 0; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-size: 12px; line-height: 16px; vertical-align: bottom; cursor: pointer; }
+:is(.is-df, .ip-fb) > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 40%, transparent); text-underline-offset: 2px; }
+:is(.is-df, .ip-fb) > svg.ph { flex: none; width: 13px; height: 13px; color: var(--fg-dim); }
+:is(.is-df, .ip-fb):hover { background: var(--bg-hover-2, var(--bg-hover)); }
+:is(.is-df, .ip-fb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-df { justify-self: start; }
 /* Files dragged over the tab: the veil sits where the person is looking (the pane scrolls; trackFileDrag sets the offsets). */
 .is-pane.is-dropping { position: relative; }
 .is-pane.is-dropping::after { content: "Solte para anexar à issue"; position: absolute; top: calc(var(--is-drop-y, 0px) + 4px); left: 4px; right: 4px; height: calc(var(--is-drop-h, 100%) - 8px); z-index: 9; display: grid; place-items: center; box-sizing: border-box; border: 2px dashed var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--fg); font-size: 14px; font-weight: 600; pointer-events: none; }

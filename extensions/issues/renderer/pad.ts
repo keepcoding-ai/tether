@@ -23,13 +23,14 @@ import { issueTitled } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
 import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { ActMenuRow } from './acts.ts'
 import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
 import { cutWords, headCount, hiddenOf, MAX_PAGES, movedBy, PAGE, searchArgs } from './pad-cut-rules.ts'
-import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
+import { bindRow, createRow, fileGesture, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
   applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
   type BatchAct, type UndoStep,
@@ -81,6 +82,8 @@ export interface PadDeps {
   say(text: string): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
+  /** Opening a file of this machine as the app opens a file link (a delivery's file in a row); absent, the file only shows. `mac`: Cmd is the link key. */
+  files?: { open(path: string, how: LinkHow): void; mac?: boolean }
   now(): number
 }
 
@@ -367,6 +370,7 @@ export class IssuesPad implements PadView {
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
       linkify: (t) => deps.linkify(t),
+      mac: deps.files?.mac === true,
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)
@@ -457,6 +461,7 @@ export class IssuesPad implements PadView {
     root.append(this.strip, this.top, this.listBox, this.closedBox, this.detailBox, this.wfBox)
 
     root.addEventListener('click', this.onClick)
+    root.addEventListener('auxclick', this.onAux)
     root.addEventListener('keydown', this.onKey)
     root.addEventListener('contextmenu', this.onContext)
     root.addEventListener('dragstart', this.onDragStart)
@@ -957,12 +962,24 @@ export class IssuesPad implements PadView {
 
   // ---- gestures -----------------------------------------------------------------------------
 
+  /** A delivery's file in a row: the gestures of an attachment's name. */
+  private fileGesture(e: MouseEvent): boolean {
+    const f = this.deps.files
+    if (!f) return false
+    const { client } = this.deps
+    return fileGesture(e, { pathOf: (issue, name) => client.pathOf(issue, name), open: (path, how) => { f.open(path, how) }, say: (text) => { this.deps.say(text) }, mac: f.mac === true })
+  }
+
+  /** The middle button (a click event never comes of it). */
+  private readonly onAux = (e: MouseEvent): void => { if (e.button === 1) this.fileGesture(e) }
+
   private readonly onClick = (e: MouseEvent): void => {
     const t = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-a]')
     if (!t) return
     const row = t.closest<HTMLElement>('[data-key]')
     const id = row?.dataset.id
     switch (t.dataset.a) {
+      case 'file': this.fileGesture(e); break
       case 'row':
         if (!id) break
         if (e.ctrlKey || e.metaKey) this.pickToggle(id)
@@ -1984,6 +2001,7 @@ export class IssuesPad implements PadView {
     clearTimeout(this.ctimer)
     this.resize.disconnect()
     this.element.removeEventListener('click', this.onClick)
+    this.element.removeEventListener('auxclick', this.onAux)
     this.element.removeEventListener('keydown', this.onKey)
     this.element.removeEventListener('contextmenu', this.onContext)
     this.element.removeEventListener('dragstart', this.onDragStart)
