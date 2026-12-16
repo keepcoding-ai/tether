@@ -366,6 +366,21 @@ test('parallel scoring: the shards\' session caches narrow a chain of keystrokes
   }
 })
 
+test('parallel scoring: a fresh search with an exclude prefix leaves that folder out before the top-N and caches nothing', () => {
+  const entries = bigList(16000)
+  const prefix = `pkg1${sep}`
+  const kept = entries.filter(e => !e.rel.toLowerCase().startsWith(prefix))
+  assert.ok(kept.length < entries.length && kept.some(e => e.rel.startsWith(`pkg10${sep}`)))
+  const parts = slices(entries.map(e => e.rel), 4).map(r => new Shard(r))
+  for (const q of ['index', 'pkg1', 'claude.md', 'C']) {
+    const union = parts.flatMap(p => p.top(q, 100, { fresh: true, exclude: prefix }).rels).map(fileEntry)
+    const merged = rankFiles([], q, 100, undefined, union).best.map(b => b.entry.rel)
+    assert.ok(!merged.some(r => r.startsWith(prefix)), q)
+    assert.deepEqual(merged, rankFiles(kept, q, 100).best.map(b => b.entry.rel), q)
+  }
+  for (const p of parts) assert.equal((p as unknown as { cache: SearchCache<FileEntry> }).cache.resultsToSearchCache.size, 0)
+})
+
 test('parallel scoring: FileIndex with shard workers answers like the one-thread FileIndex; a newer search drops the older', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tether-qo-par-'))
   try {

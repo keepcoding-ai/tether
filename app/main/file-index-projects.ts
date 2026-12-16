@@ -5,6 +5,7 @@ import { join, relative, sep } from 'node:path'
 import type { ProjectRef, QuickOpenItem, QuickOpenResult } from '../shared/quick-open.ts'
 import type { FileEntry } from './file-entry.ts'
 import { FileIndex, type FileIndexOptions, isInside, MAX_FILES, MAX_RESULTS, rankFiles, toItem } from './file-index.ts'
+import { excludeKey } from './file-index-shard.ts'
 import { searchRoots } from './project-roots.ts'
 
 /** Files kept over all the other roots; the roots that do not fit are not listed. */
@@ -13,8 +14,6 @@ export const MAX_OTHER_FILES = 400_000
 export const LIST_FRESH_MS = 60_000
 /** Listings running at once. */
 const MAX_LISTINGS = 2
-/** How much more than the maximum is asked of a root that contains the active one, whose files are then taken out. */
-const OUTER_FACTOR = 4
 
 const keyOf = (p: string): string => (process.platform === 'linux' ? p : p.toLowerCase())
 
@@ -141,12 +140,10 @@ export class ProjectIndex {
         const l = this.lists.get(keyOf(root.path))!
         total += l.files
         truncated ||= l.truncated
-        // Only a root around the active one is filtered: one inside it is here because the active listing ignores it.
-        const outer = isInside(root.path, active)
-        const top = await this.index.best(root.path, q, outer ? max * OUTER_FACTOR : max, seq)
-        if (!top || !outer) return { root, top }
-        const prefix = keyOf(relative(root.path, active) + sep)
-        return { root, top: top.filter(f => !keyOf(f.rel).startsWith(prefix)) }
+        // Only a root around the active one leaves the active files out (in the shards, before scoring): one inside it
+        // is here because the active listing ignores it.
+        const exclude = isInside(root.path, active) ? excludeKey(relative(root.path, active) + sep) : undefined
+        return { root, top: await this.index.best(root.path, q, max, seq, exclude) }
       }))
       for (const { root, top } of tops) {
         if (!top) return null

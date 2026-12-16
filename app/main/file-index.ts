@@ -25,7 +25,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { type FuzzyScorerCache, type IItemAccessor, type IMatch, prepareQuery, scoreItemFuzzy } from '../shared/vscode-fuzzy-scorer.ts'
 import { SearchCache } from './vscode-raw-search.ts'
 import { type FileEntry, fileEntry, relAccessor } from './file-entry.ts'
-import { ShardPool, STALE } from './file-index-shard.ts'
+import { outside, ShardPool, STALE } from './file-index-shard.ts'
 import type { ListSource, QuickOpenItem, QuickOpenResult } from '../shared/quick-open.ts'
 import { externalPath } from '../shared/unpacked-path.ts'
 
@@ -398,9 +398,11 @@ export class FileIndex {
 
   /**
    * Candidates of a `reread` root that hold its best `max` for the query (each shard's own best, not merged): for a
-   * ranking across roots. Empty without a complete list; null when a newer search (`seq`) replaced this one.
+   * ranking across roots. Empty without a complete list; null when a newer search (`seq`) replaced this one. The paths
+   * under `exclude` (excludeKey form) are left out before scoring. Every call scores with a cache of its own: these lists
+   * are large and live long, and a session cache over them grows by hundreds of MB per keystroke and is never freed.
    */
-  async best(root: string, query: string, max: number, seq: number): Promise<readonly FileEntry[] | null> {
+  async best(root: string, query: string, max: number, seq: number, exclude?: string): Promise<readonly FileEntry[] | null> {
     const e = this.entries.get(this.key(root))
     if (!e || e.version === 0) return []
     if (this.sharded(e)) {
@@ -408,13 +410,12 @@ export class FileIndex {
       const generation = e.generation
       this.loadShards(e)
       let rels: string[] | typeof STALE
-      try { rels = await pool.search(e.sid, query, max, seq) } catch { rels = STALE }
+      try { rels = await pool.search(e.sid, query, max, seq, { fresh: true, ...(exclude ? { exclude } : {}) }) } catch { rels = STALE }
       if (e.generation !== generation) return [] // forgotten meanwhile
       if (!pool.broken) return rels === STALE ? null : rels.map(fileEntry)
     }
-    const matched = e.cache.getResultsFromCache(query, e.files)
-    e.cache.put(query, matched)
-    return e.cache.sortResults(matched, query, max, relAccessor)
+    const cache = new SearchCache<FileEntry>()
+    return cache.sortResults(outside(cache.getResultsFromCache(query, e.files), exclude), query, max, relAccessor)
   }
 
   /** The list for a root, reading it when there is none (tests and measurements). */

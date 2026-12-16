@@ -7,6 +7,20 @@ import { Worker } from 'node:worker_threads'
 import { type FileEntry, fileEntry, relAccessor } from './file-entry.ts'
 import { SearchCache } from './vscode-raw-search.ts'
 
+/**
+ * How a search treats the slice: `fresh` scores with a cache of its own, dropped with the answer (the session cache is
+ * left alone, so nothing grows with the keystrokes); `exclude` leaves out the paths under that prefix (in excludeKey form).
+ */
+export interface TopOptions { fresh?: boolean; exclude?: string }
+
+/** The form paths and exclude prefixes are compared in: the file system's case rule (Linux tells case apart). */
+export const excludeKey = (p: string): string => (process.platform === 'linux' ? p : p.toLowerCase())
+
+/** The candidates outside `exclude` (all of them without one). */
+export function outside<T extends { rel: string }>(entries: T[], exclude: string | undefined): T[] {
+  return exclude ? entries.filter(e => !excludeKey(e.rel).startsWith(exclude)) : entries
+}
+
 /** One slice of the list with its session cache. Pure and synchronous: the unit tests drive it without threads. */
 export class Shard {
   private readonly entries: FileEntry[]
@@ -20,10 +34,11 @@ export class Shard {
   rest(): void { this.cache = new SearchCache<FileEntry>() }
 
   /** The slice's best `max` paths for the query, best first, and how many candidates it had. */
-  top(query: string, max: number): { rels: string[]; matched: number } {
-    const matched = this.cache.getResultsFromCache(query, this.entries)
-    this.cache.put(query, matched)
-    return { rels: this.cache.sortResults(matched, query, max, relAccessor).map(e => e.rel), matched: matched.length }
+  top(query: string, max: number, opts: TopOptions = {}): { rels: string[]; matched: number } {
+    const cache = opts.fresh ? new SearchCache<FileEntry>() : this.cache
+    const matched = outside(cache.getResultsFromCache(query, this.entries), opts.exclude)
+    if (!opts.fresh) cache.put(query, matched)
+    return { rels: cache.sortResults(matched, query, max, relAccessor).map(e => e.rel), matched: matched.length }
   }
 }
 
@@ -38,7 +53,7 @@ export type ShardRequest =
   | { op: 'load'; sid: number; rels: string[] }
   | { op: 'drop'; sid: number }
   | { op: 'rest' }
-  | { op: 'search'; job: number; sid: number; query: string; max: number; seq: number }
+  | { op: 'search'; job: number; sid: number; query: string; max: number; seq: number; opts?: TopOptions }
 export type ShardReply = { job: number; rels?: string[]; stale?: true }
 
 export const STALE = Symbol('stale')
@@ -98,11 +113,11 @@ export class ShardPool {
   }
 
   /** Every shard's top, concatenated; STALE when a newer search arrived (or a shard went away) before they all answered. */
-  async search(sid: number, query: string, max: number, seq: number): Promise<string[] | typeof STALE> {
+  async search(sid: number, query: string, max: number, seq: number, opts?: TopOptions): Promise<string[] | typeof STALE> {
     const replies = await Promise.all(this.workers.map(w => new Promise<ShardReply>(resolve => {
       const job = this.nextJob++
       this.waiting.set(job, resolve)
-      w.postMessage({ op: 'search', job, sid, query, max, seq } satisfies ShardRequest)
+      w.postMessage({ op: 'search', job, sid, query, max, seq, ...(opts ? { opts } : {}) } satisfies ShardRequest)
     })))
     const out: string[] = []
     for (const r of replies) { if (r.stale || !r.rels) return STALE; out.push(...r.rels) }

@@ -18,6 +18,9 @@ function isDir(p: string): boolean {
 
 type Answer = QuickOpenResult | null
 
+/** Rows of the other projects' list: it comes below the active project's, so a short list serves and keeps the scoring cheap. */
+export const OTHERS_MAX = 100
+
 /** How long the other projects' lists are kept after the box closes. */
 export const OTHERS_IDLE_MS = 10 * 60_000
 
@@ -142,7 +145,7 @@ export class QuickOpenService {
 
   /** The files of the other projects, ranked together; null when a newer call replaced this one. Independent of search(). */
   searchOthers(paneCwd: unknown, query: string, projects: ProjectRef[]): Promise<QuickOpenResult | null> {
-    const answer = this.others.search({ op: 'others', root: this.rootFor(paneCwd), query, projects, max: MAX_RESULTS })
+    const answer = this.others.search({ op: 'others', root: this.rootFor(paneCwd), query, projects, max: OTHERS_MAX })
     if (this.sessionRoot === undefined) this.restOthers() // it may have started the thread with the box closed
     return answer
   }

@@ -12,5 +12,5 @@ parentPort?.on('message', (msg: ShardRequest) => {
   const shard = sessions.get(msg.sid)
   // A newer keystroke is already waiting (or the session is gone): the answer would be thrown away.
   if (!shard || Atomics.load(latest, 0) !== msg.seq) { parentPort!.postMessage({ job: msg.job, stale: true } satisfies ShardReply); return }
-  parentPort!.postMessage({ job: msg.job, rels: shard.top(msg.query, msg.max).rels } satisfies ShardReply)
+  parentPort!.postMessage({ job: msg.job, rels: shard.top(msg.query, msg.max, msg.opts).rels } satisfies ShardReply)
 })
