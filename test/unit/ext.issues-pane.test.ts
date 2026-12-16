@@ -703,7 +703,10 @@ describe('the mark of an agent that is not live', () => {
     const e = agentMark('slot-ana', 'ana') as unknown as FNode
     assert.equal(e.classList.contains('aid-view'), true)
     assert.equal(e.querySelectorAll('.aid-letter').length, 1, 'one letter square')
-    assert.equal(e.querySelectorAll('.aid-letter')[0]!.textContent, 'A', 'the initial, upper-cased')
+    const l = e.querySelectorAll('.aid-letter')[0]! as unknown as { dataset: Record<string, string>; textContent: string; getAttribute(n: string): string | null }
+    assert.equal(l.dataset.letter, 'A', 'the initial, upper-cased, in data')
+    assert.equal(l.textContent, '', 'not in the text')
+    assert.equal(l.getAttribute('aria-hidden'), 'true')
     assert.equal(e.querySelectorAll('.aid-name')[0]!.textContent, 'ana')
   })
 })

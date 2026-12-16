@@ -74,7 +74,15 @@ export function personMark(name: string): HTMLElement {
 export function agentMark(id: string, name: string): HTMLElement {
   const e = make('span', 'aid-view')
   e.title = name
-  e.append(markOf(identityOf({ kind: '', name, seed: id })), make('span', 'aid-name', name))
+  const mark = markOf(identityOf({ kind: '', name, seed: id }))
+  // The letter is drawn by CSS from data-letter, so it is not in the line's text: a person hears only the name.
+  const letter = mark.querySelector<HTMLElement>('.aid-letter')
+  if (letter && letter.textContent) {
+    letter.dataset.letter = letter.textContent
+    letter.textContent = ''
+    letter.setAttribute('aria-hidden', 'true')
+  }
+  e.append(mark, make('span', 'aid-name', name))
   return e
 }
 
