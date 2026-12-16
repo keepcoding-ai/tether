@@ -21,6 +21,7 @@ import { SurfaceBridge } from '../../app/main/surface-bridge.ts'
 import type { Rect, Size } from '../../app/main/surface-rules.ts'
 import type { AgentExit, AgentInfo, AgentRemoval, MainAgents, TetherMain } from '../../app/main/ext-api.ts'
 import { inertMainDaemon } from '../../app/main/ext-daemon.ts'
+import { inertExtDesks } from '../../app/shared/active-desk.ts'
 import { scaledRect, wholePixels } from './scale-rules.ts'
 import { canEmbed, embed, EMBEDDED_WINDOW_OPTIONS, focus, hwndOf, place, raise } from '../../app/main/win32-embed.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
@@ -288,6 +289,7 @@ async function start(): Promise<void> {
     objects: { get: () => undefined, set: () => Promise.reject(new Error('door-unavailable: objects')), entries: () => [], onDidChange: () => toDisposable(() => {}) },
     // Nor to its daemon half: requests reject and nothing is heard; a toast is only logged.
     daemon: inertMainDaemon,
+    desks: inertExtDesks,
     toast: (title: string) => log(`[${browser.manifest.id}] toast not shown in the child process: "${title}"`),
     shell: { trash: path => w.call('trash', path).then(() => undefined) },
     log: msg => log(`[${browser.manifest.id}] ${msg}`),

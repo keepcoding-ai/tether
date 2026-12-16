@@ -1,4 +1,4 @@
-// The desk the person is on, as a user extension sees it (`desks.active`). The renderer knows it; main hands it to the
+// The desk the person is on, as an extension sees it (`desks.active`). The renderer knows it; main hands it to the
 // extensions, so the bridge is: pure calculation (renderer) -> send only on change -> `desk:active` -> hub in main -> listeners.
 // Colours are ALWAYS the 'dark' scheme's, whatever theme is in use. Everything here is pure (fakes in the tests).
 import { HUES, hueHex, oklchHex, specialDeskColors, type HueName } from './palette.ts'
@@ -14,15 +14,20 @@ export interface ActiveDesk {
   hex: string
 }
 
-/** What `desks` offers a user extension. */
-export interface UserExtDesks {
+/** What `desks` offers an extension (main's TetherMain and the user extensions). */
+export interface ExtDesks {
   /** The desk the person is on now; undefined until the window has told main. */
   active(): ActiveDesk | undefined
   /** The active desk changed (switched, renamed or recoloured). Not called for the value already current. */
   onDidChangeActive(listener: (desk: ActiveDesk | undefined) => void): IDisposable
 }
 
-export const inertUserExtDesks: UserExtDesks = { active: () => undefined, onDidChangeActive: () => toDisposable(() => {}) }
+/** The former name, while app/shared/user-ext.ts has its own loader. */
+export type UserExtDesks = ExtDesks
+
+/** Desks where the window's active desk does not reach (a child process): nothing is active and nothing ever changes. */
+export const inertExtDesks: ExtDesks = { active: () => undefined, onDidChangeActive: () => toDisposable(() => {}) }
+export const inertUserExtDesks: ExtDesks = inertExtDesks
 
 const isHue = (c: unknown): c is HueName => typeof c === 'string' && Object.hasOwn(HUES, c)
 const SPECIAL_HEX = (): string => oklchHex(specialDeskColors('dark').fill)
@@ -58,7 +63,7 @@ export function activeDeskSender(send: (desk: ActiveDesk) => void): (desk: Activ
 }
 
 /** Main side: the current value and its listeners; each listener runs alone in a try/catch, never awaited. */
-export class ActiveDeskHub implements UserExtDesks {
+export class ActiveDeskHub implements ExtDesks {
   private current: ActiveDesk | undefined
   private readonly listeners = new Set<(desk: ActiveDesk | undefined) => void>()
   private readonly log: (msg: string) => void

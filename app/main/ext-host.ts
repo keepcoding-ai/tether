@@ -124,8 +124,10 @@ export class MainExtensionHost {
   private installed: readonly InstalledExtension[] = []
   private removed: readonly ExtensionManifest[] = []
   private apart: readonly ExtensionManifest[] = []
-  /** The desk the window says is active, for the user extensions' `desks`. */
+  /** The desk the window says is active, for the extensions' `desks`. */
   readonly activeDesk: ActiveDeskHub
+  /** What an extension subscribed through its TetherMain while activating; it joins the extension's own store once active. */
+  private readonly subscriptions = new Map<string, DisposableStore>()
 
   constructor(list: readonly ExtensionEntry<TetherMain>[], deps: MainHostDeps) {
     this.list = list
@@ -178,6 +180,11 @@ export class MainExtensionHost {
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: plainName(e.manifest.displayName, e.manifest.id), properties: settings }))
     }
     this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned)
+    for (const [id, subs] of this.subscriptions) {
+      const own = this.owned.get(id)
+      if (own) own.add(subs); else subs.dispose()
+    }
+    this.subscriptions.clear()
     if (this.result.active.length || this.result.failed.length) this.deps.log(`extensões (main): ativas ${this.result.active.join(', ') || '—'}; falharam ${this.result.failed.map(f => `${f.id} (${f.error})`).join(', ') || '—'}`)
     return this.result
   }
@@ -309,12 +316,17 @@ export class MainExtensionHost {
 
   private apiFor(id: string): TetherMain {
     const deps = this.deps
+    const subs = new DisposableStore()
+    this.subscriptions.set(id, subs)
+    const folder = this.installed.find(x => x.manifest.id === id)?.dir
+    const hub = this.activeDesk
     return {
       id,
       brand: BRAND,
       home: deps.home,
       userDir: deps.userDir,
       dist: deps.dist,
+      ...(folder ? { folder } : {}),
       ipc: () => mainIpc(id, deps.ipc, deps.broadcast),
       settings: {
         get: <T extends SettingValue>(key: string) => this.configuration.read(deps.readSettings(), id, key) as T | undefined,
@@ -348,6 +360,10 @@ export class MainExtensionHost {
       notices: deps.notices ?? noNotices,
       objects: deps.objects ? deps.objects.apiFor(id) : inertObjects,
       daemon: deps.daemon ? deps.daemon.apiFor(id) : inertMainDaemon,
+      desks: {
+        active: () => hub.active(),
+        onDidChangeActive: listener => subs.add(hub.onDidChangeActive(listener)),
+      },
       toast: (title, body) => { deps.toast?.(id, title, body) },
       shell: { trash: path => (deps.trash ? deps.trash(path) : Promise.reject(new Error('lixeira indisponível'))) },
       log: msg => deps.log(`[${id}] ${msg}`),
