@@ -176,6 +176,10 @@ describe('the issue\'s menu, state by state', () => {
     const kids = (id: string): string[] => allIds([(rows.find((x) => isItem(x) && x.id === id) as ContextMenuItem)]).slice(1)
     assert.deepEqual(kids('issues.people'), ['issues.owner', 'issues.to'])
     assert.deepEqual(kids('issues.channel'), ['issues.channel-swap', 'issues.channel-unlink'])
+    // No rules yet: "Escrever o workflow" sits one hover away, in the top-level "Workflow ›" (the core draws no submenu in a submenu).
+    assert.deepEqual(kids('issues.workflow'), ['issues.wf-write', 'issues.wf-apply'])
+    const flow = rows.find((x) => isItem(x) && x.id === 'issues.workflow') as ContextMenuItem
+    assert.ok(flow.children!.every((c) => c === 'sep' || !('children' in c) || !c.children), 'no submenu inside Workflow ›')
     assert.deepEqual(kids(groupId('Novo')), ['issues.mine', 'issues.attach'])
     assert.deepEqual(kids(groupId('Dormir')), ['issues.suspend', 'issues.hibernate'])
     assert.deepEqual(kids(groupId('Pasta e link')).filter((x) => x !== ''), ['issues.folder', 'issues.copy-link', 'issues.activity', 'pane.copy-link'])

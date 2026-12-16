@@ -194,9 +194,10 @@ test('issue workflows: the section and its origin, a shared edit that does not r
       await scope.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
       const row = page.locator(`#ctx-menu li[data-row-id="${rowId}"]`)
-      if ((await row.count()) === 0 || !(await row.first().isVisible())) {
-        const subs = page.locator('#ctx-menu li.sub')
-        for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if ((await row.count()) > 0 && await row.first().isVisible()) break }
+      if ((await row.count()) > 0 && !(await row.first().isVisible())) {
+        // The submenu that holds the row opens SUBMENU_SHOW_DELAY after the hover: hover that one and wait, as a person would.
+        await page.locator('#ctx-menu > li.sub', { has: page.locator(`li[data-row-id="${rowId}"]`) }).first().hover()
+        await row.first().waitFor({ state: 'visible', timeout: 5_000 })
       }
       if ((await row.count()) === 0) throw new Error(`the ⋯ menu has no row ${rowId}; rows seen: ${(await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => (e as any).dataset.rowId))).join(', ')}`)
       await row.first().click()
