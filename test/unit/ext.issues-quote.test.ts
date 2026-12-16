@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc as fakeDoc, FNode } from './issues-pane-rig.ts'
+import { issueUrl } from '../../app/shared/tether-url.ts'
 import { cardView, findIssueTokens, quoteRef, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { MOST_QUOTED, SpeechQuotes, type QuoteClient, type SpeechEnv } from '../../extensions/issues/renderer/speech-quote.ts'
 import type { IssueDocument, PlanItem, Question, Summary } from '../../extensions/issues/schema.ts'
@@ -49,6 +50,7 @@ class Rig {
   env: SpeechEnv = {
     alone: (el) => !this.inLine.has(el as unknown as FNode),
     check: () => fakeDoc.createElement('i') as unknown as Node,
+    icon: (name) => { const i = fakeDoc.createElement('i'); i.dataset.icon = name; return i as unknown as Node },
     make: (tag) => fakeDoc.createElement(tag) as unknown as HTMLElement,
     watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); this.watching++; return { dispose: () => { this.view.delete(el as unknown as FNode); this.watching-- } } },
     live: (el) => !this.gone.has(el as unknown as FNode),
@@ -167,8 +169,7 @@ describe('the live quote', () => {
     r.see(a); r.see(b)
     await tick()
     assert.deepEqual(r.reads, [12], 'one reading for both')
-    assert.match(text(a), /#12.*Ligar a faixa ao canal.*andando/)
-    assert.equal(text(a).split('#12').length, 2, 'the number once')
+    assert.equal(text(a), 'Ligar a faixa ao canalandando', 'the issue: its title and its moment')
     assert.equal(text(a), text(b))
   })
 
@@ -211,7 +212,7 @@ describe('the live quote', () => {
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p2')
     r.see(a); await tick()
-    assert.match(text(a), /#12 · p2.*Escrever o teste.*fazendo/)
+    assert.equal(text(a), 'Ligar a faixa ao canalPlanoEscrever o testefazendo')
     r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'done', 'p1')] }))
     r.event('i_abc1234', summary())
     await tick()
@@ -289,15 +290,15 @@ describe('a question cited in a speech', () => {
 })
 
 describe('not found and failures', () => {
-  test('an issue that does not exist stays a plain token with a quiet mark; a link keeps being a link', async () => {
+  test('an issue that does not exist (by number or link) is a quiet card that opens nothing', async () => {
     const r = new Rig()
     const n = r.slot('issue#99'), l = r.slot('tether://issue/i_zzzzzzz')
     r.see(n); r.see(l); await tick()
-    assert.equal(text(n), 'issue#99 não encontrada')
-    assert.equal(n.dataset.state, 'missing')
-    assert.equal(n.querySelectorAll('button').length, 0, 'a number names no issue: nothing to open')
-    assert.equal(text(l), 'tether://issue/i_zzzzzzz não encontrada')
-    assert.equal(l.querySelectorAll('button').length, 1)
+    for (const s of [n, l]) {
+      assert.equal(text(s), 'Essa issue não existe mais')
+      assert.equal(s.dataset.state, 'missing')
+      assert.equal(s.querySelectorAll('button').length, 0, 'a quiet card: nothing to open')
+    }
   })
 
   test('a #N with no such issue is plain text, before and after the reading: no mark, one question for all of them; born later, it is a quote', async () => {
@@ -313,7 +314,7 @@ describe('not found and failures', () => {
     r.event('i_new9999', summary({ id: 'i_new9999', number: 99 }))
     await tick()
     assert.deepEqual(r.reads, [99, 99])
-    assert.match(text(slots[0]!), /#99.*Ligar a faixa.*andando/)
+    assert.match(text(slots[0]!), /Ligar a faixa.*andando/)
   })
 
   test('#12 and issue#12 are one quote: one reading, the same words, live with the issue', async () => {
@@ -329,19 +330,33 @@ describe('not found and failures', () => {
     assert.match(text(a), /apresentando/)
   })
 
-  test('an item the issue does not hold is the same mark', async () => {
+  test('an item the issue does not hold: the card says "Item retirado" and "não está mais na issue", and still opens the issue', async () => {
     const r = new Rig()
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p9')
     r.see(a); await tick()
-    assert.match(text(a), /não encontrada$/)
+    assert.equal(text(a), 'Ligar a faixa ao canalPlanoItem retiradonão está mais na issue')
+    assert.equal(a.dataset.state, 'gone')
+    a.querySelector('button')!.fire('click', { stopPropagation: () => {} })
+    assert.deepEqual(r.opened, [['i_abc1234', 'p9']])
+  })
+
+  test('an item taken out while the card is seen keeps the words it showed', async () => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', docOf())
+    const a = r.slot('tether://issue/i_abc1234?item=p2')
+    r.see(a); await tick()
+    r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned')] }))
+    r.event('i_abc1234', summary()); await tick()
+    assert.equal(text(a.querySelector('.is-cit-q')!), 'Escrever o teste')
+    assert.equal(text(a.querySelector('.is-cit-st')!), 'não está mais na issue')
   })
 
   test('the issue born later: its event turns the mark into a quote', async () => {
     const r = new Rig()
     const a = r.slot('issue#12')
     r.see(a); await tick()
-    assert.match(text(a), /não encontrada/)
+    assert.equal(text(a), 'Essa issue não existe mais')
     r.docs.set(12, docOf())
     r.event('i_abc1234', summary())
     await tick()
@@ -385,5 +400,63 @@ describe('the click', () => {
     const r = new Rig()
     click(r.slot('tether://issue/i_abc1234?item=p2'))
     assert.deepEqual(r.opened, [['i_abc1234', 'p2']])
+  })
+})
+
+describe('the card in the speech, per kind', () => {
+  const shown = async (item?: string): Promise<{ r: Rig; s: FNode }> => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', fullDoc())
+    const s = r.slot(issueUrl('i_abc1234', item))
+    r.see(s); await tick()
+    return { r, s }
+  }
+  const part = (s: FNode, cls: string): string => text(s.querySelector(cls)!)
+  const ico = (s: FNode, cls: string): string | undefined => s.querySelector(cls)?.querySelector('[data-icon]')?.dataset.icon
+  const cases: Array<[string, string, string, string, string]> = [
+    // item, part, words, state word, tone
+    ['q1', 'Precisa de você', 'Qual canal?', 'em aberto', ''],
+    ['q2', 'Precisa de você', 'Qual cor?', 'respondida', ''],
+    ['p2', 'Plano', 'Escrever o teste', 'fazendo', 'good'],
+    ['p3', 'Plano', 'Subir', 'travado', 'warn'],
+    ['d1', 'Entregas', 'O cartão', 'espera aval', ''],
+    ['d2', 'Entregas', 'A lista', 'aprovada', ''],
+    ['d3', 'Entregas', 'O menu', 'devolvida', ''],
+    ['y1', 'Suas tarefas', 'Conferir', 'feita', ''],
+    ['y2', 'Suas tarefas', 'Testar', 'por fazer', ''],
+    ['r1', 'workflow', 'Teste antes de entregar', 'regra', ''],
+    ['dev1', 'workflow', 'Pulei o teste', 'desvio', ''],
+    ['file:tela.png', 'Anexos', 'tela.png', 'imagem', ''],
+    ['v1', 'Visão', 'Abro de qualquer guia', 'sem entrega', ''],
+  ]
+  for (const [item, want, words, state, tone] of cases) {
+    test(`${item}: title / part, the words, the state of now; the click opens the issue there`, async () => {
+      const { r, s } = await shown(item)
+      assert.deepEqual([part(s, '.is-cit-ti'), part(s, '.is-cit-pt'), part(s, '.is-cit-q'), part(s, '.is-cit-st'), s.querySelector('.is-cit-st')!.dataset.tone ?? ''],
+        ['Ligar a faixa ao canal', want, words, state, tone])
+      assert.equal(ico(s, '.is-cit-src'), 'flag')
+      assert.equal(s.querySelectorAll('button').length, item === 'q1' ? 2 : 1, 'one button; an open question has its act besides')
+      s.querySelector('.is-cit')!.fire('click', { stopPropagation: () => {} })
+      assert.deepEqual(r.opened, [['i_abc1234', item]])
+    })
+  }
+
+  test('the state has its icon: a plan state, a file kind', async () => {
+    assert.equal(ico((await shown('p3')).s, '.is-cit-st'), 'blocked')
+    assert.ok(ico((await shown('file:tela.png')).s, '.is-cit-st'))
+    assert.ok(ico((await shown('q1')).s, '.is-cit-st') === undefined)
+  })
+
+  test('the issue itself: flag, title and moment; the click opens the issue', async () => {
+    const { r, s } = await shown()
+    assert.deepEqual([part(s, '.is-cite-ti'), part(s, '.is-cit-st'), s.querySelector('.is-cit-st')!.dataset.tone], ['Ligar a faixa ao canal', 'andando', 'good'])
+    assert.equal(ico(s, '.is-cite'), 'flag')
+    s.querySelector('.is-cite')!.fire('click', { stopPropagation: () => {} })
+    assert.deepEqual(r.opened, [['i_abc1234', undefined]])
+  })
+
+  test('the open question keeps its act under the card; the answered one says with what', async () => {
+    assert.equal(text((await shown('q1')).s.querySelector('.is-quote-do')!), 'Marcar como resolvida')
+    assert.equal(text((await shown('q2')).s.querySelector('.is-quote-done')!), 'resolvida: azul')
   })
 })

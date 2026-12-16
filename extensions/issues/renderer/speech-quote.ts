@@ -1,4 +1,4 @@
-// `#12`, `issue#12` and an issue or item link in a channel's speech, drawn as a quote with the CURRENT state (the channels'
+// `#12`, `issue#12` and an issue or item link in a channel's speech, drawn as the card of the drawing (issue title / part, the words, the CURRENT state) (the channels'
 // `provideSpeechBits`, embed.ts). Cost follows what is seen:
 //  - a quote asks the daemon only once its slot is in view (`env.watch`): a speech scrolled away, or a channel view hidden, reads nothing;
 //  - the reading is kept per issue (`cache`), shared by every quote of it, and dropped on the issue's own event; the quotes in view
@@ -10,10 +10,12 @@
 //    no repaint; the same key as `issue#12`, so it shares the reading, the bound and the event of an issue born later;
 //  - a slot that left the page (`env.live` says no) is let go the next time something touches it.
 import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
-import { icon } from '../../../app/renderer/icons.ts'
+import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
-import { findIssueTokens, QUOTE_TEXT, quoteRef, quoteView, type QuoteRef, type QuoteView } from './quote-rules.ts'
+import type { PlanState } from '../schema.ts'
+import { STATE_ICON } from './marks.ts'
+import { cardView, findIssueTokens, QUOTE_TEXT, quoteRef, type CardView, type QuoteRef } from './quote-rules.ts'
 
 /** The part of the client the quotes read. */
 export interface QuoteClient {
@@ -39,6 +41,8 @@ export interface SpeechEnv extends QuoteEnv {
   alone(el: HTMLElement): boolean
   /** The mark of a question resolved, or that is about to be. */
   check(): Node
+  /** A card's icon: `flag`, a plan state, or an icon name (a file's). */
+  icon(name: string): Node
 }
 
 export interface QuoteHost {
@@ -67,6 +71,8 @@ interface Bit {
   /** What is drawn is not the cache's now (nothing yet, or an event dropped it while out of view). */
   stale: boolean
   watcher?: IDisposable
+  /** The item's words as the card last showed them: an item taken out of the issue keeps them. */
+  words?: string
 }
 
 /** The most readings kept (the oldest goes first; its quotes read again when next seen). */
@@ -227,29 +233,52 @@ export class SpeechQuotes implements SpeechBitProvider {
 
   private paint(bit: Bit, entry: Entry): void {
     bit.stale = false
-    const { item, fromLink } = bit.ref
-    if (!entry.doc) { this.paintMissing(bit, fromLink); return }
-    const view = quoteView(entry.doc, item)
-    if (!view) { this.paintMissing(bit, fromLink); return }
-    this.paintQuote(bit, view, entry.doc, item)
+    const { item } = bit.ref
+    if (!entry.doc) { this.paintMissing(bit); return }
+    const view = cardView(entry.doc, item, bit.words)
+    if (!view) { this.paintMissing(bit); return }
+    if (!view.gone && item !== undefined) bit.words = view.tip
+    this.paintCard(bit, view, entry.doc, item)
   }
 
-  private paintQuote(bit: Bit, view: QuoteView, doc: IssueDocument, item: string | undefined): void {
+  private span(cls: string, ...kids: Array<Node | string>): HTMLElement {
+    const s = this.env.make('span')
+    s.className = cls
+    s.append(...kids)
+    return s
+  }
+
+  /** The state of now: its icon (when it has one) and its word, coloured by its tone. */
+  private stateOf(view: CardView): HTMLElement {
+    const s = this.span('is-cit-st', ...(view.icon ? [this.env.icon(view.icon)] : []), view.state)
+    if (view.tone) s.dataset.tone = view.tone
+    return s
+  }
+
+  /**
+   * The drawing's card, one button that opens the issue at the point: the issue's title and the part on top, the words in bold, the state
+   * at the right. The issue itself is the short form: flag, title and its moment.
+   */
+  private paintCard(bit: Bit, view: CardView, doc: IssueDocument, item: string | undefined): void {
     const issue = doc.summary.id
     const b = this.env.make('button')
-    b.className = 'is-quote-btn'
     b.title = `${view.tip}\n${QUOTE_TEXT.open(view.head)}`
     b.dataset.issue = issue
     if (item) b.dataset.item = item
-    for (const [cls, text] of [['is-quote-head', view.head], ['is-quote-text', view.text], ['is-quote-state', view.state]] as const) {
-      const s = this.env.make('span')
-      s.className = cls
-      s.textContent = text
-      b.append(s)
+    if (view.kind === 'issue') {
+      b.className = 'is-cite'
+      b.append(this.env.icon('flag'), this.span('is-cite-ti', view.text), this.stateOf(view))
+    } else {
+      b.className = view.gone ? 'is-cit is-cit-old' : 'is-cit'
+      b.append(
+        this.span('is-cit-src', this.env.icon('flag'), this.span('is-cit-ti', view.title), this.span('is-cit-pt', view.part)),
+        this.span('is-cit-q', view.text),
+        this.stateOf(view),
+      )
     }
     b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, item) })
-    bit.slot.dataset.state = 'found'
-    const acts = item !== undefined && bit.ref.fromLink && this.env.alone(bit.slot) ? this.questionActs(doc, item) : undefined
+    bit.slot.dataset.state = view.gone ? 'gone' : 'found'
+    const acts = item !== undefined && !view.gone && bit.ref.fromLink && this.env.alone(bit.slot) ? this.questionActs(doc, item) : undefined
     bit.slot.replaceChildren(...(acts ? [b, acts] : [b]))
   }
 
@@ -283,15 +312,11 @@ export class SpeechQuotes implements SpeechBitProvider {
     return line
   }
 
-  /** Not found: the token as it was written, with a quiet mark (never an error box). A link still opens: the tab says what it knows. */
-  private paintMissing(bit: Bit, fromLink: boolean): void {
+  /** The issue does not exist (any more): a quiet card that opens nothing. A bare `#12` stays plain text. */
+  private paintMissing(bit: Bit): void {
     if (bit.ref.bare) { this.paintPlain(bit); return }
     bit.slot.dataset.state = 'missing'
-    const mark = this.env.make('span')
-    mark.className = 'is-quote-miss'
-    mark.textContent = QUOTE_TEXT.missing
-    const issue = typeof bit.ref.ref === 'string' ? bit.ref.ref : undefined
-    bit.slot.replaceChildren(this.plain(bit, fromLink ? issue : undefined), ' ', mark)
+    bit.slot.replaceChildren(this.span('is-cit is-cit-gone', this.span('is-cit-q', QUOTE_TEXT.issueGone)))
   }
 
   /** Before the reading (or when it could not be made): the token as a plain link. */
@@ -336,5 +361,6 @@ export function pageEnv(): SpeechEnv {
     live: (el) => el.isConnected,
     alone: (el) => ends(el.previousSibling, /(^|\n)\s*$/) && ends(el.nextSibling, /^\s*(\n|$)/),
     check: () => icon('check'),
+    icon: (name) => (name in STATE_ICON ? STATE_ICON[name as PlanState]() : icon(name as IconName)),
   }
 }
