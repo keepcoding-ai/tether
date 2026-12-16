@@ -346,6 +346,10 @@ export class ProfileManager {
     document.getElementById('profile-default-label')!.textContent = `Perfil padrão de ${AGENT_LABEL[agent]} (pré-selecionado em Novo painel)`
     document.getElementById('profile-ext-options')!.hidden = agent === 'shell'
     this.field<HTMLInputElement>('args').placeholder = agent === 'shell' ? '--login -i' : agentUi(agent)?.argsPlaceholder ?? ''
+    const d = derivedAgent(agent)
+    document.getElementById('profile-cwd-hint')!.textContent = d
+      ? `Sugerida ao abrir um painel novo com este perfil. ${d.name} trabalha aqui; a identidade vem da pasta de config do agente.`
+      : 'Sugerida ao abrir um painel novo com este perfil.'
   }
 
   private previewArgs(): void {
