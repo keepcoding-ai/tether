@@ -2,6 +2,7 @@
 // and the hover bar lives in the foot's slot, never beside or between speeches. The real view runs on a stand-in page (support/channel-dom.ts).
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { FakeElement, loadChannelViews, page } from './support/channel-dom.ts'
 
 interface View { readonly element: FakeElement; attach(frame: unknown, channelId: string): void; dispose(): void }
@@ -82,6 +83,16 @@ describe('the speech foot: always there, and the hover bar enters its slot', () 
       const kids = speech(view.element, seq).children
       assert.ok(kids[kids.length - 1]!.classList.contains('ch-mfoot'), `speech ${seq} ends in its foot`)
     }
+  })
+
+  test('the "go to the end" arrow stacks above the stuck foot, so the foot never covers it', () => {
+    const css = readFileSync(new URL('../../extensions/channels/renderer/channels.css', import.meta.url), 'utf8')
+    const z = (selector: string): number => {
+      const rule = css.split('\n').find(l => l.startsWith(selector + ' {'))
+      assert.ok(rule, `a rule for ${selector}`)
+      return Number(/z-index:\s*(\d+)/.exec(rule)?.[1])
+    }
+    assert.ok(z('.ch-newbar') > z('.ch-mfoot'), 'the arrow is above the foot')
   })
 
   test('the mouse over a speech puts the bar in that speech’s slot, and over another moves it there', async () => {

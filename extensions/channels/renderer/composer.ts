@@ -400,7 +400,9 @@ export function createComposer(opts: ComposerOptions): Composer {
   const menued = opts.menu !== undefined
   let pinBar: HostBar | undefined
   if (menued) {
-    inline.append(field, sendBtn)
+    // The clip stays in the box (the menu's "Arquivo ou imagem" is the same road): one button at its left, in every conversation that can attach.
+    clipBtn.classList.add('ch-clip-in')
+    inline.append(...(box ? [clipBtn] : []), field, sendBtn)
     field.title = FIELD_HINT
   } else {
     clipBtn.classList.add('ch-plus')
