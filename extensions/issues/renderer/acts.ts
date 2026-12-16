@@ -826,7 +826,7 @@ export class Acts implements RowActs {
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
       row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
-      row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Mostrar na pasta do sistema'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
