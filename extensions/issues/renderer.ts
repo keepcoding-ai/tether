@@ -66,6 +66,7 @@ const blockEditor: EditorFactory = async (parent, o) => {
     text: () => md.getText(),
     cursor: () => offsetOf(md.getText(), at.line, at.column),
     insert: (from, text) => { md.applyExternal([{ from, to: from, insert: text }]) },
+    replace: (text) => { md.applyExternal({ fullText: text }) },
     focus: () => { md.focus() },
     dispose: () => { md.dispose() },
   }

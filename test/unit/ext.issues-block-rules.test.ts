@@ -163,7 +163,7 @@ function rig() {
     let text = options.text
     const entry = { options, live: true } as { ed: LiveEditor; options: EditorOptions; live: boolean }
     entry.ed = {
-      text: () => text, cursor: () => text.length, insert: (at, t) => { text = text.slice(0, at) + t + text.slice(at) }, focus: () => undefined,
+      text: () => text, cursor: () => text.length, insert: (at, t) => { text = text.slice(0, at) + t + text.slice(at) }, replace: (t) => { text = t }, focus: () => undefined,
       dispose: () => { entry.live = false },
     }
     ;(entry as { type?: (t: string) => void }).type = (t: string) => { text = t; options.onChange() }

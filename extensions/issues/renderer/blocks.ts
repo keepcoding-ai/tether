@@ -33,6 +33,8 @@ export interface LiveEditor {
   cursor(): number
   /** Puts text in at an offset, as an edit that did not come from typing. */
   insert(at: number, text: string): void
+  /** Puts the whole text in place of what is there, as an edit that did not come from typing: undoable, and the cursor kept as far as it can. */
+  replace(text: string): void
   focus(): void
   dispose(): void
 }
@@ -275,7 +277,7 @@ export class Edit {
     if (!t || kind === undefined) return
     if (kind === 'see') { t.seen = !t.seen; this.paintTaken() }
     else if (kind === 'keep') void this.keepMine()
-    else if (kind === 'take') void this.takeNew(t.now)
+    else if (kind === 'take') this.takeNew(t.now)
   }
 
   /** "Salvar a minha": her text goes now, over the other's, and the saving by itself comes back from it. */
@@ -288,25 +290,15 @@ export class Edit {
     return this.write(ed.text())
   }
 
-  /** "Ficar com a nova": the editor is made again with the new text, nothing is sent, and the saving by itself goes on from it. */
-  private async takeNew(now: string): Promise<void> {
+  /** "Ficar com a nova": the new text goes in place in the same editor (undoable), nothing is sent, and the saving by itself goes on from it. */
+  private takeNew(now: string): void {
     this.taken = undefined
     this.paintTaken()
     this.base = now
     this.p.adopted?.(now)
-    const old = this.ed
-    if (!old) return
-    this.ed = undefined
-    old.dispose()
-    this.p.container.replaceChildren()
-    let ed: LiveEditor
-    try { ed = await this.p.factory(this.p.container, this.options(now)) } catch (e) {
-      this.p.say(e instanceof Error ? e.message : String(e))
-      this.end()
-      return
-    }
-    if (this.ended) { ed.dispose(); return }
-    this.ed = ed
+    const ed = this.ed
+    if (!ed) return
+    ed.replace(now)
     ed.focus()
   }
 

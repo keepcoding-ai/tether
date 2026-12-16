@@ -320,7 +320,7 @@ function withBlocks(list: IssueAttachment[], texts: Record<string, string> = {})
     editor: async (_parent, options) => {
       const e = { text: options.text, cursor: 0, focused: 0, live: true, options }
       editors.push(e)
-      return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, focus: () => { e.focused++ }, dispose: () => { e.live = false } }
+      return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, replace: (t) => { e.text = t }, focus: () => { e.focused++ }, dispose: () => { e.live = false } }
     },
   })
   const t = section({ blocks })

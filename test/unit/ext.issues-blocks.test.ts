@@ -248,7 +248,7 @@ async function tab(scene: Scene, o: { plan?: object } = {}) {
         const e: FakeEditor = { text: options.text, cursor: 0, live: true, focused: 0, node, options }
         node.addEventListener('blur', () => { options.onBlur() })
         state.editors.push(e)
-        return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, focus: () => { e.focused++; node.focus() }, dispose: () => { e.live = false } }
+        return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, replace: (t) => { e.text = t }, focus: () => { e.focused++; node.focus() }, dispose: () => { e.live = false } }
       },
     },
   }
@@ -632,7 +632,7 @@ describe('a block somebody else changes while she writes it', () => {
     await kaiWrites(t, p, 'do Kai')
     await t.press(choice(t, 'take'))
     const f = t.state.editors.at(-1)!
-    assert.deepEqual([e.live, f.live, f.text, t.typing(f), !lined(t), t.state.asked, t.pane.hasDraft()], [false, true, 'do Kai', true, true, [], false])
+    assert.deepEqual([f === e, t.state.editors.length, e.live, f.text, t.typing(f), !lined(t), t.state.asked, t.pane.hasDraft()], [true, 1, true, 'do Kai', true, true, [], false])
     ;(c.mock.timers as unknown as { tick(ms: number): void }).tick(TYPING_MS * 3); f.options.onBlur(); await settle()
     assert.deepEqual(t.state.asked, [], 'the new text is the issue\'s: nothing to save')
     f.text = 'do Kai, e meu'; f.options.onChange()
@@ -726,7 +726,7 @@ describe('the description somebody else changes while she writes it', () => {
     await kaiWrites(t, 'do Kai')
     await t.press(choice(t, 'take'))
     const f = t.state.editors.at(-1)!
-    assert.deepEqual([e.live, f.live, f.text, t.typing(f), lined(t), t.pane.hasDraft()], [false, true, 'do Kai', true, false, false])
+    assert.deepEqual([f === e, t.state.editors.length, e.live, f.text, t.typing(f), lined(t), t.pane.hasDraft()], [true, 1, true, 'do Kai', true, false, false])
     tick(c); f.options.onBlur(); await settle()
     assert.deepEqual(t.state.asked, [])
   })
