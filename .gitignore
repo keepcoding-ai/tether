@@ -5,6 +5,7 @@ spike/settings.generated.json
 *.log
 .claude/worktrees/
 app/dist/
+app/dist-node/
 test/e2e/artifacts/
 .claude/scheduled_tasks.lock
 test/e2e/artifacts/

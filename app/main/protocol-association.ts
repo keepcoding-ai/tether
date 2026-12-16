@@ -2,7 +2,7 @@
 // On Windows the association is HKCU\Software\Classes\tether (per user, no admin): reading it says which executable —
 // maybe another checkout or an old build — answers today; associating removes that key and writes this app's own, so
 // there is never more than one. Elsewhere Electron's own check is the answer. Pure parts unit-tested
-// (test/unit/app.protocol-association.test.ts); the registry is touched only through `reg.exe` with fixed arguments.
+// (test/unit/app.protocol-association.test.ts); the registry is touched only through `powershell.exe` (read) and `reg.exe` (delete), with fixed arguments.
 import { execFile } from 'node:child_process'
 
 export const PROTOCOL_KEY = String.raw`HKCU\Software\Classes\tether`
@@ -21,10 +21,19 @@ export function commandLineFor(exe: string, args: readonly string[]): string {
   return [exe, ...args, '%1'].map(a => `"${a}"`).join(' ')
 }
 
-/** The default value of the command key out of `reg query … /ve`; undefined when there is none. */
-export function parseRegDefault(output: string): string | undefined {
-  const m = /\((?:Default|Padr[ãa]o)\)\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(output)
-  const value = m?.[1]?.trim()
+/**
+ * PowerShell reading the default value of a registry key, written as UTF-8; it prints nothing when the key or the value is
+ * missing. Not `reg query`: it names the value in the Windows language ("(padrão)") and writes in the OEM code page, which
+ * corrupts accented text, the name and the path alike.
+ */
+export function readDefaultScript(key: string): string {
+  const path = `Registry::${key.replace(/^HKCU\\/, 'HKEY_CURRENT_USER\\')}`
+  return `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $k = Get-Item -LiteralPath '${path}' -ErrorAction SilentlyContinue; if ($k) { $k.GetValue('') }`
+}
+
+/** The value out of that script's output; undefined when there is none. */
+export function parseDefaultValue(output: string): string | undefined {
+  const value = output.trim()
   return value ? value : undefined
 }
 
@@ -46,21 +55,21 @@ export function describeCommand(command: string): string {
   return bundle ? bundle.replace(/[\\/]app[\\/]dist[\\/]main\.cjs$/i, '') : quoted[0]!
 }
 
-function reg(args: string[]): Promise<{ ok: boolean; out: string }> {
+function run(exe: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   return new Promise(resolve => {
-    execFile('reg.exe', args, { windowsHide: true }, (err, stdout) => resolve({ ok: !err, out: String(stdout) }))
+    execFile(exe, args, { windowsHide: true }, (err, stdout) => resolve({ ok: !err, out: String(stdout) }))
   })
 }
 
 /** The command line associated today (Windows); undefined elsewhere or when none. */
 export async function readAssociatedCommand(): Promise<string | undefined> {
   if (process.platform !== 'win32') return undefined
-  const r = await reg(['query', COMMAND_KEY, '/ve'])
-  return r.ok ? parseRegDefault(r.out) : undefined
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', readDefaultScript(COMMAND_KEY)])
+  return r.ok ? parseDefaultValue(r.out) : undefined
 }
 
 /** Removes whatever tether:// association exists for this user (Windows), before writing this app's. */
 export async function removeAssociation(): Promise<void> {
   if (process.platform !== 'win32') return
-  await reg(['delete', PROTOCOL_KEY, '/f'])
+  await run('reg.exe', ['delete', PROTOCOL_KEY, '/f'])
 }

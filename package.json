@@ -1,6 +1,6 @@
 {
   "name": "tether",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Each terminal slot remembers which Claude Code / soul-cli session it runs, and resumes it after any restart.",
   "type": "module",
   "main": "app/dist/main.cjs",
@@ -30,6 +30,7 @@
     "app:install": "node app/install.mjs install",
     "app:uninstall": "node app/install.mjs uninstall",
     "dist": "node app/build.mjs && electron-builder --win --x64 --config electron-builder.yml",
+    "dist:node": "node app/build.mjs && node scripts/fetch-node.mjs && electron-builder --win --x64 --config electron-builder.node.yml",
     "app": "node app/build.mjs && electron app/dist/main.cjs",
     "app:typecheck": "tsc -p app/renderer",
     "test:app": "node --test --test-concurrency=1 \"test/e2e/app.*.test.ts\"",
