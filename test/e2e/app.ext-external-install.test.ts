@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { parseSettings } from '../../app/shared/settings-file.ts'
 import { writeDocExample } from '../doc-example.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
@@ -261,7 +262,10 @@ test('app external extension, by the screen alone: install, use, update, go back
     const countSaved = async (): Promise<void> => {
       const file = join(home, 'settings.json')
       const value = (): unknown => {
-        try { return ((JSON.parse(readFileSync(file, 'utf8')) as { extensions?: { contador?: { total?: unknown } } }).extensions?.contador)?.total } catch { return undefined }
+        try {
+          const { raw, value: tree } = parseSettings(readFileSync(file, 'utf8'))
+          return raw['extensions.contador.total'] ?? ((tree.extensions as { contador?: { total?: unknown } } | undefined)?.contador)?.total
+        } catch { return undefined }
       }
       for (let i = 0; i < 100 && value() !== 1; i++) await sleep(100)
       assert.equal(value(), 1, 'settings.json holds the count')
