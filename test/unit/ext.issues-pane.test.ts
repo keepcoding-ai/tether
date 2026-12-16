@@ -533,4 +533,81 @@ describe('unfolding is seeing', () => {
     assert.deepEqual(hasNews().filter((id) => planIds.includes(id)), [])
     assert.ok([...r.plan.news.at(-1)!].every((id) => !planIds.includes(id)), 'the plan is told its marks are gone')
   })
+  /** A memory that never marks anything seen: the rings stay where the drawing put them. */
+  const unseen = (): NewsMemory => { const m = memory(); m.see(ISSUE_ID, '2026-12-12T09:00:00.000Z'); return { ...m, see: () => false, seeItem: () => false, seeItems: () => false } }
+
+  test('the light form: rows ring on news; looking writes them as seen', async () => {
+    const scene = new Scene('a\nb')
+    ask(scene, 'Qual?')
+    scene.item({ add: { section: 'yours', text: 'um' } })
+    const q = qid(scene)
+    const y = yid(scene)
+    const r = await setup(scene, { news: unseen() })
+    assert.equal(r.pane.snapshot().light, true, 'a small issue: the light form')
+    assert.ok(r.row(q).classList.contains('news') && r.row(y).classList.contains('news'), 'ring on the rows with news')
+    assert.equal(r.row(q).classList.contains('flash'), false, 'nothing flashes on the first drawing')
+    const mem = memory()
+    mem.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const l = await setup(scene, { news: mem })
+    assert.equal(mem.of(ISSUE_ID)!.items[q], scene.document().questions[0]!.updated, 'the light form rows are written as seen')
+    assert.equal(mem.of(ISSUE_ID)!.items[y], scene.document().yours[0]!.updated)
+    assert.equal(l.row(q).classList.contains('news'), false)
+  })
+
+  test('the full form: questions, deliverables and yours ring; one that comes into the news flashes once', async () => {
+    const scene = new Scene('M\n  a')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    ask(scene, 'Qual?')
+    scene.deliverables({ text: 'Entrega' })
+    const r = await setup(scene, { news: unseen() })
+    assert.equal(r.pane.snapshot().light, false)
+    for (const id of [qid(scene), yid(scene), did(scene)]) assert.ok(r.row(id).classList.contains('news'), id + ' rings')
+    assert.equal(r.row(qid(scene)).classList.contains('flash'), false)
+    // A new row arrives while on show: it rings and flashes; the flash ends by itself.
+    r.fake.emit(ask(scene, 'Outra?'))
+    await tick()
+    const fresh = r.row(qid(scene, 1))
+    assert.ok(fresh.classList.contains('news') && fresh.classList.contains('flash'))
+    fresh.fire('animationend', { animationName: 'is-flash' })
+    assert.equal(fresh.classList.contains('flash'), false)
+    assert.equal(r.row(qid(scene)).classList.contains('flash'), false, 'the others did not flash')
+  })
+
+  test('a row that gains news on show flashes once, without the ring (seen in the same flush)', async () => {
+    const scene = new Scene('M\n  a')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news })
+    assert.equal(r.pane.snapshot().light, false)
+    const first = qid(scene)
+    assert.equal(r.row(first).classList.contains('flash'), false, 'what was there at the first drawing does not flash')
+    r.fake.emit(scene.item({ ids: [first], text: 'Qual, de novo?' }))
+    await tick()
+    const row = r.row(first)
+    assert.ok(row.classList.contains('flash'), 'flashes when the news arrives on show')
+    assert.equal(row.classList.contains('news'), false, 'and seen at once: no ring')
+    row.fire('animationend', { animationName: 'is-flash' })
+    assert.equal(row.classList.contains('flash'), false)
+  })
+
+  test('attachments: a file put by someone else is news, counted in the folded head, keyed apart from the items; seen when the section opens', async () => {
+    const scene = new Scene('M\n  a')
+    scene.attachments = [{ name: 'a.md', size: 1, at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana' }, { name: 'b.md', size: 1, at: '2026-12-12T10:00:00.000Z', by: 'user', byName: 'Guga' }]
+    const items = newsItemsOf(scene.document())
+    const seen = { at: '2026-12-12T09:00:00.000Z', items: {} }
+    assert.deepEqual([...itemsWithNews(items, seen, 'user')].filter((id) => id.startsWith('file:')), ['file:a.md'], 'hers, not the ones she put')
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news, opened: [], params: { folds: { 's:files': true } } })
+    const el = r.pane.element as unknown as FNode
+    const head = (): FNode => el.querySelectorAll('.is-fh')[0]!
+    assert.equal(head().querySelector('.is-nw')?.textContent, '1 novidade', 'the folded head keeps its count')
+    head().fire('click')
+    const row = el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
+    assert.equal(news.of(ISSUE_ID)!.items['file:a.md'], '2026-12-12T10:00:00.000Z', 'opened: seen')
+    assert.equal(row.classList.contains('news'), false)
+  })
 })

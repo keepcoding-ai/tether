@@ -12,7 +12,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import { sameData } from './doc-rules.ts'
-import { sameNews } from './news-rules.ts'
+import { flashArrivals, sameNews } from './news-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { STATE_ICON } from './marks.ts'
 import {
@@ -104,8 +104,7 @@ export class PlanAccordion {
     // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
     if (newsMoved && before) {
       // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
-      for (const id of news) if (!this.news.has(id) && view.at.has(id)) this.flash.add(id)
-      for (const id of [...this.flash]) if (!view.at.has(id)) this.flash.delete(id)
+      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id))
     }
     this.news = news
     const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))

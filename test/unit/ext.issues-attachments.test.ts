@@ -614,3 +614,41 @@ describe('the veil over the tab while files are dragged', () => {
     assert.deepEqual(pane.listening, {})
   })
 })
+
+describe('the attachments section: news', () => {
+  const ids = (...names: string[]): Set<string> => new Set(names.map((n) => `file:${n}`))
+  const row = (t: ReturnType<typeof section>, name: string): FNode => t.el.querySelectorAll('.is-at').find((r) => r.dataset.name === name)!
+
+  test('a row with news rings; one that gains it later flashes once, and the flash ends by itself', () => {
+    const t = section()
+    t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
+    assert.equal(t.sec.setNews(ids('a.md')), true)
+    t.sec.refold()
+    assert.ok(row(t, 'a.md').classList.contains('news'))
+    assert.equal(row(t, 'a.md').classList.contains('flash'), false, 'the first news is the baseline: no flash')
+    assert.equal(t.sec.setNews(ids('a.md', 'b.md')), true)
+    t.sec.refold()
+    assert.ok(row(t, 'b.md').classList.contains('news') && row(t, 'b.md').classList.contains('flash'))
+    assert.equal(row(t, 'a.md').classList.contains('flash'), false)
+    // Seen in the same flush: the ring goes, the flash stays until its animation ends.
+    t.sec.setNews(ids('a.md'))
+    t.sec.refold()
+    assert.equal(row(t, 'b.md').classList.contains('news'), false)
+    row(t, 'b.md').fire('animationend', { animationName: 'is-flash' })
+    t.sec.refold()
+    assert.equal(row(t, 'b.md').classList.contains('flash'), false)
+  })
+
+  test('folded, the head says the news; on show the ids are the rows drawn', () => {
+    const t = section({ folded: true })
+    t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
+    t.sec.setNews(ids('a.md', 'b.md'))
+    t.sec.refold()
+    assert.equal(t.el.querySelector('.is-nw')!.textContent, '2 novidades')
+    assert.deepEqual(t.sec.shown(), [])
+    t.state.folded = false
+    t.sec.refold()
+    assert.equal(t.el.querySelector('.is-nw') ?? undefined, undefined)
+    assert.deepEqual(t.sec.shown().sort(), ['file:a.md', 'file:b.md'])
+  })
+})

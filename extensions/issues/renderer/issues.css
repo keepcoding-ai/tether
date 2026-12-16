@@ -498,6 +498,15 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 
 /* The attachments: a section like the others; a row is the icon of its kind, a name that opens, its short mark, who put it and when, and the ⋯. */
 .is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
+/* News: a dot at the row's start (as the plan's), flashing once when it arrives while the row is on show. */
+.is-it.news::after, .is-at.news::after { content: ''; position: absolute; left: 2px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
+.is-at { position: relative; }
+.is-it.flash, .is-at.flash { animation: is-flash 1.6s ease-out; }
+@keyframes is-flash {
+  0% { background: color-mix(in srgb, var(--accent) 14%, var(--frame-bg)); }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .is-it.flash, .is-at.flash { animation: none; } }
 .is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 14px; border-radius: 5px; }
 .is-at:hover { background: var(--bg-hover); }
 .is-at > .is-ia { position: static; flex: none; }

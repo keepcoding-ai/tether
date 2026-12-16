@@ -3,6 +3,7 @@ import type { IssueDocument, Summary } from '../schema.ts'
 import type { Seen } from './news-memory.ts'
 import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import type { PaneView } from './flip-rules.ts'
+import { attachmentItem } from '../../../app/shared/tether-url.ts'
 
 /** The summary moved after what was seen, and not by the person. Never seen: no news (the first sight writes the baseline). A missing `updatedBy` counts as news. */
 export function hasNews(summary: Pick<Summary, 'updated' | 'updatedBy'> | undefined, seen: Pick<Seen, 'at'> | undefined, me: string): boolean {
@@ -30,8 +31,12 @@ export function itemHasNews(item: NewsItem, seen: Seen | undefined, me: string):
   return item.updated > (seen.items[item.id] ?? seen.at)
 }
 
-/** The items of a document that count for news (the workflow's rules do not). */
-export const newsItemsOf = (doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'>): NewsItem[] => [...doc.questions, ...doc.plan, ...doc.yours, ...doc.deliverables]
+/** An attachment as a news item: keyed `file:<name>` (never an item id), changed at its `at`, by whoever put it (empty for a file put there by hand: someone else). */
+export const attachmentNews = (a: { name: string; at: string; by?: string }): NewsItem => ({ id: attachmentItem(a.name), updated: a.at, by: a.by ?? '' })
+
+/** The items of a document that count for news, attachments included (the workflow's rules do not). */
+export const newsItemsOf = (doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'> & { attachments?: IssueDocument['attachments'] }): NewsItem[] =>
+  [...doc.questions, ...doc.plan, ...doc.yours, ...doc.deliverables, ...(doc.attachments ?? []).map(attachmentNews)]
 
 /** The ids of the items with news; empty when the issue was never seen. */
 export function itemsWithNews(items: readonly NewsItem[], seen: Seen | undefined, me: string): Set<string> {
@@ -61,5 +66,22 @@ export function itemsToSee(items: readonly NewsItem[], shown: ReadonlySet<string
     if (shown.has(it.id)) { if (was === undefined || was < it.updated) out[it.id] = it.updated }
     else if (was === undefined && it.updated > seen.at) out[it.id] = seen.at
   }
+  return out
+}
+
+/**
+ * The one flash rule, shared by every list of rows: a row that gains news flashes once. `flash` takes the ids that came into `next` and
+ * were not in `prev`, and drops those that are not this list's (`mine`); the list takes an id out of `flash` when it draws that row.
+ */
+export function flashArrivals(flash: Set<string>, prev: ReadonlySet<string>, next: ReadonlySet<string>, mine: (id: string) => boolean): void {
+  for (const id of next) if (!prev.has(id) && mine(id)) flash.add(id)
+  for (const id of [...flash]) if (!mine(id)) flash.delete(id)
+}
+
+/** The ids in one set and not in the other (the rows to draw again when the news moved). */
+export function newsMoves(a: ReadonlySet<string>, b: ReadonlySet<string>): string[] {
+  const out: string[] = []
+  for (const id of a) if (!b.has(id)) out.push(id)
+  for (const id of b) if (!a.has(id)) out.push(id)
   return out
 }

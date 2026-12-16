@@ -705,7 +705,9 @@ export class IssuePane {
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
       this.drawn = doc
       this.drawnSummary = doc.summary
+      const attachNews = this.attach?.setNews(news) ?? false
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
+      else if (attachNews) this.attach?.refold()
       this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
       this.acts?.sync(doc)
@@ -799,7 +801,7 @@ export class IssuePane {
   /** Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance. */
   private markSeen(doc: IssueDocument): void {
     if (!this.visible || this.disposed || !this.host.news) return
-    const entries = itemsToSee(newsItemsOf(doc), new Set(this.sections?.shown() ?? []), this.host.news.of(this.issueId))
+    const entries = itemsToSee(newsItemsOf(doc), new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])]), this.host.news.of(this.issueId))
     this.host.news.seeItems(this.issueId, entries, doc.summary.updated)
     this.host.news.see(this.issueId, doc.summary.updated)
   }
@@ -815,6 +817,7 @@ export class IssuePane {
     if (!doc || !this.walk || this.disposed || !this.sections) return
     const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
     this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news)
+    if (this.attach?.setNews(news)) this.attach.refold()
   }
 
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
@@ -1098,7 +1101,7 @@ export class IssuePane {
       mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
       openFolder: (path) => f.openFolder(path), strips: this.strips, ...(this.blocks ? { blocks: this.blocks } : {}), onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
       folded: () => this.folds['s:files'] ?? false,
-      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold() },
+      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold(); this.seeShown() },
     })
     this.element.append(this.attach.element)
     // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
