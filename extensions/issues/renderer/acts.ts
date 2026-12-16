@@ -716,6 +716,8 @@ export class Acts implements RowActs {
     const near = this.near(id)
     const r = await this.run(id, () => this.host.client.approve(this.host.issue, [id]))
     if (r === undefined) { this.stay(id); return }
+    const owner = this.ownerWord()
+    if (owner && !this.disposed) this.host.say(`${owner} já sabe`)
     // While the request ran the row was kept in the page: if its event came first, it goes to the folded group only now.
     if (!this.disposed && this.host.visible()) this.sections?.relayout()
     this.after(id, near)

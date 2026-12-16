@@ -146,6 +146,7 @@ describe('a deliverable waiting: Aprovar and Devolver', () => {
     act(r.row('d4'), 'approve').fire('click')
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'approve', args: { issue: ISSUE_ID, items: ['d4'] } }])
+    assert.deepEqual(r.said, ['ana já sabe'])
   })
 
   test('Devolver needs a note, written in place: empty does not ask; Shift+Enter breaks the line; Enter sends', async () => {
@@ -561,6 +562,7 @@ describe('refused or offline: beside the line, the draft stays', () => {
     act(r.row('d4'), 'approve').fire('click')
     await tick()
     assert.match(noteOf(r.row('d4')), /só quem recebe aprova/)
+    assert.deepEqual(r.said, [])
     assert.equal(act(r.row('d4'), 'approve').disabled, false)
     r.by(r.row('d4'), '.is-ne-x').fire('click')
     assert.equal(noteOf(r.row('d4')), '')
