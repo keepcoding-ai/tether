@@ -38,7 +38,7 @@ const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
 describe('defaults and the file', () => {
   test('defaults: Claude (default), Claude modo dev (unsafe), soul -g (default), a default shell; Git Bash only when bash.exe exists', () => {
     const d = defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32')
-    assert.deepEqual(d.map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'powershell'])
+    assert.deepEqual(d.map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'powershell'])
     assert.deepEqual(d.find((p) => p.id === 'hands'), { id: 'hands', name: 'hands', agent: 'hands', args: [] }, 'hands: no -g, not a default')
     assert.deepEqual(d.find((p) => p.id === 'claude-dev')!.args, ['--dangerously-skip-permissions'])
     assert.deepEqual(d.find((p) => p.id === 'soul')!.args, ['-g'])
@@ -120,7 +120,7 @@ describe('defaults of a motor missing from the file (merged on read, per motor)'
   test("a file without hands: the hands default enters, after the file's profiles", () => {
     const file = [mk('claude', 'claude'), mk('soul', 'soul'), mk('codex', 'codex'), ps]
     const out = mergeMissingMotors(file, defaults)
-    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev'])
+    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul'])
     assert.deepEqual(out.find((p) => p.id === 'hands'), defaults.find((p) => p.id === 'hands'))
   })
 
