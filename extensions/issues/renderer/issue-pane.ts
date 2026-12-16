@@ -409,6 +409,8 @@ export class IssuePane {
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
+      // A waiting delivery's file opens as its row in "Anexos" opens it.
+      ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
     })
     acts.attach(this.sections)
     const paneId = p.api.id

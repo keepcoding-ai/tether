@@ -5,7 +5,10 @@
 // Seam for the gestures (4b): every row says which item it is (`data-id`), the list has ONE listener per event type (click,
 // contextmenu, keydown) that finds the row by `closest`, and `fillRow` is the single place that decides what a row holds. A
 // gesture adds its text link or its sign there and its case to `onClick`; nothing else here changes.
-import { icon } from '../../../app/renderer/icons.ts'
+import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { fileIcon } from '../../../app/shared/quick-open.ts'
+import { attachGesture, attachTip } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
@@ -90,6 +93,8 @@ export interface SectionsOptions {
   writing?(): readonly string[]
   /** A row was made or redone: whoever adds a sign or a block to it does it here (the row's own parts of acts.ts stay where they are). */
   onRow?(row: PlanRowHook): void
+  /** The file of a waiting delivery, opened as its attachment row opens it (`how`: the gesture's); absent, the row shows no file. `mac`: Cmd is the link key. */
+  file?: { mac: boolean; open(name: string, how: LinkHow): void }
 }
 
 interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
@@ -106,6 +111,16 @@ const btn = (className: string, label: string, ...children: (Node | string)[]): 
   b.type = 'button'
   b.title = label
   b.setAttribute('aria-label', label)
+  return b
+}
+
+/** The file a delivery points to, as a button: its kind's icon and its name; the tip says the gestures, as an attachment's does. */
+function fileButton(name: string, mac: boolean): HTMLButtonElement {
+  const b = make('button', 'is-df', icon(fileIcon(name) as IconName), make('span', 'is-df-n', name))
+  b.type = 'button'
+  b.tabIndex = -1
+  b.dataset.file = name
+  b.title = attachTip(name, '', mac)
   return b
 }
 
@@ -194,6 +209,8 @@ export class Sections implements SectionsPort {
   private form: boolean | undefined
   /** The topics the deliverables were drawn with (`VisionRead.key`). */
   private topics: string | undefined
+  /** The attachments the deliverables were drawn with. */
+  private files: IssueDocument['attachments']
   private readonly empty = make('p', 'is-empty')
   private disposed = false
   private steadying = false
@@ -209,6 +226,8 @@ export class Sections implements SectionsPort {
       ['contextmenu', (e) => { this.onContext(e as MouseEvent) }],
       ['keydown', (e) => { this.onKey(e as KeyboardEvent) }],
       ['input', (e) => { this.o.vision?.input(e); this.o.acts?.input(e) }],
+      // The middle button on a delivery's file (a click event never comes of it).
+      ['auxclick', (e) => { if ((e as MouseEvent).button === 1) this.fileGesture(e as MouseEvent) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
       ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
     ]
@@ -399,8 +418,10 @@ export class Sections implements SectionsPort {
     const stop = this.active === undefined ? [] : this.neighbours(this.active)
     // A deliverable says its milestone's state and the words of its topics: it is looked at again when the plan or the topics moved.
     const topics = visionOf(doc.description).key
-    const aroundTouched = topics !== this.topics || (dirty !== 'all' && [...dirty].some((id) => id[0] === 'p'))
+    // The attachments as well: a delivery shows its file only while the file is one of them.
+    const aroundTouched = topics !== this.topics || doc.attachments !== this.files || (dirty !== 'all' && [...dirty].some((id) => id[0] === 'p'))
     this.topics = topics
+    this.files = doc.attachments
     const seen = new Set<string>()
     const order: string[] = []
     root.classList.toggle('light', layout.light)
@@ -604,7 +625,9 @@ export class Sections implements SectionsPort {
       case 'deliverable':
         if (view.acts.length > 0) {
           if (light) el.dataset.mk = 'package'
-          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
+          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          if (view.file && this.o.file) out.push(fileButton(view.file, this.o.file.mac))
+          out.push(...serves)
           if (view.note) out.push(text('is-p', undefined, view.note))
           if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
         } else if (view.state === 'returned') {
@@ -648,7 +671,19 @@ export class Sections implements SectionsPort {
     const more = dataOf(target, '[data-more]')?.more
     if (more) { this.long.toggle(more); return }
     if (this.o.strips.click(target)) return
+    if (this.fileGesture(e as MouseEvent)) return
     this.o.acts?.click(e)
+  }
+
+  /** A press on a delivery's file: the gesture an attachment's name takes. True when it was on one. */
+  private fileGesture(e: MouseEvent): boolean {
+    const name = dataOf(e.target as HTMLElement, '[data-file]')?.file
+    if (name === undefined || !this.o.file) return false
+    const how = attachGesture(e, this.o.file.mac)
+    if (how === undefined) return true
+    e.preventDefault()
+    this.o.file.open(name, how)
+    return true
   }
 
   private toggle(key: string, dflt: boolean, pressed: HTMLElement | undefined): void {
