@@ -229,14 +229,24 @@ export function askDialog(spec: DialogSpec, host: HTMLElement = document.body): 
     if (spec.message) { const p = document.createElement('p'); p.className = 'message'; p.textContent = spec.message; desc.append(p) }
     if (spec.context) {
       const ctx = document.createElement('div'); ctx.className = 'context'
-      const icon = document.createElement('span'); icon.className = 'ctx-icon'; icon.append(iconEl(spec.context.icon))
       const text = document.createElement('div'); text.className = 'ctx-text'
       const name = document.createElement('div'); name.className = 'ctx-name'; name.textContent = spec.context.name
       text.append(name)
-      for (const line of spec.context.lines) { const l = document.createElement('div'); l.className = 'ctx-line'; l.textContent = line; text.append(l) }
-      // An agent: the engine's icon, then its emblem or letter, then the name (agent-identity.ts).
-      if (spec.context.mark) ctx.append(icon, contextMark(spec.context.mark), text)
-      else ctx.append(icon, text)
+      for (const line of spec.context.lines) {
+        const l = document.createElement('div'); l.className = 'ctx-line'
+        if (typeof line === 'string') l.textContent = line
+        else {
+          // An item of a list: its icon and the sentence, in the UI font; the block aligns to the top, as a list does.
+          l.classList.add('ctx-item'); ctx.classList.add('has-items')
+          const t = document.createElement('span'); t.textContent = line.text
+          l.append(iconEl(line.icon), t)
+        }
+        text.append(l)
+      }
+      // An agent: the engine's icon, then its emblem or letter, then the name (agent-identity.ts). Either may be absent.
+      if (spec.context.icon) { const icon = document.createElement('span'); icon.className = 'ctx-icon'; icon.append(iconEl(spec.context.icon)); ctx.append(icon) }
+      if (spec.context.mark) ctx.append(contextMark(spec.context.mark))
+      ctx.append(text)
       if (spec.context.status) {
         const st = document.createElement('span'); st.className = `ctx-status ${spec.context.status.tone}`; st.textContent = spec.context.status.label
         ctx.append(st)

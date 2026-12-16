@@ -23,18 +23,20 @@ export interface DialogChoice {
   realEvent?: true
 }
 
+/** One item of the context block's list ("what the agent comes to have"): an icon and a sentence. */
+export interface DialogContextItem { icon: string; text: string }
 /** A titled part of a dialog's body. Each line is plain text and wraps. */
 export interface DialogSection { title: string; lines: string[] }
 
 /** The "which panel / what state" block under the title. */
 export interface DialogContext {
-  /** The engine's icon of an agent (or the block's own icon). */
-  icon: string
+  /** The engine's icon of an agent (or the block's own icon); a block with a `mark` may leave it out and show the mark alone. */
+  icon?: string
   /** An agent's emblem or letter, drawn between the icon and the name (agent-identity.ts). */
   mark?: { type: 'emblem'; emblem: { name: string; color: string; icon: string } } | { type: 'letter'; letter: string; hue: number }
   name: string
-  /** Secondary lines (folder, session id). */
-  lines: string[]
+  /** Secondary lines: a string is a monospace detail (folder, session id); `{ icon, text }` is an item of a list, in the UI font with its icon. */
+  lines: (string | DialogContextItem)[]
   status?: { label: string; tone: 'ok' | 'warn' | 'dim' | 'err' }
 }
 

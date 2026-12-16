@@ -473,7 +473,40 @@ export interface DeskView {
   name: string
   color: string
   asleep: boolean
+  /** An agent's desk (`desks.agent`): it opens as a popup and has no segment in the capsule. Absent on a common desk. */
+  agent?: true
   panes: readonly string[]
+}
+
+/**
+ * The agent desks (`desks.agent`): queue desks marked as an agent's. Each opens over the desk the person is on, as a drawer
+ * does (the same gesture closes it and goes back), has no segment, position or place in the cycle, never counts as the last
+ * desk, and is otherwise a queue desk: it sleeps, wakes, takes panes ("Mover…") and reaches the daemon as `kind: 'queue'`
+ * with `agent: true`. Changes (a mark, the one open, the last used) are heard through `desks.onDidChange`.
+ */
+export interface AgentDesks {
+  /** A new, empty agent desk named "Mesa de <agentName>", WITHOUT bringing it forward. Returns its id. */
+  create(spec: { agentName: string }): string
+  /** Opens agent desk `deskId` over the desk the person is on, or closes it and goes back. False when it is not an agent desk. */
+  toggle(deskId: string): boolean
+  /**
+   * Marks a queue desk as an agent's (`true`) or takes the mark away (`false`: a common desk with its panes in it, nothing
+   * closed). False for an unknown desk, or when marking it would leave no awake common desk.
+   */
+  setMarked(deskId: string, marked: boolean): boolean
+  /** The agent desk open now, if any. */
+  openId(): string | undefined
+  /** The agent desk the person had open last while it is still one (else the first agent desk; none: undefined). */
+  lastId(): string | undefined
+  /** The icon of an agent desk's header, before its name (the agent's emblem); `undefined` clears it. */
+  setIcon(deskId: string, icon: Node | undefined): void
+  /** What an empty frame of agent desk `deskId` shows, in place of "Nenhum painel aberto" (as `systemDesks.setEmptyState`). Throws for an id that is not an agent desk. Released with the extension. */
+  setEmptyState(deskId: string, draw: () => HTMLElement): IDisposable
+  /**
+   * Puts `element` in the capsule right after the drawers (the agent desks' place, before the system pills). Disposing takes
+   * it out; it also goes with the extension.
+   */
+  mount(element: HTMLElement): IDisposable
 }
 
 /** The tree of desks and panes (`desks.tree`): the queue desks, the system desks and the drawer, in that order. */
@@ -1012,7 +1045,7 @@ export interface TetherUi {
   }
   /** The queue desks (system desks are `systemDesks`). */
   desks: {
-    /** The queue's desks, in order. */
+    /** The queue's desks, in order, the agent desks among them (`agent: true`). */
     list(): readonly DeskView[]
     activeId(): string
     /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, or the visible desk changed. */
@@ -1069,6 +1102,8 @@ export interface TetherUi {
      * done, the desk stays). 'refused': the desk is still there after the close.
      */
     close(deskId: string, opts: { panes: 'move' | 'stop' }): Promise<'closed' | 'no-desk' | 'last-desk' | 'in-view' | 'unsaved' | 'refused'>
+    /** The agent desks: create, open and close, mark, and their button's place in the capsule. */
+    agent: AgentDesks
   }
   /**
    * Making panes in a desk the person is not looking at ("+ Novo" of a manager): the same rows and the same resolution as

@@ -74,6 +74,7 @@ export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDes
     name: d.name || d.id,
     kind: 'queue' as const,
     ...(d.asleep === true ? { asleep: true as const } : {}),
+    ...(d.agent === true ? { agent: true as const } : {}),
     panes: mark([...panesOf(d.frames, info), ...padPanesOf(d, layout, info)].sort(byId)),
   }))
   for (const [id, sd] of Object.entries(layout.systemDesks ?? {})) {

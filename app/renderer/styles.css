@@ -873,6 +873,8 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .empty-desk-icon { color: var(--fg-dim); opacity: .5; }
 .empty-desk-icon svg { width: 36px; height: 36px; }
 .empty-desk-title { margin: 0; font-size: 14px; color: var(--fg-dim); }
+/* A line under the title, when a desk's own empty state says more (the agent desk's). */
+.empty-desk-sub { margin: 0; font-size: 12px; color: var(--fg-dim); }
 .empty-desk-hint { margin: 0; font-size: 12px; color: var(--fg-dim); opacity: .8; }
 .empty-desk-action { margin-top: 4px; padding: 2px 6px; background: none; border: 0; font: 12px var(--ui); color: var(--fg-dim); text-decoration: underline; cursor: pointer; }
 .empty-desk-action:hover { color: var(--fg); }
@@ -1077,6 +1079,11 @@ dialog.ask .ctx-icon .ph { width: 20px; height: 20px; }
 dialog.ask .ctx-text { flex: 1; min-width: 0; }
 dialog.ask .ctx-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.ask .ctx-line { font: 11.5px var(--mono); color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+/* A list in the block ("what the agent comes to have"): items in the UI font, each with its icon; the mark sits by the name. */
+dialog.ask .context.has-items { align-items: flex-start; }
+dialog.ask .context.has-items > .aid-mark { margin-top: 2px; }
+dialog.ask .ctx-line.ctx-item { display: flex; gap: 8px; font: 13px/1.4 var(--ui); color: var(--fg); white-space: normal; margin-top: 6px; }
+dialog.ask .ctx-item .ph { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--fg-dim); }
 dialog.ask .sections { max-height: 42vh; overflow: auto; margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 dialog.ask .sections:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 dialog.ask .sections section + section { margin-top: 10px; }
@@ -1551,6 +1558,11 @@ dialog.term-theme footer .spacer { flex: 1; }
 .popup-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .popup-name { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--special-desk-text); font-weight: 600; white-space: nowrap; }
 .popup-name .ph { width: 13px; height: 13px; }
+/* The icon's place in the name (desk-set.ts popupHead): no box of its own, the icon sits in the name's row. */
+.popup-icon { display: contents; }
+/* The place of the agent desks' button in the capsule, after the drawers (ui.desks.agent.mount); empty, it takes no room. */
+.agent-desk-slot { display: inline-flex; align-items: center; flex: none; }
+.agent-desk-slot:empty { display: none; }
 /* The popup's desk: inside the frame, so the side bars' flush extension (#dock --desk-ext-*) does not reach it. */
 .desk-set > .desk-layer.popup > .popup-body { position: relative; flex: 1; min-height: 0; --desk-ext-l: 0px; --desk-ext-r: 0px; background: var(--desk-bg); }
 /* Nothing hidden animates. Every place the window keeps mounted but hidden (visibility:hidden, so it keeps its size)

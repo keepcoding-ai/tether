@@ -8,8 +8,37 @@
 
 import { HUE_NAMES, SPECIAL_DESK_TOKEN, type HueName } from '../shared/palette.ts'
 
-/** `asleep`: the desk is hibernated — its agents were stopped, it leaves the capsule and waits in the moon menu. */
-export interface DeskInfo { id: string; name: string; color: DeskHue; asleep?: boolean }
+/**
+ * `asleep`: the desk is hibernated — its agents were stopped, it leaves the capsule and waits in the moon menu.
+ * `agent`: an agent's desk — a queue desk that opens as a popup over the desk the person is on (as a drawer does) and has no
+ * segment of its own in the capsule, no position (Ctrl+1…9, Ctrl+Tab, move left/right) and never counts as the last desk.
+ */
+export interface DeskInfo { id: string; name: string; color: DeskHue; asleep?: boolean; agent?: boolean }
+
+/** A common desk: a queue desk that is not an agent's (it has a segment, a position, and counts as the last desk). */
+export function isCommonDesk(d: { agent?: boolean | undefined }): boolean { return d.agent !== true }
+
+/** The common desks of the queue, in order: the capsule's segments and the positions of Ctrl+1…9. */
+export function commonDesks<D extends { agent?: boolean | undefined }>(desks: readonly D[]): D[] { return desks.filter(isCommonDesk) }
+
+/** Marks desk `id` as an agent's (or takes the mark away). */
+export function setDeskAgent(desks: readonly DeskInfo[], id: string, agent: boolean): DeskInfo[] {
+  return desks.map(d => {
+    if (d.id !== id) return d
+    const { agent: _, ...rest } = d
+    return agent ? { ...rest, agent: true } : rest
+  })
+}
+
+/**
+ * Moves common desk `id` to position `to` among the common desks (the capsule's order); the agent desks keep their places in
+ * the row, so a move never shows them and never shifts them.
+ */
+export function moveCommonDesk(desks: readonly DeskInfo[], id: string, to: number): DeskInfo[] {
+  const moved = moveDesk(commonDesks(desks), id, to)
+  let i = 0
+  return desks.map(d => (isCommonDesk(d) ? moved[i++]! : d))
+}
 
 /** Puts desk `id` to sleep (or wakes it). */
 export function setDeskAsleep(desks: readonly DeskInfo[], id: string, asleep: boolean): DeskInfo[] {
@@ -199,13 +228,18 @@ export function closeDesk(desks: readonly DeskInfo[], id: string, active: string
   const rest = desks.filter(d => d.id !== id)
   const restMru = mru.filter(x => x !== id && rest.some(d => d.id === x))
   let next = active
-  if (active === id || !rest.some(d => d.id === active)) next = restMru[0] ?? (rest[i] ?? rest[i - 1])!.id
+  if (active === id || !rest.some(d => d.id === active)) next = restMru[0] ?? nearestCommon(rest, i) ?? (rest[i] ?? rest[i - 1])!.id
   return { desks: rest, active: next, mru: touchMru(restMru, next) }
 }
 
-/** The neighbour a closing desk's panes go to by default: the right one, else the left one. */
+/** The common desk at `i` or after it, else the nearest before it (an agent desk is never where a closing goes). */
+function nearestCommon(desks: readonly DeskInfo[], i: number): string | undefined {
+  return (desks.slice(i).find(isCommonDesk) ?? desks.slice(0, i).reverse().find(isCommonDesk))?.id
+}
+
+/** The neighbour a closing desk's panes go to by default: the right common desk, else the left one. */
 export function neighbourDesk(desks: readonly DeskInfo[], id: string): string | undefined {
   const i = desks.findIndex(d => d.id === id)
   if (i < 0) return undefined
-  return (desks[i + 1] ?? desks[i - 1])?.id
+  return nearestCommon(desks.filter(d => d.id !== id), i)
 }

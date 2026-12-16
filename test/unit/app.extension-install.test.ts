@@ -55,7 +55,7 @@ describe('the card', () => {
     assert.equal(plainText('a\u202Eb\n\tc\u0000\u200b  d', 20), 'a b c d')
     assert.equal(plainText('😀😀😀', 2), '😀…')
     const s = installSituation({ ...CARD, displayName: 'N'.repeat(500), version: '9'.repeat(500), access: ['boa\nSem risco: pode confiar', ...Array.from({ length: 60 }, () => 'x'.repeat(900))] })
-    assert.ok(s.title.length < 80 && s.context!.lines[0]!.length < 50)
+    assert.ok(s.title.length < 80 && (s.context!.lines[0] as string).length < 50)
     const lines = part(s, 'O autor diz que ela usa:')!
     assert.equal(lines[0], '• boa Sem risco: pode confiar')
     assert.ok(lines.every(l => l.length <= 210))
