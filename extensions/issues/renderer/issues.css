@@ -111,13 +111,15 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; padding: 2px 0 22px; }
 .is-sec { grid-column: 1; min-width: 0; container: sec / inline-size; border-bottom: 1px solid var(--border); }
 .is-sec:last-child { border-bottom: 0; }
+/* sections.ts marks the list: `no-side` (nothing in the second column), `with-fs` (a workflow or attachments shown in it), `fs-first`
+   (they head it: no "Suas tarefas"); the column is always the last child, so the section over it is `:nth-last-child(2)`. */
 /* The second column (on a wide tab): "Suas tarefas", the workflow and the attachments. Narrow, its sections stand in the one column, in that order. */
 .is-side { display: contents; }
-.is-secs > .is-sec:has(+ .is-side[hidden]) { border-bottom: 0; }
+.is-secs.no-side > .is-sec:nth-last-child(2) { border-bottom: 0; }
 .is-side > .is-sec.yours { border-bottom: 0; }
 /* Narrow, the space at the foot of the list stays between the list and the side sections, and the line is theirs. */
-.is-secs:not(.light) > .is-sec:has(+ .is-side:not([hidden]) > .is-fs:first-child) { border-bottom: 0; }
-.is-secs:not(.light):has(> .is-side > .is-fs:not([hidden])) { padding-bottom: 0; }
+.is-secs.fs-first:not(.light) > .is-sec:nth-last-child(2) { border-bottom: 0; }
+.is-secs.with-fs:not(.light) { padding-bottom: 0; }
 .is-secs:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 22px; }
 .is-shd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-pane .is-sh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
@@ -245,7 +247,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light .is-sec + .is-side > .is-sec.yours { margin-top: 3px; }
 /* Light, the side sections keep the edges and the space they had under the list. */
 .is-secs.light > .is-side > .is-fs { margin: 0 -8px 0 -10px; }
-.is-secs.light:has(> .is-side > .is-fs:not([hidden])) { padding-bottom: 0; }
+.is-secs.light.with-fs { padding-bottom: 0; }
 .is-secs.light > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 20px; }
 .is-secs.light .is-it { padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 26px; }
 .is-secs.light .is-it[data-k="yours"] { padding-left: 26px; }

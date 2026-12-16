@@ -536,12 +536,14 @@ describe('the second column', () => {
     assert.equal(files.pane.snapshot().light, false)
     assert.ok(secsOf(files).classList.contains('two'))
     assert.deepEqual(secsOf(files).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['files'])
+    assert.deepEqual(['no-side', 'with-fs', 'fs-first'].map((c) => secsOf(files).classList.contains(c)), [false, true, true], 'the marks the CSS reads')
     const rules = await setup(full({ yours: false, files: false }))
     assert.ok(secsOf(rules).classList.contains('two'))
     assert.deepEqual(secsOf(rules).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['workflow'])
     const none = await setup(full({ yours: false, rules: false, files: false }), { opened: [] })
     assert.equal(secsOf(none).classList.contains('two'), false)
     assert.equal(secsOf(none).querySelector('.is-side')!.hidden, true)
+    assert.deepEqual(['no-side', 'with-fs', 'fs-first'].map((c) => secsOf(none).classList.contains(c)), [true, false, false])
   })
 
   test('the light form has no second column, even with attachments; the workflow and the attachments stay after the list', async () => {
@@ -561,5 +563,7 @@ describe('the second column', () => {
     assert.match(wide, /\.is-secs\.two > \.is-side \{[^}]*grid-column: 2;/)
     assert.match(wide, /\.is-secs\.two\.has-vision > \.is-side \{ grid-row: 2/)
     assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
+    // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
+    assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })
 })

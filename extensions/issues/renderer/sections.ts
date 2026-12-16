@@ -519,9 +519,15 @@ export class Sections implements SectionsPort {
   private placeSide(): void {
     const extra = (this.o.side?.() ?? []).filter((e): e is HTMLElement => e !== undefined)
     place(this.sideEl, [...(this.yoursEl ? [this.yoursEl] : []), ...extra])
-    const filled = this.yoursEl !== undefined || extra.some((e) => !e.hidden)
+    const shown = extra.some((e) => !e.hidden)
+    const filled = this.yoursEl !== undefined || shown
     this.sideEl.hidden = !filled
-    this.o.root.classList.toggle('two', this.form === false && filled)
+    const { classList } = this.o.root
+    classList.toggle('two', this.form === false && filled)
+    // What the CSS reads of the column (no `:has()` there): empty, with a workflow or attachments, and those at its head.
+    classList.toggle('no-side', !filled)
+    classList.toggle('with-fs', shown)
+    classList.toggle('fs-first', shown && this.yoursEl === undefined)
   }
 
   private sec(key: SectionKey): Sec {
