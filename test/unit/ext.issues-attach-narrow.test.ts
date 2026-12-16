@@ -98,3 +98,46 @@ describe('attachment row on a narrow section', () => {
     }
   })
 })
+
+describe('item rows on a narrow section', () => {
+  const secBelow = (selector: string): number => {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const m = new RegExp(`@container sec \\(max-width: (\\d+)px\\)\\s*\\{(?:[^{}]*\\{[^}]*\\})*?[^{}]*${esc}\\s*\\{\\s*display:\\s*none`).exec(css)
+    assert.ok(m, `${selector} is hidden by a container query on sec`)
+    return Number(m[1])
+  }
+
+  test('the section (one column) is the container, not the pane', () => {
+    assert.match(decl(rule('.is-sec'), 'container') ?? '', /^sec\s*\/\s*inline-size$/)
+  })
+
+  test('the plan text keeps 8ch and breaks by words', () => {
+    assert.equal(decl(rule('.pa .pa-tx'), 'min-width'), '8ch')
+    assert.match(rule('.pa .pa-hd'), /minmax\(8ch, 1fr\)/)
+  })
+
+  test('the pins go below the width where text (8ch ~58) plus the row paddings no longer fit', () => {
+    const pins = secBelow('.is-sb .is-ia')
+    // plan row: 62 left + 58 text + 76 right (section padding 12 + pins 58 + 6) = 196
+    assert.ok(pins >= 62 + 58 + 76 - 1 + 1 && pins <= 260, `threshold ${pins + 1}`)
+    // plain row: 26 + 58 + 64 + section padding 26 = 174
+    assert.ok(pins + 1 >= 174)
+  })
+
+  test('below the threshold the right padding is released, including the block sign extra', () => {
+    const m = /@container sec \(max-width: \d+px\)\s*\{([^@]*?)\n\}/.exec(css)
+    assert.ok(m)
+    assert.match(m[1]!, /\.is-sb \{ --is-sw: 0px; \}/)
+    assert.match(m[1]!, /\.is-it\.has-blk, \.pa-r\.has-blk \{ padding-right: 6px; \}/)
+  })
+
+  test('the plan state words go before the pins', () => {
+    assert.ok(secBelow('.pa-st') > secBelow('.is-sb .is-ia'))
+  })
+
+  test('the state mark on the left is never hidden by the container', () => {
+    for (const m of css.matchAll(/@container sec[^{]*\{((?:[^{}]*\{[^}]*\})*[^}]*)\}/g)) {
+      assert.doesNotMatch(m[1]!, /::before|\.pa-g|data-mk/)
+    }
+  })
+})
