@@ -245,6 +245,21 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(next.word, 'a fazer')
   })
 
+  test('a redelivered one says who asked for the redo: "Você pediu: <nota>" for the person, the name for an agent', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.deliverables({ text: 'A', how: 'olhe' })
+    scene.deliver('d3')
+    const doc = scene.document()
+    const d = doc.deliverables.find((x) => x.id === 'd3')!
+    Object.assign(d, { round: 2, note: 'falta a guia estreita', decidedBy: PERSON.id })
+    const said = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.note : undefined }
+    const round = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.round : undefined }
+    assert.equal(said(), 'Você pediu: falta a guia estreita')
+    assert.equal(round(), '2ª vez')
+    Object.assign(d, { decidedBy: 'a9', decidedByName: 'Rita' })
+    assert.equal(said(), 'Rita pediu: falta a guia estreita')
+  })
+
   test('deliverables: waiting, coming, returned, approved folded; the summary and the aside', () => {
     const scene = new Scene('M\n  a', { to: RITA })
     scene.deliverables({ text: 'A' }, { text: 'B' }, { text: 'C' }, { text: 'D', milestone: 'p1' })

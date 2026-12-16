@@ -303,7 +303,7 @@ export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean
     ...(waiting && d.file !== undefined && files?.some((f) => f.name === d.file) ? { file: d.file } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
-    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `Devolvida antes: “${d.note}”${stop(d.note)}` } : {}),
+    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `${d.decidedBy !== undefined && d.decidedBy !== USER ? d.decidedByName || d.decidedBy : 'Você'} pediu: ${d.note}` } : {}),
     acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }] : [],
   }
 }
