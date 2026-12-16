@@ -19,7 +19,7 @@
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { arrivedBlocks, attachLink, blockIds, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
+import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isItemGone, isOtherFile, itemName, offsetOf, orphanText, otherFile, signTitle, splitFiles, TAKEN_KEEP, TAKEN_TAKE, takenSeeText, textTaken, textTakenLine, TYPING_MS, type PastedFile, type TextTaker, type Written } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
@@ -392,10 +392,6 @@ export class Blocks {
   private disposed = false
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
   private files: IssueDocument['attachments']
-  /** The items that carried a block at the last reading (undefined before the first): what is new in the next one arrived. */
-  private carried: Set<string> | undefined
-  /** The ids whose block arrived while the tab was in sight and whose row is not drawn yet: `decorate` opens each when its row comes. */
-  private readonly arriving = new Set<string>()
 
   constructor(p: BlocksPorts) { this.p = p }
 
@@ -430,27 +426,9 @@ export class Blocks {
       this.paintSign(s, this.entries.has(h.id))
       h.element.classList.add('has-blk')
     }
-    if (this.arriving.delete(h.id) && h.block && !this.entries.has(h.id) && this.p.visible()) this.openArrived(h)
     const entry = this.entries.get(h.id)
     // Out of the page alone or inside a row that left it: this row is the item's now.
     if (entry && !this.p.root.contains(entry.el)) h.mount(entry.el)
-  }
-
-  /** The block an agent just wrote opens by itself under its row and the item comes into view, unless she is typing in an editor (then it only opens). */
-  private openArrived(h: PlanRowHook): void {
-    const e = this.make(h.id, true)
-    this.entries.set(h.id, e)
-    h.mount(e.el)
-    const s = h.actions.querySelector<HTMLButtonElement>(':scope > .is-bs')
-    if (s) this.paintSign(s, true)
-    if (this.writer || this.typing()) return
-    // The row may not be on the page yet while it is drawn: scroll once it is.
-    queueMicrotask(() => { if (!this.disposed && e.el.isConnected && this.entries.get(h.id) === e) e.el.scrollIntoView({ block: 'nearest' }) })
-  }
-
-  private typing(): boolean {
-    const a = document.activeElement
-    return a !== null && this.p.root.contains(a) && ((a as HTMLElement).isContentEditable === true || ["INPUT", "TEXTAREA"].includes(a.tagName))
   }
 
   private makeSign(into: HTMLElement): HTMLButtonElement {
@@ -734,10 +712,6 @@ export class Blocks {
   changed(ids: readonly string[], doc: IssueDocument): void {
     const listed = doc.attachments !== this.files
     this.files = doc.attachments
-    const now = blockIds(doc)
-    if (this.p.visible()) for (const id of arrivedBlocks(this.carried, now)) this.arriving.add(id)
-    this.carried = now
-    for (const id of this.arriving) if (!now.has(id)) this.arriving.delete(id)
     if (this.entries.size === 0) return
     const files = listed ? this.open.filter((id) => attachmentName(id) !== undefined) : []
     for (const id of [...ids, ...files]) {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  arrivedBlocks, blockIds, carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, openAttachment, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, isItemGone, isOtherFile, itemName, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, openAttachment, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
   blockTakerOf, descTakerOf, takenSeeText, textTaken, textTakenLine,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
@@ -283,28 +283,5 @@ describe('a text somebody else changed while the person writes it', () => {
     assert.deepEqual(blockTakerOf(lines, 'file:b.md'), { by: 'h', byName: 'H' })
     assert.equal(blockTakerOf(lines, 'p3'), undefined)
     assert.equal(descTakerOf([line('describe', 'mudou a visão', 'v')]), undefined)
-  })
-})
-
-describe('the block that arrives', () => {
-  const doc = (blocks: string[]) => ({
-    questions: [{ id: 'q1', ...(blocks.includes('q1') ? { block: true as const } : {}) }],
-    plan: [{ id: 'p1', ...(blocks.includes('p1') ? { block: true as const } : {}) }, { id: 'p2', ...(blocks.includes('p2') ? { block: true as const } : {}) }],
-    yours: [], deliverables: [],
-  }) as unknown as Parameters<typeof blockIds>[0]
-
-  test('the ids that carry a block are listed', () => {
-    assert.deepEqual([...blockIds(doc(['q1', 'p2']))].sort(), ['p2', 'q1'])
-  })
-
-  test('the first reading has no arrival', () => {
-    assert.deepEqual(arrivedBlocks(undefined, blockIds(doc(['p1']))), [])
-  })
-
-  test('an item that had no block and has one arrived; one that already had it, or lost it, did not', () => {
-    const before = blockIds(doc(['p1', 'q1']))
-    assert.deepEqual(arrivedBlocks(before, blockIds(doc(['p1', 'q1', 'p2']))), ['p2'])
-    assert.deepEqual(arrivedBlocks(before, blockIds(doc(['p1']))), [])
-    assert.deepEqual(arrivedBlocks(before, before), [])
   })
 })
