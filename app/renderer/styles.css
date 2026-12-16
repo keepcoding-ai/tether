@@ -1163,6 +1163,7 @@ dialog.palette .pal-field input[type="text"]:focus { outline: none; }
 /* Quick Open: the file name stands out, its folder (relative to the pane's) follows dimmed and gives way first. */
 .qo-item .pal-title { flex: none; max-width: 60%; }
 .qo-item .qo-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qo-item .qo-project,
 .qo-item .qo-unlisted { flex: none; margin-left: auto; padding-left: 8px; font-size: 11px; }
 .pal-sep { padding: 8px 10px 3px; font-size: 11px; color: var(--fg-dim); cursor: default; }
 .pal-sep:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--border); }
