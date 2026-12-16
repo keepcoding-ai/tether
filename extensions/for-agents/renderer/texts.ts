@@ -294,6 +294,7 @@ export const AGENT_DESK = {
   emptyTitle: (a: string) => `A mesa de ${a} ainda está vazia`,
   emptySub: (a: string) => `As guias que ${a} abrir nela aparecem aqui.`,
   /** A row of the arrow's list: the agent and how many panes its desk has ("knot-mesa · 4 guias", "revisor · vazia"). */
+  count: (panes: number) => (panes === 0 ? 'vazia' : plural(panes, 'guia', 'guias')),
   row: (a: string, panes: number) => `${a} · ${panes === 0 ? 'vazia' : plural(panes, 'guia', 'guias')}`,
   openMark: 'aberta',
   suspendedMark: 'suspensa',

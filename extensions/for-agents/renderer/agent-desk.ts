@@ -73,6 +73,9 @@ export interface AgentDeskListRow {
   owner?: OwnerId
   /** "knot-mesa · 4 guias". */
   label: string
+  /** The name shown as the row label, and the dimmed " · N guias" that follows it in the trail. */
+  name: string
+  count: string
   open: boolean
   /** Every agent pane of the desk is suspended (and it has one at least). */
   suspended: boolean
@@ -132,7 +135,7 @@ export function agentDeskList(i: AgentDeskInput): AgentDeskListRow[] {
     const owner = o && !o.ended ? o.owner : undefined
     const agent = owner !== undefined && i.nameOf ? i.nameOf(owner) : (o?.ended?.name ?? d.name.replace(/^Mesa de /, ''))
     const { agents, suspended } = agentPanesOf(i, d.panes)
-    const r = { deskId: d.id, agent, ...(owner !== undefined ? { owner } : {}), label: AGENT_DESK.row(agent, d.panes.length), open: i.openId === d.id, suspended: agents.length > 0 && suspended.length === agents.length, asleep: d.asleep }
+    const r = { deskId: d.id, agent, ...(owner !== undefined ? { owner } : {}), name: agent, count: ` · ${AGENT_DESK.count(d.panes.length)}`, label: AGENT_DESK.row(agent, d.panes.length), open: i.openId === d.id, suspended: agents.length > 0 && suspended.length === agents.length, asleep: d.asleep }
     return { ...r, manage: agentDeskManage(r, i.handOf?.(d.id)) }
   })
 }
@@ -264,10 +267,9 @@ export function agentDesk(ui: TetherUi, art: AgentDeskArt = ART): IDisposable[] 
   }))
   /** A desk's row: its emblem, "X · N guias", its marks, and its management as a submenu. */
   const deskRow = (r: AgentDeskListRow): ContextMenuItem => {
-    const cut = r.label.indexOf(' · ')
     return {
-      id: `for-agents.agent-desk:${r.deskId}`, dynamic: true, icon: r.owner !== undefined ? '' : 'cards', label: cut < 0 ? r.label : r.label.slice(0, cut),
-      ...(r.owner !== undefined ? { agent: r.owner } : {}), trail: trailOf(r, cut < 0 ? '' : r.label.slice(cut)),
+      id: `for-agents.agent-desk:${r.deskId}`, dynamic: true, icon: r.owner !== undefined ? '' : 'cards', label: r.name,
+      ...(r.owner !== undefined ? { agent: r.owner } : {}), trail: trailOf(r, r.count),
       run: () => {}, children: manageRows(r.manage),
     }
   }
