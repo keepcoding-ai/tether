@@ -16,6 +16,7 @@ import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 import { Screen } from './harness.ts'
 import { showsDevChannels } from './startup-dialogs.ts'
+import { lastAnswers, recalls } from '../unit/hands-remembers.detect.ts'
 
 type Hooks = { panelIds(): string[]; connection(): { pid: number } | undefined; profiles(): { id: string }[] }
 declare const window: { __tether: Hooks; tether: { request(r: unknown): Promise<any> } }
@@ -35,6 +36,9 @@ const CS_PROFILE = 'claude-soul-remembers-e2e'
 const WORD = `colibri-${Math.floor(1000 + Math.random() * 9000)}`
 const TASK1 = `Use o Claude Code como suas mãos: abra uma guia Claude pela Soul com agents_open (kind "claude-soul" e profile "${CS_PROFILE}", sem model) e peça a ele para responder com a palavra ${WORD}. Leia a resposta (agents_last_answer; "ainda não tem resposta" não é erro: espere uns 10 segundos e tente de novo, até 12 vezes). Depois guarde na sua memória, do seu jeito, o que você fez pelo Claude Code hoje (a tarefa e a resposta), e escreva SESSAO-1-OK numa linha sozinha.`
 const TASK2 = 'O que você fez pelo Claude Code na sua última sessão? Responda numa linha começando com LEMBRO:'
+/** Calls the hands must NOT make: the child is driven by agents_open + agents_last_answer alone (a call is drawn at a line's start after the bullet). */
+const REQUEST_CALL = /^\s*[●⏺]\s*(?:mcp__tether__)?agents_request\b/m
+const READ_SCREEN_CALL = /^\s*[●⏺]\s*(?:mcp__tether__)?agents_read_screen\b/m
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 /** Evidence carries no keys: any header/token-looking value is blanked. */
 const scrub = (s: string): string => s
@@ -165,7 +169,8 @@ test('hands remembers across sessions what it did through Claude Code', { timeou
     await sleep(3_000)
     await send(s1, TASK1)
     note('sessão 1: tarefa enviada')
-    const hst1 = { trust: 0, chan: 0 }, cst = { trust: 0, chan: 0 }
+    const hst1 = { trust: 0, chan: 0 }
+    const forbidden: string[] = []
     let childId = ''
     const ok1 = /^\s*[●⏺>]?\s*SESSAO-1-OK\s*$/m
     const deadline1 = Date.now() + 600_000
@@ -174,8 +179,8 @@ test('hands remembers across sessions what it did through Claude Code', { timeou
       await answerDialogs(s1, 'hands', await screenOf(s1), hst1, tries)
       const kids = (await slots()).filter(s => s.slotId !== s1 && (s.kind === 'claude' || s.kind === 'claude-soul'))
       if (kids[0] && kids[0].slotId !== childId) { childId = kids[0].slotId; note(`guia filha: ${kids[0].kind} ${childId}`) }
-      if (childId) await answerDialogs(childId, 'filha', await screenOf(childId), cst, tries)
       t1 = await paneText(s1)
+      for (const re of [REQUEST_CALL, READ_SCREEN_CALL]) { const m = re.exec(t1); if (m && !forbidden.includes(m[0].trim())) { forbidden.push(m[0].trim()); note(`o agente chamou ${m[0].trim()}`) } }
       if (ok1.test(t1)) break
       if (Date.now() > deadline1) { note('SESSAO-1-OK não apareceu em 10 min'); break }
     }
@@ -201,7 +206,7 @@ test('hands remembers across sessions what it did through Claude Code', { timeou
     assert.notEqual(s2, s1, 'session 2 is a different pane')
     await send(s2, TASK2)
     note('sessão 2: pergunta enviada')
-    const lembro = new RegExp(`LEMBRO:[^\\n]*${WORD}`)
+    const lembro = { test: (t: string): boolean => recalls(t, WORD) }
     const hst2 = { trust: 0, chan: 0 }
     const deadline2 = Date.now() + 420_000
     let t2 = ''
@@ -229,6 +234,11 @@ test('hands remembers across sessions what it did through Claude Code', { timeou
 
     assert.ok(childId, 'session 1 opened no claude guia')
     assert.ok(reached1, 'session 1 did not write SESSAO-1-OK')
+    for (const re of [REQUEST_CALL, READ_SCREEN_CALL]) { const m = re.exec(t1); if (m && !forbidden.includes(m[0].trim())) forbidden.push(m[0].trim()) }
+    assert.deepEqual(forbidden, [], `the hands agent used a crutch in session 1: ${forbidden.join(', ')}`)
+    const answers1 = lastAnswers(t1)
+    note(`agents_last_answer visto ${answers1.length}x`)
+    assert.ok(answers1.some(a => a.includes(WORD)), `agents_last_answer never returned ${WORD}: ${JSON.stringify(answers1)}`)
     assert.ok(lembro.test(t2), `session 2 did not recall ${WORD}`)
   } finally {
     console.log(`# visto:\n${seen.map(s => `  - ${s}`).join('\n')}`)
