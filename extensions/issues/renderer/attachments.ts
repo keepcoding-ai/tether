@@ -129,7 +129,7 @@ export class AttachSection {
   /** The news of the issue as it is now. True when what this section says changed (the caller draws again with `refold`). The first one only sets the baseline: nothing flashes. */
   setNews(news: ReadonlySet<string>): boolean {
     if (sameNews(news, this.news)) { this.newsKnown = true; return false }
-    if (this.newsKnown) flashArrivals(this.flash, this.news, news, (id) => this.list.some((a) => attachmentItem(a.name) === id))
+    if (this.newsKnown) flashArrivals(this.flash, this.news, news, (id) => id.startsWith(attachmentItem('')))
     this.news = news
     this.newsKnown = true
     return true
@@ -145,6 +145,8 @@ export class AttachSection {
       this.beside.set(o.element, { over: this.names.slice(0, Math.max(0, at)).reverse(), under: this.names.slice(at + 1) })
     }
     this.list = attachOrder(list ?? [])
+    // The news can come before the list that has the file (the tab was behind): the flash waits for its row, and goes if the file is not there.
+    for (const id of [...this.flash]) if (!this.list.some((a) => attachmentItem(a.name) === id)) this.flash.delete(id)
     const shut = this.p.folded()
     const { shown } = attachSplit(this.list.length, this.all)
     const lines = this.list.map((a) => attachLine(a, this.p.now()))
