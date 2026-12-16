@@ -268,7 +268,7 @@ test('app external extension, by the screen alone: install, use, update, go back
     }
     await screen(page)
     await page.evaluate(f => { window.__tether.proposeExtension(f) }, example)
-    await card.waitFor()
+    await page.locator('dialog[data-dialog="extension-install"]').waitFor()
     await choose(page, 'extension-install', 'install')
     await page.locator(COUNTER).waitFor()
     assert.deepEqual(run!.errors, [], 'no page errors before the restart that turns the example on')
