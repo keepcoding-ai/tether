@@ -9,6 +9,8 @@
 // ResizeObserver's callback (after layout, before any write of ours), then written; one observer per bar, watching only while folded.
 // No timers, no document listeners: the listeners live on the bar's own elements.
 import { icon } from '../../../app/renderer/icons.ts'
+import { markOf } from '../../../app/renderer/agent-identity.ts'
+import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { FRONTMATTER_LABEL } from '../../../app/renderer/md-editor/frontmatter-label.ts'
 import { USER } from '../rules.ts'
 import { PAUSE_WORD, valuesThatFit, whenText, type PauseView, type PropView } from './view-rules.ts'
@@ -65,6 +67,14 @@ export function personMark(name: string): HTMLElement {
   const e = make('span', 'aid-view is-you')
   e.title = 'você'
   e.append(icon('user'), make('span', 'aid-name', name))
+  return e
+}
+
+/** An agent with no pane to read (asleep, gone, never opened here): its initial in its own hue, then its name, as the app draws one that is live. */
+export function agentMark(id: string, name: string): HTMLElement {
+  const e = make('span', 'aid-view')
+  e.title = name
+  e.append(markOf(identityOf({ kind: '', name, seed: id })), make('span', 'aid-name', name))
   return e
 }
 

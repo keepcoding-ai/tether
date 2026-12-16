@@ -32,7 +32,7 @@ import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
-import { personMark, PropBar } from './prop-bar.ts'
+import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
 import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
@@ -1530,9 +1530,7 @@ export class IssuePane {
     this.badged.add(id)
     const c = this.host.chip?.(id, name)
     if (c) return c
-    const e = make('span', 'aid-view')
-    e.append(make('span', 'aid-name', name))
-    return e
+    return agentMark(id, name)
   }
 
   /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */
