@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** How long the user's own status line command may run before it is dropped. */
@@ -124,7 +124,7 @@ export function persistContext(payload, home = tetherHome(), slotId = process.en
 }
 
 /** Where a Claude-like CLI keeps its settings: Claude Code's by default; a fork's from the script's args
- * (`<config env> <config dir under home> <project dir>`, src/agents/claude-like.ts statusLineArgs).
+ * (`<config env> <config dir: under home, or absolute> <project dir>`, src/agents/claude-like.ts statusLineArgs).
  * @typedef {{ env: string, dir: string, project: string }} SettingsDirs */
 /** @type {SettingsDirs} */
 export const CLAUDE_DIRS = { env: 'CLAUDE_CONFIG_DIR', dir: '.claude', project: '.claude' }
@@ -143,7 +143,7 @@ export function userStatusLineCommand(payload, env = process.env, dirs = CLAUDE_
   const j = isObj(payload) ? payload : {}
   const ws = isObj(j.workspace) ? j.workspace : {}
   const cwd = typeof ws.current_dir === 'string' && ws.current_dir ? ws.current_dir : typeof j.cwd === 'string' ? j.cwd : ''
-  const files = [join(env[dirs.env] || join(homedir(), dirs.dir), 'settings.json')]
+  const files = [join(env[dirs.env] || (isAbsolute(dirs.dir) ? dirs.dir : join(homedir(), dirs.dir)), 'settings.json')]
   if (cwd) files.push(join(cwd, dirs.project, 'settings.json'), join(cwd, dirs.project, 'settings.local.json'))
   /** @type {string | undefined} */
   let command

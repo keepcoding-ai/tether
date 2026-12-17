@@ -5,7 +5,7 @@
 // variable, the CLAUDE* variables it reads. The agent contribution lives apart, in claude-like-agent.ts: it reads
 // core/profile.ts, which loads the extensions, and claude.ts must not reach it.
 import { access, open, readdir, stat } from 'node:fs/promises'
-import path, { dirname, join, resolve } from 'node:path'
+import path, { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -55,11 +55,11 @@ function defaultStatusLinePath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', 'report', 'claude-statusline.mjs')
 }
 
-/** The status line's args: none for Claude Code's folders (the script's defaults), else `<config env> <config dir> <project dir>`. */
+/** The status line's args: none for Claude Code's folders (the script's defaults), else `<config env> <config dir> <project dir>` (an absolute dir quoted, with forward slashes: the command runs under bash). */
 export function statusLineArgs(spec: Pick<ClaudeLikeSpec, 'configDir' | 'projectDirName'>): string[] {
   const { env, dir } = spec.configDir
   if (env === STATUSLINE_DEFAULTS.env && dir === STATUSLINE_DEFAULTS.dir && spec.projectDirName === STATUSLINE_DEFAULTS.project) return []
-  return [env, dir, spec.projectDirName]
+  return [env, isAbsolute(dir) ? `"${dir.replace(/\\/g, '/')}"` : dir, spec.projectDirName]
 }
 
 /**
@@ -246,9 +246,9 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
 
 // ---- reading the CLI's files ----
 
-/** A fixed `path` first; then the slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>`. */
+/** A fixed `path` first; then the slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>` (`dir` itself when absolute). */
 export function configDirOf(dir: ClaudeLikeSpec['configDir'], opts?: LookupOptions): string {
-  return dir.path || opts?.env?.[dir.env] || process.env[dir.env] || join(homedir(), dir.dir)
+  return dir.path || opts?.env?.[dir.env] || process.env[dir.env] || (isAbsolute(dir.dir) ? dir.dir : join(homedir(), dir.dir))
 }
 
 /** Claude's project folder name for a cwd: every non-alphanumeric character becomes '-'. */

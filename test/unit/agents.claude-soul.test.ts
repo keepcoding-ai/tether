@@ -8,11 +8,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { CLAUDE_SOUL, claudeSoulAdapter, claudeSoulAdapterWith, claudeSoulAgent } from '../../extensions/claude-soul/daemon.ts'
+import { CLAUDE_SOUL, HANDS_CLAUDE_HOME, claudeSoulAdapter, claudeSoulAdapterWith, claudeSoulAgent } from '../../extensions/claude-soul/daemon.ts'
 import { claudeConductor, claudeSoulConductor } from '../../extensions/conductor-claude/conductor.ts'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
-import { ENV_HANDS_REPORT, ENV_HANDS_SLOT } from '../../src/agents/hands.ts'
+import { ENV_HANDS_REPORT, ENV_HANDS_SLOT, handsDataDir } from '../../src/agents/hands.ts'
+import { tetherHome } from '../../src/core/paths.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT } from '../../src/agents/types.ts'
 import type { Binding, SlotMeta } from '../../src/core/event.ts'
 import { validateProfile } from '../../src/core/profile.ts'
@@ -74,15 +75,16 @@ describe('claude-soul launch plan', () => {
 })
 
 describe('claude-soul sessions on disk', () => {
-  test('the transcript is looked up in ~/.hands/launch/claude/home', async () => {
+  test('the transcript is looked up in <TETHER_HOME>/hands/data/launch/claude/home (the config folder the tether gives its hands)', async () => {
+    assert.equal(HANDS_CLAUDE_HOME, join(handsDataDir(tetherHome()), 'launch', 'claude', 'home'))
     const fakeHome = join(dir, 'user')
     const cwd = 'C:\\work\\p'
     const id = '0b6f1111-2222-4333-8444-555555555555'
-    const folder = join(fakeHome, '.hands', 'launch', 'claude', 'home', 'projects', 'C--work-p')
+    const folder = join(fakeHome, 'hands', 'data', 'launch', 'claude', 'home', 'projects', 'C--work-p')
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, `${id}.jsonl`), '{"type":"user"}\n{"type":"custom-title","customTitle":"pela soul"}\n')
     const binding = { slotId: 's1', agent: CLAUDE_SOUL, sessionId: id, cwd, since: '', confirmed: true } as Binding
-    await withEnv({ USERPROFILE: fakeHome, HOME: fakeHome, CLAUDE_CONFIG_DIR: undefined }, async () => {
+    await withEnv({ TETHER_CLAUDE_SOUL_CONFIG_DIR: join(fakeHome, 'hands', 'data', 'launch', 'claude', 'home'), CLAUDE_CONFIG_DIR: undefined }, async () => {
       assert.equal(await claudeSoulAdapter.sessionExists(binding), true)
       assert.equal(await claudeSoulAdapter.title(binding), 'pela soul')
       assert.deepEqual(await claudeSoulAdapter.transcript!(binding), { file: join(folder, `${id}.jsonl`), format: 'claude' })

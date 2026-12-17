@@ -4,14 +4,16 @@
 // Everything after `--` reaches claude untouched, so the plan is the claude engine's factory (src/agents/claude-like.ts) with
 // the profile's args moved before `launch`. The hands' own report (HANDS_SESSION_EVENTS/HANDS_SLOT_ID) stays off: claude's
 // hooks report the session, and two reporters would double it. The hands runs claude with CLAUDE_CONFIG_DIR fixed at
-// ~/.hands/launch/claude/home, so the transcript is read from there.
+// <its config folder>/launch/claude/home; the tether gives its hands <TETHER_HOME>/hands (setHandsDefaults), so the
+// transcript is read from <TETHER_HOME>/hands/launch/claude/home.
 import { join } from 'node:path'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { claudeLikeAdapter, type ClaudeLikeSpec } from '../../src/agents/claude-like.ts'
 import { claudeLikeAgent, skillsAfterPrefix } from '../../src/agents/claude-like-agent.ts'
 import { pluginDirSkills } from '../../src/agents/cli-kit/index.ts'
-import { ENV_HANDS_REPORT, ENV_HANDS_SLOT, resolveHandsLaunch, type HandsCommand } from '../../src/agents/hands.ts'
+import { ENV_HANDS_REPORT, ENV_HANDS_SLOT, HANDS_CONFIG_DIR_ENV, handsDataDir, resolveHandsLaunch, setHandsDefaults, type HandsCommand } from '../../src/agents/hands.ts'
+import { tetherHome } from '../../src/core/paths.ts'
 import type { AgentAdapter, PlanInput } from '../../src/agents/types.ts'
 import type { Executor } from '../../src/exec/executor.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
@@ -22,13 +24,13 @@ const LABEL = 'Claude pela Soul'
 /** The hands' subcommand that opens claude, and the separator after which every arg goes to claude as is. */
 export const HANDS_LAUNCH_CLAUDE = ['launch', 'claude', '--'] as const
 
-/** The CLAUDE_CONFIG_DIR the hands gives the claude it launches, under the home folder. */
-export const HANDS_CLAUDE_HOME = join('.hands', 'launch', 'claude', 'home')
+/** The CLAUDE_CONFIG_DIR the hands gives the claude it launches, under the config folder the tether gives the hands. */
+export const HANDS_CLAUDE_HOME = join(handsDataDir(tetherHome()), 'launch', 'claude', 'home')
 
 export const CLAUDE_SOUL_SPEC: ClaudeLikeSpec = {
   name: CLAUDE_SOUL,
   label: LABEL,
-  // No one sets this variable: it only lets a test or a slot's env point elsewhere; the default is the hands' fixed folder.
+  // No one sets this variable: it only lets a test or a slot's env point elsewhere; the default is the hands' fixed folder (absolute).
   configDir: { env: 'TETHER_CLAUDE_SOUL_CONFIG_DIR', dir: HANDS_CLAUDE_HOME },
   projectDirName: '.claude',
   // The command is the hands, put by claudeSoulAdapter's plan; the inner plan's args are claude's alone.
@@ -47,6 +49,9 @@ export function claudeSoulAdapterWith(hands: (home: string, exec: Executor) => P
       const profileArgs = input.profile?.args ?? []
       const p = await inner.plan({ ...input, profile: input.profile ? { ...input.profile, args: [] } : input.profile })
       const base = await hands(input.home, input.exec ?? agentExecutor())
+      const ownDir = input.profile?.env?.[HANDS_CONFIG_DIR_ENV]
+      setHandsDefaults(p.env, input.home)
+      if (ownDir) p.env[HANDS_CONFIG_DIR_ENV] = ownDir
       delete p.env[ENV_HANDS_REPORT]
       delete p.env[ENV_HANDS_SLOT]
       return { ...p, command: base.command, args: [...base.args, ...profileArgs, ...HANDS_LAUNCH_CLAUDE, ...p.args] }
