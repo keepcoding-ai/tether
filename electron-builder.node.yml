@@ -6,6 +6,3 @@ artifactName: tether-${version}-${os}-${arch}-node.${ext}
 extraResources:
   - from: app/dist-node
     to: node
-  # The hands, as in electron-builder.yml.
-  - from: app/dist-hands
-    to: hands

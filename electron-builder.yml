@@ -49,7 +49,7 @@ files:
     to: extensions/browser/vendor/tether-browser/node_modules
     filter: "**/*"
 # The hands the tether runs (hands.exe and VERSION, from scripts/fetch-hands.mjs): resources/hands, where
-# app/main/bundled-hands.ts looks for it. electron-builder.node.yml repeats it in its own extraResources.
+# app/main/bundled-hands.ts looks for it. electron-builder.node.yml adds only the node (extraResources of an extended config are concatenated: repeating it copies the hands twice, at once, and fails with EBUSY).
 extraResources:
   - from: app/dist-hands
     to: hands
