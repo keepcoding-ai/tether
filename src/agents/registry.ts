@@ -7,6 +7,7 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentName } from '../core/event.ts'
+import type { MotorsOn } from '../core/motor-shown.ts'
 import type { Profile, ProfileLaunch } from '../core/profile.ts'
 import { editedLaunch } from './original-edits.ts'
 import type { AttentionOptions } from '../daemon/attention.ts'
@@ -188,6 +189,11 @@ export class AgentRegistry {
 
 /** The process-wide registry (tetherd, the CLI, the doctor). */
 export const agentRegistry = new AgentRegistry()
+
+/** A registry as core/motor-shown.ts reads it: an agent is on when registered (only active extensions register). */
+export function registryMotors(registry: Pick<AgentRegistry, 'has' | 'get'> = agentRegistry): MotorsOn {
+  return { isOn: (name) => registry.has(name), baseOf: (name) => registry.get(name)?.derived?.base }
+}
 
 /** Shape check used by every reader of persisted state: any plausible name, registered or not. */
 export function isAgentName(x: unknown): x is AgentName {

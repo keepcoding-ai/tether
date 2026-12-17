@@ -96,9 +96,8 @@ function groupTitle(agent: string, opts: GroupOptions): HTMLElement {
 /** The profiles grouped by agent, each with its name, args (small, muted), default and unsafe marks. */
 export function renderProfileGroups(host: HTMLElement, profiles: Profile[], opts: GroupOptions): void {
   host.replaceChildren()
-  // Profiles of an agent with no AgentUi (its extension is off) still show, after the known ones.
-  const order = agentOrder()
-  const agents = [...order, ...new Set(profiles.map(p => p.agent).filter(a => !order.includes(a)))]
+  // Only the shown agents' groups (agent-ui.ts motorShown): a profile of an agent whose extension is off stays in the file, not here.
+  const agents = agentOrder()
   for (const agent of agents) {
     const items = profiles.filter(p => p.agent === agent)
     const derived = derivedAgent(agent)

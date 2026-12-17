@@ -1466,7 +1466,7 @@ export interface TetherUi {
   profiles: {
     /** Adds a checkbox to the editor for AI-agent profiles; the value lives in `profile.extensions.<this id>.<key>`. */
     registerOption(option: ProfileOption): IDisposable
-    /** The launch profiles (tetherd's profiles.json), by engine as the editor lists them. Env: only the variables' names. */
+    /** The launch profiles (tetherd's profiles.json) the person sees, as the editor lists them: none of an agent whose extension is off. Env: only the variables' names. */
     list(): readonly ProfileView[]
     /** The list changed (a `profiles` event, a reload). */
     onDidChange(listener: () => void): IDisposable
