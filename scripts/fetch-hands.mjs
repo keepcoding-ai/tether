@@ -2,6 +2,8 @@
 // resources/hands (electron-builder.yml extraResources; read by app/main/bundled-hands.ts). The version is package.json's
 // `handsVersion`, the one place it is set. The exe comes from the public release hands-v<version>, is checked against that
 // release's SHA256SUMS and is kept in .tmp/hands-cache/ for the next build.
+// Local source (unpublished hands): TETHER_HANDS_FILE=<path to hands.exe> skips the download and copies that file; it
+// requires TETHER_HANDS_SHA256 equal to the file's SHA256, and fails without it.
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -22,6 +24,19 @@ async function download(url) {
 }
 
 const sha256 = data => createHash('sha256').update(data).digest('hex')
+
+const localFile = process.env.TETHER_HANDS_FILE
+if (localFile) {
+  const wanted = (process.env.TETHER_HANDS_SHA256 ?? '').trim().toLowerCase()
+  if (!wanted) throw new Error('TETHER_HANDS_FILE exige TETHER_HANDS_SHA256 (o SHA256 esperado do arquivo)')
+  const data = readFileSync(localFile)
+  if (sha256(data) !== wanted) throw new Error(`${localFile}: o SHA256 não confere com TETHER_HANDS_SHA256`)
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, 'hands.exe'), data)
+  writeFileSync(join(out, 'VERSION'), `${VERSION}\n`)
+  console.log(`hands ${VERSION} (local: ${localFile}) em ${out} (${wanted})`)
+  process.exit(0)
+}
 
 const sums = (await download(`${BASE}/SHA256SUMS`)).toString('utf8')
 const expected = sums.split('\n').map(line => line.trim().split(/\s+/)).find(([, file]) => file?.replace(/^\*/, '') === ASSET)?.[0]?.toLowerCase()
