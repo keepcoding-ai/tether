@@ -311,3 +311,39 @@ export function hasAll(screen: readonly string[], fragments: readonly string[]):
 export const TRUST_DIALOG: readonly string[] = ['Quick safety check', 'Yes, I trust this folder', 'Enter to confirm']
 /** The trust dialog's row with the cursor on the answer that keeps Claude running. */
 export const TRUST_YES_SELECTED = /^\s*❯\s*Yes, I trust this folder/
+
+// ---- the permission mode in the footer ---------------------------------------------------------------------------------------
+// Under the prompt box's bottom rule Claude shows the mode that shift+tab cycles: `⏵⏵ auto mode on (shift+tab to cycle)`,
+// `⏵⏵ bypass permissions on · …`, `⏵⏵ accept edits on …`, `⏸ plan mode on …` (fixtures of 2.1.33x); the default mode shows
+// none of them.
+
+/** Claude Code's permission modes (its `--permission-mode` names). */
+export type ClaudeMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
+
+const MODE_ROW = /^\s*(?:⏵⏵|⏸)\s*(.+?)\s+on\b/i
+const MODE_NAMES: readonly [RegExp, ClaudeMode][] = [
+  [/^auto mode$/i, 'auto'],
+  [/^bypass permissions$/i, 'bypassPermissions'],
+  [/^accept edits$/i, 'acceptEdits'],
+  [/^plan mode$/i, 'plan'],
+]
+
+/**
+ * The mode the footer shows, or undefined when the screen does not show the footer (no box with both its rules, or the bottom
+ * rule is the last row) or names a mode not known here. A footer under the box with no mode row is the default mode.
+ */
+export function modeOfFooter(screen: readonly string[]): ClaudeMode | undefined {
+  const rules: number[] = []
+  screen.forEach((row, i) => { if (isTopRule(row) || CUT_RULE.test(row)) rules.push(i) })
+  if (rules.length < 2) return undefined
+  const bottom = rules[rules.length - 1]!
+  const footer = screen.slice(bottom + 1)
+  if (footer.length === 0) return undefined
+  for (const row of footer) {
+    const m = MODE_ROW.exec(row)
+    if (!m) continue
+    const hit = MODE_NAMES.find(([re]) => re.test(m[1]!.trim()))
+    return hit?.[1]
+  }
+  return 'default'
+}
