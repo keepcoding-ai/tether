@@ -12,14 +12,20 @@
 // engine; the hands is always remote). `--mcp-config` and `--channels` (next to --host) it takes since soul-cli develop
 // (hands-host-parity); the contribution (extensions/hands/daemon.ts) turns them on for the agent door, like soul's.
 //
-// Finding the executable (resolveHandsCommand, in exec/ops-hands.ts):
-//   1. TETHER_HANDS_CMD: a full command line ("node D:/x/bin/hands"), for a build that is not installed yet.
-//   2. `hands` on PATH. On Windows the installed `hands` is a bash script that execs `"$NODE" "$CLI"`: its NODE=/CLI= lines
-//      become the command (ConPTY cannot run the script).
-//   3. macOS, not on the daemon's PATH: asked of the user's login shell.
-//   4. Windows, not on the daemon's PATH: %USERPROFILE%\bin\hands (Git Bash's ~/bin), then Git Bash's login shell.
-//   5. Elsewhere, or when nothing is found: the bare `hands`.
-// Whichever node the command ends up with runs as <home>/bin/tether-hands.exe (core/exe.ts).
+// Finding the executable (resolveHandsCommand, in exec/ops-hands.ts): the tether runs its OWN hands, never one of the machine.
+//   1. TETHER_HANDS_CMD: a full command line ("node D:/x/bin/hands"), the developer's override.
+//   2. The highest version in the tether's program folder for the hands, <TETHER_HOME>/hands/bin/<version>/hands.exe.
+//      Before looking, the hands that came with the tether (resources/hands/hands.exe and its VERSION, handed to every child
+//      by the app's main process in TETHER_HANDS_BUNDLED, app/main/bundled-hands.ts) is copied to bin/<its version>/ when
+//      that folder lacks it: atomic (temp file, then rename), an existing exe is never overwritten (it may be running).
+//      A pane keeps the exe it started with; only the next launches take a higher version.
+//   Nothing else: no PATH, no ~/bin, no login shell. With neither (the source run with no override) the launch fails saying so.
+// Whichever node the command ends up with runs as <home>/bin/tether-hands.exe (core/exe.ts); the hands.exe is no node.
+//
+// Its data: every hands the tether launches gets HANDS_CONFIG_DIR=<TETHER_HOME>/hands/data (the hands' own variable, the same
+// as its --config-dir: config, logins, hosts and its home folder all move there, ~/.hands is never read), unless the
+// profile's env says otherwise; and SOUL_CLI_NO_UPDATE=1, so it never updates itself: the tether brings its versions. The
+// program folder (hands/bin) and the data folder (hands/data) are siblings, so clearing one never takes the other.
 import { delimiter, join } from 'node:path'
 import { withColorSupport } from './termenv.ts'
 import type { Binding } from '../core/event.ts'
@@ -31,6 +37,14 @@ import { skillsFor, type AgentSkills } from './skills.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput } from './types.ts'
 
 export const ENV_HANDS_CMD = 'TETHER_HANDS_CMD'
+/** The full path of the hands.exe that came with the tether (its version in VERSION beside it); set by the app's main process. */
+export const ENV_HANDS_BUNDLED = 'TETHER_HANDS_BUNDLED'
+/** The name of the hands executable, in resources/hands and in every <TETHER_HOME>/hands/bin/<version>/. */
+export const HANDS_EXE = 'hands.exe'
+/** The hands' own variable for its config folder (soul-cli src/config/configFolder.ts, same as --config-dir). */
+export const HANDS_CONFIG_DIR_ENV = 'HANDS_CONFIG_DIR'
+/** The hands' own switch that turns its self-update off (soul-cli src/update/policy.ts). */
+export const HANDS_NO_UPDATE_ENV = 'SOUL_CLI_NO_UPDATE'
 export const ENV_HANDS_REPORT = 'HANDS_SESSION_EVENTS'
 export const ENV_HANDS_SLOT = 'HANDS_SLOT_ID'
 export const HANDS_SHARED_FOLDERS_ENV = 'HANDS_SHARED_FOLDERS'
@@ -40,7 +54,7 @@ export interface HandsCommand {
   args: string[]
 }
 
-/** The hands command: resolved by the executor (PATH, the installed bash launcher, a login shell), memoized there. */
+/** The hands command: resolved by the executor (TETHER_HANDS_CMD, else the tether's own hands), memoized there. */
 export function resolveHandsCommand(env: Record<string, string | undefined> = process.env, exec: Executor = agentExecutor()): Promise<HandsCommand> {
   return exec.run('resolveHands', [plainEnv(env)])
 }
@@ -50,6 +64,22 @@ export async function resolveHandsLaunch(home: string, exec: Executor = agentExe
   const r = await exec.run('handsLaunch', [plainEnv(process.env), home])
   for (const line of r.logs) log(line)
   return r.command
+}
+
+/** Where the tether's hands keeps its data (login, account, config): <TETHER_HOME>/hands/data. */
+export function handsDataDir(home: string): string {
+  return join(home, 'hands', 'data')
+}
+
+/** The tether's program folder for the hands, one subfolder per version: <TETHER_HOME>/hands/bin. */
+export function handsBinDir(home: string): string {
+  return join(home, 'hands', 'bin')
+}
+
+/** The tether's choices for every hands it launches: its data under `home`, no self-update. A profile's env goes on top. */
+export function setHandsDefaults(env: Record<string, string>, home: string): void {
+  env[HANDS_CONFIG_DIR_ENV] = handsDataDir(home)
+  env[HANDS_NO_UPDATE_ENV] = '1'
 }
 
 function envWithoutUndefined(source: NodeJS.ProcessEnv): Record<string, string> {
@@ -62,6 +92,7 @@ async function plan(input: PlanInput): Promise<LaunchPlan> {
   const { slot, home, resume, extraArgs, profile } = input
   const base = await resolveHandsLaunch(home, input.exec ?? agentExecutor())
   const env = withColorSupport(envWithoutUndefined(process.env))
+  setHandsDefaults(env, home)
   Object.assign(env, profile?.env ?? {})
   const profileArgs = profile?.args ?? []
   if (resume?.resume) {

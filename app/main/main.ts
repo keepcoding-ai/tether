@@ -16,6 +16,7 @@ import { loadLayoutFile } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
 import { useBundledNode } from './bundled-node.ts'
+import { useBundledHands } from './bundled-hands.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
@@ -162,6 +163,8 @@ scheduleShortcutHeal({ home, execPath: process.execPath, electronVersion: proces
 
 /** The "-node" distributable: TETHER_NODE and PATH get the bundled Node (app/main/bundled-node.ts) before any child starts. */
 const bundledNodeReady = app.isPackaged && process.platform === 'win32' ? useBundledNode(process.resourcesPath, process.env, appLog) : Promise.resolve()
+/** The hands the installer carries (app/main/bundled-hands.ts): TETHER_HANDS_BUNDLED for every child, before any starts. */
+useBundledHands(app.isPackaged ? process.resourcesPath : undefined, process.env, appLog)
 
 let daemon: DaemonClient | undefined
 let connecting: Promise<void> | undefined

@@ -1,13 +1,13 @@
-// The hands adapter (src/agents/hands.ts, exec/ops-hands.ts): how `hands` is found (TETHER_HANDS_CMD, ~/bin/hands on
-// Windows; never anything of the soul's), the launch plan with and without a resume (the report in HANDS_SESSION_EVENTS /
+// The hands adapter (src/agents/hands.ts, exec/ops-hands.ts): how `hands` is found (TETHER_HANDS_CMD, else the tether's own
+// in <home>/hands/bin/<version>, filled from the bundled one; never PATH, never anything of the soul's), the launch plan with and without a resume (the report in HANDS_SESSION_EVENTS /
 // HANDS_SLOT_ID, the node renamed tether-hands), the args and env a profile must not carry, the extension's contribution
 // (no default, no -g, the door MCP and channel, skills through HANDS_SHARED_FOLDERS), its doctor checks and its context reader.
 import { test, describe, after, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ENV_HANDS_CMD, ENV_HANDS_REPORT, ENV_HANDS_SLOT, HANDS_SHARED_FOLDERS_ENV, handsAdapter, handsSkills, resolveHandsCommand as resolveViaExecutor } from '../../src/agents/hands.ts'
-import { clearHandsResolveCache, handsCommandFromScript, handsFromGitBash, handsLaunch, handsOps, resolveHandsCommand, withHandsNode } from '../../src/exec/ops-hands.ts'
+import { ENV_HANDS_BUNDLED, ENV_HANDS_CMD, ENV_HANDS_REPORT, ENV_HANDS_SLOT, HANDS_CONFIG_DIR_ENV, HANDS_NO_UPDATE_ENV, HANDS_SHARED_FOLDERS_ENV, handsAdapter, handsBinDir, handsDataDir, handsSkills, resolveHandsCommand as resolveViaExecutor } from '../../src/agents/hands.ts'
+import { clearHandsResolveCache, handsLaunch, highestHands, installBundledHands, handsOps, resolveHandsCommand, withHandsNode } from '../../src/exec/ops-hands.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT } from '../../src/agents/types.ts'
 import type { Binding, SlotMeta } from '../../src/core/event.ts'
 import { exePath } from '../../src/core/exe.ts'
@@ -55,32 +55,32 @@ describe('finding hands', () => {
     assert.throws(() => resolveHandsCommand({ [ENV_HANDS_CMD]: '""', PATH: '' }), /TETHER_HANDS_CMD vazio/)
   })
 
-  test('the soul\'s command variable means nothing to the hands', () => {
-    clearHandsResolveCache()
-    assert.notDeepEqual(resolveHandsCommand({ TETHER_SOUL_CMD: 'node D:/x/bin/soul', PATH: '', USERPROFILE: dirs.make() }).args, ['D:/x/bin/soul'])
-  })
-
-  test('nothing anywhere: the bare `hands`', { skip: process.platform === 'win32' }, () => {
-    clearHandsResolveCache()
-    assert.deepEqual(resolveHandsCommand({ PATH: '' }), { command: 'hands', args: [] })
-  })
-
-  test('the installed bash launcher: NODE= and CLI= become `node <cli>`; a missing NODE falls back to this node; no CLI= runs through bash', () => {
-    const dir = dirs.make()
-    const script = join(dir, 'hands')
-    writeFileSync(script, ['#!/usr/bin/env bash', 'NODE="/z/does/not/exist/node.exe"', 'CLI="D:/atrium/workspace/soul-cli/bin/hands"', 'exec "$NODE" "$CLI" "$@"', ''].join('\n'))
-    assert.deepEqual(handsCommandFromScript(script, {}), { command: process.execPath, args: ['D:/atrium/workspace/soul-cli/bin/hands'] })
-    writeFileSync(script, '#!/usr/bin/env bash\nexec something "$@"\n')
-    assert.deepEqual(handsCommandFromScript(script, { PATH: '' }), { command: 'bash', args: [script] })
-  })
-
-  test('Windows: ~/bin/hands (Git Bash\'s home bin) is found when hands is not on PATH', { skip: process.platform !== 'win32' }, () => {
+  test('without TETHER_HANDS_CMD nor a bundled hands it fails saying so; PATH and the soul\'s variable are never used', () => {
     clearHandsResolveCache()
     const home = dirs.make()
-    mkdirSync(join(home, 'bin'))
-    writeFileSync(join(home, 'bin', 'hands'), ['#!/usr/bin/env bash', `NODE="${process.execPath.replace(/\\/g, '/')}"`, 'CLI="D:/atrium/workspace/soul-cli/bin/hands"', 'exec "$NODE" "$CLI" "$@"', ''].join('\n'))
-    assert.deepEqual(handsFromGitBash({ USERPROFILE: home, PATH: '' })?.args, ['D:/atrium/workspace/soul-cli/bin/hands'])
-    assert.deepEqual(resolveHandsCommand({ USERPROFILE: home, PATH: '' }).args, ['D:/atrium/workspace/soul-cli/bin/hands'])
+    const onPath = dirs.make()
+    writeFileSync(join(onPath, 'hands.exe'), '')
+    assert.throws(() => resolveHandsCommand({ TETHER_SOUL_CMD: 'node D:/x/bin/soul', PATH: onPath }, home), /TETHER_HANDS_CMD/)
+  })
+
+  test('the bundled hands is copied to bin/<version> and run from there; the highest version wins; an existing exe is kept', () => {
+    clearHandsResolveCache()
+    const home = dirs.make()
+    const res = dirs.make()
+    writeFileSync(join(res, 'hands.exe'), 'bundled')
+    writeFileSync(join(res, 'VERSION'), '0.2.6\n')
+    const bin = handsBinDir(home)
+    const exe026 = join(bin, '0.2.6', 'hands.exe')
+    assert.deepEqual(resolveHandsCommand({ [ENV_HANDS_BUNDLED]: join(res, 'hands.exe'), PATH: '' }, home), { command: exe026, args: [] })
+    assert.equal(readFileSync(exe026, 'utf8'), 'bundled')
+    writeFileSync(join(res, 'hands.exe'), 'other')
+    installBundledHands(join(res, 'hands.exe'), bin)
+    assert.equal(readFileSync(exe026, 'utf8'), 'bundled', 'never overwritten')
+    mkdirSync(join(bin, '0.10.0'))
+    writeFileSync(join(bin, '0.10.0', 'hands.exe'), 'newer')
+    mkdirSync(join(bin, 'junk'))
+    writeFileSync(join(bin, 'junk', 'hands.exe'), '')
+    assert.equal(highestHands(bin), join(bin, '0.10.0', 'hands.exe'))
   })
 
   test('the launch runs the node as tether-hands (copied from the real node; TETHER_NODE when the daemon is itself a copy)', { skip: process.platform === 'darwin' }, () => {
@@ -144,6 +144,8 @@ describe('handsAdapter.plan', () => {
     assert.equal(plan.env[ENV_SLOT], slot.slotId)
     assert.equal(plan.env[ENV_HOME], home)
     assert.equal(plan.env[ENV_AGENT], 'hands')
+    assert.equal(plan.env[HANDS_CONFIG_DIR_ENV], handsDataDir(home))
+    assert.equal(plan.env[HANDS_NO_UPDATE_ENV], '1')
     assert.ok(!plan.args.includes('-r'))
   })
 

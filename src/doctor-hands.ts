@@ -19,7 +19,7 @@ export interface HandsProbe {
 }
 
 export function checkHands(p: HandsProbe): CheckResult {
-  if (!p.found) return { level: 'AVISO', name: 'hands', detail: 'não encontrado no PATH', hint: 'só importa se você usa o hands: instale-o ou aponte TETHER_HANDS_CMD' }
+  if (!p.found) return { level: 'AVISO', name: 'hands', detail: 'não encontrado', hint: 'só importa se você usa o hands: ele vem com o instalador do tether; em desenvolvimento, aponte TETHER_HANDS_CMD' }
   const version = /(\d+\.\d+\.\d+)/.exec(p.versionOutput ?? '')?.[1]
   if (!version) return { level: 'ERRO', name: 'hands', detail: `${p.command} não respondeu a --version`, hint: 'rode `hands --version` à mão e veja o erro' }
   const base = `${version} (${p.command})`
@@ -64,7 +64,7 @@ function handsSourceText(command: string, args: string[]): string | undefined {
 
 export async function probeHands(): Promise<CheckResult> {
   let command: string, args: string[]
-  try { ({ command, args } = await resolveHandsCommand()) } catch (e) { return { level: 'ERRO', name: 'hands', detail: (e as Error).message, hint: 'corrija TETHER_HANDS_CMD' } }
+  try { ({ command, args } = await resolveHandsCommand()) } catch (e) { return { level: 'ERRO', name: 'hands', detail: (e as Error).message, hint: 'reinstale o tether, ou corrija TETHER_HANDS_CMD' } }
   const found = command !== 'hands' && (existsSync(command) || onPath(command) !== undefined)
   if (!found) return checkHands({ command, found: false, versionOutput: undefined, sourceText: undefined })
   const env = cleanEnv()
