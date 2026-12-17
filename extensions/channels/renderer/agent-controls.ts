@@ -34,10 +34,10 @@ export interface ControlsClock {
   clear(handle: unknown): void
 }
 
-/** Where the card listens for a click outside it while open (the page's document; the tests' own). */
+/** Where the card listens, while open, for a click outside it and for Esc (the page's document; the tests' own). */
 export interface ControlsDocument {
-  addEventListener(type: 'pointerdown', fn: (ev: Event) => void, capture: boolean): void
-  removeEventListener(type: 'pointerdown', fn: (ev: Event) => void, capture: boolean): void
+  addEventListener(type: 'pointerdown' | 'keydown', fn: (ev: Event) => void, capture: boolean): void
+  removeEventListener(type: 'pointerdown' | 'keydown', fn: (ev: Event) => void, capture: boolean): void
 }
 
 export interface ControlsStripDeps {
@@ -165,6 +165,9 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
   /** The card's buttons by `<control>:<value>` (a toggle: its id), drawn again with the card: the focus follows them. */
   let keyed = new Map<string, HTMLButtonElement>()
   let keyOf = new Map<HTMLElement, string>()
+  /** The last choice came from a pointer: a focus put back by script then draws no keyboard ring. */
+  let pointerPick = false
+  const refocus = (b: HTMLElement | undefined): void => { (b as { focus(o?: unknown): void } | undefined)?.focus({ focusVisible: !pointerPick }) }
 
   const paint = (): void => {
     element.hidden = controls.length === 0
@@ -197,7 +200,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     keyed = new Map()
     card.replaceChildren(...cardBody())
     keyOf = new Map([...keyed].map(([k, b]) => [b, k]))
-    if (had !== undefined) keyed.get(had)?.focus()
+    if (had !== undefined) refocus(keyed.get(had))
   }
 
   const cardBody = (): HTMLElement[] => {
@@ -226,7 +229,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
         b.disabled = working
         if (layout === 'segmented') b.textContent = o.label
         else b.append(el('span', 'ch-ctl-lab', o.label), el('span', 'ch-ctl-k', on ? '✓' : ''))
-        b.addEventListener('click', () => { if (!on) void set(c, o.value) })
+        b.addEventListener('click', ev => { if (!on) { pointerPick = (ev as MouseEvent).detail > 0; void set(c, o.value, `${c.id}:${o.value}`) } })
         group.append(b)
       }
       out.push(group)
@@ -249,7 +252,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     b.title = working ? T.busy : T.toggleTip(c.label, on)
     if (working) { b.classList.add('busy'); b.setAttribute('aria-busy', 'true'); b.disabled = true }
     b.append(el('span', 'ch-ctl-lab', c.mark ? `${c.mark} ${c.label}` : c.label), el('span', `ch-ctl-sw${on ? ' on' : ''}`))
-    b.addEventListener('click', () => { void set(c, !on) })
+    b.addEventListener('click', ev => { pointerPick = (ev as MouseEvent).detail > 0; void set(c, !on, c.id) })
     return b
   }
 
@@ -258,6 +261,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     if (open || disposed || controls.length === 0) return
     open = true
     doc.addEventListener('pointerdown', outside, true)
+    doc.addEventListener('keydown', onKey, true)
     paint()
     // The focus goes into the card: on the first setting's current value (else its first button), for Tab and Esc.
     const buttons = [...keyed.values()].filter(b => !b.disabled)
@@ -270,19 +274,21 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     open = false
     refusal = ''
     doc.removeEventListener('pointerdown', outside, true)
+    doc.removeEventListener('keydown', onKey, true)
     paint()
     if (focusPill) pill.focus()
   }
   pill.addEventListener('click', ev => { (ev as Event).stopPropagation?.(); if (open) close(false); else show() })
-  element.addEventListener('keydown', ev => {
+  /** Esc is heard on the document while the card is open: a disabled button (applying) loses the focus, so the pill's own element would miss it. */
+  const onKey = (ev: Event): void => {
     const k = ev as KeyboardEvent
     if (k.key !== 'Escape' || !open) return
     k.preventDefault()
     k.stopPropagation()
     close(true)
-  })
+  }
 
-  const set = async (c: PairControl, value: string | boolean): Promise<void> => {
+  const set = async (c: PairControl, value: string | boolean, key: string): Promise<void> => {
     if (busy.has(c.id)) return
     busy.add(c.id)
     refusal = ''
@@ -293,9 +299,15 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     if (disposed) return
     busy.delete(c.id)
     const said = refusalOf(c, r)
-    if (said) { refusal = said; deps.alert(said) }
+    // One place for a refusal: the card while it is open, else the box's error line.
+    if (said) { refusal = said; if (!open) deps.alert(said) }
     else controls = controls.map(x => (x.id === c.id ? { ...withoutDisplay(x), value } : x))
     paint()
+    // The clicked button was disabled while it applied and lost the focus: it comes back so the keyboard goes on.
+    if (open) {
+      const a = document.activeElement
+      if (!a || a === document.body || element.contains(a)) { const b = keyed.get(key); if (b && !b.disabled) refocus(b) }
+    }
     void read()
     if (lateTimer !== undefined) clock.clear(lateTimer)
     lateTimer = clock.set(() => { lateTimer = undefined; if (!disposed) readIfSeen() }, READ_LATE)
@@ -327,7 +339,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     read,
     linesArrived,
     dispose: () => {
-      if (open) doc.removeEventListener('pointerdown', outside, true)
+      if (open) { doc.removeEventListener('pointerdown', outside, true); doc.removeEventListener('keydown', onKey, true) }
       open = false
       disposed = true
       if (linesTimer !== undefined) clock.clear(linesTimer)

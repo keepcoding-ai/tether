@@ -34,6 +34,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   const alerts: Array<string | undefined> = []
   const timers = new Map<number, { fn: () => void; at: number }>()
   const docListeners = new Set<(ev: Event) => void>()
+  const keyListeners = new Set<(ev: Event) => void>()
   let now = 10_000
   let seq = 0
   const state = { visible: o.visible ?? true, answer: o.answer ?? { state: 'applied' } as PairControlResult }
@@ -46,13 +47,13 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
     alert: t => { alerts.push(t) },
     visible: () => state.visible,
     clock: { now: () => now, set: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq }, clear: h => { timers.delete(h as number) } },
-    doc: { addEventListener: (_t, fn) => { docListeners.add(fn) }, removeEventListener: (_t, fn) => { docListeners.delete(fn) } },
+    doc: { addEventListener: (t, fn) => { (t === 'keydown' ? keyListeners : docListeners).add(fn) }, removeEventListener: (t, fn) => { (t === 'keydown' ? keyListeners : docListeners).delete(fn) } },
   })
   const root = strip.element as unknown as FakeElement
   page.body.append(root)
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, alerts, state, timers, docListeners, root,
+    strip, sets, alerts, state, timers, docListeners, keyListeners, root,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -150,6 +151,7 @@ describe('channels: the agent\'s settings in one pill', () => {
     await r.advance(M.READ_LATE)
     assert.equal(r.reads, before + 2, 'and again a moment later')
     assert.deepEqual(r.alerts, [undefined])
+    assert.equal(page.activeElement, r.option('effort', 'low'), 'the focus is back on the clicked option')
     r.option('mode', 'plan').click()
     await r.settle()
     assert.deepEqual(r.sets.at(-1), ['mode', 'plan'], 'a list row sets too')
@@ -171,10 +173,21 @@ describe('channels: the agent\'s settings in one pill', () => {
     r.pill().click()
     r.option('mode', 'plan').click()
     await r.settle()
-    assert.equal(r.alerts.at(-1), 'Modo: o agente recusou (em plano não dá).')
+    assert.deepEqual(r.alerts, [undefined], 'open: the refusal is not also on the box\'s line')
     assert.equal(r.card().querySelector('.ch-ctl-err')!.textContent, 'Modo: o agente recusou (em plano não dá).')
     assert.equal(r.strip.snapshot().refusal, 'Modo: o agente recusou (em plano não dá).')
     assert.deepEqual(r.strip.snapshot().busy, [])
+  })
+
+  test('a refusal that arrives with the card closed shows on the box\'s error line only', async () => {
+    const r = rig({ answer: { state: 'refused', reason: 'em plano não dá' } })
+    await r.strip.read()
+    r.pill().click()
+    r.option('mode', 'plan').click()
+    r.pill().click()
+    await r.settle()
+    assert.equal(r.alerts.at(-1), 'Modo: o agente recusou (em plano não dá).')
+    assert.equal(r.card().querySelector('.ch-ctl-err'), null)
   })
 
   test('every change that did not hold reads as words, with or without a reason, a code in Portuguese', () => {
@@ -196,12 +209,29 @@ describe('channels: the agent\'s settings in one pill', () => {
     r.pill().click()
     assert.equal(r.docListeners.size, 1)
     let stopped = false
-    r.option('model', 'opus').fire('keydown', { key: 'Escape', stopPropagation() { stopped = true } })
+    assert.equal(r.keyListeners.size, 1)
+    for (const fn of r.keyListeners) fn({ key: 'Escape', preventDefault() {}, stopPropagation() { stopped = true } } as unknown as Event)
     assert.equal(r.strip.snapshot().open, false)
     assert.equal(r.card().hidden, true)
     assert.equal(stopped, true, 'the box does not also take the Esc')
     assert.equal(page.activeElement, r.pill())
     assert.equal(r.docListeners.size, 0)
+    assert.equal(r.keyListeners.size, 0, 'no document listener while closed')
+  })
+
+  test('Esc closes the card after a choice, while the clicked button is disabled and has lost the focus', async () => {
+    const r = rig()
+    await r.strip.read()
+    r.pill().click()
+    r.option('mode', 'plan').focus()
+    r.option('mode', 'plan').click()
+    page.activeElement = null
+    assert.equal(r.strip.snapshot().busy.length, 1)
+    for (const fn of [...r.keyListeners]) fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} } as unknown as Event)
+    assert.equal(r.strip.snapshot().open, false)
+    assert.equal(page.activeElement, r.pill())
+    await r.settle()
+    assert.equal(r.keyListeners.size, 0)
   })
 
   test('a click outside closes the card; one inside does not; the pill again closes it', async () => {

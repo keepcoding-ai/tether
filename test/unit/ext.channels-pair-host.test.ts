@@ -232,8 +232,7 @@ describe('pairHost: the channel\'s view draws it', () => {
     await tick(); await tick()
     assert.deepEqual(sets, [['fast', true]])
     const error = pane.querySelector('.ch-say-error')!
-    assert.equal(error.hidden, false)
-    assert.equal(error.textContent, 'Rápido: não chegou ao agente.')
+    assert.equal(error.hidden, true, 'the card is open: the refusal is only in the card')
     assert.equal(foot.querySelector('.ch-ctl-err')!.textContent, 'Rápido: não chegou ao agente.')
     view.dispose()
 
