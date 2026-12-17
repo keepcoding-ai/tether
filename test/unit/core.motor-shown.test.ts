@@ -1,0 +1,74 @@
+// Which motors the person sees (src/core/motor-shown.ts): with the product's extension list, a profiles.json holding profiles
+// of every motor shows only claude, codex and the shells; turning hands on brings hands and its companion claude-soul. The
+// "on" comes from a real daemon extension host over a registry of its own, as the CLI and Electron main build theirs.
+import { describe, it, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import { AgentRegistry, registryMotors } from '../../src/agents/registry.ts'
+import { isMotorShown, shownProfiles } from '../../src/core/motor-shown.ts'
+import type { Profile } from '../../src/core/profile.ts'
+import { appMotors, motorShown, registerAgentUi, setAgentBase, shownAgentNames } from '../../app/renderer/agent-ui.ts'
+
+const MOTORS = ['claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul', 'hands', 'claude-soul']
+const file: Profile[] = [
+  ...MOTORS.map((agent): Profile => ({ id: agent, name: agent, agent, args: [] })),
+  { id: 'powershell', name: 'PowerShell', agent: 'shell', args: [], default: true },
+  { id: 'git-bash', name: 'Git Bash', agent: 'shell', args: [] },
+]
+
+const home = mkdtempSync(join(tmpdir(), 'tether-motor-shown-'))
+after(() => rmSync(home, { recursive: true, force: true }))
+
+function shownWith(enabled: string[]): string[] {
+  const agents = new AgentRegistry()
+  const host = new DaemonExtensionHost({
+    home, log: () => {}, enabled, disabled: [], agents,
+    settings: { get: () => ({}) }, profileStore: { profiles: () => [] },
+  })
+  host.activate()
+  return shownProfiles(file, registryMotors(agents)).map((p) => p.id)
+}
+
+describe('motor shown: the product list decides which profiles the person sees', () => {
+  it('factory extensions: only claude, codex and the shells', () => {
+    assert.deepEqual(shownWith([]), ['claude', 'codex', 'powershell', 'git-bash'])
+  })
+
+  it('hands turned on: hands and claude-soul appear too', () => {
+    assert.deepEqual(shownWith(['hands']), ['claude', 'codex', 'hands', 'claude-soul', 'powershell', 'git-bash'])
+  })
+
+  it('the file is never rewritten by the filter', () => {
+    shownWith([])
+    assert.equal(file.length, MOTORS.length + 2)
+  })
+})
+
+describe('motor shown: derived agents follow their base', () => {
+  const on = (names: string[], bases: Record<string, string> = {}) => ({ isOn: (n: string) => names.includes(n), baseOf: (n: string) => bases[n] })
+
+  it('a derived agent shows while its base is on, and hides with it', () => {
+    assert.equal(isMotorShown('meu', on(['claude', 'meu'], { meu: 'claude' })), true)
+    assert.equal(isMotorShown('meu', on(['meu'], { meu: 'claude' })), false)
+    assert.equal(isMotorShown('shell', on([])), true)
+  })
+
+  it('the app reads the same rule from its AgentUi registry', () => {
+    const ui = (name: string) => registerAgentUi({ name, label: name, icon: 'terminal-window', keywords: [], argsPlaceholder: '' })
+    const regs = [ui('claude'), ui('meu'), ui('orfao')]
+    setAgentBase('meu', 'claude')
+    setAgentBase('orfao', 'hands')
+    try {
+      assert.deepEqual(shownAgentNames(), ['claude', 'meu'])
+      assert.equal(motorShown('hands'), false)
+      assert.deepEqual(shownProfiles([...file, { id: 'm', name: 'm', agent: 'meu', args: [] }], appMotors).map((p) => p.id), ['claude', 'powershell', 'git-bash', 'm'])
+    } finally {
+      setAgentBase('meu', undefined)
+      setAgentBase('orfao', undefined)
+      for (const r of regs) r.dispose()
+    }
+  })
+})

@@ -3,7 +3,7 @@
 // (<home>/agents.json); `applyDerivedAgents` keeps the AgentUi registry and the run-time icons in step with it. The same file
 // keeps the person's edits of the original agents: their name and icon are laid over the extension's AgentUi (setAgentLook).
 import type { DerivedAgent, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
-import { agentUi, agentUiNames, ownAgentUi, registerAgentUi, setAgentLook } from './agent-ui.ts'
+import { agentUi, ownAgentUi, registerAgentUi, setAgentBase, setAgentLook, shownAgentNames } from './agent-ui.ts'
 import { pictureIcon, registerCustomIcon, tintedIcon, type IconName } from './icons.ts'
 
 /** The icons a derived agent picks from (icons.ts names); "Enviar…" adds a picture of its own. */
@@ -34,9 +34,9 @@ export function derivedOf(base: string): DerivedAgent[] {
   return list.filter(a => a.base === base)
 }
 
-/** The agents with an AgentUi, without 'shell': the native ones (registration order), then the derived ones, alphabetical by name. Each derived agent is a section of its own. */
+/** The agents shown (agent-ui.ts motorShown), without 'shell': the native ones (registration order), then the derived ones, alphabetical by name. Each derived agent is a section of its own. */
 export function agentsInOrder(): string[] {
-  const names = agentUiNames()
+  const names = shownAgentNames()
   const byId = new Map(list.map(a => [a.id, a]))
   const native = names.filter(n => !byId.has(n))
   const derived = names.filter(n => byId.has(n)).sort((x, y) => byId.get(x)!.name.localeCompare(byId.get(y)!.name, 'pt-BR'))
@@ -112,7 +112,8 @@ export function applyDerivedAgents(agents: readonly DerivedAgent[], edits: reado
       keywords: [a.id, a.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), ...(base?.keywords ?? [])],
       argsPlaceholder: base?.argsPlaceholder ?? '--dangerously-skip-permissions',
     })
-    next.set(a.id, { key: JSON.stringify(a), dispose: () => { uiReg.dispose(); iconReg.dispose() } })
+    setAgentBase(a.id, a.base)
+    next.set(a.id, { key: JSON.stringify(a), dispose: () => { setAgentBase(a.id, undefined); uiReg.dispose(); iconReg.dispose() } })
   }
   live = next
 }

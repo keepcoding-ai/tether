@@ -129,7 +129,8 @@ import { emptyLayout as emptyPaneLayout, extensionsLayout, terminalLayout, TERMI
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
-import { registerAgentUi } from './agent-ui.ts'
+import { appMotors, registerAgentUi } from './agent-ui.ts'
+import { shownProfiles } from '../../src/core/motor-shown.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
@@ -8117,7 +8118,7 @@ function activateRendererExtensions(): void {
       },
       profiles: {
         registerOption: option => add(registerProfileOption(id, option)),
-        list: () => profileViewsOf(profiles),
+        list: () => profileViewsOf(shownProfiles(profiles, appMotors)),
         onDidChange: listener => { profileListeners.add(listener); return add(toDisposable(() => { profileListeners.delete(listener) })) },
         edit: (profileId, opts) => openProfiles(profileId, opts?.duplicate ? { duplicate: true } : undefined),
       },
@@ -8285,7 +8286,8 @@ if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, r
 setupDock()
 void paintGeometry()
 manager = new ProfileManager({
-  profiles: () => profiles,
+  // The person's view: profiles of an agent whose extension is off stay in profiles.json, out of the editor.
+  profiles: () => shownProfiles(profiles, appMotors),
   problem: () => profilesProblem,
   slots: () => [...slots.values()],
   pickFolder: initial => window.tether.pickFolder(initial),
