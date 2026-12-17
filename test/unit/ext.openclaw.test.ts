@@ -95,7 +95,7 @@ describe('openclaw: registration', () => {
     assert.ok(manifests.includes(manifest))
     assert.ok(daemonIndex.some(e => e.manifest === manifest))
     assert.deepEqual(manifest.hosts, ['renderer', 'daemon'])
-    assert.ok(PRODUCT_EXTENSIONS.default.includes('openclaw'))
+    assert.ok(!PRODUCT_EXTENSIONS.default.includes('openclaw'))
     assert.equal(manifest.contributes?.paneTypes, undefined)
     assert.equal(manifest.contributes?.chooser, undefined)
   })

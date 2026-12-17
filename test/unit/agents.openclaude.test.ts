@@ -243,7 +243,7 @@ describe('openclaude registration', () => {
     assert.ok(daemonIndex.some((e) => e.manifest.id === 'openclaude' && e.activate === activate))
     // The renderer index pulls the editor's CSS: read as text.
     assert.match(readFileSync(join(import.meta.dirname, '../../extensions/index.renderer.ts'), 'utf8'), /\{ manifest: openclaude\.manifest, activate: openclaude\.activate \}/)
-    assert.ok(PRODUCT_EXTENSIONS.default.includes('openclaude'))
+    assert.ok(!PRODUCT_EXTENSIONS.default.includes('openclaude'))
     assert.equal(openclaudeUi.name, 'openclaude')
     assert.equal(openclaudeUi.label, 'OpenClaude')
     assert.equal(OPENCLAUDE_SPEC.configDir.env, 'OPENCLAUDE_CONFIG_DIR')
