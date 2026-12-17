@@ -821,3 +821,19 @@ export const FIND_TEXT = {
   olderTip: 'Continuar a procurar em mensagens mais antigas',
   nothingHere: 'Nenhuma mensagem com esse filtro',
 } as const
+
+/** The agent's settings by the box (agent-controls.ts): the strip, its chips and what a change that did not hold says. */
+export const CONTROLS_TEXT = {
+  strip: 'Ajustes do agente',
+  /** A chip whose value is not known: its name and a dash ("Modo —"). */
+  unknown: (label: string): string => `${label} —`,
+  /** The chip's tooltip: what it is and what it holds. */
+  tip: (label: string, value: string): string => `${label}: ${value} · clique para mudar`,
+  toggleTip: (label: string, on: boolean): string => `${label}: ${on ? 'ligado' : 'desligado'} · clique para ${on ? 'desligar' : 'ligar'}`,
+  busy: 'Aplicando…',
+  /** A change that did not hold, by what the agent answered; the reason, when it came, follows. */
+  failed: (label: string, state: string, reason?: string): string => {
+    const why = state === 'unsent' ? 'não chegou ao agente' : state === 'refused' ? 'o agente recusou' : state === 'unavailable' ? 'indisponível agora' : 'não foi possível mudar'
+    return `${label}: ${why}${reason ? ` (${reason})` : ''}.`
+  },
+} as const

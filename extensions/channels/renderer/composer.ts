@@ -213,6 +213,10 @@ export interface Composer {
   restore(d: BoxDraft): void
   /** The held speeches of the channel changed: the box's hint (Esc / empty Enter) shows while any waits. */
   pendingChanged(): void
+  /** The other one's settings (agent-controls.ts) at the left of the keys' line under the box; undefined takes them away. */
+  setSettings(strip: HTMLElement | undefined): void
+  /** Says something on the box's error line (a setting that did not hold); undefined clears it. */
+  alert(text: string | undefined): void
   /** A held speech comes back into the box (Esc, "Cancelar", a failed delivery): its words above the text, its "para" and its reply. */
   takeBack(s: HeldSpeech): void
   /** What would be lost with the box, apart from the operations in progress. */
@@ -341,6 +345,9 @@ export function createComposer(opts: ComposerOptions): Composer {
   // The keys, always under the box (KEYS_HINT with the keys as keys).
   const keys = el('div', 'ch-say-keys')
   keys.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
+  // The line under the box: the other one's settings (when the conversation has them) at the left, then the keys.
+  const foot = el('div', 'ch-say-foot')
+  foot.append(keys)
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
@@ -462,7 +469,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, keys, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, foot, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -1121,6 +1128,16 @@ export function createComposer(opts: ComposerOptions): Composer {
       paintReply()
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
+    setSettings(strip) {
+      const had = foot.firstChild !== keys ? foot.firstChild : null
+      if (had === (strip ?? null)) return
+      if (had) (had as ChildNode).remove()
+      if (strip) foot.insertBefore(strip, keys)
+    },
+    alert(text) {
+      error.textContent = text ?? ''
+      error.hidden = text === undefined
+    },
     takeBack(s) {
       leaveEdit()
       walker.reset()

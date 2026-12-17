@@ -43,6 +43,7 @@ import {
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
+import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
 import { INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, thinkingLabel, thinkingNames, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
@@ -439,6 +440,8 @@ export function createChannelViews(host: ChannelHost) {
     private answering = false
     /** The conversation was last drawn degraded (host.pair). */
     private drewDegraded = false
+    /** The other one's settings by the box (host.pair `controls`), made with the box of a conversation that has them. */
+    private ctlStrip: ControlsStrip | undefined
     /** The scroll the person left it at, as of the last scroll event seen while shown. */
     private lastTop = 0
     private pendingScroll: number | 'end' | undefined
@@ -1022,6 +1025,7 @@ export function createChannelViews(host: ChannelHost) {
       this.closePinBox(false)
       this.ro?.disconnect()
       this.contentRo?.disconnect()
+      this.ctlStrip?.dispose()
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
@@ -1258,6 +1262,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     onLine(ev: LineEvent): void {
+      this.ctlStrip?.linesArrived()
       // The person's line: the members are read again, so a pause that holds them (their `pausedSince`) marks it "guardada".
       if (this.loaded && ev.line.from.id === USER) void this.refreshMembers()
       // A member that speaks is no longer waited for in this turn.
@@ -1408,6 +1413,21 @@ export function createChannelViews(host: ChannelHost) {
       if (this.disposed) return
       this.pairNote = refusal ?? ''
       this.paintCard()
+    }
+
+    /** The strip of the other one's settings under the box, once, when the conversation has them (the Direto). */
+    private mountControls(): void {
+      if (this.ctlStrip || this.disposed) return
+      const controls = host.pair?.controls?.(this.channelId)
+      if (!controls) return
+      this.ctlStrip = createControlsStrip({
+        controls,
+        menu: (x, y, rows, opener) => host.menu(x, y, rows, opener),
+        alert: text => this.composer.alert(text),
+        visible: () => this.visible(),
+      })
+      this.composer.setSettings(this.ctlStrip.element)
+      void this.ctlStrip.read()
     }
 
     /** The way out of a conversation of two, as a button (the header's, and the degraded state's). */
@@ -3179,6 +3199,7 @@ export function createChannelViews(host: ChannelHost) {
         this.paintCard()
         // A conversation that cannot be read here has no box (the conversation says why and shows the way out).
         if (host.pair.degraded(this.channelId) !== undefined) { this.composerSlot.replaceChildren(); return }
+        this.mountControls()
       }
       if (!this.answer) return
       // While a reserved conversation lasts the box addresses only who hears it (the others get nothing anyway).

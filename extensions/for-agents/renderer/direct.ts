@@ -86,6 +86,7 @@ export function direct(ui: TetherUi): Disposable[] {
         name: () => ui.agents.nameOf(paneId),
         back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } },
         interrupts: true,
+        controls: true,
       })
       const view = channelEmbeds.mountPair(host, source) ?? (own ??= createPairMount(localPairPlace(ui))).mount(host, source)
       view.element.classList.add('fa-direct')
