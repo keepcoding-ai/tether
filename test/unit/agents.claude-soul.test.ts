@@ -1,5 +1,5 @@
 // Claude pela Soul (extensions/claude-soul): Claude Code launched by the hands. The command line puts the profile's args (the
-// hands' connection) before `launch claude --` and the Claude-like plan after it; the hands' own report stays off; the
+// hands' connection) before `launch claude --proxy --` and the Claude-like plan after it; the hands' own report stays off; the
 // transcript is read from the hands' claude home; the conductor, the default profile and its validation.
 // The doctor first: it reaches the daemon index (and this extension) through the agent loader, as in every real host.
 import '../../src/doctor.ts'
@@ -47,10 +47,10 @@ async function withEnv<T>(patch: Record<string, string | undefined>, fn: () => P
 const PROFILE = { args: ['-g', '-H', 'https://soul.example', '-a', 'atlas'], env: {} }
 
 describe('claude-soul launch plan', () => {
-  test('hands + profile args + launch claude -- + --settings and a new session id + the slot\'s and this launch\'s args', async () => {
+  test('hands + profile args + launch claude --proxy -- + --settings and a new session id + the slot\'s and this launch\'s args', async () => {
     const p = await adapter.plan({ slot: slot(project), home, extraArgs: ['--effort', 'high'], profile: PROFILE, exec })
     assert.equal(p.command, HANDS.command)
-    const head = [...HANDS.args, ...PROFILE.args, 'launch', 'claude', '--', '--settings', join(home, 'claude-soul-settings.json'), '--session-id']
+    const head = [...HANDS.args, ...PROFILE.args, 'launch', 'claude', '--proxy', '--', '--settings', join(home, 'claude-soul-settings.json'), '--session-id']
     assert.deepEqual(p.args.slice(0, head.length), head)
     assert.match(p.args[head.length]!, UUID)
     assert.deepEqual(p.args.slice(head.length + 1), ['--model', 'x', '--effort', 'high'])
@@ -59,7 +59,7 @@ describe('claude-soul launch plan', () => {
   test('a resume: --resume <id> after `--`, the profile args still before `launch`, the slot\'s session choice dropped', async () => {
     const binding = { slotId: 's1', agent: CLAUDE_SOUL, sessionId: 'abc-1', cwd: project, since: '', confirmed: true } as Binding
     const p = await adapter.plan({ slot: { ...slot(project), args: ['--resume', 'base', '--fork-session', '--model', 'x'] }, home, extraArgs: [], profile: PROFILE, exec, resume: binding })
-    assert.deepEqual(p.args, [...HANDS.args, ...PROFILE.args, 'launch', 'claude', '--', '--settings', join(home, 'claude-soul-settings.json'), '--resume', 'abc-1', '--model', 'x'])
+    assert.deepEqual(p.args, [...HANDS.args, ...PROFILE.args, 'launch', 'claude', '--proxy', '--', '--settings', join(home, 'claude-soul-settings.json'), '--resume', 'abc-1', '--model', 'x'])
   })
 
   test('env: Claude-like (CLAUDE* stripped, TETHER_* of the slot), never the hands\' own report', async () => {

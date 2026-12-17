@@ -167,7 +167,7 @@ test('Claude pela Soul: the hands opens Claude Code on a Soul agent, it answers 
     assert.equal(first.kind, 'claude-soul')
     const cmd1 = (await identify(first.pid))?.cmd ?? ''
     note(`guia aberta ${slotId}, pid ${first.pid}: ${cmd1.replace(/--settings\s+\S+/, '--settings …').slice(0, 400)}`)
-    assert.match(cmd1, /launch claude --/, 'the hands launches claude')
+    assert.match(cmd1, /launch claude --proxy --/, 'the hands launches claude')
     await shot(page, '01-guia-aberta.png')
 
     // ---- 2. Claude Code's prompt ----

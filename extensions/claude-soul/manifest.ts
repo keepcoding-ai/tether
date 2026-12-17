@@ -1,4 +1,4 @@
-// Claude Code served by a Soul agent, opened through the hands (`hands [connection] launch claude -- <claude args>`), as a
+// Claude Code served by a Soul agent, opened through the hands (`hands [connection] launch claude --proxy -- <claude args>`; proxy mode: the agent only serves the LLM), as a
 // built-in extension. The pane is a Claude-like one from birth (src/agents/claude-like.ts): hooks, MCP, skills, transcript;
 // the hands is only the door that connects and picks the agent. Its conductor rides in conductor-claude.
 import type { ExtensionManifest } from '../types.ts'

@@ -1,7 +1,8 @@
 // The claude-soul extension in tetherd (and in the CLI/main through src/agents/load.ts): Claude Code launched by the hands,
 // with its model served by a Soul agent. The command line is
-//   <hands> <profile args: the hands' connection, -g/-H/-a/--config-dir> launch claude -- <the Claude-like plan's args>
-// Everything after `--` reaches claude untouched, so the plan is the claude engine's factory (src/agents/claude-like.ts) with
+//   <hands> <profile args: the hands' connection, -g/-H/-a/--config-dir> launch claude --proxy -- <the Claude-like plan's args>
+// `--proxy` is the rule of this tab: the agent only lets the LLM through. Without it the hands puts the agent present
+// (system prompt and the `myself` tool), which is another thing. Everything after `--` reaches claude untouched, so the plan is the claude engine's factory (src/agents/claude-like.ts) with
 // the profile's args moved before `launch`. The hands' own report (HANDS_SESSION_EVENTS/HANDS_SLOT_ID) stays off: claude's
 // hooks report the session, and two reporters would double it. The hands runs claude with CLAUDE_CONFIG_DIR fixed at
 // <its config folder>/launch/claude/home; the tether gives its hands <TETHER_HOME>/hands (setHandsDefaults), so the
@@ -21,8 +22,11 @@ export { manifest } from './manifest.ts'
 
 export const CLAUDE_SOUL = 'claude-soul'
 const LABEL = 'Claude pela Soul'
-/** The hands' subcommand that opens claude, and the separator after which every arg goes to claude as is. */
-export const HANDS_LAUNCH_CLAUDE = ['launch', 'claude', '--'] as const
+/**
+ * The hands' subcommand that opens claude, in proxy mode (`--proxy` goes after `claude`; before `launch` it is an unknown option),
+ * and the separator after which every arg goes to claude as is.
+ */
+export const HANDS_LAUNCH_CLAUDE = ['launch', 'claude', '--proxy', '--'] as const
 
 /** The CLAUDE_CONFIG_DIR the hands gives the claude it launches, under the config folder the tether gives the hands. */
 export const HANDS_CLAUDE_HOME = join(handsDataDir(tetherHome()), 'launch', 'claude', 'home')
@@ -39,7 +43,7 @@ export const CLAUDE_SOUL_SPEC: ClaudeLikeSpec = {
 
 /**
  * The adapter: the Claude-like plan with an empty profile args list (they are the hands' flags, never claude's), then
- * `<hands> <profile args> launch claude -- <plan args>`. `hands` is a seam for tests.
+ * `<hands> <profile args> launch claude --proxy -- <plan args>`. `hands` is a seam for tests.
  */
 export function claudeSoulAdapterWith(hands: (home: string, exec: Executor) => Promise<HandsCommand> = resolveHandsLaunch): AgentAdapter {
   const inner = claudeLikeAdapter(CLAUDE_SOUL_SPEC)
