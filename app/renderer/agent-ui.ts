@@ -19,6 +19,30 @@ export interface AgentUi {
 }
 
 const uis = new Map<string, AgentUi>()
+/** The name and icon the person gave an original agent (derived-agents.ts), laid over its AgentUi wherever the app reads it. */
+const looks = new Map<string, Partial<Pick<AgentUi, 'label' | 'icon' | 'keywords'>>>()
+
+function withLook(ui: AgentUi): AgentUi {
+  const look = looks.get(ui.name)
+  return look ? { ...ui, ...look } : ui
+}
+
+/** Lays a name and an icon over an agent's AgentUi (undefined: back to its own). */
+export function setAgentLook(name: string, look: { label?: string; icon?: string } | undefined): void {
+  const own: Partial<Pick<AgentUi, 'label' | 'icon' | 'keywords'>> = {}
+  if (look?.label) {
+    own.label = look.label
+    own.keywords = [...(uis.get(name)?.keywords ?? []), look.label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()]
+  }
+  if (look?.icon) own.icon = look.icon
+  if (Object.keys(own).length) looks.set(name, own)
+  else looks.delete(name)
+}
+
+/** The AgentUi as its extension registered it, without the person's name and icon. */
+export function ownAgentUi(name: string): AgentUi | undefined {
+  return uis.get(name)
+}
 
 export function registerAgentUi(ui: AgentUi): IDisposable {
   if (ui.name === 'shell' || uis.has(ui.name)) throw new Error(`o agente ${ui.name} já tem descrição na interface`)
@@ -27,7 +51,8 @@ export function registerAgentUi(ui: AgentUi): IDisposable {
 }
 
 export function agentUi(name: string): AgentUi | undefined {
-  return uis.get(name)
+  const ui = uis.get(name)
+  return ui && withLook(ui)
 }
 
 /**
@@ -36,7 +61,7 @@ export function agentUi(name: string): AgentUi | undefined {
  */
 export function engineOf(kind: string): { icon: string; label: string } {
   if (kind === 'shell') return { icon: 'terminal-window', label: 'Shell' }
-  const ui = uis.get(kind)
+  const ui = agentUi(kind)
   return ui ? { icon: ui.icon, label: ui.label } : { icon: 'terminal-window', label: kind }
 }
 
@@ -59,7 +84,7 @@ export function agentTable<T>(shell: T, of: (ui: AgentUi) => T, fallback: (name:
     get: (_t, key) => {
       if (typeof key !== 'string') return undefined
       if (key === 'shell') return shell
-      const ui = uis.get(key)
+      const ui = agentUi(key)
       return ui ? of(ui) : fallback(key)
     },
   })

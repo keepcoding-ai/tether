@@ -1490,6 +1490,7 @@ button[hidden] { display: none !important; }
 .profile-group h4 .g-derived { margin-left: auto; font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--fg-dim); opacity: .7; }
 .profile-group h4 .g-derive { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--accent); background: none; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 6px; padding: 1px 7px; }
 .profile-group h4 .g-derive:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.profile-group h4 .g-derived + .g-derive { margin-left: 6px; }
 .profile-group h4 .g-derive .ph { width: 11px; height: 11px; }
 .profile-group h4 .group-agent { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 6px 1px 2px; margin-left: -2px; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 .profile-group h4 .group-agent:hover { color: var(--fg); border-color: var(--border); }

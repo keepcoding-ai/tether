@@ -238,9 +238,9 @@
       <form id="form-derived" class="manager-form derived-form" novalidate hidden>
         <input type="hidden" name="id">
         <h3 id="derived-title" class="derived-title">Novo agente derivado</h3>
-        <p class="hint derived-lead">Herda tudo do agente base: retomar a sessão, medidor de contexto, fim de turno, skills e MCP. Só muda o que você preencher aqui.</p>
+        <p id="derived-lead" class="hint derived-lead">Herda tudo do agente base: retomar a sessão, medidor de contexto, fim de turno, skills e MCP. Só muda o que você preencher aqui.</p>
         <div class="derived-pair">
-          <div class="field">
+          <div id="derived-base-field" class="field">
             <span>Derivado de</span>
             <span id="derived-base" class="row"><!-- profiles.ts: createSelect --></span>
           </div>
@@ -250,22 +250,22 @@
             <span class="field-error" data-for="name" hidden></span>
           </label>
         </div>
-        <label class="field">
+        <label id="derived-command-field" class="field">
           <span>Comando</span>
           <span class="row">
             <input type="text" name="command" placeholder="C:\Users\voce\meu-agente\bin\agent.exe" spellcheck="false" autocomplete="off">
             <button type="button" id="btn-derived-command-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
           </span>
-          <span class="hint">Roda no lugar de <code>claude.exe</code>. Recebe os mesmos argumentos que o Tether passaria ao Claude. Aceita <code>.exe</code> e <code>.cmd</code>.</span>
+          <span id="derived-command-hint" class="hint">Roda no lugar de <code>claude.exe</code>. Recebe os mesmos argumentos que o Tether passaria ao Claude. Aceita <code>.exe</code> e <code>.cmd</code>.</span>
           <span class="field-error" data-for="command" hidden></span>
         </label>
-        <label class="field">
+        <label id="derived-config-field" class="field">
           <span>Pasta de config</span>
           <span class="row">
             <input type="text" name="configDir" placeholder="(vazio: ~/.claude)" spellcheck="false" autocomplete="off">
             <button type="button" id="btn-derived-config-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
           </span>
-          <span class="hint">Onde este agente guarda sessões e login. O Tether procura aqui para retomar a conversa e medir o contexto. Vazio = <code>~/.claude</code>. Não muda nada no processo: quem define a pasta continua sendo o comando.</span>
+          <span id="derived-config-hint" class="hint">Onde este agente guarda sessões e login. O Tether procura aqui para retomar a conversa e medir o contexto. Vazio = <code>~/.claude</code>. Não muda nada no processo: quem define a pasta continua sendo o comando.</span>
           <span class="field-error" data-for="configDir" hidden></span>
         </label>
         <div class="field">
@@ -288,6 +288,7 @@
         <footer class="actions">
           <button type="button" id="btn-derived-delete" class="danger"><span class="i" data-icon="trash"></span>Apagar agente…</button>
           <button type="button" id="btn-derived-duplicate"><span class="i" data-icon="copy"></span>Duplicar</button>
+          <button type="button" id="btn-derived-reset" title="Apaga o que você mudou: o agente volta a ser como vem com o Tether" hidden><span class="i" data-icon="arrow-counter-clockwise"></span>Voltar ao padrão</button>
           <span class="spacer"></span>
           <button type="button" id="btn-derived-cancel">Cancelar</button>
           <button type="submit" id="btn-derived-save" class="primary"><span class="i" data-icon="check"></span><span class="label">Criar agente</span></button>

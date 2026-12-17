@@ -6254,7 +6254,8 @@ async function loadProfiles(): Promise<void> {
 /** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
 async function loadDerivedAgents(): Promise<void> {
   try {
-    applyDerivedAgents((await window.tether.listDerivedAgents()).agents)
+    const r = await window.tether.listDerivedAgents()
+    applyDerivedAgents(r.agents, r.originals)
   } catch (err) {
     console.error('derived agents', err)
   }
@@ -8291,6 +8292,7 @@ manager = new ProfileManager({
   pickFile: initial => window.tether.pickFile(initial),
   saveAgent: input => window.tether.saveDerivedAgent(input),
   deleteAgent: id => window.tether.deleteDerivedAgent(id),
+  saveOriginal: edit => window.tether.saveOriginalAgent(edit),
   reloadAgents: loadDerivedAgents,
 })
 setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))

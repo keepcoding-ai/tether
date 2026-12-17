@@ -1,8 +1,9 @@
 // Derived agents in the app (src/agents/derived.ts, issue #85): each one is an agent like the extensions' (an AgentUi, so the
 // lists, the chooser, the tabs and the profile manager know it), drawn with its own icon in its colour. The list comes from main
-// (<home>/agents.json); `applyDerivedAgents` keeps the AgentUi registry and the run-time icons in step with it.
-import type { DerivedAgent } from '../../src/agents/derived-data.ts'
-import { agentUi, agentUiNames, registerAgentUi } from './agent-ui.ts'
+// (<home>/agents.json); `applyDerivedAgents` keeps the AgentUi registry and the run-time icons in step with it. The same file
+// keeps the person's edits of the original agents: their name and icon are laid over the extension's AgentUi (setAgentLook).
+import type { DerivedAgent, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
+import { agentUi, agentUiNames, ownAgentUi, registerAgentUi, setAgentLook } from './agent-ui.ts'
 import { pictureIcon, registerCustomIcon, tintedIcon, type IconName } from './icons.ts'
 
 /** The icons a derived agent picks from (icons.ts names); "Enviar…" adds a picture of its own. */
@@ -13,6 +14,13 @@ export const DERIVED_COLORS: readonly string[] = ['#5fa8ff', '#12a08a', '#e0b04a
 let list: DerivedAgent[] = []
 let live = new Map<string, { key: string; dispose(): void }>()
 let rev = 0
+let originals: OriginalAgentEdit[] = []
+let originalLive = new Map<string, { key: string; dispose(): void }>()
+
+/** The person's edit of an original agent (an extension's), when there is one. */
+export function originalEdit(name: string): OriginalAgentEdit | undefined {
+  return originals.find(o => o.id === name)
+}
 
 /** The derived agents as main last gave them. */
 export function derivedAgents(): readonly DerivedAgent[] { return list }
@@ -57,8 +65,29 @@ export function derivedIcon(a: Pick<DerivedAgent, 'icon' | 'color'>): SVGSVGElem
   return a.icon.startsWith('data:') ? pictureIcon(a.icon) : tintedIcon(a.icon as IconName, a.color)
 }
 
-/** Registers (and re-registers on a change, drops when gone) the AgentUi and the icon of each derived agent. */
-export function applyDerivedAgents(agents: readonly DerivedAgent[]): void {
+/** The name and icon of each edited original agent laid over its AgentUi; an edit gone gives the agent back its own. */
+function applyOriginalEdits(edits: readonly OriginalAgentEdit[]): void {
+  originals = [...edits]
+  const next = new Map<string, { key: string; dispose(): void }>()
+  const wanted = new Map(edits.map(e => [e.id, e]))
+  for (const [id, cur] of originalLive) {
+    const e = wanted.get(id)
+    if (e && JSON.stringify(e) === cur.key) { next.set(id, cur); continue }
+    cur.dispose()
+  }
+  for (const e of edits) {
+    if (next.has(e.id) || !ownAgentUi(e.id)) continue
+    const iconName = e.icon ? `original-${e.id}-${++rev}` : undefined
+    const iconReg = iconName ? registerCustomIcon(iconName, () => derivedIcon({ icon: e.icon!, ...(e.color ? { color: e.color } : {}) })) : undefined
+    setAgentLook(e.id, { ...(e.name ? { label: e.name } : {}), ...(iconName ? { icon: iconName } : {}) })
+    next.set(e.id, { key: JSON.stringify(e), dispose: () => { setAgentLook(e.id, undefined); iconReg?.dispose() } })
+  }
+  originalLive = next
+}
+
+/** Registers (and re-registers on a change, drops when gone) the AgentUi and the icon of each derived agent; `edits`: the originals'. */
+export function applyDerivedAgents(agents: readonly DerivedAgent[], edits: readonly OriginalAgentEdit[] = []): void {
+  applyOriginalEdits(edits)
   list = [...agents]
   const next = new Map<string, { key: string; dispose(): void }>()
   const wanted = new Map(agents.map(a => [a.id, a]))
