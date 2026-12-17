@@ -29,6 +29,11 @@ after(async () => {
   await removeHome(home)
 })
 
+/** The factory no longer creates "Claude modo dev"; an install that already has it saved keeps it: save it, as such an install would have. */
+async function saveClaudeDev(c: Recorder): Promise<void> {
+  await c.client.request({ t: 'profile-save', profile: { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: ['--dangerously-skip-permissions'] } })
+}
+
 /** A shell profile that runs node with a script printing its argv and an env var, then exits. */
 const nodeProfile = (name: string, extra: Record<string, unknown> = {}): Omit<Profile, 'id'> => ({
   name,
@@ -44,7 +49,7 @@ describe('profiles over the protocol', () => {
     const c = await Recorder.connect(daemon.pipe)
     const { profiles, problem } = await c.client.request({ t: 'profiles-list' })
     assert.equal(problem, undefined)
-    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul'])
+    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul'])
     assert.deepEqual(JSON.parse(readFileSync(profilesPath(home), 'utf8')).profiles, profiles)
     c.close()
   })
@@ -84,6 +89,7 @@ describe('profiles over the protocol', () => {
 
   test('create with a profile of another kind is refused; with an unknown profile too', async () => {
     const c = await Recorder.connect(daemon.pipe)
+    await saveClaudeDev(c)
     await assert.rejects(c.client.request({ t: 'create', kind: 'shell', cwd, profileId: 'claude-dev' }), (e: DaemonError) => e.code === 'bad-request' && /é de claude/.test(e.message))
     await assert.rejects(c.client.request({ t: 'create', kind: 'claude', cwd, profileId: 'nada' }), (e: DaemonError) => e.code === 'unknown-profile')
     c.close()
@@ -91,6 +97,7 @@ describe('profiles over the protocol', () => {
 
   test('a claude slot created with "Claude modo dev": state carries profileId, profileName and unsafe; the meta keeps the snapshot', async () => {
     const c = await Recorder.connect(daemon.pipe)
+    await saveClaudeDev(c)
     const { slot } = await c.client.request({ t: 'create', kind: 'claude', cwd, profileId: 'claude-dev', args: ['--model', 'haiku'] })
     assert.equal(slot!.profileId, 'claude-dev')
     assert.equal(slot!.profileName, 'Claude modo dev')

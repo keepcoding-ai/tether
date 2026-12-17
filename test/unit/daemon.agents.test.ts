@@ -80,9 +80,10 @@ describe('agent registry', () => {
 
   test('default profiles come from the contributions, in the same order and content as before', () => {
     const ids = defaultProfiles({}, 'linux').map((p) => p.id)
-    assert.deepEqual(ids, ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'shell'])
-    const dev = defaultProfiles({}, 'linux').find((p) => p.id === 'claude-dev')!
+    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'shell'])
+    const dev = defaultProfiles({}, 'linux').find((p) => p.id === 'openclaude-dev')!
     assert.deepEqual(dev.args, ['--dangerously-skip-permissions'])
+    assert.ok(!defaultProfiles({}, 'linux').some((p) => p.id === 'claude-dev'), 'no factory claude-dev')
   })
 
   test('reserved args come from the contribution', () => {
