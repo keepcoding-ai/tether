@@ -21,6 +21,10 @@ export interface DerivedAgent {
   command: string
   /** Where the agent keeps its sessions (the tether looks here); absent = the base's (~/.claude). */
   configDir?: string
+  /** Args right after the command, before everything the tether and the launch profile add (a wrapper's own args). */
+  args?: string[]
+  /** Env of every launch of the agent; a launch profile's variable of the same name wins. */
+  env?: Record<string, string>
 }
 
 /** What a client sends to create (no id) or edit (id) a derived agent. */
@@ -39,6 +43,10 @@ export interface OriginalAgentEdit {
   command?: string
   /** Only for the agents another can be derived from (DERIVABLE_BASES): their config folder. */
   configDir?: string
+  /** As DerivedAgent.args: right after the command, before what the tether and the profile add. */
+  args?: string[]
+  /** As DerivedAgent.env: under the launch profile's. */
+  env?: Record<string, string>
 }
 
 export interface DerivedAgentsFile {
@@ -69,6 +77,19 @@ function isObject(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x)
 }
 
+function isStringList(x: unknown): x is string[] {
+  return Array.isArray(x) && x.every((v) => typeof v === 'string')
+}
+
+function isStringMap(x: unknown): x is Record<string, string> {
+  return isObject(x) && Object.values(x).every((v) => typeof v === 'string')
+}
+
+/** The launch fields' shape (absent is fine): `args` a list of texts, `env` a map of text to text. */
+function launchShapeOk(x: Record<string, unknown>): boolean {
+  return (x.args === undefined || isStringList(x.args)) && (x.env === undefined || isStringMap(x.env))
+}
+
 export function isDerivableBase(x: unknown): x is DerivableBase {
   return (DERIVABLE_BASES as readonly unknown[]).includes(x)
 }
@@ -80,14 +101,14 @@ export function isDerivedAgent(x: unknown): x is DerivedAgent {
   if (!isDerivableBase(x.base) || typeof x.name !== 'string' || typeof x.icon !== 'string' || typeof x.command !== 'string') return false
   if (x.color !== undefined && typeof x.color !== 'string') return false
   if (x.configDir !== undefined && typeof x.configDir !== 'string') return false
-  return true
+  return launchShapeOk(x)
 }
 
 /** Shape check of one original agent's edit (validateOriginalEdit judges the content). */
 export function isOriginalEdit(x: unknown): x is OriginalAgentEdit {
   if (!isObject(x)) return false
   if (typeof x.id !== 'string' || !AGENT_NAME_RE.test(x.id) || x.id === 'shell') return false
-  return (['name', 'icon', 'color', 'command', 'configDir'] as const).every((k) => x[k] === undefined || typeof x[k] === 'string')
+  return (['name', 'icon', 'color', 'command', 'configDir'] as const).every((k) => x[k] === undefined || typeof x[k] === 'string') && launchShapeOk(x)
 }
 
 /** The file read: `originals` only when some original agent was edited. */
@@ -142,15 +163,33 @@ export function validateDerivedAgent(d: DerivedAgentInput): string[] {
 
 const ICON_INVALID = 'ícone inválido: escolha um da grade ou envie um SVG ou PNG'
 
-/** The checks a derived agent and an original's edit share: icon (when given), colour, config folder. */
-function lookProblems(d: { icon?: unknown; color?: unknown; configDir?: unknown }): string[] {
+/** The checks a derived agent and an original's edit share: icon (when given), colour, config folder, args and env. */
+function lookProblems(d: { icon?: unknown; color?: unknown; configDir?: unknown; args?: unknown; env?: unknown }): string[] {
   const errors: string[] = []
   if (typeof d.icon === 'string' && !(ICON_NAME_RE.test(d.icon) || ICON_DATA_RE.test(d.icon))) errors.push(ICON_INVALID)
   else if (typeof d.icon === 'string' && d.icon.length > MAX_ICON_DATA) errors.push(`o ícone enviado é grande demais (até ${MAX_ICON_DATA / 1024} KB)`)
   else if (d.icon !== undefined && typeof d.icon !== 'string') errors.push(ICON_INVALID)
   if (d.color !== undefined && (typeof d.color !== 'string' || !COLOR_RE.test(d.color))) errors.push('cor inválida (use #rrggbb)')
   if (d.configDir !== undefined && typeof d.configDir !== 'string') errors.push('a pasta de config precisa ser um texto')
+  if (d.args !== undefined && !isStringList(d.args)) errors.push('a linha de comando precisa ser uma lista de textos')
+  if (d.env !== undefined && !isStringMap(d.env)) errors.push('as variáveis de ambiente precisam ser um mapa de texto para texto')
+  else if (d.env !== undefined) {
+    for (const key of Object.keys(d.env)) {
+      if (!key.trim()) continue // dropped when saved
+      if (/[=\s]/.test(key.trim())) errors.push(`nome de variável inválido: ${JSON.stringify(key)}`)
+      else if (/^TETHER_/i.test(key.trim())) errors.push(`a variável ${key} não pode ficar no agente: as variáveis TETHER_* identificam o slot para o tether`)
+    }
+  }
   return errors
+}
+
+/** `args` and `env` absent when empty (an env entry without a name is dropped): an agent without them keeps the file as it was. */
+function launchFieldsOf(d: { args?: string[]; env?: Record<string, string> }): { args?: string[]; env?: Record<string, string> } {
+  const out: { args?: string[]; env?: Record<string, string> } = {}
+  if (d.args?.length) out.args = [...d.args]
+  const env = Object.entries(d.env ?? {}).filter(([k]) => k.trim())
+  if (env.length) out.env = Object.fromEntries(env.map(([k, v]) => [k.trim(), v]))
+  return out
 }
 
 /** Every problem of an original agent's edit, in Portuguese (empty = valid). Blank fields are fine: they mean the agent's own. */
@@ -183,7 +222,7 @@ function normalize(d: DerivedAgentInput, id: string): DerivedAgent {
   const out: DerivedAgent = { id, base: d.base, name: d.name.trim(), icon: d.icon, command: d.command.trim() }
   if (d.color) out.color = d.color.toLowerCase()
   if (d.configDir?.trim()) out.configDir = d.configDir.trim()
-  return out
+  return { ...out, ...launchFieldsOf(d) }
 }
 
 /**
@@ -218,6 +257,7 @@ export function normalizeOriginalEdit(e: OriginalAgentEdit): OriginalAgentEdit |
   if (e.color && out.icon) out.color = e.color.toLowerCase()
   if (e.command?.trim()) out.command = e.command.trim()
   if (e.configDir?.trim()) out.configDir = e.configDir.trim()
+  Object.assign(out, launchFieldsOf(e))
   return Object.keys(out).length > 1 ? out : undefined
 }
 

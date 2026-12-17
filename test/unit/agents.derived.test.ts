@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import {
   DerivedAgentError, DerivedAgentSet, derivedAgentContribution, derivedAgentsText, derivedIdOf, derivedSpec, parseDerivedAgents,
-  removeDerivedAgent, upsertDerivedAgent, validateDerivedAgent, type DerivedAgent,
+  removeDerivedAgent, upsertDerivedAgent, upsertOriginalEdit, validateDerivedAgent, type DerivedAgent,
 } from '../../src/agents/derived.ts'
 import { readDerivedAgents, writeDerivedAgents } from '../../src/agents/derived-sync.ts'
 import { DerivedAgentStore } from '../../src/agents/derived-store.ts'
@@ -81,6 +81,24 @@ describe('editing', () => {
     const errors = validateDerivedAgent({ base: 'soul' as never, name: ' ', icon: 'data:text/html;base64,PGI+', command: '', color: 'red' })
     assert.equal(errors.length, 5)
     assert.match(validateDerivedAgent({ ...input, icon: `data:image/svg+xml;base64,${'A'.repeat(300 * 1024)}` }).join(), /grande demais/)
+  })
+
+  test('args and env: kept on the agent and on an original\'s edit, empty ones dropped, an old file still valid', () => {
+    const { agent } = upsertDerivedAgent([], { ...input, args: ['launch', 'claude', '--'], env: { HANDS_CONFIG_DIR: 'C:\\h', ' ': 'x' } })
+    assert.deepEqual(agent.args, ['launch', 'claude', '--'])
+    assert.deepEqual(agent.env, { HANDS_CONFIG_DIR: 'C:\\h' })
+    assert.equal('args' in upsertDerivedAgent([], { ...input, args: [], env: {} }).agent, false)
+    assert.equal('env' in upsertDerivedAgent([], { ...input, args: [], env: {} }).agent, false)
+    assert.match(validateDerivedAgent({ ...input, env: { TETHER_SLOT: 'x' } }).join(), /TETHER_SLOT/)
+    assert.match(validateDerivedAgent({ ...input, env: { 'A B': 'x' } }).join(), /nome de variável inválido/)
+    assert.match(validateDerivedAgent({ ...input, args: 'x' as never }).join(), /linha de comando/)
+    const { originals, edit } = upsertOriginalEdit([], { id: 'codex', args: ['--search'], env: { CODEX_HOME: 'C:\\c' } })
+    assert.deepEqual(edit, { id: 'codex', args: ['--search'], env: { CODEX_HOME: 'C:\\c' } })
+    assert.deepEqual(upsertOriginalEdit(originals, { id: 'codex', args: [], env: {} }).originals, [])
+    const text = derivedAgentsText([{ ...SAMPLE, args: ['-x'], env: { A: '1' } }], originals)
+    assert.deepEqual(parseDerivedAgents(text), { agents: [{ ...SAMPLE, args: ['-x'], env: { A: '1' } }], originals })
+    assert.deepEqual(parseDerivedAgents(derivedAgentsText([SAMPLE])), { agents: [SAMPLE] })
+    assert.equal(parseDerivedAgents(JSON.stringify({ v: 1, agents: [{ ...SAMPLE, env: { A: 1 } }] })).agents.length, 0)
   })
 
   test('remove', () => {
