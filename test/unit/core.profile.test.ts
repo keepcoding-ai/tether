@@ -36,11 +36,12 @@ const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
 })
 
 describe('defaults and the file', () => {
-  test('defaults: Claude (default), Claude modo dev (unsafe), soul -g (default), a default shell; Git Bash only when bash.exe exists', () => {
+  test('defaults: Claude (default, no factory dev profile), soul -g (default), a default shell; Git Bash only when bash.exe exists', () => {
     const d = defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32')
-    assert.deepEqual(d.map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'powershell'])
+    assert.deepEqual(d.map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'powershell'])
     assert.deepEqual(d.find((p) => p.id === 'hands'), { id: 'hands', name: 'hands', agent: 'hands', args: [] }, 'hands: no -g, not a default')
-    assert.deepEqual(d.find((p) => p.id === 'claude-dev')!.args, ['--dangerously-skip-permissions'])
+    assert.ok(!d.some((p) => p.id === 'claude-dev'), 'no factory "Claude modo dev"')
+    assert.deepEqual(d.find((p) => p.id === 'codex-dev')!.args, ['--dangerously-bypass-approvals-and-sandbox'])
     assert.deepEqual(d.find((p) => p.id === 'soul')!.args, ['-g'])
     for (const agent of ['claude', 'soul', 'shell'] as const) assert.equal(d.filter((p) => p.agent === agent && p.default).length, 1, `one default for ${agent}`)
     assert.ok(d.find((p) => p.id === 'powershell')!.shell?.command)
@@ -242,10 +243,10 @@ describe('ids and editing', () => {
 
   test('upsert: edit by id keeps the id and position; renaming to another profile\'s name is refused', () => {
     const start = defaultProfiles({ PATH: '' }, 'linux')
-    const r = upsertProfile(start, { id: 'claude-dev', name: 'Claude dev', agent: 'claude', args: ['--dangerously-skip-permissions', '--model', 'haiku'] })
-    assert.equal(r.profiles.findIndex((p) => p.id === 'claude-dev'), 1)
-    assert.equal(r.profile.name, 'Claude dev')
-    assert.throws(() => upsertProfile(start, { id: 'claude-dev', name: 'claude', agent: 'claude', args: [] }), (e: Error) => e instanceof ProfileError && /já existe um perfil chamado "Claude"/.test(e.message))
+    const r = upsertProfile(start, { id: 'codex-dev', name: 'Codex dev', agent: 'codex', args: ['--dangerously-bypass-approvals-and-sandbox', '--model', 'x'] })
+    assert.equal(r.profiles.findIndex((p) => p.id === 'codex-dev'), start.findIndex((p) => p.id === 'codex-dev'))
+    assert.equal(r.profile.name, 'Codex dev')
+    assert.throws(() => upsertProfile(start, { id: 'codex-dev', name: 'claude', agent: 'codex', args: [] }), (e: Error) => e instanceof ProfileError && /já existe um perfil chamado "Claude"/.test(e.message))
     assert.throws(() => upsertProfile(start, { name: 'Z', agent: 'claude', args: ['--resume'] }), (e: Error) => e instanceof ProfileError && /--resume/.test(e.message))
   })
 
@@ -256,7 +257,7 @@ describe('ids and editing', () => {
     assert.deepEqual(r.profile.env, { CLAUDE_CONFIG_DIR: 'D:\\c2', CLAUDE_X: '1' })
     assert.throws(() => removeProfile(start, 'nope'), ProfileError)
     assert.equal(removeProfile(start, 'soul').some((p) => p.id === 'soul'), false)
-    assert.equal(findProfile(start, 'claude modo DEV')?.id, 'claude-dev')
+    assert.equal(findProfile(start, 'codex modo DEV')?.id, 'codex-dev')
     assert.equal(findProfile(start, 'claude')?.id, 'claude')
     assert.equal(findProfile(start, 'nada'), undefined)
   })

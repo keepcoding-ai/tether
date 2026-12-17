@@ -56,6 +56,10 @@ before(async () => {
   cwd = join(home, 'work')
   mkdirSync(cwd)
   daemon = await startDaemon({ home, pipe: uniquePipe(home), adapters: { claude: fakeClaude }, readyFallbackMs: 60_000, minAgentAgeMs: MIN_AGE_MS, killWaitCapMs: 3_000 })
+  // The factory no longer creates "Claude modo dev"; an install that already has it saved keeps it: save it, as such an install would have.
+  const c = await Recorder.connect(daemon.pipe)
+  await c.client.request({ t: 'profile-save', profile: { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: ['--dangerously-skip-permissions'] } })
+  c.close()
 })
 after(async () => {
   await daemon.close()
@@ -175,6 +179,7 @@ describe('set-profile with restart on a live agent', () => {
       const qcwd = join(quick.home, 'work')
       mkdirSync(qcwd)
       const q = await Recorder.connect(quick.pipe)
+      await q.client.request({ t: 'profile-save', profile: { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: ['--dangerously-skip-permissions'] } })
       const made = await q.client.request({ t: 'create', kind: 'claude', cwd: qcwd, start: true })
       const qid = made.slot!.slotId
       await q.state(qid, (s) => s.status === 'running', 5_000, 'running by the fallback, without a report')
