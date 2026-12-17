@@ -297,6 +297,14 @@ export class DirectService {
    */
   async control(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
     this.slot(slotId)
+    const r = await this.applyControl(slotId, id, value)
+    // One line per change: the slot, the control, the value asked (short JSON: a choice's value or a boolean) and the outcome.
+    const asked = JSON.stringify(value) ?? String(value)
+    this.api.log(`direto ${slotId}: controle ${id}=${asked.length > 40 ? `${asked.slice(0, 39)}…` : asked} -> ${r.state}${r.reason ? ` (${r.reason})` : ''}`)
+    return r
+  }
+
+  private async applyControl(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
     const target = targetFor(this.api, slotId)
     const controls = conductorRegistry.controlsOf(target)
     if (!controls) return { state: 'refused', reason: 'unsupported' }

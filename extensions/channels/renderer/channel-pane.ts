@@ -1422,7 +1422,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!controls) return
       this.ctlStrip = createControlsStrip({
         controls,
-        menu: (x, y, rows, opener) => host.menu(x, y, rows, opener),
+        menu: (x, y, rows, opener, surface) => host.menu(x, y, rows, opener, surface),
         alert: text => this.composer.alert(text),
         visible: () => this.visible(),
       })

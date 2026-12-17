@@ -822,6 +822,21 @@ export const FIND_TEXT = {
   nothingHere: 'Nenhuma mensagem com esse filtro',
 } as const
 
+/** The codes a change of a setting comes back with (direct.ts `direct.control`, the conductor's `unsent`), in words. */
+const CONTROL_REASONS: Readonly<Record<string, string>> = {
+  'with-user': 'você está usando o terminal dele',
+  busy: 'ele está ocupado ou há um pedido na tela',
+  unsupported: 'este agente não tem ajustes',
+  'unknown-control': 'ajuste desconhecido',
+  'bad-value': 'valor fora da lista',
+  'conductor-failed': 'falha ao mudar; veja o log',
+  unreadable: 'a tela dele não pôde ser lida',
+  'not-cleared': 'a caixa dele não esvaziou',
+  'not-echoed': 'o comando não apareceu na caixa',
+  'not-taken': 'o comando ficou na caixa',
+  newline: 'o comando não foi enviado',
+}
+
 /** The agent's settings by the box (agent-controls.ts): the strip, its chips and what a change that did not hold says. */
 export const CONTROLS_TEXT = {
   strip: 'Ajustes do agente',
@@ -831,9 +846,13 @@ export const CONTROLS_TEXT = {
   tip: (label: string, value: string): string => `${label}: ${value} · clique para mudar`,
   toggleTip: (label: string, on: boolean): string => `${label}: ${on ? 'ligado' : 'desligado'} · clique para ${on ? 'desligar' : 'ligar'}`,
   busy: 'Aplicando…',
-  /** A change that did not hold, by what the agent answered; the reason, when it came, follows. */
+  /**
+   * A change that did not hold, by what the agent answered; the reason, when it came, follows: a known code in words, a
+   * sentence (an `unavailable`'s, already in Portuguese) as it came.
+   */
   failed: (label: string, state: string, reason?: string): string => {
     const why = state === 'unsent' ? 'não chegou ao agente' : state === 'refused' ? 'o agente recusou' : state === 'unavailable' ? 'indisponível agora' : 'não foi possível mudar'
-    return `${label}: ${why}${reason ? ` (${reason})` : ''}.`
+    const said = reason ? CONTROL_REASONS[reason] ?? reason : undefined
+    return `${label}: ${why}${said ? ` (${said})` : ''}.`
   },
 } as const

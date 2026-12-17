@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { claudeConductor, openclaudeConductor } from '../../extensions/conductor-claude/conductor.ts'
-import { claudeControls, cycleToMode, fastOfTranscriptTail, modelAlias, type ModeTiming } from '../../extensions/conductor-claude/controls.ts'
-import { modeOfFooter, type ClaudeMode } from '../../extensions/conductor-claude/screen.ts'
-import { ConductError, type ConductorContext, type Proven } from '../../extensions/for-agents/conductor-api.ts'
+import { claudeControls, cycleToMode, fastOfTranscriptTail, guardPanel, modelAlias, panelReason, type ModeTiming, type PanelTiming } from '../../extensions/conductor-claude/controls.ts'
+import { modeOfFooter, panelOf, type ClaudeMode } from '../../extensions/conductor-claude/screen.ts'
+import { ConductError, type ConductorContext, type Proven, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import { createScreenReaders } from '../../extensions/for-agents/screen/index.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const FIXTURES = new URL('../fixtures/screen/', import.meta.url)
@@ -44,6 +45,119 @@ describe('the mode in the footer', () => {
     assert.equal(modeOfFooter(['● pronto', RULE, '❯ ', RULE]), undefined)
     assert.equal(modeOfFooter(['● pronto', RULE, '❯ ']), undefined)
     assert.equal(modeOfFooter(screenWith('⏵⏵ some new mode on')), undefined)
+  })
+})
+
+/** Claude Code 2.1.352 at 162x40 (the photo run of 17/12): the idle box in auto mode, and the panel `/fast` opened. */
+interface Shot { label: string; cols: number; rows: number; screen: string[]; wrapped: boolean[] }
+const CONTROLS_SHOTS = JSON.parse(readFileSync(new URL('claude-controls-162x40.json', FIXTURES), 'utf8')) as Shot[]
+const shotOf = (label: string): Shot => CONTROLS_SHOTS.find((s) => s.label === label)!
+
+/** The screen as the daemon reads it: the readers of the context (screen/readers.ts, default options) fed the rows' bytes. */
+async function throughReader(shot: Shot): Promise<ScreenText> {
+  // A row the next one continues is padded to the last column with no line feed, so the terminal marks the next one wrapped.
+  const data = shot.screen.map((r, j) => (j === shot.screen.length - 1 ? r : shot.wrapped[j + 1] ? r + ' '.repeat(Math.max(0, shot.cols - [...r].length)) : `${r}\r\n`)).join('')
+  return createScreenReaders().read('p1', () => ({ data, cols: shot.cols, rows: shot.rows, start: 0, end: data.length, reset: false }))
+}
+
+describe('the mode read through the daemon\'s reader (was "Modo —" on the first read, 2.1.352)', () => {
+  test('the joined screen glues the bottom rule to the status line and loses the footer; the rows read auto', async () => {
+    const shot = shotOf('idle-auto')
+    assert.equal(modeOfFooter(shot.screen), 'auto')
+    const read = await throughReader(shot)
+    assert.equal(modeOfFooter(read.screen), undefined, 'the joined screen has no bottom rule')
+    assert.equal(modeOfFooter(read.rowText!), 'auto')
+  })
+
+  test('the controls read the mode from the rows of the screen the context gives', async () => {
+    const read = await throughReader(shotOf('idle-auto'))
+    const controls = claudeControls({ command: async () => ({ value: undefined, proven: true }), refuseOverCard: async () => {} })
+    const ctx = { target: { paneId: 's1', type: 'terminal' }, screen: async () => read, io: { tryReadText: async () => undefined }, home: '', log: () => {} } as unknown as ConductorContext
+    assert.deepEqual((await controls.read(ctx)).mode, { value: 'auto' })
+  })
+})
+
+describe('a panel in place of the box', () => {
+  test('the /fast panel of 2.1.352: its lines, and what it says (its notice)', async () => {
+    const shot = shotOf('fast-panel')
+    const panel = panelOf(shot.screen)
+    assert.ok(panel)
+    assert.equal(panel.lines[0], '↯ Fast mode')
+    assert.equal(panel.says, 'Fast mode requires usage credits · /usage-credits to turn them on')
+    assert.ok(!panel.lines.some((l) => /esc to cancel/.test(l)))
+    assert.equal(panelReason('fast', panel), 'o modo rápido pede créditos de uso')
+    assert.match(panelReason('model', panel), /^o Claude abriu um painel em vez de mudar: "Fast mode requires usage credits/)
+    assert.deepEqual(panelOf((await throughReader(shot)).rowText!), panel)
+  })
+
+  test('no panel: the idle box, a busy box (esc to interrupt), every Claude fixture without an esc-to-cancel footer', () => {
+    assert.equal(panelOf(shotOf('idle-auto').screen), undefined)
+    assert.equal(panelOf(['● pensando', RULE, '❯ ', RULE, '  ✻ Thinking… (esc to interrupt)']), undefined)
+    assert.equal(panelOf([]), undefined)
+    for (const name of readdirSync(FIXTURES).filter((f) => f.startsWith('claude-'))) {
+      const shots = JSON.parse(readFileSync(new URL(name, FIXTURES), 'utf8')) as { label?: string; screen: string[] }[]
+      shots.forEach((sh, i) => { if (!sh.screen.some((r) => /esc to cancel|enter to (?:select|confirm)/i.test(r))) assert.equal(panelOf(sh.screen), undefined, `${name}#${i}`) })
+    }
+  })
+})
+
+const fastPanel: PanelTiming = { settleMs: 20, closeMs: 20, pollMs: 1, sleep: async () => {} }
+
+/** A context whose screen is the /fast panel until `closesAfter` esc presses (then the idle box), or the idle box from the start. */
+function panelContext(closesAfter: number | 'never' | 'no-panel'): { ctx: ConductorContext; keys: string[]; logs: string[] } {
+  const keys: string[] = []
+  const logs: string[] = []
+  const panel = shotOf('fast-panel').screen
+  const idle = shotOf('idle-auto').screen
+  const shown = (): string[] => (closesAfter === 'no-panel' || (closesAfter !== 'never' && keys.filter((k) => k === 'esc').length >= closesAfter) ? idle : panel)
+  const ctx = {
+    target: { paneId: 's1', type: 'terminal', slot: { slotId: 's1' } as SlotState },
+    screen: async () => ({ screen: shown(), history: [], cols: 162, rows: 40, end: 0 }),
+    keys: async (k: readonly string[]) => { keys.push(...k) },
+    io: { tryReadText: async () => undefined },
+    home: '',
+    log: (m: string) => { logs.push(m) },
+  } as unknown as ConductorContext
+  return { ctx, keys, logs }
+}
+
+describe('the panel guard after a typed command', () => {
+  test('no panel: nothing pressed', async () => {
+    const { ctx, keys } = panelContext('no-panel')
+    await guardPanel(ctx, 'model', fastPanel)
+    assert.deepEqual(keys, [])
+  })
+
+  test('the /fast panel: esc closes it, the box is back, unavailable with the reason in Portuguese', async () => {
+    const { ctx, keys, logs } = panelContext(1)
+    await assert.rejects(guardPanel(ctx, 'fast', fastPanel), (e: unknown) =>
+      e instanceof ConductError && e.code === 'unavailable' && e.message === 'o modo rápido pede créditos de uso')
+    assert.deepEqual(keys, ['esc'])
+    assert.match(logs.join('\n'), /controle fast: o Claude abriu um painel .*esc fechou, caixa de volta/)
+  })
+
+  test('a panel that stays: a second esc, then unavailable saying it may have stayed open', async () => {
+    const { ctx, keys } = panelContext('never')
+    await assert.rejects(guardPanel(ctx, 'effort', fastPanel), (e: unknown) =>
+      e instanceof ConductError && e.code === 'unavailable' && /pode ter ficado aberto/.test(e.message))
+    assert.deepEqual(keys, ['esc', 'esc'])
+  })
+
+  test('apply: /fast that opens the panel is refused; /model and /effort are guarded the same way', async () => {
+    const commands: string[] = []
+    const controls = claudeControls({
+      command: async (_ctx, name, args): Promise<Proven<void>> => { commands.push(`/${name}${args ? ` ${args}` : ''}`); return { value: undefined, proven: true } },
+      refuseOverCard: async () => {},
+      panelTiming: fastPanel,
+    })
+    const a = panelContext(1)
+    await assert.rejects(controls.apply(a.ctx, 'fast', true), (e: unknown) => e instanceof ConductError && e.code === 'unavailable' && /créditos de uso/.test(e.message))
+    const b = panelContext(1)
+    await assert.rejects(controls.apply(b.ctx, 'model', 'opus'), (e: unknown) => e instanceof ConductError && e.code === 'unavailable' && /painel/.test(e.message))
+    const c = panelContext('no-panel')
+    assert.deepEqual(await controls.apply(c.ctx, 'effort', 'high'), { value: undefined, proven: true })
+    assert.deepEqual(commands, ['/fast', '/model opus', '/effort high'])
+    assert.deepEqual([a.keys, b.keys, c.keys], [['esc'], ['esc'], []])
   })
 })
 
@@ -129,6 +243,7 @@ describe('the controls of the conductor', () => {
       command: async (_ctx, name, args): Promise<Proven<void>> => { commands.push(`/${name}${args ? ` ${args}` : ''}`); return { value: undefined, proven: true } },
       refuseOverCard: async () => {},
       modeTiming: fastTiming,
+      panelTiming: fastPanel,
     })
     return { controls, commands }
   }

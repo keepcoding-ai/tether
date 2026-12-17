@@ -6,7 +6,7 @@
 //
 // Cost: one strip per conversation on screen; no timer while nothing asked for one, and a timer that fires out of sight only
 // marks the strip stale (the pointer over it, or the next line in sight, reads again). Every timer goes with `dispose`.
-import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuSurface } from '../../../app/renderer/ext-api.ts'
 import type { PairControl, PairControlResult, PairControls } from './pair.ts'
 import { CONTROLS_TEXT as T } from './texts.ts'
 
@@ -17,6 +17,9 @@ export const READ_LATE = 1500
 /** The id of an option's row in the menu (dynamic: it names a setting and a value, and takes no mark). */
 export const CONTROL_ROW = 'channels.agent-control'
 
+/** A setting's menu: a plain list of its values (no marks, no pins), opened upward from the chip so the strip stays in sight. */
+export const CONTROL_MENU: ContextMenuSurface = { menu: 'agent-control', plain: true, above: true }
+
 export interface ControlsClock {
   now(): number
   set(fn: () => void, ms: number): unknown
@@ -25,8 +28,8 @@ export interface ControlsClock {
 
 export interface ControlsStripDeps {
   controls: PairControls
-  /** The app's menu at page coordinates, `opener` gets the focus back. */
-  menu(x: number, y: number, rows: ContextMenuEntry[], opener: HTMLElement): void
+  /** The app's menu at page coordinates, `opener` gets the focus back; `surface` is CONTROL_MENU (`y`: the chip's top edge). */
+  menu(x: number, y: number, rows: ContextMenuEntry[], opener: HTMLElement, surface: ContextMenuSurface): void
   /** Where the box says a refusal (its error line); undefined clears it. */
   alert(text: string | undefined): void
   /** The strip is on screen now (a hidden pane reads nothing by itself). */
@@ -134,7 +137,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     if (!c || busy.has(id)) return
     if (c.kind === 'toggle') { void set(c, c.value !== true); return }
     const r = b.getBoundingClientRect()
-    deps.menu(r.left, r.top, choiceRows(c, v => { if (v !== c.value) void set(c, v) }), b)
+    deps.menu(r.left, r.top, choiceRows(c, v => { if (v !== c.value) void set(c, v) }), b, CONTROL_MENU)
     if (stale) void read()
   }
   const set = async (c: PairControl, value: string | boolean): Promise<void> => {

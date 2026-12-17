@@ -27,6 +27,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   const sets: Array<[string, string | boolean]> = []
   let reads = 0
   const menus: ContextMenuEntry[][] = []
+  const surfaces: unknown[] = []
   const alerts: Array<string | undefined> = []
   const timers = new Map<number, { fn: () => void; at: number }>()
   let now = 10_000
@@ -38,14 +39,14 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   }
   const strip = M.createControlsStrip({
     controls,
-    menu: (_x, _y, rows) => { menus.push(rows) },
+    menu: (_x, _y, rows, _opener, surface) => { menus.push(rows); surfaces.push(surface) },
     alert: t => { alerts.push(t) },
     visible: () => state.visible,
     clock: { now: () => now, set: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq }, clear: h => { timers.delete(h as number) } },
   })
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, menus, alerts, state, timers,
+    strip, sets, menus, surfaces, alerts, state, timers,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -95,6 +96,26 @@ describe('channels: the agent\'s settings by the box', () => {
     await r.advance(M.READ_LATE)
     assert.equal(r.reads, readsBefore + 2, 'and again a moment later')
     assert.deepEqual(r.alerts, [undefined])
+  })
+
+  test('the menu is a plain list of the values, opened upward from the chip (no pins, no quick actions)', async () => {
+    const r = rig()
+    await r.strip.read()
+    r.chip('model').click()
+    assert.deepEqual(r.surfaces, [{ menu: 'agent-control', plain: true, above: true }])
+    assert.equal(r.surfaces[0], M.CONTROL_MENU)
+  })
+
+  test('every change that did not hold reads as words, with or without a reason, a code in Portuguese', () => {
+    const c = { label: 'Rápido' }
+    assert.equal(M.refusalOf(c, { state: 'applied' }), undefined)
+    assert.equal(M.refusalOf(c, { state: 'unavailable', reason: 'o modo rápido pede créditos de uso' }), 'Rápido: indisponível agora (o modo rápido pede créditos de uso).')
+    assert.equal(M.refusalOf(c, { state: 'unavailable' }), 'Rápido: indisponível agora.')
+    assert.equal(M.refusalOf(c, { state: 'unsent', reason: 'not-taken' }), 'Rápido: não chegou ao agente (o comando ficou na caixa).')
+    assert.equal(M.refusalOf(c, { state: 'unsent' }), 'Rápido: não chegou ao agente.')
+    assert.equal(M.refusalOf(c, { state: 'refused', reason: 'with-user' }), 'Rápido: o agente recusou (você está usando o terminal dele).')
+    assert.equal(M.refusalOf(c, { state: 'refused' }), 'Rápido: o agente recusou.')
+    assert.equal(M.refusalOf(c, { state: 'failed' }), 'Rápido: não foi possível mudar.')
   })
 
   test('picking the option that already holds sets nothing', async () => {

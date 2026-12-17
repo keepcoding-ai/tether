@@ -18,6 +18,7 @@ describe('the Direto controls', () => {
   let answer: () => Promise<Proven<void>> = async () => ({ value: undefined, proven: true })
   const applied: [string, string | boolean][] = []
   const claims: boolean[] = []
+  const logs: string[] = []
   const fake: Conductor = {
     id: KIND,
     match: (t) => (t.slot?.kind === KIND ? 10 : undefined),
@@ -45,7 +46,7 @@ describe('the Direto controls', () => {
     profiles: { get: () => undefined },
     io: {},
     home: '',
-    log: () => {},
+    log: (m: string) => { logs.push(m) },
     requests: { handle: (name: string, h: never) => { handlers.set(name, h); return { dispose() {} } }, onConnClosed: () => ({ dispose() {} }) },
     events: { emit: () => {} },
     onSlot: () => ({ dispose() {} }),
@@ -61,7 +62,7 @@ describe('the Direto controls', () => {
     disposables.push(...r.disposables)
   })
   after(() => { for (const d of disposables) d.dispose() })
-  beforeEach(() => { free = true; quiet = true; applied.length = 0; claims.length = 0; answer = async () => ({ value: undefined, proven: true }) })
+  beforeEach(() => { free = true; quiet = true; applied.length = 0; claims.length = 0; logs.length = 0; answer = async () => ({ value: undefined, proven: true }) })
 
   test('the list with each value now; a pane whose conductor has no controls answers an empty list', async () => {
     assert.deepEqual(await service.controls(SLOT), {
@@ -100,6 +101,19 @@ describe('the Direto controls', () => {
     assert.deepEqual(await service.control(SLOT, 'model', 'haiku'), { state: 'refused', reason: 'busy' })
     assert.deepEqual(await service.control(BARE, 'model', 'haiku'), { state: 'refused', reason: 'unsupported' })
     assert.deepEqual(applied, [])
+  })
+
+  test('one log line per change: the slot, the control, the value asked and the outcome', async () => {
+    await service.control(SLOT, 'model', 'haiku')
+    answer = async () => { throw new ConductError('unavailable', 'o modo rápido pede créditos de uso') }
+    await service.control(SLOT, 'fast', true)
+    free = false
+    await service.control(SLOT, 'model', 'opus')
+    assert.deepEqual(logs, [
+      `direto ${SLOT}: controle model="haiku" -> applied`,
+      `direto ${SLOT}: controle fast=true -> unavailable (o modo rápido pede créditos de uso)`,
+      `direto ${SLOT}: controle model="opus" -> refused (with-user)`,
+    ])
   })
 
   test('the requests: the person only', async () => {

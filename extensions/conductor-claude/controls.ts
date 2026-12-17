@@ -6,10 +6,12 @@
 //     until the footer shows it, never more than one full turn of the cycle;
 //   - fast: read from the transcript's last assistant message (`message.usage.speed`); changed by `/fast`, a toggle, typed
 //     only when the wanted state differs from the current one.
+// A typed command may open a panel in place of the box instead of doing its work (`/fast` without usage credits): the panel
+// is closed with esc and the change refused as `unavailable`, with what the panel said (`guardPanel`).
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ConductError, type AgentControl, type AgentControls, type ConductorContext, type ControlReading, type Proven } from '../for-agents/conductor-api.ts'
-import { modeOfFooter, type ClaudeMode } from './screen.ts'
+import { modeOfFooter, panelOf, readClaudeText, type ClaudeMode, type ClaudePanel } from './screen.ts'
 
 export const MODEL_OPTIONS = [
   { value: 'opus', label: 'Opus' },
@@ -110,6 +112,59 @@ export interface ModeTiming {
 
 export const MODE_TIMING: ModeTiming = { stepMs: 1500, pollMs: 100, presses: 6, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
 
+export interface PanelTiming {
+  /** How long the screen is watched after a typed command for a panel it may open. */
+  settleMs: number
+  /** How long one esc has to close the panel and bring the box back. */
+  closeMs: number
+  pollMs: number
+  sleep: (ms: number) => Promise<void>
+}
+
+export const PANEL_TIMING: PanelTiming = { settleMs: 700, closeMs: 1500, pollMs: 100, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
+
+/** The screen one line per row (Claude pads its rows to the last column: joined, its rules stick to the rows under them). */
+const rowsOf = (s: { screen: string[]; rowText?: string[] }): string[] => s.rowText ?? s.screen
+
+/** The refusal of a change a panel stood in for, in Portuguese: what Claude said, in its words when it is not known here. */
+export function panelReason(id: string, panel: ClaudePanel): string {
+  const all = panel.lines.join(' ')
+  if (id === 'fast' && /usage credits/i.test(all)) return 'o modo rápido pede créditos de uso'
+  const says = panel.says.length > 120 ? `${panel.says.slice(0, 119)}…` : panel.says
+  return says ? `o Claude abriu um painel em vez de mudar: "${says}"` : 'o Claude abriu um painel em vez de mudar'
+}
+
+/**
+ * After a typed command: watches the screen for `settleMs`; a panel in place of the box is closed with esc (a second esc only
+ * while the panel still shows) and the change refused as `unavailable` with what the panel said. No panel: returns.
+ */
+export async function guardPanel(ctx: ConductorContext, id: string, t: PanelTiming = PANEL_TIMING): Promise<void> {
+  let panel: ClaudePanel | undefined
+  const end = Date.now() + t.settleMs
+  for (;;) {
+    panel = panelOf(rowsOf(await ctx.screen()))
+    if (panel || Date.now() >= end) break
+    await t.sleep(t.pollMs)
+  }
+  if (!panel) return
+  let back = false
+  let gone = false
+  for (let esc = 0; esc < 2 && !back && !gone; esc++) {
+    await ctx.keys(['esc'])
+    const until = Date.now() + t.closeMs
+    for (;;) {
+      const s = await ctx.screen()
+      gone = panelOf(rowsOf(s)) === undefined
+      if (gone && readClaudeText(s).kind === 'idle') { back = true; break }
+      if (Date.now() >= until) break
+      await t.sleep(t.pollMs)
+    }
+  }
+  ctx.log(`controle ${id}: o Claude abriu um painel ("${panel.says.slice(0, 80)}"); esc ${back ? 'fechou, caixa de volta' : gone ? 'fechou, caixa ilegível' : 'não fechou'}`)
+  const reason = panelReason(id, panel)
+  throw new ConductError('unavailable', back ? reason : `${reason}; o painel pode ter ficado aberto no terminal`)
+}
+
 export interface ClaudeControlsDeps {
   /** The conductor's `command` act (`/model opus`). */
   command(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>>
@@ -117,12 +172,14 @@ export interface ClaudeControlsDeps {
   refuseOverCard(ctx: ConductorContext, what: string): Promise<void>
   readTail?: (file: string) => Promise<string | undefined>
   modeTiming?: ModeTiming
+  panelTiming?: PanelTiming
 }
 
 const modeLabel = (m: string): string => MODE_OPTIONS.find((o) => o.value === m)?.label ?? m
 
+/** The mode the footer shows, read by the rows: in the joined screen the bottom rule sticks to the row under it and no footer is found. */
 async function footerMode(ctx: ConductorContext): Promise<ClaudeMode | undefined> {
-  return modeOfFooter((await ctx.screen()).screen)
+  return modeOfFooter(rowsOf(await ctx.screen()))
 }
 
 /**
@@ -151,6 +208,11 @@ export async function cycleToMode(ctx: ConductorContext, want: ClaudeMode, t: Mo
 
 export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
   const readTail = deps.readTail ?? ((f: string) => readFileTail(f))
+  /** A typed command's answer, once no panel stands in place of the box (`guardPanel`). */
+  const guarded = async (ctx: ConductorContext, id: string, r: Proven<void>): Promise<Proven<void>> => {
+    await guardPanel(ctx, id, deps.panelTiming)
+    return r
+  }
   const controls: AgentControls = {
     list: CLAUDE_CONTROLS,
 
@@ -187,7 +249,7 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
         case 'model':
         case 'effort':
           if (typeof value !== 'string') throw new ConductError('bad-request', `${id}: um valor da lista`)
-          return deps.command(ctx, id, value)
+          return guarded(ctx, id, await deps.command(ctx, id, value))
         case 'mode': {
           if (typeof value !== 'string' || !MODE_OPTIONS.some((o) => o.value === value)) throw new ConductError('bad-request', 'mode: um modo da lista')
           await deps.refuseOverCard(ctx, 'mudar o modo')
@@ -197,7 +259,7 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
           if (typeof value !== 'boolean') throw new ConductError('bad-request', 'fast: ligado ou desligado')
           const now = (await controls.read(ctx)).fast?.value
           if (now === value) return { value: undefined, proven: true }
-          const r = await deps.command(ctx, 'fast')
+          const r = await guarded(ctx, id, await deps.command(ctx, 'fast'))
           // Unknown before: /fast toggles, so the result is not known to be the wanted one.
           return now === undefined ? { ...r, proven: false } : r
         }
