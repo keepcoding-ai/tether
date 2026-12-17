@@ -105,6 +105,27 @@ export interface ConductedVerb {
 
 export interface LastAnswer { text: string; at: string; source: string; turn?: string }
 
+/**
+ * A setting of the agent the person changes from the chat (model, effort, mode, fast...): the conductor declares what its
+ * agent has (`list`) and how to read and change it. `choice` picks one of `options`; `toggle` is on or off.
+ */
+export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly { value: string; label: string }[] }
+
+/** A control as read now: `value` (an option's value, or a boolean for a toggle) and, when the agent names it better, `display` ("Opus 5.5"). */
+export interface ControlReading { value?: string | boolean; display?: string }
+
+export interface AgentControls {
+  list: readonly AgentControl[]
+  /** Never throws: a control whose value cannot be learned is absent (or has no `value`). */
+  read(ctx: ConductorContext): Promise<Record<string, ControlReading | undefined>>
+  /**
+   * Sets one control to `value` (already checked against `list` by the caller). Throws `ConductError`: `unavailable` when the
+   * agent does not offer that value here, `busy` with a card on the screen, the gate's `with-user`. A typed command that did
+   * not go answers `unsent` (as `send`).
+   */
+  apply(ctx: ConductorContext, id: string, value: string | boolean): Promise<Proven<void>>
+}
+
 export interface Conductor {
   /** 'terminal', 'claude', 'soul', 'codex'; later 'note', 'web'. Unique. */
   id: string
@@ -130,6 +151,8 @@ export interface Conductor {
   lastAnswer?(ctx: ConductorContext): Promise<Proven<LastAnswer> | undefined>
   read?(ctx: ConductorContext, opts: { part?: string; lines?: number; since?: number }): Promise<{ text: string; meta?: Record<string, unknown> }>
   verbs?: readonly ConductedVerb[]
+  /** The agent's settings the person changes from the chat. Not an act (an object): the first of the chain that has it serves. */
+  controls?: AgentControls
 }
 
 /** The acts a conductor may have (each optional member that is a function). */
@@ -184,6 +207,11 @@ export class ConductorRegistry {
     const out: { id: CapabilityId; label: string }[] = []
     for (const c of this.chain(target)) for (const cap of c.capabilities) if (!out.some(o => o.id === cap.id)) out.push({ ...cap })
     return out
+  }
+
+  /** Who declares the controls of this pane: the first of the chain with `controls`; undefined = the pane has none. */
+  controlsOf(target: ConductorTarget): AgentControls | undefined {
+    return this.chain(target).find(c => c.controls !== undefined)?.controls
   }
 
   /** The content verbs for this pane, with the conductor that runs each: the first of the chain wins for a shared name. */

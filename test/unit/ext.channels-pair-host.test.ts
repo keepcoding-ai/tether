@@ -205,6 +205,43 @@ describe('pairHost: the channel\'s view draws it', () => {
     pairs.dispose()
   })
 
+  test('the agent\'s settings stand at the left of the keys under the box; a refusal goes to the box\'s error line; none without controls', async () => {
+    page.body.replaceChildren()
+    const menus: unknown[][] = []
+    const pairs = createPairMount({ ...place, menu: (_x, _y, entries) => { menus.push(entries) } })
+    const sets: Array<[string, string | boolean]> = []
+    const src = fakeSource(PAGE)
+    ;(src as { controls?: PairSource['controls'] }).controls = {
+      read: async () => [{ id: 'model', label: 'Modelo', kind: 'choice', options: [{ value: 'opus', label: 'Opus' }], value: 'opus', display: 'Opus 5.5' }, { id: 'fast', label: 'Rápido', kind: 'toggle', value: false }],
+      set: async (id, value) => { sets.push([id, value]); return { state: 'unsent' } },
+    }
+    const where = new FakeElement('div')
+    page.body.append(where)
+    const view = pairs.mount(where, src)
+    await tick(); await tick(); await tick()
+    const pane = view.element
+    const foot = pane.querySelector('.ch-say-foot')!
+    assert.ok(foot, 'the line under the box')
+    assert.ok(foot.firstElementChild?.classList.contains('ch-ctls'), 'the settings at its left')
+    assert.ok(foot.querySelector('.ch-say-keys'), 'then the keys')
+    assert.deepEqual(foot.querySelectorAll('.ch-ctl').map(b => b.textContent), ['Opus 5.5', 'Rápido'])
+    foot.querySelector('[data-control="model"]')!.click()
+    assert.equal(menus.length, 1, 'a choice opens the app\'s menu')
+    foot.querySelector('[data-control="fast"]')!.click()
+    await tick(); await tick()
+    assert.deepEqual(sets, [['fast', true]])
+    const error = pane.querySelector('.ch-say-error')!
+    assert.equal(error.hidden, false)
+    assert.equal(error.textContent, 'Rápido: não chegou ao agente.')
+    view.dispose()
+
+    const plain = pairs.mount(where, fakeSource(PAGE))
+    await tick(); await tick()
+    assert.equal(plain.element.querySelector('.ch-ctls'), null, 'a source without controls: no strip')
+    plain.dispose()
+    pairs.dispose()
+  })
+
   test('at most 150 lines while it reads the end: past it the oldest go, and the top brings the older page back', async () => {
     page.body.replaceChildren()
     const pairs = createPairMount(place)

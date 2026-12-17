@@ -8,6 +8,7 @@ import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { claudeControls } from './controls.ts'
 import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
@@ -226,7 +227,10 @@ function targetAnswerFile(ctx: ConductorContext): string {
 export function claudeLikeConductor(kind: string): Conductor {
   // An agent derived from this one (src/agents/derived.ts) runs the same CLI under another command: same screen, same acts.
   const serves = (k: string | undefined): boolean => k !== undefined && (k === kind || baseAgentOf(k) === kind)
-  return { ...claudeConductorBase, id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
+  // The controls are Claude Code's own models and modes: a fork (OpenClaude) or another model server (claude-soul) has not
+  // proven them, so only Claude declares them.
+  const { controls, ...base } = claudeConductorBase
+  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
 }
 
 const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
@@ -312,6 +316,12 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     else await ctx.write([{ data: what }])
     return { value: undefined, proven: seen.kind !== 'question' || what !== 'esc' }
   },
+
+  /** Model, effort, mode and fast (controls.ts): `/model` and `/effort` through `command`, the mode by shift+tab. */
+  controls: claudeControls({
+    command: (ctx, name, args) => claudeConductorBase.command!(ctx, name, args),
+    refuseOverCard: async (ctx, what) => { refuseOverCard(await seeScreen(ctx), what) },
+  }),
 
   /**
    * `/name args`, submitted as a line (`submitLine`): `proven` only when the box was seen to let it go, else `unsent` says why.

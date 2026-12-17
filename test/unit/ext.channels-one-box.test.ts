@@ -155,7 +155,9 @@ describe('one chat: the same box and the same list in every conversation', () =>
       assert.equal(line.textContent, KEYS_HINT, `${name}: the same words`)
       assert.deepEqual(line.querySelectorAll('kbd').map(k => k.textContent), ['Enter', 'Shift', 'Enter', '\\', 'Enter'], `${name}: the keys drawn as keys`)
       const kids = d.box.children
-      assert.equal(kids[kids.indexOf(d.box.querySelector(':scope > .ch-say-in')!) + 1], line, `${name}: right under the box's line`)
+      // The line under the box (.ch-say-foot) holds the keys, after the agent's settings where the conversation has them.
+      const foot = kids[kids.indexOf(d.box.querySelector(':scope > .ch-say-in')!) + 1]!
+      assert.ok(foot.classList.contains('ch-say-foot') && line.parentElement === foot, `${name}: right under the box's line`)
     }
     for (const d of Object.values(drawn)) d.dispose()
   })

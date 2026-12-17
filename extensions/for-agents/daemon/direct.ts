@@ -14,6 +14,9 @@
 //   direct.answer { slot, choice }           -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card
 //   direct.interrupt { slot }                -> PersonInterrupted (interrupt-act.ts)  the app only: the agent's turn stops (Esc),
 //                                               never over her typing in the pane (`refused`, reason `with-user`)
+//   direct.controls { slot }                 -> { controls }                       what the agent lets her change (conductor
+//                                               `controls`: model, effort, mode...), each with `value?` and `display?`; none = []
+//   direct.control  { slot, id, value }      -> { state: 'applied'|'unsent'|'refused'|'unavailable', reason? }   sets one
 //   direct.open   { slot }                   -> { readers, degraded, found }       joins the feed (ref-counted per connection)
 //   direct.close  { slot }                   -> { readers }                        leaves it
 // Events (to the person's clients, the app and the portal; the portal hands them only to the devices holding that slot open):
@@ -35,7 +38,7 @@ import type { TranscriptRef } from '../../../src/agents/types.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
-import { conductorRegistry, type ConductorContext, type ConductorTarget, type Detected } from '../conductor-api.ts'
+import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlReading, type Detected } from '../conductor-api.ts'
 import { createScreenReaders, type ScreenReaders } from '../screen/index.ts'
 import { interruptAsPerson, type PersonInterrupted } from './interrupt-act.ts'
 import { personContext } from './person-context.ts'
@@ -55,6 +58,10 @@ export type DirectApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'att
 
 export type DirectSend = { ok: true; proven: boolean } | { ok: false; reason: string; file?: string }
 export type DirectAnswer = { ok: true; card: string; proven: boolean } | { ok: false; reason: string }
+/** A control of the pane's agent with its value now (`display`: the agent's own name for it, "Opus 5.5"). */
+export type DirectControl = AgentControl & { value?: string | boolean; display?: string }
+/** `unavailable`: the agent does not offer that value here (`reason` says it in Portuguese); `refused`: `reason` is a code. */
+export type DirectControlResult = { state: 'applied' | 'unsent' | 'refused' | 'unavailable'; reason?: string }
 
 /** The folder of a Direto's files: `<home>/direct/<slot>/files` (a slot id's other characters, as `:`, are no path's). */
 export const directFilesDir = (home: string, slotId: string): string => join(home, 'direct', slotId.replace(/[^\w-]/g, '_'), 'files')
@@ -261,6 +268,67 @@ export class DirectService {
   async interrupt(slotId: string): Promise<PersonInterrupted> {
     this.slot(slotId)
     return interruptAsPerson(this.api, this.readers, slotId, 'direto')
+  }
+
+  // ---- the agent's controls -----------------------------------------------------------------------
+
+  /** What the pane's agent lets the person change (its conductor's `controls`), each with its value now; none = empty. */
+  async controls(slotId: string): Promise<{ controls: DirectControl[] }> {
+    this.slot(slotId)
+    const target = targetFor(this.api, slotId)
+    const controls = conductorRegistry.controlsOf(target)
+    if (!controls) return { controls: [] }
+    let now: Record<string, ControlReading | undefined> = {}
+    try { now = await controls.read(this.context(target)) } catch (e) {
+      this.api.log(`direto ${slotId}: ler os controles falhou: ${(e as Error).message}`)
+    }
+    return {
+      controls: controls.list.map((c) => {
+        const r = now[c.id]
+        return { ...c, ...(r?.value !== undefined ? { value: r.value } : {}), ...(r?.display !== undefined ? { display: r.display } : {}) }
+      }),
+    }
+  }
+
+  /**
+   * Sets one control of the pane's agent, as the person would in the terminal (a slash command, a key), never over her typing
+   * (`with-user`) nor in the middle of a message the tether types (`busy`). A value the agent does not offer here is
+   * `unavailable`; a typed command that did not go is `unsent`; any other refusal is `refused` with its code.
+   */
+  async control(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
+    this.slot(slotId)
+    const r = await this.applyControl(slotId, id, value)
+    // One line per change: the slot, the control, the value asked (short JSON: a choice's value or a boolean) and the outcome.
+    const asked = JSON.stringify(value) ?? String(value)
+    this.api.log(`direto ${slotId}: controle ${id}=${asked.length > 40 ? `${asked.slice(0, 39)}…` : asked} -> ${r.state}${r.reason ? ` (${r.reason})` : ''}`)
+    return r
+  }
+
+  private async applyControl(slotId: string, id: string, value: unknown): Promise<DirectControlResult> {
+    const target = targetFor(this.api, slotId)
+    const controls = conductorRegistry.controlsOf(target)
+    if (!controls) return { state: 'refused', reason: 'unsupported' }
+    const c = controls.list.find((x) => x.id === id)
+    if (!c) return { state: 'refused', reason: 'unknown-control' }
+    const ok = c.kind === 'toggle' ? typeof value === 'boolean' : typeof value === 'string' && (c.options ?? []).some((o) => o.value === value)
+    if (!ok) return { state: 'refused', reason: 'bad-value' }
+    if (!this.api.slots.userFree(slotId)) return { state: 'refused', reason: 'with-user' }
+    await this.api.slots.awake(slotId, 'direto: controle')
+    const claim = this.api.delivery.claim(slotId, 'direto')
+    let typed = false
+    try {
+      if (!this.api.delivery.quiet(slotId, { ignoreDirty: true })) return { state: 'refused', reason: 'busy' }
+      typed = true
+      const r = await controls.apply(this.context(target), id, value as string | boolean)
+      if (r.unsent) return { state: 'unsent', reason: r.unsent.reason }
+      return { state: 'applied' }
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code
+      if (code === 'unavailable') return { state: 'unavailable', reason: (e as Error).message }
+      return { state: 'refused', reason: this.refusal(slotId, `controle ${id}`, e).reason }
+    } finally {
+      claim.release(typed)
+    }
   }
 
   // ---- the feed -----------------------------------------------------------------------------------
@@ -487,7 +555,15 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
       if (ctx.client !== 'app') throw new DoorError('app-only', 'interromper pelo Direto só no app')
       return service.interrupt(slotArg(argsOf(a)))
     }),
-    api.requests.handle(DIRECT_REQUEST.open, (a, ctx) => { const conn = personOnly(ctx); return service.openFor(slotArg(argsOf(a)), conn) }),
+    // The person only; no pair in src/remoted/reach.ts yet, so in practice the app.
+    api.requests.handle(DIRECT_REQUEST.controls, (a, ctx) => { personOnly(ctx); return service.controls(slotArg(argsOf(a))) }),
+    api.requests.handle(DIRECT_REQUEST.control, (a, ctx) => {
+      personOnly(ctx)
+      const x = argsOf(a)
+      if (typeof x.id !== 'string' || x.id === '') throw new DoorError('bad-request', 'id: o id de um controle')
+      return service.control(slotArg(x), x.id, x.value)
+    }),
+    api.requests.handle(DIRECT_REQUEST.open,(a, ctx) => { const conn = personOnly(ctx); return service.openFor(slotArg(argsOf(a)), conn) }),
     api.requests.handle(DIRECT_REQUEST.close, (a, ctx) => { const conn = personOnly(ctx); return service.closeFor(slotArg(argsOf(a)), conn) }),
     api.requests.onConnClosed((conn) => service.connClosed(conn)),
     api.slots.onState((s) => service.stateChanged(s)),

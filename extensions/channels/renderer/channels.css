@@ -212,6 +212,15 @@
 /* The keys of the box, one line under it, in every conversation and every width (it wraps when short of room). */
 .ch-say-keys { font-size: 11px; line-height: 1.5; color: var(--fg-dim); }
 .ch-say-hint kbd, .ch-say-keys kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
+/* The line under the box: the agent's settings (agent-controls.ts) at the left, then the keys; it wraps when short of room. */
+.ch-say-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.ch-ctls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ch-ctls[hidden] { display: none; }
+.ch-ctl { display: inline-flex; align-items: center; height: 20px; max-width: 160px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg); font: 11px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.ch-ctl:hover { background: var(--bg-hover); }
+.ch-ctl:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-ctl.off { color: var(--fg-dim); border-style: dashed; }
+.ch-ctl.busy { opacity: .55; cursor: progress; }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }

@@ -102,6 +102,7 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     back: channelId => held.get(channelId)?.source.back,
     degraded: channelId => { const h = held.get(channelId); return h?.degraded ? h.source.degradedText ?? DEGRADED : undefined },
     onDidChange: listener => { pairListeners.add(listener); return { dispose: () => { pairListeners.delete(listener) } } },
+    controls: channelId => held.get(channelId)?.source.controls,
   }
 
   let placeBusy: HostDisposable | undefined

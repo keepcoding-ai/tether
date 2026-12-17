@@ -18,6 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
+import type { PairControls } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
@@ -137,6 +138,8 @@ export interface ChannelHostPair {
   degraded(channelId: string): string | undefined
   /** The card or the degraded state of a channel changed. */
   onDidChange(listener: (channelId: string) => void): HostDisposable
+  /** The other one's settings by the box (model, effort, mode). Absent, or undefined for it: no strip. */
+  controls?(channelId: string): PairControls | undefined
 }
 
 export interface ChannelHost {
