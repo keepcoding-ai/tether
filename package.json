@@ -1,7 +1,7 @@
 {
   "name": "tether",
-  "version": "0.1.5",
-  "handsVersion": "0.2.6",
+  "version": "0.1.6",
+  "handsVersion": "0.2.7",
   "description": "Each terminal slot remembers which Claude Code / soul-cli session it runs, and resumes it after any restart.",
   "type": "module",
   "main": "app/dist/main.cjs",
