@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import {
   cardOf, DirectModel, grown, itemOf, shifted, slideDown, slideUp, tailSpan, WINDOW_CAP, WINDOW_STEP,
 } from '../../extensions/for-agents/renderer/direct-model.ts'
-import { direct, directEngines } from '../../extensions/for-agents/renderer/direct.ts'
+import { direct, directEngines, hasDirect } from '../../extensions/for-agents/renderer/direct.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
 import { FakeElement, loadView, page } from './support/channel-dom.ts'
@@ -142,6 +142,17 @@ describe('for-agents: the Direto face model', () => {
     const e = directEngines(manifests)
     assert.ok(e.has('claude') && e.has('codex'), [...e].join(','))
     assert.ok(!e.has('shell'))
+  })
+
+  test('a derived agent has the Direto when its base declares it, and only then', () => {
+    const engines = new Set(['claude', 'codex'])
+    const bases: Record<string, string> = { portia: 'claude', other: 'gemini' }
+    const baseOf = (k: string): string | undefined => bases[k]
+    assert.equal(hasDirect(engines, 'claude', baseOf), true)
+    assert.equal(hasDirect(engines, 'portia', baseOf), true, 'derived from claude')
+    assert.equal(hasDirect(engines, 'other', baseOf), false, 'its base does not declare it (or its extension is off)')
+    assert.equal(hasDirect(engines, 'shell', baseOf), false)
+    assert.equal(hasDirect(engines, undefined, baseOf), false)
   })
 
   test('the engines come from the extensions that are on in the window, not from the whole catalog', () => {

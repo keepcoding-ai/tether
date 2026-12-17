@@ -1,5 +1,5 @@
 // The Direto on the PC (tether de bolso): every terminal agent whose engine declares the Direto (`contributes.remote` with
-// `use: 'direct'`) gets a toggle on its pane, an icon of the pane's header (`PaneFace.toggle`) and a row of its menu ("Abrir o Direto" ↔ "Voltar ao
+// `use: 'direct'`), or derived from one that does, gets a toggle on its pane, an icon of the pane's header (`PaneFace.toggle`) and a row of its menu ("Abrir o Direto" ↔ "Voltar ao
 // terminal"), and the command `for-agents.direct`. The face is the channel's own view over the agent's conversation (one chat:
 // channels/renderer/pair-host.ts, through the channels' feed `mountPair`), mounted by the app only while on screen; the
 // conversation itself is direct-source.ts. The view is the channels' piece imported as is (pair-mount.ts), not their extension:
@@ -9,6 +9,7 @@
 // Cost: the menu row is a Set lookup per pane asked; the daemon's feed (three event names) is heard only while at least one face
 // is on screen, by one listener each, routed by slot through a Map; a face out of view holds nothing (the app disposes it).
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { derivedAgent } from '../../../app/renderer/derived-agents.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
 import { localPairPlace } from '../../channels/renderer/local-panes.ts'
@@ -29,6 +30,17 @@ export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
   return out
 }
 
+/**
+ * Whether an agent kind has the Direto: an engine that declares it, or a derived agent (src/agents/derived.ts) whose base
+ * does. `baseOf` is the derived agent's base, undefined for any other kind.
+ */
+export function hasDirect(engines: ReadonlySet<string>, kind: string | undefined, baseOf: (kind: string) => string | undefined): boolean {
+  if (kind === undefined) return false
+  if (engines.has(kind)) return true
+  const base = baseOf(kind)
+  return base !== undefined && engines.has(base)
+}
+
 export function direct(ui: TetherUi): Disposable[] {
   const engines = directEngines(ui.extensions.on())
   /** The faces on screen, by slot (one face per pane; a pane is one slot): the conversation and the view drawing it. */
@@ -37,8 +49,8 @@ export function direct(ui: TetherUi): Disposable[] {
   /** The Direto's own mount of the channel's view, made the first time one is mounted with the Canais extension off. */
   let own: PairMount | undefined
 
-  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does. */
-  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => kind !== undefined && engines.has(kind)
+  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does; a derived agent goes by its base. */
+  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => hasDirect(engines, kind, k => derivedAgent(k)?.base)
   const isOn = (paneId: string): boolean => ui.panes.faceOf(paneId) === DIRECT_FACE
   const toggle = (paneId: string): void => {
     if (!offered(paneId) && !isOn(paneId)) return
