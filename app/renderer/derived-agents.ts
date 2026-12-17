@@ -43,11 +43,13 @@ export function agentsInOrder(): string[] {
   return [...native, ...derived]
 }
 
-export type AgentField = 'name' | 'command' | 'configDir' | 'icon' | 'color' | 'general'
+export type AgentField = 'name' | 'command' | 'configDir' | 'args' | 'env' | 'icon' | 'color' | 'general'
 
 /** Which field of the derived agent's form a validator line (src/agents/derived.ts, Portuguese) is about. */
 export function fieldOfAgentError(line: string): AgentField {
   if (/precisa de um nome|agente chamado/i.test(line)) return 'name'
+  if (/linha de comando/i.test(line)) return 'args'
+  if (/variáve/i.test(line)) return 'env'
   if (/comando/i.test(line)) return 'command'
   if (/pasta/i.test(line)) return 'configDir'
   if (/ícone/i.test(line)) return 'icon'

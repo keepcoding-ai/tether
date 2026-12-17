@@ -375,9 +375,9 @@ export class ProfileManager {
       : 'Sugerida ao abrir um painel novo com este perfil.'
   }
 
-  private previewArgs(): void {
-    const chips = document.getElementById('profile-args-preview')!
-    const args = parseArgs(this.field<HTMLInputElement>('args').value)
+  /** The chips of an args field: the profile's, or (`input`, `chips`) the agent form's. */
+  private previewArgs(input = this.field<HTMLInputElement>('args'), chips = document.getElementById('profile-args-preview')!): void {
+    const args = parseArgs(input.value)
     chips.replaceChildren()
     for (const a of args) {
       const c = document.createElement('span'); c.className = 'chip'; c.textContent = a
@@ -387,23 +387,23 @@ export class ProfileManager {
     chips.hidden = args.length === 0
   }
 
-  private addEnvRow(key = '', value = ''): HTMLElement {
-    const rows = document.getElementById('profile-env')!
+  /** One NOME = valor row of an env list: the profile's, or (`rows`, `onChange`) the agent form's. */
+  private addEnvRow(key = '', value = '', rows = document.getElementById('profile-env')!, onChange = () => this.previewEnv()): HTMLElement {
     const row = document.createElement('div'); row.className = 'env-row'
     const k = document.createElement('input'); k.type = 'text'; k.className = 'env-key'; k.placeholder = 'NOME'; k.value = key; k.spellcheck = false; k.setAttribute('aria-label', 'Nome da variável')
     const eq = document.createElement('span'); eq.className = 'eq'; eq.textContent = '='
     const v = document.createElement('input'); v.type = 'text'; v.className = 'env-value'; v.placeholder = 'valor'; v.value = value; v.spellcheck = false; v.setAttribute('aria-label', 'Valor da variável')
     const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'env-remove'; rm.title = 'Remover variável'; rm.setAttribute('aria-label', 'Remover variável'); rm.append(icon('minus'))
-    rm.addEventListener('click', () => { row.remove(); this.previewEnv() })
-    k.addEventListener('input', () => this.previewEnv())
+    rm.addEventListener('click', () => { row.remove(); onChange() })
+    k.addEventListener('input', () => onChange())
     row.append(k, eq, v, rm)
     rows.append(row)
     return row
   }
 
-  private envEntries(): Array<[string, string]> {
+  private envEntries(scope: ParentNode = this.form): Array<[string, string]> {
     const out: Array<[string, string]> = []
-    for (const row of this.form.querySelectorAll<HTMLElement>('.env-row')) {
+    for (const row of scope.querySelectorAll<HTMLElement>('.env-row')) {
       const k = row.querySelector<HTMLInputElement>('.env-key')!.value.trim()
       const v = row.querySelector<HTMLInputElement>('.env-value')!.value
       if (k || v) out.push([k, v])
@@ -553,7 +553,7 @@ export class ProfileManager {
     this.original = false
     this.fillAgent({
       id: '', base: from?.base ?? base, name: from ? `${from.name} (cópia)` : '', command: from?.command ?? '', configDir: from?.configDir ?? '',
-      icon: from?.icon ?? DERIVED_ICON_GRID[1]!, color: from?.color ?? DERIVED_COLORS[1]!,
+      args: from?.args ?? [], env: from?.env ?? {}, icon: from?.icon ?? DERIVED_ICON_GRID[1]!, color: from?.color ?? DERIVED_COLORS[1]!,
     })
     this.showForm('agent')
     this.refresh()
@@ -565,7 +565,7 @@ export class ProfileManager {
     const a = derivedAgent(id)
     if (!a) { this.editOriginal(id); return }
     this.original = false
-    this.fillAgent({ id: a.id, base: a.base, name: a.name, command: a.command, configDir: a.configDir ?? '', icon: a.icon, color: a.color ?? '' })
+    this.fillAgent({ id: a.id, base: a.base, name: a.name, command: a.command, configDir: a.configDir ?? '', args: a.args ?? [], env: a.env ?? {}, icon: a.icon, color: a.color ?? '' })
     this.showForm('agent')
     this.editingAgent = a.id
     this.refresh()
@@ -580,13 +580,13 @@ export class ProfileManager {
     if (!own) return
     const e = originalEdit(id)
     this.original = true
-    this.fillAgent({ id, base: isDerivable(id) ? id : DERIVABLE_BASES[0], name: e?.name ?? '', command: e?.command ?? '', configDir: e?.configDir ?? '', icon: e?.icon ?? OWN_ICON, color: e?.color ?? '' })
+    this.fillAgent({ id, base: isDerivable(id) ? id : DERIVABLE_BASES[0], name: e?.name ?? '', command: e?.command ?? '', configDir: e?.configDir ?? '', args: e?.args ?? [], env: e?.env ?? {}, icon: e?.icon ?? OWN_ICON, color: e?.color ?? '' })
     this.showForm('agent')
     this.editingAgent = id
     this.refresh()
   }
 
-  private fillAgent(v: { id: string; base: string; name: string; command: string; configDir: string; icon: string; color: string }): void {
+  private fillAgent(v: { id: string; base: string; name: string; command: string; configDir: string; args: string[]; env: Record<string, string>; icon: string; color: string }): void {
     this.clearAgentErrors()
     this.layoutAgentForm(v.id)
     this.upload = v.icon.startsWith('data:') ? v.icon : undefined
@@ -599,6 +599,10 @@ export class ProfileManager {
     this.af<HTMLInputElement>('name').value = v.name
     this.af<HTMLInputElement>('command').value = v.command
     this.af<HTMLInputElement>('configDir').value = v.configDir
+    this.af<HTMLInputElement>('args').value = formatArgs(v.args)
+    this.previewAgentArgs()
+    document.getElementById('derived-env')!.replaceChildren()
+    for (const [k, val] of Object.entries(v.env)) this.addAgentEnvRow(k, val)
     this.renderIconGrid(this.upload ? UPLOADED : v.icon)
     this.renderColors(v.color)
     document.getElementById('derived-title')!.textContent = this.original ? `Agente ${ownAgentUi(v.id)?.label ?? v.id}` : v.id ? `Agente ${v.name}` : 'Novo agente derivado'
@@ -709,6 +713,24 @@ export class ProfileManager {
     document.getElementById('derived-preview')!.replaceChildren(item, tab)
   }
 
+  private previewAgentArgs(): void {
+    this.previewArgs(this.af<HTMLInputElement>('args'), document.getElementById('derived-args-preview')!)
+  }
+
+  private addAgentEnvRow(key = '', value = ''): HTMLElement {
+    return this.addEnvRow(key, value, document.getElementById('derived-env')!, () => {})
+  }
+
+  /** The agent's own args and env as the form has them: each one left out when empty. */
+  private readAgentLaunch(): { args?: string[]; env?: Record<string, string> } {
+    const out: { args?: string[]; env?: Record<string, string> } = {}
+    const args = parseArgs(this.af<HTMLInputElement>('args').value)
+    if (args.length) out.args = args
+    const env = Object.fromEntries(this.envEntries(this.agentForm))
+    if (Object.keys(env).length) out.env = env
+    return out
+  }
+
   private readAgentForm(): DerivedAgentInput {
     const input: DerivedAgentInput = {
       base: this.baseSelect.value as DerivedAgentInput['base'],
@@ -722,7 +744,7 @@ export class ProfileManager {
     if (color && !input.icon.startsWith('data:')) input.color = color
     const configDir = this.af<HTMLInputElement>('configDir').value.trim()
     if (configDir) input.configDir = configDir
-    return input
+    return { ...input, ...this.readAgentLaunch() }
   }
 
   /** An original agent's edit as the form has it: blank fields left out (the agent's own). */
@@ -740,7 +762,7 @@ export class ProfileManager {
     if (command) edit.command = command
     const configDir = this.af<HTMLInputElement>('configDir').value.trim()
     if (configDir) edit.configDir = configDir
-    return edit
+    return { ...edit, ...this.readAgentLaunch() }
   }
 
   /** Saves an original agent's edit (`reset`: drops it, the agent is back as it comes). */
@@ -845,6 +867,8 @@ export class ProfileManager {
       const picked = await this.host.pickFile(input.value.trim() || undefined)
       if (picked) { input.value = picked; this.previewAgent() }
     })
+    this.af<HTMLInputElement>('args').addEventListener('input', () => this.previewAgentArgs())
+    document.getElementById('btn-derived-env-add')!.addEventListener('click', () => { this.addAgentEnvRow().querySelector<HTMLInputElement>('.env-key')!.focus() })
     document.getElementById('btn-derived-config-browse')!.addEventListener('click', async () => {
       const input = this.af<HTMLInputElement>('configDir')
       const picked = await this.host.pickFolder(input.value.trim() || undefined)

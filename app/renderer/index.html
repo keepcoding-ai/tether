@@ -268,6 +268,20 @@
           <span id="derived-config-hint" class="hint">Onde este agente guarda sessões e login. O Tether procura aqui para retomar a conversa e medir o contexto. Vazio = <code>~/.claude</code>. Não muda nada no processo: quem define a pasta continua sendo o comando.</span>
           <span class="field-error" data-for="configDir" hidden></span>
         </label>
+        <label class="field">
+          <span>Linha de comando</span>
+          <input type="text" name="args" placeholder="launch claude --proxy --" spellcheck="false" autocomplete="off">
+          <span class="hint">Argumentos que vêm logo depois do comando, antes de tudo o que o Tether e o perfil passam. Separados por espaço; aspas agrupam (<code>--add-dir "C:\Meus Projetos"</code>).</span>
+          <span id="derived-args-preview" class="chips" aria-live="polite"></span>
+          <span class="field-error" data-for="args" hidden></span>
+        </label>
+        <div class="field">
+          <span>Variáveis de ambiente</span>
+          <div id="derived-env" class="env-rows"></div>
+          <button type="button" id="btn-derived-env-add" class="link"><span class="i" data-icon="plus"></span>Adicionar variável</button>
+          <span class="hint">Valem em todo início deste agente. Se o perfil tiver uma variável de mesmo nome, vale a do perfil.</span>
+          <span class="field-error" data-for="env" hidden></span>
+        </div>
         <div class="field">
           <span>Ícone</span>
           <span id="derived-icons" class="row derived-icons"></span>
