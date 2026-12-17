@@ -10,7 +10,8 @@ import { tetherHome } from '../core/paths.ts'
 import type { Profile } from '../core/profile.ts'
 import { DaemonExtensionHost } from '../daemon/ext-host.ts'
 import type { DaemonCheck, TraceSource } from '../daemon/ext-api.ts'
-import { DerivedAgentSet, type DerivedAgent } from './derived.ts'
+import { DerivedAgentSet, type DerivedAgent, type DerivedAgentsRead } from './derived.ts'
+import { setOriginalEdits } from './original-edits.ts'
 import { agentRegistry } from './registry.ts'
 
 /** What a process that is not tetherd reads from disk synchronously for its extensions: the settings tree and the profiles. */
@@ -60,21 +61,26 @@ export function contributedTraceSources(): ReadonlyArray<TraceSource> {
 }
 
 let derived: DerivedAgentSet | undefined
-let derivedSource: ((home: string) => DerivedAgent[]) | undefined
+let derivedSource: ((home: string) => DerivedAgentsRead) | undefined
 
 /** Where the lazy load reads the derived agents (the CLI: derived-load-sync.ts); none = they come only through syncDerivedAgents. */
-export function setDerivedAgentsSource(source: ((home: string) => DerivedAgent[]) | undefined): void { derivedSource = source }
+export function setDerivedAgentsSource(source: ((home: string) => DerivedAgentsRead) | undefined): void { derivedSource = source }
 
 /**
  * Registers the derived agents of the home (after the extensions' agents: the lists keep that order) and keeps them in step
- * with `agents`, when given (Electron main, right after it wrote the file); else they are read again from disk.
+ * with `agents`, when given (Electron main, right after it wrote the file); else they are read again from disk. The original
+ * agents' edits (`originals`, same file) go with them: this process finds each CLI by them (original-edits.ts).
  */
-export function syncDerivedAgents(agents?: readonly DerivedAgent[]): void {
+export function syncDerivedAgents(agents?: readonly DerivedAgent[], originals?: DerivedAgentsRead['originals']): void {
   // A list given before the first read: the lazy load (which reads the file) runs first, so it cannot undo this list after.
   if (agents) agentRegistry.names()
   derived ??= new DerivedAgentSet(agentRegistry)
-  if (agents) derived.apply(agents)
-  else if (derivedSource) derived.apply(derivedSource(tetherHome()))
+  if (agents) { derived.apply(agents); setOriginalEdits(originals) }
+  else if (derivedSource) {
+    const read = derivedSource(tetherHome())
+    derived.apply(read.agents)
+    setOriginalEdits(read.originals)
+  }
 }
 
 agentRegistry.setLoader(() => {

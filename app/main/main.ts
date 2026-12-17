@@ -32,10 +32,10 @@ import { readProfiles, writeProfiles } from '../../src/core/profile-sync.ts'
 import '../../src/agents/load-sync.ts'
 import { syncDerivedAgents } from '../../src/agents/load.ts'
 import { loadDerivedAgents, storeDerivedAgents } from '../../src/agents/derived-file.ts'
-import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, type DerivedAgentInput } from '../../src/agents/derived.ts'
+import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, upsertOriginalEdit, type DerivedAgentInput, type OriginalAgentEdit } from '../../src/agents/derived.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
 import type { ProfileInput } from '../../src/core/profile.ts'
-import type { ConnectionState, DerivedAgentDeleted, DerivedAgentSaved, DerivedAgentsList, ProfileDeleted, ProfileSaved, ProfilesList, RequestBody, SettingsFileState, SettingsList, SettingWriteResult } from '../shared/api.ts'
+import type { ConnectionState, DerivedAgentDeleted, DerivedAgentSaved, DerivedAgentsList, OriginalAgentSaved, ProfileDeleted, ProfileSaved, ProfilesList, RequestBody, SettingsFileState, SettingsList, SettingWriteResult } from '../shared/api.ts'
 import { NoteWatchers, writeTextAtomic } from './note-files.ts'
 import { applyThrottleSwitches, throttlingWanted } from './throttle.ts'
 import { migrateUserFiles, SettingsStore } from './settings-store.ts'
@@ -1381,26 +1381,27 @@ ipcMain.handle('profiles:delete', async (_e, profileId: string): Promise<Profile
 // tetherd is away) and asks tetherd to read it now, so the new agent is there when the next request names it.
 
 // At start, before the window asks: main's own registry knows them for what it validates while tetherd is away.
-void loadDerivedAgents(home).then((r) => syncDerivedAgents(r.agents), () => {})
+void loadDerivedAgents(home).then((r) => syncDerivedAgents(r.agents, r.originals), () => {})
 
-async function derivedAgentsChanged(agents: Parameters<typeof syncDerivedAgents>[0]): Promise<void> {
-  syncDerivedAgents(agents)
+async function derivedAgentsChanged(agents: Parameters<typeof syncDerivedAgents>[0], originals: Parameters<typeof syncDerivedAgents>[1]): Promise<void> {
+  syncDerivedAgents(agents, originals)
   if (daemon) await request({ t: 'agents-reload' }).catch(() => { /* its watcher reads the file a moment later */ })
 }
 
 ipcMain.handle('derived-agents:list', async (): Promise<DerivedAgentsList> => {
   const r = await loadDerivedAgents(home)
-  syncDerivedAgents(r.agents)
-  return { agents: r.agents, ...(r.problem ? { problem: r.problem } : {}) }
+  syncDerivedAgents(r.agents, r.originals)
+  return { agents: r.agents, ...(r.originals ? { originals: r.originals } : {}), ...(r.problem ? { problem: r.problem } : {}) }
 })
 
 ipcMain.handle('derived-agents:save', async (_e, input: DerivedAgentInput): Promise<DerivedAgentSaved> => {
   try {
-    const current = (await loadDerivedAgents(home)).agents
+    const file = await loadDerivedAgents(home)
+    const current = file.agents
     const own = new Set(current.map((a) => a.id))
     const r = upsertDerivedAgent(current, input, agentRegistry.names().filter((n) => !own.has(n)))
-    await storeDerivedAgents(home, r.agents)
-    await derivedAgentsChanged(r.agents)
+    await storeDerivedAgents(home, r.agents, file.originals)
+    await derivedAgentsChanged(r.agents, file.originals)
     return { ok: true, agent: r.agent }
   } catch (e) {
     return { ok: false, message: e instanceof DerivedAgentError || e instanceof Error ? e.message : String(e) }
@@ -1409,10 +1410,28 @@ ipcMain.handle('derived-agents:save', async (_e, input: DerivedAgentInput): Prom
 
 ipcMain.handle('derived-agents:delete', async (_e, id: string): Promise<DerivedAgentDeleted> => {
   try {
-    const agents = removeDerivedAgent((await loadDerivedAgents(home)).agents, id)
-    await storeDerivedAgents(home, agents)
-    await derivedAgentsChanged(agents)
+    const file = await loadDerivedAgents(home)
+    const agents = removeDerivedAgent(file.agents, id)
+    await storeDerivedAgents(home, agents, file.originals)
+    await derivedAgentsChanged(agents, file.originals)
     return { ok: true }
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) }
+  }
+})
+
+// An agent that comes with the tether (an extension's), edited in the same form: its edit goes beside the derived agents.
+ipcMain.handle('derived-agents:save-original', async (_e, input: OriginalAgentEdit): Promise<OriginalAgentSaved> => {
+  try {
+    const file = await loadDerivedAgents(home)
+    const known = agentRegistry.get(input.id)
+    // A blank edit (back to the agent as it comes) is taken even when the agent's extension is off now.
+    const blank = !(['name', 'icon', 'command', 'configDir'] as const).some((k) => input[k]?.trim())
+    if (!blank && (!known || known.derived || file.agents.some((a) => a.id === input.id))) throw new DerivedAgentError(`agente original não encontrado: ${input.id}`)
+    const r = upsertOriginalEdit(file.originals ?? [], input, file.agents)
+    await storeDerivedAgents(home, file.agents, r.originals)
+    await derivedAgentsChanged(file.agents, r.originals)
+    return r.edit ? { ok: true, edit: r.edit } : { ok: true }
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : String(e) }
   }

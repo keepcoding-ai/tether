@@ -4,4 +4,4 @@
 import { readDerivedAgents } from './derived-sync.ts'
 import { setDerivedAgentsSource } from './load.ts'
 
-setDerivedAgentsSource((home) => readDerivedAgents(home).agents)
+setDerivedAgentsSource((home) => readDerivedAgents(home))

@@ -27,9 +27,11 @@ export interface ClaudeLikeSpec {
   /**
    * The config folder: `env` when set (the slot's profile env first), else `dir` under the home folder. `path`, when given, is
    * a fixed folder that wins over both for the tether's own lookups (transcripts, title): a derived agent whose command sets
-   * the CLI's config folder itself (src/agents/derived.ts). It never reaches the launched process.
+   * the CLI's config folder itself (src/agents/derived.ts). It never reaches the launched process. `chosen` is the folder the
+   * person set for an original agent in the profile manager (src/agents/original-edits.ts): the launch puts it in `env` when
+   * the profile does not set that variable, and the lookups read it after the slot's own variable.
    */
-  configDir: { env: string; dir: string; path?: string }
+  configDir: { env: string; dir: string; path?: string; chosen?: () => string | undefined }
   /** The project's own settings folder (`.claude`): the status line chains the user's own command from there. */
   projectDirName: string
   /** CLAUDE* variables that survive the strip (a fork's provider settings); absent = every CLAUDE* goes. */
@@ -228,6 +230,8 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1' // a variable name, not a secret: secret-guard:allow
     // The profile's env goes on AFTER the CLAUDE* strip: an explicit config dir (a second account) must reach the CLI.
     Object.assign(env, profile?.env ?? {})
+    const chosen = spec.configDir.chosen?.()
+    if (chosen && !env[spec.configDir.env]) env[spec.configDir.env] = chosen
     env[ENV_SLOT] = slot.slotId
     env[ENV_AGENT] = spec.name
     env[ENV_HOME] = home
@@ -246,9 +250,9 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
 
 // ---- reading the CLI's files ----
 
-/** A fixed `path` first; then the slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>` (`dir` itself when absolute). */
+/** A fixed `path` first; then the slot's config variable (its profile env), the folder the person chose, ours; the default is `<home>/<dir>` (`dir` itself when absolute). */
 export function configDirOf(dir: ClaudeLikeSpec['configDir'], opts?: LookupOptions): string {
-  return dir.path || opts?.env?.[dir.env] || process.env[dir.env] || (isAbsolute(dir.dir) ? dir.dir : join(homedir(), dir.dir))
+  return dir.path || opts?.env?.[dir.env] || dir.chosen?.() || process.env[dir.env] || (isAbsolute(dir.dir) ? dir.dir : join(homedir(), dir.dir))
 }
 
 /** Claude's project folder name for a cwd: every non-alphanumeric character becomes '-'. */

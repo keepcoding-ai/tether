@@ -1,5 +1,6 @@
 // The data of a derived agent (src/agents/derived.ts, issue #85): its shape in <home>/agents.json, the checks and the edits on
-// the list. Pure and free of node: the renderer imports it too.
+// the list. Pure and free of node: the renderer imports it too. The same file keeps the edits of the agents that come with the
+// tether (`originals`): the same fields, each one optional, laid over the extension's agent (src/agents/original-edits.ts).
 import { AGENT_NAME_RE } from './registry.ts'
 
 /** The agents another can be derived from. */
@@ -25,10 +26,30 @@ export interface DerivedAgent {
 /** What a client sends to create (no id) or edit (id) a derived agent. */
 export type DerivedAgentInput = Omit<DerivedAgent, 'id'> & { id?: string }
 
+/**
+ * An agent that comes with the tether (an extension's: claude, codex…) as the person edited it: a derived agent's fields, each
+ * one optional; an absent field is the agent's own. `command` runs in place of the executable the tether would find on PATH.
+ */
+export interface OriginalAgentEdit {
+  /** The agent's name, as the extension registers it. */
+  id: string
+  name?: string
+  icon?: string
+  color?: string
+  command?: string
+  /** Only for the agents another can be derived from (DERIVABLE_BASES): their config folder. */
+  configDir?: string
+}
+
 export interface DerivedAgentsFile {
   v: 1
   agents: DerivedAgent[]
+  /** Absent when no original agent was edited. */
+  originals?: OriginalAgentEdit[]
 }
+
+/** The agents whose executable the tether finds by another way (the hands engine): their command cannot be edited. */
+export const FIXED_COMMAND_AGENTS: readonly string[] = ['hands', 'claude-soul']
 
 export const DERIVED_AGENTS_FILE = 'agents.json'
 /** An icon the person sends is kept inline in the file: this caps it. */
@@ -62,8 +83,22 @@ export function isDerivedAgent(x: unknown): x is DerivedAgent {
   return true
 }
 
+/** Shape check of one original agent's edit (validateOriginalEdit judges the content). */
+export function isOriginalEdit(x: unknown): x is OriginalAgentEdit {
+  if (!isObject(x)) return false
+  if (typeof x.id !== 'string' || !AGENT_NAME_RE.test(x.id) || x.id === 'shell') return false
+  return (['name', 'icon', 'color', 'command', 'configDir'] as const).every((k) => x[k] === undefined || typeof x[k] === 'string')
+}
+
+/** The file read: `originals` only when some original agent was edited. */
+export interface DerivedAgentsRead {
+  agents: DerivedAgent[]
+  originals?: OriginalAgentEdit[]
+  problem?: string
+}
+
 /** The file's text (undefined: no file) as the list of agents; a malformed file or entry is skipped, never thrown. */
-export function parseDerivedAgents(text: string | undefined): { agents: DerivedAgent[]; problem?: string } {
+export function parseDerivedAgents(text: string | undefined): DerivedAgentsRead {
   if (text === undefined || !text.trim()) return { agents: [] }
   let parsed: unknown
   try { parsed = JSON.parse(text) } catch (e) { return { agents: [], problem: `${DERIVED_AGENTS_FILE}: JSON inválido (${(e as Error).message})` } }
@@ -76,11 +111,20 @@ export function parseDerivedAgents(text: string | undefined): { agents: DerivedA
     seen.add(entry.id)
     agents.push(entry)
   }
-  return skipped ? { agents, problem: `${DERIVED_AGENTS_FILE}: ${skipped} agente(s) malformado(s) ignorado(s)` } : { agents }
+  const originals: OriginalAgentEdit[] = []
+  const edited = new Set<string>()
+  for (const entry of Array.isArray(parsed.originals) ? parsed.originals : []) {
+    if (!isOriginalEdit(entry) || edited.has(entry.id)) { skipped++; continue }
+    edited.add(entry.id)
+    originals.push(entry)
+  }
+  const out: DerivedAgentsRead = originals.length ? { agents, originals } : { agents }
+  if (skipped) out.problem = `${DERIVED_AGENTS_FILE}: ${skipped} agente(s) malformado(s) ignorado(s)`
+  return out
 }
 
-export function derivedAgentsText(agents: DerivedAgent[]): string {
-  const file: DerivedAgentsFile = { v: 1, agents }
+export function derivedAgentsText(agents: DerivedAgent[], originals: readonly OriginalAgentEdit[] = []): string {
+  const file: DerivedAgentsFile = { v: 1, agents, ...(originals.length ? { originals: [...originals] } : {}) }
   return JSON.stringify(file, null, 2) + '\n'
 }
 
@@ -90,11 +134,34 @@ export function validateDerivedAgent(d: DerivedAgentInput): string[] {
   if (typeof d.name !== 'string' || !d.name.trim()) errors.push('o agente precisa de um nome')
   if (!isDerivableBase(d.base)) errors.push(`só dá para derivar de ${DERIVABLE_BASES.join(', ')}`)
   if (typeof d.command !== 'string' || !d.command.trim()) errors.push('o comando é obrigatório: o executável que roda no lugar do agente base')
-  if (typeof d.icon !== 'string' || !(ICON_NAME_RE.test(d.icon) || ICON_DATA_RE.test(d.icon))) errors.push('ícone inválido: escolha um da grade ou envie um SVG ou PNG')
-  else if (d.icon.length > MAX_ICON_DATA) errors.push(`o ícone enviado é grande demais (até ${MAX_ICON_DATA / 1024} KB)`)
+  if (d.icon === undefined) errors.push(ICON_INVALID)
+  errors.push(...lookProblems(d))
+  if (d.id !== undefined && (typeof d.id !== 'string' || !AGENT_NAME_RE.test(d.id) || d.id === 'shell')) errors.push(`id inválido: ${JSON.stringify(d.id)}`)
+  return errors
+}
+
+const ICON_INVALID = 'ícone inválido: escolha um da grade ou envie um SVG ou PNG'
+
+/** The checks a derived agent and an original's edit share: icon (when given), colour, config folder. */
+function lookProblems(d: { icon?: unknown; color?: unknown; configDir?: unknown }): string[] {
+  const errors: string[] = []
+  if (typeof d.icon === 'string' && !(ICON_NAME_RE.test(d.icon) || ICON_DATA_RE.test(d.icon))) errors.push(ICON_INVALID)
+  else if (typeof d.icon === 'string' && d.icon.length > MAX_ICON_DATA) errors.push(`o ícone enviado é grande demais (até ${MAX_ICON_DATA / 1024} KB)`)
+  else if (d.icon !== undefined && typeof d.icon !== 'string') errors.push(ICON_INVALID)
   if (d.color !== undefined && (typeof d.color !== 'string' || !COLOR_RE.test(d.color))) errors.push('cor inválida (use #rrggbb)')
   if (d.configDir !== undefined && typeof d.configDir !== 'string') errors.push('a pasta de config precisa ser um texto')
-  if (d.id !== undefined && (typeof d.id !== 'string' || !AGENT_NAME_RE.test(d.id) || d.id === 'shell')) errors.push(`id inválido: ${JSON.stringify(d.id)}`)
+  return errors
+}
+
+/** Every problem of an original agent's edit, in Portuguese (empty = valid). Blank fields are fine: they mean the agent's own. */
+export function validateOriginalEdit(e: OriginalAgentEdit): string[] {
+  const errors: string[] = []
+  if (typeof e.id !== 'string' || !AGENT_NAME_RE.test(e.id) || e.id === 'shell') errors.push(`id inválido: ${JSON.stringify(e.id)}`)
+  if (e.name !== undefined && typeof e.name !== 'string') errors.push('o nome precisa ser um texto')
+  if (e.command !== undefined && typeof e.command !== 'string') errors.push('o comando precisa ser um texto')
+  else if (e.command?.trim() && FIXED_COMMAND_AGENTS.includes(e.id)) errors.push(`o comando de ${e.id} não se troca aqui: o Tether o acha pelo hands`)
+  errors.push(...lookProblems(e))
+  if (typeof e.configDir === 'string' && e.configDir.trim() && !isDerivableBase(e.id)) errors.push(`a pasta de config só se troca em ${DERIVABLE_BASES.join(', ')}`)
   return errors
 }
 
@@ -141,4 +208,33 @@ export function upsertDerivedAgent(agents: DerivedAgent[], input: DerivedAgentIn
 export function removeDerivedAgent(agents: DerivedAgent[], id: string): DerivedAgent[] {
   if (!agents.some((a) => a.id === id)) throw new DerivedAgentError(`agente derivado não encontrado: ${id}`)
   return agents.filter((a) => a.id !== id)
+}
+
+/** The edit without its blank fields; undefined when nothing is left (the agent as it comes). */
+export function normalizeOriginalEdit(e: OriginalAgentEdit): OriginalAgentEdit | undefined {
+  const out: OriginalAgentEdit = { id: e.id }
+  if (e.name?.trim()) out.name = e.name.trim()
+  if (e.icon) out.icon = e.icon
+  if (e.color && out.icon) out.color = e.color.toLowerCase()
+  if (e.command?.trim()) out.command = e.command.trim()
+  if (e.configDir?.trim()) out.configDir = e.configDir.trim()
+  return Object.keys(out).length > 1 ? out : undefined
+}
+
+/**
+ * Lays an edit over an original agent, in place of the one it had: an edit with every field blank removes it (back to the
+ * agent as it comes). Its name, when given, is unique among the derived agents and the other edits. Throws DerivedAgentError.
+ */
+export function upsertOriginalEdit(originals: OriginalAgentEdit[], input: OriginalAgentEdit, derived: readonly DerivedAgent[] = []): { originals: OriginalAgentEdit[]; edit?: OriginalAgentEdit } {
+  const errors = validateOriginalEdit(input)
+  if (errors.length) throw new DerivedAgentError(errors.join('\n'))
+  const edit = normalizeOriginalEdit(input)
+  const name = edit?.name?.toLowerCase()
+  const clash = name ? [...derived, ...originals.filter((o) => o.id !== input.id)].find((a) => a.name?.trim().toLowerCase() === name) : undefined
+  if (clash) throw new DerivedAgentError(`já existe um agente chamado "${clash.name}"`)
+  const rest = originals.filter((o) => o.id !== input.id)
+  if (!edit) return { originals: rest }
+  const at = originals.findIndex((o) => o.id === input.id)
+  const next = at < 0 ? [...rest, edit] : originals.map((o) => (o.id === input.id ? edit : o))
+  return { originals: next, edit }
 }

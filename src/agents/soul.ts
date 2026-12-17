@@ -33,6 +33,7 @@ import { exeLog } from '../core/exe.ts'
 import type { Executor } from '../exec/executor.ts'
 import { canonicalDir, slotEventsPath } from '../core/paths.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
+import { editedCommand } from './original-edits.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput, type TranscriptRef } from './types.ts'
 
 export const ENV_SOUL_CMD = 'TETHER_SOUL_CMD'
@@ -80,6 +81,8 @@ export function fromMsysPath(p: string): string {
  * which can take seconds), memoized there and revalidated by stat. See ops-agents.ts resolveSoulCommand.
  */
 export function resolveSoulCommand(env: Record<string, string | undefined> = process.env, exec: Executor = agentExecutor()): Promise<Command> {
+  const edited = editedCommand('soul')
+  if (edited) return Promise.resolve({ command: edited, args: [] })
   return exec.run('resolveSoul', [plainEnv(env)])
 }
 
@@ -90,6 +93,9 @@ export function resolveSoulCommand(env: Record<string, string | undefined> = pro
  * On macOS no copy exists (core/exe.ts: dyld refuses it) and the name goes through the shell (`exec -a`, see argv0Command).
  */
 export async function resolveSoulLaunch(home: string, exec: Executor = agentExecutor(), log: (msg: string) => void = exeLog(home, 'soul')): Promise<Command> {
+  // The command the person set for soul in the profile manager (original-edits.ts) runs as is: no lookup, no renamed node.
+  const edited = editedCommand('soul')
+  if (edited) return { command: edited, args: [] }
   const r = await exec.run('soulLaunch', [plainEnv(process.env), home])
   for (const line of r.logs) log(line)
   return r.command

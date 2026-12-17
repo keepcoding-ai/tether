@@ -4,6 +4,7 @@
 import { join } from 'node:path'
 import { FileSnapshot, type SnapshotIo } from '../core/file-snapshot.ts'
 import { DERIVED_AGENTS_FILE, DerivedAgentSet, parseDerivedAgents, type DerivedAgent } from './derived.ts'
+import { setOriginalEdits } from './original-edits.ts'
 import type { AgentRegistry } from './registry.ts'
 
 export class DerivedAgentStore {
@@ -17,6 +18,8 @@ export class DerivedAgentStore {
       decode: (text) => {
         const r = parseDerivedAgents(text)
         if (r.problem) log?.(r.problem)
+        // The original agents' edits: the next launch of each finds its CLI by them (original-edits.ts).
+        setOriginalEdits(r.originals)
         // A reload that read a new text: the registry follows it now (a decode runs only when the file changed).
         if (this.applying) this.set.apply(r.agents)
         return r.agents

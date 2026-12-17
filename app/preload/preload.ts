@@ -48,6 +48,7 @@ const api: TetherApi = {
   listDerivedAgents: () => ipcRenderer.invoke('derived-agents:list'),
   saveDerivedAgent: agent => ipcRenderer.invoke('derived-agents:save', agent),
   deleteDerivedAgent: id => ipcRenderer.invoke('derived-agents:delete', id),
+  saveOriginalAgent: edit => ipcRenderer.invoke('derived-agents:save-original', edit),
   command: cmd => ipcRenderer.send('tether:command', cmd),
   openExternal: url => ipcRenderer.send('shell:open-external', url),
   pendingTetherLink: () => ipcRenderer.invoke('tether-link:pending'),
