@@ -54,6 +54,10 @@ tabRows: () => ui.panes.tabMenuEntries(paneId),
 
 e deixe o `openMenu` mostrar `rows` quando vierem: `ui.menus.context(x, y, rows ?? <linhas>, opener, { menu, label, strip: false, preset: true })`. A barra passa a desenhar todo item que a pessoa fixar no ⋯, com o ícone e a ação da linha, e o Espiar aparece sem nada gravado. Se a barra nasce antes de a guia ser conhecida (antes do `init`), leia o `paneId` de forma preguiçosa e chame `bar.changed()` no `init` (como em `extensions/boards/renderer/board-pane.ts`).
 
+## Uma lista de valores
+
+Um menu que só escolhe um valor (as opções de um ajuste, como os chips do agente no Direto) não é uma superfície de ações: passe `{ menu, plain: true }` e as linhas saem como vieram, sem marcas, sem faixa de alfinetes e sem "Ações rápidas…". Com `above: true`, o `y` é a borda de cima de quem abriu e o menu abre para cima, deixando à vista o que está embaixo dele.
+
 ## Nunca
 
 - A barra resolver os alfinetes contra uma lista diferente da que o ⋯ mostra.
