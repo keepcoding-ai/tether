@@ -33,6 +33,7 @@ import { exeLog } from '../core/exe.ts'
 import type { Executor } from '../exec/executor.ts'
 import { canonicalDir, slotEventsPath } from '../core/paths.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
+import { editedCommand } from './original-edits.ts'
 import { skillsFor, type AgentSkills } from './skills.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput } from './types.ts'
 
@@ -90,7 +91,9 @@ function envWithoutUndefined(source: NodeJS.ProcessEnv): Record<string, string> 
 
 async function plan(input: PlanInput): Promise<LaunchPlan> {
   const { slot, home, resume, extraArgs, profile } = input
-  const base = await resolveHandsLaunch(home, input.exec ?? agentExecutor())
+  // A command the person set for the hands (original-edits.ts) runs in place of the tether's own hands.
+  const edited = editedCommand('hands')
+  const base = edited ? { command: edited, args: [] } : await resolveHandsLaunch(home, input.exec ?? agentExecutor())
   const env = withColorSupport(envWithoutUndefined(process.env))
   setHandsDefaults(env, home)
   Object.assign(env, profile?.env ?? {})

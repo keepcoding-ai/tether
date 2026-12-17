@@ -56,8 +56,8 @@ export interface DerivedAgentsFile {
   originals?: OriginalAgentEdit[]
 }
 
-/** The agents whose executable the tether finds by another way (the hands engine): their command cannot be edited. */
-export const FIXED_COMMAND_AGENTS: readonly string[] = ['hands', 'claude-soul']
+/** The agents whose executable the tether finds by another way (claude-soul runs the hands engine): their command cannot be edited. */
+export const FIXED_COMMAND_AGENTS: readonly string[] = ['claude-soul']
 
 export const DERIVED_AGENTS_FILE = 'agents.json'
 /** An icon the person sends is kept inline in the file: this caps it. */
