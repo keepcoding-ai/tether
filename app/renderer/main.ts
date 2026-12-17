@@ -7816,10 +7816,7 @@ function activateRendererExtensions(): void {
       ({ id: `ext:${manifest.id}:${menu?.menu ?? 'context'}`, label: menu?.label ?? `${manifest.displayName}: menu` })
     /** This extension's floating menu (`menus.context`, and a row's menu in its boxes). */
     const extContextMenu = (x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void => {
-      // `plain`: no surface, so the rows are drawn as given (no marks, no strip, no "Ações rápidas…").
-      const shown = showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu?.plain ? undefined : { ...extSurface(menu), ...(menu?.strip === false ? { strip: false } : {}), ...(menu?.preset ? { preset: true } : {}) })
-      // `above`: the menu's bottom just above `y` (the opener's top edge), kept inside the window.
-      if (shown && menu?.above) shown.element.style.top = `${Math.max(4, y - shown.element.getBoundingClientRect().height - 2)}px`
+      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, { ...extSurface(menu), ...(menu?.strip === false ? { strip: false } : {}), ...(menu?.preset ? { preset: true } : {}) })
     }
     /** The bar and the menu of a row in a box of this extension (`PickSpec.rowMenu`): its context menu, opened inside the box, on its surfaces. */
     const extRowMenus: PickRowMenus = { open: extContextMenu, surface: extSurface }
