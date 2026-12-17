@@ -1415,14 +1415,13 @@ export function createChannelViews(host: ChannelHost) {
       this.paintCard()
     }
 
-    /** The strip of the other one's settings under the box, once, when the conversation has them (the Direto). */
+    /** The pill of the other one's settings by the box, once, when the conversation has them (the Direto). */
     private mountControls(): void {
       if (this.ctlStrip || this.disposed) return
       const controls = host.pair?.controls?.(this.channelId)
       if (!controls) return
       this.ctlStrip = createControlsStrip({
         controls,
-        menu: (x, y, rows, opener, surface) => host.menu(x, y, rows, opener, surface),
         alert: text => this.composer.alert(text),
         visible: () => this.visible(),
       })

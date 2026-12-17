@@ -35,13 +35,15 @@ export interface PairCard { kind: string; title: string; text?: string; options:
 /**
  * One of the agent's settings the person changes from the conversation (its model, effort, mode, fast mode), as the agent
  * declares it (the daemon's `direct.controls`): a choice among `options`, or a toggle. `value`: what holds now (absent: not
- * known); `display`: how the value reads when the option's own label would not say it ("Opus 5.5").
+ * known); `display`: how the value reads when the option's own label would not say it ("Opus 5.5"). An option's `tone`
+ * colors it (`strong` green, `max` red); a toggle's `mark` is its sign in the summary while it is on ("⚡").
  */
 export interface PairControl {
   id: string
   label: string
   kind: 'choice' | 'toggle'
-  options?: Array<{ value: string; label: string }>
+  options?: Array<{ value: string; label: string; tone?: 'strong' | 'max' }>
+  mark?: string
   value?: string | boolean
   display?: string
 }

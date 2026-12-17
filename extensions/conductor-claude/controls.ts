@@ -14,18 +14,18 @@ import { ConductError, type AgentControl, type AgentControls, type ConductorCont
 import { modeOfFooter, panelOf, readClaudeText, type ClaudeMode, type ClaudePanel } from './screen.ts'
 
 export const MODEL_OPTIONS = [
-  { value: 'opus', label: 'Opus' },
+  { value: 'opus', label: 'Opus', tone: 'strong' },
   { value: 'sonnet', label: 'Sonnet' },
   { value: 'haiku', label: 'Haiku' },
-  { value: 'fable', label: 'Fable' },
+  { value: 'fable', label: 'Fable', tone: 'max' },
 ] as const
 
 export const EFFORT_OPTIONS = [
   { value: 'low', label: 'Baixo' },
   { value: 'medium', label: 'Médio' },
-  { value: 'high', label: 'Alto' },
-  { value: 'xhigh', label: 'Muito alto' },
-  { value: 'max', label: 'Máximo' },
+  { value: 'high', label: 'Alto', tone: 'strong' },
+  { value: 'xhigh', label: 'Muito alto', tone: 'strong' },
+  { value: 'max', label: 'Máximo', tone: 'max' },
 ] as const
 
 export const MODE_OPTIONS: readonly { value: ClaudeMode; label: string }[] = [
@@ -40,7 +40,7 @@ export const CLAUDE_CONTROLS: readonly AgentControl[] = [
   { id: 'model', label: 'Modelo', kind: 'choice', options: MODEL_OPTIONS },
   { id: 'effort', label: 'Esforço', kind: 'choice', options: EFFORT_OPTIONS },
   { id: 'mode', label: 'Modo', kind: 'choice', options: MODE_OPTIONS },
-  { id: 'fast', label: 'Rápido', kind: 'toggle' },
+  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡' },
 ]
 
 /** The model alias whose name the model's id or display name contains (case-insensitive); undefined when none does. */

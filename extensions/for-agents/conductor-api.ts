@@ -108,8 +108,13 @@ export interface LastAnswer { text: string; at: string; source: string; turn?: s
 /**
  * A setting of the agent the person changes from the chat (model, effort, mode, fast...): the conductor declares what its
  * agent has (`list`) and how to read and change it. `choice` picks one of `options`; `toggle` is on or off.
+ * An option's `tone` says how much it weighs, and the chat colors it: `strong` (a heavier model, a higher effort) or `max`
+ * (the heaviest). A toggle's `mark` is the short sign the chat's summary shows while it is on ("⚡"); without one, its label.
  */
-export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly { value: string; label: string }[] }
+export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly ControlOption[]; mark?: string }
+
+/** One value of a choice: what goes to the agent (`value`), how it reads (`label`) and, when it weighs, its `tone`. */
+export interface ControlOption { value: string; label: string; tone?: 'strong' | 'max' }
 
 /** A control as read now: `value` (an option's value, or a boolean for a toggle) and, when the agent names it better, `display` ("Opus 5.5"). */
 export interface ControlReading { value?: string | boolean; display?: string }

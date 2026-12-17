@@ -837,13 +837,13 @@ const CONTROL_REASONS: Readonly<Record<string, string>> = {
   newline: 'o comando não foi enviado',
 }
 
-/** The agent's settings by the box (agent-controls.ts): the strip, its chips and what a change that did not hold says. */
+/** The agent's settings by the box (agent-controls.ts): the pill, its card and what a change that did not hold says. */
 export const CONTROLS_TEXT = {
   strip: 'Ajustes do agente',
-  /** A chip whose value is not known: its name and a dash ("Modo —"). */
+  /** A setting whose value is not known: its name and a dash ("Modo —"). */
   unknown: (label: string): string => `${label} —`,
-  /** The chip's tooltip: what it is and what it holds. */
-  tip: (label: string, value: string): string => `${label}: ${value} · clique para mudar`,
+  /** The pill's tooltip: what holds now. */
+  tip: (summary: string): string => `${summary} · clique para mudar`,
   toggleTip: (label: string, on: boolean): string => `${label}: ${on ? 'ligado' : 'desligado'} · clique para ${on ? 'desligar' : 'ligar'}`,
   busy: 'Aplicando…',
   /**

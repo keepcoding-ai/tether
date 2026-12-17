@@ -133,8 +133,6 @@ export function placeholderOf(words: ReturnType<typeof sayWords>, s: { enabled: 
 /** The field's height: one line, and the most it grows to before it scrolls inside. */
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
-/** The keys of the box, as read in the line under it: the same in every conversation. */
-export const KEYS_HINT = 'Enter envia · Shift+Enter nova linha · \\+Enter nova linha'
 export const SAY_OFF_NOTE = 'A caixa de fala está desligada: ninguém ouve ainda. Chame um agente para falar.'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -213,7 +211,7 @@ export interface Composer {
   restore(d: BoxDraft): void
   /** The held speeches of the channel changed: the box's hint (Esc / empty Enter) shows while any waits. */
   pendingChanged(): void
-  /** The other one's settings (agent-controls.ts) at the left of the keys' line under the box; undefined takes them away. */
+  /** The other one's settings (agent-controls.ts) in the line under the box, at its left; undefined takes them away. */
   setSettings(strip: HTMLElement | undefined): void
   /** Says something on the box's error line (a setting that did not hold); undefined clears it. */
   alert(text: string | undefined): void
@@ -342,12 +340,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   error.setAttribute('role', 'alert')
   error.hidden = true
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
-  // The keys, always under the box (KEYS_HINT with the keys as keys).
-  const keys = el('div', 'ch-say-keys')
-  keys.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
-  // The line under the box: the other one's settings (when the conversation has them) at the left, then the keys.
+  // The line under the box: the other one's settings (when the conversation has them) at its left; empty and hidden otherwise.
+  // The one place where the settings stand: setSettings puts them here.
   const foot = el('div', 'ch-say-foot')
-  foot.append(keys)
+  foot.hidden = true
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
@@ -1129,10 +1125,9 @@ export function createComposer(opts: ComposerOptions): Composer {
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
     setSettings(strip) {
-      const had = foot.firstChild !== keys ? foot.firstChild : null
-      if (had === (strip ?? null)) return
-      if (had) (had as ChildNode).remove()
-      if (strip) foot.insertBefore(strip, keys)
+      if ((foot.firstChild ?? null) === (strip ?? null)) return
+      foot.replaceChildren(...(strip ? [strip] : []))
+      foot.hidden = strip === undefined
     },
     alert(text) {
       error.textContent = text ?? ''

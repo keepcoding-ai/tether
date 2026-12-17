@@ -1,35 +1,39 @@
-// The agent's settings by the box (extensions/channels/renderer/agent-controls.ts) on the stand-in page: the strip draws a chip
-// per setting the source declares and nothing without one, a choice opens the menu with its options and sets the one picked, a
-// toggle flips, a refusal goes to the box's error line, and the reads follow the lines (at most once per READ_EVERY, none out of
-// sight). Also the wiring: the Direto's source asks the daemon's `direct.controls`/`direct.control`, and the pair host hands the
-// source's controls to the view.
+// The agent's settings by the box (extensions/channels/renderer/agent-controls.ts) on the stand-in page: one pill sums them up
+// (the declared tones colored, a toggle only while on, an unknown value as the name with a dash) and nothing without them; a
+// click opens the card with every setting in the declared order (segmented or list by the rule), a choice sets the one picked
+// and the card stays, a toggle flips, a refusal shows in the card and on the box's error line, Esc and a click outside close
+// it, and the reads follow the lines (at most once per READ_EVERY, none out of sight). Also the wiring: the Direto's source
+// asks the daemon's `direct.controls`/`direct.control`, and the pair host hands the source's controls to the view.
 import assert from 'node:assert/strict'
 import { before, describe, test } from 'node:test'
-import type { ContextMenuEntry, ContextMenuItem } from '../../app/renderer/ext-api.ts'
 import type * as Strip from '../../extensions/channels/renderer/agent-controls.ts'
 import type { PairControl, PairControlResult, PairControls, PairSource } from '../../extensions/channels/renderer/pair.ts'
 import { pairHost, type PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
 import { directSource } from '../../extensions/for-agents/renderer/direct-source.ts'
-import { type FakeElement, loadView } from './support/channel-dom.ts'
+import { CLAUDE_CONTROLS } from '../../extensions/conductor-claude/controls.ts'
+import { type FakeElement, loadView, page } from './support/channel-dom.ts'
 
 let M: typeof Strip
 before(async () => { M = await loadView<typeof Strip>('extensions/channels/renderer/agent-controls.ts') })
 
+const MODES = [
+  { value: 'default', label: 'Perguntar' }, { value: 'acceptEdits', label: 'Aceitar edições' }, { value: 'plan', label: 'Planejar' },
+  { value: 'auto', label: 'Automático' }, { value: 'bypassPermissions', label: 'Sem permissões' },
+]
 const CLAUDE: PairControl[] = [
-  { id: 'model', label: 'Modelo', kind: 'choice', options: [{ value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }], value: 'opus', display: 'Opus 5.5' },
-  { id: 'effort', label: 'Esforço', kind: 'choice', options: [{ value: 'low', label: 'Baixo' }, { value: 'high', label: 'Alto' }], value: 'high' },
-  { id: 'mode', label: 'Modo', kind: 'choice', options: [{ value: 'default', label: 'Padrão' }, { value: 'plan', label: 'Plano' }] },
-  { id: 'fast', label: 'Rápido', kind: 'toggle', value: false },
+  { id: 'model', label: 'Modelo', kind: 'choice', options: [{ value: 'opus', label: 'Opus', tone: 'strong' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'fable', label: 'Fable', tone: 'max' }], value: 'opus', display: 'Opus 5.5' },
+  { id: 'effort', label: 'Esforço', kind: 'choice', options: [{ value: 'low', label: 'Baixo' }, { value: 'high', label: 'Alto', tone: 'strong' }, { value: 'xhigh', label: 'Muito alto', tone: 'strong' }, { value: 'max', label: 'Máximo', tone: 'max' }], value: 'max' },
+  { id: 'mode', label: 'Modo', kind: 'choice', options: MODES, value: 'auto' },
+  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', value: false },
 ]
 
 function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?: boolean } = {}) {
   let list = structuredClone(o.controls ?? CLAUDE)
   const sets: Array<[string, string | boolean]> = []
   let reads = 0
-  const menus: ContextMenuEntry[][] = []
-  const surfaces: unknown[] = []
   const alerts: Array<string | undefined> = []
   const timers = new Map<number, { fn: () => void; at: number }>()
+  const docListeners = new Set<(ev: Event) => void>()
   let now = 10_000
   let seq = 0
   const state = { visible: o.visible ?? true, answer: o.answer ?? { state: 'applied' } as PairControlResult }
@@ -39,14 +43,16 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   }
   const strip = M.createControlsStrip({
     controls,
-    menu: (_x, _y, rows, _opener, surface) => { menus.push(rows); surfaces.push(surface) },
     alert: t => { alerts.push(t) },
     visible: () => state.visible,
     clock: { now: () => now, set: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq }, clear: h => { timers.delete(h as number) } },
+    doc: { addEventListener: (_t, fn) => { docListeners.add(fn) }, removeEventListener: (_t, fn) => { docListeners.delete(fn) } },
   })
+  const root = strip.element as unknown as FakeElement
+  page.body.append(root)
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, menus, surfaces, alerts, state, timers,
+    strip, sets, alerts, state, timers, docListeners, root,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -56,54 +62,119 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
       await settle()
     },
     settle,
-    chip: (id: string) => (strip.element as unknown as FakeElement).querySelector(`[data-control="${id}"]`)!,
+    pill: () => root.querySelector('.ch-ctl-pill')!,
+    card: () => root.querySelector('.ch-ctl-card')!,
+    option: (id: string, value: string) => root.querySelectorAll(`.ch-ctl-card [data-control="${id}"]`).find(b => b.dataset.value === value)!,
+    toggle: (id: string) => root.querySelector(`.ch-ctl-tog[data-control="${id}"]`)!,
   }
 }
 
-describe('channels: the agent\'s settings by the box', () => {
-  test('a chip per setting, reading its value: the display, the option\'s label, the name with a dash, a toggle\'s name dim when off', async () => {
+describe('channels: the agent\'s settings in one pill', () => {
+  test('the pill: the first choice as named, the next in lower case, the toggle only while on by its mark; the tones declared', async () => {
     const r = rig()
     await r.strip.read()
     const s = r.strip.snapshot()
     assert.equal(s.hidden, false)
-    assert.deepEqual(s.chips.map(c => [c.id, c.text, c.off]), [['model', 'Opus 5.5', false], ['effort', 'Alto', false], ['mode', 'Modo —', false], ['fast', 'Rápido', true]])
-    assert.equal(r.chip('fast').classList.contains('off'), true)
-    assert.equal(r.chip('fast').getAttribute('aria-pressed'), 'false')
-    assert.match((r.chip('effort') as unknown as { title: string }).title, /Esforço: Alto/)
+    assert.equal(s.pill, 'Opus 5.5 · máximo · automático')
+    const words = r.pill().querySelectorAll('.ch-ctl-w')
+    assert.deepEqual(words.map(w => [w.textContent, w.classList.contains('tone-strong') ? 'strong' : w.classList.contains('tone-max') ? 'max' : '']),
+      [['Opus 5.5', 'strong'], ['máximo', 'max'], ['automático', '']])
+    assert.ok(r.pill().querySelector('.ch-ctl-caret'), 'a small caret')
+    r.declare(CLAUDE.map(c => (c.id === 'fast' ? { ...c, value: true } : c.id === 'effort' ? { ...c, value: 'low' } : c)))
+    await r.strip.read()
+    assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · baixo · automático · ⚡')
+    assert.equal(r.pill().querySelectorAll('.ch-ctl-w')[1]!.className, 'ch-ctl-w', 'a value without tone stays dim')
+  })
+
+  test('a value not known reads as the name with a dash, without a tone', async () => {
+    const r = rig({ controls: CLAUDE.map(c => (c.id === 'mode' || c.id === 'model' ? { ...c, value: undefined, display: undefined } : c)) as PairControl[] })
+    await r.strip.read()
+    assert.equal(r.strip.snapshot().pill, 'Modelo — · máximo · Modo —')
+    assert.equal(r.pill().querySelectorAll('.ch-ctl-w')[0]!.className, 'ch-ctl-w')
   })
 
   test('an agent that declares nothing draws nothing', async () => {
     const r = rig({ controls: [] })
     await r.strip.read()
     assert.equal(r.strip.snapshot().hidden, true)
-    assert.equal((r.strip.element as unknown as FakeElement).childElementCount, 0)
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, false, 'nothing to open')
   })
 
-  test('a choice opens the menu with its options, the current one checked; picking one sets it, then reads again now and a moment later', async () => {
+  test('segmented when at most 5 options of at most 10 characters, else a list; a toggle is a switch', () => {
+    assert.equal(M.layoutOf(CLAUDE[0]!), 'segmented')
+    assert.equal(M.layoutOf(CLAUDE[1]!), 'segmented', '"Muito alto" fits')
+    assert.equal(M.layoutOf(CLAUDE[2]!), 'list', '"Aceitar edições" does not')
+    assert.equal(M.layoutOf(CLAUDE[3]!), 'toggle')
+    const six = { id: 'x', label: 'X', kind: 'choice', options: ['a', 'b', 'c', 'd', 'e', 'f'].map(v => ({ value: v, label: v })) } as PairControl
+    assert.equal(M.layoutOf(six), 'list', 'six options')
+  })
+
+  test('the card: every setting in the declared order, segmented or list, the current one marked and toned, the toggle last', async () => {
     const r = rig()
     await r.strip.read()
-    r.chip('effort').click()
-    const rows = r.menus.at(-1)! as ContextMenuItem[]
-    assert.deepEqual(rows.map(x => [x.id, x.label, x.checked === true, x.dynamic === true]), [
-      ['channels.agent-control:effort:low', 'Baixo', false, true], ['channels.agent-control:effort:high', 'Alto', true, true],
-    ])
-    const readsBefore = r.reads
-    rows[0]!.run()
-    assert.equal(r.strip.snapshot().chips.find(c => c.id === 'effort')!.busy, true, 'busy while it applies')
+    assert.equal(r.card().hidden, true, 'closed at first')
+    assert.equal(r.card().childElementCount, 0, 'and not drawn')
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, true)
+    assert.equal(r.card().hidden, false)
+    assert.equal(r.pill().getAttribute('aria-expanded'), 'true')
+    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-h').map(h => h.textContent), ['Modelo', 'Esforço', 'Modo'])
+    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-seg').map(g => g.dataset.control), ['model', 'effort'])
+    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-list').map(g => g.dataset.control), ['mode'])
+    const max = r.option('effort', 'max')
+    assert.ok(max.classList.contains('on') && max.classList.contains('tone-max'))
+    assert.equal(max.getAttribute('aria-checked'), 'true')
+    assert.equal(r.option('mode', 'auto').querySelector('.ch-ctl-k')!.textContent, '✓')
+    assert.equal(r.option('mode', 'plan').querySelector('.ch-ctl-k')!.textContent, '')
+    assert.equal(r.toggle('fast').textContent, '⚡ Rápido')
+    assert.equal(r.toggle('fast').getAttribute('aria-checked'), 'false')
+    assert.equal(page.activeElement, r.option('model', 'opus'), 'the focus goes into the card, on the current model')
+  })
+
+  test('a choice sets the one picked and the card stays open; the same one again sets nothing; reads now and a moment later', async () => {
+    const r = rig()
+    await r.strip.read()
+    r.pill().click()
+    r.option('effort', 'max').click()
+    await r.settle()
+    assert.deepEqual(r.sets, [], 'the current one: nothing')
+    const before = r.reads
+    r.option('effort', 'low').click()
+    assert.deepEqual(r.strip.snapshot().busy, ['effort'], 'busy while it applies')
+    assert.equal(r.card().querySelector('.ch-ctl-seg[data-control="effort"]')!.classList.contains('busy'), true)
     await r.settle()
     assert.deepEqual(r.sets, [['effort', 'low']])
-    assert.equal(r.reads, readsBefore + 1, 'read right after')
+    assert.equal(r.strip.snapshot().open, true, 'still open: several can be changed')
+    assert.equal(r.reads, before + 1, 'read right after')
     await r.advance(M.READ_LATE)
-    assert.equal(r.reads, readsBefore + 2, 'and again a moment later')
+    assert.equal(r.reads, before + 2, 'and again a moment later')
     assert.deepEqual(r.alerts, [undefined])
+    r.option('mode', 'plan').click()
+    await r.settle()
+    assert.deepEqual(r.sets.at(-1), ['mode', 'plan'], 'a list row sets too')
   })
 
-  test('the menu is a plain list of the values, opened upward from the chip (no pins, no quick actions)', async () => {
+  test('a toggle flips, and the card stays open', async () => {
     const r = rig()
     await r.strip.read()
-    r.chip('model').click()
-    assert.deepEqual(r.surfaces, [{ menu: 'agent-control', plain: true, above: true }])
-    assert.equal(r.surfaces[0], M.CONTROL_MENU)
+    r.pill().click()
+    r.toggle('fast').click()
+    await r.settle()
+    assert.deepEqual(r.sets, [['fast', true]])
+    assert.equal(r.strip.snapshot().open, true)
+  })
+
+  test('a change that did not hold shows in the card and on the box\'s error line', async () => {
+    const r = rig({ answer: { state: 'refused', reason: 'em plano não dá' } })
+    await r.strip.read()
+    r.pill().click()
+    r.option('mode', 'plan').click()
+    await r.settle()
+    assert.equal(r.alerts.at(-1), 'Modo: o agente recusou (em plano não dá).')
+    assert.equal(r.card().querySelector('.ch-ctl-err')!.textContent, 'Modo: o agente recusou (em plano não dá).')
+    assert.equal(r.strip.snapshot().refusal, 'Modo: o agente recusou (em plano não dá).')
+    assert.deepEqual(r.strip.snapshot().busy, [])
   })
 
   test('every change that did not hold reads as words, with or without a reason, a code in Portuguese', () => {
@@ -118,40 +189,36 @@ describe('channels: the agent\'s settings by the box', () => {
     assert.equal(M.refusalOf(c, { state: 'failed' }), 'Rápido: não foi possível mudar.')
   })
 
-  test('picking the option that already holds sets nothing', async () => {
+  test('Esc closes the card and gives the focus back to the pill; the outside listener lives only while it is open', async () => {
     const r = rig()
     await r.strip.read()
-    r.chip('effort').click()
-    ;(r.menus.at(-1)![1] as ContextMenuItem).run()
-    await r.settle()
-    assert.deepEqual(r.sets, [])
+    assert.equal(r.docListeners.size, 0)
+    r.pill().click()
+    assert.equal(r.docListeners.size, 1)
+    let stopped = false
+    r.option('model', 'opus').fire('keydown', { key: 'Escape', stopPropagation() { stopped = true } })
+    assert.equal(r.strip.snapshot().open, false)
+    assert.equal(r.card().hidden, true)
+    assert.equal(stopped, true, 'the box does not also take the Esc')
+    assert.equal(page.activeElement, r.pill())
+    assert.equal(r.docListeners.size, 0)
   })
 
-  test('a toggle flips on click', async () => {
+  test('a click outside closes the card; one inside does not; the pill again closes it', async () => {
     const r = rig()
     await r.strip.read()
-    r.chip('fast').click()
-    await r.settle()
-    assert.deepEqual(r.sets, [['fast', true]])
-    assert.equal(r.menus.length, 0, 'no menu for a toggle')
+    r.pill().click()
+    for (const fn of r.docListeners) fn({ target: r.option('mode', 'plan') } as unknown as Event)
+    assert.equal(r.strip.snapshot().open, true)
+    for (const fn of [...r.docListeners]) fn({ target: page.body } as unknown as Event)
+    assert.equal(r.strip.snapshot().open, false)
+    r.pill().click()
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, false)
+    assert.equal(r.docListeners.size, 0)
   })
 
-  test('a change that did not hold says why on the box\'s error line', async () => {
-    const r = rig({ answer: { state: 'refused', reason: 'em plano não dá' } })
-    await r.strip.read()
-    r.chip('mode').click()
-    ;(r.menus.at(-1)![1] as ContextMenuItem).run()
-    await r.settle()
-    assert.equal(r.alerts.at(-1), 'Modo: o agente recusou (em plano não dá).')
-    assert.equal(r.strip.snapshot().chips.find(c => c.id === 'mode')!.busy, false)
-    const u = rig({ answer: { state: 'unavailable' } })
-    await u.strip.read()
-    u.chip('fast').click()
-    await u.settle()
-    assert.equal(u.alerts.at(-1), 'Rápido: indisponível agora.')
-  })
-
-  test('lines read again at most once per READ_EVERY; out of sight they only mark the strip stale', async () => {
+  test('lines read again at most once per READ_EVERY; out of sight they only mark the pill stale', async () => {
     const r = rig()
     await r.strip.read()
     const n = r.reads
@@ -169,30 +236,38 @@ describe('channels: the agent\'s settings by the box', () => {
     assert.equal(r.strip.snapshot().stale, true)
     assert.equal(r.timers.size, 0, 'no timer out of sight')
     r.state.visible = true
-    ;(r.strip.element as unknown as FakeElement).fire('pointerenter')
+    r.root.fire('pointerenter')
     await r.settle()
-    assert.equal(r.reads, n + 2, 'the pointer over a stale strip reads')
+    assert.equal(r.reads, n + 2, 'the pointer over a stale pill reads')
   })
 
-  test('a newer read wins, and the strip drawn from it follows what the agent declares', async () => {
+  test('a newer read wins, and the pill follows what the agent declares', async () => {
     const r = rig()
     await r.strip.read()
     r.declare([CLAUDE[0]!])
     await r.strip.read()
-    assert.deepEqual(r.strip.snapshot().chips.map(c => c.id), ['model'])
+    assert.equal(r.strip.snapshot().pill, 'Opus 5.5')
   })
 
-  test('dispose lets the timers go and reads nothing after', async () => {
+  test('dispose lets the timers and the outside listener go and reads nothing after', async () => {
     const r = rig()
     await r.strip.read()
-    r.chip('fast').click()
+    r.pill().click()
+    r.toggle('fast').click()
     await r.settle()
     r.strip.linesArrived()
     r.strip.dispose()
     assert.equal(r.timers.size, 0)
+    assert.equal(r.docListeners.size, 0)
     const n = r.reads
     await r.strip.read()
     assert.equal(r.reads, n)
+  })
+
+  test('Claude declares the tones and the mark: opus and high/xhigh strong, fable and max max, fast by ⚡', () => {
+    const tones = Object.fromEntries(CLAUDE_CONTROLS.filter(c => c.options).map(c => [c.id, Object.fromEntries(c.options!.filter(o => o.tone).map(o => [o.value, o.tone]))]))
+    assert.deepEqual(tones, { model: { opus: 'strong', fable: 'max' }, effort: { high: 'strong', xhigh: 'strong', max: 'max' }, mode: {} })
+    assert.equal(CLAUDE_CONTROLS.find(c => c.id === 'fast')!.mark, '⚡')
   })
 })
 

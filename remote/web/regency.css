@@ -393,7 +393,7 @@ button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset
 .rr .rg[data-tier="mobile"] .ch-field { min-height: 37px; max-height: 26vh; font-size: 13.5px; }
 .rr .rg[data-tier="mobile"] :is(.ch-send, .ch-pollbtn) { height: 37px; min-width: 37px; }
 .rr .rg[data-tier="mobile"] .ch-dsel { height: 30px; }
-.rr .rg[data-tier="mobile"] :is(.ch-say-hint, .ch-say-keys) { display: none; }
+.rr .rg[data-tier="mobile"] .ch-say-hint { display: none; }
 .rr .rg[data-tier="mobile"] .rr-out { max-height: 18vh; padding: 6px 9px 4px; }
 .rr .rg[data-tier="mobile"] .rr-out-b { min-height: 37px; }
 .rr .rg[data-tier="mobile"] .ch-pill { height: 33px; }
@@ -418,7 +418,7 @@ button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset
   .rr .ch-pane:not(.narrow) .ch-msg { padding-right: 40px; }
   .rr .ch-pane:not(.narrow) .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
   .rr .ch-hb { display: none !important; }
-  .rr :is(.ch-say-hint, .ch-say-keys) { display: none; }
+  .rr .ch-say-hint { display: none; }
 }
 
 /* TV: the box and the speeches are on the walk of the arrows; their ring is the walk's own. */

@@ -138,9 +138,7 @@ describe('one chat: the same box and the same list in every conversation', () =>
     for (const d of Object.values(drawn)) d.dispose()
   })
 
-  test('the keys are one line under the box, the same in every conversation', async () => {
-    const { KEYS_HINT } = await loadView<{ KEYS_HINT: string }>('extensions/channels/renderer/composer.ts')
-    assert.equal(KEYS_HINT, 'Enter envia · Shift+Enter nova linha · \\+Enter nova linha')
+  test('no keys hint under the box in any conversation; the line under it holds only the agent\'s settings, hidden without them', async () => {
     const drawn = {
       channel: await drawChannel(channelOf('c_1', 'obra'), 'tab'),
       embedded: await drawChannel(channelOf('c_2', 'obra'), 'embed'),
@@ -148,16 +146,12 @@ describe('one chat: the same box and the same list in every conversation', () =>
       direct: await drawDirect(),
     }
     for (const [name, d] of Object.entries(drawn)) {
-      const keys = d.box.querySelectorAll('.ch-say-keys')
-      assert.equal(keys.length, 1, `${name}: one line of keys`)
-      const line = keys[0]!
-      assert.equal(line.hidden, false, `${name}: shown`)
-      assert.equal(line.textContent, KEYS_HINT, `${name}: the same words`)
-      assert.deepEqual(line.querySelectorAll('kbd').map(k => k.textContent), ['Enter', 'Shift', 'Enter', '\\', 'Enter'], `${name}: the keys drawn as keys`)
+      assert.equal(d.box.querySelectorAll('.ch-say-keys').length, 0, `${name}: no keys line`)
+      assert.doesNotMatch(d.box.textContent, /Enter envia|nova linha/, `${name}: no keys words`)
       const kids = d.box.children
-      // The line under the box (.ch-say-foot) holds the keys, after the agent's settings where the conversation has them.
       const foot = kids[kids.indexOf(d.box.querySelector(':scope > .ch-say-in')!) + 1]!
-      assert.ok(foot.classList.contains('ch-say-foot') && line.parentElement === foot, `${name}: right under the box's line`)
+      assert.ok(foot.classList.contains('ch-say-foot'), `${name}: the line right under the box`)
+      assert.equal(foot.hidden, true, `${name}: empty and hidden without settings`)
     }
     for (const d of Object.values(drawn)) d.dispose()
   })
