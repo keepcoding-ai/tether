@@ -619,7 +619,12 @@ export function activateWith(
     noteHabit: (deskId, what) => api.desks.noteHabit(deskId, what),
     habits: (deskId) => api.desks.habitsOf(deskId),
     // Loaded when asked, as profilesOf: the registry loads the agents, which load the extensions (a cycle at import).
-    engines: async () => (await import('../../src/agents/registry.ts')).agentRegistry.names(),
+    // Only the engines the person sees (core/motor-shown.ts): a derived agent whose base is off is left out with it.
+    engines: async () => {
+      const [{ agentRegistry, registryMotors }, { isMotorShown }] = await Promise.all([import('../../src/agents/registry.ts'), import('../../src/core/motor-shown.ts')])
+      const on = registryMotors(agentRegistry)
+      return agentRegistry.names().filter((n) => isMotorShown(n, on))
+    },
     profiles: () => profilesOf(api.io, api.home),
     defaultFor: (engine) => api.profiles.defaultFor(engine),
     appFolders: () => appFoldersOf(api.io, api.home),
