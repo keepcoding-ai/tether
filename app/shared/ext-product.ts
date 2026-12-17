@@ -19,8 +19,8 @@ export const PRODUCT_EXTENSIONS: ProductExtensions = {
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',
   ],
   // Not here, so off until the person turns it on in Settings (extensions.enabled; a choice already written keeps winning): the
-  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul') and 'hands'
-  // (its program comes with the installer).
+  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul'), 'hands'
+  // (its program comes with the installer) and 'claude-soul' (needs an account and the hands; the client never sees it by default).
   companions: {
     'conductor-terminal': 'for-agents',
     'conductor-claude': 'for-agents',
@@ -29,7 +29,5 @@ export const PRODUCT_EXTENSIONS: ProductExtensions = {
     'conductor-hands': 'hands',
     // Follows the soul itself (and still needs for-agents, its `requires`): no soul conductor while the soul is off.
     'conductor-soul': 'soul',
-    // Uses the embedded hands and needs an account: follows the hands, off while the hands is off.
-    'claude-soul': 'hands',
   },
 }

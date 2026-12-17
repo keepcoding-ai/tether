@@ -1,5 +1,5 @@
 // Which motors the person sees (src/core/motor-shown.ts): with the product's extension list, a profiles.json holding profiles
-// of every motor shows only claude, codex and the shells; turning hands on brings hands and its companion claude-soul. The
+// of every motor shows only claude, codex and the shells; turning hands on brings hands only; claude-soul has no level and comes only when turned on itself. The
 // "on" comes from a real daemon extension host over a registry of its own, as the CLI and Electron main build theirs.
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -37,8 +37,12 @@ describe('motor shown: the product list decides which profiles the person sees',
     assert.deepEqual(shownWith([]), ['claude', 'codex', 'powershell', 'git-bash'])
   })
 
-  it('hands turned on: hands and claude-soul appear too', () => {
-    assert.deepEqual(shownWith(['hands']), ['claude', 'codex', 'hands', 'claude-soul', 'powershell', 'git-bash'])
+  it('hands turned on: hands appears, claude-soul does not', () => {
+    assert.deepEqual(shownWith(['hands']), ['claude', 'codex', 'hands', 'powershell', 'git-bash'])
+  })
+
+  it('hands and claude-soul both turned on: both appear', () => {
+    assert.deepEqual(shownWith(['hands', 'claude-soul']), ['claude', 'codex', 'hands', 'claude-soul', 'powershell', 'git-bash'])
   })
 
   it('the file is never rewritten by the filter', () => {

@@ -176,9 +176,9 @@ describe('wokenWith', () => {
 })
 
 describe('the real catalog', () => {
-  test('no choice: everything listed is on, boards, efforts, issues, regency and tether-dev are off', () => {
+  test('no choice: everything listed is on; the off-by-default and experimental ones are off, claude-soul among them', () => {
     const r = resolveExtensions(manifests, choices(), PRODUCT_EXTENSIONS)
-    assert.deepEqual([...r].filter(([, s]) => s.state !== 'on').map(([id, s]) => [id, s.state]).sort(), [['boards', 'off'], ['efforts', 'off'], ['issues', 'off'], ['regency', 'off'], ['tether-dev', 'off']])
+    assert.deepEqual([...r].filter(([, s]) => s.state !== 'on').map(([id, s]) => [id, s.state]).sort(), [['boards', 'off'], ['claude-soul', 'off'], ['codewhale', 'off'], ['conductor-hands', 'off'], ['conductor-soul', 'off'], ['efforts', 'off'], ['hands', 'off'], ['hermes', 'off'], ['issues', 'off'], ['omp', 'off'], ['openclaude', 'off'], ['openclaw', 'off'], ['opencode', 'off'], ['regency', 'off'], ['soul', 'off'], ['tether-dev', 'off']])
   })
 
   test('the answer does not depend on the host: each one finds its extensions in it, whatever the order of the catalog', () => {
