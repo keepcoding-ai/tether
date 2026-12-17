@@ -16,7 +16,7 @@ import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseS
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
 import { checkKill, describeAge, describeCapReason, describeUnconfirmed, ScreenProgress, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
-import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
+import { agentChoices, agentRegistry, isAgentName, withAgentLaunch } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
 import type { AgentAdapter, LaunchPlan } from '../agents/types.ts'
 import type { AgentName, Binding, RunInfo, SlotCreator, SlotMeta, SlotWant, TetherEvent } from '../core/event.ts'
@@ -2150,7 +2150,7 @@ class DaemonImpl implements Daemon {
     if (current && snapshotProfile(meta, current)) {
       this.saveMeta(meta)
     }
-    const profile = this.profileOf(meta, profiles).launch
+    const profile = withAgentLaunch(meta.agent, this.profileOf(meta, profiles).launch)
     let plan: LaunchPlan
     if (meta.agent === 'shell') plan = await shellAdapter.plan({ slot: meta, cwd: resume?.cwd, profile, exec: this.executor })
     else {

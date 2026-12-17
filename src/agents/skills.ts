@@ -163,8 +163,8 @@ export class SkillsCache {
   }
 }
 
-/** Flags go FIRST (right after the command's own leading args): a variadic option at the end (`--mcp-config`) would swallow them. */
-export function withLeadingArgs(plan: LaunchPlan, args: readonly string[], at = 0): LaunchPlan {
+/** Flags go FIRST (right after the command's own leading args, `plan.lead`): a variadic option at the end (`--mcp-config`) would swallow them. */
+export function withLeadingArgs(plan: LaunchPlan, args: readonly string[], at = plan.lead ?? 0): LaunchPlan {
   return { ...plan, args: [...plan.args.slice(0, at), ...args, ...plan.args.slice(at)] }
 }
 

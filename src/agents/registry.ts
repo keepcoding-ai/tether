@@ -7,7 +7,8 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { AgentName } from '../core/event.ts'
-import type { Profile } from '../core/profile.ts'
+import type { Profile, ProfileLaunch } from '../core/profile.ts'
+import { editedLaunch } from './original-edits.ts'
 import type { AttentionOptions } from '../daemon/attention.ts'
 import type { AgentSkills } from './skills.ts'
 import type { AgentAdapter, LaunchPlan } from './types.ts'
@@ -81,12 +82,29 @@ export interface AgentContribution {
    * An agent the person derived from another (src/agents/derived.ts): the parts keyed by agent name (the conductor, the context
    * gauge) treat it as `base`; `configDir`, when set, is where its sessions live (else the base's own folder).
    */
-  derived?: { base: string; configDir?: string }
+  derived?: { base: string; configDir?: string; args?: string[]; env?: Record<string, string> }
 }
 
 /** The agent whose conductor and context reader serve `name`: its base when it is a derived agent, else itself. */
 export function baseAgentOf(name: string): string {
   return agentRegistry.get(name)?.derived?.base ?? name
+}
+
+/**
+ * The launch profile with the agent's own args and env (agents.json: a derived agent's, or an original agent's edit) under
+ * it: the env first, so a profile's variable of the same name wins; the args first, counted in `lead` (the adapter decides
+ * where they go: right after the command for a Claude-like CLI). No args nor env of the agent's: the profile as it is.
+ */
+export function withAgentLaunch(agent: string, profile: ProfileLaunch | undefined): ProfileLaunch | undefined {
+  const d = agentRegistry.get(agent)?.derived
+  const own = d ? { args: d.args ?? [], env: d.env ?? {} } : editedLaunch(agent)
+  if (!own.args.length && !Object.keys(own.env).length) return profile
+  const env = { ...own.env, ...profile?.env }
+  return {
+    args: [...own.args, ...(profile?.args ?? [])],
+    ...(Object.keys(env).length ? { env } : {}),
+    ...(own.args.length ? { lead: own.args.length } : {}),
+  }
 }
 
 /**

@@ -16,6 +16,11 @@ export interface LaunchPlan {
   env: Record<string, string>
   /** MCP server names already injected into this plan, name -> config file (bookkeeping for collision checks; absent until a declared injection). */
   mcpServers?: Record<string, string>
+  /**
+   * How many of `args`, from the first, belong to the command itself (the agent's own args, a wrapper's subcommand): the
+   * tether's leading flags (channels, skills) go after them, never between the command and them. Absent = 0.
+   */
+  lead?: number
 }
 
 export interface PlanInput {

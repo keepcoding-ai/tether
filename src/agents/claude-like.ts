@@ -218,8 +218,12 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
     const ex = input.exec ?? agentExecutor()
     const settings = await ensureSettingsFileOf(spec, home, ex, input.denyPermissionPrompts !== false)
     const args = [SETTINGS_FLAG, settings]
-    // Profile args first (the baseline), the slot's own args, then this launch's: a repeated option takes its last value.
-    const own = [...(profile?.args ?? []), ...slot.args, ...extraArgs]
+    // The agent's own args (ProfileLaunch.lead) go right after the command, before everything else: a wrapper command
+    // (`hands launch claude ... --`) must see them first. Then the profile args (the baseline), the slot's own args, then
+    // this launch's: a repeated option takes its last value.
+    const leadCount = profile?.lead ?? 0
+    const lead = (profile?.args ?? []).slice(0, leadCount)
+    const own = [...(profile?.args ?? []).slice(leadCount), ...slot.args, ...extraArgs]
     if (resume) args.push('--resume', resume.sessionId)
     else if (!own.some((a) => PICKS_SESSION.has(a))) args.push('--session-id', randomUUID())
     // Over the whole list, as Claude reads it; the slot's stored args stay, and a first open still uses them all.
@@ -237,9 +241,12 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
     env[ENV_HOME] = home
     const { command, prefix } = await spec.resolve(env, ex)
     withCommandDirOnPath(env, command)
+    const head = [...prefix, ...lead]
     return {
       command,
-      args: prefix.length ? [...prefix, ...args] : args,
+      args: head.length ? [...head, ...args] : args,
+      // Only with the agent's own args: the tether's leading flags then go after them (and after the resolved prefix).
+      ...(lead.length ? { lead: head.length } : {}),
       // Canonical even for slots/bindings recorded before the fix (a lower-case drive letter would hide
       // the project's sessions from Claude's /resume picker).
       cwd,

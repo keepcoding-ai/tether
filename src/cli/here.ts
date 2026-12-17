@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs'
 import '../agents/load.ts'
 import '../agents/load-sync.ts'
 import '../agents/derived-load-sync.ts'
-import { agentRegistry } from '../agents/registry.ts'
+import { agentRegistry, withAgentLaunch } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
 import type { AgentAdapter, LaunchPlan } from '../agents/types.ts'
 import type { Binding, SlotMeta } from '../core/event.ts'
@@ -34,7 +34,7 @@ export function profileFor(home: string, meta: SlotMeta): SlotProfile {
 }
 
 export async function planFor(home: string, meta: SlotMeta, resume: Binding | undefined, extraArgs: string[]): Promise<LaunchPlan> {
-  const profile = profileFor(home, meta).launch
+  const profile = withAgentLaunch(meta.agent, profileFor(home, meta).launch)
   if (meta.agent === 'shell') return withTabEnv(await shellAdapter.plan({ slot: meta, cwd: resume?.cwd, profile }), meta)
   return withTabEnv(await adapterOf(meta.agent).plan({ slot: meta, home, resume, extraArgs, profile }), meta)
 }

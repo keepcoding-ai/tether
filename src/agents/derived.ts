@@ -42,7 +42,7 @@ export function derivedAgentContribution(d: DerivedAgent): AgentContribution {
     // One profile: the agent as it is, no args. Its id is the agent's; a clash with a profile of another agent is resolved
     // by the merge (core/profile.ts mergeMissingMotors).
     defaultProfiles: () => [{ id: d.id, name: d.name, agent: d.id, args: [], default: true }],
-    derived: { base: d.base, ...(d.configDir ? { configDir: d.configDir } : {}) },
+    derived: { base: d.base, ...(d.configDir ? { configDir: d.configDir } : {}), ...(d.args ? { args: d.args } : {}), ...(d.env ? { env: d.env } : {}) },
   }
 }
 
