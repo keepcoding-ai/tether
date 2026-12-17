@@ -197,7 +197,20 @@ export interface ContextMenuHeading { heading: string }
  * `strip: false` leaves out the strip of pins (the "⋮" of an action bar: the bar is the strip); `preset`: the rows' `pin`
  * count as the extension's pins for the surface while the person wrote none (the surface of an action bar).
  */
-export interface ContextMenuSurface { menu: string; strip?: boolean; preset?: boolean; /** The plain Portuguese name the quick-actions screen lists the surface by (no id). */ label?: string }
+export interface ContextMenuSurface {
+  menu: string
+  strip?: boolean
+  preset?: boolean
+  /** The plain Portuguese name the quick-actions screen lists the surface by (no id). */
+  label?: string
+  /**
+   * A list of values to pick from (a setting's options): the rows drawn as given, with no marks, no strip of pins, no
+   * "Ações rápidas…" (the surface is not kept nor customized).
+   */
+  plain?: boolean
+  /** `y` is the top edge of the opener: the menu opens upward, its bottom just above it, so what is under the menu stays in sight. */
+  above?: boolean
+}
 /** What a menu provider of an extension gives (`panes.tabMenu`, `desks.menu`): items, separators and heading lines. */
 export type ContextMenuRow = ContextMenuEntry | ContextMenuHeading
 /**
