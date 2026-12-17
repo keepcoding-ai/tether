@@ -48,6 +48,11 @@ files:
   - from: extensions/browser/vendor/tether-browser/node_modules
     to: extensions/browser/vendor/tether-browser/node_modules
     filter: "**/*"
+# The hands the tether runs (hands.exe and VERSION, from scripts/fetch-hands.mjs): resources/hands, where
+# app/main/bundled-hands.ts looks for it. electron-builder.node.yml repeats it in its own extraResources.
+extraResources:
+  - from: app/dist-hands
+    to: hands
 # Binaries and files read by a process outside Electron (rg, node-pty's conpty, the daemon's .ts) cannot live in the asar.
 asarUnpack:
   - bin/**
