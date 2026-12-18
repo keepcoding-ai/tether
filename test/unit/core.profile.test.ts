@@ -43,7 +43,7 @@ const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
 describe('defaults and the file', () => {
   test('defaults: Claude (default, no factory dev profile), soul -g (default), a default shell; Git Bash only when bash.exe exists', () => {
     const d = defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32')
-    assert.deepEqual(d.map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'claude-pela-soul', 'powershell'])
+    assert.deepEqual(d.map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'claude-pela-soul', 'powershell'])
     assert.deepEqual(d.find((p) => p.id === 'hands'), { id: 'hands', name: 'hands', agent: 'hands', args: [] }, 'hands: no -g, not a default')
     assert.ok(!d.some((p) => p.id === 'claude-dev'), 'no factory "Claude modo dev"')
     assert.deepEqual(d.find((p) => p.id === 'codex-dev')!.args, ['--dangerously-bypass-approvals-and-sandbox'])
@@ -126,7 +126,7 @@ describe('defaults of a motor missing from the file (merged on read, per motor)'
   test("a file without hands: the hands default enters, after the file's profiles", () => {
     const file = [mk('claude', 'claude'), mk('soul', 'soul'), mk('codex', 'codex'), ps]
     const out = mergeMissingMotors(file, defaults)
-    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'claude-pela-soul'])
+    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'claude-pela-soul'])
     assert.deepEqual(out.find((p) => p.id === 'hands'), defaults.find((p) => p.id === 'hands'))
   })
 
@@ -327,7 +327,7 @@ describe('a slot and its profile', () => {
 describe('a fresh install (no extension chosen by the person)', () => {
   before(() => { registryOn.dispose(); registryOn = agentsOn([]) })
 
-  test('the default profiles are claude, codex, codex-dev and the shell: no soul, hands, qwen, grok or any other CLI that is off', () => {
+  test('the default profiles are claude, codex, codex-dev and the shell: no soul, hands, qwen, grok, crush or any other CLI that is off', () => {
     assert.deepEqual(defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'powershell'])
     assert.deepEqual(defaultProfiles({ SHELL: '/bin/zsh', PATH: '' }, 'linux').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'shell'])
   })

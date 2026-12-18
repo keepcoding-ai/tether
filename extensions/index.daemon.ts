@@ -14,6 +14,7 @@ import * as opencode from './opencode/daemon.ts'
 import * as openclaude from './openclaude/daemon.ts'
 import * as qwen from './qwen/daemon.ts'
 import * as grok from './grok/daemon.ts'
+import * as crush from './crush/daemon.ts'
 import * as claudeSoul from './claude-soul/daemon.ts'
 import * as skills from './skills/daemon.ts'
 import * as browser from './browser/daemon.ts'
@@ -51,6 +52,7 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: openclaude.manifest, activate: openclaude.activate },
   { manifest: qwen.manifest, activate: qwen.activate },
   { manifest: grok.manifest, activate: grok.activate },
+  { manifest: crush.manifest, activate: crush.activate },
   { manifest: claudeSoul.manifest, activate: claudeSoul.activate },
   { manifest: skills.manifest, activate: skills.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },

@@ -45,7 +45,7 @@ describe('the chats projectors', () => {
   test("the product's catalog: every agent engine is a direct, channel and broadcast are chats", () => {
     const c = chatsCatalog({ entries: remoteCatalog(manifests) })
     const directs = c.entries.filter((e) => e.use === 'direct').map((e) => e.id)
-    for (const e of ['claude', 'codex', 'soul', 'hands', 'opencode', 'omp', 'openclaude', 'qwen', 'grok', 'codewhale', 'hermes']) assert.ok(directs.includes(e), e)
+    for (const e of ['claude', 'codex', 'soul', 'hands', 'opencode', 'omp', 'openclaude', 'qwen', 'grok', 'crush', 'codewhale', 'hermes']) assert.ok(directs.includes(e), e)
     assert.deepEqual(c.entries.filter((e) => e.kind === 'feature' && e.extension === 'channels').map((e) => [e.id, e.use]), [['broadcast', 'chat'], ['channel', 'chat']])
     assert.equal(c.entries.some((e) => (e.use as string) === 'pc-only'), false)
   })

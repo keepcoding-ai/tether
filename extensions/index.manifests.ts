@@ -26,6 +26,7 @@ import { manifest as opencode } from './opencode/manifest.ts'
 import { manifest as openclaude } from './openclaude/manifest.ts'
 import { manifest as qwen } from './qwen/manifest.ts'
 import { manifest as grok } from './grok/manifest.ts'
+import { manifest as crush } from './crush/manifest.ts'
 import { manifest as claudeSoul } from './claude-soul/manifest.ts'
 import { manifest as issues } from './issues/manifest.ts'
 import { manifest as boards } from './boards/manifest.ts'
@@ -72,6 +73,7 @@ export const manifests: readonly ExtensionManifest[] = [
   openclaude,
   qwen,
   grok,
+  crush,
   claudeSoul,
   issues,
   boards,

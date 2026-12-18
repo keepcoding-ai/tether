@@ -61,7 +61,7 @@ describe('agent registry: a fresh install (no choice by the person)', () => {
   test('only claude and codex are registered; the default profiles are claude, codex, codex-dev and the shell', () => {
     assert.deepEqual(agentRegistry.names(), ['claude', 'codex'])
     assert.deepEqual(defaultProfiles({}, 'linux').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'shell'])
-    for (const id of ['soul', 'hands', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'grok', 'claude-soul']) assert.ok(!agentRegistry.has(id), `${id} is off`)
+    for (const id of ['soul', 'hands', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'grok', 'crush', 'claude-soul']) assert.ok(!agentRegistry.has(id), `${id} is off`)
   })
 
   test('a profiles.json of such a machine gets no default of an agent that is off', () => {
@@ -72,6 +72,7 @@ describe('agent registry: a fresh install (no choice by the person)', () => {
       assert.deepEqual(ids, ['claude', 'soul', 'aider', 'powershell', 'codex', 'codex-dev'])
       assert.ok(!ids.some((id) => id.startsWith('qwen')))
       assert.ok(!ids.some((id) => id.startsWith('grok')))
+      assert.ok(!ids.some((id) => id.startsWith('crush')))
     } finally { rmSync(home, { recursive: true, force: true }) }
   })
 })
@@ -109,7 +110,7 @@ describe('agent registry', () => {
 
   test('default profiles come from the contributions, in the same order and content as before', () => {
     const ids = defaultProfiles({}, 'linux').map((p) => p.id)
-    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'claude-pela-soul', 'shell'])
+    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'claude-pela-soul', 'shell'])
     const dev = defaultProfiles({}, 'linux').find((p) => p.id === 'openclaude-dev')!
     assert.deepEqual(dev.args, ['--dangerously-skip-permissions'])
     assert.ok(!defaultProfiles({}, 'linux').some((p) => p.id === 'claude-dev'), 'no factory claude-dev')
@@ -150,7 +151,7 @@ describe('persisted format stays compatible (fixtures)', () => {
     const read = readProfiles(home)
     assert.equal(read.problem, undefined)
     // the fixture has no hands or codex profile: their defaults enter after the file's (aider is unregistered, so no default for it)
-    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'aider', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'claude-pela-soul'])
+    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'aider', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'claude-pela-soul'])
   })
 
   test('slot metas of a registered and an unregistered agent both read', () => {
@@ -195,8 +196,8 @@ describe('tetherd with an unregistered agent', () => {
 })
 
 describe('daemon extension host', () => {
-  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale, hermes, omp, opencode, openclaude, qwen, grok and claude-soul, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then note, then sync, then remote, then regency, then pause, context and tether-dev, then processes (the home for its recipes) and openclaw (its doctor)', () => {
-    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'grok', 'claude-soul', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'note', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev', 'processes', 'openclaw'])
+  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale, hermes, omp, opencode, openclaude, qwen, grok, crush and claude-soul, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then note, then sync, then remote, then regency, then pause, context and tether-dev, then processes (the home for its recipes) and openclaw (its doctor)', () => {
+    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'grok', 'crush', 'claude-soul', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'note', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev', 'processes', 'openclaw'])
   })
 
   test('an extension registers an agent, a launch middleware and a slot listener; dispose undoes them', async () => {
