@@ -415,8 +415,8 @@ export const OP_TABLE = {
   // The person's text, typed as she would type it, never over what she is typing on the machine (`with-user`); the
   // extension's refusals come back as the result (`{ ok: false, reason }`), unchanged.
   'direct.send': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'text'], pipe: ['ext-request'] },
-  // Her answer to the card on the screen now (`no-request` with none).
-  'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice'], pipe: ['ext-request'] },
+  // Her answer to the question `id` (`no-request` with none on the screen now, `changed` with another).
+  'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice', 'id'], pipe: ['ext-request'] },
   // Issues, boards and efforts from afar (tether de bolso, item 5). Each line reaches the pipe as the ONE `ext-request` its
   // pair names in src/remoted/reach.ts (the extensions' own requests, whose gate takes `app` and `remote`); the arguments are
   // rebuilt field by field by src/remote/items.ts and the answers projected field by field (projection.ts), the machine's

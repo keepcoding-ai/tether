@@ -143,7 +143,7 @@ describe('the Direto end to end', () => {
     await until(() => fed().some((e) => e.kind === 'me' && e.text === 'olá do Direto'), 15_000, `the sent text on the feed\n${JSON.stringify(events.slice(-5))}`)
 
     // Nothing asked on the screen: the answer types nothing.
-    assert.deepEqual(await ask(app, 'direct.answer', { slot: slotId, choice: 'yes' }), { ok: false, reason: 'no-request' })
+    assert.deepEqual(await ask(app, 'direct.answer', { slot: slotId, choice: 'yes', id: '00000000-1' }), { ok: false, reason: 'no-request' })
 
     assert.deepEqual(await ask(app, 'direct.close', { slot: slotId }), { readers: 0 })
     const before = fed().length

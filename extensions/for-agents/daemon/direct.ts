@@ -6,12 +6,18 @@
 // these pairs by src/remoted/reach.ts; any other client is refused with `app-only`):
 //   direct.read   { slot, cursor?, limit? }  -> { events, cursor, degraded, epoch? }   a page, newest first; `cursor` walks back;
 //                                               each event's `pos` is its stable place in the file of `epoch` (direct-log.ts)
-//   direct.card   { slot }                   -> Detected                           what the screen asks now (conductor `detect`)
+//   direct.card   { slot }                   -> DirectCard                         what the screen asks now: the conductor's `detect`,
+//                                               with the question's `id`; `card.view` (a question with no closed list) or, with the
+//                                               state `unknown`, `view` (a screen nobody knows): rows to be answered with keys
 //   direct.send   { slot, text, files? }     -> { ok: true, proven } | { ok: false, reason, file? }   reason `with-user` keeps a draft;
 //                                               `files` (the app only): copied into <home>/direct/<slot>/files/, their paths typed
 //                                               after the text in the `anexos:` line, as a channel gives them (a file refused: its
 //                                               FileRefusal as the reason, and `file` its name)
-//   direct.answer { slot, choice }           -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card
+//   direct.answer { slot, choice, id }       -> { ok: true, card, proven } | { ok: false, reason }   `no-request` with no card,
+//                                               `changed` when `id` is not the question on the screen now (which is sent again),
+//                                               `no-id` without one, `busy` while the last answer is still on its way
+//   direct.keys   { slot, id, key | text }   -> { ok: true } | { ok: false, reason }   the app only: one key (VIEW_KEYS or a digit) or
+//                                               a short text of one line for a question answered with keys; same refusals
 //   direct.interrupt { slot }                -> PersonInterrupted (interrupt-act.ts)  the app only: the agent's turn stops (Esc),
 //                                               never over her typing in the pane (`refused`, reason `with-user`)
 //   direct.controls { slot }                 -> { controls }                       what the agent lets her change (conductor
@@ -22,12 +28,14 @@
 // Events (to the person's clients, the app and the portal; the portal hands them only to the devices holding that slot open):
 //   direct.events { slot, events }   what was appended to the transcript since the last event (whole lines only); an event
 //                                    whose id was already sent replaces that one (a message of the agent written in pieces grew)
-//   direct.card   { slot, card }     the detect result changed (state or card)
+//   direct.card   { slot, card }     the DirectCard changed (state, question or its rows)
+//   direct.control { slot, id, value, state, reason? }   a change that waited on a question of the agent's: what came of it
 //   direct.reset  { slot, degraded } the transcript changed file (new session, /clear): read the page again
 //
 // The feed's cost follows what is open, never the number of agents: one file watcher per OPEN Direto, alive only while the slot
 // is live and a reader holds it; on growth only the new bytes are read (from the last offset). The card is detected again on
-// the slot's own state changes and on the transcript's growth, with no timer. The face opens first and then reads the page:
+// the slot's own state changes, on the transcript's growth and on the output of that one slot (direct-screen.ts `OutputPace`: a
+// timer only while output comes). The face opens first and then reads the page:
 // an event may repeat a line of that page, and the ids (stable, from the transcript) say so.
 import { watch as fsWatch } from 'node:fs'
 import { join } from 'node:path'
@@ -38,8 +46,9 @@ import type { TranscriptRef } from '../../../src/agents/types.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
-import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlReading, type Detected } from '../conductor-api.ts'
-import { createScreenReaders, type ScreenReaders } from '../screen/index.ts'
+import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlOutcome, type ControlReading, type Detected, type ScreenText, type ScreenView } from '../conductor-api.ts'
+import { createScreenReaders, MAX_READERS, type ScreenReaders } from '../screen/index.ts'
+import { AskIdentity, contentOf, keyInput, OutputPace, realClock, UnknownWatch, viewOfUnknown, type DirectClock } from './direct-screen.ts'
 import { interruptAsPerson, type PersonInterrupted } from './interrupt-act.ts'
 import { personContext } from './person-context.ts'
 import { targetFor } from './watch.ts'
@@ -58,10 +67,18 @@ export type DirectApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'att
 
 export type DirectSend = { ok: true; proven: boolean } | { ok: false; reason: string; file?: string }
 export type DirectAnswer = { ok: true; card: string; proven: boolean } | { ok: false; reason: string }
+export type DirectKeys = { ok: true } | { ok: false; reason: string }
+/** What the screen asks, as the chat gets it: `id` names the question (always there with one); `view`: a screen nobody knows, as it is. */
+export type DirectCard = { id?: string; view?: ScreenView } & (Exclude<Detected, { state: 'unknown' }> | { state: 'unknown' })
 /** A control of the pane's agent with its value now (`display`: the agent's own name for it, "Opus 5.5"). */
 export type DirectControl = AgentControl & { value?: string | boolean; display?: string }
-/** `unavailable`: the agent does not offer that value here (`reason` says it in Portuguese); `refused`: `reason` is a code. */
-export type DirectControlResult = { state: 'applied' | 'unsent' | 'refused' | 'unavailable'; reason?: string }
+/**
+ * `applied` only with proof; `asks`: the agent's question is on the screen and the change waits on it (`direct.control` says what came
+ * of it); `kept`: the agent stays as it was; `unconfirmed`: typed, and nothing said what came of it (both with a `reason` in
+ * Portuguese when there is one). `unavailable`: the agent does not offer that value here (`reason` says it in Portuguese);
+ * `refused`: `reason` is a code.
+ */
+export type DirectControlResult = { state: 'applied' | 'asks' | 'kept' | 'unconfirmed' | 'unsent' | 'refused' | 'unavailable'; reason?: string }
 
 /** The folder of a Direto's files: `<home>/direct/<slot>/files` (a slot id's other characters, as `:`, are no path's). */
 export const directFilesDir = (home: string, slotId: string): string => join(home, 'direct', slotId.replace(/[^\w-]/g, '_'), 'files')
@@ -80,9 +97,29 @@ export interface DirectOptions {
   /** Test seams. */
   watch?: FileWatch
   readers?: ScreenReaders
+  clock?: DirectClock
   /** Where the slot's transcript is; default: the engine's adapter (`AgentAdapter.transcript`) with the slot's profile env. */
   locate?: (slot: SlotState) => Promise<TranscriptRef | undefined>
 }
+
+/** What is known of a slot's screen between two readings, from the first of the chat's until the slot goes. */
+interface Screen {
+  identity: AskIdentity
+  unknown: UnknownWatch
+  /** One reading after the other: the last one read is the last one named. */
+  tail: Promise<unknown>
+}
+
+/** A reading of the screen: what goes to the chat, and what the acts check against. */
+interface Reading {
+  card: DirectCard
+  content?: string
+  /** The screen is unknown and may be shown in this many ms, if it stays so. */
+  waitMs?: number
+}
+
+/** A change of a control that waits on a question of the agent's. */
+interface Waiting { id: string; value: string | boolean; follow: NonNullable<ControlOutcome['follow']>; running?: boolean }
 
 interface Direto {
   slotId: string
@@ -103,6 +140,12 @@ interface Direto {
   detectAgain: boolean
   /** The last card sent, as JSON. */
   card?: string
+  /** The slot's output, heard while someone reads. */
+  output?: IDisposable
+  pace?: OutputPace
+  /** The second look at a screen nobody knows. */
+  again?: unknown
+  waiting?: Waiting
   /** The last slot facts the card was checked against. */
   stateKey?: string
   closed: boolean
@@ -118,7 +161,11 @@ export class DirectService {
   private readonly opts: DirectOptions
   private readonly watchFile: FileWatch
   private readonly readers: ScreenReaders
+  private readonly clock: DirectClock
   private readonly open = new Map<string, Direto>()
+  private readonly screens = new Map<string, Screen>()
+  /** The slots with an answer or a key of the person's being typed now. */
+  private readonly acting = new Set<string>()
   private disposed = false
 
   constructor(api: DirectApi, opts: DirectOptions) {
@@ -126,6 +173,7 @@ export class DirectService {
     this.opts = opts
     this.watchFile = opts.watch ?? nodeWatch
     this.readers = opts.readers ?? createScreenReaders()
+    this.clock = opts.clock ?? realClock
   }
 
   // ---- where the transcript is ------------------------------------------------------------------
@@ -170,19 +218,49 @@ export class DirectService {
   }
 
   /** What the screen shows now, as the engine's conductor reads it; `unknown` when no conductor can say. */
-  async card(slotId: string): Promise<Detected> {
+  async card(slotId: string): Promise<DirectCard> {
     this.slot(slotId)
-    return (await this.detect(slotId)) ?? { state: 'unknown' }
+    return (await this.detect(slotId))?.card ?? { state: 'unknown' }
   }
 
-  private async detect(slotId: string): Promise<Detected | undefined> {
-    const target = targetFor(this.api, slotId)
-    const detector = conductorRegistry.pick(target, 'detect')
-    if (!detector) return undefined
-    try { return await detector.detect!(this.context(target)) } catch (e) {
+  private screenOf(slotId: string): Screen {
+    let s = this.screens.get(slotId)
+    if (!s) this.screens.set(slotId, s = { identity: new AskIdentity(), unknown: new UnknownWatch(), tail: Promise.resolve() })
+    return s
+  }
+
+  private async detect(slotId: string): Promise<Reading | undefined> {
+    try { return await this.look(slotId, {}) } catch (e) {
       this.api.log(`direto ${slotId}: detect falhou: ${(e as Error).message}`)
       return undefined
     }
+  }
+
+  /** Reads the screen and names what it asks; undefined when no conductor can read it. Rejects with what the conductor threw. */
+  private look(slotId: string, opts: { answer?: boolean }): Promise<Reading | undefined> {
+    const screen = this.screenOf(slotId)
+    const run = screen.tail.then(async (): Promise<Reading | undefined> => {
+      const target = targetFor(this.api, slotId)
+      const detector = conductorRegistry.pick(target, 'detect')
+      if (!detector) return undefined
+      // The rows shown for an unknown screen are the ones the conductor judged.
+      const ctx = this.context(target, opts)
+      let shown: ScreenText | undefined
+      const seen = await detector.detect!({ ...ctx, screen: async (o) => (shown = await ctx.screen(o)) })
+      const now = this.clock.now()
+      const verdict = detector.showsUnknown ? screen.unknown.see(now, seen, this.api.slots.get(slotId), shown) : 'no'
+      const view = verdict === 'show' && shown ? viewOfUnknown(seen.state === 'unknown' ? seen.region : undefined, shown) : undefined
+      const content = contentOf(seen, view)
+      const id = screen.identity.see(content, now)
+      const base: DirectCard = seen.state === 'unknown' ? { state: 'unknown' } : seen
+      return {
+        card: { ...base, ...(id !== undefined ? { id } : {}), ...(view ? { view } : {}) },
+        ...(content !== undefined ? { content } : {}),
+        ...(typeof verdict === 'object' ? { waitMs: verdict.waitMs } : {}),
+      }
+    })
+    screen.tail = run.catch(() => undefined)
+    return run
   }
 
   // ---- acts ---------------------------------------------------------------------------------------
@@ -225,26 +303,74 @@ export class DirectService {
     }
   }
 
-  /** Answers the card on the screen NOW (read again here): with none, `no-request` and nothing is typed. */
-  async answer(slotId: string, choice: string): Promise<DirectAnswer> {
+  /**
+   * Answers the question `id` with one of its options. The screen is read again right before: with no question there it is
+   * `no-request`, with another one `changed`, and nothing is typed; the conductor checks once more on the reading it types on.
+   */
+  async answer(slotId: string, choice: string, id?: string): Promise<DirectAnswer> {
     this.slot(slotId)
     const c = typeof choice === 'string' ? choice.trim() : ''
     if (!NAMED_CHOICES.includes(c) && !/^[1-9][0-9]*$/.test(c)) throw new DoorError('bad-request', "choice: 'yes', 'session', 'always', 'no' ou o número da opção")
-    if (!this.api.slots.userFree(slotId)) return { ok: false, reason: 'with-user' }
-    const target = targetFor(this.api, slotId)
-    const detector = conductorRegistry.pick(target, 'detect')
-    const conductor = conductorRegistry.pick(target, 'answer')
-    if (!detector || !conductor) return { ok: false, reason: 'unsupported' }
-    try {
+    return this.act<Extract<DirectAnswer, { ok: true }>>(slotId, 'answer', id, async (seen, target) => {
+      const conductor = conductorRegistry.pick(target, 'answer')
+      if (!conductor) return { ok: false, reason: 'unsupported' }
+      if (!('card' in seen.card)) return { ok: false, reason: 'no-request' }
+      const { card } = seen.card
+      const r = await conductor.answer!(this.context(target, { answer: true }), c, (now) => contentOf(now) === seen.content)
+      this.screenOf(slotId).identity.answered(this.clock.now())
+      return { ok: true, card: card.options.find((o) => o.id === c)?.label ?? card.title, proven: r.proven }
+    })
+  }
+
+  /**
+   * One key, or a short text, for the question `id` that is answered with keys (a view). The same rule as `answer`: on another
+   * screen nothing is typed. What is typed is never logged: a field may take a secret.
+   */
+  async keys(slotId: string, id: string | undefined, key: unknown, text: unknown): Promise<DirectKeys> {
+    this.slot(slotId)
+    const input = keyInput(key, text)
+    if (!input) throw new DoorError('bad-request', 'key: uma tecla da lista ou um dígito; ou text: um texto curto de uma linha')
+    return this.act<{ ok: true }>(slotId, 'keys', id, async (seen, target) => {
+      if (!(seen.card.view ?? ('card' in seen.card ? seen.card.card.view : undefined))) return { ok: false, reason: 'unsupported' }
       const ctx = this.context(target, { answer: true })
-      const seen = await detector.detect!(ctx)
-      if (seen.state !== 'permission' && seen.state !== 'question' && seen.state !== 'dialog') return { ok: false, reason: 'no-request' }
-      const r = await conductor.answer!(ctx, c)
-      const option = seen.card.options.find((o) => o.id === c)
-      return { ok: true, card: option?.label ?? seen.card.title, proven: r.proven }
+      if ('text' in input) await ctx.write([{ data: input.text }])
+      else if (input.key === 'space') await ctx.write([{ data: ' ' }])
+      else await ctx.keys([input.key])
+      return { ok: true }
+    })
+  }
+
+  /** An act on the question `id`: never over the person, one at a time, and only with that question on the screen as read now. */
+  private async act<T extends { ok: true }>(slotId: string, what: string, id: string | undefined, run: (seen: Reading, target: ConductorTarget) => Promise<T | { ok: false; reason: string }>): Promise<T | { ok: false; reason: string }> {
+    if (id === undefined || id === '') return { ok: false, reason: 'no-id' }
+    if (!this.api.slots.userFree(slotId)) return { ok: false, reason: 'with-user' }
+    if (this.acting.has(slotId)) return { ok: false, reason: 'busy' }
+    this.acting.add(slotId)
+    try {
+      const target = targetFor(this.api, slotId)
+      const seen = await this.look(slotId, { answer: true })
+      if (!seen) return { ok: false, reason: 'unsupported' }
+      if (seen.card.id !== id) {
+        this.tell(slotId, seen.card)
+        return { ok: false, reason: seen.card.id === undefined ? 'no-request' : 'changed' }
+      }
+      if (this.screenOf(slotId).identity.settling) return { ok: false, reason: 'busy' }
+      return await run(seen, target)
     } catch (e) {
-      return this.refusal(slotId, 'answer', e)
+      const r = this.refusal(slotId, what, e)
+      // The screen changed under the conductor: the chat gets the one there now.
+      if (r.reason === 'changed' || r.reason === 'no-request') { const now = await this.detect(slotId); if (now) this.tell(slotId, now.card) }
+      return r
+    } finally {
+      this.acting.delete(slotId)
     }
+  }
+
+  /** Sends the question on the screen again, whatever was sent before. */
+  private tell(slotId: string, card: DirectCard): void {
+    const d = this.open.get(slotId)
+    if (d) d.card = JSON.stringify(card)
+    this.opts.emit(DIRECT_EVENT.card, { slot: slotId, card })
   }
 
   /** A conductor's coded refusal is the answer's reason; anything else is logged and answers `conductor-failed`. */
@@ -321,7 +447,7 @@ export class DirectService {
       typed = true
       const r = await controls.apply(this.context(target), id, value as string | boolean)
       if (r.unsent) return { state: 'unsent', reason: r.unsent.reason }
-      return { state: 'applied' }
+      return this.outcome(slotId, id, value as string | boolean, r)
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code
       if (code === 'unavailable') return { state: 'unavailable', reason: (e as Error).message }
@@ -329,6 +455,35 @@ export class DirectService {
     } finally {
       claim.release(typed)
     }
+  }
+
+  /** A change's result for the chat; one that waits on a question is followed while someone reads the slot's Direto. */
+  private outcome(slotId: string, id: string, value: string | boolean, r: ControlOutcome): DirectControlResult {
+    const state = r.state ?? (r.proven ? 'applied' : 'unconfirmed')
+    const d = this.open.get(slotId)
+    if (d) {
+      if (state === 'asks' && r.follow) d.waiting = { id, value, follow: r.follow }
+      else if (d.waiting?.id === id) d.waiting = undefined
+      if (state === 'asks') this.scheduleDetect(d)
+    }
+    return { state, ...(r.reason ? { reason: r.reason } : {}) }
+  }
+
+  /** Asks the conductor what came of the change that waits; it says nothing while its question is still on the screen. */
+  private async followUp(d: Direto): Promise<void> {
+    const w = d.waiting
+    if (!w || w.running) return
+    w.running = true
+    let r: ControlOutcome | undefined
+    try { r = await w.follow(this.context(targetFor(this.api, d.slotId))) } catch (e) {
+      this.api.log(`direto ${d.slotId}: seguir o controle ${w.id} falhou: ${(e as Error).message}`)
+      r = { value: undefined, proven: false }
+    } finally { w.running = false }
+    if (!r || d.waiting !== w || d.closed || this.disposed) return
+    d.waiting = undefined
+    const told = this.outcome(d.slotId, w.id, w.value, r)
+    this.api.log(`direto ${d.slotId}: controle ${w.id} depois da pergunta -> ${told.state}${told.reason ? ` (${told.reason})` : ''}`)
+    this.opts.emit(DIRECT_EVENT.control, { slot: d.slotId, id: w.id, value: w.value, ...told })
   }
 
   // ---- the feed -----------------------------------------------------------------------------------
@@ -340,6 +495,7 @@ export class DirectService {
     if (!d) {
       d = { slotId, readers: new Map(), offset: 0, skipping: false, pumpAgain: false, detectAgain: false, closed: false }
       this.open.set(slotId, d)
+      this.listen(d)
     }
     d.readers.set(conn, (d.readers.get(conn) ?? 0) + 1)
     if (d.session === undefined || d.session !== s.binding?.sessionId) await this.relocate(d, s, false)
@@ -371,6 +527,7 @@ export class DirectService {
   slotRemoved(slotId: string): void {
     const d = this.open.get(slotId)
     if (d) this.drop(d)
+    this.screens.delete(slotId)
   }
 
   /** A slot's state changed: a new binding relocates the transcript, a stop releases the watcher, the facts may change the card. */
@@ -391,8 +548,20 @@ export class DirectService {
     return { open: this.open.size, watchers }
   }
 
+  /** Hears the output of the Direto's slot: one subscription however many read it. */
+  private listen(d: Direto): void {
+    const pace = new OutputPace(this.clock, () => this.scheduleDetect(d), () => this.readers.since(d.slotId) === undefined && this.readers.size >= MAX_READERS)
+    d.pace = pace
+    d.output = this.api.slots.onOutput(d.slotId, () => pace.output())
+  }
+
   private drop(d: Direto): void {
     d.closed = true
+    d.output?.dispose()
+    d.pace?.dispose()
+    if (d.again !== undefined) this.clock.clear(d.again)
+    d.again = undefined
+    d.waiting = undefined
     d.watcher?.dispose()
     d.watcher = undefined
     this.open.delete(d.slotId)
@@ -482,12 +651,17 @@ export class DirectService {
         if (d.closed || this.disposed) return
         const seen = await this.detect(d.slotId)
         if (!seen || d.closed || this.disposed) continue
-        const json = JSON.stringify(seen)
-        if (json === d.card) continue
-        d.card = json
-        this.opts.emit(DIRECT_EVENT.card, { slot: d.slotId, card: seen })
+        this.lookAgain(d, seen.waitMs)
+        if (JSON.stringify(seen.card) !== d.card) this.tell(d.slotId, seen.card)
+        if (d.waiting) void this.followUp(d)
       } while (d.detectAgain)
     })().finally(() => { d.detecting = undefined })
+  }
+
+  /** One more look at a screen nobody knows, for it may say nothing more: the only timer with no output, and only one. */
+  private lookAgain(d: Direto, waitMs: number | undefined): void {
+    if (d.again !== undefined) this.clock.clear(d.again)
+    d.again = waitMs === undefined ? undefined : this.clock.set(() => { d.again = undefined; this.scheduleDetect(d) }, waitMs)
   }
 
   /** Waits for the reads and detects in flight (tests). */
@@ -548,7 +722,12 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
     api.requests.handle(DIRECT_REQUEST.answer, (a, ctx) => {
       personOnly(ctx)
       const x = argsOf(a)
-      return service.answer(slotArg(x), typeof x.choice === 'string' ? x.choice : String(x.choice ?? ''))
+      return service.answer(slotArg(x), typeof x.choice === 'string' ? x.choice : String(x.choice ?? ''), typeof x.id === 'string' ? x.id : undefined)
+    }),
+    api.requests.handle(DIRECT_REQUEST.keys, (a, ctx) => {
+      if (ctx.client !== 'app') throw new DoorError('app-only', 'teclas pelo Direto só no app')
+      const x = argsOf(a)
+      return service.keys(slotArg(x), typeof x.id === 'string' ? x.id : undefined, x.key, x.text)
     }),
     // The app only: the device's Direto has no such gesture yet (no pair in src/remoted/reach.ts).
     api.requests.handle(DIRECT_REQUEST.interrupt, (a, ctx) => {
@@ -563,7 +742,7 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
       if (typeof x.id !== 'string' || x.id === '') throw new DoorError('bad-request', 'id: o id de um controle')
       return service.control(slotArg(x), x.id, x.value)
     }),
-    api.requests.handle(DIRECT_REQUEST.open,(a, ctx) => { const conn = personOnly(ctx); return service.openFor(slotArg(argsOf(a)), conn) }),
+    api.requests.handle(DIRECT_REQUEST.open, (a, ctx) => { const conn = personOnly(ctx); return service.openFor(slotArg(argsOf(a)), conn) }),
     api.requests.handle(DIRECT_REQUEST.close, (a, ctx) => { const conn = personOnly(ctx); return service.closeFor(slotArg(argsOf(a)), conn) }),
     api.requests.onConnClosed((conn) => service.connClosed(conn)),
     api.slots.onState((s) => service.stateChanged(s)),
