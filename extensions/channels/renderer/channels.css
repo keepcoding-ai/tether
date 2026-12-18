@@ -804,11 +804,19 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-say-to.with-pins { flex-wrap: nowrap; }
 .ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
-.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+/* No line: the box is its background, lighter while the focus is inside. The border stays, transparent, so its size is the same and forced colors can draw it. */
+.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid transparent; border-radius: 14px; background: var(--bg-2); transition: background-color .12s; }
+.ch-say-in:focus-within { background: var(--bg-hover); }
+/* The clip's hover is the tone the box has while focused: one step further there. */
+.ch-say-in:focus-within > .ch-act:hover:not(:disabled) { background: var(--bg-hover-2); }
+@media (prefers-reduced-motion: reduce) { .ch-say-in { transition: none; } }
+@media (forced-colors: active) {
+  .ch-say-in { border-color: ButtonBorder; }
+  .ch-say-in:focus-within { border-color: Highlight; outline: 1px solid Highlight; }
+}
 .ch-say-in.cited { flex-wrap: wrap; }
 /* The card takes the first line whole, with the rest of it empty past the card's own width. */
 .ch-say-in > .ch-reply.cite { box-sizing: border-box; flex: 0 1 520px; margin: 2px max(2px, calc(100% - 522px)) 0 2px; }
-.ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say.mn.off .ch-say-in { opacity: .6; }
 .ch-say.mn .ch-field { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 200px; overflow-y: hidden; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; line-height: 20px; }
 .ch-say.mn .ch-field:focus-visible { outline: none; }
