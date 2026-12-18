@@ -16,7 +16,7 @@ import { manifest } from '../../extensions/qwen/manifest.ts'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
-import { ENV_QWEN_CMD, ENV_QWEN_SYSTEM_SETTINGS, qwenAdapter, qwenHookSource, qwenLayerKept, qwenMcpServer, qwenSettings } from '../../src/agents/qwen.ts'
+import { ENV_QWEN_CMD, ENV_QWEN_SYSTEM_SETTINGS, isTetherSlotSettings, qwenAdapter, qwenHookSource, qwenLayerKept, qwenMcpServer, qwenSettings } from '../../src/agents/qwen.ts'
 import { McpNameCollisionError } from '../../src/agents/mcp.ts'
 import type { SkillBundle } from '../../src/agents/skills.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type LaunchPlan } from '../../src/agents/types.ts'
@@ -124,11 +124,28 @@ describe('the person\'s own layer is kept', () => {
     assert.deepEqual(out.mcpServers, { tether: 'C:/h/a.json' })
   })
 
+  test('a variable that is a slot file of a tether (a tether opened inside a Qwen pane) is not the person\'s: overwritten with this slot\'s file', async () => {
+    const inherited = join(dir, 'other-home', 'mcp', 'qwen', 'ab12cd34', 'settings.json')
+    const p = await withEnv({ [ENV_QWEN_CMD]: 'qwen', [ENV_QWEN_SYSTEM_SETTINGS]: inherited }, () =>
+      Promise.resolve(qwenAdapter.plan({ slot: slot(project), home, extraArgs: [], profile: { args: [], env: {} }, exec })))
+    assert.equal(p.env[ENV_QWEN_SYSTEM_SETTINGS], settingsFile())
+    assert.deepEqual(Object.keys(settingsOf()).sort(), ['hooks', 'mcpServers'])
+    assert.ok(!existsSync(inherited))
+  })
+
+  test('isTetherSlotSettings: the slot file shape on any platform; a real value of the person is not one', () => {
+    assert.ok(isTetherSlotSettings('C:\\Users\\a b\\.tether\\mcp\\qwen\\s1\\settings.json'))
+    assert.ok(isTetherSlotSettings('/home/a/.tether/mcp/qwen/s1/settings.json'))
+    for (const mine of ['D:/mine/settings.json', '/etc/qwen-code/settings.json', '/home/a/mcp/qwen/settings.json', '/home/a/mcp/omp/s1/settings.json', '/home/a/mcp/qwen/s1/other.json']) assert.ok(!isTetherSlotSettings(mine), mine)
+  })
+
   test('qwenLayerKept: the variable, or a machine-wide settings or defaults file (existence only)', async () => {
     const none = async () => false
     assert.equal(await qwenLayerKept({}, none, 'win32'), undefined)
     assert.deepEqual(await qwenLayerKept({ [ENV_QWEN_SYSTEM_SETTINGS]: 'x' }, none, 'win32'), { by: 'env', what: ENV_QWEN_SYSTEM_SETTINGS })
     assert.equal(await qwenLayerKept({ [ENV_QWEN_SYSTEM_SETTINGS]: '  ' }, none, 'linux'), undefined)
+    assert.equal(await qwenLayerKept({ [ENV_QWEN_SYSTEM_SETTINGS]: '/h/mcp/qwen/s9/settings.json' }, none, 'linux'), undefined, 'a slot file of a tether is not the person\'s')
+    assert.deepEqual(await qwenLayerKept({ [ENV_QWEN_SYSTEM_SETTINGS]: '/h/mcp/qwen/s9/settings.json' }, async (p) => p === '/etc/qwen-code/settings.json', 'linux'), { by: 'machine', what: '/etc/qwen-code/settings.json' }, 'the machine-wide file still counts')
     const seen: string[] = []
     const only = (f: string) => async (p: string) => { seen.push(p); return p === f }
     assert.deepEqual(await qwenLayerKept({}, only('C:\\ProgramData\\qwen-code\\system-defaults.json'), 'win32'), { by: 'machine', what: 'C:\\ProgramData\\qwen-code\\system-defaults.json' })
@@ -138,6 +155,7 @@ describe('the person\'s own layer is kept', () => {
 
   test('doctor: says what was kept and what is lost', async () => {
     assert.equal((await checkQwenLayer({}, async () => false)).level, 'OK')
+    assert.equal((await checkQwenLayer({ [ENV_QWEN_SYSTEM_SETTINGS]: 'C:\\h\\mcp\\qwen\\s1\\settings.json' }, async () => false)).level, 'OK', 'inherited from a tether pane')
     const env = await checkQwenLayer({ [ENV_QWEN_SYSTEM_SETTINGS]: 'x' }, async () => false)
     assert.equal(env.level, 'AVISO')
     assert.match(env.detail, /sem MCP do tether e sem reporte de turno/)

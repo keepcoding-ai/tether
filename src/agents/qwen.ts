@@ -169,6 +169,9 @@ export function qwenSettings(node: string, script: string, servers: McpServers =
 
 const settingsText = (settings: Record<string, unknown>): string => JSON.stringify(settings, null, 2) + '\n'
 
+/** Whether `file` is a slot settings file of the tether (`<TETHER_HOME>/mcp/qwen/<slot>/settings.json`, the shape of qwenSettingsPath), from any tether. */
+export const isTetherSlotSettings = (file: string): boolean => /[\\/]mcp[\\/]qwen[\\/][^\\/]+[\\/]settings\.json$/i.test(file.trim())
+
 export interface QwenLayerKept {
   /** `env`: the person's environment has the variable; `machine`: a machine-wide file of Qwen exists. */
   by: 'env' | 'machine'
@@ -184,11 +187,13 @@ export function qwenMachineFiles(platform: NodeJS.Platform = process.platform): 
 }
 
 /**
- * Whether the person already has what the tether's layer would hide or replace: the variable in the env, or a machine-wide
- * settings (or system-defaults) file. Existence only, nothing is read. Then the tether keeps theirs and goes without its layer.
+ * Whether the person already has what the tether's layer would hide or replace: the variable in the env (unless it names a slot
+ * file of a tether, which a launch overwrites), or a machine-wide settings (or system-defaults) file. Existence only, nothing is read. Then the tether keeps theirs and goes without its layer.
  */
 export async function qwenLayerKept(env: Record<string, string | undefined>, exists: (path: string) => Promise<boolean>, platform: NodeJS.Platform = process.platform): Promise<QwenLayerKept | undefined> {
-  if ((env[ENV_QWEN_SYSTEM_SETTINGS] ?? '').trim() !== '') return { by: 'env', what: ENV_QWEN_SYSTEM_SETTINGS }
+  const own = (env[ENV_QWEN_SYSTEM_SETTINGS] ?? '').trim()
+  // A tether started from inside a tether's Qwen pane inherits that pane's variable: a slot file of ours is not the person's.
+  if (own !== '' && !isTetherSlotSettings(own)) return { by: 'env', what: ENV_QWEN_SYSTEM_SETTINGS }
   for (const file of qwenMachineFiles(platform)) if (await exists(file)) return { by: 'machine', what: file }
   return undefined
 }
