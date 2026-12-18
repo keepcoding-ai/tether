@@ -182,11 +182,26 @@ describe('a screen nobody knows', () => {
   })
 
   test('the rows: the region the conductor gives, else the last ones with something on them', () => {
-    assert.deepEqual(viewOfUnknown(['', 'a', 'b  ', ''], shown), { rows: ['a', 'b'], keys: [] })
+    const six = ['', 'a', 'b  ', 'c', 'd', 'e', 'f', '']
+    assert.deepEqual(viewOfUnknown(six, shown), { rows: ['a', 'b', 'c', 'd', 'e', 'f'], keys: [] })
     const many = rowsOf(Array.from({ length: 28 }, (_, i) => `linha ${i}`))
     const v = viewOfUnknown(undefined, many)
     assert.equal(v.rows.length, 24)
     assert.equal(v.rows.at(-1), 'linha 27')
+  })
+
+  test('a region of fewer than 6 rows gives the last rows of the screen: the conversation above, the footer last', () => {
+    const footer = 'Showing detailed transcript · ctrl+o to toggle · ctrl+e to show all'
+    const screen = rowsOf([...Array.from({ length: 40 }, (_, i) => `linha ${i}`), footer, ''])
+    const v = viewOfUnknown([footer], screen)
+    assert.equal(v.rows.length, 24)
+    assert.equal(v.rows[0], 'linha 17')
+    assert.equal(v.rows.at(-1), footer)
+  })
+
+  test('a short screen with a one-row region gives all it has', () => {
+    const v = viewOfUnknown(['rodapé'], rowsOf(['', 'a', 'b', 'rodapé', '']))
+    assert.deepEqual(v.rows, ['a', 'b', 'rodapé'])
   })
 })
 

@@ -127,9 +127,13 @@ export const UNKNOWN_MIN_COLS = 40
 export const UNKNOWN_MIN_ROWS = 10
 /** The rows shown when the conductor does not say which ones differ. */
 export const UNKNOWN_ROWS = 24
+/** A conductor region with fewer rows than this (with something on them) is replaced by the last rows of the screen. */
+export const UNKNOWN_REGION_MIN = 6
 
 /** The rows to show: the conductor's region, else the last ones with something on them. */
 export function viewOfUnknown(region: readonly string[] | undefined, shown: Pick<ScreenText, 'screen' | 'rowText'>): ScreenView {
+  // A region of a few rows (a lone footer) is not the screen: the last rows of the screen contain it and give the context.
+  if (region && region.filter((r) => r.trim() !== '').length < UNKNOWN_REGION_MIN) region = undefined
   const all = (region ?? shown.rowText ?? shown.screen).map((r) => r.trimEnd())
   let end = all.length
   while (end > 0 && all[end - 1] === '') end--
