@@ -76,7 +76,7 @@ export interface ComposerOptions {
   pending?: { hold(s: HeldSpeech): boolean; count(): number; popLast(): HeldSpeech | undefined; sendNow(): void }
   /** Where the box says what it has and what it is doing. Absent: a log of its own (a box nobody asks). */
   work?: WorkLog
-  /** Esc with the box empty stops the members at work (the "pensando" line's "Interromper") while `can`. Absent: Esc never does. */
+  /** Esc with the box empty stops the members at work (the general stop of the "pensando" strip) while `can`. Absent: Esc never does. */
   interrupt?: { can(): boolean; run(): void }
 }
 

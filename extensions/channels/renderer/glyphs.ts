@@ -32,6 +32,7 @@ import lockSimple from '@phosphor-icons/core/assets/regular/lock-simple.svg'
 import ear from '@phosphor-icons/core/assets/regular/ear.svg'
 import listChecks from '@phosphor-icons/core/assets/regular/list-checks.svg'
 import funnel from '@phosphor-icons/core/assets/regular/funnel.svg'
+import stopFill from '@phosphor-icons/core/assets/fill/stop-fill.svg'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { svgNode } from '../../../app/renderer/svg-node.ts'
 import type { NoticeGlyph } from './view-model.ts'
@@ -41,7 +42,7 @@ const LOCAL = {
   'user-plus': userPlus, users, 'arrow-bend-down-right': arrowBendDownRight, 'paper-plane-tilt': paperPlaneTilt, 'arrow-up': arrowUp, plus, smiley, warning,
   paperclip, x: xMark, key, 'file-code': fileCode, 'caret-down': caretDown, 'caret-up': caretUp, flag, 'chat-circle-dots': chatCircleDots,
   'bc-check': checkMark, 'bc-eye': eyeOpen, 'bc-moon': moon, 'bc-pause': pause, 'bc-clock': clockFace, 'bc-lock': lockSimple,
-  ear, 'list-checks': listChecks, funnel,
+  ear, 'list-checks': listChecks, funnel, 'stop-fill': stopFill,
 } as const
 export type LocalGlyph = keyof typeof LOCAL
 export type GlyphName = LocalGlyph | IconName

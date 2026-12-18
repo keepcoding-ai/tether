@@ -44,7 +44,7 @@ import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
-import { INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, thinkingLabel, thinkingNames, type InterruptResult } from './thinking-rules.ts'
+import { fitChips, INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, THINKING_WORDS, thinkingMembers, type ChipWidths, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import type { PollArgs } from './poll-form-rules.ts'
@@ -491,25 +491,19 @@ export function createChannelViews(host: ChannelHost) {
     private readonly newBar = el('button', 'ch-newbar')
     private readonly muteBox = el('div', 'ch-mutebar')
     private readonly foot = el('div', 'ch-foot')
-    /** "Fulano está pensando…": one line over the box, text and animated dots (css), changed only when its words change. */
+    /** The strip between the conversation and the box: one chip per agent at work. Its height is fixed (css), empty or not. */
     private readonly thinkEl = el('div', 'ch-thinking')
-    private thinkText = ''
-    /** The line offers "■ Interromper" now (someone named there, a view that may stop them); Esc with the box empty reads it too. */
+    private readonly thinkMore = el('span', 'ch-work-more')
+    private readonly thinkAll = el('button', 'ch-stop all') as HTMLButtonElement
+    /** The chips drawn, by agent: kept while the agent works, so a repaint never takes a button from under the mouse. */
+    private readonly chips = new Map<string, { name: string; element: HTMLElement; stop?: HTMLButtonElement; widths?: ChipWidths }>()
+    private thinkKey = ''
+    private thinkRo: ResizeObserver | undefined
+    /** The strip offers the stops now (someone at work, a view that may stop them); Esc with the box empty reads it too. */
     private thinkOffer = false
-    /** An interrupt asked and not answered yet: the button and Esc wait for it. */
-    private interrupting = false
-    /** The mouse is close to the line (it fades out so the last message can be read); changed only when that changes. */
-    private thinkNear = false
-    /** One listener for the pane: the line is over the foot of the messages, so it goes away while the mouse comes within 48px of it. */
-    private readonly onThinkMove = (ev: MouseEvent): void => {
-      if (!this.thinkEl.classList.contains('on')) return
-      const r = this.thinkEl.getBoundingClientRect()
-      const near = ev.clientY > r.top - 48 && ev.clientY < r.bottom + 8
-      if (near === this.thinkNear) return
-      this.thinkNear = near
-      this.thinkEl.classList.toggle('near', near)
-    }
-    private readonly onThinkLeave = (): void => { if (this.thinkNear) { this.thinkNear = false; this.thinkEl.classList.remove('near') } }
+    /** The interrupts asked and not answered yet: each agent's own, and the one of everybody. */
+    private readonly stopping = new Set<string>()
+    private stoppingAll = false
     /** Members whose line came in their current turn: they stop being waited for until their next turn. */
     private spoke = new Set<string>()
     /** The sum of the reactions of each message held (apart from the timeline: a reaction is no line of the conversation). */
@@ -651,7 +645,7 @@ export function createChannelViews(host: ChannelHost) {
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
       work: this.work,
-      interrupt: { can: () => this.thinkOffer && !this.interrupting, run: () => { void this.interrupt() } },
+      interrupt: { can: () => this.thinkOffer && this.mayStop(), run: () => { void this.interrupt() } },
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
     private draftSeat: DraftSeat | undefined
@@ -774,8 +768,11 @@ export function createChannelViews(host: ChannelHost) {
       this.newBar.type = 'button'
       this.newBar.addEventListener('click', () => this.onBar())
       this.composerSlot.dataset.slot = 'composer'
-      this.element.addEventListener('mousemove', this.onThinkMove)
-      this.element.addEventListener('mouseleave', this.onThinkLeave)
+      this.thinkAll.type = 'button'
+      this.thinkAll.title = INTERRUPT_TEXT.all
+      this.thinkAll.setAttribute('aria-label', INTERRUPT_TEXT.all)
+      this.thinkAll.append(glyph('stop-fill'))
+      this.thinkAll.addEventListener('click', () => { void this.interrupt() })
       this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
       if (host.pair) { this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
       this.announceEl.setAttribute('role', 'status')
@@ -907,6 +904,9 @@ export function createChannelViews(host: ChannelHost) {
       this.msgs.addEventListener('scrollend', endGlide)
       this.ro = new ResizeObserver(() => this.onResize())
       this.ro.observe(this.element)
+      // Its own width, not the pane's: the members' box beside the conversation takes room from it too.
+      this.thinkRo = new ResizeObserver(() => this.fitThinking())
+      this.thinkRo.observe(this.thinkEl)
       this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
@@ -1010,8 +1010,6 @@ export function createChannelViews(host: ChannelHost) {
       this.clearBatchNote()
       this.retry?.dispose()
       this.closeReserveBox(false)
-      this.element.removeEventListener('mousemove', this.onThinkMove)
-      this.element.removeEventListener('mouseleave', this.onThinkLeave)
       window.removeEventListener('focus', this.onWatch)
       window.removeEventListener('beforeunload', this.onUnload)
       this.draftSeat?.leave()
@@ -1025,6 +1023,7 @@ export function createChannelViews(host: ChannelHost) {
       this.closePinBox(false)
       this.ro?.disconnect()
       this.contentRo?.disconnect()
+      this.thinkRo?.disconnect()
       this.ctlStrip?.dispose()
       this.composer.dispose()
       this.find.dispose()
@@ -3117,25 +3116,95 @@ export function createChannelViews(host: ChannelHost) {
 
     private paintThinking(): void {
       const busy = host.busy
-      const names = busy && this.answer && this.answer.channel.closed === undefined
-        ? thinkingNames(this.answer.members, id => busy.is(id), this.spoke)
+      const working = busy && this.answer && this.answer.channel.closed === undefined
+        ? thinkingMembers(this.answer.members, id => busy.is(id), this.spoke)
         : []
-      const text = thinkingLabel(names)
-      const offer = interruptOffered(names, this.canInterrupt())
-      if (text === this.thinkText && offer === this.thinkOffer) return
-      this.thinkText = text
+      const offer = interruptOffered(working.length, this.canInterrupt())
+      const key = JSON.stringify([offer, ...working.map(m => [m.id, m.name])])
+      if (key === this.thinkKey) return
+      this.thinkKey = key
       this.thinkOffer = offer
-      // Never `hidden`: the line has no height in the layout, so it only fades. Going away it keeps its words until it is gone.
-      this.thinkEl.classList.toggle('on', text !== '')
-      // With the button the line stays while the mouse comes to it (only its words fade, to read the last message).
-      this.thinkEl.classList.toggle('can', offer)
-      if (text === '') return
-      // The words are seen, not read aloud (they change with every turn); the button is a control like any other.
-      const words = el('span', 'ch-thinking-text', text.replace(/…$/, ''))
-      const dots = el('span', 'ch-thinking-dots', '…')
-      words.setAttribute('aria-hidden', 'true')
-      dots.setAttribute('aria-hidden', 'true')
-      this.thinkEl.replaceChildren(words, dots, ...(offer ? [this.interruptButton()] : []))
+      this.thinkEl.classList.toggle('on', working.length > 0)
+      const ids = new Set(working.map(m => m.id))
+      for (const [id, c] of this.chips) if (!ids.has(id)) { c.element.remove(); this.chips.delete(id) }
+      const want: HTMLElement[] = working.map(m => this.chipOf(m.id, m.name, offer))
+      if (working.length > 1) want.push(this.thinkMore)
+      else this.thinkMore.remove()
+      if (offer && working.length > 1) want.push(this.thinkAll)
+      else this.thinkAll.remove()
+      // Only what is out of place moves.
+      want.forEach((e, i) => { if (this.thinkEl.children[i] !== e) this.thinkEl.insertBefore(e, this.thinkEl.children[i] ?? null) })
+      this.paintStops()
+      this.fitThinking()
+    }
+
+    /** The chip of an agent at work: its name in its hue, the words, and its own stop in a view that may interrupt. */
+    private chipOf(id: string, name: string, offer: boolean): HTMLElement {
+      const had = this.chips.get(id)
+      if (had && had.name === name && (had.stop !== undefined) === offer) return had.element
+      had?.element.remove()
+      const chip = el('span', 'ch-work')
+      chip.dataset.agent = id
+      // The words are seen, not read aloud (they change with every turn); the stop is a control like any other.
+      const label = el('span', 'ch-work-label')
+      label.setAttribute('aria-hidden', 'true')
+      const who = el('span', 'ch-oname', name)
+      hueStyle(who, hueOf(id))
+      const words = el('span', 'ch-work-words', THINKING_WORDS)
+      words.append(el('span', 'ch-thinking-dots', '…'))
+      label.append(who, words)
+      chip.append(label)
+      let stop: HTMLButtonElement | undefined
+      if (offer) {
+        stop = el('button', 'ch-stop') as HTMLButtonElement
+        stop.type = 'button'
+        stop.title = host.pair ? INTERRUPT_TEXT.pair : INTERRUPT_TEXT.one(name)
+        stop.setAttribute('aria-label', INTERRUPT_TEXT.one(name))
+        stop.append(glyph('stop-fill'))
+        // The conversation of two has only this one to stop.
+        stop.addEventListener('click', () => { void this.interrupt(id) })
+        chip.append(stop)
+      }
+      this.chips.set(id, { name, element: chip, ...(stop ? { stop } : {}) })
+      return chip
+    }
+
+    /** Fits the chips in the strip's one line (fitChips); each chip is measured once, when the strip has a size. */
+    private fitThinking(): void {
+      const strip = this.thinkEl
+      if (this.disposed || this.chips.size === 0 || !(strip.clientWidth > 0)) return
+      const chips = [...strip.children].flatMap(e => { const c = this.chips.get((e as HTMLElement).dataset.agent ?? ''); return c ? [c] : [] })
+      const css = getComputedStyle(strip)
+      const room = strip.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+      strip.classList.add('measure')
+      for (const c of chips) c.element.hidden = false
+      this.thinkMore.hidden = false
+      this.thinkMore.textContent = `+${chips.length}`
+      const fresh = chips.filter(c => c.widths === undefined)
+      const width = (e: HTMLElement): number => e.getBoundingClientRect().width
+      strip.classList.remove('bare')
+      const full = fresh.map(c => width(c.element))
+      strip.classList.add('bare')
+      fresh.forEach((c, i) => { c.widths = { full: full[i]!, bare: width(c.element) } })
+      const all = this.thinkAll.isConnected ? width(this.thinkAll) : 0
+      const fit = fitChips(chips.map(c => c.widths!), room, { gap: parseFloat(css.columnGap) || 0, more: this.thinkMore.isConnected ? width(this.thinkMore) : 0, all })
+      strip.classList.remove('measure')
+      strip.classList.toggle('bare', !fit.words)
+      chips.forEach((c, i) => { c.element.hidden = i >= fit.shown })
+      const out = chips.slice(fit.shown).map(c => c.name)
+      this.thinkMore.hidden = out.length === 0
+      this.thinkMore.textContent = out.length > 0 ? `+${out.length}` : ''
+      this.thinkMore.title = out.join(', ')
+    }
+
+    /** Whether a stop may be asked now: an agent's waits for its own and for everybody's; everybody's waits for any (a second key while the first is being answered would reach the agent twice). */
+    private mayStop(agent?: string): boolean {
+      return !this.stoppingAll && (agent === undefined ? this.stopping.size === 0 : !this.stopping.has(agent))
+    }
+
+    private paintStops(): void {
+      for (const [id, c] of this.chips) if (c.stop) c.stop.disabled = !this.mayStop(id)
+      this.thinkAll.disabled = !this.mayStop()
     }
 
     /** The view may stop the turns in this channel: the host says so (the app's, the Direto on the PC) and the channel is open. */
@@ -3143,35 +3212,22 @@ export function createChannelViews(host: ChannelHost) {
       return !readOnly && this.answer !== undefined && this.answer.channel.closed === undefined && host.interrupts?.(this.channelId) === true
     }
 
-    private interruptButton(): HTMLButtonElement {
-      const b = el('button', 'ch-interrupt') as HTMLButtonElement
-      b.type = 'button'
-      b.title = INTERRUPT_TEXT.tip
-      b.disabled = this.interrupting
-      b.append(glyph('stop'), el('span', '', INTERRUPT_TEXT.button))
-      b.addEventListener('click', () => { void this.interrupt() })
-      return b
-    }
-
     /**
-     * Stops the turns of the members at work (or of `agent` alone, from its menu): the daemon's `interrupt`, the engine's own key.
+     * Stops the turns of the members at work (or of `agent` alone, from its chip or its menu): the daemon's `interrupt`, the engine's own key.
      * The line it writes in the channel tells everyone; a passing notice says only what the line does not (who was left as they were).
      */
     private async interrupt(agent?: string): Promise<void> {
-      if (this.interrupting || !this.canInterrupt()) return
-      this.interrupting = true
-      const button = (): HTMLButtonElement | null => this.thinkEl.querySelector<HTMLButtonElement>('.ch-interrupt')
-      const b = button()
-      if (b) b.disabled = true
+      if (!this.canInterrupt() || !this.mayStop(agent)) return
+      if (agent === undefined) this.stoppingAll = true; else this.stopping.add(agent)
+      this.paintStops()
       try {
         const note = interruptNote(await this.ask<InterruptResult>('interrupt', agent !== undefined ? { agent } : {}))
         if (note) this.toast(note)
       } catch (e) {
         this.toast(`${INTERRUPT_TEXT.failed}${e instanceof Error && e.message ? ` ${e.message}` : ''}`)
       } finally {
-        this.interrupting = false
-        const after = button()
-        if (after) after.disabled = false
+        if (agent === undefined) this.stoppingAll = false; else this.stopping.delete(agent)
+        this.paintStops()
       }
     }
 
@@ -3181,7 +3237,7 @@ export function createChannelViews(host: ChannelHost) {
       const closed = this.answer?.channel.closed !== undefined
       this.foot.querySelector('.ch-closed')?.remove()
       if (closed) {
-        this.foot.prepend(el('div', 'ch-closed', 'Canal encerrado. A conversa fica guardada para leitura.'))
+        this.thinkEl.after(el('div', 'ch-closed', 'Canal encerrado. A conversa fica guardada para leitura.'))
         this.composerSlot.replaceChildren()
         return
       }

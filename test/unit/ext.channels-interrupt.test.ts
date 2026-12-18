@@ -1,9 +1,9 @@
 // The person's "Interromper" in a conversation (issue #79): the daemon's `interrupt` request of the channels, its line, and the
-// rules the view draws by (the button on the "pensando" line, Esc with the box empty, the member's menu row).
+// rules the view draws by (the stops of the "pensando" strip, Esc with the box empty, the member's menu row).
 //   - who is reached: the members at work in the conversation (not a muted or deafened one), or the one member asked
 //   - only the person in the app asks it; any other client (an agent's shell, the device for now) is refused with `not-moderator`
 //   - the line: "usuário interrompeu alfa e beta", which the screen reads as "Você interrompeu alfa e beta"
-//   - the button stands only while someone is named on the line, and only in a view that may interrupt
+//   - the stops stand only while someone is at work on the strip, and only in a view that may interrupt
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { interruptedLine, namesAnd } from '../../extensions/channels/daemon/notices.ts'
@@ -12,7 +12,7 @@ import { escLayer } from '../../extensions/channels/renderer/composer-rules.ts'
 import { pairHost, type PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
 import type { PairSource } from '../../extensions/channels/renderer/pair.ts'
 import { memberMenu } from '../../extensions/channels/renderer/texts.ts'
-import { interruptNote, interruptOffered, thinkingLabel, thinkingNames } from '../../extensions/channels/renderer/thinking-rules.ts'
+import { interruptNote, interruptOffered, INTERRUPT_TEXT, thinkingMembers } from '../../extensions/channels/renderer/thinking-rules.ts'
 import { nameYou, noticeGlyph } from '../../extensions/channels/renderer/view-model.ts'
 
 type Handler = (args: unknown, ctx: unknown) => Promise<unknown>
@@ -101,6 +101,14 @@ describe('channels: the `interrupt` request', () => {
     assert.deepEqual(b.lines, [])
   })
 
+  test('one member asked: only that one is reached, and the other at work is left working', async () => {
+    const b = bench(stopsAll)
+    const r = await b.ask({ agent: 'b2' })
+    assert.deepEqual(b.asked, ['b2'])
+    assert.deepEqual(r.interrupted.map((x) => x.id), ['b2'])
+    assert.deepEqual(b.lines.map((l) => l.agents), [['b2']])
+  })
+
   test('a member asked while idle is not sent anything; a non-member and a closed channel are refused', async () => {
     const b = bench(stopsAll)
     assert.deepEqual(await b.ask({ agent: 'i5' }), { interrupted: [], skipped: [{ id: 'i5', name: 'épsilon', reason: 'not-busy' }] })
@@ -124,12 +132,18 @@ describe('channels: the line of the interrupt', () => {
 describe('channels: the view\'s rules of "Interromper"', () => {
   const members = [{ id: 'a1', name: 'alfa', muted: false }, { id: 'b2', name: 'beta', muted: false }]
 
-  test('the button stands only while someone is named on the "pensando" line, in a view that may interrupt', () => {
-    const working = thinkingNames(members, (id) => id === 'a1')
-    assert.equal(thinkingLabel(working), 'alfa está pensando…')
-    assert.equal(interruptOffered(working, true), true)
-    assert.equal(interruptOffered(working, false), false, 'a view that may not (the remote)')
-    assert.equal(interruptOffered(thinkingNames(members, () => false), true), false, 'nobody at work: no button')
+  test('the stops stand only while someone is at work on the strip, in a view that may interrupt', () => {
+    const working = thinkingMembers(members, (id) => id === 'a1')
+    assert.deepEqual(working.map((m) => m.id), ['a1'])
+    assert.equal(interruptOffered(working.length, true), true)
+    assert.equal(interruptOffered(working.length, false), false, 'a view that may not (the remote)')
+    assert.equal(interruptOffered(thinkingMembers(members, () => false).length, true), false, 'nobody at work: no stop')
+  })
+
+  test('the tips: each stop names its agent, the one of a conversation of two does not need to, the general says everybody', () => {
+    assert.equal(INTERRUPT_TEXT.one('alfa'), 'Interromper alfa')
+    assert.equal(INTERRUPT_TEXT.pair, 'Interromper')
+    assert.equal(INTERRUPT_TEXT.all, 'Interromper todos')
   })
 
   test('Esc with the box empty interrupts after the list, the edit, the held speech and the reply; else it leaves the field', () => {
