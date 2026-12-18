@@ -9,7 +9,7 @@ const manifests = new Map(catalog.map(m => [m.id, m]))
 const { builtin, default: byDefault, companions } = PRODUCT_EXTENSIONS
 const listed = [...builtin, ...byDefault, ...Object.keys(companions)]
 // Agent CLIs (besides claude and codex) and the hands: off until the person turns them on; companions may follow them.
-const offByDefault = ['claude-soul', 'codewhale', 'hands', 'hermes', 'omp', 'openclaude', 'openclaw', 'opencode', 'qwen', 'grok', 'crush', 'soul']
+const offByDefault = ['claude-soul', 'codewhale', 'hands', 'hermes', 'omp', 'openclaude', 'openclaw', 'opencode', 'qwen', 'grok', 'crush', 'aider', 'soul']
 const requiresOf = (id: string): readonly string[] => manifests.get(id)?.requires ?? []
 
 test('every listed id exists, in one group only; only the off-by-default and experimental extensions are left out', () => {
