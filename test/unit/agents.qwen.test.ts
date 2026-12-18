@@ -16,7 +16,7 @@ import { manifest } from '../../extensions/qwen/manifest.ts'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
-import { ENV_QWEN_CMD, ENV_QWEN_SYSTEM_SETTINGS, isTetherSlotSettings, qwenAdapter, qwenHookSource, qwenLayerKept, qwenMcpServer, qwenSettings } from '../../src/agents/qwen.ts'
+import { ENV_QWEN_CMD, ENV_QWEN_SYSTEM_SETTINGS, isTetherSlotSettings, qwenAdapter, qwenHookSource, qwenLayerKept, qwenMachineFiles, qwenMcpServer, qwenSettings } from '../../src/agents/qwen.ts'
 import { McpNameCollisionError } from '../../src/agents/mcp.ts'
 import type { SkillBundle } from '../../src/agents/skills.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type LaunchPlan } from '../../src/agents/types.ts'
@@ -131,6 +131,18 @@ describe('the person\'s own layer is kept', () => {
     assert.equal(p.env[ENV_QWEN_SYSTEM_SETTINGS], settingsFile())
     assert.deepEqual(Object.keys(settingsOf()).sort(), ['hooks', 'mcpServers'])
     assert.ok(!existsSync(inherited))
+  })
+
+  test('a slot file of another tether in the env, kept for a machine-wide file: the inherited value is removed; a real value stays', async () => {
+    const other = join(dir, 'kept-home2')
+    const machine = qwenMachineFiles()[0]!
+    const withMachine = { ...exec, run: (op: string, args: unknown[]) => (op === 'exists' && args[0] === machine ? Promise.resolve(true) : exec.run(op as never, args as never)) } as typeof exec
+    const run = (value: string) => withEnv({ [ENV_QWEN_CMD]: 'qwen', [ENV_QWEN_SYSTEM_SETTINGS]: value }, () =>
+      Promise.resolve(qwenAdapter.plan({ slot: slot(project), home: other, extraArgs: [], profile: { args: [], env: {} }, exec: withMachine })))
+    const p = await run(join(dir, 'other-home', 'mcp', 'qwen', 'ab12cd34', 'settings.json'))
+    assert.equal(p.env[ENV_QWEN_SYSTEM_SETTINGS], undefined)
+    assert.ok(!existsSync(join(other, 'mcp')), 'no file of ours')
+    assert.equal((await run('D:/mine/settings.json')).env[ENV_QWEN_SYSTEM_SETTINGS], 'D:/mine/settings.json')
   })
 
   test('isTetherSlotSettings: the slot file shape on any platform; a real value of the person is not one', () => {

@@ -122,6 +122,16 @@ describe('the person\'s own layer', () => {
     assert.equal(await crushLayerKept({ XDG_CONFIG_HOME: '/x' }, only('/u/.config/crush/crush.json'), '/u', 'linux'), undefined)
   })
 
+  test('a slot folder of another tether in the env, kept for an entry of their folder: the inherited value and its CLIENT_SERVER=0 are removed; a real value stays', async () => {
+    mkdirSync(join(userHome, '.config', 'crush', 'themes'), { recursive: true })
+    const p = await planOf({ CRUSH_GLOBAL_CONFIG: join(dir, 'other-home', 'mcp', 'crush', 'ab12cd34'), CRUSH_CLIENT_SERVER: '0' })
+    assert.equal(p.env.CRUSH_GLOBAL_CONFIG, undefined)
+    assert.equal(p.env.CRUSH_CLIENT_SERVER, undefined)
+    const q = await planOf({ CRUSH_GLOBAL_CONFIG: join(dir, 'mine') })
+    assert.equal(q.env.CRUSH_GLOBAL_CONFIG, join(dir, 'mine'))
+    rmSync(join(userHome, '.config'), { recursive: true, force: true })
+  })
+
   test('the plan goes without our layer: no folder, no variable, no CRUSH_CLIENT_SERVER; MCP and skills write nothing', async () => {
     const p = await planOf({ CRUSH_GLOBAL_CONFIG: join(dir, 'mine') })
     assert.equal(p.env.CRUSH_GLOBAL_CONFIG, join(dir, 'mine'))

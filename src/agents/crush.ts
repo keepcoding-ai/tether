@@ -338,6 +338,11 @@ async function plan(input: PlanInput): Promise<LaunchPlan> {
     ])
     env[ENV_CRUSH_GLOBAL_CONFIG] = dir
     env[ENV_CRUSH_CLIENT_SERVER] = '0'
+  } else if (isTetherSlotConfig(env[ENV_CRUSH_GLOBAL_CONFIG] ?? '')) {
+    // The layer is kept for another reason (an entry in their global folder): the inherited folder is ANOTHER pane's, not the
+    // person's, and the CLIENT_SERVER=0 that came with it goes too.
+    delete env[ENV_CRUSH_GLOBAL_CONFIG]
+    if (env[ENV_CRUSH_CLIENT_SERVER] === '0') delete env[ENV_CRUSH_CLIENT_SERVER]
   }
   const args = [...prefix, ...(profile?.args ?? []), ...(resume ? ['--session', resume.sessionId] : []), ...slot.args, ...extraArgs]
   return { ...draft, args }

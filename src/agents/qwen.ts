@@ -250,6 +250,9 @@ async function plan(input: PlanInput): Promise<LaunchPlan> {
       exec.run('writeTextAtomicDir', [file, settingsText(qwenSettings(node, script))]),
     ])
     env[ENV_QWEN_SYSTEM_SETTINGS] = file
+  } else if (isTetherSlotSettings(env[ENV_QWEN_SYSTEM_SETTINGS] ?? '')) {
+    // The layer is kept for another reason (a machine-wide file): the inherited value points to ANOTHER pane's file, not the person's.
+    delete env[ENV_QWEN_SYSTEM_SETTINGS]
   }
   const args = [...prefix, ...(profile?.args ?? []), ...(resume ? ['--resume', resume.sessionId] : []), ...slot.args, ...extraArgs]
   return { ...draft, args }
