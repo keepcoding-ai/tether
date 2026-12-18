@@ -35,7 +35,7 @@ export interface PairPage {
  * closed list. `view`: it is answered with keys, seeing the rows of the other one's screen as they are (a picker, a form, a screen
  * nobody knows); `keys` are the ones that screen names, with what it says they do.
  */
-export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView }
+export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean }
 export interface PairView { rows: string[]; keys: Array<{ key: string; does: string }> }
 /** A key by name (`up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`, `backspace`, or a digit), or a short text of one line. */
 export type PairKeys = { key: string } | { text: string }

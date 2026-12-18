@@ -44,6 +44,29 @@ function rig(first?: PairCard, o: { keys?: boolean } = {}) {
   }
 }
 
+describe('where the rows of a screen are scrolled to', () => {
+  const tall = (marked?: number): string[] => Array.from({ length: 40 }, (_, i) => (i === marked ? `❯ linha ${i}` : `  linha ${i}`))
+  const body = (r: ReturnType<typeof rig>): FakeElement => r.root.querySelector('.ch-pcard-body')!
+
+  test('the net goes to its end; a known panel to the row marked with ❯; equal rows leave a hand-scrolled body alone', () => {
+    const r = rig()
+    const b = body(r)
+    b.scrollHeight = 4000
+    b.clientHeight = 400
+    r.show({ ...screen('q-1', tall()), net: true })
+    assert.equal(b.scrollTop, 4000)
+    r.show(screen('q-2', tall(20)))
+    assert.equal(b.scrollTop, (20 / 40) * 4000 - 200)
+    b.scrollTop = 123
+    r.show({ ...screen('q-2', tall(20)), kind: 'outra' })
+    assert.equal(b.scrollTop, 123, 'the same rows: not moved')
+    r.show(screen('q-2', tall(21)))
+    assert.notEqual(b.scrollTop, 123, 'the rows changed')
+    r.show(screen('q-3', tall()))
+    assert.equal(b.scrollTop, 4000, 'a known panel with no mark: the end')
+  })
+})
+
 describe('a question with its closed list', () => {
   test('drawn with a button per option; the answer goes with its id; gone when there is none', async () => {
     const r = rig()

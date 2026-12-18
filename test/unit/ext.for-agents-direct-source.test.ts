@@ -91,7 +91,7 @@ describe('for-agents: the Direto as a conversation of two', () => {
     s.cardEvent({ state: 'dialog', id: 'q-2', card: { title: 'Resume', text: '', options: [], view: { rows: ['❯ a', 7], keys: [{ key: 'enter', does: 'open' }, {}] } } })
     assert.deepEqual(s.card!.now()?.view, { rows: ['❯ a'], keys: [{ key: 'enter', does: 'open' }] })
     s.cardEvent({ state: 'unknown', id: 'q-3', view: { rows: ['?'], keys: [] } })
-    assert.deepEqual(s.card!.now(), { id: 'q-3', kind: T.card.screen, title: T.card.screenTitle, options: [], view: { rows: ['?'], keys: [] } })
+    assert.deepEqual(s.card!.now(), { id: 'q-3', kind: T.card.screen, title: T.card.screenTitle, options: [], view: { rows: ['?'], keys: [] }, net: true })
     s.cardEvent({ state: 'unknown' })
     assert.equal(s.card!.now(), undefined)
     assert.ok(s.card!.keys)

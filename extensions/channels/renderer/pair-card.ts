@@ -100,6 +100,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
 
   let drawn: PairCard | undefined
   let sig = ''
+  let rowsSig: string | undefined
   let optsSig = ''
   let buttons = new Map<string, HTMLButtonElement>()
   let sending = false
@@ -161,7 +162,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const before = drawn
     drawn = card
     element.hidden = card === undefined
-    if (!card) { refusal = undefined; sig = optsSig = ''; buttons = new Map(); opts.replaceChildren(); return }
+    if (!card) { refusal = undefined; sig = optsSig = ''; rowsSig = undefined; buttons = new Map(); opts.replaceChildren(); return }
     if (refusal && refusal.id !== card.id) refusal = undefined
     note.textContent = refusal?.words ?? ''
     note.hidden = !refusal
@@ -181,9 +182,18 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const words = card.options.length === 0 && !keys ? [bodyOf(card), T.there].filter(Boolean).join('\n\n') : bodyOf(card)
     text.textContent = words
     text.hidden = words === ''
-    rows.textContent = card.view?.rows.join('\n') ?? ''
+    const shownRows = card.view?.rows.join('\n')
+    rows.textContent = shownRows ?? ''
     rows.hidden = !card.view
     body.hidden = text.hidden && rows.hidden
+    // The body opens at its top, so a tall screen would cut its last row (the one that names the keys): when the rows are new or
+    // changed, the net goes to its end and a known panel to the row marked with ❯ (the end if none). Equal rows leave a hand-scrolled body alone.
+    if (shownRows === undefined) rowsSig = undefined
+    else if (shownRows !== rowsSig) {
+      rowsSig = shownRows
+      const at = card.net ? -1 : card.view!.rows.findIndex(r => MARK.test(r))
+      body.scrollTop = at < 0 ? body.scrollHeight : Math.max(0, (at / card.view!.rows.length) * body.scrollHeight - body.clientHeight / 2)
+    }
     type.hidden = !keys
     element.classList.toggle('screen', card.view !== undefined)
 

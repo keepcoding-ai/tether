@@ -127,7 +127,7 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   const cardNow = (): PairCard | undefined => {
     if (card.state === 'none') return undefined
     const { id, title, text, options, view } = card.card
-    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}) }
+    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}), ...(view && card.state === 'screen' ? { net: true } : {}) }
   }
   /** Types for the question `id` and reads what the screen asks then (the next one, or none), whatever the answer was. */
   const act = async (name: string, args: Record<string, unknown>): Promise<string | undefined> => {
