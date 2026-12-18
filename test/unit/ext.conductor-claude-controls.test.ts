@@ -211,6 +211,60 @@ describe('what came of a change', () => {
   })
 })
 
+describe('a second change right after one that was kept', () => {
+  type Frame = { shot: string; history?: string[] }
+  /** The screen shows `before` until the command is typed, then one frame per reading (the last stays); the status file says `status.now`. */
+  function again(before: string, frames: Frame[]) {
+    const timing: ChangeTiming = { settleMs: 400, closeMs: 20, keptMs: 150, pollMs: 1, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
+    const status = { now: 'haiku' }
+    let queue: Frame[] = [{ shot: before }]
+    const ctx = {
+      target: { paneId: 's1', type: 'terminal', slot: { slotId: 's1' } as SlotState },
+      screen: async () => { const f = queue.length > 1 ? queue.shift()! : queue[0]!; const a = ask(f.shot); return { screen: a.screen, history: f.history ?? [], cols: a.cols, rows: a.rows, end: 0 } },
+      keys: async () => {},
+      io: { tryReadText: async () => JSON.stringify({ model: { id: status.now, display_name: status.now } }) },
+      home: '', log: () => {},
+    } as unknown as ConductorContext
+    const controls = claudeControls({
+      command: async (): Promise<Proven<void>> => { queue = frames; return { value: undefined, proven: true } },
+      refuseOverCard: async () => {}, changeTiming: timing,
+    })
+    return { ctx, controls, status, show: (...f: Frame[]) => { queue = f } }
+  }
+  const OLD_ROW: Frame = { shot: 'A0-depois-do-turno', history: ['❯ /model haiku', '  ⎿  Kept model as Haiku 5.5'] }
+  const FLASH: Frame = { shot: 'A4-depois-do-nao-tecla-2' }
+  const GONE: Frame = { shot: 'A0-depois-do-turno' }
+  const ASKED: Frame = { shot: 'A2-model-sonnet-pergunta-120' }
+
+  test('the old "Kept …" (flash gone and back, a late row) is no verdict before the question: asks; yes applies, no keeps', async () => {
+    for (const end of ['yes', 'no'] as const) {
+      const t = again('A4-depois-do-nao-tecla-2', [FLASH, GONE, FLASH, OLD_ROW, FLASH, ASKED])
+      const r = await t.controls.apply(t.ctx, 'model', 'sonnet')
+      assert.equal(r.state, 'asks')
+      assert.equal(await r.follow!(t.ctx), undefined, 'still on the screen')
+      if (end === 'yes') {
+        // The old "Kept" is still in the footer: the status file is the proof.
+        t.status.now = 'sonnet'
+        t.show(FLASH)
+        assert.equal((await r.follow!(t.ctx))?.state, 'applied')
+      } else {
+        // Claude's own answer of this change: a new row under its command.
+        t.show({ shot: 'A4-depois-do-nao-tecla-2', history: ['❯ /model haiku', '  ⎿  Kept model as Haiku 5.5'] })
+        assert.deepEqual(await r.follow!(t.ctx), { value: undefined, proven: true, state: 'kept', reason: 'Continuou no Haiku 5.5' })
+      }
+    }
+  })
+
+  test('proof that arrives within keptMs beats the stale "Kept …" in the footer', async () => {
+    const t = again('A4-depois-do-nao-tecla-2', [ASKED])
+    const r = await t.controls.apply(t.ctx, 'model', 'sonnet')
+    assert.equal(r.state, 'asks')
+    t.show(FLASH)
+    setTimeout(() => { t.status.now = 'sonnet' }, 40)
+    assert.equal((await r.follow!(t.ctx))?.state, 'applied')
+  })
+})
+
 describe('the model, effort and fast reading', () => {
   test('the alias the model id or display name contains', () => {
     assert.equal(modelAlias('claude-opus-5-5', 'Opus 5.5'), 'opus')

@@ -125,13 +125,13 @@ export interface ChangeTiming {
   settleMs: number
   /** How long one esc has to close a notice. */
   closeMs: number
-  /** After a question closed: how long a "Kept …" that was already in the footer waits for a newer line before it counts. */
+  /** After a question closed: how long a "Kept …" waits for proof that the change took before it counts. */
   keptMs: number
   pollMs: number
   sleep: (ms: number) => Promise<void>
 }
 
-export const CHANGE_TIMING: ChangeTiming = { settleMs: 3000, closeMs: 1500, keptMs: 400, pollMs: 100, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
+export const CHANGE_TIMING: ChangeTiming = { settleMs: 3000, closeMs: 1500, keptMs: 1500, pollMs: 100, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
 
 /** The screen one line per row (Claude pads its rows to the last column: joined, its rules stick to the rows under them). */
 const rowsOf = (s: { screen: string[]; rowText?: string[] }): string[] => s.rowText ?? s.screen
@@ -296,13 +296,13 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
   /** What says now that the change took (`applied`) or not (`kept`); undefined: nothing yet. */
   const verdict = async (ctx: ConductorContext, id: TypedControl, want: string | boolean, before: Before, l: Look): Promise<'applied' | 'kept' | undefined> => {
     const fresh = l.told.slice(before.told)
+    // A flash with the words it had before the command cannot be told new (an old flash that left and came back): the status file decides.
     if (l.flash && l.flash.text !== before.flash) fresh.push(l.flash)
-    // The flash of an earlier change left the footer: the same words there again are new.
-    if (l.foot && !l.flash) before.flash = undefined
     const last = fresh.filter((x) => x.id === id).at(-1)
-    if (last?.kept) return 'kept'
-    if (last?.value === want) return 'applied'
-    return before.status !== want && (await statusValue(ctx, id)) === want ? 'applied' : undefined
+    if (last && !last.kept && last.value === want) return 'applied'
+    if (before.status !== want && (await statusValue(ctx, id)) === want) return 'applied'
+    // Only a candidate: a "Kept …" may be the leftover of an earlier change; the callers say when it counts.
+    return last?.kept || (l.flash?.id === id && l.flash.kept) ? 'kept' : undefined
   }
 
   const unconfirmed = (id: TypedControl, want: string | boolean, l: Look): ControlOutcome => {
@@ -324,12 +324,12 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
       const state = await verdict(ctx, id, want, before, l)
       const asked = questionOf(l, before)
       if (asked === key) return undefined
-      if (state) return settled(state, l)
+      if (state === 'applied') return settled(state, l)
       // The answer led to another question of the same command (a picker that then confirms).
       if (asked !== undefined) return { value: undefined, proven: true, state: 'asks', follow: (c) => follow(c, id, want, before, asked) }
       const past = Date.now() - start
-      // The footer's last word is a "Kept …" like the one before the question: nothing newer took its place.
-      if (l.flash?.id === id && l.flash.kept && past >= t.keptMs) return settled('kept', l)
+      // "Kept …" counts only after it had `keptMs` to be outdone by proof that the change took (a stale one must not win).
+      if (state === 'kept' && past >= t.keptMs) return settled('kept', l)
       if (past >= t.settleMs) return unconfirmed(id, want, l)
       await t.sleep(t.pollMs)
     }
@@ -341,7 +341,8 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
     for (;;) {
       const l = lookOf(await ctx.screen())
       const state = await verdict(ctx, id, want, before, l)
-      if (state) return settled(state, l)
+      // "Kept …" is said only after a question or picker closed: before any question it is never the verdict.
+      if (state === 'applied') return settled(state, l)
       const asked = questionOf(l, before)
       if (asked !== undefined && l.panel && isKnownNotice(id, l.panel)) return closeNotice(ctx, id, l.panel, t)
       if (asked !== undefined) return { value: undefined, proven: true, state: 'asks', follow: (c) => follow(c, id, want, before, asked) }

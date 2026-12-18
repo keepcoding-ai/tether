@@ -21,6 +21,10 @@ const IDLE: Scene = {
   idle: 'A0-depois-do-turno', typed: 'A1-caixa-digitada', asks: 'A2-model-sonnet-pergunta-120', no: A4, to: 'sonnet', now: 'Haiku 5.5', busy: false,
   yes: { ...A4, screen: A4.screen.map((r) => r.replace('Kept model as Haiku 5.5', 'Set model to Sonnet 5.5')) },
 }
+/** A second change right after one that was kept: the old "Kept model as Haiku 5.5" still shows in the conversation and the footer. */
+/** The conversation of A4 with Claude's answer to the second change under it (a new command row and its `⎿` row, the box pushed down). */
+const answered = (said: string): Shot => ({ ...A4, screen: [...A4.screen.slice(0, 14), '', '❯ /model sonnet', `  ⎿  ${said}`, ...A4.screen.slice(14, -3)] })
+const AGAIN: Scene = { ...IDLE, idle: 'A4-depois-do-nao-tecla-2', yes: answered('Set model to Sonnet 5.5'), no: answered('Kept model as Haiku 5.5') }
 const TURN: Scene = {
   idle: 'F6-turno-com-ferramenta', typed: 'F7a-digitado-no-meio', asks: 'F7-model-typed-no-meio', no: shot('F8-typed-depois-do-nao'), to: 'haiku', now: 'Sonnet 5.5', busy: true,
   yes: shot('F19-seletor-s-sim-no-meio'),
@@ -99,6 +103,20 @@ describe('"Switch model?" from the chat', () => {
         b.service.dispose()
       })
     }
+  }
+
+  for (const [choice, end] of [['1', 'applied'], ['2', 'kept']] as const) {
+    test(`again after a kept: the old "Kept" is not the answer, the question comes; answered ${choice}, ${end}`, async () => {
+      const b = bench(AGAIN)
+      await b.source.open()
+      assert.deepEqual(await b.source.controls!.set('model', 'sonnet'), { state: 'asks' })
+      const q = await until(() => b.source.card!.now(), 'the question in the chat')
+      assert.equal(q.title, 'Trocar para o Sonnet 5.5?')
+      assert.equal(await b.source.card!.answer(choice, q.id), undefined)
+      await until(() => b.ends[0], 'the end of the change')
+      assert.deepEqual(b.ends, [{ id: 'model', state: end, ...(end === 'kept' ? { reason: 'Continuou no Haiku 5.5' } : {}) }])
+      b.service.dispose()
+    })
   }
 
   test('answered in the terminal with nothing said: unconfirmed, never applied', async () => {
