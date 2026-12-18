@@ -4,10 +4,18 @@
 // ring as scrollback) instead of reaping them, leaving alone a live run that is no slot of its home.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { clearRun, readRun, removeSlot, writeRun } from '../../src/core/store.ts'
+import { checkAgentTools } from '../../src/doctor.ts'
+import '../../src/agents/load.ts'
+import { agentRegistry } from '../../src/agents/registry.ts'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import type { LaunchContext, LaunchGrant } from '../../src/daemon/door/port.ts'
+import { DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY } from '../../src/daemon/door/types.ts'
+import { ENV_RONDA_MCP_KEY, RONDA_MCP_SERVER } from '../../src/daemon/ronda-channel.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { ProcHost } from '../../src/procd/host.ts'
@@ -121,6 +129,100 @@ describe('daemon: direct clients, typed, adoption of hosted panes', () => {
     assert.equal(stopped.slot!.status, 'exited')
     await waitUntil(() => !pidAlive(pid), 10_000, 'adopted shell gone')
     assert.ok(pidAlive(orphanPid), 'the run with no slot is still untouched')
+  })
+})
+
+describe('daemon: the MCP servers of an adopted agent', () => {
+  /** tetherd's door with one tool, keeping the last plan it granted (the keys are only in the launch env). */
+  class Door extends DoorHost {
+    plan: LaunchPlan | undefined
+    constructor() {
+      super({ log: () => {} })
+      this.verbs.register('ext', { ns: 'probe', name: 'tool', description: 'A tool.', help: 'x', input: { type: 'object' }, run: () => ({ text: 'ok' }) })
+    }
+    override async prepareLaunch(plan: LaunchPlan, ctx: LaunchContext): Promise<LaunchGrant> {
+      const g = await super.prepareLaunch(plan, ctx)
+      this.plan = g.plan
+      return g
+    }
+  }
+  const initialize = async (url: string, key: string): Promise<number> => {
+    const r = await fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+    })
+    await r.text()
+    return r.status
+  }
+
+  test('killed and replaced, tetherd serves `tether` and the ronda on the same ports with the same keys; the stop ends them', async () => {
+    const home = tempHome()
+    const cwd = join(home, 'work')
+    mkdirSync(cwd)
+    mkdirSync(join(home, 'host'))
+    const hostPipe = uniquePipe(home)
+    const host = new ProcHost({ home: join(home, 'host'), pipe: hostPipe, persist: false })
+    await host.listen()
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(TETHER_|CLAUDE|NODE_TEST)/.test(k))) as Record<string, string>
+    const fake: AgentAdapter = {
+      name: 'claude',
+      plan: (input) => ({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)', '--'], cwd: input.slot.cwd, env }),
+      sessionExists: async () => 'unknown',
+      title: async (b) => b.title,
+    }
+    const boot = (door: Door): Promise<Daemon> => startDaemon({
+      home, door, pipe: uniquePipe(home), memoryIntervalMs: 0, minAgentAgeMs: 0, readyFallbackMs: 200, panelHost: true, adapters: { claude: fake },
+      channelOf: () => ({ args: [], inject: agentRegistry.get('claude')!.mcp!.inject }),
+      connectPanelHost: (launch) => (launch ? HostClient.open(hostPipe) : HostClient.tryOpen(hostPipe)),
+    })
+    const first = new Door()
+    let daemon = await boot(first)
+    let rec = await Recorder.connect(daemon.pipe)
+    const second = new Door()
+    try {
+      const { slot } = await rec.client.request({ t: 'create', kind: 'claude', cwd, start: true })
+      const slotId = slot!.slotId
+      const files = first.plan!.mcpServers!
+      const urlOf = (server: string): string => (JSON.parse(readFileSync(files[server]!, 'utf8')) as { mcpServers: Record<string, { url: string }> }).mcpServers[server]!.url
+      const servers = ([[RONDA_MCP_SERVER, ENV_RONDA_MCP_KEY], [DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY]] as const).map(([s, k]) => ({ url: urlOf(s), key: first.plan!.env[k]! }))
+      for (const s of servers) assert.equal(await initialize(s.url, s.key), 200)
+      assert.deepEqual(daemon.adopted(), [], 'launched here, not adopted')
+      rec.close()
+      await daemon.abandon()
+      await first.mcp.close({ keep: true })
+
+      daemon = await boot(second)
+      rec = await Recorder.connect(daemon.pipe)
+      assert.deepEqual(daemon.adopted(), [slotId])
+      for (const s of servers) {
+        assert.equal(await initialize(s.url, 'x'.repeat(32)), 401)
+        assert.equal(await initialize(s.url, s.key), 200, s.url)
+      }
+      for (const f of Object.values(files)) assert.ok(existsSync(f), `${f} spared`)
+
+      // Who was left without a server shows it in the slot's state, where the doctor reads it.
+      const state = () => daemon.slots().find((s) => s.slotId === slotId)!
+      second.mcpLost(slotId, 'tether-browser', true)
+      second.mcpLost(slotId, DOOR_MCP_SERVER, true)
+      assert.deepEqual(state().lostMcp, ['tether-browser', DOOR_MCP_SERVER])
+      const check = checkAgentTools(daemon.slots())
+      assert.equal(check.level, 'AVISO')
+      assert.ok(check.detail.includes(`(${slotId}): tether-browser, ${DOOR_MCP_SERVER}`), check.detail)
+      second.mcpLost(slotId, DOOR_MCP_SERVER, false)
+      assert.deepEqual(state().lostMcp, ['tether-browser'])
+
+      await rec.client.request({ t: 'stop', slotId })
+      await waitUntil(() => state().lostMcp === undefined, 10_000, 'the run is over')
+      assert.equal(checkAgentTools(daemon.slots()).level, 'OK')
+      assert.deepEqual(daemon.adopted(), [])
+      for (const s of servers) assert.equal(await initialize(s.url, s.key), 401)
+    } finally {
+      rec.close()
+      await daemon.close()
+      await second.mcp.close()
+      await host.close()
+      await removeHome(home)
+    }
   })
 })
 

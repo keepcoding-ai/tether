@@ -24,15 +24,16 @@
 //
 // Disk: `<home>/door/mcp/<slot>.json`, asynchronous only (no sync fs in tetherd's loop), atomic (tmp + rename), one queue per
 // slot so a revoke's removal always lands after the write it follows. The folder is emptied when the host starts listening:
-// files of a previous tetherd hold routes whose keys died with it.
+// files of a previous tetherd hold routes whose keys died with it, except those of the agents adopted from it, whose keys
+// `restore` takes back at boot (the digests are kept by the host, mcp-state.ts).
 import { randomBytes } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { httpMcpConfigOf, mcpHttpFor } from '../../agents/mcp.ts'
 import { channelArgsOf } from '../../agents/registry.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
-import { McpHttpHost, type McpBackend, type McpTransport } from '../mcp-http.ts'
+import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpTransport } from '../mcp-http.ts'
 import { LEGACY_REVISIONS, RONDA_MCP_SERVER } from '../ronda-channel.ts'
 import type { LaunchContext, SlotPort } from './port.ts'
 import { DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY, type VerbCaller } from './types.ts'
@@ -169,6 +170,8 @@ export interface DoorMcpOptions {
   verbs: VerbRegistry
   /** The server's port (home, slot states); undefined in a satellite, where nothing is ever offered. */
   port(): SlotPort | undefined
+  /** An adopted agent was left without the server (`true`), or its client came back (`false`). */
+  onLost?(slotId: string, lost: boolean): void
 }
 
 /** What `prepare` returns: the plan to launch; `run` (offered only) names this grant for `revoke`; `channel`: the door's channel went in. */
@@ -202,6 +205,12 @@ export class DoorMcp {
       name: DOOR_MCP_SERVER,
       log: opts.log,
       onStream: (slotId, open) => { for (const l of [...this.streamListeners]) { try { l(slotId, open) } catch { /* the listener's own problem */ } } },
+      persist: {
+        home: () => opts.port()?.home,
+        restore: (slotId, data) => { if (data.unchanneled === true) this.unchanneled.add(slotId); return this.specOf(slotId) },
+        onDiscard: (slotId) => this.revoke(slotId),
+        onLost: (slotId, lost) => opts.onLost?.(slotId, lost),
+      },
     })
     this.toolsKey = JSON.stringify(this.tools())
     this.verbsSub = opts.verbs.onDidChange(() => this.verbsChanged())
@@ -252,14 +261,29 @@ export class DoorMcp {
       next = { ...next, env: { ...next.env, [ENV_DOOR_MCP_KEY]: key } }
       const joined = withDoorChannel(next, ctx, this.deliveryUsers > 0)
       if (this.runs.get(slotId) !== run) return { plan, offered: false, channel: false }
-      this.host.grant(slotId, key, { create: () => { const b = new DoorBackend(slotId, this); this.backends.set(slotId, b); return b } })
-      if (ctx.agent?.channelPlan && !joined.channel) this.unchanneled.add(slotId)
+      const unchanneled = !!ctx.agent?.channelPlan && !joined.channel
+      this.host.grant(slotId, key, { ...this.specOf(slotId), ...(unchanneled ? { data: { unchanneled } } : {}) })
+      if (unchanneled) this.unchanneled.add(slotId)
       return { plan: joined.plan, offered: true, channel: joined.channel, run }
     } catch (e) {
       this.opts.log(`door: slot ${slotId}: servidor tether não oferecido (${e instanceof Error ? e.message : String(e)})`)
       if (this.runs.get(slotId) === run) this.revoke(slotId)
       return { plan, offered: false, channel: false }
     }
+  }
+
+  /**
+   * The boot, after the panes of the previous tetherd were adopted: the `adopted` agents get their keys back and the server
+   * listens now (they are trying to reconnect), not at the first offer. Nothing adopted: nothing to do. Never rejects.
+   */
+  async restore(adopted: readonly string[]): Promise<void> {
+    if (adopted.length === 0) return
+    for (const id of adopted) this.filed.add(id)
+    try { await this.listen(adopted) } catch (e) { this.opts.log(`door: servidor tether não voltou para os agentes adotados (${e instanceof Error ? e.message : String(e)})`) }
+  }
+
+  private specOf(slotId: string): McpBackendSpec {
+    return { create: () => { const b = new DoorBackend(slotId, this); this.backends.set(slotId, b); return b } }
   }
 
   /**
@@ -315,13 +339,14 @@ export class DoorMcp {
 
   // ---- lifecycle -------------------------------------------------------------------------------
 
-  /** The port once listening (the host listens at the first offer). */
+  /** The port once listening (the host listens at the first offer, or at the boot with adopted agents). */
   get port(): number | undefined { return this.host.port }
 
-  async close(): Promise<void> {
+  /** `keep` (tests: a hard death): nothing is revoked, as a kill leaves it. */
+  async close(o: { keep?: boolean } = {}): Promise<void> {
     this.verbsSub.dispose()
-    for (const id of [...this.backends.keys()]) this.revoke(id)
-    await this.host.close()
+    if (!o.keep) for (const id of [...this.backends.keys()]) this.revoke(id)
+    await this.host.close(o)
     this.listening = undefined
     await this.flush()
   }
@@ -363,12 +388,24 @@ export class DoorMcp {
 
   // ---- inside ----------------------------------------------------------------------------------
 
-  private listen(): Promise<number> {
+  private listen(adopted: readonly string[] = []): Promise<number> {
     if (!this.listening) {
       const home = this.opts.port()?.home
+      const dir = home === undefined ? undefined : join(home, 'door', 'mcp')
       this.listening = (async () => {
-        if (home !== undefined) await rm(join(home, 'door', 'mcp'), { recursive: true, force: true })
-        return this.host.listen()
+        if (adopted.length === 0) {
+          if (dir !== undefined) await rm(dir, { recursive: true, force: true })
+          return this.host.start()
+        }
+        // The port does not wait for the cleaning: the adopted agents are trying to reconnect.
+        const keep = new Set(adopted.map((id) => `${id}.json`))
+        const clean = async (): Promise<void> => {
+          if (dir === undefined) return
+          const names = await readdir(dir).catch(() => [] as string[])
+          await Promise.all(names.filter((n) => !keep.has(n)).map((n) => rm(join(dir, n), { recursive: true, force: true }).catch(() => undefined)))
+        }
+        const [port] = await Promise.all([this.host.start(adopted), clean()])
+        return port
       })()
       this.listening.catch(() => { this.listening = undefined }) // a failed listen is tried again at the next offer
     }

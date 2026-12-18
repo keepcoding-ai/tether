@@ -140,6 +140,10 @@ export interface DoorSeams {
   exited(slotId: string): void
   /** tetherd starts closing, before the slots stop: what the door owes its agents goes out (best effort, awaited). */
   closing?(): Promise<void>
+  /** The boot adopted these agents, alive since the previous tetherd: what the door gave them works again. Never rejects. */
+  adopted?(slotIds: readonly string[]): Promise<void>
+  /** An adopted agent was left without the MCP server `server` (`true`), or got it back (`false`). */
+  mcpLost?(slotId: string, server: string, lost: boolean): void
   /** The slot was forgotten (`forget`), before its files go; a promise is awaited before the reply. */
   forgotten(slotId: string): void | Promise<void>
   /** Resumes the slot when the app suspended its pane (door/suspend.ts); false when it is not suspended. */

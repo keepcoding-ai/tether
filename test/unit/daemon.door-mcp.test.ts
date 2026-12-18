@@ -302,6 +302,52 @@ describe('agent door MCP server (D5)', () => {
     assert.equal((await mcp.prepare(plan, ctxOf('s1'))).plan, plan)
   })
 
+  test('a swap of tetherd: the adopted agent has its tools and its channel back, its file spared; the revoke still ends it', async () => {
+    const { home, verbs, mcp } = make()
+    verbs.register('ext', verb('tool'))
+    const { file, url, key } = await launch(mcp, 's1')
+    const soul = await mcp.prepare({ command: 'node', args: ['soul.mjs', '-g'], cwd: '.', env: {} }, ctxOf('soul1', { agent: { ...claude(), channelPlan: () => undefined }, channel: undefined, rondaOffered: false }))
+    assert.deepEqual([soul.offered, soul.channel], [true, false])
+    await post(url, key, initialize('2025-11-25'))
+    await mcp.close({ keep: true })
+    const stale = join(home, 'door', 'mcp', 'gone.json')
+    writeFileSync(stale, '{}')
+
+    const ran: string[] = []
+    const again = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined })
+    again.register('ext', verb('tool', { run: (caller: VerbCaller) => { ran.push(caller.slotId); return { text: 'ok' } } }))
+    const port = { home, stateOf: (id: string) => ({ slotId: id }) } as unknown as SlotPort
+    const next = new DoorMcp({ log: () => {}, verbs: again, port: () => port })
+    servers.push(next)
+    await next.restore([])
+    assert.equal(next.port, undefined, 'nothing adopted: it waits for the first offer')
+    await next.restore(['s1', 'soul1'])
+    assert.equal(next.port, Number(new URL(url).port))
+    assert.ok(existsSync(file) && !existsSync(stale))
+    const streamOf = async (u: string, k: string) => {
+      const init = await post(u, k, initialize('2025-11-25'))
+      assert.equal(init.status, 200)
+      const ac = new AbortController()
+      await fetch(u, { headers: { accept: 'text/event-stream', authorization: `Bearer ${k}`, 'mcp-session-id': init.session! }, signal: ac.signal })
+      return { session: init.session!, ac }
+    }
+    const s = await streamOf(url, key)
+    await post(url, key, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'probe_tool', arguments: {} } }, s.session)
+    assert.deepEqual(ran, ['s1'])
+    await waitUntil(() => next.connected('s1'), 5_000, 'connected')
+    assert.equal(next.wakes('s1'), true)
+    assert.equal(next.sendChannel('s1', 'oi', {}), true)
+    const q = await streamOf(url.replace('/s1', '/soul1'), soul.plan.env[ENV_DOOR_MCP_KEY]!)
+    await waitUntil(() => next.connected('soul1'), 5_000, 'soul connected')
+    assert.equal(next.wakes('soul1'), false, 'launched without the channel, and still known')
+    s.ac.abort()
+    q.ac.abort()
+    next.revoke('s1')
+    await next.flush()
+    assert.ok(!existsSync(file))
+    assert.equal((await post(url, key, initialize('2025-11-25'))).status, 401)
+  })
+
   test('channelArgsOf: one flag for several servers; the agent\'s own `channels` wins; no channel is []', () => {
     assert.deepEqual(channelArgsOf(claude(), ['a', 'b']), ['--dangerously-load-development-channels', 'server:a', 'server:b'])
     assert.deepEqual(channelArgsOf(claude(), ['a']), ['--dangerously-load-development-channels', 'server:a'])

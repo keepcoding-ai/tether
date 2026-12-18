@@ -440,6 +440,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
       log: m => log.push(m),
       onSlot: () => toDisposable(() => {}),
       context: INERT_CONTEXT,
+      mcpSwap: { adopted: () => [], lost: () => {} },
     }
     const disposables = activateDaemon(api)
     assert.equal(disposables.length, 10, 'onStarted + launch middleware + the HTTP host + slot listener (C3) + 3 checks + calls in flight + the debug line + the trace source')

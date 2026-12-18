@@ -24,6 +24,7 @@ import { typedLineStep } from '../core/session-facts.ts'
 import { isSameProcess, pidExists, processStartTime } from '../core/liveness.ts'
 import { canonicalDir, pausePath, slotAnswerPath, slotAttentionPath, slotEventsPath, slotMetaPath, slotPauseReportPath, slotPauseRequestPath, slotRondaPath, slotRunPath, slotsDir } from '../core/paths.ts'
 import { cliScript } from '../core/tab-env.ts'
+import { settleMcpState } from './mcp-state.ts'
 import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
@@ -280,6 +281,8 @@ export interface Daemon {
   slotCounts(): { live: number; total: number }
   /** The server still accepts connections and is not closing (the state can be trusted). */
   listening(): boolean
+  /** The agents this boot adopted from the previous tetherd, still in that same run. */
+  adopted(): string[]
   /** Settles when every slot known at boot has its events, binding, title and ronda loaded (a slot is also loaded on demand, ahead of this, when a request needs it). */
   hydrated(): Promise<void>
   /** Kills every PTY tree, drops the clients and closes the server. */
@@ -642,6 +645,7 @@ class DaemonImpl implements Daemon {
         this.log(`slot ${slotId}: ronda channel ${this.rondaChannel.connected(slotId) ? 'listening' : 'closed'}`)
         this.broadcastState(slot)
       },
+      onLost: (slotId, lost) => this.door.mcpLost?.(slotId, RONDA_SERVER_NAME, lost),
     })
     this.profileStore = opts.profileStore ?? new ProfileStore(opts.home, this.executor, this.log)
     this.profileStore.attachWriter({ put: (p, t) => this.store.put(p, t), flush: (p) => this.store.flush(p) })
@@ -866,14 +870,22 @@ class DaemonImpl implements Daemon {
     const hydration = this.hydrateAll(adoptions.map((a) => a.slot), metas)
     this.booting = hydration
     await perf.timedAsync('boot:adopt', () => Promise.all(adoptions.map((a) => this.adoptSlot(a))))
+    // The adopted agents are trying to reach their MCP servers again, for about 30 s: the same ports and keys, as soon as their
+    // panes are known. Only the owner of the pipe serves them (a loser of the race never gets here).
+    const adopted = this.adopted()
+    const served = Promise.all([
+      this.rondaChannel.listen(adopted).then(
+        (port) => this.log(`ronda channel served on 127.0.0.1:${port}`),
+        (e: Error) => this.log(`ronda channel not served (${e.message}); the ronda is unavailable this run`),
+      ),
+      this.door.adopted?.(adopted),
+    ])
     if (adoptions.length > 0) this.pump()
     // Slots meant to run that nothing brought back (no adoption, no other tetherd): relaunched through the queue, off the
     // boot's path. `hydrated()` settles once each of them is launched, queued or left alone.
     const relaunch = this.relaunchAtBoot(metas, ownedElsewhere)
     this.booting = Promise.all([hydration, relaunch]).then(() => undefined)
-    // Only the owner of the pipe serves the channel (a loser of the race never gets here).
-    try { this.log(`ronda channel served on 127.0.0.1:${await this.rondaChannel.listen()}`) }
-    catch (e) { this.log(`ronda channel not served (${(e as Error).message}); the ronda is unavailable this run`) }
+    await served
     if (this.memoryIntervalMs > 0) {
       this.memoryTimer = setInterval(perf.wrap('timer:memory', () => void this.sampleMemory()), this.memoryIntervalMs)
       this.memoryTimer.unref()
@@ -884,6 +896,10 @@ class DaemonImpl implements Daemon {
 
   hydrated(): Promise<void> {
     return this.booting
+  }
+
+  adopted(): string[] {
+    return [...this.slotMap.values()].filter((s) => s.adopted !== undefined && s.adopted.spawnedAt === s.spawnedAt && isAlive(s) && s.meta.agent !== 'shell').map((s) => s.meta.slotId)
   }
 
   slotCounts(): { live: number; total: number } {
@@ -1278,8 +1294,8 @@ class DaemonImpl implements Daemon {
 
   /**
    * Adopts the run the host holds for the slot: a remote handle, `running`, the host's spawn time (the kill guard measures
-   * age from it), the host's ring as scrollback and a fresh run file naming this daemon. Attention, ronda and the agent's
-   * MCP channels are not rebuilt here. A run that ended before the attach leaves the slot as it was loaded.
+   * age from it), the host's ring as scrollback and a fresh run file naming this daemon. Attention and ronda are not rebuilt
+   * here; the agent's MCP servers come back right after (boot). A run that ended before the attach leaves the slot as it was loaded.
    */
   private async adoptSlot(a: Adoption): Promise<void> {
     const { slot } = a
@@ -1386,7 +1402,8 @@ class DaemonImpl implements Daemon {
     this.userSettings.stop()
     this.eventsDirty.clear()
     for (const t of this.pending.values()) clearTimeout(t)
-    await this.rondaChannel.close()
+    await this.rondaChannel.close({ keep: !stopSlots })
+    await settleMcpState() // the revokes of the agents stopped above
     this.panelHost?.close() // the host outlives tetherd: only the connection closes
     for (const c of this.clients) c.socket.destroy()
     await new Promise<void>((resolve) => this.server.close(() => resolve()))

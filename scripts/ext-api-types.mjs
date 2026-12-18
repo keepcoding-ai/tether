@@ -31,7 +31,8 @@ const OMIT = {
   'extensions/types.ts#ExtensionManifest': { devOnly: PRODUCT, daemonWhen: PRODUCT, 'contributes.migrations': PRODUCT },
   'extensions/types.ts#PaneTypeContribution': { owns: IN_MANIFEST, optionsOf: IN_MANIFEST, fileOfParams: IN_MANIFEST },
   'app/renderer/ext-api.ts#TetherUi': { 'agents.register': 'it describes an agent engine, which only the tether\'s own extensions register' },
-  'src/daemon/ext-api.ts#TetherDaemon': { 'agents.register': PRODUCT, doctor: PRODUCT, traces: PRODUCT },
+  'src/daemon/ext-api.ts#TetherDaemon': { 'agents.register': PRODUCT, doctor: PRODUCT, traces: PRODUCT, mcpSwap: 'internal' },
+  'src/daemon/protocol.ts#SlotState': { lostMcp: 'internal' },
   'src/agents/registry.ts#AgentContribution': {
     adapter: 'internal', attention: 'internal', defaultProfiles: 'internal', skills: 'internal', channelConfirm: 'internal',
   },
