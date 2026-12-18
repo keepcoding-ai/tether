@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import {
   findProfile,
@@ -27,9 +27,14 @@ import { defaultProfiles, readProfiles, writeProfiles } from '../../src/core/pro
 import { createExecutor } from '../../src/exec/executor.ts'
 import { createSlot, readSlot, writeSlotMeta } from '../../src/core/store.ts'
 import { tempDirs } from './tmp.helpers.ts'
+import { AGENT_EXTENSIONS, agentsOn } from './registry.helpers.ts'
 
 const homes = tempDirs('tether-profiles-')
 after(() => homes.cleanup())
+
+// The person turned on every agent extension (settings extensions.enabled): the lists below hold every agent CLI. A fresh install is the last describe.
+let registryOn = agentsOn(AGENT_EXTENSIONS)
+after(() => registryOn.dispose())
 
 const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
   v: 1, slotId: 'aa000001', agent: 'claude', cwd: 'D:\\x', args: [], createdAt: '2026-10-29T00:00:00.000Z', ...extra,
@@ -316,5 +321,19 @@ describe('a slot and its profile', () => {
     assert.equal(isUnsafe(['--permission-mode=bypassPermissions']), true)
     assert.equal(isUnsafe(['--permission-mode', 'plan']), false)
     assert.equal(isUnsafe(['--permission-mode']), false)
+  })
+})
+
+describe('a fresh install (no extension chosen by the person)', () => {
+  before(() => { registryOn.dispose(); registryOn = agentsOn([]) })
+
+  test('the default profiles are claude, codex, codex-dev and the shell: no soul, hands, qwen or any other CLI that is off', () => {
+    assert.deepEqual(defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'powershell'])
+    assert.deepEqual(defaultProfiles({ SHELL: '/bin/zsh', PATH: '' }, 'linux').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'shell'])
+  })
+
+  test('the first read of profiles.json writes only those', () => {
+    const home = homes.make()
+    assert.deepEqual(readProfiles(home).profiles.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'codex', 'codex-dev'])
   })
 })

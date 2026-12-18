@@ -3,7 +3,7 @@
 // (fixtures), a slot whose agent is not registered stays listed as agent-unavailable, and a daemon extension can
 // register an agent, a launch middleware and a slot listener. Isolated daemons on unique pipes; no real agent.
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +21,7 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { defaultAgentArgs, startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { AGENT_EXTENSIONS, agentsOn, type RegistryOn } from './registry.helpers.ts'
 
 const fixtures = fileURLToPath(new URL('./fixtures/agents/', import.meta.url))
 
@@ -52,7 +53,34 @@ function installSlot(home: string, file: string, cwd: string): void {
   writeFileSync(slotMetaPath(home, meta.slotId), JSON.stringify(meta, null, 2))
 }
 
+describe('agent registry: a fresh install (no choice by the person)', () => {
+  let on: RegistryOn
+  before(() => { on = agentsOn([]) })
+  after(() => { on.dispose() })
+
+  test('only claude and codex are registered; the default profiles are claude, codex, codex-dev and the shell', () => {
+    assert.deepEqual(agentRegistry.names(), ['claude', 'codex'])
+    assert.deepEqual(defaultProfiles({}, 'linux').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'shell'])
+    for (const id of ['soul', 'hands', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'claude-soul']) assert.ok(!agentRegistry.has(id), `${id} is off`)
+  })
+
+  test('a profiles.json of such a machine gets no default of an agent that is off', () => {
+    const home = tempHome()
+    try {
+      copyFileSync(join(fixtures, 'profiles.json'), join(home, 'profiles.json'))
+      const ids = readProfiles(home).profiles.map((p) => p.id)
+      assert.deepEqual(ids, ['claude', 'soul', 'aider', 'powershell', 'codex', 'codex-dev'])
+      assert.ok(!ids.some((id) => id.startsWith('qwen')))
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+})
+
 describe('agent registry', () => {
+  let on: RegistryOn
+  // The person turned on every agent extension (settings extensions.enabled).
+  before(() => { on = agentsOn(AGENT_EXTENSIONS) })
+  after(() => { on.dispose() })
+
   test('claude and soul are registered by their extensions, with their adapters', () => {
     assert.deepEqual(agentRegistry.names().slice(0, 2), ['claude', 'soul'])
     assert.equal(agentRegistry.get('claude')!.adapter.name, 'claude')
@@ -108,8 +136,9 @@ describe('agent registry', () => {
 
 describe('persisted format stays compatible (fixtures)', () => {
   let home: string
-  before(() => { home = tempHome() })
-  after(async () => { await removeHome(home) })
+  let on: RegistryOn
+  before(() => { home = tempHome(); on = agentsOn(AGENT_EXTENSIONS) })
+  after(async () => { on.dispose(); await removeHome(home) })
 
   test('profiles.json with an unregistered agent parses whole', () => {
     const parsed = parseProfilesFile(readFileSync(join(fixtures, 'profiles.json'), 'utf8'))
