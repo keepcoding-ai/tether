@@ -94,16 +94,24 @@ export function finishedBody(paneId: string, desk: string, answer: string | unde
 
 export function permissionBody(paneId: string, desk: string, card: DetectedCard): string {
   const out = [firstLine('pede permissão', paneId, desk), clipLines(card.text || card.title)]
-  if (card.options.length > 0) out.push(`Opções: ${card.options.map((o) => o.id).join(' · ')}`)
+  if (card.view) return withKeys(out, paneId)
+  // The named answers say it all; a number needs its words.
+  if (card.options.length > 0) out.push(`Opções: ${card.options.map((o) => (/^\d+$/.test(o.id) ? `${o.id} (${o.label})` : o.id)).join(' · ')}`)
   out.push(`Responder: agents answer ${paneId} <opção>`)
   return out.join('\n')
 }
 
 export function questionBody(paneId: string, desk: string, card: DetectedCard): string {
   const out = [firstLine('pergunta', paneId, desk), clipLines(card.text || card.title)]
+  if (card.view) return withKeys(out, paneId)
   card.options.forEach((o, i) => out.push(`${i + 1}. ${o.label}`))
   out.push(`Responder: agents answer ${paneId} <n> ou agents send ${paneId} "<texto>"`)
   return out.join('\n')
+}
+
+/** A request with no closed list (a picker, a form): answered with keys, seeing the screen. */
+function withKeys(out: string[], paneId: string): string {
+  return [...out, `Ver a tela: agents read-screen ${paneId}`, `Responder com teclas: agents keys ${paneId}`].join('\n')
 }
 
 /** A guia waits and no conductor could say for what: the tail of the screen, and the way to read all of it. */
