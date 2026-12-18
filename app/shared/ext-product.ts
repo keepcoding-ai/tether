@@ -19,7 +19,7 @@ export const PRODUCT_EXTENSIONS: ProductExtensions = {
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',
   ],
   // Not here, so off until the person turns it on in Settings (extensions.enabled; a choice already written keeps winning): the
-  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'soul'), 'hands'
+  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'soul'), 'hands'
   // (its program comes with the installer) and 'claude-soul' (needs an account and the hands; the client never sees it by default).
   companions: {
     'conductor-terminal': 'for-agents',

@@ -11,6 +11,7 @@ import * as omp from './omp/renderer.ts'
 import * as opencode from './opencode/renderer.ts'
 import * as openclaude from './openclaude/renderer.ts'
 import * as qwen from './qwen/renderer.ts'
+import * as grok from './grok/renderer.ts'
 import * as claudeSoul from './claude-soul/renderer.ts'
 import * as openclaw from './openclaw/renderer.ts'
 import * as note from './note/renderer.ts'
@@ -55,6 +56,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: opencode.manifest, activate: opencode.activate },
   { manifest: openclaude.manifest, activate: openclaude.activate },
   { manifest: qwen.manifest, activate: qwen.activate },
+  { manifest: grok.manifest, activate: grok.activate },
   { manifest: claudeSoul.manifest, activate: claudeSoul.activate },
   { manifest: openclaw.manifest, activate: openclaw.activate },
   { manifest: note.manifest, activate: note.activate },

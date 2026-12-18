@@ -12,7 +12,7 @@ import { isMotorShown, shownProfiles } from '../../src/core/motor-shown.ts'
 import type { Profile } from '../../src/core/profile.ts'
 import { appMotors, motorShown, registerAgentUi, setAgentBase, shownAgentNames } from '../../app/renderer/agent-ui.ts'
 
-const MOTORS = ['claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'soul', 'hands', 'claude-soul']
+const MOTORS = ['claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'soul', 'hands', 'claude-soul']
 const file: Profile[] = [
   ...MOTORS.map((agent): Profile => ({ id: agent, name: agent, agent, args: [] })),
   { id: 'powershell', name: 'PowerShell', agent: 'shell', args: [], default: true },
