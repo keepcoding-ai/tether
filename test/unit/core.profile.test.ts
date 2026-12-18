@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import {
   findProfile,
@@ -27,9 +27,14 @@ import { defaultProfiles, readProfiles, writeProfiles } from '../../src/core/pro
 import { createExecutor } from '../../src/exec/executor.ts'
 import { createSlot, readSlot, writeSlotMeta } from '../../src/core/store.ts'
 import { tempDirs } from './tmp.helpers.ts'
+import { AGENT_EXTENSIONS, agentsOn } from './registry.helpers.ts'
 
 const homes = tempDirs('tether-profiles-')
 after(() => homes.cleanup())
+
+// The person turned on every agent extension (settings extensions.enabled): the lists below hold every agent CLI. A fresh install is the last describe.
+let registryOn = agentsOn(AGENT_EXTENSIONS)
+after(() => registryOn.dispose())
 
 const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
   v: 1, slotId: 'aa000001', agent: 'claude', cwd: 'D:\\x', args: [], createdAt: '2026-10-29T00:00:00.000Z', ...extra,
@@ -38,7 +43,7 @@ const meta = (extra: Partial<SlotMeta> = {}): SlotMeta => ({
 describe('defaults and the file', () => {
   test('defaults: Claude (default, no factory dev profile), soul -g (default), a default shell; Git Bash only when bash.exe exists', () => {
     const d = defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32')
-    assert.deepEqual(d.map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'powershell'])
+    assert.deepEqual(d.map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'claude-pela-soul', 'powershell'])
     assert.deepEqual(d.find((p) => p.id === 'hands'), { id: 'hands', name: 'hands', agent: 'hands', args: [] }, 'hands: no -g, not a default')
     assert.ok(!d.some((p) => p.id === 'claude-dev'), 'no factory "Claude modo dev"')
     assert.deepEqual(d.find((p) => p.id === 'codex-dev')!.args, ['--dangerously-bypass-approvals-and-sandbox'])
@@ -121,7 +126,7 @@ describe('defaults of a motor missing from the file (merged on read, per motor)'
   test("a file without hands: the hands default enters, after the file's profiles", () => {
     const file = [mk('claude', 'claude'), mk('soul', 'soul'), mk('codex', 'codex'), ps]
     const out = mergeMissingMotors(file, defaults)
-    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul'])
+    assert.deepEqual(out.map((p) => p.id), ['claude', 'soul', 'codex', 'powershell', 'hands', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'claude-pela-soul'])
     assert.deepEqual(out.find((p) => p.id === 'hands'), defaults.find((p) => p.id === 'hands'))
   })
 
@@ -316,5 +321,19 @@ describe('a slot and its profile', () => {
     assert.equal(isUnsafe(['--permission-mode=bypassPermissions']), true)
     assert.equal(isUnsafe(['--permission-mode', 'plan']), false)
     assert.equal(isUnsafe(['--permission-mode']), false)
+  })
+})
+
+describe('a fresh install (no extension chosen by the person)', () => {
+  before(() => { registryOn.dispose(); registryOn = agentsOn([]) })
+
+  test('the default profiles are claude, codex, codex-dev and the shell: no soul, hands, qwen, grok, crush, aider or any other CLI that is off', () => {
+    assert.deepEqual(defaultProfiles({ ProgramFiles: 'C:\\nowhere-at-all', PATH: '' }, 'win32').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'powershell'])
+    assert.deepEqual(defaultProfiles({ SHELL: '/bin/zsh', PATH: '' }, 'linux').map((p) => p.id), ['claude', 'codex', 'codex-dev', 'shell'])
+  })
+
+  test('the first read of profiles.json writes only those', () => {
+    const home = homes.make()
+    assert.deepEqual(readProfiles(home).profiles.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'codex', 'codex-dev'])
   })
 })
