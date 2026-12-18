@@ -293,6 +293,7 @@ export class DirectService {
       const r = await conductor.send!(this.context(target), withFiles(text, stored.files))
       if (r.unsent) return { ok: false, reason: 'unsent' }
       copies = []
+      this.held(slotId)
       return { ok: true, proven: r.proven }
     } catch (e) {
       return this.refusal(slotId, 'send', e)
@@ -318,6 +319,7 @@ export class DirectService {
       const { card } = seen.card
       const r = await conductor.answer!(this.context(target, { answer: true }), c, (now) => contentOf(now) === seen.content)
       this.screenOf(slotId).identity.answered(this.clock.now())
+      this.held(slotId)
       return { ok: true, card: card.options.find((o) => o.id === c)?.label ?? card.title, proven: r.proven }
     })
   }
@@ -336,6 +338,8 @@ export class DirectService {
       if ('text' in input) await ctx.write([{ data: input.text }])
       else if (input.key === 'space') await ctx.write([{ data: ' ' }])
       else await ctx.keys([input.key])
+      // Inside the net's own screen the next one must follow at once; only a known panel's key starts the wait.
+      if (!seen.card.view) this.held(slotId)
       return { ok: true }
     })
   }
@@ -364,6 +368,13 @@ export class DirectService {
     } finally {
       this.acting.delete(slotId)
     }
+  }
+
+  /** What the person submitted was typed: an unknown screen waits before it is shown, and is looked at again when the wait ends. */
+  private held(slotId: string): void {
+    this.screenOf(slotId).unknown.hold(this.clock.now())
+    const d = this.open.get(slotId)
+    if (d) this.scheduleDetect(d)
   }
 
   /** Sends the question on the screen again, whatever was sent before. */
@@ -447,6 +458,7 @@ export class DirectService {
       typed = true
       const r = await controls.apply(this.context(target), id, value as string | boolean)
       if (r.unsent) return { state: 'unsent', reason: r.unsent.reason }
+      this.held(slotId)
       return this.outcome(slotId, id, value as string | boolean, r)
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code

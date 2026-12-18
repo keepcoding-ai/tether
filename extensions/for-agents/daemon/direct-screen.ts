@@ -150,17 +150,21 @@ export function viewOfUnknown(region: readonly string[] | undefined, shown: Pick
 export class UnknownWatch {
   private since?: number
   private size = ''
+  private heldUntil = 0
+
+  /** Something the person submitted was typed just now: the agent may be closing or redrawing, so an unknown screen waits `START_MS`. */
+  hold(now: number): void { this.heldUntil = now + START_MS }
 
   /** `show` now, look again in `waitMs`, or nothing (`no`). */
   see(now: number, seen: Detected, slot: SlotState | undefined, shown: ScreenText | undefined): 'show' | 'no' | { waitMs: number } {
     const off = seen.state !== 'unknown' || !slot || !slotIsLive(slot) || slot.status === 'starting' || !shown
       || (slot.turn === 'busy' && slot.attention !== 'waiting' && slot.attentionFor?.value !== 'waiting')
       || shown.cols < UNKNOWN_MIN_COLS || shown.rows < UNKNOWN_MIN_ROWS || shown.screen.every((r) => r.trim() === '')
-    if (off) { this.since = undefined; return 'no' }
+    if (off) { this.since = undefined; if (!slot || !slotIsLive(slot)) this.heldUntil = 0; return 'no' }
     const size = `${shown.cols}x${shown.rows}`
     if (this.since === undefined || size !== this.size) { this.since = now; this.size = size }
     const started = slot.turn === 'busy' || !slot.idleSince ? Number.NaN : Date.parse(slot.idleSince)
-    const due = Math.max(this.since + UNKNOWN_MS, Number.isNaN(started) ? 0 : started + START_MS)
+    const due = Math.max(this.since + UNKNOWN_MS, Number.isNaN(started) ? 0 : started + START_MS, this.heldUntil)
     return now >= due ? 'show' : { waitMs: due - now }
   }
 }

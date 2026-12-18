@@ -181,6 +181,31 @@ describe('a screen nobody knows', () => {
     assert.equal(w.see(T0 + START_MS, unknown, s, shown), 'show')
   })
 
+  test('after what the person submitted was typed, an unknown screen waits START_MS from then; a known question does not', () => {
+    const w = new UnknownWatch()
+    const s = slot()
+    const asked: Detected = { state: 'asks', card: { title: 'Q', options: [] } } as unknown as Detected
+    assert.equal(new UnknownWatch().see(101_500, asked, s, shown), 'no', 'a known question is not the net: it shows at once')
+    w.hold(100_000)
+    assert.deepEqual(w.see(101_000, unknown, s, shown), { waitMs: START_MS - 1000 })
+    assert.deepEqual(w.see(104_999, unknown, s, shown), { waitMs: 1 })
+    assert.equal(w.see(105_000, unknown, s, shown), 'show', 'still unknown when the wait ends')
+  })
+
+  test('the process gone before the wait ends: never shown, and the wait is forgotten', () => {
+    const w = new UnknownWatch()
+    w.hold(100_000)
+    assert.equal(w.see(101_000, unknown, slot({ status: 'exited' }), shown), 'no')
+    assert.deepEqual(w.see(102_000, unknown, slot(), shown), { waitMs: UNKNOWN_MS })
+  })
+
+  test('with no hold (keys inside an unknown view) the next view shows after the second only', () => {
+    const w = new UnknownWatch()
+    w.see(0, unknown, slot(), shown)
+    assert.equal(w.see(UNKNOWN_MS, unknown, slot(), shown), 'show')
+    assert.equal(w.see(UNKNOWN_MS + 50, unknown, slot(), shown), 'show')
+  })
+
   test('the rows: the region the conductor gives, else the last ones with something on them', () => {
     const six = ['', 'a', 'b  ', 'c', 'd', 'e', 'f', '']
     assert.deepEqual(viewOfUnknown(six, shown), { rows: ['a', 'b', 'c', 'd', 'e', 'f'], keys: [] })
