@@ -5,7 +5,7 @@
 //   - a screen nobody knows is shown only after it stayed for a second, and never in what only looks like one
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { ConductError, conductorRegistry, type Conductor, type ControlOutcome, type Detected, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import { ConductError, conductorRegistry, type Conductor, type ControlOutcome, type Detected, type DetectedCard, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import { DIRECT_EVENT, DirectService, type DirectApi, type DirectCard } from '../../extensions/for-agents/daemon/direct.ts'
 import {
   ANSWERED_MS, AskIdentity, contentOf, FLOW_MS, KEYS_TEXT_MAX, keyInput, OutputPace, REBUILD_MS, SETTLE_MS, START_MS, steadyRow,
@@ -40,7 +40,7 @@ function fakeClock(): DirectClock & { advance(ms: number): void; readonly timers
   }
 }
 
-const question = (title: string, over: Partial<Extract<Detected, { state: 'dialog' }>['card']> = {}): Detected =>
+const question = (title: string, over: Partial<DetectedCard> = {}): Detected =>
   ({ state: 'dialog', card: { title, text: 'texto', options: [{ id: '1', label: 'Sim' }, { id: '2', label: 'Não' }], ...over } })
 const rowsOf = (rows: string[], cols = 100, height = 30): ScreenText =>
   ({ screen: [...rows, ...Array.from({ length: Math.max(0, height - rows.length) }, () => '')], history: [], cols, rows: height, end: 0 }) as unknown as ScreenText
@@ -72,7 +72,7 @@ describe('which question is on the screen', () => {
 
   test('a list is the same wherever its cursor is and whatever runs under it; a view is not', () => {
     assert.equal(contentOf(question('Q', { text: '❯ 1. Sim\n  2. Não' })), contentOf(question('Q', { text: '  1. Sim\n❯ 2. Não' })))
-    assert.equal(contentOf(question('Q', { busy: true } as never)), contentOf(question('Q')))
+    assert.equal(contentOf(question('Q', { busy: true })), contentOf(question('Q')))
     assert.notEqual(contentOf(question('Q')), contentOf(question('Q', { options: [{ id: '1', label: 'Sim' }] })))
     assert.notEqual(contentOf(question('Q')), contentOf(question('R')))
     const view = (rows: string[]): string | undefined => contentOf(question('Q', { options: [], view: { rows, keys: [] } }))

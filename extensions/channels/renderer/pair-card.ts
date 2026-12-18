@@ -1,0 +1,208 @@
+// What the other one of a conversation of two asks (pair-host.ts, the Direto), drawn between the conversation and the strip of who
+// is at work: a question with its closed list as buttons, or the part of its screen as it is, answered with keys.
+//   - Every act goes with the id of the question as drawn here: on another one nothing is typed, and the words say so.
+//   - The focus is never taken. It stays on its key while a screen is walked with keys; a question that takes the place of
+//     another never gets it on an option, and for a moment takes no click either: the click was for the one before.
+//   - The parts are kept and only what changed is drawn again, so a text being written in the field is not lost.
+// Its sheet is pair-card.css.
+import type { PairCard, PairKeys } from './pair.ts'
+import { PAIR_CARD_TEXT as T } from './texts.ts'
+
+/** A question that took the place of another takes no click for this long. */
+export const SWAPPED_MS = 400
+/** The daemon's cap on a text of `keys`. */
+const TEXT_MAX = 200
+const MARK = /^\s*[❯›>✔✓]\s+/
+const RULE = /^\s*[─━═╌╍┄┅┈┉]{3,}\s*$/
+const NUMBER = /^\d{1,2}[.)]\s+/
+
+export interface PairCardDeps {
+  /** The question now; undefined: none. */
+  card(): PairCard | undefined
+  answer(choice: string, id: string): Promise<string | undefined>
+  /** Types a key or a text; undefined: the screen is only shown here. */
+  keys(): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
+  /** The words of a refusal whose question is gone (the box's error line). */
+  alert(text: string): void
+  now?(): number
+}
+
+export interface PairCardEl {
+  readonly element: HTMLElement
+  /** Draws what `card()` says now. */
+  paint(): void
+  dispose(): void
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag)
+  e.className = className
+  if (text !== undefined) e.textContent = text
+  return e
+}
+
+/** The text without its rules and the rows the title, the options or the screen below already say. */
+export function bodyOf(card: PairCard): string {
+  const said = [card.title, ...card.options.map(o => o.label), ...(card.view?.rows ?? [])]
+  const rows = (card.text ?? '').split('\n').filter(row => {
+    if (RULE.test(row)) return false
+    const words = row.replace(MARK, '').trim().replace(NUMBER, '').replace(/\s*[✔✓]$/, '').trim()
+    return words === '' || !said.some(s => s.includes(words))
+  })
+  return rows.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')
+}
+
+/** The keys offered for a screen: the ones always there, the digits of its numbered rows and the characters its footer names. */
+export function keysOf(view: NonNullable<PairCard['view']>): Array<{ input: PairKeys; label: string; tip: string }> {
+  const does = new Map(view.keys.map(k => [k.key, k.does]))
+  const tip = (key: string, name: string): string => { const d = does.get(key); return d ? `${name}: ${d}` : name }
+  const digits = new Set<string>()
+  for (const row of view.rows) for (const m of row.matchAll(/(?:^|[\s❯›>│])([1-9])[.)]\s+\S/g)) digits.add(m[1]!)
+  const out = [...digits].sort().map(d => ({ input: { key: d } as PairKeys, label: d, tip: tip(d, d) }))
+  for (const [key, label, name] of T.keys) out.push({ input: { key }, label, tip: tip(key, name) })
+  const named = new Set([...T.keys.map(([key]) => key), ...digits])
+  for (const k of view.keys) {
+    if (named.has(k.key) || [...k.key].length !== 1 || k.key.trim() === '') continue
+    named.add(k.key)
+    out.push({ input: { text: k.key }, label: k.key, tip: tip(k.key, k.key) })
+  }
+  return out
+}
+
+export function createPairCard(deps: PairCardDeps): PairCardEl {
+  const now = deps.now ?? (() => Date.now())
+  const element = el('div', 'ch-pcard')
+  element.hidden = true
+  element.setAttribute('role', 'group')
+  element.tabIndex = -1
+  // Said by a screen reader when it comes; the rows of a screen, drawn again at each key, are not.
+  const head = el('div', 'ch-pcard-head')
+  head.setAttribute('role', 'alert')
+  const body = el('div', 'ch-pcard-body')
+  const text = el('div', 'ch-pcard-text')
+  const rows = el('pre', 'ch-pcard-rows')
+  rows.setAttribute('aria-label', T.rows)
+  body.append(text, rows)
+  const opts = el('div', 'ch-pcard-opts')
+  const type = el('div', 'ch-pcard-type')
+  const field = el('input', 'ch-pcard-field')
+  field.type = 'text'
+  field.maxLength = TEXT_MAX
+  field.autocomplete = 'off'
+  field.placeholder = T.field
+  field.setAttribute('aria-label', T.field)
+  const write = el('button', 'ch-btn ch-pcard-write', T.write)
+  write.type = 'button'
+  type.append(field, write)
+  const note = el('div', 'ch-pcard-note')
+  note.setAttribute('role', 'status')
+  element.append(head, body, opts, type, note)
+
+  let drawn: PairCard | undefined
+  let sig = ''
+  let optsSig = ''
+  let buttons = new Map<string, HTMLButtonElement>()
+  let sending = false
+  let swappedAt = Number.NEGATIVE_INFINITY
+  /** The refusal's words and the question that was there then: they go with it. */
+  let refusal: { words: string; id: string } | undefined
+  let disposed = false
+
+  const act = async (send: (id: string) => Promise<string | undefined>, done?: () => void): Promise<void> => {
+    const card = drawn
+    if (!card || sending || disposed) return
+    sending = true
+    element.setAttribute('aria-busy', 'true')
+    element.classList.add('busy')
+    let words: string | undefined
+    try { words = await send(card.id) } catch (e) { words = (e as Error).message }
+    sending = false
+    element.setAttribute('aria-busy', 'false')
+    element.classList.remove('busy')
+    if (disposed) return
+    const there = deps.card()
+    refusal = words && there ? { words, id: there.id } : undefined
+    if (words && !there) deps.alert(words)
+    if (!words) done?.()
+    paint()
+  }
+  const choose = (id: string): void => {
+    if (now() - swappedAt < SWAPPED_MS) return
+    void act(q => deps.answer(id, q))
+  }
+  const press = (input: PairKeys, done?: () => void): void => {
+    const keys = deps.keys()
+    if (keys) void act(q => keys(input, q), done)
+  }
+  const writeField = (): void => {
+    const value = field.value
+    if (value !== '') press({ text: value }, () => { if (field.value === value) field.value = '' })
+  }
+  write.addEventListener('click', writeField)
+  field.addEventListener('keydown', ev => {
+    // The box's own keys stay out of it; Enter writes the text, and only that (the agent's Enter is a button).
+    ev.stopPropagation()
+    if (ev.key !== 'Enter' || ev.isComposing) return
+    ev.preventDefault()
+    writeField()
+  })
+
+  const button = (className: string, label: string, tip: string | undefined, run: () => void): HTMLButtonElement => {
+    const b = el('button', `ch-btn ${className}`, label)
+    b.type = 'button'
+    if (tip) { b.title = tip; b.setAttribute('aria-label', tip) }
+    b.addEventListener('click', run)
+    return b
+  }
+
+  const paint = (): void => {
+    if (disposed) return
+    const card = deps.card()
+    const before = drawn
+    drawn = card
+    element.hidden = card === undefined
+    if (!card) { refusal = undefined; sig = optsSig = ''; buttons = new Map(); opts.replaceChildren(); return }
+    if (refusal && refusal.id !== card.id) refusal = undefined
+    note.textContent = refusal?.words ?? ''
+    note.hidden = !refusal
+    const next = JSON.stringify([card, deps.keys() !== undefined])
+    if (next === sig) return
+    sig = next
+    if (before && before.id !== card.id && !(before.view && card.view)) swappedAt = now()
+
+    const title = card.title || card.kind
+    const headSig = `${card.kind}\n${title}`
+    if (head.dataset.sig !== headSig) {
+      head.dataset.sig = headSig
+      head.replaceChildren(...(title === card.kind ? [] : [el('div', 'ch-pcard-kind', card.kind)]), el('div', 'ch-pcard-title', title))
+      element.setAttribute('aria-label', card.kind)
+    }
+    const keys = card.view && deps.keys() ? keysOf(card.view) : undefined
+    const words = card.options.length === 0 && !keys ? [bodyOf(card), T.there].filter(Boolean).join('\n\n') : bodyOf(card)
+    text.textContent = words
+    text.hidden = words === ''
+    rows.textContent = card.view?.rows.join('\n') ?? ''
+    rows.hidden = !card.view
+    body.hidden = text.hidden && rows.hidden
+    type.hidden = !keys
+    element.classList.toggle('screen', card.view !== undefined)
+
+    // A list is drawn again for every question; the keys of a screen only when they change, so the one in focus keeps it.
+    const listSig = JSON.stringify(keys ? ['keys', keys] : [card.id, card.options])
+    if (listSig !== optsSig) {
+      optsSig = listSig
+      const active = document.activeElement
+      const had = [...buttons].find(([, b]) => b === active)?.[0]
+      const made = keys
+        ? keys.map(k => [JSON.stringify(k.input), button('ch-pcard-key', k.label, k.tip, () => press(k.input))] as const)
+        : card.options.map(o => { const b = button('ch-pcard-opt', o.label, undefined, () => choose(o.id)); b.dataset.choice = o.id; return [o.id, b] as const })
+      buttons = new Map(made)
+      opts.classList.toggle('keys', keys !== undefined)
+      opts.hidden = made.length === 0
+      opts.replaceChildren(...buttons.values())
+      if (had !== undefined) (((keys && buttons.get(had)) || element) as HTMLElement).focus({ preventScroll: true })
+    }
+  }
+
+  return { element, paint, dispose: () => { disposed = true } }
+}

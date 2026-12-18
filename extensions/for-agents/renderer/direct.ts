@@ -21,7 +21,7 @@ import { DIRECT_TEXT as T } from './texts.ts'
 
 export const DIRECT_FACE = 'for-agents.direct'
 export const DIRECT_COMMAND = 'for-agents.direct'
-const EVENT = { events: 'direct.events', card: 'direct.card', reset: 'direct.reset' } as const
+const EVENT = { events: 'direct.events', card: 'direct.card', reset: 'direct.reset', control: 'direct.control' } as const
 
 /** The engines (agent kinds) that declare the Direto. */
 export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
@@ -67,6 +67,7 @@ export function direct(ui: TetherUi): Disposable[] {
     feed = [
       ui.daemon.onEvent<{ slot?: unknown; events?: unknown[] }>(EVENT.events, route((s, p) => s.feed(Array.isArray(p.events) ? p.events : []))),
       ui.daemon.onEvent<{ slot?: unknown; card?: unknown }>(EVENT.card, route((s, p) => s.cardEvent(p.card))),
+      ui.daemon.onEvent<{ slot?: unknown }>(EVENT.control, route((s, p) => s.controlEvent(p))),
       ui.daemon.onEvent<{ slot?: unknown; degraded?: unknown }>(EVENT.reset, route((s, p) => s.reset(p.degraded === true))),
       ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const f of faces.values()) f.source.reconnect() })] : []),
     ]
@@ -87,6 +88,7 @@ export function direct(ui: TetherUi): Disposable[] {
         back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } },
         interrupts: true,
         controls: true,
+        keys: true,
       })
       const view = channelEmbeds.mountPair(host, source) ?? (own ??= createPairMount(localPairPlace(ui))).mount(host, source)
       view.element.classList.add('fa-direct')

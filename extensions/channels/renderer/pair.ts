@@ -30,7 +30,15 @@ export interface PairPage {
   epoch?: string
 }
 
-export interface PairCard { kind: string; title: string; text?: string; options: Array<{ id: string; label: string }> }
+/**
+ * What the other one asks. `id` names the question (the answer gives it back, so it never falls on another one); `options` is its
+ * closed list. `view`: it is answered with keys, seeing the rows of the other one's screen as they are (a picker, a form, a screen
+ * nobody knows); `keys` are the ones that screen names, with what it says they do.
+ */
+export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView }
+export interface PairView { rows: string[]; keys: Array<{ key: string; does: string }> }
+/** A key by name (`up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`, `backspace`, or a digit), or a short text of one line. */
+export type PairKeys = { key: string } | { text: string }
 
 /**
  * One of the agent's settings the person changes from the conversation (its model, effort, mode, fast mode), as the agent
@@ -48,13 +56,21 @@ export interface PairControl {
   display?: string
 }
 
-/** What setting a control answers: `applied`, or `unsent`, `refused`, `unavailable` with the `reason` when there is one. */
+/**
+ * What setting a control answers: `applied` (with proof), `asks` (the other one's question is on the screen and the change waits on
+ * it), `kept` (it stays as it was), `unconfirmed` (nothing said what came of it), or `unsent`, `refused`, `unavailable`; with
+ * the `reason` when there is one.
+ */
 export interface PairControlResult { state: string; reason?: string }
+/** What came of a change that waited on a question. */
+export interface PairControlChange extends PairControlResult { id: string }
 
 export interface PairControls {
   /** The settings the agent declares now; empty: it declares none (nothing is drawn). */
   read(): Promise<PairControl[]>
   set(id: string, value: string | boolean): Promise<PairControlResult>
+  /** After a `set` that answered `asks`: the end of it. Absent: the owner does not tell. */
+  onChange?(listener: (change: PairControlChange) => void): PairDisposable
 }
 
 export interface PairSource {
@@ -75,8 +91,16 @@ export interface PairSource {
   onLines(listener: (lines: PairLine[]) => void): PairDisposable
   /** The conversation started over (another session, /clear, the connection back): what is held goes, the page is read again. */
   onReset(listener: (degraded: boolean) => void): PairDisposable
-  /** A card waiting for the person (a permission, a question). Absent: never. */
-  readonly card?: { now(): PairCard | undefined; onDidChange(listener: () => void): PairDisposable; answer(choice: string): Promise<string | undefined> }
+  /**
+   * A card waiting for the person (a permission, a question). Absent: never. Both acts take the id of the card she answered and
+   * give the words of a refusal. `keys` absent: a question answered with keys is only shown here.
+   */
+  readonly card?: {
+    now(): PairCard | undefined
+    onDidChange(listener: () => void): PairDisposable
+    answer(choice: string, id: string): Promise<string | undefined>
+    keys?(input: PairKeys, id: string): Promise<string | undefined>
+  }
   /** A way out of the conversation ("Ver terminal"). */
   readonly back?: { label: string; run(): void }
   /** Whether the other one works now, when the source knows it (the phone); absent: the host's own busy state (the PC). */

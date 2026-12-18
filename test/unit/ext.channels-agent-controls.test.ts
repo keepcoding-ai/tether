@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { before, describe, test } from 'node:test'
 import type * as Strip from '../../extensions/channels/renderer/agent-controls.ts'
-import type { PairControl, PairControlResult, PairControls, PairSource } from '../../extensions/channels/renderer/pair.ts'
+import type { PairControl, PairControlChange, PairControlResult, PairControls, PairSource } from '../../extensions/channels/renderer/pair.ts'
 import { pairHost, type PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
 import { directSource } from '../../extensions/for-agents/renderer/direct-source.ts'
 import { CLAUDE_CONTROLS } from '../../extensions/conductor-claude/controls.ts'
@@ -32,6 +32,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   const sets: Array<[string, string | boolean]> = []
   let reads = 0
   const alerts: Array<string | undefined> = []
+  const changes = new Set<(c: PairControlChange) => void>()
   const timers = new Map<number, { fn: () => void; at: number }>()
   const docListeners = new Set<(ev: Event) => void>()
   const keyListeners = new Set<(ev: Event) => void>()
@@ -41,6 +42,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   const controls: PairControls = {
     read: async () => { reads++; return structuredClone(list) },
     set: async (id, value) => { sets.push([id, value]); return state.answer },
+    onChange: l => { changes.add(l); return { dispose: () => { changes.delete(l) } } },
   }
   const strip = M.createControlsStrip({
     controls,
@@ -53,7 +55,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   page.body.append(root)
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, alerts, state, timers, docListeners, keyListeners, root,
+    strip, sets, alerts, changes, change: (c: PairControlChange) => { for (const l of changes) l(c) }, state, timers, docListeners, keyListeners, root,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -177,6 +179,39 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.card().querySelector('.ch-ctl-err')!.textContent, 'Modo: o agente recusou (em plano não dá).')
     assert.equal(r.strip.snapshot().refusal, 'Modo: o agente recusou (em plano não dá).')
     assert.deepEqual(r.strip.snapshot().busy, [])
+  })
+
+  test('a change that waits on a question sets nothing and says no error; its end is told when it comes', async () => {
+    const r = rig({ answer: { state: 'asks' } })
+    await r.strip.read()
+    r.pill().click()
+    r.option('model', 'sonnet').click()
+    await r.settle()
+    const s = r.strip.snapshot()
+    assert.deepEqual([s.pill, s.refusal, s.open, s.busy], ['Opus 5.5 · máximo · automático', '', false, []], 'the question takes the room')
+    assert.deepEqual(r.alerts, [undefined])
+    r.change({ id: 'model', state: 'kept', reason: 'Continuou no Opus 5.5' })
+    assert.equal(r.alerts.at(-1), 'Modelo: continuou no Opus 5.5.')
+    const reads = r.reads
+    r.declare(CLAUDE.map(c => (c.id === 'model' ? { ...c, value: 'sonnet', display: 'Sonnet 5.5' } : c)))
+    r.change({ id: 'model', state: 'applied' })
+    await r.settle()
+    assert.equal(r.reads, reads + 1, 'the value is the agent\'s own')
+    assert.equal(r.strip.snapshot().pill, 'Sonnet 5.5 · máximo · automático')
+    r.change({ id: 'model', state: 'unconfirmed' })
+    assert.equal(r.alerts.at(-1), 'Modelo: não deu para confirmar se mudou. Veja no terminal do agente.')
+    r.strip.dispose()
+    assert.equal(r.changes.size, 0)
+  })
+
+  test('without proof the pill keeps the value it had', async () => {
+    const r = rig({ answer: { state: 'unconfirmed' } })
+    await r.strip.read()
+    r.pill().click()
+    r.option('model', 'sonnet').click()
+    await r.settle()
+    assert.match(r.strip.snapshot().refusal, /não deu para confirmar/)
+    assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · máximo · automático')
   })
 
   test('a refusal that arrives with the card closed shows on the box\'s error line only', async () => {

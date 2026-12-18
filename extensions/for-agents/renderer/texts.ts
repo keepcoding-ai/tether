@@ -270,7 +270,7 @@ export const DIRECT_TEXT = {
   boxLabel: 'Mensagem para o agente',
   listLabel: 'Conversa com o agente',
   you: 'Você',
-  card: { permission: 'O agente pede permissão', question: 'O agente pergunta', dialog: 'O agente espera uma escolha' },
+  card: { permission: 'O agente pede permissão', question: 'O agente pergunta', dialog: 'O agente espera uma escolha', screen: 'O agente parou numa tela que o Tether não conhece', screenTitle: 'Veja a tela dele e responda por aqui' },
   note: {
     'with-user': 'Você está digitando no terminal: o texto ficou aqui como rascunho.',
     busy: 'O agente está recebendo outra mensagem agora; tente enviar de novo.',
@@ -278,6 +278,9 @@ export const DIRECT_TEXT = {
     unsupported: 'Este agente não recebe mensagens pelo Direto.',
     'no-request': 'O pedido já não está na tela.',
     'answer-with-user': 'Você está digitando no terminal: responda por lá ou limpe a caixa dele.',
+    changed: 'A tela mudou. Veja a pergunta de novo.',
+    'answer-busy': 'A resposta anterior ainda está a caminho. Espere um instante.',
+    'answer-unsupported': 'Esta pergunta só se responde no terminal do agente.',
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const

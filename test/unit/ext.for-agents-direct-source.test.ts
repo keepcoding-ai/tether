@@ -65,7 +65,7 @@ describe('for-agents: the Direto as a conversation of two', () => {
   })
 
   test('the card: told by the feed, answered, read again; open and close once', async () => {
-    let card: unknown = { state: 'question', card: { title: 'Qual cor?', options: [{ id: '1', label: 'Verde' }] } }
+    let card: unknown = { state: 'question', id: 'q-1', card: { title: 'Qual cor?', options: [{ id: '1', label: 'Verde' }] } }
     const f = fake({ 'direct.open': () => ({}), 'direct.card': () => card, 'direct.answer': () => { card = { state: 'idle' }; return { ok: true } } })
     const s = directSource('s1', { request: f.request, name: () => 'ana', back: { label: T.toTerminal, run() {} } })
     let told = 0
@@ -73,7 +73,8 @@ describe('for-agents: the Direto as a conversation of two', () => {
     await s.open()
     await new Promise(r => setImmediate(r))
     assert.equal(s.card!.now()?.title, 'Qual cor?')
-    assert.equal(await s.card!.answer('1'), undefined)
+    assert.equal(await s.card!.answer('1', s.card!.now()!.id), undefined)
+    assert.deepEqual(f.asked.find(([n]) => n === 'direct.answer'), ['direct.answer', { slot: 's1', choice: '1', id: 'q-1' }])
     assert.equal(s.card!.now(), undefined, 'answered: read again, none')
     assert.ok(told >= 2)
     s.close()
@@ -81,5 +82,44 @@ describe('for-agents: the Direto as a conversation of two', () => {
     assert.equal(f.asked.filter(([n]) => n === 'direct.close').length, 1)
     s.feed([{ id: 'z', kind: 'agent', text: 'tarde', pos: 9 }])
     assert.equal(s.back?.label, T.toTerminal)
+  })
+
+  test('the question: in the person\'s words when the conductor has them, a screen with its rows, a screen nobody knows; keys only where they go', async () => {
+    const s = directSource('s1', { request: fake({}).request, name: () => 'ana', keys: true })
+    s.cardEvent({ state: 'dialog', id: 'q-1', card: { title: 'Switch model?', text: 'x', options: [{ id: '1', label: 'Yes' }], said: { title: 'Trocar o modelo?', options: [{ id: '1', label: 'Sim' }] } } })
+    assert.deepEqual(s.card!.now(), { id: 'q-1', kind: T.card.dialog, title: 'Trocar o modelo?', options: [{ id: '1', label: 'Sim' }] })
+    s.cardEvent({ state: 'dialog', id: 'q-2', card: { title: 'Resume', text: '', options: [], view: { rows: ['❯ a', 7], keys: [{ key: 'enter', does: 'open' }, {}] } } })
+    assert.deepEqual(s.card!.now()?.view, { rows: ['❯ a'], keys: [{ key: 'enter', does: 'open' }] })
+    s.cardEvent({ state: 'unknown', id: 'q-3', view: { rows: ['?'], keys: [] } })
+    assert.deepEqual(s.card!.now(), { id: 'q-3', kind: T.card.screen, title: T.card.screenTitle, options: [], view: { rows: ['?'], keys: [] } })
+    s.cardEvent({ state: 'unknown' })
+    assert.equal(s.card!.now(), undefined)
+    assert.ok(s.card!.keys)
+    assert.equal(directSource('s1', { request: fake({}).request, name: () => 'ana' }).card!.keys, undefined, 'from afar the screen is only told')
+  })
+
+  test('before there is a conversation the question is read too, and a reset reads it again', async () => {
+    const f = fake({ 'direct.open': () => ({ degraded: true }), 'direct.card': () => ({ state: 'dialog', id: 'q-1', card: { title: 'Select login method', text: '', options: [{ id: '1', label: 'A' }] } }) })
+    const s = directSource('s1', { request: f.request, name: () => 'ana' })
+    assert.deepEqual(await s.open(), { degraded: true })
+    await new Promise(r => setImmediate(r))
+    assert.equal(s.card!.now()?.title, 'Select login method')
+    s.reset(false)
+    await new Promise(r => setImmediate(r))
+    assert.equal(s.card!.now()?.title, 'Select login method', 'still on the screen: still asked')
+  })
+
+  test('a refused answer or key says why, and the question there now is read', async () => {
+    let reason = 'changed'
+    const f = fake({ 'direct.card': () => ({ state: 'question', id: 'q-2', card: { title: 'Outra?', text: '', options: [{ id: '1', label: 'A' }] } }), 'direct.answer': () => ({ ok: false, reason }), 'direct.keys': () => ({ ok: false, reason }) })
+    const s = directSource('s1', { request: f.request, name: () => 'ana', keys: true })
+    assert.equal(await s.card!.answer('1', 'q-1'), 'A tela mudou. Veja a pergunta de novo.')
+    assert.equal(s.card!.now()?.id, 'q-2')
+    assert.equal(s.probe().note, 'changed')
+    for (const [r, words] of [['with-user', T.note['answer-with-user']], ['no-request', T.note['no-request']], ['busy', T.note['answer-busy']], ['weird', T.note.failed('weird')]] as const) {
+      reason = r
+      assert.equal(await s.card!.keys!({ key: 'enter' }, 'q-2'), words)
+    }
+    assert.deepEqual(f.asked.find(([n]) => n === 'direct.keys'), ['direct.keys', { slot: 's1', key: 'enter', id: 'q-2' }])
   })
 })

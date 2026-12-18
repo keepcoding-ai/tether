@@ -44,6 +44,7 @@ import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
+import { createPairCard, type PairCardEl } from './pair-card.ts'
 import { fitChips, INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, THINKING_WORDS, thinkingMembers, type ChipWidths, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
@@ -433,11 +434,13 @@ export function createChannelViews(host: ChannelHost) {
     private epoch: string | undefined
     /** How many rows this view built (the tests' proof that a line builds its own row, not the list). */
     private built = 0
-    /** The card of a conversation of two (host.pair), between the conversation and the box. */
-    private readonly pairCard = el('div', 'ch-pcard')
-    /** A card's refusal, under its buttons, until the card changes. */
-    private pairNote = ''
-    private answering = false
+    /** What the other one of a conversation of two asks (host.pair), between the conversation and the strip of who is at work. */
+    private readonly pairCard: PairCardEl | undefined = host.pair && createPairCard({
+      card: () => host.pair?.card(this.channelId),
+      answer: async (choice, id) => host.pair?.answer(this.channelId, choice, id),
+      keys: () => host.pair?.keys?.(this.channelId),
+      alert: text => this.composer.alert(text),
+    })
     /** The conversation was last drawn degraded (host.pair). */
     private drewDegraded = false
     /** The other one's settings by the box (host.pair `controls`), made with the box of a conversation that has them. */
@@ -773,15 +776,14 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkAll.setAttribute('aria-label', INTERRUPT_TEXT.all)
       this.thinkAll.append(glyph('stop-fill'))
       this.thinkAll.addEventListener('click', () => { void this.interrupt() })
-      this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
-      if (host.pair) { this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
+      this.foot.append(this.thinkEl, this.composerSlot)
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
       // The "novas" bar floats over the end of the conversation only (not over the speaking box under it): the two share a positioned box.
       const wrap = el('div', 'ch-msgs-wrap')
       wrap.append(this.msgs, this.newBar)
-      this.conv.append(wrap, this.announceEl, this.muteBox, this.foot)
+      this.conv.append(wrap, this.announceEl, this.muteBox, ...(this.pairCard ? [this.pairCard.element] : []), this.foot)
       this.buildHoverBar()
       this.msgs.addEventListener('mouseover', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
@@ -1025,6 +1027,7 @@ export function createChannelViews(host: ChannelHost) {
       this.contentRo?.disconnect()
       this.thinkRo?.disconnect()
       this.ctlStrip?.dispose()
+      this.pairCard?.dispose()
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
@@ -1370,48 +1373,12 @@ export function createChannelViews(host: ChannelHost) {
     /** The card or the degraded state changed (host.pair). */
     onPair(): void {
       if (this.disposed) return
-      this.pairNote = ''
       this.paintFoot()
       // Only the degraded state changes the conversation itself (a card is the foot's alone).
       const degraded = host.pair?.degraded(this.channelId) !== undefined
       if (degraded === this.drewDegraded) return
       this.paintHead()
       this.paintMsgs()
-    }
-
-    /** The card of a conversation of two, drawn again from the host; hidden when none waits. */
-    private paintCard(): void {
-      const pair = host.pair
-      const card = pair && pair.degraded(this.channelId) === undefined ? pair.card(this.channelId) : undefined
-      this.pairCard.hidden = card === undefined
-      if (!card) { this.pairCard.replaceChildren(); return }
-      const kids: HTMLElement[] = [el('div', 'ch-pcard-kind', card.kind), el('div', 'ch-pcard-title', card.title || card.kind)]
-      if (card.text && card.text.trim() !== card.title.trim()) kids.push(el('div', 'ch-pcard-text', card.text))
-      const opts = el('div', 'ch-pcard-opts')
-      for (const o of card.options) {
-        const b = el('button', 'ch-btn ch-pcard-opt', o.label)
-        b.type = 'button'
-        b.dataset.choice = o.id
-        b.disabled = this.answering
-        b.addEventListener('click', () => { void this.answerCard(o.id) })
-        opts.append(b)
-      }
-      kids.push(opts)
-      if (this.pairNote) kids.push(el('div', 'ch-pcard-note', this.pairNote))
-      this.pairCard.replaceChildren(...kids)
-    }
-
-    private async answerCard(choice: string): Promise<void> {
-      const pair = host.pair
-      if (!pair || this.answering) return
-      this.answering = true
-      this.paintCard()
-      let refusal: string | undefined
-      try { refusal = await pair.answer(this.channelId, choice) } catch (e) { refusal = (e as Error).message }
-      this.answering = false
-      if (this.disposed) return
-      this.pairNote = refusal ?? ''
-      this.paintCard()
     }
 
     /** The pill of the other one's settings by the box, once, when the conversation has them (the Direto). */
@@ -3251,7 +3218,7 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       if (host.pair) {
-        this.paintCard()
+        this.pairCard?.paint()
         // A conversation that cannot be read here has no box (the conversation says why and shows the way out).
         if (host.pair.degraded(this.channelId) !== undefined) { this.composerSlot.replaceChildren(); return }
         this.mountControls()

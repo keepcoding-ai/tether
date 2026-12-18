@@ -18,7 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
-import type { PairControls } from './pair.ts'
+import type { PairCard, PairControls, PairKeys } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
@@ -124,14 +124,16 @@ export interface ChatWords {
 }
 
 /** A card the other side of a conversation of two raises (a permission, a question), answered by one of its options. */
-export interface PairCardView { kind: string; title: string; text?: string; options: ReadonlyArray<{ id: string; label: string }> }
+export type PairCardView = PairCard
 
 /** What only a conversation of two has, by its channel id (pair-host.ts): drawn by the view where a channel has nothing. */
 export interface ChannelHostPair {
   /** The card waiting for the person now (drawn between the conversation and the box). */
   card(channelId: string): PairCardView | undefined
-  /** Answers the card; the refusal in words, or undefined when it went. */
-  answer(channelId: string, choice: string): Promise<string | undefined>
+  /** Answers the card `id`, the one the person saw; the refusal in words, or undefined when it went. */
+  answer(channelId: string, choice: string, id: string): Promise<string | undefined>
+  /** Types a key or a short text for the card `id` (one with a `view`). Absent, or undefined for it: the view is only shown. */
+  keys?(channelId: string): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
   /** A way out of the conversation (a button of the header, and of the degraded state). */
   back(channelId: string): { label: string; run(): void } | undefined
   /** The words of a conversation that cannot be read here (the box is off), or undefined. */

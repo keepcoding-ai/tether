@@ -95,9 +95,13 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
 
   const pair: ChannelHostPair = {
     card: channelId => held.get(channelId)?.source.card?.now(),
-    answer: async (channelId, choice) => {
+    answer: async (channelId, choice, id) => {
       const card = held.get(channelId)?.source.card
-      return card ? card.answer(choice) : undefined
+      return card ? card.answer(choice, id) : undefined
+    },
+    keys: channelId => {
+      const card = held.get(channelId)?.source.card
+      return card?.keys ? (input, id) => card.keys!(input, id) : undefined
     },
     back: channelId => held.get(channelId)?.source.back,
     degraded: channelId => { const h = held.get(channelId); return h?.degraded ? h.source.degradedText ?? DEGRADED : undefined },

@@ -118,9 +118,9 @@ export function pillParts(controls: readonly PairControl[]): PillPart[] {
 /** The pill's whole line ("Opus 5.5 · alto · automático"), as a screen reader and the snapshot read it. */
 export const pillText = (controls: readonly PairControl[]): string => pillParts(controls).map(p => p.text).join(' · ')
 
-/** The words of a change that did not hold; undefined when it did. */
+/** The words of a change that did not hold; undefined when it did, and when it waits on a question (the question itself is there). */
 export function refusalOf(c: Pick<PairControl, 'label'>, r: PairControlResult): string | undefined {
-  return r.state === 'applied' ? undefined : T.failed(c.label, r.state, r.reason)
+  return r.state === 'applied' || r.state === 'asks' ? undefined : T.failed(c.label, r.state, r.reason)
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -298,20 +298,35 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     try { r = await deps.controls.set(c.id, value) } catch (e) { r = { state: 'failed', ...(e instanceof Error && e.message ? { reason: e.message } : {}) } }
     if (disposed) return
     busy.delete(c.id)
-    const said = refusalOf(c, r)
-    // One place for a refusal: the card while it is open, else the box's error line.
-    if (said) { refusal = said; if (!open) deps.alert(said) }
-    else controls = controls.map(x => (x.id === c.id ? { ...withoutDisplay(x), value } : x))
-    paint()
+    settled(c, value, r)
     // The clicked button was disabled while it applied and lost the focus: it comes back so the keyboard goes on.
     if (open) {
       const a = document.activeElement
       if (!a || a === document.body || element.contains(a)) { const b = keyed.get(key); if (b && !b.disabled) refocus(b) }
     }
+    readNowAndLater()
+  }
+  /** What came of a change: only a proven one takes the new value; one that waits on a question gives the question the room. */
+  const settled = (c: PairControl, value: string | boolean | undefined, r: PairControlResult): void => {
+    const said = refusalOf(c, r)
+    // One place for a refusal: the card while it is open, else the box's error line.
+    if (said) { refusal = said; if (!open) deps.alert(said) }
+    else if (r.state === 'applied' && value !== undefined) controls = controls.map(x => (x.id === c.id ? { ...withoutDisplay(x), value } : x))
+    if (r.state === 'asks') close(false)
+    paint()
+  }
+  const readNowAndLater = (): void => {
     void read()
     if (lateTimer !== undefined) clock.clear(lateTimer)
     lateTimer = clock.set(() => { lateTimer = undefined; if (!disposed) readIfSeen() }, READ_LATE)
   }
+  // The end of a change that waited on a question: the value comes from the agent's own read.
+  const changes = deps.controls.onChange?.(change => {
+    const c = controls.find(x => x.id === change.id)
+    if (disposed || !c || busy.has(c.id)) return
+    settled(c, undefined, change)
+    readNowAndLater()
+  })
   const read = async (): Promise<void> => {
     if (disposed) return
     const n = ++asked
@@ -342,6 +357,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
       if (open) { doc.removeEventListener('pointerdown', outside, true); doc.removeEventListener('keydown', onKey, true) }
       open = false
       disposed = true
+      changes?.dispose()
       if (linesTimer !== undefined) clock.clear(linesTimer)
       if (lateTimer !== undefined) clock.clear(lateTimer)
       linesTimer = lateTimer = undefined
