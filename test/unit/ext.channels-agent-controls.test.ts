@@ -27,7 +27,7 @@ const CLAUDE: PairControl[] = [
   { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', value: false },
 ]
 
-function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?: boolean } = {}) {
+function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?: boolean; asking?: boolean } = {}) {
   let list = structuredClone(o.controls ?? CLAUDE)
   const sets: Array<[string, string | boolean]> = []
   let reads = 0
@@ -38,7 +38,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   const keyListeners = new Set<(ev: Event) => void>()
   let now = 10_000
   let seq = 0
-  const state = { visible: o.visible ?? true, answer: o.answer ?? { state: 'applied' } as PairControlResult }
+  const state = { asking: o.asking ?? false, visible: o.visible ?? true, answer: o.answer ?? { state: 'applied' } as PairControlResult }
   const controls: PairControls = {
     read: async () => { reads++; return structuredClone(list) },
     set: async (id, value) => { sets.push([id, value]); return state.answer },
@@ -48,6 +48,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
     controls,
     alert: t => { alerts.push(t) },
     visible: () => state.visible,
+    asking: () => state.asking,
     clock: { now: () => now, set: (fn, ms) => { timers.set(++seq, { fn, at: now + ms }); return seq }, clear: h => { timers.delete(h as number) } },
     doc: { addEventListener: (t, fn) => { (t === 'keydown' ? keyListeners : docListeners).add(fn) }, removeEventListener: (t, fn) => { (t === 'keydown' ? keyListeners : docListeners).delete(fn) } },
   })
@@ -202,6 +203,22 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.alerts.at(-1), 'Modelo: não deu para confirmar se mudou. Veja no terminal do agente.')
     r.strip.dispose()
     assert.equal(r.changes.size, 0)
+  })
+
+  test('a question arriving closes the open card, whatever the control answered; by hand it stays closed while the question waits', async () => {
+    const r = rig({ answer: { state: 'applied' } })
+    await r.strip.read()
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, true)
+    r.strip.closeCard()
+    assert.equal(r.strip.snapshot().open, false)
+    r.strip.closeCard()
+    r.state.asking = true
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, false, 'it would cover the question\'s buttons')
+    r.state.asking = false
+    r.pill().click()
+    assert.equal(r.strip.snapshot().open, true)
   })
 
   test('without proof the pill keeps the value it had', async () => {

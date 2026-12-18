@@ -46,6 +46,8 @@ export interface ControlsStripDeps {
   alert(text: string | undefined): void
   /** The pill is on screen now (a hidden pane reads nothing by itself). */
   visible(): boolean
+  /** A question of the agent waits on screen: the card opening upward would cover its buttons, so it stays closed. */
+  asking?(): boolean
   /** Time and timers (the tests' own). */
   clock?: ControlsClock
   doc?: ControlsDocument
@@ -69,6 +71,8 @@ export interface ControlsStrip {
   read(): Promise<void>
   /** Lines arrived in the conversation: a read, at most once per READ_EVERY. */
   linesArrived(): void
+  /** Closes the card (a question arrived), whatever the answer of the control was. */
+  closeCard(): void
   dispose(): void
   snapshot(): ControlsStripSnapshot
 }
@@ -258,7 +262,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
 
   const outside = (ev: Event): void => { if (!element.contains(ev.target as Node)) close(false) }
   const show = (): void => {
-    if (open || disposed || controls.length === 0) return
+    if (open || disposed || controls.length === 0 || deps.asking?.()) return
     open = true
     doc.addEventListener('pointerdown', outside, true)
     doc.addEventListener('keydown', onKey, true)
@@ -353,6 +357,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     element,
     read,
     linesArrived,
+    closeCard: () => close(false),
     dispose: () => {
       if (open) { doc.removeEventListener('pointerdown', outside, true); doc.removeEventListener('keydown', onKey, true) }
       open = false

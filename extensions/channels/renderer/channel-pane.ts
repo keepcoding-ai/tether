@@ -1390,6 +1390,7 @@ export function createChannelViews(host: ChannelHost) {
         controls,
         alert: text => this.composer.alert(text),
         visible: () => this.visible(),
+        asking: () => host.pair?.card(this.channelId) !== undefined,
       })
       this.composer.setSettings(this.ctlStrip.element)
       void this.ctlStrip.read()
@@ -3219,6 +3220,7 @@ export function createChannelViews(host: ChannelHost) {
       }
       if (host.pair) {
         this.pairCard?.paint()
+        if (host.pair.card(this.channelId)) this.ctlStrip?.closeCard()
         // A conversation that cannot be read here has no box (the conversation says why and shows the way out).
         if (host.pair.degraded(this.channelId) !== undefined) { this.composerSlot.replaceChildren(); return }
         this.mountControls()
