@@ -13,7 +13,7 @@ import type { SlotMeta } from '../../src/core/event.ts'
 import { profileOption } from '../../src/core/profile.ts'
 import { findNodeAsync } from '../web-bridge/warmup.ts'
 import { McpHttpHost, type McpBackend } from '../../src/daemon/mcp-http.ts'
-import { type BrowserBackendInput, browserDirOf, createBrowserLaunchMiddleware, endpointFileOf, keysDirOf, MCP_SERVER_NAME, releaseSlot, sweepStale } from './agents.ts'
+import { type BrowserBackendInput, browserDirOf, createBrowserLaunchMiddleware, endpointFileOf, keysDirOf, MCP_SERVER_NAME, releaseSlot, restoreBrowser, sweepStale } from './agents.ts'
 import { warmPrivateDirs } from '../../src/core/private-dir-core.ts'
 import { debugStateOf, debugSummary } from './debug-file.ts'
 import { browserChecks } from './doctor.ts'
@@ -151,8 +151,19 @@ export function activate(api: TetherDaemon): IDisposable[] {
   // The server over HTTP for agents with `mcp.http` (agents.ts). It listens only in the tetherd that owns the pipe (onStarted):
   // elsewhere urlOf is undefined and the stdio path applies.
   const log = (msg: string): void => api.log(scrubLogLine(msg))
-  const http = new McpHttpHost({ name: MCP_SERVER_NAME, log })
   const vendorDir = resolve(import.meta.dirname ?? '.', 'vendor')
+  const backend = createBrowserBackends(vendorDir, resolve(vendorDir, 'tether-browser', 'server.mjs'), log, undefined, path => api.io.tryReadText(path).catch(() => undefined))
+  const http = new McpHttpHost({
+    name: MCP_SERVER_NAME, log,
+    persist: {
+      home: () => api.home,
+      restore: (slotId, data) => restoreBrowser(api, backend, slotId, data),
+      // The key file too: it is the same key the old port may have been sent.
+      onDiscard: slotId => { void releaseSlot(api.home, slotId, api.io) },
+      onLost: (slotId, lost) => api.mcpSwap.lost(slotId, MCP_SERVER_NAME, lost),
+    },
+  })
+  let listening: Promise<number> | undefined
   // The system node, looked up through the executor once (a miss is asked again); the daemon's own binary is the last resort.
   let nodeFound: Promise<string | undefined> | undefined
   const nodeOf = (): Promise<string | undefined> => {
@@ -162,7 +173,8 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const middleware = createBrowserLaunchMiddleware({
     io: api.io,
     http,
-    backend: createBrowserBackends(vendorDir, resolve(vendorDir, 'tether-browser', 'server.mjs'), log, undefined, path => api.io.tryReadText(path).catch(() => undefined)),
+    ready: () => listening ?? Promise.resolve(),
+    backend,
     home: api.home,
     agent: name => api.agents.get(name),
     serve: slot => serveFor(api, slot),
@@ -176,13 +188,16 @@ export function activate(api: TetherDaemon): IDisposable[] {
   })
   return [
     api.onStarted(() => {
+      // First, the adopted agents' way back: they try to reconnect for about 30 s.
+      const adopted = api.mcpSwap.adopted()
+      listening = http.start(adopted)
       // The owner-only check of the key folders (whoami + icacls) off the loop, so the first launch does not spawn them synchronously.
       void warmPrivateDirs([browserDirOf(api.home), keysDirOf(api.home)], log)
-      void sweepStale(api.home, api.io).then(
+      void sweepStale(api.home, api.io, adopted).then(
         n => { if (n) api.log(`${n} arquivo(s) de chave/MCP do navegador de um tetherd anterior removidos`) },
         e => api.log(`limpeza de chaves do navegador falhou: ${e instanceof Error ? e.message : String(e)}`),
       )
-      http.listen().then(
+      listening.then(
         port => api.log(`navegador servido aos agentes por HTTP em 127.0.0.1:${port}`),
         e => api.log(`servidor HTTP do navegador não subiu (${e instanceof Error ? e.message : String(e)}); agentes recebem o navegador por stdio`),
       )

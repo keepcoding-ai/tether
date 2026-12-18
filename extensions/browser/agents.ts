@@ -17,6 +17,8 @@
 // granted to the host for that slot, and the host runs the slot's server INSIDE the daemon (the vendored bundle as a library,
 // with the same rewriting, mcp-texts.ts) for as long as the agent's run lives: no process for the browser, in the agent or in
 // the daemon, and nothing is stopped for being idle. What the tool knows the tabs by is kept with the tabs (agent-tabs.ts).
+// An agent adopted from the previous tetherd gets its server back (restoreBrowser) from its digest, its key file (spared by
+// sweepStale) and the few launch variables the server reads (BROWSER_ENV); the rest of its environment never goes to disk.
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { httpMcpConfigOf, McpNameCollisionError, mcpHttpFor } from '../../src/agents/mcp.ts'
@@ -25,7 +27,8 @@ import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { slotMetaPath } from '../../src/core/paths.ts'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
-import type { McpBackend, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
+import type { McpBackend, McpBackendSpec, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
+import { pickEnv } from '../../src/daemon/mcp-state.ts'
 import { slotOfKeyFile, validKeyShape } from './gate-rules.ts'
 import { McpRewriter } from './mcp-texts.ts'
 import { ensurePrivateDirAsync } from '../../src/core/private-dir-core.ts'
@@ -34,6 +37,12 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 
 /** The env var of the agent's CLI that carries the slot's key to the HTTP server's bearer (never in a file but the key file). */
 export const ENV_BROWSER_MCP_KEY = 'TETHER_BROWSER_MCP_KEY'
+
+/**
+ * Every variable the vendored server reads of the env it is given (its localEgress, uploadDirs and uploadDirsTrusted): host
+ * names and folders, no secret. A new one there must be added here (test/unit/ext.browser-agents.test.ts holds the list).
+ */
+export const BROWSER_ENV = ['ATRIUM_BROWSER_PRIVATE_HOSTS', 'ATRIUM_BROWSER_UPLOAD_DIRS', 'ATRIUM_BROWSER_UPLOAD_DIRS_TRUSTED'] as const // secret-guard:allow (variable names)
 
 /** What a slot's server inside the daemon is made of (the vendored bundle's `createTetherBrowserServer`). */
 export interface BrowserBackendInput {
@@ -84,11 +93,12 @@ export async function releaseSlot(home: string, slotId: string, io: DaemonIo = f
 }
 
 /**
- * At the start of the tetherd that owns the pipe no agent is alive (they die with the daemon): the key and the MCP file of a
- * slot that exists are left over from a daemon that was killed. Only files named after a slot of this home go (a key nobody's
+ * At the start of the tetherd that owns the pipe the only agents alive are the ones it adopted (`adopted`): the key and the MCP
+ * file of any other slot that exists are left over from a daemon that was killed. Only files named after a slot of this home go (a key nobody's
  * slot owns is not ours to judge). Returns how many files went.
  */
-export async function sweepStale(home: string, io: DaemonIo = fsIo): Promise<number> {
+export async function sweepStale(home: string, io: DaemonIo = fsIo, adopted: readonly string[] = []): Promise<number> {
+  const spared = new Set(adopted)
   // The sweep runs beside the loop, so an agent may launch while it works: a file written since the sweep began is a live
   // agent's, never leftover (a killed daemon's files are older than this start).
   const since = Date.now()
@@ -98,6 +108,7 @@ export async function sweepStale(home: string, io: DaemonIo = fsIo): Promise<num
     try { names = (await io.readdir(dir)).map(d => d.name) } catch { /* no folder */ }
     for (const f of names) {
       const slotId = slotOf(f)
+      if (slotId !== undefined && spared.has(slotId)) continue
       if (f.endsWith('.tmp') || (slotId !== undefined && await io.exists(slotMetaPath(home, slotId)).catch(() => false))) {
         const fresh = await io.stat(join(dir, f)).then(st => st.mtimeMs >= since, () => false)
         if (fresh) continue
@@ -127,6 +138,8 @@ export interface BrowserInjectDeps {
   log(msg: string): void
   /** The daemon's HTTP host, for agents with `mcp.http`; with it, `backend`. */
   http?: BrowserHttpHost
+  /** Resolves once the host has tried to listen (a launch may race the daemon's start). */
+  ready?(): Promise<unknown>
   /** Makes the slot's server inside the daemon (daemon.ts: the vendored bundle, imported once). Absent: the stdio path. */
   backend?(input: BrowserBackendInput): McpBackend | Promise<McpBackend>
   /** The disk (`api.io`). Default: node's async file API (unit tests, CLI). */
@@ -134,6 +147,20 @@ export interface BrowserInjectDeps {
   /** Injected in the unit test. */
   exists?(path: string): boolean | Promise<boolean>
   key?(): string
+}
+
+/** The slot's server, and what makes it again in a next tetherd. */
+function browserSpec(deps: Pick<BrowserInjectDeps, 'home'>, backend: NonNullable<BrowserInjectDeps['backend']>, slotId: string, evaluate: boolean, env: Record<string, string>): McpBackendSpec {
+  return {
+    create: () => backend({ endpointFile: endpointFileOf(deps.home), keyFile: keyFileOf(deps.home, slotId), evaluate, env }),
+    rewriter: () => new McpRewriter({ evaluate }),
+    data: { evaluate, env: pickEnv(env, BROWSER_ENV) },
+  }
+}
+
+/** The server of an agent adopted from the previous tetherd, as its launch made it (McpPersist.restore). */
+export function restoreBrowser(deps: Pick<BrowserInjectDeps, 'home'>, backend: NonNullable<BrowserInjectDeps['backend']>, slotId: string, data: Record<string, unknown>): McpBackendSpec {
+  return browserSpec(deps, backend, slotId, data.evaluate === true, pickEnv(data.env, BROWSER_ENV))
 }
 
 /**
@@ -156,6 +183,7 @@ export function createBrowserLaunchMiddleware(deps: BrowserInjectDeps): (plan: L
     const keyFile = keyFileOf(deps.home, slot.slotId)
     const mcpFile = mcpFileOf(deps.home, slot.slotId)
     const backend = deps.backend
+    await deps.ready?.().catch(() => undefined)
     const url = mcpHttpFor(agent.mcp, plan) && backend ? deps.http?.urlOf(slot.slotId) : undefined
     try {
       const key = (deps.key ?? newKey)()
@@ -179,10 +207,7 @@ export function createBrowserLaunchMiddleware(deps: BrowserInjectDeps): (plan: L
         const out = await injectOrRelease()
         if (!out) return plan
         const { [ENV_BROWSER_MCP_KEY]: _, ...childEnv } = out.env
-        deps.http.grant(slot.slotId, key, {
-          create: () => backend({ endpointFile: endpointFileOf(deps.home), keyFile, evaluate, env: childEnv }),
-          rewriter: () => new McpRewriter({ evaluate }),
-        })
+        deps.http.grant(slot.slotId, key, browserSpec(deps, backend, slot.slotId, evaluate, childEnv))
         return { ...out, env: { ...out.env, [ENV_BROWSER_MCP_KEY]: key } }
       }
       const proxy = deps.proxy && await exists(deps.proxy) ? deps.proxy : undefined

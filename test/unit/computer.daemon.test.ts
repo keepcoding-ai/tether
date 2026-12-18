@@ -8,7 +8,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
-import { mcpFileOf } from '../../extensions/computer/agents.ts'
+import { ENV_COMPUTER_MCP_KEY, mcpFileOf } from '../../extensions/computer/agents.ts'
+import { ENV_BROWSER_MCP_KEY, keyFileOf, MCP_SERVER_NAME as BROWSER } from '../../extensions/browser/agents.ts'
+import { mcpStateFileOf } from '../../src/daemon/mcp-state.ts'
+import type { SlotMeta } from '../../src/core/event.ts'
 import { MCP_SERVER_NAME, TOOLS } from '../../extensions/computer/server.ts'
 import { AgentRegistry } from '../../src/agents/registry.ts'
 import type { AgentAdapter } from '../../src/agents/types.ts'
@@ -135,5 +138,51 @@ describe('computer use in a test tetherd', () => {
       host.dispose()
       await executor.close()
     }
+  })
+
+  test('a swap of tetherd: the computer and the browser of an adopted agent answer its old key on the old port, their files spared', async () => {
+    const home = tempHome()
+    homes.push(home)
+    mkdirSync(join(home, 'slots'))
+    writeFileSync(join(home, 'slots', 'ad01.json'), '{}')
+    const extensions = daemonIndex.filter(e => ['claude', 'computer', 'browser'].includes(e.manifest.id))
+    const profileStore = { profiles: () => [{ id: 'p', name: 'P', agent: 'claude', args: [], extensions: { computer: { serve: true }, browser: { serve: true } } }] }
+    const start = (adopted: string[]) => {
+      const logs: string[] = []
+      const host = new DaemonExtensionHost({ home, log: m => logs.push(m), agents: new AgentRegistry(), extensions, profileStore: profileStore as never })
+      host.activate()
+      host.emitStarted(adopted)
+      return { host, logs }
+    }
+    const one = start([])
+    const plan = await one.host.transformPlan({ command: 'claude', args: [], cwd: home, env: { API_TOKEN: 'segredo' } }, { slotId: 'ad01', agent: 'claude', cwd: home, profileId: 'p' } as SlotMeta)
+    const served = ([[MCP_SERVER_NAME, ENV_COMPUTER_MCP_KEY], [BROWSER, ENV_BROWSER_MCP_KEY]] as const).map(([name, env]) => {
+      const file = plan.mcpServers![name]!
+      return { name, file, key: plan.env[env]!, url: (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, { url: string }> }).mcpServers[name]!.url }
+    })
+    const kept = new Map<string, string>()
+    for (const s of served) {
+      const f = mcpStateFileOf(home, s.name)
+      await waitUntil(() => { try { kept.set(f, readFileSync(f, 'utf8')); return true } catch { return false } }, 20_000, `${f}; log: ${one.logs.join(' | ')}`)
+      assert.ok(!kept.get(f)!.includes(s.key) && !kept.get(f)!.includes('segredo'))
+    }
+    // A dispose revokes; a killed tetherd would have left the files as they were.
+    one.host.dispose()
+    await waitUntil(() => [...kept.keys()].every(f => { try { readFileSync(f); return false } catch { return true } }), 10_000, 'the revoked state gone')
+    for (const [f, text] of kept) writeFileSync(f, text)
+
+    const two = start(['ad01'])
+    try {
+      // With the right key and no session a GET is 400; with a wrong one, 401: no server is made for it.
+      const get = (url: string, key: string) => fetch(url, { headers: { accept: 'text/event-stream', authorization: `Bearer ${key}` } }).then(r => r.status, () => 0)
+      for (const s of served) {
+        let status = 0
+        for (let i = 0; i < 100 && status === 0; i++) { status = await get(s.url, s.key); if (!status) await new Promise(r => setTimeout(r, 50)) }
+        assert.equal(status, 400, `${s.name}; log: ${two.logs.join(' | ')}`)
+        assert.equal(await get(s.url, 'x'.repeat(32)), 401)
+        assert.ok(readFileSync(s.file, 'utf8'))
+      }
+      assert.ok(readFileSync(keyFileOf(home, 'ad01'), 'utf8').trim() === served[1]!.key, 'the gate still finds the browser key')
+    } finally { two.host.dispose() }
   })
 })
