@@ -15,9 +15,15 @@
 // launch middleware, compared in constant time over sha256 digests, revoked when the agent exits). A request with an Origin
 // header is refused (no browser page may drive it, whatever it guesses). The host keeps only the digest; no log line carries
 // a key or a message body.
+//
+// A swap of tetherd (a crash, a kill, an update: the panes live on in tether-ptyd and the next tetherd adopts them): with
+// `persist`, the port and the digests are kept on disk (mcp-state.ts) and `start` takes back those of the adopted slots, all
+// before the port opens, so the agent's CLI never meets a 401 on its way back. When the old port does not come free,
+// whoever took it may have been sent the bearers: every restored digest is thrown away and the host opens elsewhere.
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { perf } from '../core/perf.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { McpStateFile, type SavedHost } from './mcp-state.ts'
 
 /** Rewrites the JSON-RPC lines between the client and the server (extensions/browser/mcp-texts.ts McpRewriter). */
 export interface LineRewriter {
@@ -53,6 +59,24 @@ export interface McpBackendSpec {
   create(): McpBackend | Promise<McpBackend>
   /** A new rewriter for each MCP session (it follows one connection). */
   rewriter?: () => LineRewriter
+  /** What McpPersist.restore needs to make this spec again in a next tetherd. It goes to disk: nothing secret in it. */
+  data?: Record<string, unknown>
+}
+
+/** How a host survives a swap of tetherd (see the header). */
+export interface McpPersist {
+  /** TETHER_HOME, asked at each use (undefined = not known yet: nothing is kept). */
+  home(): string | undefined
+  /** The spec of an adopted slot, from the `data` of its grant (read from disk: check it); undefined when it cannot be made again. */
+  restore(slotId: string, data: Record<string, unknown>): McpBackendSpec | undefined
+  /** An adopted slot's old grant is gone for good: what else goes with it (its files). */
+  onDiscard?(slotId: string): void
+  /** The slot's agent was left without this server (`true`), or its client came back (`false`). */
+  onLost?(slotId: string, lost: boolean): void
+  /** How long the client of a restored slot has to come back before it counts as lost. Default 45 s. */
+  lostAfterMs?: number
+  /** How long a busy saved port is asked for again. Default 3 s. */
+  portWaitMs?: number
 }
 
 /** The host as a launch middleware uses it (McpHttpHost; a fake in tests). */
@@ -78,6 +102,8 @@ export interface McpHttpHostOptions {
    * ronda's channel) is only delivered at once while this stream is open. A throwing listener never breaks the host.
    */
   onStream?: (slotId: string, open: boolean) => void
+  /** Keeps the grants across a swap of tetherd; then the host is opened with `start`. */
+  persist?: McpPersist
 }
 
 type Json = Record<string, unknown>
@@ -109,7 +135,17 @@ interface Slot {
   backend: Promise<McpBackend> | undefined
   session: Session | undefined
   creates: number
+  /** A client initialized under this grant (in this tetherd or in the one before). */
+  seen: boolean
+  /** Restored from disk, and no client came back yet. */
+  awaited: boolean
+  /** Reported as lost (McpPersist.onLost). */
+  lost: boolean
 }
+
+const LOST_AFTER_MS = 45_000
+const PORT_WAIT_MS = 3_000
+const PORT_RETRY_MS = 150
 
 function sseWrite(res: ServerResponse, msg: string): void {
   if (!res.writableEnded && !res.destroyed) res.write(`event: message\ndata: ${msg}\n\n`)
@@ -121,8 +157,19 @@ export class McpHttpHost {
   private server: Server | undefined
   private portNo: number | undefined
   private beat: NodeJS.Timeout | undefined
+  private readonly state: McpStateFile | undefined
+  /** The port to keep on disk: the one listening, or the saved one while it is asked for. */
+  private savedPort: number | undefined
+  /** While `start` runs, the slots granted or revoked meanwhile: what the disk says of them is old. */
+  private touched: Set<string> | undefined
+  private lostTimer: NodeJS.Timeout | undefined
+  /** Bumped by `close`: a `start` under way gives up. */
+  private closes = 0
 
-  constructor(opts: McpHttpHostOptions) { this.opts = opts }
+  constructor(opts: McpHttpHostOptions) {
+    this.opts = opts
+    if (opts.persist) this.state = new McpStateFile(opts.persist.home, opts.name, () => this.saved(), m => opts.log(`${opts.name}: ${m}`))
+  }
 
   /** The port once listening (undefined before `listen` and after `close`). */
   get port(): number | undefined { return this.portNo }
@@ -147,30 +194,139 @@ export class McpHttpHost {
     })
   }
 
-  async close(): Promise<void> {
+  /**
+   * `listen`, taking back first the saved grants of the `adopted` slots (live panes of the tetherd before this one); every
+   * other saved grant is dropped. With grants to honour it asks for the saved port, for a few seconds if it is busy.
+   */
+  async start(adopted: readonly string[] = []): Promise<number> {
+    const { persist } = this.opts
+    const state = this.state
+    if (!persist || !state || this.portNo !== undefined) return this.listen()
+    const closes = this.closes
+    const alive = (): void => { if (this.closes !== closes) throw new Error('o servidor fechou enquanto subia') }
+    const touched = this.touched = new Set<string>()
+    try {
+      const saved = adopted.length > 0 ? await state.read() : undefined
+      alive()
+      const restored: Slot[] = []
+      /** The adopted slots whose saved grant is not honoured. */
+      const gone: { id: string; seen: boolean }[] = []
+      for (const id of adopted) {
+        const was = saved?.slots.get(id)
+        if (!was || touched.has(id) || this.slots.has(id)) continue
+        const data = was.data ?? {}
+        const seen = was.seen === true
+        const spec = persist.restore(id, data)
+        if (!spec) { gone.push({ id, seen }); continue }
+        const slot: Slot = { id, keyHash: Buffer.from(was.sha256, 'hex'), spec: { ...spec, data }, backend: undefined, session: undefined, creates: 0, seen, awaited: true, lost: false }
+        this.slots.set(id, slot)
+        restored.push(slot)
+      }
+      const held = (s: Slot): boolean => this.slots.get(s.id) === s
+      let port: number
+      if (saved && restored.length > 0) {
+        this.savedPort = saved.port
+        try {
+          port = await this.listenAgain(saved.port, persist.portWaitMs ?? PORT_WAIT_MS, alive)
+        } catch (e) {
+          alive()
+          for (const s of restored.filter(held)) { this.drop(s.id); gone.push({ id: s.id, seen: s.seen }) }
+          this.savedPort = undefined
+          this.opts.log(`${this.opts.name}: a porta ${saved.port} não voltou (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}); as chaves dos agentes adotados foram descartadas e o servidor abre noutra porta`)
+          port = await this.listen()
+        }
+      } else port = await this.listen()
+      if (this.closes !== closes) { await this.close(); alive() }
+      state.save() // the file is this tetherd's from here on: the entries not taken back go
+      // Told before the owner lets go of them (its revoke would count as news of the slot).
+      const discarded = gone.filter(g => !touched.has(g.id))
+      for (const g of discarded) { if (g.seen) this.tellLost(g.id, 'a chave antiga não vale mais'); persist.onDiscard?.(g.id) }
+      const back = restored.filter(held)
+      if (back.length > 0) this.opts.log(`${this.opts.name}: ${back.length} agente(s) adotado(s) com a chave de volta na porta ${port}`)
+      const missed = back.filter(s => s.seen)
+      if (missed.length > 0) {
+        this.lostTimer = setTimeout(() => {
+          for (const s of missed) if (held(s) && s.awaited) { s.lost = true; this.tellLost(s.id, 'o agente não reconectou') }
+        }, persist.lostAfterMs ?? LOST_AFTER_MS)
+        this.lostTimer.unref()
+      }
+      return port
+    } finally { if (this.touched === touched) this.touched = undefined }
+  }
+
+  /** The port of the tetherd before this one, which may take a moment to come free. */
+  private async listenAgain(port: number, waitMs: number, alive: () => void): Promise<number> {
+    const until = Date.now() + waitMs
+    for (;;) {
+      try { return await this.listen(port) } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() >= until) throw e
+      }
+      await new Promise(r => setTimeout(r, PORT_RETRY_MS))
+      alive()
+    }
+  }
+
+  private tellLost(slotId: string, why: string): void {
+    this.opts.log(`slot ${slotId}: o agente ficou sem as ferramentas de ${this.opts.name} (${why}); reiniciar o agente as traz de volta`)
+    this.opts.persist?.onLost?.(slotId, true)
+  }
+
+  /** What goes to disk now: digests, never a key. Undefined = no slot to keep. */
+  private saved(): SavedHost | undefined {
+    const port = this.portNo ?? this.savedPort
+    if (port === undefined || this.slots.size === 0) return undefined
+    const slots = [...this.slots.values()].map(s => [s.id, { sha256: s.keyHash.toString('hex'), ...(s.seen ? { seen: true as const } : {}), ...(s.spec.data ? { data: s.spec.data } : {}) }] as const)
+    return { v: 1, port, slots: Object.fromEntries(slots) }
+  }
+
+  /** `keep` (tests: a hard death): the grants stay on disk for the next tetherd, as a kill leaves them. */
+  async close(o: { keep?: boolean } = {}): Promise<void> {
+    this.closes++
     if (this.beat) { clearInterval(this.beat); this.beat = undefined }
-    for (const id of [...this.slots.keys()]) this.revoke(id)
+    if (this.lostTimer) { clearTimeout(this.lostTimer); this.lostTimer = undefined }
+    if (o.keep) await this.state?.flush()
+    for (const id of [...this.slots.keys()]) { if (o.keep) this.drop(id); else this.revoke(id) }
     const s = this.server
     this.server = undefined
     this.portNo = undefined
+    this.savedPort = undefined
     if (s) await new Promise<void>(r => { s.closeAllConnections?.(); s.close(() => r()) })
+    await this.state?.flush()
   }
 
   /** The slot's key from now on (a previous grant, its session and its server are dropped). */
   grant(slotId: string, key: string, spec: McpBackendSpec): void {
     this.revoke(slotId)
-    this.slots.set(slotId, { id: slotId, keyHash: digest(key), spec, backend: undefined, session: undefined, creates: 0 })
+    this.slots.set(slotId, { id: slotId, keyHash: digest(key), spec, backend: undefined, session: undefined, creates: 0, seen: false, awaited: false, lost: false })
+    this.state?.save()
   }
 
   /** The key stops working, the session ends and the slot's server is closed. Never throws. */
   revoke(slotId: string): void {
+    this.touched?.add(slotId)
+    if (this.drop(slotId)) this.state?.save()
+  }
+
+  /** The slot's grant, session and server go, in memory only; false when it had none. */
+  private drop(slotId: string): boolean {
     const s = this.slots.get(slotId)
-    if (!s) return
+    if (!s) return false
     this.slots.delete(slotId)
     this.endSession(s)
     const backend = s.backend
     s.backend = undefined
     void backend?.then(b => b.close()).catch(() => undefined)
+    return true
+  }
+
+  /** A client has its server: worth keeping from now on, and no longer missed if the slot was restored. */
+  private clientCame(slot: Slot): void {
+    slot.awaited = false
+    if (!slot.seen) { slot.seen = true; this.state?.save() }
+    if (!slot.lost) return
+    slot.lost = false
+    this.opts.log(`slot ${slot.id}: as ferramentas de ${this.opts.name} voltaram`)
+    this.opts.persist?.onLost?.(slot.id, false)
   }
 
   /** How many slots have a live server instance now (doctor, tests). */
@@ -261,6 +417,7 @@ export class McpHttpHost {
         return
       }
       if (slot.session !== session) return
+      this.clientCame(slot)
       this.toServer(session, text, msg)
       return
     }
