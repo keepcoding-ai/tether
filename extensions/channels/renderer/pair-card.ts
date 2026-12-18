@@ -188,11 +188,14 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     body.hidden = text.hidden && rows.hidden
     // The body opens at its top, so a tall screen would cut its last row (the one that names the keys): when the rows are new or
     // changed, the net goes to its end and a known panel to the row marked with ❯ (the end if none). Equal rows leave a hand-scrolled body alone.
+    // Decided here, done as the last step: the keys, the field and the class change the height left for the body.
+    let scrollTo: (() => void) | undefined
     if (shownRows === undefined) rowsSig = undefined
     else if (shownRows !== rowsSig) {
       rowsSig = shownRows
       const at = card.net ? -1 : card.view!.rows.findIndex(r => MARK.test(r))
-      body.scrollTop = at < 0 ? body.scrollHeight : Math.max(0, (at / card.view!.rows.length) * body.scrollHeight - body.clientHeight / 2)
+      const total = card.view!.rows.length
+      scrollTo = () => { body.scrollTop = at < 0 ? body.scrollHeight : Math.max(0, (at / total) * body.scrollHeight - body.clientHeight / 2) }
     }
     type.hidden = !keys
     element.classList.toggle('screen', card.view !== undefined)
@@ -212,6 +215,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
       opts.replaceChildren(...buttons.values())
       if (had !== undefined) (((keys && buttons.get(had)) || element) as HTMLElement).focus({ preventScroll: true })
     }
+    scrollTo?.()
   }
 
   return { element, paint, dispose: () => { disposed = true } }

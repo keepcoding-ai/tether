@@ -65,6 +65,19 @@ describe('where the rows of a screen are scrolled to', () => {
     r.show(screen('q-3', tall()))
     assert.equal(b.scrollTop, 4000, 'a known panel with no mark: the end')
   })
+
+  test('it scrolls after the buttons are drawn: their room changes the height of the body', () => {
+    const r = rig()
+    const b = body(r)
+    const opts = r.root.querySelector('.ch-pcard-opts')!
+    let scrollAt = 0
+    Object.defineProperty(b, 'clientHeight', { get: () => (opts.children.length > 0 ? 300 : 400) })
+    Object.defineProperty(b, 'scrollTop', { get: () => scrollAt, set: (v: number) => { scrollAt = Math.min(v, 4000 - (opts.children.length > 0 ? 300 : 400)) } })
+    b.scrollHeight = 4000
+    r.show({ ...screen('q-1', tall(), [{ key: 'enter', does: 'abrir' }]), net: true })
+    assert.ok(opts.children.length > 0)
+    assert.equal(scrollAt, 4000 - 300, 'at the real end, with the buttons there')
+  })
 })
 
 describe('a question with its closed list', () => {
