@@ -901,9 +901,9 @@ class DaemonImpl implements Daemon {
   }
 
   /** Where the adapter looks for the slot's session files (the profile may point Claude at another CLAUDE_CONFIG_DIR). */
-  private lookupOf(slot: Slot): { env?: Record<string, string> } {
-    const env = this.profileOf(slot.meta).launch?.env
-    return env ? { env } : {}
+  private lookupOf(slot: Slot): { env?: Record<string, string>; args?: string[] } {
+    const launch = this.profileOf(slot.meta).launch
+    return { ...(launch?.env ? { env: launch.env } : {}), ...(launch?.args?.length ? { args: launch.args } : {}) }
   }
 
   /** Timestamp of the slot's last logged event (kept in memory by foldEvents): the best idle-since for a slot that had no turn since the daemon booted. */

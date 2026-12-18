@@ -5,6 +5,8 @@ import type { Executor } from '../exec/executor.ts'
 /** Where to look for the agent's own files (claude: the slot's CLAUDE_CONFIG_DIR comes from its profile env). */
 export interface LookupOptions {
   env?: Record<string, string>
+  /** The slot's profile args, for an agent whose files folder is named by one of them (claude-soul: `--config-dir`). */
+  args?: string[]
 }
 
 /** What the launcher runs: the full command, already decided by the adapter. */

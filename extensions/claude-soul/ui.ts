@@ -5,6 +5,6 @@ export const claudeSoulUi: AgentUi = {
   name: 'claude-soul',
   label: 'Claude pela Soul',
   icon: 'sparkle',
-  keywords: ['claude', 'soul', 'hands', 'agente', 'code'],
+  keywords: ['claude', 'soul', 'agente', 'code'],
   argsPlaceholder: '-H https://servidor -a agente',
 }

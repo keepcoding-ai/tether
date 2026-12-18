@@ -514,8 +514,8 @@ async function openHere(ctx: Context, slot: SlotState, slots: SlotState[], choic
   if (binding) {
     if (!binding.confirmed && !choice) throw fail('unconfirmed', '')
     if (!existsSync(binding.cwd)) throw fail('cwd-missing', `a pasta não existe: ${binding.cwd}`)
-    const env = profileFor(ctx.home, meta).launch?.env
-    const exists = await adapterOf(binding.agent).sessionExists(binding, env ? { env } : {})
+    const launch = profileFor(ctx.home, meta).launch
+    const exists = await adapterOf(binding.agent).sessionExists(binding, { ...(launch?.env ? { env: launch.env } : {}), ...(launch?.args?.length ? { args: launch.args } : {}) })
     if (exists === false) throw fail('session-missing', `a sessão ${binding.sessionId} não existe mais no ${binding.agent}`)
     const other = slots.find((s) => s.slotId !== slot.slotId && s.pid !== undefined && s.binding?.sessionId === binding.sessionId)
     if (other) throw fail('already-open', `a sessão já está aberta no slot ${other.slotId}`)
