@@ -774,25 +774,28 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd .ch-em svg.ph { width: 9px; height: 9px; }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
 
-/* "Fulano está pensando…": a strip laid over the foot of the messages, just above the box. It has no height in the layout (the chat never moves),
-   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. It stacks above the
-   speeches' stuck foot (.ch-mfoot, z 2: else the foot, opaque, hides it) and below the "ir ao fim" arrow (.ch-newbar, z 4). */
-.ch-thinking { position: absolute; z-index: 3; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
-.ch-thinking.on { opacity: 1; }
-.ch-thinking.on.near { opacity: 0; }
-.ch-thinking:not(.on) .ch-thinking-dots { animation: none; }
-.ch-thinking-dots { display: inline-block; animation: ch-think 1.4s ease-in-out infinite; }
+/* The strip of who is at work, between the conversation and the box. Its height is always there, empty or not, so nothing moves when an
+   agent starts or stops and nothing covers the last speech. One line only: the pane (fitThinking) takes the words off (.bare), then hides
+   the last chips behind "+N". While it measures (.measure) every chip has its natural width. */
+.ch-thinking { box-sizing: border-box; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 14px; overflow: hidden; font-size: 12px; color: var(--fg-dim); background: var(--frame-bg); }
+.ch-work { box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 24px; min-width: 0; max-width: 340px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-2); }
+.ch-work:has(> .ch-stop) { padding-right: 3px; }
+.ch-work[hidden], .ch-work-more[hidden], .ch-thinking.bare .ch-work-words { display: none; }
+.ch-thinking.measure > .ch-work { flex: none; }
+.ch-work-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ch-work-more { flex: none; padding: 0 4px; cursor: default; }
+.ch-thinking-dots { animation: ch-think 1.4s ease-in-out infinite; }
 @keyframes ch-think { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } .ch-thinking { transition: none; } }
-/* "■ Interromper" at the right of the line, only while someone is named there; the line holds while the mouse comes to it (only its words fade). */
-.ch-thinking.can { display: flex; align-items: center; }
-.ch-thinking.can > .ch-thinking-text, .ch-thinking.can > .ch-thinking-dots { transition: opacity .25s; }
-.ch-thinking.on.near.can { opacity: 1; background: none; }
-.ch-thinking.on.near.can > :not(.ch-interrupt) { opacity: 0; }
-.ch-interrupt { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; font: inherit; font-size: 11.5px; color: var(--err); background: transparent; border: 1px solid var(--err); border-radius: 6px; cursor: pointer; }
-.ch-thinking.on .ch-interrupt { pointer-events: auto; }
-.ch-interrupt:hover:not(:disabled), .ch-interrupt:focus-visible { background: var(--err); color: var(--frame-bg); }
-.ch-interrupt:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } }
+.ch-stop { box-sizing: border-box; flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--err); border-radius: 50%; background: transparent; color: var(--err); cursor: pointer; }
+.ch-stop svg.ph { width: 9px; height: 9px; }
+.ch-stop.all { width: 24px; height: 24px; margin-left: auto; border-radius: 7px; }
+.ch-stop.all svg.ph { width: 12px; height: 12px; }
+.ch-stop:hover:not(:disabled), .ch-stop:focus-visible { background: var(--err); color: var(--frame-bg); }
+.ch-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ch-stop:disabled { opacity: .5; cursor: default; }
+/* The strip already parts the conversation from the box: no line nor extra air between the two. */
+.ch-foot > .ch-composer-slot > .ch-say { border-top: 0; padding-top: 4px; }
 
 /* The app's box (composer `compact`): one line that grows with its text, a "+" (files) at the left, the emoji and a round send button at the right, "Enquete" in a bar below. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }
@@ -801,11 +804,19 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-say-to.with-pins { flex-wrap: nowrap; }
 .ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
-.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+/* No line: the box is its background, lighter while the focus is inside. The border stays, transparent, so its size is the same and forced colors can draw it. */
+.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid transparent; border-radius: 14px; background: var(--bg-2); transition: background-color .12s; }
+.ch-say-in:focus-within { background: var(--bg-hover); }
+/* The clip's hover is the tone the box has while focused: one step further there. */
+.ch-say-in:focus-within > .ch-act:hover:not(:disabled) { background: var(--bg-hover-2); }
+@media (prefers-reduced-motion: reduce) { .ch-say-in { transition: none; } }
+@media (forced-colors: active) {
+  .ch-say-in { border-color: ButtonBorder; }
+  .ch-say-in:focus-within { border-color: Highlight; outline: 1px solid Highlight; }
+}
 .ch-say-in.cited { flex-wrap: wrap; }
 /* The card takes the first line whole, with the rest of it empty past the card's own width. */
 .ch-say-in > .ch-reply.cite { box-sizing: border-box; flex: 0 1 520px; margin: 2px max(2px, calc(100% - 522px)) 0 2px; }
-.ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say.mn.off .ch-say-in { opacity: .6; }
 .ch-say.mn .ch-field { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 200px; overflow-y: hidden; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; line-height: 20px; }
 .ch-say.mn .ch-field:focus-visible { outline: none; }

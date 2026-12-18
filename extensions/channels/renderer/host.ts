@@ -213,7 +213,7 @@ export interface ChannelHost {
    */
   readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
   /**
-   * The view may stop the turns of the members at work in this channel (the "■ Interromper" of the "pensando" line, Esc with the
+   * The view may stop the turns of the members at work in this channel (the stops of the "pensando" strip, Esc with the
    * box empty, a member's "Interromper"), by `request('interrupt', { channel, agent? })`. Absent or false: none of the three.
    */
   interrupts?(channelId: string): boolean
