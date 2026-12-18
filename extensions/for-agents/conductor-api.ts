@@ -39,10 +39,30 @@ export interface ScreenText {
   rowGhost?: boolean[]
 }
 
-export interface DetectedCard { title: string; text: string; options: { id: string; label: string }[] }
+/** The keys a view takes by name; besides them, the single characters its screen asks for. */
+export const VIEW_KEYS = ['up', 'down', 'left', 'right', 'enter', 'esc', 'tab', 'space', 'backspace'] as const
+/** A key a request names for itself (`key`: one of VIEW_KEYS or a single character) and what it says the key does, in its words. */
+export interface ViewKey { key: string; does: string }
+/** A part of the screen as it is drawn, one string per row, for the person to answer with keys. */
+export interface ScreenView { rows: string[]; keys: ViewKey[] }
+
+/** A request on the screen. `options` is its closed list; empty when it takes keys instead (a picker, a form, a notice): see `view`. */
+export interface DetectedCard {
+  title: string
+  text: string
+  options: { id: string; label: string }[]
+  /** The same request in the person's language, when the conductor knows it; the option ids are the card's. */
+  said?: { title: string; text?: string; options: { id: string; label: string }[] }
+  /** A turn goes on under the request: answering it does not end the turn. */
+  busy?: true
+  /** The request has no closed list: the person answers it with keys, seeing it as it is. */
+  view?: ScreenView
+}
 
 export type Detected =
-  | { state: 'busy' | 'idle' | 'unknown' }
+  | { state: 'busy' | 'idle' }
+  /** Neither the conversation nor a request known here. `region`: the rows that differ, when the conductor can tell them. */
+  | { state: 'unknown'; region?: string[] }
   | { state: 'permission' | 'question' | 'dialog'; card: DetectedCard }
 
 /** An act's result and whether a probe proved that act on this engine (an unproven act still runs, marked). */
@@ -119,16 +139,28 @@ export interface ControlOption { value: string; label: string; tone?: 'strong' |
 /** A control as read now: `value` (an option's value, or a boolean for a toggle) and, when the agent names it better, `display` ("Opus 5.5"). */
 export interface ControlReading { value?: string | boolean; display?: string }
 
+/**
+ * What became of a change. `applied` only with proof read from the agent (its status, its own words); `asks`: the agent opened a
+ * question the change waits on, left open for the person; `kept`: the agent said it stays as it was; `unconfirmed`: typed, and
+ * nothing said what came of it. Absent: `proven` says it (`applied`, else `unconfirmed`). `reason` is in Portuguese.
+ */
+export interface ControlOutcome extends Proven<void> {
+  state?: 'applied' | 'asks' | 'kept' | 'unconfirmed'
+  reason?: string
+  /** With `asks`: undefined while that question is on the screen; once it left, what came of the change. Types nothing. */
+  follow?(ctx: ConductorContext): Promise<ControlOutcome | undefined>
+}
+
 export interface AgentControls {
   list: readonly AgentControl[]
   /** Never throws: a control whose value cannot be learned is absent (or has no `value`). */
   read(ctx: ConductorContext): Promise<Record<string, ControlReading | undefined>>
   /**
    * Sets one control to `value` (already checked against `list` by the caller). Throws `ConductError`: `unavailable` when the
-   * agent does not offer that value here, `busy` with a card on the screen, the gate's `with-user`. A typed command that did
-   * not go answers `unsent` (as `send`).
+   * agent does not offer that value here (or says why it cannot), `busy` with a card on the screen, the gate's `with-user`. A
+   * typed command that did not go answers `unsent` (as `send`). A question the agent asks is never answered here.
    */
-  apply(ctx: ConductorContext, id: string, value: string | boolean): Promise<Proven<void>>
+  apply(ctx: ConductorContext, id: string, value: string | boolean): Promise<ControlOutcome>
 }
 
 export interface Conductor {
@@ -150,12 +182,21 @@ export interface Conductor {
    * because the engine's own report does not come after an interrupt). `stopped: false` = sent, not confirmed.
    */
   interrupt?(ctx: ConductorContext): Promise<Proven<{ stopped: boolean }>>
-  answer?(ctx: ConductorContext, choice: string): Promise<Proven<void>>
+  /**
+   * Answers the request on the screen with one of its options. `still`: the request the person saw; a conductor that takes it calls
+   * it on every reading it is about to type on and, when it says no, types nothing and throws `changed`.
+   */
+  answer?(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>>
   command?(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>>
   detect?(ctx: ConductorContext): Promise<Detected>
   lastAnswer?(ctx: ConductorContext): Promise<Proven<LastAnswer> | undefined>
   read?(ctx: ConductorContext, opts: { part?: string; lines?: number; since?: number }): Promise<{ text: string; meta?: Record<string, unknown> }>
   verbs?: readonly ConductedVerb[]
+  /**
+   * Its `unknown` is worth showing: it means a screen the conductor read and does not know, so the chat may put that screen in front
+   * of the person, with keys. Without it `unknown` stays silent.
+   */
+  showsUnknown?: true
   /** The agent's settings the person changes from the chat. Not an act (an object): the first of the chain that has it serves. */
   controls?: AgentControls
 }

@@ -8,8 +8,9 @@ import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { claudeControls } from './controls.ts'
-import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
+import { claudeControls, currentModel } from './controls.ts'
+import { isSwitchModel, saidOf } from './said.ts'
+import { displayWidth, echoGap, hasAll, panelOf, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -133,12 +134,15 @@ async function clearBox(ctx: ConductorContext, t: SubmitTiming, first: Look): Pr
   return false
 }
 
+/** A panel with no options took the keyboard: the box is gone, or under it in the middle of a turn. */
+const hasPanel = (l: Look): boolean => l.seen.boxText === undefined && panelOf(l.rows) !== undefined
 const hasBoxOrCard = (l: Look): boolean => l.seen.boxText !== undefined || 'card' in l.seen
 
 /**
  * Submits one line of the tether's own text into Claude's prompt box: clears the box, pastes the line, waits for the box to
  * show it, presses Enter and checks the box let it go (up to `enters` Enters); an Enter that became a newline clears the box
- * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go.
+ * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go, or gave way to what
+ * the command opened (a question, a panel).
  */
 export async function submitLine(ctx: ConductorContext, line: string, t: SubmitTiming = SUBMIT_TIMING): Promise<SubmitResult> {
   const unsent = (reason: UnsentReason, dirty: boolean, seen?: Seen, echoed?: Look): SubmitResult => {
@@ -175,7 +179,7 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
     let newline = false
     for (let n = 0; n < t.enters; n++) {
       await ctx.write([{ data: '\r' }])
-      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line, l.seen.boxCut)))
+      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || hasPanel(l) || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line, l.seen.boxCut)))
       if (!r.ok) {
         if (r.last.seen.boxText === undefined) return unsent('unreadable', true, r.last.seen)
         continue
@@ -193,8 +197,37 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
 const fromSubmit = (r: SubmitResult): Submitted =>
   r.submitted ? { value: undefined, proven: true } : { value: undefined, proven: false, unsent: { reason: r.reason, dirty: r.dirty } }
 
+type CardSeen = Extract<Seen, { card: unknown }>
+const asDetected = (s: CardSeen): Detected => ({ state: s.kind, card: s.card })
+const CHANGED = (): ConductError => new ConductError('changed', 'a tela mudou antes da resposta; nada foi digitado')
+
+/** How long an arrow has to move the cursor of a list. */
+const ARROW_MS = 1000
+const ARROW_POLL_MS = 50
+
+/**
+ * Picks option `want` (an index) of a list that takes no digit: one arrow at a time toward it, each followed by a reading that must
+ * show the same request with the cursor moved, and Enter only on a reading with the cursor on the wanted option.
+ */
+async function pickByArrows(ctx: ConductorContext, first: CardSeen, want: number, same: (s: Seen) => s is CardSeen): Promise<void> {
+  let at = first.marked!
+  for (let n = 0; at !== want; n++) {
+    if (n >= first.options.length * 2) throw new ConductError('failed', 'o cursor da lista não chegou à opção; nada foi escolhido')
+    await ctx.keys([at < want ? 'down' : 'up'])
+    const end = Date.now() + ARROW_MS
+    for (;;) {
+      const seen = await seeScreen(ctx)
+      if (!same(seen)) throw CHANGED()
+      if (seen.marked! !== at) { at = seen.marked!; break }
+      if (Date.now() >= end) break
+      await sleep(ARROW_POLL_MS)
+    }
+  }
+  await ctx.keys(['enter'])
+}
+
 /** The digit an `answer` choice means on this card. */
-function digitFor(seen: Extract<Seen, { card: unknown }>, choice: string): string | 'esc' {
+function digitFor(seen: CardSeen, choice: string): string | 'esc' {
   const options: ParsedOption[] = seen.options
   const byNumber = (n: number): string | undefined => (options.some((o) => o.n === n) ? String(n) : undefined)
   if (/^[1-9][0-9]*$/.test(choice)) {
@@ -227,13 +260,14 @@ function targetAnswerFile(ctx: ConductorContext): string {
 export function claudeLikeConductor(kind: string): Conductor {
   // An agent derived from this one (src/agents/derived.ts) runs the same CLI under another command: same screen, same acts.
   const serves = (k: string | undefined): boolean => k !== undefined && (k === kind || baseAgentOf(k) === kind)
-  // The controls are Claude Code's own models and modes: a fork (OpenClaude) or another model server (claude-soul) has not
-  // proven them, so only Claude declares them.
-  const { controls, ...base } = claudeConductorBase
-  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
+  // The controls are Claude Code's own models and modes, and a screen not known here is worth showing only where the reader is
+  // calibrated: a fork (OpenClaude) or another model server (claude-soul) has not proven either, so only Claude declares them.
+  const { controls, showsUnknown, ...base } = claudeConductorBase
+  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls, showsUnknown } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
 }
 
 const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
+  showsUnknown: true,
   capabilities: [
     { id: 'send', label: 'Enviar texto digitado' },
     { id: 'interrupt', label: 'Interromper' },
@@ -308,9 +342,18 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     return { value: { stopped: false }, proven: true }
   },
 
-  async answer(ctx: ConductorContext, choice: string): Promise<Proven<void>> {
+  async answer(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     if (!hasCard(seen)) throw new ConductError('no-request', 'não há pedido na tela desta guia')
+    if (still && !still(asDetected(seen))) throw CHANGED()
+    if (seen.card.view) throw new ConductError('unsupported', `este pedido não tem opções para escolher (${seen.card.title}); responda com teclas no terminal`)
+    if (seen.marked !== undefined) {
+      const want = /^[1-9][0-9]*$/.test(choice) ? Number(choice) - 1 : -1
+      if (!seen.options[want]) throw new ConductError('bad-request', `não há a opção ${choice} neste pedido`)
+      const shown = JSON.stringify(seen.card)
+      await pickByArrows(ctx, seen, want, (s): s is CardSeen => hasCard(s) && s.marked !== undefined && JSON.stringify(s.card) === shown)
+      return { value: undefined, proven: true }
+    }
     const what = digitFor(seen, choice)
     if (what === 'esc') await ctx.keys(['esc'])
     else await ctx.write([{ data: what }])
@@ -338,9 +381,13 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
 
   async detect(ctx: ConductorContext): Promise<Detected> {
     const seen = await seeScreen(ctx)
-    if (hasCard(seen)) return { state: seen.kind, card: seen.card }
+    if (hasCard(seen)) {
+      const said = isSwitchModel(seen.card) ? saidOf(seen.card, await currentModel(ctx)) : undefined
+      return { state: seen.kind, card: said ? { ...seen.card, said } : seen.card }
+    }
     // An interrupted agent is stopped: for the owner that is idle.
     if (seen.kind === 'interrupted') return { state: 'idle' }
+    if (seen.kind === 'unknown') return { state: 'unknown', ...(seen.region ? { region: seen.region } : {}) }
     return { state: seen.kind }
   },
 
