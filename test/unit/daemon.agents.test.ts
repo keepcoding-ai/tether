@@ -80,7 +80,7 @@ describe('agent registry', () => {
 
   test('default profiles come from the contributions, in the same order and content as before', () => {
     const ids = defaultProfiles({}, 'linux').map((p) => p.id)
-    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul', 'shell'])
+    assert.deepEqual(ids, ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'claude-pela-soul', 'shell'])
     const dev = defaultProfiles({}, 'linux').find((p) => p.id === 'openclaude-dev')!
     assert.deepEqual(dev.args, ['--dangerously-skip-permissions'])
     assert.ok(!defaultProfiles({}, 'linux').some((p) => p.id === 'claude-dev'), 'no factory claude-dev')
@@ -120,7 +120,7 @@ describe('persisted format stays compatible (fixtures)', () => {
     const read = readProfiles(home)
     assert.equal(read.problem, undefined)
     // the fixture has no hands or codex profile: their defaults enter after the file's (aider is unregistered, so no default for it)
-    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'aider', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'claude-pela-soul'])
+    assert.deepEqual(read.profiles.map((p) => p.id), ['claude', 'soul', 'aider', 'powershell', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'claude-pela-soul'])
   })
 
   test('slot metas of a registered and an unregistered agent both read', () => {
@@ -165,8 +165,8 @@ describe('tetherd with an unregistered agent', () => {
 })
 
 describe('daemon extension host', () => {
-  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale, hermes, omp, opencode, openclaude and claude-soul, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then note, then sync, then remote, then regency, then pause, context and tether-dev, then processes (the home for its recipes) and openclaw (its doctor)', () => {
-    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'claude-soul', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'note', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev', 'processes', 'openclaw'])
+  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale, hermes, omp, opencode, openclaude, qwen and claude-soul, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then note, then sync, then remote, then regency, then pause, context and tether-dev, then processes (the home for its recipes) and openclaw (its doctor)', () => {
+    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'qwen', 'claude-soul', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'note', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev', 'processes', 'openclaw'])
   })
 
   test('an extension registers an agent, a launch middleware and a slot listener; dispose undoes them', async () => {

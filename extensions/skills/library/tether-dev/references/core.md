@@ -218,5 +218,5 @@ Só nomes e ponteiros: o detalhe mora no doc da extensão, só com o clone (`ext
 
 - **Telas de sistema:** `keybindings-screen` (Atalhos de teclado), `settings-screen` (Configuração), `quick-actions` (Ações rápidas), `perf-screen`, `panel-pad-manager`, `frame-pads`.
 - **Superfícies e dados da casa:** `channels`, `browser`, `computer`, `web-bridge`, `efforts`, `issues`, `regency`, `pause`, `explorer`, `search`, `note`, `sync`, `remote`, `quick-open`, `processes`, `context`, `skills`, `for-agents`, `boards`, `openclaw`.
-- **Motores de agente:** `claude`, `codex`, `soul`, `hands`, `codewhale`, `hermes`, `omp`, `opencode`, `openclaude`, e os condutores `conductor-*`.
+- **Motores de agente:** `claude`, `codex`, `soul`, `hands`, `codewhale`, `hermes`, `omp`, `opencode`, `openclaude`, `qwen`, e os condutores `conductor-*`.
 - **Docs que já existem (só com o clone):** `docs/channels/`, `docs/for-agents/`, `docs/remote/`.
