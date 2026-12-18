@@ -132,6 +132,8 @@ export interface DoorSeams {
   connClosed(conn: number): void
   /** A slot's state went to the clients. */
   stateChanged(state: SlotState): void
+  /** Output reached the slot's screen (no data: who cares reads the screen). Absent: nobody can listen. */
+  output?(slotId: string): void
   /** Keystrokes reached the slot, with who typed them. */
   input(slotId: string, data: string, origin: InputOrigin, mark?: InputMark): void
   /** After the ronda's offer in `launch`: the door may add to the plan. A promise is awaited; a plain value is not. */

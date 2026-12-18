@@ -1,5 +1,5 @@
 // The daemon seams of wave 2 (slice K0) in a real tetherd on a test home and test pipe, with a fake adapter whose process
-// just stays alive: `slots.onUserTyped`, `slots.userFree` and `attention.signal`. No real agent; the user's home, pipe and
+// just stays alive: `slots.onUserTyped`, `slots.userFree`, `slots.onOutput` and `attention.signal`. No real agent; the user's home, pipe and
 // tetherd are never touched.
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -68,6 +68,29 @@ describe('agent door seams, wave 2 (K0)', () => {
   }
   /** The person's keys through the pipe, then a pause for them to reach the daemon's hooks. */
   const type = async (id: string, data: string): Promise<void> => { rec.client.input(id, data); await sleep(200) }
+
+  test('onOutput: only the slot it names, with no data; none after the dispose, and none left for a forgotten slot', async () => {
+    const id = (await slots.create({ kind: 'soul', cwd: home, name: 'saída', start: false })).slotId
+    let here = 0
+    let twice = 0
+    let elsewhere = 0
+    const seen: unknown[][] = []
+    const count = (...args: unknown[]): void => { here++; seen.push(args) }
+    const sub = slots.onOutput(id, count)
+    const other = slots.onOutput(id, () => { twice++ })
+    const off = slots.onOutput('0000beef', () => { elsewhere++ })
+    await slots.start(id)
+    await ready(id)
+    assert.ok(here > 0 && twice === here && elsewhere === 0, `${here} ${twice} ${elsewhere}`)
+    assert.ok(seen.every((a) => a.length === 0))
+    sub.dispose()
+    sub.dispose()
+    const [a, b] = [here, twice]
+    door.output(id)
+    assert.deepEqual([here, twice], [a, b + 1], 'a disposed one hears nothing; the other goes on')
+    other.dispose(); off.dispose()
+    await slots.forget(id)
+  })
 
   test('onUserTyped: once per held period, only for the person, only on a held pane; setHeld arms it again', async () => {
     const id = await make('guia')

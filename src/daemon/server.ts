@@ -2057,6 +2057,7 @@ class DaemonImpl implements Daemon {
     if (slot.attention.output(data, Date.now())) this.broadcastState(slot)
     this.scheduleAttention(slot)
     const slotId = slot.meta.slotId
+    this.door.output?.(slotId)
     for (const set of [slot.attached, slot.observers]) {
       for (const c of set) {
         if (hosted && c.direct) continue
