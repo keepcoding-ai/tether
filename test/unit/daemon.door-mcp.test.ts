@@ -22,6 +22,7 @@ import { SlotKeys } from '../../src/daemon/door/slot-key.ts'
 import { DOOR_MCP_SERVER, ENV_DOOR_MCP_KEY, type VerbCaller, type VerbContribution } from '../../src/daemon/door/types.ts'
 import { VerbRegistry } from '../../src/daemon/door/verbs.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
+import { mcpStateFileOf } from '../../src/daemon/mcp-state.ts'
 import { RONDA_MCP_SERVER } from '../../src/daemon/ronda-channel.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
@@ -312,6 +313,9 @@ describe('agent door MCP server (D5)', () => {
     await mcp.close({ keep: true })
     const stale = join(home, 'door', 'mcp', 'gone.json')
     writeFileSync(stale, '{}')
+    const state = mcpStateFileOf(home, DOOR_MCP_SERVER)
+    const saved = readFileSync(state, 'utf8')
+    assert.ok(!saved.includes(key))
 
     const ran: string[] = []
     const again = new VerbRegistry({ keys: new SlotKeys(), stateOf: () => undefined })
@@ -319,8 +323,10 @@ describe('agent door MCP server (D5)', () => {
     const port = { home, stateOf: (id: string) => ({ slotId: id }) } as unknown as SlotPort
     const next = new DoorMcp({ log: () => {}, verbs: again, port: () => port })
     servers.push(next)
-    await next.restore([])
-    assert.equal(next.port, undefined, 'nothing adopted: it waits for the first offer')
+    await next.restore(['never-served'])
+    assert.equal(next.port, undefined, 'no key to give back: it waits for the first offer')
+    await waitUntil(() => !existsSync(state), 5_000, 'what the old tetherd left gone')
+    writeFileSync(state, saved)
     await next.restore(['s1', 'soul1'])
     assert.equal(next.port, Number(new URL(url).port))
     assert.ok(existsSync(file) && !existsSync(stale))

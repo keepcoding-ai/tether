@@ -196,6 +196,8 @@ export class DoorMcp {
   private readonly verbsSub: IDisposable
   private deliveryUsers = 0
   private listening: Promise<number> | undefined
+  /** `restore` under way or done: an offer meanwhile waits, for it to listen with the adopted agents' keys. */
+  private restoring: Promise<void> | undefined
   /** The tool list last announced (list_changed only when it really changed). */
   private toolsKey: string
 
@@ -249,6 +251,7 @@ export class DoorMcp {
     const mcp = ctx.agent?.mcp
     if (!this.offers(ctx, plan) || !port || !mcp) return { plan, offered: false, channel: false }
     try {
+      await this.restoring
       const portNo = await this.listen()
       if (this.runs.get(slotId) !== run) return { plan, offered: false, channel: false }
       const url = `http://localhost:${portNo}/mcp/${encodeURIComponent(slotId)}`
@@ -274,12 +277,15 @@ export class DoorMcp {
 
   /**
    * The boot, after the panes of the previous tetherd were adopted: the `adopted` agents get their keys back and the server
-   * listens now (they are trying to reconnect), not at the first offer. Nothing adopted: nothing to do. Never rejects.
+   * listens now (they are trying to reconnect), not at the first offer. No key to give back: nothing listens. Never rejects.
    */
-  async restore(adopted: readonly string[]): Promise<void> {
-    if (adopted.length === 0) return
+  restore(adopted: readonly string[]): Promise<void> {
     for (const id of adopted) this.filed.add(id)
-    try { await this.listen(adopted) } catch (e) { this.opts.log(`door: servidor tether não voltou para os agentes adotados (${e instanceof Error ? e.message : String(e)})`) }
+    this.restoring = (async () => {
+      try { if (await this.host.holds(adopted)) await this.listen(adopted) }
+      catch (e) { this.opts.log(`door: servidor tether não voltou para os agentes adotados (${e instanceof Error ? e.message : String(e)})`) }
+    })()
+    return this.restoring
   }
 
   private specOf(slotId: string): McpBackendSpec {
@@ -339,7 +345,7 @@ export class DoorMcp {
 
   // ---- lifecycle -------------------------------------------------------------------------------
 
-  /** The port once listening (the host listens at the first offer, or at the boot with adopted agents). */
+  /** The port once listening (the host listens at the first offer, or at the boot with a key to give back). */
   get port(): number | undefined { return this.host.port }
 
   /** `keep` (tests: a hard death): nothing is revoked, as a kill leaves it. */

@@ -194,6 +194,14 @@ export class McpHttpHost {
     })
   }
 
+  /** Whether the tetherd before this one left a grant of one of these slots: `start` is worth it now. If not, what it left goes. */
+  async holds(adopted: readonly string[]): Promise<boolean> {
+    const saved = adopted.length > 0 ? await this.state?.read() : undefined
+    if (adopted.some(id => saved?.slots.has(id))) return true
+    this.state?.save()
+    return false
+  }
+
   /**
    * `listen`, taking back first the saved grants of the `adopted` slots (live panes of the tetherd before this one); every
    * other saved grant is dropped. With grants to honour it asks for the saved port, for a few seconds if it is busy.
