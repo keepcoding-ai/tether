@@ -564,7 +564,7 @@ export const PANE_TEXT = {
   reopen: 'Reabrir canal',
   more: 'Mais',
   members: 'Membros',
-  membersBox: 'Ver os membros e chamar agentes',
+  membersToggle: 'Mostrar ou ocultar os membros',
   toEnd: 'Ir para o fim',
   /** The empty channel: the title, the explanation and (below it) the button "Juntar agente…". */
   noMembers: 'Ninguém aqui ainda.',
@@ -732,7 +732,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
-  // A column a host holds is a toggle (checked); the pane's own members open in the box (a plain row that opens it). Always there
+  // The members' column is a toggle (checked by the view's state; a plain row when the view says none). Always there
   // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
   rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
