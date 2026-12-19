@@ -116,7 +116,10 @@ import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-head
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
 import { moveKeepingWork, settleForOwner } from './pane-work.ts'
-import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
+import { createGuideExits, deskUnits, frameUnit, paneUnit, wholeDeskUnit } from './guide-exits.ts'
+import { askName, NAME_FIELD_INPUT_ID } from './name-field.ts'
+import { drawerMoreButton } from './drawer-pill-more.ts'
+import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_ROW, CONVERTED_DESK_DEFAULT, CONVERTED_DESK_LABEL } from './drawer-convert-rules.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -522,7 +525,7 @@ function commandContext(): CommandContext {
   const pad = sidebars?.current()
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
-    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
+    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
     pads: padRegistry.all().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
@@ -2379,7 +2382,7 @@ function renderDrawerButtons(): void {
       const n = drawerNumberOf(b.id) ?? 1
       const sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = String(n)
       const badge = document.createElement('span'); badge.className = 'cnt desk-badge drawer-badge'; badge.hidden = true
-      el.append(icon('lightning'), sel, badge)
+      el.append(icon('lightning'), sel, badge, drawerMoreButton())
       el.style.setProperty('--c', specialDeskTokens().fill)
       split.insertBefore(el, arrow)
     })
@@ -2404,6 +2407,9 @@ function paintDrawerBolt(btn: HTMLElement, id: string, open: boolean, tinted: bo
   if (mark === 'busy' && !dot) { const el = document.createElement('span'); el.className = 'busy-dot'; el.setAttribute('aria-label', 'em andamento'); btn.append(el) }
   else if (mark !== 'busy' && dot) dot.remove()
   if (btn.getAttribute('aria-pressed') !== String(open)) btn.setAttribute('aria-pressed', String(open))
+  const more = btn.querySelector<HTMLElement>('.drawer-more')
+  const showMore = open && canConvertDrawer(panels.map(p => p.id))
+  if (more && more.hidden === showMore) more.hidden = !showMore
   if (btn.classList.contains('tinted') !== tinted) btn.classList.toggle('tinted', tinted)
   const n = panels.length
   const what = isEmptyDrawer(panels.map(p => p.id)) ? 'vazia' : n === 1 ? '1 painel' : `${n} painéis`
@@ -2638,7 +2644,7 @@ function boardPeek(ids: readonly string[]): string | undefined {
 
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
-    || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
+    || document.querySelector(`dialog[open], #ctx-menu, #desk-colors, input.desk-rename, #${NAME_FIELD_INPUT_ID}`) !== null
     || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
@@ -3095,6 +3101,63 @@ function movePaneToDrawer(slotId: string): void {
 
 function moveFrameToDrawer(slotId: string): void {
   carryTo(desks.desk(desks.deskOf(slotId) ?? ''), drawer.desk, slotId, 'frame', afterDrawerMove)
+}
+
+/** Drawer `drawerId` holds something it can become a desk with (drawer-convert-rules.ts). */
+function drawerConvertible(drawerId: string): boolean {
+  return desks.isDrawer(drawerId) && canConvertDrawer((desks.desk(drawerId)?.panels ?? []).map(p => p.id))
+}
+
+/** "Converter gaveta em mesa": the name first (Esc changes nothing), then the conversion. */
+async function convertDrawerGesture(drawerId: string): Promise<void> {
+  if (!drawerConvertible(drawerId)) return
+  const typed = await askName({ label: CONVERTED_DESK_LABEL, value: CONVERTED_DESK_DEFAULT })
+  if (typed === undefined) return
+  await convertDrawer(drawerId, convertedDeskName(typed))
+}
+
+/**
+ * Everything drawer `drawerId` holds becomes a new common desk named `name`, at the end of the queue: the same frames, splits
+ * and tabs (guide-exits.ts wholeDeskUnit, through the person's carry, so what a tab holds goes along), and the drawer's desk
+ * pads into the new desk's same pads (as closing a desk carries them). Only views move: every slot keeps its process. The new
+ * desk comes to the front, which takes the drawer off the screen; the drawer is left empty. Nothing arrived (cancelled,
+ * refused): the new desk goes and the drawer keeps everything.
+ */
+async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
+  const source = desks.desk(drawerId)
+  if (!source || !drawerConvertible(drawerId)) return false
+  const id = desks.create('after', desks.commonDesks.at(-1)?.id, { activate: false, name })
+  const target = desks.desk(id)
+  if (!target) return false
+  const places: Array<[Desk, Desk]> = []
+  for (const pad of [...framePads].filter(p => p.deskId === drawerId && p.desk.panels.length > 0)) {
+    const view = sidebars?.viewOf(pad.padId, id)
+    if (view instanceof FramesPad) places.push([pad.desk, view.desk])
+  }
+  const result = await guideExits.carry(() => [
+    ...(source.panels.length > 0 ? [wholeDeskUnit(source, content => { target.fromJSON({ ...content, ...target.meta }) })] : []),
+    ...places.flatMap(([from, to]) => deskUnits(from, to)),
+  ])
+  if (target.panels.length === 0 && !result.ok) {
+    desks.remove(id)
+    afterDrawerMove()
+    return false
+  }
+  desks.switchTo(id)
+  setFocusedPad(undefined)
+  afterDrawerMove()
+  const first = target.activePanel?.id
+  if (first) requestAnimationFrame(() => focusPane(first))
+  return true
+}
+
+/** The drawer pill's menu (its ⋯ and its right click): what can be done with that drawer. */
+function openDrawerPillMenu(drawerId: string, x: number, y: number, opener?: HTMLElement): void {
+  const full = drawerConvertible(drawerId)
+  showContextMenu(x, y, [
+    { heading: deskName(drawerId) },
+    { id: CONVERT_DRAWER_COMMAND, icon: 'cards', label: full ? CONVERT_DRAWER_ROW : `${CONVERT_DRAWER_ROW} · gaveta vazia`, disabled: !full, run: () => { void convertDrawerGesture(drawerId) } },
+  ], opener)
 }
 
 /**
@@ -6602,6 +6665,7 @@ const commandHost: CommandHost = {
   toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(drawerPrefs.get().default)) },
   toggleDrawerNumber: n => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(n)) },
   quickShell: () => { void quickShell() },
+  convertDrawer: () => { void convertDrawerGesture(drawer.id) },
   closePeek,
   pickPeek,
   setTheme: setting => window.tether.setTheme(normalizeTheme(setting)),
@@ -6957,8 +7021,16 @@ function setupUi(): void {
   const drawerArrow = $('btn-drawer-menu')
   let drawerMenuWasOpen = false
   drawerArrow.addEventListener('pointerdown', () => { drawerMenuWasOpen = drawerArrow.getAttribute('aria-expanded') === 'true' })
+  $('drawer-split').addEventListener('contextmenu', ev => {
+    const bolt = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-bolt') : null
+    if (!bolt?.dataset.drawer) return
+    ev.preventDefault()
+    openDrawerPillMenu(bolt.dataset.drawer, ev.clientX, ev.clientY, bolt)
+  })
   $('drawer-split').addEventListener('click', ev => {
     const bolt = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-bolt') : null
+    const more = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-more') : null
+    if (more && bolt?.dataset.drawer) { ev.stopPropagation(); const r = more.getBoundingClientRect(); openDrawerPillMenu(bolt.dataset.drawer, r.left, r.bottom + 4, bolt); return }
     if (bolt?.dataset.drawer) { toggleTarget(bolt.dataset.drawer); return }
     if (ev.target instanceof Element && ev.target.closest('#btn-drawer-menu')) {
       // A click on the arrow while its menu is open closes it (the menu's own outside click already did).
