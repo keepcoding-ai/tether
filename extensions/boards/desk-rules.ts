@@ -36,14 +36,17 @@ export function passesDesk(f: Filter, s: Summary, here: string | undefined, desk
   return f.desk.some((d) => (d === HERE ? at !== undefined && at === here : d === NONE ? at === undefined : at === d))
 }
 
+/** The four drawers are desks with issues of their own (`panes.deskOf` answers their ids; the daemon records them as the desk of a pane in one). */
+export const DRAWER_DESKS: readonly string[] = ['drawer', 'drawer-2', 'drawer-3', 'drawer-4']
+
 /**
  * Whether a board born at a place is born "in a desk": the desk of the pane the `+` was opened beside when there is one (a desk
  * pad answers its desk, the global pad none; `place.deskId` does not know the pads), else the place's own desk id. It counts only
- * if it is a desk with issues (the drawers and the system desks, like the Browser's, are not).
+ * if it is a desk with issues (a queue desk or a drawer; the system desks, like the Browser's, are not).
  */
 export function bornInDesk(place: { reference?: string | undefined; deskId?: string | undefined }, deskOf: (paneId: string) => string | undefined, desks: readonly string[]): boolean {
   const id = place.reference ? deskOf(place.reference) : place.deskId
-  return id !== undefined && desks.includes(id)
+  return id !== undefined && (desks.includes(id) || DRAWER_DESKS.includes(id))
 }
 
 /** The condition follows the place (its answer changes when the place's desk does): only then the screen must listen to desks. */

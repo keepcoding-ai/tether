@@ -1,7 +1,7 @@
 // The desk map the app tells the daemon (`desk-map`): which panes sit in which desk, read off the layout the app is about to
 // save. Pure: no DOM, no daemon. The sender decides when the map goes (changed since the last one, or forced by a reconnection).
 import type { DeskMap, DeskMapDesk, DeskMapPane } from '../../../src/daemon/protocol.ts'
-import type { DeskLayout, DrawerLayout, Layout } from '../layout.ts'
+import { drawerDesksOf, type DeskLayout, type DrawerLayout, type Layout } from '../layout.ts'
 
 /** The type a pane reports: 'terminal' for a slot's pane, else the id of its pane type. */
 export type PaneTypeOf = (component: string) => string
@@ -80,7 +80,8 @@ export function deskMapOf(layout: Layout, typeOf: PaneTypeOf, nameOf: (systemDes
   for (const [id, sd] of Object.entries(layout.systemDesks ?? {})) {
     desks.push({ id, name: nameOf(id) || id, kind: 'system', panes: mark([...panesOf(sd.frames, info), ...padPanesOf(sd, layout, info)].sort(byId)) })
   }
-  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, info)) : [], ...(layout.activeDesk ? { onScreen: layout.activeDesk } : {}) }
+  const drawers = Object.entries(drawerDesksOf(layout)).map(([id, d]) => ({ id, panes: mark(panesOf(d.frames, info)) }))
+  return { desks, drawer: layout.drawer ? mark(panesOf(layout.drawer.frames, info)) : [], drawers, ...(layout.activeDesk ? { onScreen: layout.activeDesk } : {}) }
 }
 
 /** The text two maps are compared by. */

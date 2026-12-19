@@ -3148,6 +3148,9 @@ async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
   afterDrawerMove()
   const first = target.activePanel?.id
   if (first) requestAnimationFrame(() => focusPane(first))
+  // The drawer was a desk with issues: they follow it to the new desk (the issues' own desk act, one per issue). A refusal or a
+  // daemon without the issues extension leaves them where they were; the conversion itself already happened.
+  void door.daemonFor('issues').request('desk-rehome', { from: drawerId, to: id }).catch(() => undefined)
   return true
 }
 
