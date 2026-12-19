@@ -94,6 +94,7 @@ pre b{font-weight:700}.d{color:var(--t-dim)}.r{color:var(--t-red)}.g{color:var(-
 #pal{position:fixed;top:70px;left:50%;transform:translateX(-50%);width:460px;z-index:50;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:6px}#pal[hidden]{display:none}
 #pal .q{padding:8px 10px;color:var(--fg-dim);border-bottom:1px solid var(--border);margin-bottom:4px;font-family:var(--mono);font-size:12px}
 #toast{position:fixed;top:54px;left:50%;transform:translateX(-50%);z-index:60;padding:8px 14px;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);transition:opacity .25s}#toast:empty,#toast.off{opacity:0;pointer-events:none}
+#nm{position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:70;display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg-2);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow)}#nm[hidden]{display:none}#nm label{font-weight:600}#nm input{font:13px var(--ui);color:var(--fg);background:var(--frame-bg);border:1px solid var(--accent);border-radius:5px;padding:4px 8px;width:190px;outline:none}
 .tb.dbar{z-index:11}
 @media (prefers-reduced-motion:reduce){.bk{animation:none}#toast{transition:none}}
 </style></head><body>
@@ -123,6 +124,7 @@ pre b{font-weight:700}.d{color:var(--t-dim)}.r{color:var(--t-red)}.g{color:var(-
   <div class="desk ddesk" id="ddesk"></div>
  </div>
  <div id="pal" hidden><div class="q">&gt; converter gaveta</div><div class="mi" id="palconv"><span class="ck"></span>Converter gaveta em mesa<kbd>Gaveta → nova mesa</kbd></div></div>
+ <div id="nm" hidden><label for="nmi">Nome da nova mesa</label><input id="nmi" type="text" maxlength="40" autocomplete="off"><span class="hint">Enter confirma · Esc cancela</span></div>
  <div id="toast" class="off"></div>
  <div id="steps"><button data-s="1">1 · Mesa</button><button data-s="2">2 · Gaveta aberta</button><button data-s="3">3 · Convertida</button><span class="hint">ou Ctrl+Shift+P</span><button id="reset">Reiniciar</button></div>
 </div>
@@ -155,38 +157,43 @@ function draw(){
  initChrome();
 }
 function toast(t){const e=$('toast');e.textContent=t;e.classList.remove('off');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.add('off'),3200)}
-function convert(){
+function askName(){
+ if(!gavFull||conv)return;closeMenus();$('pal').hidden=true;const n=$('nm');n.hidden=false;const i=$('nmi');i.value='Da gaveta';i.focus();i.select();
+}
+function cancelName(){$('nm').hidden=true}
+function convert(name){
  if(!gavFull||conv)return;
- D.push(['Da gaveta','teal']);act=D.length-1;conv=true;gavFull=false;gavOpen=false;closeMenus();$('pal').hidden=true;draw();
- toast('Gaveta convertida em mesa “Da gaveta”. A gaveta está vazia.');
+ $('nm').hidden=true;D.push([name,'teal',0,1]);act=D.length-1;conv=true;gavFull=false;gavOpen=false;closeMenus();$('pal').hidden=true;draw();
+ toast('Gaveta convertida em mesa “'+name+'”. A gaveta está vazia.');
 }
 function closeMenus(){document.querySelectorAll('.mnu.ctx').forEach(m=>m.hidden=true)}
 function setStep(s){
- conv=false;D=D.filter(d=>d[0]!=='Da gaveta');gavFull=true;gavOpen=false;act=1;closeMenus();$('pal').hidden=true;
+ $('nm').hidden=true;conv=false;D=D.filter(d=>!d[3]);gavFull=true;gavOpen=false;act=1;closeMenus();$('pal').hidden=true;
  if(s===2){gavOpen=true;draw();$('dmenu').hidden=false;return mark(s)}
  if(s===3){draw();convert()}else draw();mark(s)
 }
 function mark(s){document.querySelectorAll('#steps [data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===s))}
 sw.addEventListener('click',e=>{
- const c=e.target.closest('[data-conv]');if(c){convert();return}
+ const c=e.target.closest('[data-conv]');if(c){askName();return}
  const g=e.target.closest('#gav');if(g){gavOpen=true;closeMenus();draw();mark(2);return}
  const s=e.target.closest('[data-k]');if(s&&!s.isContentEditable){act=+s.dataset.k;draw();mark(conv&&act===D.length-1?3:1)}
 });
 sw.addEventListener('contextmenu',e=>{if(e.target.closest('#gav')){e.preventDefault();const m=$('gmenu');m.hidden=!m.hidden}});
-sw.addEventListener('dblclick',e=>{const s=e.target.closest('[data-k]');if(!s||D[+s.dataset.k][0]!=='Da gaveta')return;
+sw.addEventListener('dblclick',e=>{const s=e.target.closest('[data-k]');if(!s||!D[+s.dataset.k][3])return;
  s.contentEditable='plaintext-only';s.focus();getSelection().selectAllChildren(s);
  const done=()=>{s.contentEditable='false';D[+s.dataset.k][0]=s.textContent.trim()||'Da gaveta';draw()};
  s.addEventListener('blur',done,{once:true});s.addEventListener('keydown',k=>{if(k.key==='Enter'){k.preventDefault();s.blur()}})});
 $('dmore').addEventListener('click',e=>{e.stopPropagation();$('dmenu').hidden=!$('dmenu').hidden});
 $('dgav').addEventListener('contextmenu',e=>{e.preventDefault();$('dmenu').hidden=!$('dmenu').hidden});
 $('dgav').addEventListener('click',()=>{gavOpen=false;closeMenus();draw();mark(conv?3:1)});
-$('conv').addEventListener('click',convert);$('palconv').addEventListener('click',convert);
+$('dmenu').addEventListener('click',e=>e.stopPropagation());$('conv').addEventListener('click',askName);$('palconv').addEventListener('click',askName);
+$('nmi').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();convert($('nmi').value.trim()||'Da gaveta')}else if(e.key==='Escape'){e.preventDefault();cancelName()}});
 $('dclose').addEventListener('click',()=>{gavOpen=false;draw();mark(conv?3:1)});
 $('bk').addEventListener('click',()=>{gavOpen=false;draw();mark(conv?3:1)});
 document.querySelectorAll('#steps [data-s]').forEach(b=>b.onclick=()=>setStep(+b.dataset.s));
 $('reset').onclick=()=>setStep(1);
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){if(!$('pal').hidden)$('pal').hidden=true;else if(gavOpen){gavOpen=false;draw();mark(conv?3:1)}}
+ if(e.key==='Escape'){if(!$('nm').hidden)cancelName();else if(!$('pal').hidden)$('pal').hidden=true;else if(gavOpen){gavOpen=false;draw();mark(conv?3:1)}}
  if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='p'){e.preventDefault();$('pal').hidden=false}
 });
 $('theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
