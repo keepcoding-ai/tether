@@ -1,11 +1,12 @@
 // The broadcast's screen (`!`, P8b), the DOM part: the target row of the box (the packs, "N vão receber", the type and the mode),
-// what goes on the owner's message (its seals, kind and mode, n/m, "leram", the breakdown, the three waves, the boxes to mark, the
+// what goes on the owner's message (its seals, kind and mode, n/m, "leram", the breakdown, the waves, the groups to mark, the
 // round's close) and the list of a quick question. The broadcast IS the channel's timeline (channel-pane.ts rowEl): these only add
 // to the owner's row. No daemon: the pane gives the data and the gestures; every builder makes a fresh element, painted in place.
 import { glyph, type GlyphName } from './glyphs.ts'
 import {
-  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_SEAL, STATE_WORDS, warningsOf, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type PackWarning, type QuickRow, type Reach, type TallyRow,
+  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_ONE, STATE_SEAL, STATE_WORDS, warningsOf, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type PackWarning, type QuickRow, type Reach, type RoundGroup,
 } from './broadcast-rules.ts'
+import type { TargetState } from '../rules.ts'
 
 export type BroadcastKind = 'question' | 'quick' | 'poll'
 export type BroadcastMode = 'closed' | 'open'
@@ -206,26 +207,38 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   return root
 }
 
+/** One agent in the open list of a group. */
+export interface GroupName { name: string; desk?: string; state?: TargetState }
+
 export interface OwnerExtras {
   seq: number
   seals: readonly string[]
   kind: 'message' | 'quick' | 'poll'
   mode: BroadcastMode
   view: OwnerView
-  tally: readonly TallyRow[]
-  marked(row: TallyRow): boolean
+  groups: readonly RoundGroup[]
+  marked(g: RoundGroup): boolean
+  /** The agents of a group whose names are open; undefined while closed. */
+  names(g: RoundGroup): readonly GroupName[] | undefined
+  /** How many have not replied, and whether they are known already (the round's targets were read). */
+  missing: number
+  canChase: boolean
   /** The round: open (with its close), closed, or not known yet. */
   round: 'open' | 'closed' | undefined
 }
 
 export interface OwnerActs {
-  /** Opens the box with the message's target, or with a pack of it. */
-  box(row?: TallyRow): void
-  mark(row: TallyRow): void
+  /** Opens the box with the message's target. */
+  box(): void
+  mark(g: RoundGroup): void
+  /** Opens or closes a group's names. */
+  names(g: RoundGroup): void
+  /** "Falar só com quem falta": they become the target. */
+  chase(): void
   close(): void
 }
 
-/** What the broadcast puts on the owner's message: the target's seals, kind and mode, n/m, "leram", the breakdown, the waves, the boxes. */
+/** What the broadcast puts on the owner's message: the target's seals, kind and mode, the groups to mark, who is missing, n/m, "leram", the breakdown, the waves. */
 export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
   const root = el('div', 'bc-x')
   root.dataset.seq = String(o.seq)
@@ -249,12 +262,19 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
   nm.append(big, el('span', 'bc-lbl', BROADCAST_TEXT.replied), el('span', 'bc-brk', o.view.breakdown))
   const read = el('div', 'bc-nm bc-read')
   read.append(el('span', 'bc-lbl', BROADCAST_TEXT.read(o.view.read, o.view.m)), el('span', 'bc-brk', BROADCAST_TEXT.readHint))
-  root.append(head, nm, read)
+  root.append(head, groupsEl(o, on))
+  if (o.missing > 0) {
+    const chase = button('ch-btn bc-chase', PACK_TEXT.chase(o.missing))
+    chase.disabled = !o.canChase
+    chase.addEventListener('click', () => on.chase())
+    root.append(chase)
+  }
+  root.append(nm, read)
 
   if (o.view.waves) {
     const waves = el('div', 'bc-waves')
     for (const w of o.view.waves) {
-      const wv = el('div', `bc-wv${w.tot === 0 ? ' idle' : ''}`)
+      const wv = el('div', 'bc-wv')
       wv.dataset.w = w.wave
       const h = el('div', 'bc-wh')
       h.append(el('span', 'bc-wdot'), el('b', '', w.label), el('span', '', w.status), el('span', 'bc-wn', `${w.got}/${w.tot}`))
@@ -268,33 +288,6 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
     root.append(waves)
   }
 
-  const tally = el('div', 'bc-tally')
-  tally.append(el('div', 'bc-tl-h', BROADCAST_TEXT.tallyHead))
-  const most = Math.max(1, o.view.m)
-  for (const row of o.tally) {
-    const on_ = o.marked(row)
-    const line = el('div', `bc-tl${on_ ? ' on' : ''}${row.what === 'notReplied' ? ' nr' : ''}`)
-    line.dataset.what = row.what
-    if (row.n !== undefined) line.dataset.n = String(row.n)
-    const pick = button('bc-tl-pick')
-    pick.setAttribute('role', 'checkbox')
-    pick.setAttribute('aria-checked', String(on_))
-    const cb = el('span', 'bc-cb')
-    if (on_) cb.append(glyph('bc-check'))
-    pick.append(cb, el('span', 'bc-tl-lab', row.label))
-    pick.addEventListener('click', () => on.mark(row))
-    const bar = el('span', 'bc-tl-bar')
-    const fill = el('i', '')
-    fill.style.width = `${row.count !== undefined ? (row.count / most) * 100 : 0}%`
-    bar.append(fill)
-    const n = button('bc-tl-n', row.count !== undefined ? String(row.count) : '…')
-    n.title = BROADCAST_TEXT.sealTitle
-    n.addEventListener('click', () => on.box(row))
-    line.append(pick, bar, n)
-    tally.append(line)
-  }
-  root.append(tally)
-
   if (o.round !== undefined) {
     const bar = el('div', 'bc-closed')
     if (o.round === 'open') {
@@ -303,10 +296,54 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
       close.addEventListener('click', () => on.close())
       bar.append(close)
     } else {
-      const left = o.view.m - o.view.n
-      bar.append(glyph('bc-check'), [BROADCAST_TEXT.closed, ...(o.mode === 'open' && o.kind !== 'poll' ? [BROADCAST_TEXT.closedOpenMode] : []), ...(left > 0 ? [BROADCAST_TEXT.missing(left)] : [])].join(' · '))
+      bar.append(glyph('bc-check'), [BROADCAST_TEXT.closed, ...(o.mode === 'open' && o.kind !== 'poll' ? [BROADCAST_TEXT.closedOpenMode] : [])].join(' · '))
     }
     root.append(bar)
+  }
+  return root
+}
+
+/** The groups of the message (receberam, the options, responderam, faltam): the box marks it as a pack, the count opens its names. */
+function groupsEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
+  const root = el('div', 'bc-tally')
+  const most = Math.max(1, o.view.m)
+  for (const g of o.groups) {
+    const marked = o.marked(g)
+    const line = el('div', `bc-tl${marked ? ' on' : ''}${g.what === 'notReplied' ? ' nr' : ''}`)
+    line.dataset.what = g.what
+    if (g.n !== undefined) line.dataset.n = String(g.n)
+    const pick = button('bc-tl-pick')
+    pick.setAttribute('role', 'checkbox')
+    pick.setAttribute('aria-checked', String(marked))
+    const cb = el('span', 'bc-cb')
+    if (marked) cb.append(glyph('bc-check'))
+    pick.append(cb, el('span', 'bc-tl-lab', g.label))
+    pick.addEventListener('click', () => on.mark(g))
+    const bar = el('span', 'bc-tl-bar')
+    const fill = el('i', '')
+    fill.style.width = `${g.count !== undefined ? (g.count / most) * 100 : 0}%`
+    bar.append(fill)
+    const names = o.names(g)
+    const count = g.count !== undefined ? String(g.count) : '…'
+    const n = button('bc-tl-n', count)
+    n.setAttribute('aria-expanded', String(names !== undefined))
+    n.setAttribute('aria-label', BROADCAST_TEXT.groupNames(g.label, count))
+    n.append(glyph('caret-down'))
+    n.addEventListener('click', () => on.names(g))
+    line.append(pick, bar, n)
+    root.append(line)
+    if (!names) continue
+    const list = el('ul', 'bc-names')
+    list.setAttribute('aria-label', g.label)
+    if (names.length === 0) list.append(el('li', '', BROADCAST_TEXT.groupEmpty))
+    for (const a of names) {
+      const li = el('li', '')
+      if (a.state) { li.dataset.st = a.state; li.title = STATE_ONE[a.state] }
+      const where = [...(a.desk ? [a.desk] : []), ...(a.state === 'asleep' ? [BROADCAST_TEXT.groupAsleep] : [])].join(', ')
+      li.append(el('span', 'bc-wdot'), a.name, ...(where ? [el('small', '', where)] : []))
+      list.append(li)
+    }
+    root.append(list)
   }
   return root
 }

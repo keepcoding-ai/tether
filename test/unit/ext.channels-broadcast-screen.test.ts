@@ -1,13 +1,13 @@
-// The broadcast's screen (P8b), its pure rules: the seals of the next target (filters, packs from a poll or a round, by hand), the
+// The broadcast's screen (P8b), its pure rules: the packs of the next target (states, desks, groups of a round, by hand), the
 // target the daemon gets and the agents it reaches, the owner's message (n/m, "leram", the breakdown, the waves, the boxes), the quick
 // question's list (as written, never grouped), the identity's state and the create command.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  addSeal, breakdownOf, desksOf, NEW_BROADCAST_ROW, toggleSeal, BROADCAST_TEXT, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, packLabel, quickReplySeqs, quickRows,
-  removeSeal, resolveSeals, roundDot, sealKey, sealsOfSpec, specOf, tallyOn, tallyRows, targetPage, targetTags, toggleTally, wavesOf,
+  breakdownOf, desksOf, NEW_BROADCAST_ROW, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, quickReplySeqs, quickRows,
+  roundDot, sealsOfSpec, targetPage, targetTags, wavesOf,
   chaseMissing, dropAsleep, dropPlus, freshPacks, giveBack, includeAsleep, listRows, packKey, packRows, resolvePacks, roundGroups, roundMembers, roundPack, specOfPacks,
-  toggleAgent, togglePack, warningsOf, type BroadcastAgent, type Pack, type Packs, type Reach, type RoundIds, type RoundPack, type Seal,
+  toggleAgent, togglePack, warningsOf, type BroadcastAgent, type Pack, type Packs, type Reach, type RoundIds, type RoundPack,
 } from '../../extensions/channels/renderer/broadcast-rules.ts'
 import { rowsOf } from '../../extensions/channels/renderer/view-model.ts'
 import { manifest, CMD } from '../../extensions/channels/manifest.ts'
@@ -20,53 +20,6 @@ const agents: BroadcastAgent[] = [
   { id: 'c', name: 'caio', kind: 'soul', desk: { id: 'd2', name: 'tether' }, state: 'asleep' },
   { id: 'd', name: 'duda', kind: 'codex', desk: { id: 'd2', name: 'tether' }, state: 'live' },
 ]
-const pack = (seq: number, what: 'option' | 'replied' | 'notReplied', n?: number): Extract<Seal, { kind: 'pack' }> =>
-  ({ kind: 'pack', seq, what, ...(n !== undefined ? { n } : {}), label: packLabel(seq, what, n !== undefined ? `opção ${n}` : undefined, n !== undefined) })
-
-test('seals: no seal is everyone; filters of one kind add up, kinds narrow together', () => {
-  assert.deepEqual(specOf([]), {})
-  assert.deepEqual(resolveSeals([], agents, () => undefined), ['a', 'b', 'c', 'd'])
-  const seals: Seal[] = [{ kind: 'desk', id: 'd1', name: 'kai' }, { kind: 'state', state: 'live' }, { kind: 'state', state: 'suspended' }]
-  assert.deepEqual(specOf(seals), { desks: ['d1'], states: ['live', 'suspended'] })
-  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['a', 'b'])
-  assert.deepEqual(resolveSeals([{ kind: 'desk', id: 'd2', name: 'tether' }, { kind: 'state', state: 'live' }], agents, () => undefined), ['d'])
-})
-
-test('seals from a poll result: marking options makes packs of that message; another message replaces them', () => {
-  let seals: Seal[] = [{ kind: 'state', state: 'live' }]
-  seals = toggleTally(seals, pack(5, 'option', 1))
-  seals = toggleTally(seals, pack(5, 'option', 2))
-  assert.ok(tallyOn(seals, 5, 'option', 1) && tallyOn(seals, 5, 'option', 2))
-  assert.deepEqual(specOf(seals), { states: ['live'], from: { seq: 5, options: [1, 2] } })
-  const voters = new Map([[1, new Set(['a', 'c'])], [2, new Set(['d'])]])
-  assert.deepEqual(resolveSeals(seals, agents, p => voters.get(p.n!)), ['a', 'd'])
-  // Off again: the seal goes.
-  seals = toggleTally(seals, pack(5, 'option', 2))
-  assert.equal(tallyOn(seals, 5, 'option', 2), false)
-  // A box of another message: the packs of message 5 go (a target comes from one round), the filters stay.
-  seals = toggleTally(seals, pack(9, 'notReplied'))
-  assert.deepEqual(specOf(seals), { states: ['live'], from: { seq: 9, notReplied: true } })
-  // Not known yet: the count waits.
-  assert.equal(resolveSeals(seals, agents, () => undefined), undefined)
-})
-
-test('seals from a round: responderam and não responderam together are the union', () => {
-  const seals = toggleTally(toggleTally([], pack(3, 'replied')), pack(3, 'notReplied'))
-  assert.deepEqual(specOf(seals), { from: { seq: 3, replied: true, notReplied: true } })
-  const ids = { replied: new Set(['a']), notReplied: new Set(['b']) } as const
-  assert.deepEqual(resolveSeals(seals, agents, p => ids[p.what as 'replied' | 'notReplied']), ['a', 'b'])
-})
-
-test('a target by hand is the whole target and goes as names; a new filter starts over from the filters', () => {
-  let seals: Seal[] = addSeal([{ kind: 'desk', id: 'd1', name: 'kai' }], { kind: 'chosen', ids: ['c', 'a'] })
-  assert.deepEqual(seals.map(sealKey), ['chosen'])
-  assert.deepEqual(specOf(seals), { names: ['c', 'a'] })
-  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['a', 'c'])
-  seals = addSeal(seals, { kind: 'state', state: 'asleep' })
-  assert.deepEqual(specOf(seals), { states: ['asleep'] })
-  assert.deepEqual(removeSeal(seals, 'state:asleep'), [])
-})
-
 test('the seals a sent message shows, from its filter', () => {
   assert.deepEqual(sealsOfSpec({}, () => undefined), ['todos os agentes'])
   assert.deepEqual(sealsOfSpec({ desks: ['d1'], states: ['live'], from: { seq: 4, notReplied: true } }, id => (id === 'd1' ? 'kai' : undefined)), ['ativos', 'mesa kai', 'msg 4 · faltam'])
@@ -92,14 +45,6 @@ test('the waves: who ran, who was suspended, who was hibernated, with got/tot', 
   assert.deepEqual(w.map(x => [x.wave, x.got, x.tot, x.status]), [['live', 2, 2, 'entregue'], ['suspended', 1, 2, 'acordando'], ['asleep', 0, 1, 'na fila']])
   assert.deepEqual(w.map(x => x.label), ['ativos', 'suspensos', 'hibernados'])
   assert.deepEqual(wavesOf([m('read')]).map(x => x.wave), ['live'])
-})
-
-test('the boxes: a poll counts per option and who did not reply; a question who replied and who did not', () => {
-  const counts = { targets: 100, delivered: 100, read: 95, thinking: 92, replied: 90 }
-  const poll = tallyRows({ poll: [{ n: 1, text: 'sim', voters: ['a'] }, { n: 2, text: 'não', voters: ['b', 'c'] }], counts, targets: 100 })
-  assert.deepEqual(poll.map(r => [r.what, r.n, r.label, r.count]), [['option', 1, 'sim', 1], ['option', 2, 'não', 2], ['notReplied', undefined, 'não responderam', 10]])
-  const q = tallyRows({ counts, targets: 100 })
-  assert.deepEqual(q.map(r => [r.label, r.count]), [['responderam', 90], ['não responderam', 10]])
 })
 
 test('the identity: woken and working pulses; put back says "voltou a dormir"; otherwise its state now', () => {
@@ -171,19 +116,8 @@ test('consecutive owner messages of a broadcast never join under one header; in 
   assert.deepEqual(continued([say(1, false), say(2, false), say(3, false)]), [false, true, true])
 })
 
-test('the "+ selo" row: a desk or state chip toggles its seal in the target; the desks come once each, in the agents order', () => {
+test('the desks come once each, in the agents order', () => {
   assert.deepEqual(desksOf(agents), [{ id: 'd1', name: 'kai' }, { id: 'd2', name: 'tether' }])
-  let seals: Seal[] = []
-  seals = toggleSeal(seals, { kind: 'desk', id: 'd2', name: 'tether' })
-  seals = toggleSeal(seals, { kind: 'state', state: 'live' })
-  assert.deepEqual(specOf(seals), { desks: ['d2'], states: ['live'] })
-  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['d'])
-  seals = toggleSeal(seals, { kind: 'desk', id: 'd2', name: 'tether' })
-  assert.deepEqual(specOf(seals), { states: ['live'] })
-  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['a', 'd'])
-  // A chip over a seal by hand starts over from the filters, as addSeal.
-  assert.deepEqual(toggleSeal([{ kind: 'chosen', ids: ['a'] }], { kind: 'state', state: 'asleep' }), [{ kind: 'state', state: 'asleep' }])
-  assert.deepEqual(Object.values(BROADCAST_TEXT.sealRow.states), ['ativo', 'suspenso', 'hibernando'])
 })
 
 test('the chooser row "Criar broadcast…" carries the "novo" seal, in the Novo section', () => {

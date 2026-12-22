@@ -1013,8 +1013,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-bar { height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
 .bc-bar i { display: block; height: 100%; background: var(--wc); }
 .bc-tally { display: flex; flex-direction: column; gap: 2px; }
-.bc-tl-h { font-size: 11px; color: var(--fg-dim); margin-bottom: 2px; }
-.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) 1fr 40px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
+.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) 1fr 58px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
 .bc-tl.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .bc-tl-pick { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 0; text-align: left; min-width: 0; }
 .bc-tl-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1024,7 +1023,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-tl-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
 .bc-tl-bar i { display: block; height: 100%; background: var(--accent); }
 .bc-tl.nr .bc-tl-bar i { background: var(--fg-dim); }
-.bc-tl-n { border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; text-align: right; text-decoration: underline dotted var(--fg-dim); }
+.bc-tl-n { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; border: 0; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.bc-tl-n:hover { background: var(--bg-hover); }
+.bc-tl-n svg.ph { width: 11px; height: 11px; color: var(--fg-dim); }
+.bc-tl-n[aria-expanded="true"] svg.ph { transform: rotate(180deg); }
+.bc-names { display: flex; flex-wrap: wrap; gap: 3px 14px; max-height: 132px; overflow-y: auto; margin: 0 0 6px; padding: 6px 8px 6px 30px; list-style: none; font-size: 12px; }
+.bc-names li { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.bc-names small { color: var(--fg-dim); font-size: 11.5px; }
+.ch-btn.bc-chase { align-self: flex-start; height: 28px; padding: 0 12px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ch-btn.bc-chase:hover { background: var(--accent-hover); }
 .bc-closed { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
 .bc-closed svg.ph { width: 12px; height: 12px; }
 .bc-sp { flex: 1; }

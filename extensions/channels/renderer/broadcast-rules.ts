@@ -1,6 +1,5 @@
 // The broadcast's screen (`!`, P8b), the pure part: whom the next message reaches (the packs, their own header below), the rows of the
-// box "Quem recebe", the view of the owner's message (n/m, "leram", the mechanical breakdown,
-// the three waves, the boxes to mark), the list of a quick question, the identity's state and the create flow's words. No DOM, no
+// box "Quem recebe", the view of the owner's message (n/m, "leram", the mechanical breakdown, the waves, its groups), the list of a quick question, the identity's state and the create flow's words. No DOM, no
 // daemon. Nothing here reads a reply's text but to show its first line as written: a reply is never grouped nor interpreted.
 import type { RoundCounts, RoundMember, RoundState } from '../broadcast.ts'
 import { type BroadcastTarget, type Line, type TargetFrom, type TargetState } from '../rules.ts'
@@ -18,32 +17,20 @@ export interface BroadcastAgent {
   state?: TargetState
 }
 
-/** What marking a box of an earlier message selects: the voters of an option, who replied, who did not. */
-export type PackWhat = 'option' | 'replied' | 'notReplied'
-
-/** One seal of the target row. Seals of one kind add up (OR); kinds narrow together (AND), as the daemon resolves them. */
-export type Seal =
-  | { kind: 'desk'; id: string; name: string }
-  | { kind: 'state'; state: TargetState }
-  | { kind: 'name'; id: string; name: string }
-  | { kind: 'pack'; seq: number; what: PackWhat; n?: number; label: string }
-  /** The agents the person adjusted in the box, by hand: alone, the whole target. */
-  | { kind: 'chosen'; ids: string[] }
-
 export const STATE_WORDS: Readonly<Record<TargetState, string>> = { live: 'ativos', suspended: 'suspensos', asleep: 'hibernados' }
+
+/** The same words for one agent. */
+export const STATE_ONE: Readonly<Record<TargetState, string>> = { live: 'ativo', suspended: 'suspenso', asleep: 'hibernando' }
 
 export const BROADCAST_TEXT = {
   glyph: '!',
   seal: 'broadcast',
   everyone: 'todos os agentes',
   agents: (n: number | undefined): string => (n === undefined ? '… agentes' : `${n} ${n === 1 ? 'agente' : 'agentes'}`),
-  addSeal: 'selo',
   /** The seal of the chooser's "Criar broadcast…" row. */
   newSeal: 'novo',
-  addSealTitle: 'Acrescentar um selo ao alvo: mesa, estado ou agente',
   sumTitle: 'Ver e ajustar o alvo na caixa',
   sealTitle: 'Ver na caixa',
-  sealOff: (label: string): string => `Tirar o selo ${label}`,
   kinds: { question: 'Pergunta', quick: 'Pergunta rápida', poll: 'Enquete' },
   kindLabel: 'Tipo',
   modes: { closed: 'fechado', open: 'aberto' },
@@ -61,14 +48,14 @@ export const BROADCAST_TEXT = {
   read: (x: number, m: number): string => `leram: ${x}/${m}`,
   readHint: 'leu, sem resposta + pensando + respondeu',
   kindTag: { message: 'pergunta', quick: 'pergunta rápida', poll: 'enquete' },
-  tallyHead: 'marque para mandar a próxima só a eles',
-  notReplied: 'não responderam',
+  groupNames: (label: string, count: string): string => `Ver os nomes: ${label}, ${count}`,
+  groupEmpty: 'Ninguém ainda.',
+  groupAsleep: 'hibernado',
   voted: 'votaram',
   open: 'rodada aberta',
   closeRound: 'Fechar rodada',
   closed: 'rodada fechada',
   closedOpenMode: 'o resumo das respostas saiu para cada um, uma vez só',
-  missing: (n: number): string => `${n} sem resposta: marque "não responderam" para ir atrás deles`,
   rollReplied: (n: number): string => `responderam · ${n}`,
   rollMissing: (n: number): string => `sem resposta · ${n}`,
   more: '… ver inteira',
@@ -81,9 +68,6 @@ export const BROADCAST_TEXT = {
   boxUseHint: 'usa',
   boxPlaceholder: 'Buscar agente',
   boxEmpty: 'Nenhum agente com esses filtros.',
-  /** The inline row the "+ selo" opens under the seals: its two labels and the words of the state chips. */
-  sealRow: { desk: 'mesa', state: 'estado', states: { live: 'ativo', suspended: 'suspenso', asleep: 'hibernando' } as Readonly<Record<TargetState, string>> },
-  chosen: (n: number): string => `escolhidos · ${n}`,
   wave: STATE_WORDS,
 } as const
 
@@ -110,103 +94,11 @@ export function broadcastCreateRow(query: string): PickItem<string> | undefined 
 /** The name a channel shows: `!nome` for a broadcast, `#nome` for the rest. */
 export const channelLabel = (c: { name: string; kind?: 'broadcast' }): string => `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`
 
-// ---------- the seals (the model before the packs, below; still what broadcast-view.ts and channel-pane.ts draw) ----------
-
-export const sealKey = (s: Seal): string =>
-  s.kind === 'desk' ? `desk:${s.id}` : s.kind === 'state' ? `state:${s.state}` : s.kind === 'name' ? `name:${s.id}`
-    : s.kind === 'pack' ? `pack:${s.seq}:${s.what}${s.n !== undefined ? `:${s.n}` : ''}` : 'chosen'
-
-export function sealLabel(s: Seal): string {
-  if (s.kind === 'desk') return BROADCAST_TEXT.desk(s.name)
-  if (s.kind === 'state') return STATE_WORDS[s.state]
-  if (s.kind === 'name') return s.name
-  if (s.kind === 'pack') return s.label
-  return BROADCAST_TEXT.chosen(s.ids.length)
-}
-
-/** A pack seal's label: "msg 12 · sim", "msg 12 · responderam", "msg 12 · não responderam". */
-export function packLabel(seq: number, what: PackWhat, option?: string, poll = false): string {
-  const t = what === 'option' ? option ?? '' : what === 'replied' ? (poll ? BROADCAST_TEXT.voted : BROADCAST_TEXT.replied) : BROADCAST_TEXT.notReplied
-  return `msg ${seq} · ${t}`
-}
-
-/** Adds a seal (one of each key); a seal by hand ("chosen") is the whole target, so a new filter starts over from the filters. */
-export function addSeal(seals: readonly Seal[], s: Seal): Seal[] {
-  const kept = seals.filter(x => x.kind !== 'chosen' && sealKey(x) !== sealKey(s))
-  return s.kind === 'chosen' ? [s] : [...kept, s]
-}
-
-export const removeSeal = (seals: readonly Seal[], key: string): Seal[] => seals.filter(s => sealKey(s) !== key)
-
-/** A chip of the "+ selo" row: on, its seal goes; off, it comes (as `addSeal`). */
-export const toggleSeal = (seals: readonly Seal[], s: Seal): Seal[] => (seals.some(x => sealKey(x) === sealKey(s)) ? removeSeal(seals, sealKey(s)) : addSeal(seals, s))
-
-/** The desks of the "+ selo" row: each desk of the agents once, in the agents' order. */
+/** Each desk of the agents once, in the agents' order. */
 export function desksOf(agents: readonly BroadcastAgent[]): Array<{ id: string; name: string }> {
   const out = new Map<string, string>()
   for (const a of agents) if (a.desk && !out.has(a.desk.id)) out.set(a.desk.id, a.desk.name)
   return [...out].map(([id, name]) => ({ id, name }))
-}
-
-/**
- * Marking a box under an earlier message: on, its pack becomes a seal (the packs of another message go: a target comes from one
- * round, as the daemon's `from`); off, the seal goes. The other filters stay.
- */
-export function toggleTally(seals: readonly Seal[], pack: Extract<Seal, { kind: 'pack' }>): Seal[] {
-  const key = sealKey(pack)
-  if (seals.some(s => sealKey(s) === key)) return removeSeal(seals, key)
-  return [...seals.filter(s => s.kind !== 'chosen' && !(s.kind === 'pack' && s.seq !== pack.seq)), pack]
-}
-
-/** Whether a box under message `seq` is marked. */
-export const tallyOn = (seals: readonly Seal[], seq: number, what: PackWhat, n?: number): boolean =>
-  seals.some(s => s.kind === 'pack' && s.seq === seq && s.what === what && s.n === n)
-
-/** The target the daemon resolves (`say`/`poll` `target`): the seals as filters; a seal by hand goes as the names. `{}` is everyone. */
-export function specOf(seals: readonly Seal[]): BroadcastTarget {
-  const chosen = seals.find((s): s is Extract<Seal, { kind: 'chosen' }> => s.kind === 'chosen')
-  if (chosen) return { names: [...chosen.ids] }
-  const out: BroadcastTarget = {}
-  const desks = seals.flatMap(s => (s.kind === 'desk' ? [s.id] : []))
-  const states = seals.flatMap(s => (s.kind === 'state' ? [s.state] : []))
-  const names = seals.flatMap(s => (s.kind === 'name' ? [s.id] : []))
-  const packs = seals.filter((s): s is Extract<Seal, { kind: 'pack' }> => s.kind === 'pack')
-  if (desks.length) out.desks = desks
-  if (states.length) out.states = states
-  if (names.length) out.names = names
-  if (packs.length) {
-    const from: TargetFrom = { seq: packs[0]!.seq }
-    const options = packs.flatMap(p => (p.what === 'option' && p.n !== undefined ? [p.n] : []))
-    if (options.length) from.options = options
-    if (packs.some(p => p.what === 'replied')) from.replied = true
-    if (packs.some(p => p.what === 'notReplied')) from.notReplied = true
-    out.from = from
-  }
-  return out
-}
-
-/**
- * The agents the seals reach, in the agents' order (the count of "N agentes" and the marks of the box). `packIds` gives the agents
- * of a pack; undefined while they are not known yet (the answer is then undefined: the count waits).
- */
-export function resolveSeals(seals: readonly Seal[], agents: readonly BroadcastAgent[], packIds: (p: Extract<Seal, { kind: 'pack' }>) => ReadonlySet<string> | undefined): string[] | undefined {
-  const chosen = seals.find((s): s is Extract<Seal, { kind: 'chosen' }> => s.kind === 'chosen')
-  if (chosen) { const set = new Set(chosen.ids); return agents.filter(a => set.has(a.id)).map(a => a.id) }
-  const desks = new Set(seals.flatMap(s => (s.kind === 'desk' ? [s.id] : [])))
-  const states = new Set(seals.flatMap(s => (s.kind === 'state' ? [s.state] : [])))
-  const names = new Set(seals.flatMap(s => (s.kind === 'name' ? [s.id] : [])))
-  let from: Set<string> | undefined
-  for (const p of seals) {
-    if (p.kind !== 'pack') continue
-    const ids = packIds(p)
-    if (!ids) return undefined
-    from ??= new Set()
-    for (const id of ids) from.add(id)
-  }
-  return agents.filter(a => (desks.size === 0 || (a.desk !== undefined && desks.has(a.desk.id)))
-    && (states.size === 0 || (a.state !== undefined && states.has(a.state)))
-    && (names.size === 0 || names.has(a.id))
-    && (from === undefined || from.has(a.id))).map(a => a.id)
 }
 
 // ---------- the packs: whom the next message reaches ----------
@@ -221,7 +113,7 @@ export function resolveSeals(seals: readonly Seal[], agents: readonly BroadcastA
 // the agents of a group of an earlier message, or undefined while its round is not read: the reach is then undefined and the screen waits.
 
 /** A group of an earlier message: who received it, who replied, who did not, the voters of an option. */
-export type RoundWhat = PackWhat | 'received'
+export type RoundWhat = 'received' | 'option' | 'replied' | 'notReplied'
 /** `label`: the group's own words ("faltam", an option's text), made by `roundPack`. */
 export interface RoundPack { seq: number; what: RoundWhat; n?: number; label: string }
 
@@ -618,26 +510,6 @@ export interface OwnerView {
 export function ownerView(targets: number, counts: RoundCounts | undefined, members?: ReadonlyArray<Pick<RoundMember, 'state' | 'prev' | 'wake'>>): OwnerView {
   const c = counts ?? { targets, delivered: 0, read: 0, thinking: 0, replied: 0 }
   return { n: c.replied, m: c.targets, read: c.read, breakdown: breakdownOf(c), ...(members ? { waves: wavesOf(members) } : {}) }
-}
-
-/** A box under the owner's message: its pack, its words, and how many it holds (undefined while not known). */
-export interface TallyRow { what: PackWhat; n?: number; label: string; count: number | undefined; ids?: readonly string[] }
-
-/**
- * The boxes to mark: a poll's options (their voters) and "não responderam"; a question's "responderam" and "não responderam".
- * Counting votes per option is mechanical (a poll has structured answers); a question's replies are only counted, never read.
- */
-export function tallyRows(o: { poll?: ReadonlyArray<{ n: number; text: string; voters: readonly string[] }>; counts: RoundCounts | undefined; targets: number }): TallyRow[] {
-  const replied = o.counts?.replied ?? 0
-  const targets = o.counts?.targets ?? o.targets
-  if (o.poll) return [
-    ...o.poll.map(p => ({ what: 'option' as const, n: p.n, label: p.text, count: p.voters.length, ids: p.voters })),
-    { what: 'notReplied', label: BROADCAST_TEXT.notReplied, count: targets - replied },
-  ]
-  return [
-    { what: 'replied', label: BROADCAST_TEXT.replied, count: replied },
-    { what: 'notReplied', label: BROADCAST_TEXT.notReplied, count: targets - replied },
-  ]
 }
 
 // ---------- the identity's state ----------

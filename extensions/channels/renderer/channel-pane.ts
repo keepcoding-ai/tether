@@ -27,9 +27,9 @@ import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, Roun
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
   agentsCount, channelLabel, desksOf, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
-  tallyRows, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundPack, type TallyRow,
+  roundGroups, chaseMissing, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
 } from './broadcast-rules.ts'
-import { ownerExtrasEl, quickListEl, restoreTargetPlace, targetPlace, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
+import { ownerExtrasEl, quickListEl, restoreTargetPlace, targetPlace, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
@@ -424,6 +424,8 @@ export function createChannelViews(host: ChannelHost) {
     private bcMode: BroadcastMode = 'closed'
     /** Each owner's message's round as last read: its head (counters), its targets (in pages), and whether a read is due. */
     private readonly rounds = new Map<number, RoundInfo>()
+    /** The groups of the owner's messages with their names open, by packKey. */
+    private readonly namesOpen = new Set<string>()
     /** The quick lists' replies opened whole ("ver inteira"), as `seq:agent`. */
     private readonly quickOpen = new Set<string>()
     /** The lines of the last paint by seq (a broadcast only): the owner's rows and the quick lists find theirs without a scan. */
@@ -3702,16 +3704,16 @@ export function createChannelViews(host: ChannelHost) {
       if (!b || !this.answer) return
       const agents = this.targetAgents()
       const chips: BoxPack[] = []
-      const offer = (round: RoundPack, known?: readonly string[]): void => {
+      const offer = (round: RoundPack): void => {
         const key = packKey({ kind: 'round', round })
         if (chips.some(p => p.key === key)) return
-        const ids = known ?? this.roundIds(round)
+        const ids = this.roundIds(round)
         if (ids) chips.push({ key, label: roundLabel(round), ids: [...ids] })
       }
       for (const p of this.bcPacks.rounds) offer(p)
       if (from?.target) {
         chips.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · ${PACK_TEXT.wholeTarget}`, ids: from.target.ids })
-        for (const row of this.tallyOf(from)) offer(this.packOfRow(from, row), row.ids)
+        for (const g of this.groupsOf(from)) offer(g)
       }
       const reach = this.reachOf(agents)
       const before = reach?.ids ?? []
@@ -3720,10 +3722,6 @@ export function createChannelViews(host: ChannelHost) {
       const now = new Set(chosen), had = new Set(before)
       const flips = [...before.filter(id => !now.has(id)), ...chosen.filter(id => !had.has(id))]
       if (flips.length) this.setPacks(flips.reduce((p, id) => toggleAgent(p, reach, id), this.bcPacks))
-    }
-
-    private packOfRow(l: Line, row: TallyRow): RoundPack {
-      return roundPack(l.seq, row.what, { poll: l.kind === 'poll', ...(row.n !== undefined ? { option: { n: row.n, text: row.label } } : {}) })
     }
 
     /** "para N agentes" on the owner's message: opens the box with that message's target as a chip. */
@@ -3735,9 +3733,28 @@ export function createChannelViews(host: ChannelHost) {
       return b
     }
 
-    private tallyOf(l: Line): TallyRow[] {
-      const card = l.kind === 'poll' ? this.cardFor(l.seq) : undefined
-      return tallyRows({ ...(card ? { poll: card.options.map(o => ({ n: o.n, text: o.text, voters: o.voters.map(v => v.id) })) } : {}), counts: this.rounds.get(l.seq)?.head?.counts, targets: l.target?.ids.length ?? 0 })
+    private groupsOf(l: Line): RoundGroup[] {
+      const poll = l.kind === 'poll' ? (this.cardFor(l.seq)?.options ?? []).map(o => ({ n: o.n, text: o.text, voters: o.voters.map(v => v.id) })) : undefined
+      return roundGroups({ seq: l.seq, ...(poll ? { poll } : {}), counts: this.rounds.get(l.seq)?.head?.counts })
+    }
+
+    /** A group's agents by name; one that is gone keeps the name the round has. */
+    private namesOf(g: RoundGroup): GroupName[] | undefined {
+      const ids = this.roundIds(g)
+      if (!ids) return undefined
+      const was = new Map((this.rounds.get(g.seq)?.members ?? []).map(m => [m.id, m.name] as const))
+      return [...ids].map((id): GroupName => {
+        const a = this.bcAgents.get(id)
+        return { name: a?.name ?? was.get(id) ?? id, ...(a?.desk ? { desk: a.desk.name } : {}), ...(a?.state ? { state: a.state } : {}) }
+      }).sort((a, b) => compareNames(a.name, b.name))
+    }
+
+    /** "Falar só com quem falta": the target becomes that group, and the keyboard goes to the box. */
+    private chase(seq: number): void {
+      const ids = this.roundIds(roundPack(seq, 'notReplied'))
+      if (!ids) return
+      this.setPacks(chaseMissing(seq, ids, this.targetAgents()).packs)
+      this.composer.focus()
     }
 
     /** The owner's message gets, after its words, what the broadcast adds; a quick question also its list. */
@@ -3755,13 +3772,26 @@ export function createChannelViews(host: ChannelHost) {
       const r = this.rounds.get(l.seq)
       const view = ownerView(l.target?.ids.length ?? 0, r?.head?.counts, r?.members)
       const deskName = (id: string): string | undefined => { for (const a of this.bcAgents.values()) if (a.desk?.id === id) return a.desk.name; return undefined }
+      const groupWords = (seq: number, what: RoundPack['what'], n?: number): string | undefined => {
+        const card = this.cardFor(seq)
+        if (!card) return undefined
+        return what === 'option' ? card.options.find(o => o.n === n)?.text : what === 'replied' ? BROADCAST_TEXT.voted : undefined
+      }
       return ownerExtrasEl({
-        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
-        mode: l.mode === 'open' ? 'open' : 'closed', view, tally: this.tallyOf(l), marked: row => packOn(this.bcPacks, { kind: 'round', round: this.packOfRow(l, row) }),
+        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName, groupWords), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
+        mode: l.mode === 'open' ? 'open' : 'closed', view, groups: this.groupsOf(l), marked: g => packOn(this.bcPacks, { kind: 'round', round: g }),
+        names: g => (this.namesOpen.has(packKey({ kind: 'round', round: g })) ? this.namesOf(g) : undefined),
+        missing: view.m - view.n, canChase: r?.members !== undefined,
         round: r?.head ? (r.head.closed ? 'closed' : 'open') : undefined,
       }, {
-        box: row => void this.openTargetBox(l, row ? packKey({ kind: 'round', round: this.packOfRow(l, row) }) : `alvo:${l.seq}`),
-        mark: row => this.setPacks(togglePack(this.bcPacks, { kind: 'round', round: this.packOfRow(l, row) })),
+        box: () => void this.openTargetBox(l, `alvo:${l.seq}`),
+        mark: ({ count: _, ...round }) => this.setPacks(togglePack(this.bcPacks, { kind: 'round', round })),
+        names: g => {
+          const k = packKey({ kind: 'round', round: g })
+          if (!this.namesOpen.delete(k)) this.namesOpen.add(k)
+          this.paintRound(l.seq)
+        },
+        chase: () => this.chase(l.seq),
         close: () => { void this.ask('round', { seq: l.seq, close: true }).catch(() => undefined) },
       })
     }
