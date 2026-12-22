@@ -619,7 +619,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-fcard-nm { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .ch-fcard-nm b { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-fcard-nm small { color: var(--fg-dim); font-size: 11px; }
-.ch-fcard.gone { opacity: .7; cursor: default; }
+.ch-fcard.gone { opacity: .7; }
 .ch-fcard.gone .ch-fcard-fi { color: var(--fg-dim); }
 .ch-fcard.gone:hover { background: var(--bg-2); }
 .ch-shot:focus-visible, .ch-fcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

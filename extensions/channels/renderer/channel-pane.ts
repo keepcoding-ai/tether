@@ -374,13 +374,9 @@ export function createChannelViews(host: ChannelHost) {
   const fileViews = createFileViews({
     look: paths => host.files.look(paths),
     open: path => host.follow({ kind: 'file', path }),
-    // An image opens in the viewer of the pane that holds the thumbnail (A3); its menu has "Ver imagem" first.
+    // An image opens in the viewer of the pane that holds the thumbnail (A3).
     view: (path, from) => { paneHolding(from)?.showImage(path) },
-    menu: (x, y, path, image, from) => {
-      const pane = paneHolding(from)
-      if (image && pane) pane.imageMenu(x, y, path)
-      else host.linkMenu(x, y, { kind: 'file', path })
-    },
+    menu: (x, y, path) => { host.linkMenu(x, y, { kind: 'file', path }) },
     ...(host.files.viewer ? { action: host.files.viewer.openApp } : {}),
   })
 
@@ -666,19 +662,6 @@ export function createChannelViews(host: ChannelHost) {
     private dropTimer: ReturnType<typeof setTimeout> | undefined
 
     showImage(path: string): void { this.viewer.open(path) }
-
-    /** The menu of an image of the conversation: "Ver imagem" first, then what a file link has that the app can do from here. */
-    imageMenu(x: number, y: number, path: string): void {
-      const target = { kind: 'file' as const, path }
-      host.menu(x, y, [
-        { id: 'channels.view-image', icon: 'file-image', label: 'Ver imagem', hint: 'Enter', run: () => this.viewer.open(path) },
-        { id: 'channels.open-file', icon: 'arrow-square-out', label: 'Abrir', run: () => host.follow(target) },
-        { id: 'channels.open-file-side', icon: 'arrow-square-out', label: 'Abrir ao lado', run: () => host.follow(target, { side: true }) },
-        { id: 'channels.copy-path', icon: 'clipboard-text', label: 'Copiar caminho', run: () => this.copy(path) },
-        'sep',
-        { id: 'channels.file-options', icon: 'dots-three', label: 'Mais opções do arquivo…', run: () => { host.linkMenu(x, y, target) } },
-      ])
-    }
 
     // Files of the system dragged over the pane (A3): only a drag that carries `Files` counts, so a tab or a panel of the app that
     // is being moved (dockview's own drag) goes on as it was. The zone stays while dragover keeps coming, and goes when it stops.
