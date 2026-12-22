@@ -415,6 +415,9 @@ export function createChannelViews(host: ChannelHost) {
     private wasVisible = false
     // ---------- the broadcast (P8b): the next message's target, and the rounds of the owner's messages ----------
     private bcPacks: Packs = freshPacks()
+    /** What the target row was last drawn with, to redraw it only when a change of the agents moves something in it. */
+    private bcDrawn = ''
+    private bcFrame = 0
     private bcKind: BroadcastKind = 'question'
     private bcMode: BroadcastMode = 'closed'
     /** Each owner's message's round as last read: its head (counters), its targets (in pages), and whether a read is due. */
@@ -911,6 +914,7 @@ export function createChannelViews(host: ChannelHost) {
       document.addEventListener('visibilitychange', this.onWatch)
       // A layer that only toggles `open` (a dialog kept in the page) gives the keyboard back as it closes: look again then.
       document.addEventListener('focusin', this.onFocusMove)
+      if (host.broadcast) this.subs.push(host.broadcast.onDidChange(() => this.onAgentsChanged()))
       this.subs.push(marks.onDidChange(() => {
         this.paintNewBar()
         // A reaction that asks her may arrive while its speech is in view: it is seen at once.
@@ -2417,7 +2421,7 @@ export function createChannelViews(host: ChannelHost) {
       if (vis && this.stripStale) this.paintStrip()
       if (!vis) return
       if (shown && this.loaded && this.armDivider()) this.paintMsgs()
-      if (shown) this.readStaleRounds()
+      if (shown) { this.readStaleRounds(); this.onAgentsChanged() }
       // First time it has a size (the tab was hidden, or the pane was just rebuilt): put it where the person left it.
       if (this.pendingScroll !== undefined) {
         // Not before there is something to scroll: a fresh pane waits for its first page.
@@ -3647,10 +3651,25 @@ export function createChannelViews(host: ChannelHost) {
       this.paintRounds()
     }
 
+    /** What the row shows of a reach: its numbers. */
+    private drawnOf(r: Reach | undefined): string {
+      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states]) : ''
+    }
+
+    /** The agents changed: at most one look per frame, and the row is redrawn (never under a press) only when a number moved. */
+    private onAgentsChanged(): void {
+      if (this.bcFrame || !this.isBroadcast() || !this.visible()) return
+      this.bcFrame = requestAnimationFrame(() => {
+        this.bcFrame = 0
+        if (!this.disposed && this.drawnOf(this.reachOf(this.targetAgents())) !== this.bcDrawn) this.paintTarget()
+      })
+    }
+
     /** The target row over the box: drawn again on every change of the packs, the type, the mode or a pack's round. */
     private paintTarget(): void {
       if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
       const reach = this.reachOf(this.targetAgents())
+      this.bcDrawn = this.drawnOf(reach)
       const focus = targetFocus(this.composer.element.querySelector('.bc-target'))
       const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
         box: pack => void this.openTargetBox(undefined, pack?.kind === 'round' ? packKey(pack) : undefined),
