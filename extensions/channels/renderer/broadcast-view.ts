@@ -306,7 +306,9 @@ function groupsEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
     pick.setAttribute('aria-checked', String(marked))
     const cb = el('span', 'bc-cb')
     if (marked) cb.append(glyph('bc-check'))
-    pick.append(cb, el('span', 'bc-tl-lab', g.label))
+    const lab = el('span', 'bc-tl-lab', g.label)
+    lab.title = g.label
+    pick.append(cb, lab)
     const bar = el('span', 'bc-tl-bar')
     const fill = el('i', '')
     fill.style.width = `${g.count !== undefined ? (g.count / most) * 100 : 0}%`
