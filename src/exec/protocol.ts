@@ -68,6 +68,9 @@ export interface OpTypes {
   loadSkills: { args: [library: string]; value: SkillsLoad }
   materializeSkills: { args: [spec: MaterializeSpec]; value: string }
   writeTextAtomicDir: { args: [path: string, text: string]; value: null }
+  readBytes: { args: [path: string]; value: Uint8Array }
+  writeBytesDir: { args: [path: string, bytes: Uint8Array]; value: boolean }
+  appendLineDir: { args: [path: string, line: string]; value: null }
   killTree: { args: [pid: number]; value: null }
   sampleProcessTable: { args: []; value: ProcRow[] }
   listListeners: { args: []; value: Listener[] }
@@ -117,6 +120,9 @@ export const OP_META = {
   loadSkills: { lane: 'work', idempotent: true },
   materializeSkills: { lane: 'work', idempotent: true },
   writeTextAtomicDir: { lane: 'io', idempotent: true },
+  readBytes: { lane: 'io', idempotent: true },
+  writeBytesDir: { lane: 'io', idempotent: false }, // a second run would answer "nothing changed" about a write that did happen
+  appendLineDir: { lane: 'io', idempotent: false },
   killTree: { lane: 'work', idempotent: true },
   sampleProcessTable: { lane: 'work', idempotent: true },
   listListeners: { lane: 'work', idempotent: true },

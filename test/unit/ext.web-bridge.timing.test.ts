@@ -26,7 +26,8 @@ import { BRIDGE_PORT, bridgeHomeOf, bridgePortOf, extensionDirOf, MCP_SERVER_NAM
 import { daemonEnv, findNode, findNodeAsync, readDaemonRecord, writeDaemonRecord, type Warmup } from '../../extensions/web-bridge/warmup.ts'
 import { extensionOutdated, extensionVersionOf, readUpdateMarker, restartIfOutdated, storedExtensionVersion, syncExtensionVersion, updateExtensionDir, updateMarkerPath } from '../../extensions/web-bridge/update.ts'
 import type { DaemonCheck, TetherDaemon } from '../../src/daemon/ext-api.ts'
-import { fsIo } from '../../src/daemon/ext-io.ts'
+import { fsIo, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
+import { createSynced } from '../../src/daemon/ext-synced.ts'
 import { INERT_CONTEXT } from '../../src/daemon/context-service.ts'
 import { DisposableStore, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
@@ -437,6 +438,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
       settings: { get: () => undefined },
       profiles: { get: () => undefined, defaultFor: () => undefined, list: () => [] },
       io: fsIo,
+      synced: createSynced({ id: 'web-bridge', disk: fsSyncedDisk, folder: async () => join(home, 'sync') }),
       log: m => log.push(m),
       onSlot: () => toDisposable(() => {}),
       context: INERT_CONTEXT,

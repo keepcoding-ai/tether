@@ -6,9 +6,11 @@
 // ignores and attributes, merge policy, colour, a GIT_DIR left in the environment) is overridden. Before each commit of
 // local changes the tether's own pre-commit runs in this process (`guard`): it refuses a sealed field or a sync key in clear.
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { retryBusy } from '../../../exec/atomic-write-async.ts'
+import { SYNC_EXTENSIONS_DIR } from '../../storage/areas.ts'
 import { guardFiles } from '../keyring.ts'
 import { guardMessage, type GuardFinding } from '../seal.ts'
 import {
@@ -46,6 +48,18 @@ export interface GitProviderOpts {
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
+/**
+ * .git/info/attributes, which wins over any .gitattributes the repo carries (a template's `* text=auto` would rewrite line
+ * endings): every file is stored and checked out byte for byte, and merged by git's own rules.
+ */
+const RAW_ATTRIBUTES = '* -text !eol -ident !filter !working-tree-encoding !merge\n'
+
+/** Every file of the folder but the temps of a write in flight (all of tether's atomic writes end the temp in `.tmp`). */
+const NO_TEMPS = ':(exclude,glob)**/*.tmp'
+
+/** The pre-commit reads the staged files in batches of about this many bytes: attachments are not all in memory at once. */
+const GUARD_BATCH_BYTES = 32 * 1024 * 1024
+
 /** Where the isolation lives inside the repo's .git (never committed): an empty hooks folder and an empty file. */
 const ISOLATION_DIR = ['.git', 'tether']
 
@@ -69,6 +83,8 @@ export function isolationArgs(hooks: string, empty: string): string[] {
     'tag.gpgSign=false',
     'push.gpgSign=false',
     'merge.ff=true', // a global merge.ff=only would refuse the sync merge
+    'merge.renames=false', // files join by path: a removed file and a similar new one are not the same thing
+    'merge.directoryRenames=false',
     'merge.verifySignatures=false', // a global true would refuse unsigned remote commits
     'color.ui=false', // plain output to parse
     'status.renames=false',
@@ -153,6 +169,10 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     if (!existsSync(join(dir, '.git'))) return
     mkdirSync(hooksDir, { recursive: true })
     if (!existsSync(emptyFile)) writeFileSync(emptyFile, '')
+    const attributes = join(dir, '.git', 'info', 'attributes')
+    if (existsSync(attributes) && readFileSync(attributes, 'utf8') === RAW_ATTRIBUTES) return
+    mkdirSync(dirname(attributes), { recursive: true })
+    writeFileSync(attributes, RAW_ATTRIBUTES)
   }
 
   function exec(args: string[]): Promise<RunResult> {
@@ -200,11 +220,22 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   async function preCommit(): Promise<void> {
     if (!guard) return
     const out = await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '--diff-filter=ACMR', '-z'])
-    const files: { file: string; text: string }[] = []
+    const findings: GuardFinding[] = []
+    let batch: { file: string; text: string }[] = []
+    let size = 0
+    const check = (): void => { findings.push(...guard(batch)); batch = []; size = 0 }
     for (const file of out.split('\0').filter(Boolean)) {
-      try { files.push({ file, text: await readFile(join(dir, ...file.split('/')), 'utf8') }) } catch { /* gone since add: nothing to check */ }
+      let bytes: Buffer
+      try { bytes = await readFile(join(dir, ...file.split('/'))) } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue // gone since add: nothing to check
+        throw e
+      }
+      // An extension's file may be any bytes: latin1 keeps each one, and what the guard looks for is ASCII.
+      batch.push({ file, text: bytes.toString(file.startsWith(`${SYNC_EXTENSIONS_DIR}/`) ? 'latin1' : 'utf8') })
+      size += bytes.length
+      if (size >= GUARD_BATCH_BYTES) check()
     }
-    const findings = guard(files)
+    check()
     if (findings.length > 0) throw new SyncError('guard', guardMessage(findings))
   }
 
@@ -230,15 +261,21 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   }
 
   async function dirtyFiles(): Promise<string[]> {
-    const out = await git(['status', '--porcelain', '-z', '-uall'])
+    const out = await git(['status', '--porcelain', '-z', '-uall', '--', '.', NO_TEMPS])
     return out.split('\0').filter(Boolean)
   }
 
   /** Commits whatever is pending in the folder. Returns true when a commit was made. */
   async function commitPending(): Promise<boolean> {
     ensureIsolation()
-    await git(['add', '-A'])
-    if ((await dirtyFiles()).length === 0) return false
+    await git(['add', '-A', '--', '.', NO_TEMPS])
+    // A .gitignore the repo carries must not hold back an extension's file (an attachment `x.log`) without a word.
+    if (existsSync(join(dir, SYNC_EXTENSIONS_DIR))) {
+      const ignored = await git(['ls-files', '-o', '-i', '--exclude-standard', '-z', '--', SYNC_EXTENSIONS_DIR])
+      if (ignored.split('\0').some((f) => f !== '' && !f.endsWith('.tmp'))) await git(['add', '-A', '-f', '--', SYNC_EXTENSIONS_DIR, NO_TEMPS])
+    }
+    // What is staged decides, not the folder: a write that lands after the add waits for the next commit.
+    if ((await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z'])) === '') return false
     await preCommit()
     await git(['commit', '-q', '-m', `sync: ${machine}`])
     return true
@@ -263,28 +300,65 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     return map
   }
 
+  /**
+   * What is in the folder at an unmerged path when it is not something the merge left there (one of the sides, or both between
+   * conflict marks): a write that landed after the merge.
+   */
+  async function lateWrite(file: string, sides: readonly (Buffer | undefined)[]): Promise<Buffer | undefined> {
+    let bytes: Buffer
+    try { bytes = await readFile(file) } catch { return undefined } // absent
+    if (sides.some((s) => s?.equals(bytes)) || (bytes.includes('<<<<<<< HEAD') && bytes.includes(`>>>>>>> ${remoteRef}`))) return undefined
+    return bytes
+  }
+
   async function resolveConflicts(): Promise<PullConflict[]> {
     const stamp = new Date(now()).toISOString().replace(/:/g, '')
     const conflicts: PullConflict[] = []
     for (const [path, stages] of [...(await unmerged())].sort(([a], [b]) => (a < b ? -1 : 1))) {
       let trashed = false
-      if (stages.has(2)) {
-        const r = await exec(['show', `:2:${path}`])
-        if (r.code === 0) {
-          const target = join(trashDir, stamp, ...path.split('/'))
-          mkdirSync(dirname(target), { recursive: true })
-          writeFileSync(target, r.stdout)
-          trashed = true
-        }
+      const trash = (folder: string, bytes: Buffer): void => {
+        const target = join(trashDir, folder, ...path.split('/'))
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, bytes)
+        trashed = true
       }
-      if (stages.has(3)) {
-        await git(['checkout', '--theirs', '--', path])
-        await git(['add', '--', path])
+      const side = async (stage: 2 | 3): Promise<Buffer | undefined> => {
+        if (!stages.has(stage)) return undefined
+        const args = ['show', `:${stage}:${path}`]
+        const r = await exec(args)
+        if (r.code !== 0) throw fail(args, r)
+        return r.stdout
+      }
+      const ours = await side(2)
+      const theirs = await side(3)
+      if (ours) trash(stamp, ours)
+      // The remote's version takes the place in one rename, right after the last look at what is there: a local write that
+      // landed since the merge goes to the trash too, never under it.
+      const file = join(dir, ...path.split('/'))
+      if (theirs) {
+        const incoming = join(isoDir, 'incoming')
+        writeFileSync(incoming, theirs)
+        await mkdir(dirname(file), { recursive: true })
+        const late = await lateWrite(file, [ours, theirs])
+        if (late) trash(`${stamp}-late`, late)
+        await retryBusy(() => rename(incoming, file))
+        await git(['add', '-f', '--', path])
       } else {
+        const late = await lateWrite(file, [ours])
+        if (late) trash(`${stamp}-late`, late)
         await git(['rm', '-f', '-q', '--', path]) // the remote deleted it
       }
       conflicts.push({ path, trashed })
     }
+    return conflicts
+  }
+
+  /** A merge an earlier cycle left half done (the process died or a file was busy): resolved before `add -A` could stage its conflict marks. */
+  async function finishMerge(): Promise<PullConflict[] | undefined> {
+    if (!existsSync(join(dir, '.git', 'MERGE_HEAD'))) return undefined
+    ensureIsolation()
+    const conflicts = await resolveConflicts()
+    await git(['commit', '-q', '--no-edit'])
     return conflicts
   }
 
@@ -313,10 +387,12 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
     },
 
     async pull(): Promise<PullResult> {
+      const unfinished = existsSync(join(dir, '.git', 'MERGE_HEAD')) ? await headOrEmpty() : undefined
+      const resumed = (await finishMerge()) ?? []
       await commitPending()
       await fetchRemote()
-      if (!(await hasRemoteRef())) return { changed: [], conflicts: [] }
-      const before = await headOrEmpty()
+      if (!(await hasRemoteRef())) return { changed: [], conflicts: resumed }
+      const before = unfinished ?? await headOrEmpty()
       const merge = await exec([
         'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
       ])
@@ -327,7 +403,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
         await git(['commit', '-q', '--no-edit'])
       }
       const after = await headOrEmpty()
-      return { changed: await changedBetween(before, after), conflicts }
+      return { changed: await changedBetween(before, after), conflicts: [...resumed, ...conflicts] }
     },
 
     async push(): Promise<PushResult> {

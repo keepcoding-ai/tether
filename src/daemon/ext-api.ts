@@ -51,6 +51,37 @@ export interface DaemonIo {
 }
 
 /**
+ * The extension's folder in the synced area (`api.synced`): what is written here follows the person to her other machines once
+ * she connects the sync, and is a plain local folder until then. Files travel byte for byte; two machines that change different
+ * files keep both changes, so keep one thing per file. Paths are relative to the folder and use '/'. Each name has lower-case
+ * letters, digits, `-`, `_` and `.`, does not start or end with a dot nor end in `.tmp`, and is not a name Windows reserves; any
+ * other path rejects with `code: 'invalid-path'`. Writes of one extension run in the order they were called.
+ * Never put a password, key or token here: the remote keeps every version.
+ */
+export interface DaemonSynced {
+  /** Rejects with `code: 'ENOENT'` when the file does not exist; so does `readBytes`. */
+  readText(path: string): Promise<string>
+  tryReadText(path: string): Promise<string | undefined>
+  readBytes(path: string): Promise<Uint8Array>
+  /** The entries of a folder, sorted by name; `''` is the extension's own folder. Empty when the folder does not exist. */
+  readdir(path: string): Promise<Array<{ name: string; isFile: boolean; isDirectory: boolean }>>
+  /** Whether there is a file (or a folder) at the path. */
+  exists(path: string): Promise<boolean>
+  /**
+   * Writes the whole file, creating its folders: a reader sees the old file or the new one, never half. A file that already
+   * holds these bytes is left alone, and `changed` is false.
+   */
+  write(path: string, data: string | Uint8Array): Promise<{ changed: boolean }>
+  /**
+   * Adds one line to a file that only grows (one file per machine). `line` is one complete line without its line break. A line
+   * an earlier crash cut short stays in the file, closed, above the new one: a reader skips a line it cannot parse.
+   */
+  appendLine(path: string, line: string): Promise<void>
+  /** Removes a file, or a folder with all it holds. A missing path is not an error. */
+  rm(path: string): Promise<void>
+}
+
+/**
  * The door services (agent door, door/types.ts) are part of it: `slots`, `desks`, `verbs`, `delivery`, `attention`, `objects`.
  * Only the tetherd that owns the pipe has them live; elsewhere registering works and acting rejects with `door-unavailable`.
  */
@@ -110,6 +141,8 @@ export interface TetherDaemon extends DoorApi {
   }
   /** The disk facade: the only way a daemon extension reads or writes files. */
   io: DaemonIo
+  /** The extension's folder that travels between the person's machines. */
+  synced: DaemonSynced
   /** tetherd.log, prefixed with the extension's id. */
   log(msg: string): void
   onSlot(listener: (ev: { kind: SlotEventKind; slot: SlotState }) => void): IDisposable

@@ -8,7 +8,7 @@ const BUSY = BUSY_CODES
 const PAUSES_MS = BUSY_PAUSES_MS
 
 export type AtomicFs = {
-  write(path: string, text: string, mode?: number): void
+  write(path: string, text: string | Uint8Array, mode?: number): void
   rename(from: string, to: string): void
   rm(path: string): void
   sleep(ms: number): void
@@ -21,7 +21,7 @@ export const realAtomicFs: AtomicFs = {
   sleep: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) },
 }
 
-export function writeAtomicSync(tmp: string, path: string, text: string, mode?: number, fs: AtomicFs = realAtomicFs): void {
+export function writeAtomicSync(tmp: string, path: string, text: string | Uint8Array, mode?: number, fs: AtomicFs = realAtomicFs): void {
   try {
     fs.write(tmp, text, mode)
     for (let tried = 0; ; tried++) {

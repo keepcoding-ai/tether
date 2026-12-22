@@ -25,7 +25,8 @@ import { treeValueAt } from '../../app/shared/settings-file.ts'
 import type { SlotState } from './protocol.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 import type { Executor } from '../exec/executor.ts'
-import { createExecutorIo, fsIo } from './ext-io.ts'
+import { createExecutorIo, createExecutorSyncedDisk, fsIo, fsSyncedDisk } from './ext-io.ts'
+import { createSynced, syncFolder } from './ext-synced.ts'
 import { INERT_CONTEXT, type ContextQuery } from './context-service.ts'
 import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
@@ -216,6 +217,7 @@ export class DaemonExtensionHost implements IDisposable {
   private apiFor(id: string, own: DisposableStore): TetherDaemon {
     const { home, log } = this.opts
     const io = this.opts.executor ? createExecutorIo(this.opts.executor) : fsIo
+    const disk = this.opts.executor ? createExecutorSyncedDisk(this.opts.executor) : fsSyncedDisk
     const agents = this.opts.agents ?? agentRegistry
     const removing = <T>(list: T[], item: T): IDisposable => toDisposable(() => {
       const i = list.indexOf(item)
@@ -257,6 +259,7 @@ export class DaemonExtensionHost implements IDisposable {
         list: () => [...this.profileStore.profiles()],
       },
       io,
+      synced: createSynced({ id, disk, folder: () => syncFolder(home, disk) }),
       log: (msg) => log(`[${id}] ${msg}`),
       context: this.opts.context ?? INERT_CONTEXT,
       onSlot: (l) => {

@@ -2,13 +2,32 @@
 // executor (a worker thread; the loop never waits on the disk); outside it (the CLI, the doctor, Electron main, unit tests
 // that build no host) `fsIo` does the same through node:fs/promises. Both speak the same contract, so an extension's code
 // is written once. This file must stay free of the synchronous node:fs API (the sync ratchet counts it).
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile, appendFile, access } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile, appendFile, access } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { DaemonIo } from './ext-api.ts'
 import type { Executor } from '../exec/executor.ts'
+import { retryBusy } from '../exec/atomic-write-async.ts'
 
 const missing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 let seq = 0
+
+/** What the synced folder (ext-synced.ts) needs of the disk beyond `api.io`; the extensions never get it. */
+export interface SyncedDisk extends DaemonIo {
+  readBytes(path: string): Promise<Uint8Array>
+  /** Temp + rename, creating the folders, unless the file already holds these bytes. Answers whether it wrote. */
+  writeBytes(path: string, bytes: Uint8Array): Promise<boolean>
+  /** Adds the line and its line feed at the end, creating the file and its folders; a last line cut short is closed first. */
+  appendLine(path: string, line: string): Promise<void>
+}
+
+export function createExecutorSyncedDisk(executor: Executor): SyncedDisk {
+  return {
+    ...createExecutorIo(executor),
+    readBytes: (path) => executor.run('readBytes', [path]),
+    writeBytes: (path, bytes) => executor.run('writeBytesDir', [path, bytes]),
+    appendLine: async (path, line) => { await executor.run('appendLineDir', [path, line]) },
+  }
+}
 
 /** The facade over tetherd's executor. Errors keep their errno `code` (ExecError). */
 export function createExecutorIo(executor: Executor): DaemonIo {
@@ -49,4 +68,34 @@ export const fsIo: DaemonIo = {
   stat: async (path) => { const s = await stat(path); return { size: s.size, mtimeMs: s.mtimeMs, isFile: s.isFile(), isDirectory: s.isDirectory() } },
   readdir: async (path) => (await readdir(path, { withFileTypes: true })).map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() })),
   exists: (path) => access(path).then(() => true, () => false),
+}
+
+/** `SyncedDisk` for processes without an executor. */
+export const fsSyncedDisk: SyncedDisk = {
+  ...fsIo,
+  readBytes: (path) => readFile(path),
+  writeBytes: async (path, bytes) => {
+    const there = await stat(path).catch((e) => { if (missing(e)) return undefined; throw e })
+    if (there?.size === bytes.byteLength && (await readFile(path)).equals(bytes)) return false
+    await mkdir(dirname(path), { recursive: true })
+    const tmp = `${path}.${process.pid}.${seq++}.tmp`
+    try {
+      await writeFile(tmp, bytes, { mode: 0o600 })
+      await retryBusy(() => rename(tmp, path))
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw e
+    }
+    return true
+  },
+  appendLine: async (path, line) => {
+    await mkdir(dirname(path), { recursive: true })
+    const file = await open(path, 'a+', 0o600)
+    try {
+      const { size } = await file.stat()
+      const last = Buffer.alloc(1)
+      const cut = size > 0 && (await file.read(last, 0, 1, size - 1)).bytesRead === 1 && last[0] !== 0x0a
+      await file.appendFile(`${cut ? '\n' : ''}${line}\n`, 'utf8')
+    } finally { await file.close() }
+  },
 }

@@ -7,6 +7,9 @@ import { tetherHome, userDir } from '../paths.ts'
  */
 export type StorageArea = 'sync' | 'local'
 
+/** The folder of the sync area where each extension has its own (`extensions/<id>/`); the sync engine never looks inside it. */
+export const SYNC_EXTENSIONS_DIR = 'extensions'
+
 export interface StorageRoots {
   sync: string
   local: string

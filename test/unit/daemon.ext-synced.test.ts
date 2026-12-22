@@ -1,0 +1,295 @@
+// The synced folder of an extension (api.synced): the door over both disks (the executor's operations and node's async API), and
+// the trip of its files between two homes through the real sync (engine + git) and a bare repository.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import type { DaemonSynced, TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import { createExecutorSyncedDisk, fsSyncedDisk } from '../../src/daemon/ext-io.ts'
+import { createSynced, syncFolder } from '../../src/daemon/ext-synced.ts'
+import { createSyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
+import { SyncError } from '../../src/core/sync/provider.ts'
+import { createGitProvider, type GitProviderOpts } from '../../src/core/sync/providers/git.ts'
+import { createExecutor } from '../../src/exec/executor.ts'
+
+let root: string
+let seq = 0
+before(() => { root = mkdtempSync(join(tmpdir(), 'tether-ext-synced-')) })
+after(() => { rmSync(root, { recursive: true, force: true }) })
+
+const newDir = (name: string): string => join(root, `${name}-${++seq}`)
+const refused = { code: 'invalid-path' }
+const executor = createExecutor({ mode: 'inline' })
+const disks = { executor: createExecutorSyncedDisk(executor), node: fsSyncedDisk }
+
+for (const [name, disk] of Object.entries(disks)) {
+  describe(`api.synced over the ${name} disk`, () => {
+    const door = (): { synced: DaemonSynced; own: string } => {
+      const sync = newDir('sync')
+      return { synced: createSynced({ id: 'issues', disk, folder: async () => sync }), own: join(sync, 'extensions', 'issues') }
+    }
+
+    test('a path that leaves the folder, or with a name another system cannot hold, is refused before the disk', async () => {
+      const { synced, own } = door()
+      const bad = ['', '.', '..', '../x.json', 'a/../b.json', 'a//b', '/a', 'a/', 'C:/x', 'a\\b', 'A.json', 'ação.json', 'a b', 'a:b', '.git/config', 'a/.gitattributes', 'a.', 'a.tmp', 'con', 'a/nul.json', 'com1.txt', 'a\0', 'a\n', 'x'.repeat(600)]
+      for (const path of bad) {
+        for (const op of [synced.write(path, 'x'), synced.appendLine(path, 'x'), synced.rm(path), synced.readText(path), synced.tryReadText(path), synced.readBytes(path), synced.exists(path)]) {
+          await assert.rejects(op, refused, JSON.stringify(path))
+        }
+      }
+      await assert.rejects(synced.readdir('..'), refused)
+      await assert.rejects(synced.write(undefined as unknown as string, 'x'), refused)
+      assert.equal(existsSync(own), false)
+    })
+
+    test('writes whole files, leaves the same bytes alone and leaves no temp', async () => {
+      const { synced, own } = door()
+      const path = 'registros/3f2a/registro.json'
+      assert.deepEqual(await synced.readdir(''), [])
+      assert.equal(await synced.tryReadText(path), undefined)
+      await assert.rejects(synced.readText(path), { code: 'ENOENT' })
+      await assert.rejects(synced.readBytes(path), { code: 'ENOENT' })
+      assert.deepEqual(await synced.write(path, '{"é":1}\r\n'), { changed: true })
+      const file = join(own, ...path.split('/'))
+      const { mtimeMs } = statSync(file)
+      assert.deepEqual(await synced.write(path, '{"é":1}\r\n'), { changed: false })
+      assert.equal(statSync(file).mtimeMs, mtimeMs)
+      assert.deepEqual(await synced.write(path, '{"e":1}\r\n '), { changed: true }) // the same size, other bytes
+      assert.equal(await synced.readText(path), '{"e":1}\r\n ')
+      assert.equal(await synced.exists(path), true)
+      assert.deepEqual(readdirSync(dirname(file)), ['registro.json'])
+    })
+
+    test('a write that fails leaves the old state and no temp, and does not hold the next', async () => {
+      const { synced, own } = door()
+      await synced.write('a/b.json', 'x')
+      const failed = synced.write('a', 'a folder is there')
+      const next = synced.write('c.json', 'y')
+      await assert.rejects(failed)
+      assert.deepEqual(await next, { changed: true })
+      assert.deepEqual(readdirSync(own).sort(), ['a', 'c.json'])
+    })
+
+    test('bytes come back as they went, whatever the caller does with its buffer', async () => {
+      const { synced } = door()
+      const bytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 256)
+      const writing = synced.write('anexos/a.png', bytes)
+      const sent = bytes.slice()
+      bytes.fill(0)
+      assert.deepEqual(await writing, { changed: true })
+      assert.deepEqual(await synced.readBytes('anexos/a.png'), sent)
+      assert.deepEqual(await synced.write('anexos/a.png', sent), { changed: false })
+      assert.deepEqual(await synced.write('empty', new Uint8Array()), { changed: true })
+      assert.equal((await synced.readBytes('empty')).length, 0)
+    })
+
+    test('appends complete lines in the order of the calls, and closes one a crash cut short', async () => {
+      const { synced, own } = door()
+      const path = 'atividade/m1.jsonl'
+      await Promise.all(Array.from({ length: 20 }, (_, i) => synced.appendLine(path, `{"id":${i}}`)))
+      assert.equal(await synced.readText(path), Array.from({ length: 20 }, (_, i) => `{"id":${i}}\n`).join(''))
+      writeFileSync(join(own, 'atividade', 'm1.jsonl'), '{"id":1}\n{"id"')
+      await synced.appendLine(path, '{"id":2}')
+      assert.equal(await synced.readText(path), '{"id":1}\n{"id"\n{"id":2}\n')
+      for (const line of ['', 'a\nb', 'a\n', 'a\r']) await assert.rejects(synced.appendLine(path, line), TypeError)
+    })
+
+    test('lists only what a path can name, and removes a file or a whole thing', async () => {
+      const { synced, own } = door()
+      await synced.write('b/partes/p.json', '1')
+      await synced.write('a.json', '2')
+      writeFileSync(join(own, 'a.json.1.0.tmp'), '')
+      writeFileSync(join(own, '.DS_Store'), '')
+      assert.deepEqual(await synced.readdir(''), [{ name: 'a.json', isFile: true, isDirectory: false }, { name: 'b', isFile: false, isDirectory: true }])
+      await synced.rm('a.json')
+      await synced.rm('b')
+      await synced.rm('b')
+      assert.deepEqual(await synced.readdir(''), [])
+    })
+  })
+}
+
+test('the sync folder is the one of the connection, else the default of the home', async () => {
+  const home = newDir('home')
+  mkdirSync(home)
+  const other = join(root, 'elsewhere')
+  assert.equal(await syncFolder(home, fsSyncedDisk, {}), join(home, 'sync'))
+  assert.equal(await syncFolder(home, fsSyncedDisk, { TETHER_USER_DIR: other }), join(other, 'sync'))
+  writeFileSync(join(home, 'sync.json'), JSON.stringify({ provider: 'git', url: 'u', machine: 'm', dir: other }))
+  assert.equal(await syncFolder(home, fsSyncedDisk, {}), other)
+  writeFileSync(join(home, 'sync.json'), '{')
+  assert.equal(await syncFolder(home, fsSyncedDisk, {}), join(home, 'sync'))
+})
+
+test('the host gives each extension its own folder', async () => {
+  const home = newDir('home')
+  const sync = newDir('sync')
+  mkdirSync(home)
+  writeFileSync(join(home, 'sync.json'), JSON.stringify({ dir: sync })) // never the folder of a variable left in the environment
+  const apis: TetherDaemon[] = []
+  const manifests = ['one', 'two'].map((id) => ({ id, displayName: id, hosts: ['daemon'], contributes: {} }))
+  const host = new DaemonExtensionHost({
+    home, log: () => {}, executor, catalog: manifests as never, product: { builtin: ['one', 'two'], default: [], companions: {} },
+    extensions: manifests.map((manifest) => ({ manifest, activate: (api: TetherDaemon) => { apis.push(api); return [] } })) as never,
+  })
+  host.activate()
+  assert.deepEqual(host.failed, [])
+  for (const api of apis) await api.synced.write('x.json', api.id)
+  assert.equal(readFileSync(join(sync, 'extensions', 'one', 'x.json'), 'utf8'), 'one')
+  assert.equal(readFileSync(join(sync, 'extensions', 'two', 'x.json'), 'utf8'), 'two')
+  host.dispose()
+})
+
+// ---- two homes and a bare repository -------------------------------------------------------------------------------
+
+/** Each cycle is some twenty git processes: on a loaded Windows machine they take a second each. */
+const SLOW = { timeout: 300_000 }
+
+function newRemote(): string {
+  const dir = join(root, `remote-${++seq}.git`)
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', dir])
+  return dir
+}
+
+function machine(url: string, name: string, extra: Partial<GitProviderOpts> = {}) {
+  const home = newDir(name)
+  const dir = join(home, 'sync')
+  const trashDir = join(home, 'sync-trash')
+  mkdirSync(home)
+  const provider = createGitProvider({ dir, url, trashDir, machine: name, now: () => 0, ...extra })
+  const work: Working = { profiles: [], layout: { v: 4 } as never, slots: [], settings: {}, keybindings: undefined }
+  const engine = createSyncEngine({ dir, home, provider, keys: memoryKeyStore(), ports: { read: async () => work, apply: async () => {} }, opts: { isOutside: () => false } })
+  const synced = createSynced({ id: 'issues', disk: fsSyncedDisk, folder: () => syncFolder(home, fsSyncedDisk, {}) })
+  return { dir, trashDir, provider, engine, synced, own: join(dir, 'extensions', 'issues') }
+}
+
+const remoteFiles = (remote: string): string[] =>
+  execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+
+describe('the files of an extension between two homes', () => {
+  test('a record, a jsonl and a binary arrive identical, whatever the repository carries, and a temp never goes', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    const b = machine(remote, 'b')
+    const binary = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 7 + (i >> 8)) % 256)
+    const record = 'registros/3f2a/registro.json'
+    await a.synced.write(record, '{\r\n  "v": 1\r\n}\n') // written before any sync was connected
+    await a.synced.appendLine('registros/3f2a/atividade/ma.jsonl', '{"id":"1"}')
+    await a.synced.write('registros/3f2a/anexos/x.log', binary)
+    // What a repository made from a template brings: it must neither rewrite line endings nor hold files back.
+    writeFileSync(join(a.dir, '.gitattributes'), '* text=auto eol=lf\n')
+    writeFileSync(join(a.dir, '.gitignore'), '*.log\n')
+    writeFileSync(join(a.own, 'registros', '3f2a', 'registro.json.9.9.tmp'), 'half')
+    await a.engine.connect()
+    assert.equal((await b.engine.connect()).pulled.filter((p) => p.startsWith('extensions/')).length, 3)
+    assert.ok(!remoteFiles(remote).some((f) => f.endsWith('.tmp')))
+    assert.equal(await b.synced.readText(record), '{\r\n  "v": 1\r\n}\n')
+    assert.equal(await b.synced.readText('registros/3f2a/atividade/ma.jsonl'), '{"id":"1"}\n')
+    assert.deepEqual(await b.synced.readBytes('registros/3f2a/anexos/x.log'), binary)
+    const status = await a.engine.status() // the temp still there is not a change to send
+    assert.deepEqual([status.dirty, status.ahead], [0, 0])
+  })
+
+  test('different files changed on both sides all stay, and a thing removed leaves the other side', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    const b = machine(remote, 'b')
+    const record = 'registros/3f2a/registro.json'
+    await a.synced.write(record, 'base')
+    await a.synced.appendLine('registros/3f2a/atividade/ma.jsonl', '{"id":"1"}')
+    await a.engine.connect()
+    await b.engine.connect()
+    await a.synced.write('registros/3f2a/partes/p1.json', 'from a')
+    await a.synced.appendLine('registros/3f2a/atividade/ma.jsonl', '{"id":"2"}')
+    await b.synced.write(record, 'from b')
+    await b.synced.appendLine('registros/3f2a/atividade/mb.jsonl', '{"id":"3"}')
+    await a.engine.sync()
+    assert.deepEqual((await b.engine.sync()).conflicts, [])
+    await a.engine.sync()
+    for (const m of [a, b]) {
+      assert.equal(await m.synced.readText(record), 'from b')
+      assert.equal(await m.synced.readText('registros/3f2a/partes/p1.json'), 'from a')
+      assert.equal(await m.synced.readText('registros/3f2a/atividade/ma.jsonl'), '{"id":"1"}\n{"id":"2"}\n')
+      assert.equal(await m.synced.readText('registros/3f2a/atividade/mb.jsonl'), '{"id":"3"}\n')
+    }
+    await a.synced.rm('registros/3f2a')
+    await a.engine.sync()
+    await b.engine.sync()
+    assert.deepEqual(await b.synced.readdir('registros'), [])
+  })
+
+  test('a thing removed on one side and a similar new one do not swallow the other side\'s change', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    const b = machine(remote, 'b')
+    const text = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join('')
+    await a.synced.write('registros/x/registro.json', text)
+    await a.engine.connect()
+    await b.engine.connect()
+    await a.synced.rm('registros/x')
+    await a.synced.write('registros/y/registro.json', text)
+    await a.engine.sync()
+    await b.synced.write('registros/x/registro.json', `${text}mine\n`)
+    const r = await b.engine.sync()
+    assert.deepEqual(r.conflicts, [{ path: 'extensions/issues/registros/x/registro.json', trashed: true }])
+    assert.equal(await b.synced.readText('registros/y/registro.json'), text)
+  })
+
+  test('a write between the commit and the merge survives: the cycle fails and the next one carries it', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    let late: (() => void) | undefined
+    const b = machine(remote, 'b', { guard: () => { late?.(); late = undefined; return [] } }) // runs after the add
+    await a.synced.write('r.json', 'base\n')
+    await a.engine.connect()
+    await b.engine.connect()
+    await a.synced.write('r.json', 'from a\n')
+    await a.engine.sync()
+    await b.synced.write('other.json', 'x')
+    const file = join(b.own, 'r.json')
+    late = () => writeFileSync(file, 'late\n')
+    await assert.rejects(b.engine.sync(), (e: unknown) => e instanceof SyncError && e.code === 'git')
+    assert.equal(readFileSync(file, 'utf8'), 'late\n')
+    const r = await b.engine.sync()
+    assert.deepEqual(r.conflicts, [{ path: 'extensions/issues/r.json', trashed: true }])
+    assert.equal(readFileSync(join(b.trashDir, '1970-01-01T000000.000Z', 'extensions', 'issues', 'r.json'), 'utf8'), 'late\n')
+    assert.equal(readFileSync(file, 'utf8'), 'from a\n')
+  })
+
+  test('a write while a conflict is resolved goes to the trash too; a merge left half done never commits its marks', SLOW, async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    let onConflict: (() => void) | undefined
+    const b = machine(remote, 'b', { now: () => { onConflict?.(); onConflict = undefined; return 0 } }) // asked once the merge has stopped
+    await a.synced.write('r.json', 'base\n')
+    await a.engine.connect()
+    await b.engine.connect()
+    await a.synced.write('r.json', 'from a\n')
+    await a.engine.sync()
+    await b.synced.write('r.json', 'from b\n')
+    onConflict = () => { throw new Error('died here') }
+    await assert.rejects(b.engine.sync(), /died here/)
+    const file = join(b.own, 'r.json')
+    assert.match(readFileSync(file, 'utf8'), /<<<<<<</)
+    onConflict = () => writeFileSync(file, 'later\n')
+    const r = await b.engine.sync()
+    assert.deepEqual(r.conflicts, [{ path: 'extensions/issues/r.json', trashed: true }])
+    assert.deepEqual(r.pulled, ['extensions/issues/r.json'])
+    const trashed = (folder: string): string => readFileSync(join(b.trashDir, folder, 'extensions', 'issues', 'r.json'), 'utf8')
+    assert.equal(trashed('1970-01-01T000000.000Z'), 'from b\n')
+    assert.equal(trashed('1970-01-01T000000.000Z-late'), 'later\n')
+    assert.equal(readFileSync(file, 'utf8'), 'from a\n')
+    await a.engine.sync()
+    assert.equal(await a.synced.readText('r.json'), 'from a\n')
+  })
+
+  test('the secrets guard sees an attachment that is not text', async () => {
+    const a = machine(newRemote(), 'a')
+    await a.synced.write('anexos/a.bin', Buffer.concat([Buffer.from([0xff, 0, 0xc3]), Buffer.from(`tsk1:${'A'.repeat(43)}`), Buffer.from([0xfe])]))
+    await assert.rejects(a.engine.connect(), (e: unknown) => e instanceof SyncError && e.code === 'guard' && e.message.includes('extensions/issues/anexos/a.bin'))
+  })
+})
