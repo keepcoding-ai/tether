@@ -24,12 +24,13 @@ import { parseArgs, UsageError } from './args.ts'
 import { cmdContext } from './context.ts'
 import { attach } from './attach.ts'
 import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncateStart } from './format.ts'
-import { ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
+import { agentShutdownMessage, ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
 import { agentChoices, agentRegistry, registryMotors } from '../agents/registry.ts'
 import { shownProfiles } from '../core/motor-shown.ts'
 import { cmdPause } from './pause.ts'
 import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
+import { onlyOwnSlot } from './own-slot.ts'
 import { cmdSync } from './sync.ts'
 import { cmdRemote } from './remote.ts'
 import { askerOf, cmdVerb, helpWithVerbs } from './verb.ts'
@@ -71,7 +72,8 @@ export const USAGE = `uso: tether <comando> [opções]
                                       --next (padrão) deixa para o próximo início
   daemon <status|restart|stop> [--force]
                                       gerencia o tetherd (restart/stop encerram todos os agentes; os apps
-                                      reconectam; recusado de dentro de um slot dele sem --force)
+                                      reconectam; recusado de dentro de um slot dele sem --force, e
+                                      sempre recusado a um agente)
   pause ack "<frase>"                 avisa que você está preparando a parada (pausa gentil;
                                       dentro de um painel, ou com --slot)
   pause done "<nota>"                 registra a parada, com a nota de retomada
@@ -505,6 +507,7 @@ async function cmdOpen(args: string[]): Promise<number> {
 
 /** `open --here`: the daemon's trust rules, applied by the CLI before running in this terminal. */
 async function openHere(ctx: Context, slot: SlotState, slots: SlotState[], choice: 'new' | 'resume' | undefined): Promise<number> {
+  onlyOwnSlot(ctx.home, process.env, slot.slotId)
   const meta = readSlot(ctx.home, slot.slotId)
   if (!meta) throw new Error(`slot sem metadados no disco: ${slot.slotId}`)
   if (slot.status === 'running' || slot.status === 'starting' || slot.status === 'queued') {
@@ -564,6 +567,7 @@ async function cmdStop(args: string[]): Promise<number> {
       client.close()
     }
   }
+  onlyOwnSlot(ctx.home, process.env, slot.slotId)
   daemonDown()
   const run = readRun(ctx.home, slot.slotId)
   if (!run) {
@@ -597,6 +601,7 @@ async function cmdRm(args: string[]): Promise<number> {
   const { client, slots } = await loadSlots(ctx)
   try {
     const slot = resolveSlot(slots, ref)
+    if (!client) onlyOwnSlot(ctx.home, process.env, slot.slotId)
     if (!p.flags.has('yes')) {
       if (!process.stdin.isTTY) throw new UsageError('sem terminal para confirmar: use --yes')
       const name = slot.name ? ` "${slot.name}"` : ''
@@ -723,6 +728,7 @@ async function cmdProfileSet(args: string[]): Promise<number> {
   const { client, slots } = await loadSlots(ctx)
   try {
     const slot = resolveSlot(slots, ref)
+    if (!client) onlyOwnSlot(ctx.home, process.env, slot.slotId)
     const profiles = client ? (await client.request({ t: 'profiles-list' })).profiles ?? [] : readProfiles(ctx.home).profiles
     const profile = none ? undefined : requireProfile(profiles, profileRef!)
     if (profile && profile.agent !== slot.kind) throw new UsageError(`o perfil "${profile.name}" é de ${profile.agent}, não de ${slot.kind}`)
@@ -855,6 +861,7 @@ async function cmdRename(args: string[]): Promise<number> {
   const { client, slots } = await loadSlots(ctx)
   try {
     const slot = resolveSlot(slots, ref)
+    if (!client) onlyOwnSlot(ctx.home, process.env, slot.slotId)
     if (client) {
       await client.request({ t: 'rename-slot', slotId: slot.slotId, name })
     } else {
@@ -901,8 +908,7 @@ async function cmdDaemon(args: string[]): Promise<number> {
       const client = await tryConnect(ctx)
       if (!client) { out('tetherd já está parado\n'); return 0 }
       const procs = await liveProcs(ctx)
-      await client.request({ t: 'shutdown' })
-      client.close()
+      try { await client.request({ t: 'shutdown' }) } finally { client.close() }
       out(`tetherd (pid ${client.hello.pid}) encerrando; os agentes dos slots foram parados\n${procsKeepRunning(procs)}`)
       return 0
     }
@@ -932,15 +938,17 @@ function procsKeepRunning(n: number): string {
 
 /**
  * A restart/stop asked from a terminal that the target daemon itself runs (one of its slots) would kill the
- * session asking for it: refused unless --force. Nothing to refuse when no daemon answers.
+ * session asking for it: refused unless --force, and always to an agent (tetherd refuses it too). Nothing to refuse when no daemon answers.
  */
 async function refusesSelfShutdown(ctx: Context, action: 'restart' | 'stop', force: boolean): Promise<boolean> {
-  if (force) return false
   const client = await tryConnect(ctx)
   if (!client) return false
   try {
-    const slotId = ownSlotOf((await client.request({ t: 'list' })).slots ?? [])
+    const slots = (await client.request({ t: 'list' })).slots ?? []
+    const slotId = ownSlotOf(slots)
     if (!slotId) return false
+    if (slots.find((s) => s.slotId === slotId)?.kind !== 'shell') { err(agentShutdownMessage(action, slotId)); return true }
+    if (force) return false
     err(selfShutdownMessage(action, slotId))
     return true
   } finally {

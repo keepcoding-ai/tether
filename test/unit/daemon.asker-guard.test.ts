@@ -1,0 +1,379 @@
+// #66: whoever commands is who they say they are. A connection that says in which pane it runs (the hello's `asker`) acts on that
+// pane and on the panes its agent commands, on nobody else's; it never does what is the person's; without the right key it acts on
+// none and still reads. The person's terminal, a shell pane and the app are as before. A real tetherd on a test home and pipe,
+// for-agents activated by the real extension host, fake agents that echo what reaches their stdin; the CLI runs as a real process.
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { wire } from '../../extensions/for-agents/daemon.ts'
+import { EXT_ID, manifest } from '../../extensions/for-agents/manifest.ts'
+import type { ExtensionEntry } from '../../extensions/types.ts'
+import '../../src/agents/load.ts'
+import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
+import { slotMetaPath } from '../../src/core/paths.ts'
+import { ASKER_RULES, askerClassOf, askerRefusal, type AskerIdentity } from '../../src/daemon/asker-guard.ts'
+import type { Asker } from '../../src/daemon/asker.ts'
+import { DaemonClient, DaemonError, pingDaemon, type RequestBody } from '../../src/daemon/client.ts'
+import { DoorHost } from '../../src/daemon/door/host.ts'
+import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
+import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
+import type { ObjectKind, SlotState } from '../../src/daemon/protocol.ts'
+import { restartDaemon } from '../../src/daemon/restart.ts'
+import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+
+const BIN = resolve(import.meta.dirname, '../../bin/tether.mjs')
+const ECHO = [
+  "if (process.stdin.isTTY) process.stdin.setRawMode(true)",
+  "process.stdin.on('data', (d) => process.stdout.write('IN:' + JSON.stringify(d.toString()) + '\\r\\n'))",
+  "process.stdout.write('READY\\r\\n')",
+  'setInterval(() => {}, 1000)',
+].join('\n')
+
+/** This process' environment with nothing of a tether in it (the suite may itself run inside a pane). */
+function cleanEnv(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('TETHER_')) env[k] = v
+  delete env.NODE_TEST_CONTEXT
+  return env
+}
+
+const fakeAdapter = (home: string): AgentAdapter => ({
+  name: 'soul',
+  plan: (input): LaunchPlan => ({ command: process.execPath, args: [join(home, 'echo.cjs')], cwd: input.slot.cwd, env: cleanEnv() }),
+  sessionExists: async () => 'unknown',
+  title: async (b) => b.title,
+})
+
+type Cli = { code: number; out: string; err: string }
+
+class Rig {
+  home = tempHome()
+  logs: string[] = []
+  door!: DoorHost
+  daemon!: Daemon
+  rec!: Recorder
+  fa!: ReturnType<typeof wire>['forAgents']
+  clients: DaemonClient[] = []
+
+  async up(): Promise<void> {
+    writeFileSync(join(this.home, 'echo.cjs'), ECHO)
+    const log = (m: string): void => { this.logs.push(m) }
+    const entry: ExtensionEntry<TetherDaemon> = { manifest, activate: (api) => { const w = wire(api); this.fa = w.forAgents; return w.disposables } }
+    this.door = new DoorHost({ log })
+    const host = new DaemonExtensionHost({ home: this.home, log, door: this.door, extensions: [entry], profileStore: { profiles: () => [] } })
+    host.activate()
+    this.daemon = await startDaemon({
+      home: this.home, pipe: uniquePipe(this.home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
+      adapters: { soul: fakeAdapter(this.home) }, door: this.door, onSlot: host.emitSlot, log,
+    })
+    host.emitStarted()
+    this.rec = await Recorder.connect(this.daemon.pipe)
+  }
+
+  async down(): Promise<void> {
+    for (const c of this.clients) c.close()
+    this.rec?.close()
+    await this.daemon?.close().catch(() => {})
+    await this.door?.mcp.close()
+    await removeHome(this.home)
+  }
+
+  async agent(name: string): Promise<string> {
+    const id = (await this.rec.client.request({ t: 'create', kind: 'soul', cwd: this.home, name, start: true })).slot!.slotId
+    await this.rec.client.request({ t: 'attach', slotId: id })
+    await waitUntil(async () => (await this.rec.client.request({ t: 'read-screen', slotId: id })).screen!.data.includes('READY'), 30_000, `READY in ${name}`)
+    return id
+  }
+
+  async shell(): Promise<string> {
+    return (await this.rec.client.request({ t: 'create', kind: 'shell', cwd: this.home })).slot!.slotId
+  }
+
+  /** The pane's identity, with a key issued now (the launch's own stays in the fake agent). */
+  identity(slotId: string): Asker { return { slotId, key: this.door.slotKeys.issue(slotId) } }
+
+  async as(asker?: Asker, kind: 'cli' | 'app' = 'cli'): Promise<DaemonClient> {
+    const c = await DaemonClient.open(this.daemon.pipe, kind, { home: this.home, ...(asker ? { asker } : {}) })
+    this.clients.push(c)
+    return c
+  }
+
+  async appSet(kind: ObjectKind, objectId: string, key: string, value?: unknown): Promise<void> {
+    await this.rec.client.request({ t: 'object-set', ext: EXT_ID, kind, objectId, key, ...(value === undefined ? {} : { value }) })
+    await this.fa.idle()
+  }
+
+  async state(slotId: string): Promise<SlotState | undefined> {
+    return (await this.rec.client.request({ t: 'list' })).slots!.find((s) => s.slotId === slotId)
+  }
+
+  cli(asker: Asker | undefined, ...args: string[]): Promise<Cli> {
+    const env = { ...cleanEnv(), TETHER_HOME: this.home, TETHER_PIPE: this.daemon.pipe, ...(asker ? { TETHER_SLOT_ID: asker.slotId } : {}), ...(asker?.key ? { TETHER_SLOT_KEY: asker.key } : {}) }
+    return new Promise((done) => {
+      const child = execFile(process.execPath, [BIN, ...args], { env, encoding: 'utf8', timeout: 60_000, windowsHide: true }, (_e, out, err) => done({ code: child.exitCode ?? -1, out, err }))
+    })
+  }
+}
+
+/** 'ok', or the code of the refusal. */
+const answer = (c: DaemonClient, body: RequestBody): Promise<string> => c.request(body).then(() => 'ok', (e: unknown) => { if (e instanceof DaemonError) return e.code; throw e })
+const denied = 'door-denied'
+
+/** One request of every type that acts on a pane; `input` and `typed` have no answer and are played apart. */
+const paneRequests = (slotId: string): RequestBody[] => [
+  { t: 'attach', slotId, observe: true },
+  { t: 'attach', slotId, cols: 61, rows: 17 }, // after the observing one: an observer never resizes (another rule, same code)
+  { t: 'resize', slotId, cols: 62, rows: 18 },
+  { t: 'rename-slot', slotId, name: 'tomado' },
+  { t: 'set-slot-identity', slotId, hue: 7 },
+  { t: 'seen', slotId },
+  { t: 'unseen', slotId },
+  { t: 'ronda-set', slotId, interval: '10m' },
+  { t: 'ronda-off', slotId, force: true },
+  { t: 'set-profile', slotId, profileId: null },
+  { t: 'set-profile', slotId, profileId: null, restart: true },
+  { t: 'start', slotId },
+  { t: 'restart', slotId },
+  { t: 'set-want', slotId, want: 'asleep' },
+  { t: 'stop', slotId },
+  { t: 'forget', slotId },
+]
+const NEEDS_OPEN_CLOSE = new Set(['start', 'restart', 'set-want', 'stop', 'forget'])
+const needsOpenClose = (r: RequestBody): boolean => NEEDS_OPEN_CLOSE.has(r.t) || (r.t === 'set-profile' && r.restart === true)
+
+describe('the table of the guard', () => {
+  const agent: AskerIdentity = { who: 'agent', slotId: 'a' }
+  const never = (): 'not-commanded' => 'not-commanded'
+
+  test('the pane requests played below are all of them', () => {
+    const inTable = Object.keys(ASKER_RULES).filter((t) => askerClassOf({ t })!.startsWith('pane')).sort()
+    assert.deepEqual([...new Set([...paneRequests('x').map((r) => r.t), 'input', 'typed'])].sort(), inTable)
+    for (const r of paneRequests('x')) assert.equal(askerClassOf(r), needsOpenClose(r) ? 'pane-open-close' : 'pane', r.t)
+  })
+
+  test('an unknown type, also one named as a member of every object, is refused to an agent and to an unproven pane', () => {
+    for (const t of ['nova-mensagem', 'constructor', '__proto__', 7, undefined]) {
+      assert.equal(askerRefusal(agent, { t }, never), 'unknown-type')
+      assert.equal(askerRefusal({ who: 'unproven' }, { t }, never), 'unknown-type')
+      assert.equal(askerRefusal({ who: 'person' }, { t }, never), undefined, 'the person: as today')
+    }
+  })
+
+  test('a pane request with no pane is refused; stopping the process host is the person\'s only when forced', () => {
+    assert.equal(askerRefusal(agent, { t: 'stop' }, never), 'not-commanded')
+    assert.equal(askerRefusal(agent, { t: 'stop', slotId: { a: 1 } }, never), 'not-commanded')
+    assert.equal(askerRefusal(agent, { t: 'proc-host-stop' }, never), undefined)
+    assert.equal(askerRefusal(agent, { t: 'proc-host-stop', force: true }, never), 'person-only')
+  })
+})
+
+describe('the pipe, guarded', () => {
+  const rig = new Rig()
+  let A: string, B: string, C: string, V: string, S: string
+  let me: Asker
+  let a: DaemonClient
+
+  before(async () => {
+    await rig.up()
+    A = await rig.agent('A'); B = await rig.agent('B'); C = await rig.agent('C'); V = await rig.agent('V')
+    S = await rig.shell()
+    const desk = (id: string, panes: string[]) => ({ id, name: id, kind: 'queue' as const, panes: panes.map((p) => ({ id: p, type: 'terminal' })) })
+    await rig.rec.client.request({ t: 'desk-map', map: { desks: [desk('mine', [A, C, V]), desk('hers', [B, S])], drawer: [] } })
+    const since = new Date().toISOString()
+    await rig.appSet('desk', 'mine', 'owner', { owner: A, since, givenBy: 'user' })
+    await rig.appSet('pane', V, 'owner', { owner: B, since, givenBy: 'user' }) // in A's desk, given to B: A only sees it
+    me = rig.identity(A)
+    a = await rig.as(me)
+  })
+  after(() => rig.down())
+
+  const metaOf = (id: string): string => readFileSync(slotMetaPath(rig.home, id), 'utf8')
+  /** The text reached the agent's stdin; a busy machine may hand it over in several chunks, so the echoes are joined. */
+  const typed = (id: string, text: string): boolean => [...rig.rec.text(id).matchAll(/IN:("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1]!) as string).join('').includes(text)
+  const close = async (guia: string) => {
+    const entry = rig.door.verbs.find('agents', 'close')!
+    const r = await rig.door.verbs.run(entry, { slotId: A, state: (await rig.state(A))!, via: 'cli', proven: true }, { guia, mode: 'stop' })
+    return (r.data as { error?: string } | undefined)?.error
+  }
+
+  /** Every pane request and the two notices, refused, and the pane left as it was. */
+  async function refusedOn(c: DaemonClient, pane: string, tag: string): Promise<void> {
+    const before = [await rig.state(pane), metaOf(pane)]
+    for (const r of paneRequests(pane)) assert.equal(await answer(c, r), denied, r.t)
+    c.input(pane, tag)
+    c.typed(pane, tag)
+    await c.request({ t: 'list' }) // the notices went before it on the same wire
+    const [state, meta] = [await rig.state(pane), metaOf(pane)]
+    rig.rec.client.input(pane, `pessoa ${pane}`) // the person's own keys do arrive: whatever came before them would have been echoed
+    await waitUntil(() => typed(pane, `pessoa ${pane}`), 60_000, 'the person typed')
+    assert.equal(typed(pane, tag), false, 'the keys of the refused connection never arrived')
+    const bare = (s: SlotState): unknown => ({ slotId: s.slotId, name: s.name, status: s.status, pid: s.pid, ronda: s.ronda, attention: s.attention })
+    assert.deepEqual(bare(state!), bare(before[0] as SlotState))
+    assert.equal(meta, before[1])
+  }
+
+  test("an agent on another's pane, and on one it only sees: every request refused, not a key arrives, nothing changes", async () => {
+    await refusedOn(a, B, 'intruso')
+    await refusedOn(a, V, 'vista')
+    assert.equal(await close(B), 'not-commanded', 'agents close says the same')
+    assert.equal(await close(V), 'not-commanded')
+    const message = await a.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message)
+    assert.match(message, /não é a sua.*nada foi feito.*Peça à pessoa/)
+  })
+
+  test('a wrong key and a missing key: nothing is acted on, not even its own pane; reads work', async () => {
+    for (const asker of [{ slotId: A, key: 'errada' }, { slotId: A }]) {
+      const c = await rig.as(asker)
+      for (const pane of [A, C]) for (const r of paneRequests(pane)) assert.equal(await answer(c, r), denied, r.t)
+      for (const t of ['shutdown', 'pause-cancel'] as const) assert.equal(await answer(c, { t }), denied)
+      for (const r of [{ t: 'list' }, { t: 'read-screen', slotId: B }, { t: 'ronda-get', slotId: B }, { t: 'profiles-list' }, { t: 'verb-list' }] as RequestBody[]) assert.equal(await answer(c, r), 'ok', r.t)
+    }
+    assert.equal((await rig.state(A))!.status, 'running')
+    assert.ok(!rig.logs.some((l) => l.includes(me.key!) || l.includes('errada')), 'no key in the log')
+  })
+
+  test("what is the person's is refused to an agent, and tetherd stays up", async () => {
+    const person: RequestBody[] = [
+      { t: 'shutdown' }, { t: 'debug-block', ms: 1 }, { t: 'pause-start' }, { t: 'pause-remove', slotId: A }, { t: 'pause-cancel' }, { t: 'pause-resume' }, { t: 'pause-more-answer', slotId: A, accept: true },
+      { t: 'desk-map', map: { desks: [], drawer: [] } }, { t: 'object-set', ext: EXT_ID, kind: 'pane', objectId: B, key: 'owner', value: { owner: A, since: 'x', givenBy: 'user' } },
+      { t: 'habit' }, { t: 'habits-apply', desks: {} }, { t: 'agent-opened', slotId: A, deskId: 'mine' }, { t: 'decision-hold', hold: 'h' }, { t: 'decision-release', hold: 'h' }, { t: 'proc-host-stop', force: true },
+    ]
+    for (const r of person) assert.equal(await answer(a, r), denied, r.t)
+    await sleep(300)
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+  })
+
+  test('its own pane: it types, resizes, renames, turns the ronda on; once the run ends the key proves nothing more', async () => {
+    const own = await rig.agent('own')
+    const c = await rig.as(rig.identity(own))
+    for (const r of paneRequests(own).filter((x) => !needsOpenClose(x))) assert.notEqual(await answer(c, r), denied, r.t)
+    c.input(own, 'minha')
+    await waitUntil(() => typed(own, 'minha'), 15_000, 'its own keys')
+    assert.equal((await rig.state(own))!.name, 'tomado')
+    assert.equal(await answer(c, { t: 'stop', slotId: own }), 'ok')
+    assert.equal(await answer(c, { t: 'rename-slot', slotId: own, name: 'x' }), denied, 'the key ended with the run')
+    assert.equal(await answer(c, { t: 'list' }), 'ok')
+  })
+
+  test('its own pane is never blocked by the hand rule', async () => {
+    await rig.appSet('pane', A, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
+    assert.equal(await answer(a, { t: 'rename-slot', slotId: A, name: 'A' }), 'ok')
+    await rig.appSet('pane', A, 'hand')
+  })
+
+  test('a pane it commands: two keys arrive as the agent\'s, the hand stays with it; the person typing takes it', async () => {
+    assert.equal(await answer(a, { t: 'attach', slotId: C, cols: 90, rows: 25 }), 'ok')
+    a.input(C, 'um')
+    await waitUntil(() => typed(C, 'um'), 15_000, 'the first key')
+    await rig.fa.idle()
+    a.input(C, 'dois')
+    await waitUntil(() => typed(C, 'dois'), 15_000, 'the second key')
+    a.typed(C, 'tres')
+    await a.request({ t: 'list' })
+    await rig.fa.idle()
+    assert.equal(rig.fa.store.effectiveOf(C).hand, 'owner')
+    assert.equal((JSON.parse(metaOf(C)) as { lastPersonInputAt?: string }).lastPersonInputAt, undefined, 'not noted as the person')
+
+    rig.rec.client.input(C, 'pessoa')
+    await waitUntil(() => rig.fa.store.effectiveOf(C).hand === 'user', 15_000, 'the person took it')
+    for (const r of paneRequests(C)) assert.equal(await answer(a, r), denied, r.t)
+    a.input(C, 'quatro')
+    await a.request({ t: 'list' })
+    await sleep(300)
+    assert.equal(typed(C, 'quatro'), false)
+    await rig.appSet('pane', C, 'hand')
+  })
+
+  test('open-close off: what opens or closes the process is refused, the rest works, as `agents close` says; on again, all works', async () => {
+    await rig.appSet('desk', 'mine', 'inventory', { 'open-close': false })
+    for (const r of paneRequests(C)) {
+      const got = await answer(a, r)
+      if (needsOpenClose(r)) assert.equal(got, denied, r.t)
+      else assert.notEqual(got, denied, r.t)
+    }
+    assert.equal(await close(C), 'off')
+    assert.equal((await rig.state(C))!.status, 'running')
+    await rig.appSet('desk', 'mine', 'inventory')
+    for (const r of paneRequests(C)) assert.notEqual(await answer(a, r), denied, r.t)
+    assert.equal(await rig.state(C), undefined, 'forgotten by its commander')
+  })
+
+  test('with no extension that gives panes to agents, only its own pane', async () => {
+    const bare = new DoorHost({ log: () => {} })
+    assert.equal(bare.actOn(A, C, 'use'), 'not-commanded')
+  })
+
+  test('no asker, a pane of another tether, a shell pane and the app: as before', async () => {
+    const T = await rig.agent('T')
+    const connections: [string, DaemonClient][] = [
+      ['no asker', await rig.as()], ['unknown slot', await rig.as({ slotId: 'deadbeef', key: 'x' })], ['shell pane', await rig.as(rig.identity(S))], ['app', await rig.as(undefined, 'app')],
+    ]
+    for (const [who, c] of connections) {
+      assert.equal(await answer(c, { t: 'rename-slot', slotId: T, name: who }), 'ok', who)
+      assert.equal((await rig.state(T))!.name, who)
+      assert.equal(await answer(c, { t: 'attach', slotId: T, cols: 80, rows: 24 }), 'ok', who)
+      c.input(T, who)
+      await waitUntil(() => typed(T, who), 15_000, `${who} typed`)
+      assert.equal(await answer(c, { t: 'pause-cancel' }), await answer(rig.rec.client, { t: 'pause-cancel' }), who)
+    }
+    assert.ok((JSON.parse(metaOf(T)) as { lastPersonInputAt?: string }).lastPersonInputAt, 'noted as the person')
+    const wrong = await rig.as({ slotId: S, key: 'errada' })
+    assert.equal(await answer(wrong, { t: 'rename-slot', slotId: T, name: 'x' }), denied, 'a shell pane has to prove itself too')
+  })
+
+  test('a pane forgotten after the hello becomes unproven, never the person', async () => {
+    const gone = await rig.agent('gone')
+    const c = await rig.as(rig.identity(gone))
+    await rig.rec.client.request({ t: 'forget', slotId: gone })
+    for (const r of [{ t: 'rename-slot', slotId: B, name: 'x' }, { t: 'shutdown' }] as RequestBody[]) assert.equal(await answer(c, r), denied)
+    assert.equal(await answer(c, { t: 'list' }), 'ok')
+  })
+
+  test('a malformed asker is refused at the hello', async () => {
+    for (const asker of [{ slotId: '' }, { slotId: 5 }, 'x', { slotId: A, key: 1 }]) await assert.rejects(rig.as(asker as never), (e: unknown) => e instanceof DaemonError && e.code === 'bad-request')
+  })
+
+  test('the CLI in a pane: refused on another, works on its own', async () => {
+    for (const args of [['stop', B], ['rm', B, '--yes'], ['rename', B, 'x'], ['open', B], ['profile', 'set', B, '--none', '--now'], ['patrol', '--off', '--force', '--slot', B]]) {
+      const r = await rig.cli(me, ...args)
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}${r.err}`)
+      assert.match(r.err, /não é a sua/, args.join(' '))
+    }
+    assert.equal((await rig.state(B))!.status, 'running')
+    const mine = await rig.cli(me, 'rename', A, 'eu')
+    assert.equal(mine.code, 0, mine.err)
+    assert.equal((await rig.state(A))!.name, 'eu')
+  })
+
+  test('daemon stop|restart from an agent, forced or not: refused without offering --force; restartDaemon stops at the refusal', async () => {
+    for (const args of [['stop'], ['stop', '--force'], ['restart'], ['restart', '--force']]) {
+      const r = await rig.cli(me, 'daemon', ...args)
+      assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}${r.err}`)
+      assert.match(r.err, /recusado.*todos os agentes/)
+      assert.doesNotMatch(r.err, /--force/)
+    }
+    const env = { ...cleanEnv(), TETHER_SLOT_ID: me.slotId, TETHER_SLOT_KEY: me.key! }
+    await assert.rejects(restartDaemon({ home: rig.home, pipe: rig.daemon.pipe, env, stopTimeoutMs: 2_000 }), (e: unknown) => e instanceof DaemonError && e.code === denied)
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+  })
+})
+
+describe('daemon stop from a shell pane', () => {
+  const rig = new Rig()
+  before(() => rig.up())
+  after(() => rig.down())
+
+  test('refused with the way out, and done with --force, as before', async () => {
+    const shell = rig.identity(await rig.shell())
+    const no = await rig.cli(shell, 'daemon', 'stop')
+    assert.equal(no.code, 1)
+    assert.match(no.err, /--force/)
+    const yes = await rig.cli(shell, 'daemon', 'stop', '--force')
+    assert.equal(yes.code, 0, yes.err)
+    await waitUntil(async () => (await pingDaemon(rig.daemon.pipe, rig.home)) === undefined, 20_000, 'tetherd down')
+    assert.ok(existsSync(rig.home))
+  })
+})

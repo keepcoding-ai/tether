@@ -1,14 +1,16 @@
 // What the core asks this extension when it places a pane an agent opens (`DoorDesks.placeForAgent`): the desks the agent commands,
-// the last one it opened something in, and whether a desk lets an agent open panes. The map and the rule are the core's; the
+// the last one it opened something in, whether a desk lets an agent open panes, and whether the agent may act on a pane (the pipe's guard). The map and the rule are the core's; the
 // ownership and the inventory are this extension's, so the core is handed these answers, never the stores.
 // Also the person's "Retomar" of an agent desk (`resume-panes`): the renderer cannot start a slot, so it asks here.
 import type { DoorAgentDesks, DoorObjects, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { capabilityOn, OBJECT_KEYS, type Inventory } from '../rules.ts'
 import { RESUME_PANES_REQUEST, type ResumePanesArgs } from '../sleep-names.ts'
+import type { WriteGate } from './guard.ts'
 import type { OwnershipStore } from './ownership.ts'
+import { capOn } from './verbs/common.ts'
 
-export function agentDesks(store: Pick<OwnershipStore, 'ownedDesks'>, objects: DoorObjects): DoorAgentDesks {
+export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: WriteGate): DoorAgentDesks {
   return {
     // The desks given to the agent that is still alive (an effort's desk is given to its owner for real, so it is here too).
     commands: (slotId) => store.ownedDesks().filter(([, o]) => o.owner === slotId && !o.ended).map(([id]) => id),
@@ -16,6 +18,8 @@ export function agentDesks(store: Pick<OwnershipStore, 'ownedDesks'>, objects: D
     lastUsed: (slotId) => objects.get<string>('pane', slotId, OBJECT_KEYS.lastDesk),
     opened: (slotId, deskId) => { objects.set('pane', slotId, OBJECT_KEYS.lastDesk, deskId).catch(() => {}) },
     mayOpen: (deskId) => capabilityOn('open-close', objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)),
+    // The person's typing silence is the gate's rule for a raw write of the door; here only who commands and who has the hand count.
+    actOn: (slotId, paneId, act) => gate.check(paneId, slotId, { presence: false }) ?? (act === 'open-close' && !capOn({ store }, 'open-close', paneId) ? 'off' : 'ok'),
   }
 }
 

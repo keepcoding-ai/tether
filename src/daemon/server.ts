@@ -78,6 +78,8 @@ import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from 
 import { DoorHost } from './door/host.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
+import { parseAsker, type Asker } from './asker.ts'
+import { askerRefusal, askerRefusalMessage, type AskerIdentity } from './asker-guard.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The largest page of a `context` batch. */
@@ -492,6 +494,10 @@ interface Client {
   challenge?: { client: string; daemon: string }
   /** Close the connection once the reply in flight is written (a refused hello). */
   closeAfterReply?: true
+  /** From the hello: the pane of this tetherd the client runs in. Only then is the connection guarded (asker-guard.ts). */
+  asker?: Asker
+  /** A dropped keystroke of a guarded connection was logged: once is enough. */
+  dropLogged?: true
   /** Drops the connection when the hello does not come (cleared by it). */
   helloTimer?: NodeJS.Timeout
 }
@@ -2539,6 +2545,9 @@ class DaemonImpl implements Daemon {
       return
     }
     if (client.kind === 'remote' && !this.withinRemoteReach(client, msg)) return
+    const asker = client.asker ? this.identityOf(client.asker) : undefined
+    if (client.asker && asker && !this.withinAskerReach(client, client.asker, asker, msg)) return
+    const byAgent = asker?.who === 'agent'
     if (msg.t === 'input') {
       const arrive = msg.probe ? stamp() : 0 // line received: the first daemon stamp
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
@@ -2546,8 +2555,8 @@ class DaemonImpl implements Daemon {
         // Keys from afar are the person's (origin `user`, like the app's); the slot's state says when they last came.
         const afar = client.kind === 'remote'
         if (afar) { slot.afarTypedAt = Date.now(); this.afarBurstAdd(slot, Buffer.byteLength(msg.data, 'utf8'), slot.afarTypedAt) }
-        this.notePersonInput(slot)
-        this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
+        if (!byAgent) this.notePersonInput(slot)
+        this.typeInto(slot, msg.data, msg.probe, arrive, byAgent ? 'agent' : 'user')
         if (afar) this.afarTyped(slot)
       }
       return
@@ -2556,10 +2565,10 @@ class DaemonImpl implements Daemon {
       // Already written to the pane in the host by a direct client: only the attention hears it, the PTY is not touched.
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
       if (slot && typeof msg.data === 'string') {
-        this.notePersonInput(slot)
+        if (!byAgent) this.notePersonInput(slot)
         this.noteSubmission(slot, msg.data)
         if (slot.attention.input(msg.data)) this.broadcastState(slot)
-        this.door.input(slot.meta.slotId, msg.data, 'user')
+        this.door.input(slot.meta.slotId, msg.data, byAgent ? 'agent' : 'user')
       }
       return
     }
@@ -2576,6 +2585,28 @@ class DaemonImpl implements Daemon {
     }
     this.send(client, reply)
     if (client.closeAfterReply) client.socket.end()
+  }
+
+  /**
+   * Who a connection with an `asker` is now: the key is checked every time (its run may have ended since the hello). A shell pane
+   * is the person's own terminal. A pane forgotten since the hello proves nothing: it never becomes the person.
+   */
+  private identityOf(asker: Asker): AskerIdentity {
+    const slot = this.slotMap.get(asker.slotId)
+    if (!slot || this.door.proves?.(asker.slotId, asker.key) !== true) return { who: 'unproven' }
+    return slot.meta.agent === 'shell' ? { who: 'person' } : { who: 'agent', slotId: asker.slotId }
+  }
+
+  /** The one guard of what a pane asks through the pipe: a refusal answers `door-denied` to a request and drops a keystroke. Logs the type and the slot alone. */
+  private withinAskerReach(client: Client, asker: Asker, who: AskerIdentity, msg: Partial<ClientMessage>): boolean {
+    const why = askerRefusal(who, msg as Record<string, unknown>, (slotId, paneId, act) => this.door.actOn?.(slotId, paneId, act) ?? 'not-commanded')
+    if (!why) return true
+    const id = (msg as { id?: unknown }).id
+    const answered = typeof id === 'number'
+    if (answered || !client.dropLogged) this.log(`slot ${asker.slotId}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
+    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why) })
+    else client.dropLogged = true
+    return false
   }
 
   /**
@@ -2647,6 +2678,16 @@ class DaemonImpl implements Daemon {
           // The portal's label needs the portal's credential (M-5): without it the connection is a plain cli.
           client.kind = req.client === 'remote' && !isPortalCredential(this.home, req.cred) ? 'cli' : req.client
           if (req.client === 'remote' && client.kind !== 'remote') this.log('client: a hello as remote without the portal credential; treated as cli')
+        }
+        if (req.asker !== undefined) {
+          const asker = parseAsker(req.asker)
+          if (!asker) {
+            client.closeAfterReply = true
+            throw new RequestError('bad-request', 'identidade do painel inválida')
+          }
+          await this.door.keysReady?.()
+          // A pane of another tether (its environment names a slot unknown here) is the person's client, as one with no asker.
+          if (this.slotMap.has(asker.slotId)) client.asker = asker
         }
         if (req.direct === true) client.direct = true
         client.greeted = true

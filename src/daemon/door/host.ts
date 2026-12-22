@@ -7,6 +7,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { SlotState } from '../protocol.ts'
+import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
 import { DeliveryService } from './delivery.ts'
@@ -166,6 +167,12 @@ export class DoorHost implements DoorSeams {
     const agentSlot = asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
+
+  keysReady(): Promise<void> { return this.slotKeys.ready }
+
+  proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }
+
+  actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.desks.actOn(slotId, paneId, act) }
 
   noteHabit(deskId: string, what: { folder?: string; profileId?: string }): void { this.desks.noteHabit(deskId, what) }
 

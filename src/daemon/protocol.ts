@@ -316,8 +316,11 @@ export type Request =
    * `client: 'remote'` is the remote portal (tether-remoted): it counts as `remote` only with `cred`, the credential the
    * `remote` extension handed that portal process on its stdin (64 hex, compared in constant time; see handshake.ts).
    * Without the right one the connection is treated as `cli`. The reply's `hello.client` says which kind was granted.
+   *
+   * `asker`: the pane the client runs in (TETHER_SLOT_ID, TETHER_SLOT_KEY), sent by the CLI. A connection with one is limited
+   * to what that pane may do (asker-guard.ts): refusals answer `door-denied`. A wrong key does not refuse the hello.
    */
-  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string }
+  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } }
   | { t: 'list'; id: number }
   /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
   | { t: 'sessions-summary'; id: number }

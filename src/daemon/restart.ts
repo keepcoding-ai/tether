@@ -3,6 +3,7 @@
 // notice the close and reconnect on their own (the Electron app also reloads its renderer).
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ENV_SLOT } from '../agents/types.ts'
+import { askerFrom } from './asker.ts'
 import { DaemonClient, pingDaemon, type Hello, type SpawnOptions } from './client.ts'
 import { KILL_WAIT_CAP_MS } from './protocol.ts'
 
@@ -24,10 +25,13 @@ export interface RestartOptions extends SpawnOptions {
 }
 
 export async function restartDaemon(opts: RestartOptions): Promise<RestartResult> {
+  const asker = askerFrom(opts.env ?? process.env)
+  const who = asker ? { asker } : {}
   const previous = await pingDaemon(opts.pipe, opts.home)
   if (previous) {
     // `legacy`: a tetherd older than this code (protocol 1) is exactly what a restart after an upgrade replaces.
-    const client = await DaemonClient.open(opts.pipe, 'cli', { home: opts.home, legacy: true })
+    const client = await DaemonClient.open(opts.pipe, 'cli', { home: opts.home, legacy: true, ...who })
+    // A refusal (an agent's pane asked) rejects here: nothing below runs.
     try { await client.request({ t: 'shutdown' }) } finally { client.close() }
     const stopTimeoutMs = opts.stopTimeoutMs ?? STOP_TIMEOUT_MS
     const deadline = Date.now() + stopTimeoutMs
@@ -37,7 +41,7 @@ export async function restartDaemon(opts: RestartOptions): Promise<RestartResult
     }
   }
   // An app watching the pipe may start the new daemon first; connect() then simply joins it (the pipe is the lock).
-  const client = await DaemonClient.connect({ ...opts, client: 'cli', startTimeoutMs: opts.startTimeoutMs ?? 15_000 })
+  const client = await DaemonClient.connect({ ...opts, ...who, client: 'cli', startTimeoutMs: opts.startTimeoutMs ?? 15_000 })
   const current = client.hello
   client.close()
   return { previous, current }
@@ -52,6 +56,15 @@ export function ownSlotOf(slots: ReadonlyArray<{ slotId: string }>, env: NodeJS.
   const slotId = env[ENV_SLOT]?.trim()
   if (!slotId) return undefined
   return slots.some((s) => s.slotId === slotId) ? slotId : undefined
+}
+
+/** Why the shutdown is refused to an agent, whatever the flags: it would stop everyone's panes. */
+export function agentShutdownMessage(action: 'restart' | 'stop', slotId: string): string {
+  const verb = action === 'restart' ? 'reiniciar' : 'parar'
+  return `recusado: este terminal é do agente do slot ${slotId.slice(0, 8)}, e ${verb} o tetherd encerraria todos os agentes, não só este.
+`
+    + `  Só a pessoa faz isso; nada foi feito. Peça a ela que use o app ou um terminal dela.
+`
 }
 
 /** Why the shutdown is refused, for the person reading the terminal. */
