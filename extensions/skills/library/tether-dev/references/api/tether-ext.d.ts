@@ -3561,7 +3561,7 @@ export type ErrorCode =
   | 'pause-active'      // pause-start refused: a batch is already pausing/paused/resuming
   | 'no-pause'          // the request needs an active batch and there is none
   | 'ronda-criterion'   // ronda-off refused: the ronda has a stop criterion (message = the stimulus); resend with force
-  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one); message = why
+  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one, a remote soul); message = why
   | 'agent-unavailable' // the slot's agent is not registered (its extension is off or gone); the slot is kept
   | 'unknown-proc'      // no background process by that name
   | 'proc-running'      // proc-start of a name that runs (the message says who started it)
@@ -4467,7 +4467,7 @@ export interface AgentContribution {
   /**
    * The CLI takes channel messages from an MCP server (Claude Code: `notifications/claude/channel`): the args that turn them
    * on for the server named `server`. Only with `mcp.http`: the daemon's ronda channel (src/daemon/ronda-channel.ts) is an
-   * HTTP server. Absent = the agent has no channel and the ronda is unavailable to it.
+   * HTTP server. Absent (and no `rondaPlan`) = the ronda is unavailable to the agent.
    */
   channel?: (server: string) => string[]
   /**
@@ -4479,7 +4479,7 @@ export interface AgentContribution {
    * The plan with the agent door's channel turned on, for a CLI whose channel flag cannot simply go first or depends on the
    * rest of the command line (soul: its plan may start with the script node runs, and `--channels` is refused next to a remote
    * host). Undefined: this launch takes no channel. Without the ronda it wins over `channel`/`channels` for the door's channel;
-   * the ronda's channel still needs `channel`.
+   * the ronda's channel needs `channel`, or `rondaPlan` next to this.
    */
   channelPlan?: (plan: LaunchPlan, servers: readonly string[]) => LaunchPlan | undefined
   /**
