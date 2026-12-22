@@ -2,7 +2,7 @@
 // their order, the header's line, the properties and every text. Documents come from the daemon's own rules (issues-screen-fixture).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
+import { askQuestion, deliver, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
   firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
@@ -207,12 +207,39 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(done.count, 0)
   })
 
+  test('counts beside the titles drop to 0 while the issue is paused, and stay when open', () => {
+    const scene = new Scene('M\n  a')
+    scene.ask('Qual escala?')
+    const doc = scene.document()
+    const counts = (d: IssueDocument): Array<number | undefined> => layoutOf(d).sections.filter((x) => x.key === 'needs' || x.key === 'deliv').map((x) => x.count)
+    assert.equal(counts(doc)[0], 1)
+    for (const kind of ['suspended', 'hibernated'] as const) {
+      const paused: IssueDocument = { ...doc, summary: { ...doc.summary, pause: { kind, by: 'x', byName: 'X', at: doc.summary.updated } } }
+      assert.deepEqual(counts(paused).filter((n) => n !== 0), [], kind)
+    }
+  })
+
   test('a question row carries its why, so the person reads why it is asked', () => {
     const scene = new Scene('a')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', why: 'a obra muda com ela' }, s))
     const q = scene.document().questions[0]!
     const row = questionRow(q)
     assert.equal(row.kind === 'question' ? row.why : undefined, 'a obra muda com ela')
+  })
+
+  test('a waiting delivery names its file while the file is an attachment of the issue; not waiting, or the file gone, it names none', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    scene.act((d, s) => deliver(d, { text: 'O menu', how: 'abra', file: 'menu.png' }, s))
+    scene.act((d, s) => deliver(d, { text: 'O submenu', how: 'abra', file: 'velho.png' }, s))
+    scene.act((d, s) => deliver(d, { text: 'Sem arquivo', how: 'abra' }, s))
+    const [one, two, three] = scene.items.deliverables.map((d) => rowOf(scene.document(), d.id))
+    assert.ok(one?.kind === 'deliverable' && two?.kind === 'deliverable' && three?.kind === 'deliverable')
+    assert.deepEqual([one.file, two.file, three.file], ['menu.png', undefined, undefined])
+    scene.attachments = []
+    const left = rowOf(scene.document(), scene.items.deliverables[0]!.id)
+    assert.ok(left?.kind === 'deliverable')
+    assert.equal(left.file, undefined, 'taken out of the issue')
   })
 
   test('a returned deliverable says its note without a doubled stop; one not waiting keeps its way to check in the tooltip', () => {
@@ -228,6 +255,21 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(next.tip, 'Como conferir: olhe')
     assert.equal(next.how, undefined)
     assert.equal(next.word, 'a fazer')
+  })
+
+  test('a redelivered one says who asked for the redo: "Você pediu: <nota>" for the person, the name for an agent', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.deliverables({ text: 'A', how: 'olhe' })
+    scene.deliver('d3')
+    const doc = scene.document()
+    const d = doc.deliverables.find((x) => x.id === 'd3')!
+    Object.assign(d, { round: 2, note: 'falta a guia estreita', decidedBy: PERSON.id })
+    const said = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.note : undefined }
+    const round = (): string | undefined => { const r = rowOf(doc, 'd3'); return r?.kind === 'deliverable' ? r.round : undefined }
+    assert.equal(said(), 'Você pediu: falta a guia estreita')
+    assert.equal(round(), '2ª vez')
+    Object.assign(d, { decidedBy: 'a9', decidedByName: 'Rita' })
+    assert.equal(said(), 'Rita pediu: falta a guia estreita')
   })
 
   test('deliverables: waiting, coming, returned, approved folded; the summary and the aside', () => {

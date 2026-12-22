@@ -9,9 +9,11 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
-import { AttachSection } from './attachments.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { AttachSection, trackFileDrag } from './attachments.ts'
+import { openIssueFolder, type IssueFolder } from './issue-folder.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
-import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
+import { blockTakerOf, DESCRIPTION_KEY, descTakerOf, editorKey, isField, opensBorn, scrollsBorn } from './block-rules.ts'
 import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
@@ -23,20 +25,25 @@ import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { issueNo, issueSpoken } from '../words.ts'
+import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
-import { personMark, PropBar } from './prop-bar.ts'
-import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
+import { agentMark, personMark, PropBar } from './prop-bar.ts'
+import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
+import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
+import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
+import type { NewsMemory } from './news-memory.ts'
+import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import { VisionSection } from './vision-section.ts'
 import { askDraftText, takerOf } from './vision-edit-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
-import { headCount, propText as workflowProp } from './wf-rules.ts'
+import { headCount, propText as workflowProp, wfTakerOf } from './wf-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -46,6 +53,8 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
+  /** Puts an issue in an own pad ("Pôr na prancheta ▸"): `can` says whether there is a focused panel / active desk to put it in. */
+  ownPads?: { can(kind: 'panel' | 'desk'): boolean; put(kind: 'panel' | 'desk', issue: string): void }
   client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
@@ -60,6 +69,10 @@ export interface IssueHost {
    * It comes forward with the quote in its box. Undefined: there is none.
    */
   channelInSight?(channel: string, quote: OutsideQuote, from: string): boolean | undefined
+  /** Opens the channel's panel at the right of the pane `from` (which stays in sight); when the channel already has its panel, goes to it. */
+  openChannelBeside?(channel: string, from: string): void
+  /** Whether the channel's own panel is in sight now, on the desk the person is at (beside the issue); absent: never. */
+  channelBeside?(channel: string): boolean
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
   bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; /** The rows a pinned submenu opens, read at the press (ActionBarOptions.groupRows). */ groupRows?(id: string): readonly ActMenuEntry[] | undefined; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuEntry[]): void }): IssueBar
   /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
@@ -89,8 +102,10 @@ export interface IssueHost {
   markdown(onPress?: () => void): Promise<MarkdownReader>
   /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
   editors?: { slot: EditorSlot; factory: EditorFactory }
+  /** Holds the shown web surfaces still under a modal window (the window "Pasta da issue"), until disposed. */
+  freeze?(): { dispose(): void }
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
-  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
+  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string, how: LinkHow): void; mac?: boolean; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
   headMenu?(x: number, y: number, rows: readonly ActMenuEntry[]): void
   /** The app's "Mover…" of a pane (`ui.panes.move`); absent, the menu has no such row. */
@@ -99,12 +114,20 @@ export interface IssueHost {
   chip?(id: string, name: string): HTMLElement
   /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
   chipKey?(id: string, name: string): string
+  /** What the names drawn as plain text (the history) need to lead to the agent's tab; absent: they stay text. */
+  agentLinks?: AgentLinkDeps
+  /** Told when an agent's pane appeared, was renamed, went to sleep or ended (by slot id): the badges drawn for it are redone. */
+  agentChanged?(listener: (slot: string) => void): IDisposable
   /** The tab's chip stands for another view now (the flip was used, or stopped being offered). */
   chipChanged?(paneId: string): void
   /** The issues with this tag: the pad "Issues" filtered by it. */
   openTag?(tag: string): void
   /** Which issues have the properties bar open (prop-memory.ts); absent, this tab's own memory. */
   props?: PropMemory
+  /** What the person has seen of each issue (news-memory.ts); absent: no news marks. */
+  news?: NewsMemory
+  /** The channels' marks (their unread count and what is to the person) and when they move. */
+  channelMarks?: { marksOf(channel: string): EmbedMarks; onDidChange(listener: () => void): IDisposable }
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -198,6 +221,8 @@ export class IssuePane {
   private deskWatched: string | undefined
   private deskWord = ''
   private deskWatching: IDisposable | undefined
+  /** The agents whose badge this screen has drawn: only their changes redo it. */
+  private readonly badged = new Set<string>()
   /** The issue the pause waits for and the hearing of its closing (only while the pause waits for one and cannot return yet). */
   private backWatched: string | undefined
   private backWatching: IDisposable | undefined
@@ -223,6 +248,8 @@ export class IssuePane {
   private chost: HTMLElement | undefined
   private embed: EmbeddedChannel | undefined
   private embedFor: string | undefined
+  /** The Esc now held down closed what was over the conversation: its repeats are not the channel's. */
+  private escTook = false
   /** The issue's scroll position while the channel's view is in front. */
   private scrollKept: number | undefined
   private readonly flip = make('span', 'is-flip')
@@ -252,6 +279,12 @@ export class IssuePane {
   private copied: ReturnType<typeof setTimeout> | undefined
   private readonly strip = make('div', 'is-strip')
   private readonly desc = make('div', 'is-desc')
+  /**
+   * Where the description sits: in the issue's view, in its place under the header (both boxes are only `display: contents`); over the
+   * channel, the box opens on top of the speeches, under the header, with the properties' table moved into it above the description.
+   */
+  private readonly over = make('div', 'is-hov')
+  private readonly overBox = make('div', 'is-hov-b')
   private readonly secs = make('div', 'is-secs')
   private reader: MarkdownReader | undefined
   private readerAsked = false
@@ -260,12 +293,22 @@ export class IssuePane {
   private sections: Sections | undefined
   private vision: VisionSection | undefined
   private blocks: Blocks | undefined
+  /** The box under the header of the texts whose item left the issue while she wrote (a block's and a field's); only while there is one. */
+  private goneBox: HTMLElement | undefined
   private attach: AttachSection | undefined
+  /** The window "Pasta da issue", while it is open. */
+  private folderWin: IssueFolder | undefined
   private attachDrawn: IssueDocument['attachments']
   /** The workflow's section (made the first time the issue has rules or the person writes them) and its gestures. */
   private wf: WorkflowSection | undefined
   private wfActs: WorkflowActs | undefined
   private descEdit: Edit | undefined
+  /** The description as the issue last had it while she writes it: a new one may be somebody else's (`checkDescription`). */
+  private descSeen = ''
+  /** The summary's `updated` her own last save of the description left: the event of it is hers. */
+  private descMine: string | undefined
+  /** A look at the description waits for her save on its way. */
+  private descWait = false
   private acts: Acts | undefined
   private bar: IssueBar | undefined
   private titleRow: HTMLElement | undefined
@@ -306,9 +349,13 @@ export class IssuePane {
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
     this.desc.hidden = true
+    this.overBox.append(this.desc)
+    this.over.append(this.overBox)
     this.head.hidden = true
     this.secs.hidden = true
-    this.element.append(this.notice, this.head, this.strip, this.desc, this.actv, this.miss, this.secs)
+    this.element.append(this.notice, this.head, this.strip, this.over, this.actv, this.miss, this.secs)
+    // Esc over the channel closes what opened on top of the speeches (the properties' table and the description), both at once.
+    this.element.addEventListener('keydown', (e) => { this.onKey(e) })
   }
 
   init(p: GroupPanelPartInitParameters): void {
@@ -329,11 +376,13 @@ export class IssuePane {
       channelMenu: (x, y) => { this.acts?.channelMenu(x, y) },
       goSection: (section) => { this.goSection(section) },
       goTag: (tag) => { this.host.openTag?.(tag) },
-      toggled: (open) => { this.memory.set(propKey(this.issueId, this.view === 'channel'), open) },
+      toggled: (open) => { this.memory.set(propKey(this.issueId, this.view === 'channel'), open); this.paintOver() },
       now: () => this.host.now(),
     }, this.memory.isOpen(propKey(this.issueId, false)))
     this.head.insertBefore(this.propBar.bar, this.pnote)
     this.head.insertBefore(this.propBar.table, this.pnote)
+    // The description too: open when the person left it open in this issue's view (the header's first paint closes it when there is none).
+    if (this.memory.isOpen(descKey(this.issueId, false))) { this.descOpen = true; this.desc.hidden = false; this.paintSign() }
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
@@ -349,15 +398,21 @@ export class IssuePane {
       showAgent: (id) => { this.host.showAgent?.(id) },
       copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
       goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
+      besideChannel: () => {
+        const room = this.flipRoom, from = this.api?.id
+        const open = this.host.openChannelBeside
+        return room && from && open && this.view !== 'channel' ? () => { open.call(this.host, room.id, from) } : undefined
+      },
       say: (text) => { this.host.say(text) },
       visible: () => this.visible,
       focusPane: () => { this.element.focus({ preventScroll: true }) },
       headNote: (text) => { this.paintHeadNote(text) },
+      boxOfGone: () => this.boxOfGone(),
       changed: () => { this.paintBusy() },
       ended: () => { this.settleForm() },
       openActivity: () => { this.toggleActivity(true) },
       itemRows: (id) => { const file = attachmentName(id); return file !== undefined ? this.attach?.rowsOf(file) ?? [] : this.blocks?.menuRows(id) ?? [] },
-      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
+      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() }, openFolderWindow: () => { this.openFolderWindow() } } : {}),
       workflowRows: () => this.wfActs?.issueRows() ?? [],
       editVision: (topic) => { this.sections?.editVision(topic) },
     })
@@ -378,15 +433,19 @@ export class IssuePane {
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
-      onRow: (row) => { this.blocks?.decorate(row) },
+      onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
-        onRow: (row) => { this.blocks?.decorate(row) },
-        folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
+        onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
+        folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
       }),
-      folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
+      folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, onShown: () => { this.seeShown() }, visible: this.visible,
+      // A waiting delivery's file opens as its row in "Anexos" opens it.
+      ...(this.host.files ? { file: { mac: this.host.files.mac === true, open: (name: string, how: LinkHow) => { void this.attach?.open(name, how) } } } : {}),
+      // The workflow and the attachments go under "Suas tarefas": its column on a wide tab, after it on a narrow one.
+      side: () => [this.wf?.element, this.attach?.element],
     })
     acts.attach(this.sections)
     const paneId = p.api.id
@@ -411,6 +470,15 @@ export class IssuePane {
       if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
       const sign = t.closest('.is-bs')
       if (sign) { const id = (sign.closest('[data-id]') as HTMLElement | null)?.dataset.id ?? (sign.closest('[data-key]') as HTMLElement | null)?.dataset.key; if (id) this.blocks?.toggle(id); return }
+      // "Fechar" on a text whose item is gone (an attachment's is its list's).
+      if (t.closest('.is-left') && t.closest('.is-blk-shut')) {
+        const field = t.closest('.is-fl')
+        if (field) field.remove()
+        else this.blocks?.dismiss(t)
+        if (this.goneBox && this.goneBox.firstElementChild === null) { this.goneBox.remove(); this.goneBox = undefined }
+        this.element.focus({ preventScroll: true })
+        return
+      }
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
@@ -424,6 +492,12 @@ export class IssuePane {
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
     this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    const newsHeard = this.host.news?.onDidChange((issue) => { if (issue === this.issueId) { this.paintFlip(); this.repaintNews() } })
+    if (newsHeard) this.subs.push(newsHeard)
+    const marksHeard = this.host.channelMarks?.onDidChange(() => { this.paintFlip() })
+    if (marksHeard) this.subs.push(marksHeard)
+    const heard = this.host.agentChanged?.((slot) => { this.onAgentChanged(slot) })
+    if (heard) this.subs.push(heard)
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
     if (vis) this.subs.push(vis)
     this.title.textContent = paneTitle(this.api.title)
@@ -443,6 +517,7 @@ export class IssuePane {
     this.ref?.dispose()
     this.blocks?.dispose()
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
+    this.folderWin?.close()
     this.attach?.dispose()
     this.wf?.dispose()
     this.sections?.dispose()
@@ -453,15 +528,28 @@ export class IssuePane {
     this.element.remove()
   }
 
-  /** A link named an item: open the way to it, scroll, flash. Out of sight (or before the reading) it only marks it for later. */
+  /**
+   * A link named an item (a citation, an agent's quiet link, any link the core follows): open the way to it, scroll, flash. A link never
+   * turns the tab: turned to the channel (or out of sight, or before the reading) it only marks the item, shown once the person turns
+   * back to the issue. The tab's own pending item is shown again by `show`, never through here.
+   */
   reveal(item: string | undefined): void {
     if (!item || this.disposed) return
     if (!this.visible || this.drawn === undefined) { this.asked = item; return }
     this.show(item)
   }
 
+  /** The person herself pressed a citation card of this issue: a tab turned to the channel turns back to the issue. Nothing else turns it. */
+  pressedCard(): void {
+    if (this.want === 'channel' && this.flipRoom) this.flipTo('issue')
+  }
+
   /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
-  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false) }
+  hasDraft(): boolean {
+    return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) || (this.vision?.hasDraft ?? false)
+      // An editor waiting for her choice between her text and somebody else's.
+      || (this.blocks?.paused ?? false) || (this.descEdit?.paused ?? false)
+  }
 
   /** Something is open for writing: a field (even empty), an item in edit, a block, the description, the vision or the workflow's rules. */
   private editing(): boolean {
@@ -501,9 +589,9 @@ export class IssuePane {
     const go = otherView(this.view)
     const move: ActMenuRow[] = o.tab === false || !this.host.move || !this.api ? [] : [{ id: 'issues.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { this.host.move?.(this.api!.id) } }]
     const set: ActMenuRow[] = [
-      // Over the channel the description has no place on the tab.
-      ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
+      ...(this.sign.hidden ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
+      ...(this.host.ownPads ? [putRows((k) => this.host.ownPads!.can(k), (k) => { this.host.ownPads!.put(k, this.issueId) }) as ActMenuRow] : []),
     ]
     return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set, ...(o.tab === false ? { noTab: true } : {}) }) ?? [])]
   }
@@ -559,11 +647,30 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
-    if (doc) this.blocks?.changed(c.ids, doc)
-    if (!this.visible) this.stale = true
-    else this.flush()
+    // In sight or not: an editor whose text somebody else changed stops saving by itself at once.
+    this.checkDescription()
+    // One drawing: the text whose item is gone goes to its box, then the rows; what she sees, and the editor she types in, stay where they are.
+    let born: string[] = []
+    const draw = (): void => {
+      if (doc) born = this.blocks?.changed(c.ids, doc) ?? []
+      if (!this.visible) this.stale = true
+      else this.flush()
+    }
+    const steady = (): void => { if (this.sections) this.sections.steady(this.pending.all ? 'all' : this.pending.ids, draw); else draw() }
+    if (this.blocks) this.blocks.hold(steady)
+    else steady()
+    // After the drawing that holds the page where it is: the block that opened by itself is brought in then, the least it can.
+    if (born.length > 0) this.bringBorn(born[0]!)
     if (c.summary || c.first) this.syncFlip()
     this.paintHeadOver()
+  }
+
+  /** A block that opened by itself comes into view, the least it can, only when that takes the person from nowhere she reads or writes. */
+  private bringBorn(id: string): void {
+    const active = document.activeElement as HTMLElement | null
+    const inField = active !== null && this.element.contains(active) && isField(active)
+    if (!scrollsBorn({ inSight: this.visible, writing: this.editing(), inField })) return
+    this.blocks?.elementOf(id)?.scrollIntoView({ block: 'nearest' })
   }
 
   /** The tab itself came into or went out of sight; the issue's paints follow only when the issue is the view in force. */
@@ -635,11 +742,16 @@ export class IssuePane {
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
-      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
+      const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
       this.drawn = doc
       this.drawnSummary = doc.summary
+      const attachNews = this.attach?.setNews(news) ?? false
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
+      else if (attachNews) this.attach?.refold()
+      this.folderWin?.update(doc.summary.title, doc.attachments)
       this.paintWorkflow(doc)
+      this.sections?.side()
       this.acts?.sync(doc)
     }
   }
@@ -677,6 +789,7 @@ export class IssuePane {
     this.head.hidden = false
     this.paintHead(state.doc)
     this.drawnSummary = state.doc.summary
+    this.paintDescription(state.doc)
   }
 
   private paintHead(doc: IssueDocument): void {
@@ -689,7 +802,7 @@ export class IssuePane {
     this.title.title = spoken
     this.title.setAttribute('aria-label', spoken)
     this.sign.hidden = !head.hasDescription
-    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign() }
+    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign(); this.paintOver() }
     const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
     const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id), flow)
     const desk = props.find((x) => x.key === 'desk')
@@ -699,7 +812,7 @@ export class IssuePane {
     // The light form has no line: the properties bar takes its place beside the flip and the ⋯ (the drawing's light header).
     if (this.propBar) {
       const into = head.light ? this.nl : this.head
-      const before = head.light ? this.right : this.propBar.table
+      const before = head.light ? this.right : this.view === 'channel' ? this.pnote : this.propBar.table
       if (this.propBar.bar.parentElement !== into || this.propBar.bar.nextSibling !== before) into.insertBefore(this.propBar.bar, before)
     }
     const sig = JSON.stringify(head.parts.map((p) => [p, 'whoId' in p && p.whoId !== undefined ? this.host.chipKey?.(p.whoId, p.who ?? '') : '']))
@@ -728,9 +841,32 @@ export class IssuePane {
     this.pnote.hidden = false
   }
 
+  /** Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance. */
+  private markSeen(doc: IssueDocument): void {
+    if (!this.visible || this.disposed || !this.host.news) return
+    const entries = itemsToSee(newsItemsOf(doc), new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])]), this.host.news.of(this.issueId))
+    this.host.news.seeItems(this.issueId, entries, doc.summary.updated)
+    this.host.news.see(this.issueId, doc.summary.updated)
+  }
+
+  /** She unfolded a section or a milestone: the rows now on show are seen, and the marks are drawn again. */
+  private seeShown(): void {
+    if (this.drawn) this.markSeen(this.drawn)
+  }
+
+  /** The memory moved: the dots and rings are drawn again from it. */
+  private repaintNews(): void {
+    const doc = this.drawn
+    if (!doc || !this.walk || this.disposed || !this.sections) return
+    const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
+    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news)
+    if (this.attach?.setNews(news)) this.attach.refold()
+  }
+
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
   private ackPause(doc: IssueDocument | undefined): void {
     const s = doc?.summary
+    if (s) this.markSeen(doc!)
     if (!s || !this.visible || this.disposed || waitingPause(s) === undefined || this.seenAt === s.pause!.at) return
     const at = s.pause!.at
     this.seenAt = at
@@ -773,6 +909,15 @@ export class IssuePane {
     this.watched = id
     if (id === undefined || this.disposed) return
     this.watching = this.host.onChannel(id, () => { this.onChannelChanged() })
+  }
+
+  /** An agent whose badge is on this screen changed: the header and the sections that draw it are redone (when next in sight if hidden). */
+  private onAgentChanged(slot: string): void {
+    if (this.disposed || !this.badged.has(slot)) return
+    this.headDirty = true
+    this.pending.all = true
+    if (!this.visible) this.stale = true
+    else this.flush()
   }
 
   private onChannelChanged(): void {
@@ -840,6 +985,17 @@ export class IssuePane {
     if (this.chost) this.chost.hidden = next !== 'channel'
     this.element.classList.toggle('is-flipped', next === 'channel')
     this.propBar?.setOpen(this.memory.isOpen(propKey(this.issueId, next === 'channel')))
+    if (this.propBar) {
+      if (next === 'channel') this.overBox.insertBefore(this.propBar.table, this.desc)
+      else this.head.insertBefore(this.propBar.table, this.pnote)
+    }
+    // Each view has its own choice of the description, as of the table.
+    this.descOpen = !this.sign.hidden && this.memory.isOpen(descKey(this.issueId, next === 'channel'))
+    this.desc.hidden = !this.descOpen
+    this.paintSign()
+    this.paintOver()
+    const doc = this.ref?.state().doc
+    if (this.descOpen && doc) this.paintDescription(doc)
     this.applyVisible(this.tabVisible && next === 'issue')
     if (next === 'issue' && this.scrollKept !== undefined) { this.element.scrollTop = this.scrollKept; this.scrollKept = undefined }
     if (next === 'channel') this.embed?.focus()
@@ -852,6 +1008,8 @@ export class IssuePane {
     const channel = this.tied
     if (channel === undefined || !this.host.mountChannel) return false
     const host = make('div', 'is-chost')
+    // On the way down: the channel's composer keeps every Esc it sees, and on an empty field it interrupts the agents.
+    host.addEventListener('keydown', (e) => { this.onChannelKey(e, host) }, true)
     this.element.append(host)
     const embed = this.host.mountChannel(host, channel, this.issueId)
     if (!embed) {
@@ -879,7 +1037,10 @@ export class IssuePane {
     const room = this.flipRoom
     this.flip.hidden = room === undefined
     if (!room) { this.flipSig = ''; return }
-    const sig = `${room.name}|${this.view}`
+    const summary = this.ref?.state().doc?.summary ?? this.drawnSummary
+    const news = hasNews(summary, this.host.news?.of(this.issueId), USER)
+    const marks = flipMarks(news, this.view, this.host.channelMarks?.marksOf(room.id))
+    const sig = `${room.name}|${this.view}|${flipMarksSig(marks)}`
     if (sig === this.flipSig) return
     this.flipSig = sig
     const tips = flipTips(room.name)
@@ -889,8 +1050,18 @@ export class IssuePane {
       b.title = tips[v]
       b.classList.toggle('on', v === this.view)
       b.setAttribute('aria-pressed', String(v === this.view))
+      this.paintFlipMark(v, marks)
     }
     this.bar?.changed?.()
+  }
+
+  /** The dot (and, on the channel's end, the unread number) of one end of the flip. */
+  private paintFlipMark(v: PaneView, m: ReturnType<typeof flipMarks>): void {
+    const b = this.flipBtn[v].button
+    b.querySelector('.is-flip-n')?.remove()
+    b.querySelector('.is-flip-d')?.remove()
+    if (v === 'channel' && m.unread > 0) { const n = make('span', 'is-flip-n'); n.textContent = m.unread > 99 ? '99+' : String(m.unread); b.append(n) }
+    if (v === 'issue' ? m.issueDot : m.channelDot) { const d = make('span', 'is-flip-d'); d.setAttribute('aria-hidden', 'true'); b.append(d) }
   }
 
   // ---- to discuss ------------------------------------------------------------------------------
@@ -915,7 +1086,7 @@ export class IssuePane {
 
   /**
    * Where the issue's channel can take the quote without opening anything: a place in sight that already has it, else this very pane,
-   * turned to the channel. Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
+   * turned to the channel, its box taking the quote with the keyboard (a view still loading takes it when it draws the box). Out of sight (the menu of a row in the pad's list) this pane is no place, and the quick view is the way.
    */
   private converse(channel: string, quote: OutsideQuote): boolean | undefined {
     this.talk = undefined
@@ -925,8 +1096,8 @@ export class IssuePane {
     if (!this.tabVisible || this.flipRoom?.id !== channel) return undefined
     this.flipTo('channel')
     if (!this.shows(channel)) return undefined
-    this.quoteHere(quote)
-    return true
+    // The box refusing it (the view says why) leaves the quick view as the way.
+    return this.quoteHere(quote) ? true : undefined
   }
 
   /**
@@ -957,6 +1128,15 @@ export class IssuePane {
 
   // ---- the blocks, the attachments and the description's editor ---------------------------------
 
+  /** The box of the texts whose item is gone, right under the header: made for the first one, gone with the last ("Fechar"). */
+  private boxOfGone(): HTMLElement {
+    if (!this.goneBox) {
+      this.goneBox = make('div', 'is-left')
+      this.head.after(this.goneBox)
+    }
+    return this.goneBox
+  }
+
   /** The blocks under the rows and the attachments, only when the app gave the pieces (the editor, the picker). */
   private makeBlocks(): void {
     const h = this.host
@@ -965,31 +1145,24 @@ export class IssuePane {
         issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
         reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
         say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible, ended: () => { this.settleForm() },
+        boxOfGone: () => this.boxOfGone(),
         attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+        changedBy: async (id) => blockTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE }), id),
+        opensBorn: () => opensBorn({ tied: this.tied, turned: this.tied !== undefined && this.shows(this.tied), beside: this.tied !== undefined && h.channelBeside?.(this.tied) === true }),
       })
     }
     const f = h.files
     if (!f) return
     this.attach = new AttachSection({
-      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path) => { f.open(path) },
-      openFolder: (path) => f.openFolder(path), strips: this.strips, onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
-      folded: () => this.folds['s:files'] ?? true,
-      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? true) }; this.keep(); this.attach?.refold() },
+      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path, how) => { f.open(path, how) }, mac: f.mac === true,
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)), markKey: (id, name) => (id === USER ? '' : this.host.chipKey?.(id, name) ?? name),
+      openFolder: (path) => f.openFolder(path), strips: this.strips, ...(this.blocks ? { blocks: this.blocks } : {}), onMenu: (item, at) => { this.acts?.itemMenu(item, at) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
+      folded: () => this.folds['s:files'] ?? false,
+      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? false) }; this.keep(); this.attach?.refold(); this.seeShown() },
     })
-    this.element.append(this.attach.element)
-    // Files dropped on the tab are attached; one listener of each kind for the whole tab.
-    const isFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-    const over = (e: Event): void => { if (isFiles(e as DragEvent)) e.preventDefault() }
-    const drop = (e: Event): void => {
-      const ev = e as DragEvent
-      if (!isFiles(ev)) return
-      ev.preventDefault()
-      ev.stopPropagation()
-      void this.attach?.take(Array.from(ev.dataTransfer?.files ?? []))
-    }
-    this.element.addEventListener('dragover', over)
-    this.element.addEventListener('drop', drop)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+    // Files dragged over the tab show "Solte para anexar à issue"; dropped, they are attached.
+    const untrack = trackFileDrag(this.element, 'is-dropping', (files) => { void this.attach?.take(files) })
+    this.subs.push({ dispose: untrack })
   }
 
   // ---- the vision ----------------------------------------------------------------------------
@@ -1030,17 +1203,18 @@ export class IssuePane {
       strips: this.strips,
       onMenu: (id, at) => { this.acts?.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
+      who: (id, name) => ({ key: h.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
       bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),
       now: () => h.now(),
       folded: () => this.folds['s:workflow'] ?? false,
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
-      ended: () => { this.settleForm() },
+      ended: () => { this.sections?.side(); this.settleForm() },
       save: (text) => this.wfActs!.write(text),
+      changedBy: async () => wfTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       say: (text) => { this.paintHeadNote(text) },
       openModel: (id) => { h.workflows?.open(id) },
     })
     this.wf = wf
-    this.secs.after(wf.element)
     return wf
   }
 
@@ -1051,10 +1225,29 @@ export class IssuePane {
     if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep() }
     const wf = this.wf ?? this.makeWorkflow()
     wf.update(doc)
+    // In its place before the field takes the focus; the column is looked at again once it shows.
+    this.sections?.side()
     wf.write()
+    this.sections?.side()
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
+  /** "Abrir a pasta da issue": the window of `issue.md` and the attachments (one at a time; a file chosen does what a click on its name does). */
+  private openFolderWindow(): void {
+    const f = this.host.files
+    const doc = this.ref?.state().doc
+    const attach = this.attach
+    if (!f || !doc || !attach || this.folderWin?.isOpen) return
+    this.folderWin = openIssueFolder({
+      freeze: () => this.host.freeze?.() ?? { dispose: () => {} },
+      mark: (id, name) => (id === USER ? personMark(name) : this.chip(id, name)),
+      now: () => this.host.now(), mac: f.mac === true,
+      backToIssue: () => { this.element.focus({ preventScroll: true }) },
+      openFile: (name) => { void attach.open(name, 'peek') },
+      openFolder: () => { void attach.folder() },
+    }, doc.summary.title, doc.attachments, () => { this.folderWin = undefined })
+  }
+
   attachPaths(paths: readonly string[]): Promise<void> { return this.attach?.attachPaths(paths) ?? Promise.resolve() }
 
   /** The description in the editor: it takes the one live editor of the window, and saves as the blocks do. */
@@ -1066,11 +1259,15 @@ export class IssuePane {
     const box = make('div', 'is-desc-ed')
     this.desc.append(box)
     reader.element.hidden = true
+    this.descSeen = descriptionOf(doc)
+    this.descMine = undefined
     this.descEdit = new Edit({
-      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: descriptionOf(doc),
-      save: async (text) => { await h.client.setDescription(this.issueId, text) },
+      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: this.descSeen,
+      save: async (text) => { this.descMine = (await h.client.setDescription(this.issueId, text)).summary.updated },
       say: (text) => { this.paintHeadNote(text) },
       paste: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+      what: 'description',
+      changedBy: async () => descTakerOf(await h.client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
       onEnd: () => {
         this.descEdit = undefined
         box.remove()
@@ -1080,6 +1277,25 @@ export class IssuePane {
         this.settleForm()
       },
     })
+  }
+
+  /**
+   * The description the issue has now, while she writes it: a new text that her own save did not leave (its stamp) goes to the editor,
+   * which decides whether somebody else changed it. Her save on its way is waited for first: its answer says which stamp is hers.
+   */
+  private checkDescription(): void {
+    const e = this.descEdit
+    const doc = this.ref?.state().doc
+    if (!e || e.done || !doc || this.disposed) return
+    const now = descriptionOf(doc)
+    if (now === this.descSeen) return
+    if (e.busy) {
+      if (!this.descWait) { this.descWait = true; void e.idle().then(() => { this.descWait = false; this.checkDescription() }) }
+      return
+    }
+    this.descSeen = now
+    if (doc.summary.updated === this.descMine) return
+    e.arrived(now)
   }
 
   /** The blocks of the tab (for the tests and the shell). */
@@ -1094,9 +1310,11 @@ export class IssuePane {
   private openDescription(): void {
     if (this.descOpen) return
     this.descOpen = true
+    this.memory.set(descKey(this.issueId, this.view === 'channel'), true)
     this.sign.hidden = false
     this.paintSign()
     this.desc.hidden = false
+    this.paintOver()
   }
 
   private descWord(): string { return this.descOpen ? 'Recolher a descrição' : 'Abrir a descrição' }
@@ -1110,9 +1328,56 @@ export class IssuePane {
 
   private toggleDescription(): void {
     this.descOpen = !this.descOpen
+    this.memory.set(descKey(this.issueId, this.view === 'channel'), this.descOpen)
     this.paintSign()
     this.desc.hidden = !this.descOpen
-    if (this.descOpen && this.drawn) this.paintDescription(this.drawn)
+    this.paintOver()
+    const doc = this.view === 'channel' ? this.ref?.state().doc : this.drawn
+    if (this.descOpen && doc) this.paintDescription(doc)
+  }
+
+  /** Over the channel, the box on top of the speeches is there only while the table or the description is open. */
+  private paintOver(): void {
+    this.overBox.hidden = this.view === 'channel' && !this.descOpen && !(this.propBar?.open ?? false)
+  }
+
+  /** Esc over the channel closes the table and the description on top of the speeches; a field that took the key first keeps it. */
+  private onKey(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !this.somethingOver()) return
+    if ((e.target as HTMLElement | null)?.closest?.('.is-desc-ed')) return
+    e.preventDefault()
+    this.closeOver()
+  }
+
+  /**
+   * Esc pressed inside the channel, before the channel sees it: while the table or the description is over the speeches it closes them
+   * and goes no further; the next one is the channel's. What is open above them keeps its Esc: the composer's list (its field points
+   * at the active row only while the list is open) and a dialog or menu of the channel that has the focus.
+   */
+  private onChannelKey(e: KeyboardEvent, channel: HTMLElement): void {
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
+    const held = e.repeat && this.escTook
+    this.escTook = held
+    if (!held) {
+      if (!this.somethingOver()) return
+      const at = e.target as HTMLElement
+      const above = at.closest('[role="dialog"], [role="menu"]')
+      if (at.hasAttribute('aria-activedescendant') || (above && channel.contains(above))) return
+      this.escTook = true
+      this.closeOver()
+    }
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  private somethingOver(): boolean { return !this.disposed && this.view === 'channel' && (this.descOpen || (this.propBar?.open ?? false)) }
+
+  private closeOver(): void {
+    const inside = this.overBox.contains(document.activeElement)
+    if (this.descOpen) this.toggleDescription()
+    if (this.propBar?.open) { this.propBar.setOpen(false); this.memory.set(propKey(this.issueId, true), false) }
+    this.paintOver()
+    if (inside) this.embed?.focus()
   }
 
   /** Asks for the reading piece; a failure says its cause in the description's place and lets the next opening try again. */
@@ -1213,7 +1478,9 @@ export class IssuePane {
     const now = this.host.now()
     const lines = all.map((l) => {
       const row = make('div', 'is-al')
-      row.append(make('time', 'is-al-w', whenText(l.at, now)), make('b', 'is-al-b', nameOf(l.by, l.byName)), make('span', 'is-al-t', l.text))
+      const by = make('b', 'is-al-b', nameOf(l.by, l.byName))
+      if (l.by && this.host.agentLinks) linkAgent(by, l.by, nameOf(l.by, l.byName), this.host.agentLinks)
+      row.append(make('time', 'is-al-w', whenText(l.at, now)), by, make('span', 'is-al-t', l.text))
       return row
     })
     const out: HTMLElement[] = [head(), ...(lines.length > 0 ? lines : [make('p', 'is-miss', 'Nada foi feito nesta issue ainda.')])]
@@ -1290,11 +1557,10 @@ export class IssuePane {
 
   /** The identity badge the app draws for an agent (the host's), or the name alone. */
   private chip(id: string, name: string): HTMLElement {
+    this.badged.add(id)
     const c = this.host.chip?.(id, name)
     if (c) return c
-    const e = make('span', 'aid-view')
-    e.append(make('span', 'aid-name', name))
-    return e
+    return agentMark(id, name)
   }
 
   /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */

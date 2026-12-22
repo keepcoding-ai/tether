@@ -5,6 +5,7 @@
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { channelsReady } from '../channels/daemon.ts'
+import { wireDeskOwners } from './daemon/desk-owners.ts'
 import { createNotifier, type Notifier } from './daemon/notify.ts'
 import * as ops from './daemon/ops.ts'
 import type { IssuesCtx } from './daemon/ops.ts'
@@ -115,6 +116,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     }),
     ...registerIssueVerbs(api, ctxReady),
     ...registerIssueRequests(api, ctxReady),
+    ...wireDeskOwners(api),
     toDisposable(() => {
       disposed = true
       if (ready === door) ready = undefined
