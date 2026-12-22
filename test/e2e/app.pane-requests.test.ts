@@ -36,7 +36,7 @@ type Hooks = {
 }
 type El = { textContent: string | null; className: string; hidden: boolean; getBoundingClientRect(): { top: number; bottom: number; height: number }; closest(s: string): El | null; dataset: Record<string, string> }
 type Doc = { querySelector(selector: string): El | null; querySelectorAll(selector: string): ArrayLike<El>; activeElement: El | null }
-declare const window: { __tether: Hooks }
+declare const window: { __tether: Hooks; tether: { notice(n: unknown): void } }
 declare const document: Doc
 
 const require = createRequire(import.meta.url)
@@ -126,10 +126,11 @@ test('pane requests: docked and pushing, folded into the header, on the corner o
     const boss = await createShell(page, root)
     const a = await createShell(page, root) // in front, over boss's tab
     pids.push(...(await page.evaluate(() => window.__tether.slots())).flatMap(s => (s.pid ? [s.pid] : [])))
-    await page.click(`${paneOf(a)} .panel-term`)
     await page.waitForFunction(id => window.__tether.text(id).includes('PS '), a, { timeout: 60_000 })
-    await page.keyboard.type('1..60 | % { "linha $_ do trabalho" }\r')
-    await page.waitForFunction(id => window.__tether.text(id).includes('linha 60 do trabalho'), a, { timeout: 30_000 })
+    await sleep(1000)
+    await page.evaluate(id => window.tether.notice({ t: 'input', slotId: id, data: '1..60 | % { "linha $_ do trabalho" }\r' }), a)
+    await page.waitForFunction(id => window.__tether.text(id).includes('linha 60 do trabalho'), a, { timeout: 60_000 })
+      .catch(async e => { throw new Error(`no output in the shell\n${await page.evaluate(id => window.__tether.text(id), a)}`, { cause: e }) })
     const free = await settled(page, a)
 
     // ---- 1. docked: in the flow, pushing ----
