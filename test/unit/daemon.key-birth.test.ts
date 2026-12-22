@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +21,7 @@ import { createExecutor, type Executor } from '../../src/exec/executor.ts'
 import { ProcHost } from '../../src/procd/host.ts'
 import { procdPipePath } from '../../src/procd/protocol.ts'
 import { ptydPipePath } from '../../src/ptyd/paths.ts'
-import { removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.basics.ts'
+import { removeHome, tempHome, uniquePipe, waitUntil } from './daemon.basics.ts'
 
 const skip = process.platform !== 'win32' ? 'Windows ACLs' : false
 const system32 = (exe: string): string => `${process.env.SystemRoot}\\System32\\${exe}`
@@ -51,28 +52,32 @@ while (Atomics.load(stop, 0) === 0) {
     if (!n.endsWith('.new') || first[n]) continue
     if (!get(join(workerData.home, n), 4, sd, sd.length, needed)) continue
     const out = [null]
-    if (text(sd, 1, 4, out, null)) first[n] = koffi.decode(out[0], 'char16_t', -1)
+    if (text(sd, 1, 4, out, null)) { first[n] = koffi.decode(out[0], 'char16_t', -1); Atomics.add(stop, 1, 1) }
   }
 }
 parentPort.postMessage(first)
 `
 
-/** Runs `act` with the watcher on `home`; the first ACL seen on each staged file, by name. */
-async function firstAcls(home: string, act: () => Promise<void>): Promise<Record<string, string>> {
-  const stop = new SharedArrayBuffer(4)
+/** Runs `act` with the watcher on `home`; the first ACL seen on each staged file, by name. `act` gets an executor to run on. */
+async function firstAcls(home: string, act: (ex: Executor) => Promise<void>): Promise<Record<string, string>> {
+  const stop = new SharedArrayBuffer(8) // [0] the end, [1] how many files were seen
   const w = new Worker(WATCHER, { eval: true, workerData: { home, stop, from: fileURLToPath(import.meta.url) } })
   const next = (): Promise<unknown> => new Promise((resolve, reject) => { w.once('message', resolve); w.once('error', reject) })
   await next()
-  try { await act() } finally { Atomics.store(new Int32Array(stop), 0, 1) }
+  const seen = (): boolean => Atomics.load(new Int32Array(stop), 1) > 0
+  try { await act(lingering(home, seen)) } finally { Atomics.store(new Int32Array(stop), 0, 1) }
   return await next() as Record<string, string>
 }
 
-/** An inline executor that lingers after every operation, so that a file that lives for a moment is seen. */
-function lingering(): Executor {
+/** An inline executor that, once a staged file is there, answers only after the watcher has seen it (a busy machine may starve it). */
+function lingering(home: string, seen: () => boolean): Executor {
+  const linger = async (): Promise<void> => {
+    if (readdirSync(home).some((n) => n.endsWith('.new'))) await waitUntil(seen, 20_000, 'the watcher saw the staged file')
+  }
   const real = createExecutor({ mode: 'inline' })
   return new Proxy(real, {
     get(target, prop) {
-      if (prop === 'run') return async (...a: Parameters<Executor['run']>) => { try { return await target.run(...a) } finally { await sleep(30) } }
+      if (prop === 'run') return async (...a: Parameters<Executor['run']>) => { try { return await target.run(...a) } finally { await linger() } }
       const v = Reflect.get(target, prop, target) as unknown
       return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v
     },
@@ -105,8 +110,8 @@ describe('a key file is born private in a home open to Everyone', { skip }, () =
   for (const right of ['F', 'M'] as const) {
     test(`tetherd.key (Everyone: ${right})`, async () => {
       const home = open(right)
-      const seen = await firstAcls(home, async () => {
-        const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, executor: lingering() })
+      const seen = await firstAcls(home, async (executor) => {
+        const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, executor })
         try { assertKeyPrivate(pipeKeyPath(home)) } finally { await daemon.close() }
       })
       assertBornPrivate(seen)
@@ -115,8 +120,8 @@ describe('a key file is born private in a home open to Everyone', { skip }, () =
     test(`host-*.key (Everyone: ${right})`, async () => {
       const home = open(right)
       const pipe = uniquePipe(home)
-      setAgentExecutor(lingering())
-      const seen = await firstAcls(home, async () => {
+      const seen = await firstAcls(home, async (executor) => {
+        setAgentExecutor(executor)
         const host = new ProcHost({ home, pipe, persist: false, idleMs: 600_000 })
         await host.listen()
         try { assertKeyPrivate(hostKeyPath(home, pipe)) } finally { await host.close() }
@@ -155,6 +160,22 @@ describe('a key file is born private in a home open to Everyone', { skip }, () =
     await mkdir(taken)
     await assert.rejects(fillKeyFile(taken, await prepareKeyFile(home, taken, () => {})), /recusei servir/)
     assert.deepEqual(readdirSync(home).filter((n) => n.endsWith('.new')), [])
+  })
+
+  test('the key held for a while by someone who does not let it be replaced: the rename waits and goes through', async () => {
+    const home = open('M')
+    const path = join(home, 'k.key')
+    writeFileSync(path, 'old')
+    const koffi = createRequire(import.meta.url)('koffi') as { load(name: string): { func(signature: string): (...a: unknown[]) => unknown } }
+    const kernel = koffi.load('kernel32.dll')
+    const hold = kernel.func('intptr_t __stdcall CreateFileW(str16 path, uint32_t access, uint32_t share, void *sa, uint32_t how, uint32_t flags, intptr_t t)')
+    const release = kernel.func('int __stdcall CloseHandle(intptr_t h)')
+    const staged = await prepareKeyFile(home, path, () => {})
+    const held = hold(path, 0x80000000, 1 /* readers only: no replacing, no deleting */, null, 3, 0, 0)
+    assert.notEqual(Number(held), -1)
+    setTimeout(() => release(held), 1200)
+    const key = await fillKeyFile(path, staged)
+    assert.ok((await readKeyFile(path))!.equals(key))
   })
 
   test('the real processes, launched as the tether launches them, load the native call', async () => {

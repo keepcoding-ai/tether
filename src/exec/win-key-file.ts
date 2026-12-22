@@ -32,7 +32,12 @@ const RENAME_REPLACE = 1
 const RENAME_POSIX = 2
 const ERROR_ACCESS_DENIED = 5
 const ERROR_SHARING_VIOLATION = 32
-const RENAME_ATTEMPTS = 5
+/**
+ * How long a refused rename is tried again. The key being replaced is held at times by a reader without delete sharing, or by the
+ * system itself (seen under load: the only holder was pid 4), and renames were seen refused for up to 1 s, by any way of renaming.
+ */
+const RENAME_PATIENCE_MS = 5000
+const RENAME_RETRY_MS = 50
 
 const requireNative = createRequire(import.meta.url)
 
@@ -138,12 +143,12 @@ export async function placePrivateFile(handle: number, path: string, text: strin
     const written = Buffer.alloc(4)
     if (!n.writeFile(handle, data, data.length, written, null)) throw failed('WriteFile')
     if (written.readUInt32LE(0) !== data.length) throw new Error('a escrita ficou pela metade')
-    for (let attempt = 1; ; attempt++) {
+    const deadline = performance.now() + RENAME_PATIENCE_MS
+    for (;;) {
       const error = renameTo(handle, path)
       if (error === 0) break
-      // A reader that opened the old key without delete sharing holds it for a moment.
-      if (attempt >= RENAME_ATTEMPTS || (error !== ERROR_ACCESS_DENIED && error !== ERROR_SHARING_VIOLATION)) throw new Error(`a troca do arquivo falhou (erro ${error} do Windows)`)
-      await new Promise((r) => setTimeout(r, 50))
+      if (performance.now() > deadline || (error !== ERROR_ACCESS_DENIED && error !== ERROR_SHARING_VIOLATION)) throw new Error(`a troca do arquivo falhou (erro ${error} do Windows)`)
+      await new Promise((r) => setTimeout(r, RENAME_RETRY_MS))
     }
   } catch (e) {
     dropPrivateFile(handle)

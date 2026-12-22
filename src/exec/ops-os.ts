@@ -373,7 +373,8 @@ const PRIVATE_FOLDER_TRUSTED = new Set(['SY', 'S-1-5-18', 'BA', 'S-1-5-32-544', 
 /**
  * Whether only the user (and SYSTEM / Administrators) can reach the folder, changing nothing. Windows: every allow entry of its
  * DACL, read as SDDL (`icacls /save`, the same in every system language), is the user or one of PRIVATE_FOLDER_TRUSTED;
- * elsewhere no group/other permission bit. Anything that cannot be read counts as not private.
+ * elsewhere no group/other permission bit. An absent DACL, a volume without ACLs and anything that cannot be read count as not
+ * private (checkDacl).
  */
 async function isPrivateFolder(dir: string): Promise<boolean> {
   try {

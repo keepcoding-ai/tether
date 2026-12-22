@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 import { afterEach, describe, test } from 'node:test'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -29,6 +30,18 @@ function privateHome(): string {
   return home
 }
 
+const mySid = (): string => /"(S-1-[0-9-]+)"/.exec(execFileSync(`${process.env.SystemRoot}\\System32\\whoami.exe`, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }))![1]!
+
+/** Puts exactly this DACL on the folder, whatever icacls can or cannot write. */
+function setDacl(dir: string, sddl: string): void {
+  const koffi = createRequire(import.meta.url)('koffi') as { load(name: string): { func(signature: string): (...a: unknown[]) => unknown } }
+  const advapi = koffi.load('advapi32.dll')
+  const parse = advapi.func('int __stdcall ConvertStringSecurityDescriptorToSecurityDescriptorW(str16 s, uint32_t rev, _Out_ void **sd, void *n)') // a Windows function name: secret-guard:allow
+  const sd: unknown[] = [null]
+  assert.ok(parse(sddl, 1, sd, null), sddl)
+  assert.ok(advapi.func('int __stdcall SetFileSecurityW(str16 path, uint32_t what, void *sd)')(dir, 4, sd[0]), 'the DACL was set')
+}
+
 const answers =(pipe: string): Promise<boolean> => new Promise((resolve) => {
   const s = connect(pipe)
   s.once('connect', () => { s.destroy(); resolve(true) })
@@ -49,6 +62,22 @@ describe('key file that cannot be made private', () => {
     assert.equal(await folderIsPrivate(priv), true)
     assert.equal(await folderIsPrivate(open), false)
   })
+
+  // icacls writes neither of these; Windows and other programs do. Both let Everyone in, and both once counted as private.
+  for (const [what, sddl] of [
+    ['a conditional allow for Everyone', '(A;OICI;FA;;;<me>)(A;OICI;FA;;;SY)(XA;OICI;FA;;;WD;((1 == 1) && (2 == 2)))'],
+    ['no DACL at all (what a volume without ACLs also reads as)', undefined],
+  ] as const) {
+    test(`the ACL fails and the home has ${what}: not private, tetherd refuses to start and writes no key`, { skip: process.platform !== 'win32' }, async () => {
+      const home = tempHome()
+      homes.push(home)
+      setDacl(home, sddl === undefined ? 'D:NO_ACCESS_CONTROL' : `D:P${sddl.replace('<me>', mySid())}`)
+      assert.equal(await folderIsPrivate(home), false)
+      process.env.TETHER_TEST_KEY_ACL_FAIL = '1'
+      await assert.rejects(startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0 }), (e: Error) => e instanceof KeyNotPrivateError && /recusei subir/.test(e.message))
+      assert.deepEqual(readdirSync(home).filter((n) => n.startsWith(PIPE_KEY_FILE)), [], 'no key, no staged file')
+    })
+  }
 
   test('the ACL fails and the folder is not private: tetherd refuses to start, says why, serves nothing, writes no key', async () => {
     const home = openHome()

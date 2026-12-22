@@ -14,6 +14,12 @@ test('private dir: the SDDL check (pure)', () => {
   assert.deepEqual(checkDacl(`D:PAI(A;OICI;FA;;;${me})`, me), { protected: true, others: [] })
   assert.deepEqual(checkDacl(`D:AI(A;OICI;FA;;;${me})(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)`, me), { protected: false, others: ['BU', 'AU'] })
   assert.deepEqual(checkDacl(`D:P(D;;FA;;;WD)(A;OICI;FA;;;${me})`, me), { protected: true, others: [] }, 'a deny entry takes nothing from the owner')
+  assert.deepEqual(checkDacl(`D:P(XD;;FA;;;BU;((a == 1) && (b == 2)))(OD;;FA;;;AU)(A;;FA;;;${me})`, me).others, [], 'conditional and object denies too')
+  assert.deepEqual(checkDacl(`D:P(A;;FA;;;${me})(XA;;FR;;;WD;((@User.x == ")(") && (b == 2)))(OA;;FR;;;BU)(ZA;;FR;;;AU)`, me).others, ['WD', 'BU', 'AU'], 'every entry that is not a deny grants')
+  for (const open of ['D:NO_ACCESS_CONTROL', 'D:PNO_ACCESS_CONTROL', '', 'D:P(A;;FA;;;' + me, 'D:P(A;;FA)', 'D:P(A;;FA;;;SY)junk']) {
+    assert.deepEqual(checkDacl(open, me), { protected: false, others: ['WD'] }, `open to everyone: ${open}`)
+  }
+  assert.deepEqual(checkDacl(`D:P(A;;FA;;;${me})S:AI(ML;;NW;;;LW)`, me), { protected: true, others: [] }, 'the SACL is not the DACL')
 })
 
 test('private dir: <home>/browser and keys/ end protected, owner only, outside the profile too', { skip: process.platform !== 'win32' }, () => {
