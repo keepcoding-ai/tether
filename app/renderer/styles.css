@@ -109,6 +109,9 @@ body { display: flex; flex-direction: column; }
 .ss-title b { color: var(--accent); font-weight: 600; }
 .ss-place { flex: 0 0 auto; color: var(--fg-dim); font-size: 11px; }
 .ss-empty { padding: 6px 8px; color: var(--fg-dim); }
+.ss-head { padding: 7px 10px 2px; color: var(--fg-dim); font-size: 11px; font-weight: 600; }
+.ss-ico { flex: 0 0 auto; align-self: center; display: flex; color: var(--fg-dim); }
+.ss-ico svg { width: 14px; height: 14px; }
 .ib {
   position: relative; width: 30px; height: 30px; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer;

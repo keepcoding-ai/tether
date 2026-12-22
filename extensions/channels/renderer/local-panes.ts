@@ -12,7 +12,7 @@ import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
-import { BROADCAST_TEXT, channelLabel, packTagId, sealKey, STATE_WORDS, targetPage, targetTags, WAVES, type BroadcastAgent, type Seal } from './broadcast-rules.ts'
+import { BROADCAST_TEXT, channelLabel, packTagId, targetPage, targetTags, type BroadcastAgent } from './broadcast-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
@@ -85,6 +85,7 @@ function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
   }
   return {
     agents,
+    onDidChange: listener => ui.desks.onDidChangeTree(listener),
     pickTarget: o => {
       const byId = new Map(o.agents.map(a => [a.id, a] as const))
       return ui.pick.many<string>({

@@ -2,7 +2,7 @@
 // each target and the counters). The roles (who may speak, who sees which line) are in rules.ts; the daemon keeps the open rounds
 // (daemon/rounds.ts) and moves them from the events it already gets. Nothing here reads a clock, a disk or a reply's text: a reply
 // is stored and delivered as written, never classified.
-import { TARGET_STATES, type AgentId, type BroadcastTarget, type TargetState, type Who } from './rules.ts'
+import { TARGET_STATES, type AgentId, type BroadcastTarget, type TargetFrom, type TargetState, type Who } from './rules.ts'
 
 /** A round with no reply closes by itself after this (the one clock of the polls rings for it). */
 export const ROUND_TIMEOUT_DEFAULT_MS = 10 * 60_000
@@ -132,6 +132,11 @@ export function repliedOf(round: Round, replied: boolean): AgentId[] {
   return Object.entries(round.members).filter(([, m]) => (m.state === 'replied') === replied).map(([id]) => id)
 }
 
+/** The ids of the round's targets the message reached: every state but `queued`. */
+export function receivedOf(round: Round): AgentId[] {
+  return Object.entries(round.members).filter(([, m]) => m.state !== 'queued').map(([id]) => id)
+}
+
 // ---- the target ----
 
 /** What a target filter reads of one agent: its id, its pane's name, its desk and its state. One enumeration per message. */
@@ -142,48 +147,90 @@ const strings = (v: unknown): string[] | undefined =>
 const ints = (v: unknown): number[] | undefined =>
   Array.isArray(v) && v.length > 0 && v.every((x) => Number.isInteger(x) && (x as number) >= 1) ? [...new Set(v as number[])] : undefined
 
-/** The target as the verb or the request brought it, checked; 'bad-request' when any part is wrong. `{}` is every agent. */
+/** One entry of `from`, checked. */
+function parseFrom(raw: unknown): TargetFrom | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const f = raw as Record<string, unknown>
+  if (!Number.isInteger(f.seq) || (f.seq as number) < 1) return undefined
+  for (const k of Object.keys(f)) if (!['seq', 'options', 'replied', 'notReplied', 'received'].includes(k)) return undefined
+  const from: TargetFrom = { seq: f.seq as number }
+  if (f.options !== undefined) { const v = ints(f.options); if (!v) return undefined; from.options = v }
+  for (const k of ['replied', 'notReplied', 'received'] as const) {
+    if (f[k] === undefined) continue
+    if (typeof f[k] !== 'boolean') return undefined
+    if (f[k]) from[k] = true
+  }
+  return from
+}
+
+/**
+ * The target as the verb or the request brought it, checked; 'bad-request' when any part is wrong. The default states are not
+ * written here (`withDefaultStates`).
+ */
 export function parseTarget(raw: unknown): BroadcastTarget | 'bad-request' {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return 'bad-request'
   const r = raw as Record<string, unknown>
-  for (const k of Object.keys(r)) if (!['desks', 'states', 'names', 'from'].includes(k)) return 'bad-request'
+  for (const k of Object.keys(r)) if (!['desks', 'states', 'names', 'from', 'except', 'plus'].includes(k)) return 'bad-request'
   const out: BroadcastTarget = {}
-  if (r.desks !== undefined) { const v = strings(r.desks); if (!v) return 'bad-request'; out.desks = v }
-  if (r.names !== undefined) { const v = strings(r.names); if (!v) return 'bad-request'; out.names = v }
+  for (const k of ['desks', 'names', 'except', 'plus'] as const) {
+    if (r[k] === undefined) continue
+    const v = strings(r[k])
+    if (!v) return 'bad-request'
+    out[k] = v
+  }
   if (r.states !== undefined) {
     const v = strings(r.states)
     if (!v || v.some((s) => !TARGET_STATES.includes(s as TargetState))) return 'bad-request'
     out.states = v as TargetState[]
   }
-  if (r.from !== undefined) {
-    const f = r.from as Record<string, unknown> | null
-    if (f === null || typeof f !== 'object' || Array.isArray(f) || !Number.isInteger(f.seq) || (f.seq as number) < 1) return 'bad-request'
-    for (const k of Object.keys(f)) if (!['seq', 'options', 'replied', 'notReplied'].includes(k)) return 'bad-request'
-    const from: NonNullable<BroadcastTarget['from']> = { seq: f.seq as number }
-    if (f.options !== undefined) { const v = ints(f.options); if (!v) return 'bad-request'; from.options = v }
-    for (const k of ['replied', 'notReplied'] as const) {
-      if (f[k] === undefined) continue
-      if (typeof f[k] !== 'boolean') return 'bad-request'
-      if (f[k]) from[k] = true
-    }
-    out.from = from
+  if (Array.isArray(r.from)) {
+    const list = r.from.map(parseFrom)
+    if (list.length === 0 || list.some((f) => f === undefined)) return 'bad-request'
+    out.from = list as TargetFrom[]
+  } else if (r.from !== undefined) {
+    const f = parseFrom(r.from)
+    if (!f) return 'bad-request'
+    out.from = f
   }
   return out
 }
 
+/** Whether the target is only the agents of `plus`: no filter brings anyone. */
+const plusAlone = (spec: BroadcastTarget): boolean =>
+  spec.plus !== undefined && !spec.desks && !spec.states && !spec.names && !spec.from
+
 /**
- * The agents `spec` reaches among `agents`, in their order: each kind given must match (AND), any entry of a kind will do (OR).
- * `from`: the agents of the earlier round the spec names (the caller resolved them); required when `spec.from` is given.
+ * `spec` with its default states written in, so that a hibernated agent is reached only when asked for: with `names` (naming is
+ * asking) or only `plus`, none is written; with `from`, live and suspended; otherwise live. Applying it again changes nothing.
+ */
+export function withDefaultStates(spec: BroadcastTarget): BroadcastTarget {
+  if (spec.states || spec.names || plusAlone(spec)) return spec
+  return { ...spec, states: spec.from ? ['live', 'suspended'] : ['live'] }
+}
+
+/**
+ * The agents `spec` reaches among `agents`, in their order: ((desks AND states AND names AND from) OR plus) minus except, any
+ * entry of a kind will do. Absent states are the default ones (`withDefaultStates`). `from`: the agents of all the earlier
+ * rounds the spec names, together (the caller resolved them); without it a spec with `from` reaches only its `plus`.
  */
 export function resolveTarget(spec: BroadcastTarget, agents: readonly AgentFacts[], from?: ReadonlySet<AgentId>): AgentId[] {
-  const desks = spec.desks ? new Set(spec.desks) : undefined
-  const names = spec.names ? new Set(spec.names) : undefined
-  const states = spec.states ? new Set<TargetState>(spec.states) : undefined
+  const full = withDefaultStates(spec)
+  const setOf = (list: readonly string[] | undefined): ReadonlySet<string> | undefined => (list ? new Set(list) : undefined)
+  const desks = setOf(full.desks)
+  const names = setOf(full.names)
+  const states = setOf(full.states)
+  const except = setOf(full.except)
+  const plus = setOf(full.plus)
+  const filters = !plusAlone(full)
+  const named = (set: ReadonlySet<string> | undefined, a: AgentFacts): boolean => set !== undefined && (set.has(a.id) || set.has(a.name))
   return agents.filter((a) => {
+    if (named(except, a)) return false
+    if (named(plus, a)) return true
+    if (!filters) return false
     if (desks && !(a.desk && (desks.has(a.desk.id) || desks.has(a.desk.name)))) return false
-    if (names && !names.has(a.id) && !names.has(a.name)) return false
+    if (names && !named(names, a)) return false
     if (states && !(a.state && states.has(a.state))) return false
-    if (spec.from && !from?.has(a.id)) return false
+    if (full.from && !from?.has(a.id)) return false
     return true
   }).map((a) => a.id)
 }

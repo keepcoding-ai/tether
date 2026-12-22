@@ -4,7 +4,7 @@
 // model's rules at the time (`base`), so a read can say what changed here. Deviations (dev1…) are the owner's record of having done
 // differently, always with why. Pure: the shared files are daemon/workflows.ts's.
 import { appendItem, commit, openDraft, record, setList, takeId, type ActResult } from './plan-rules.ts'
-import { cut, IssueError, LIMITS, longText, quoted, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, LIMITS, longText, quoted, touched, wantLine, type Stamp } from './rules.ts'
 import type { ItemsDoc, Wf, WfRule } from './schema.ts'
 import { asList, diffFromBase } from './wf-origin.ts'
 
@@ -77,7 +77,7 @@ export function setRules(doc: ItemsDoc, texts: readonly string[], stamp: Stamp, 
     if (old) { kept.add(old.id); return old }
     const id = takeId(d, 'workflow')
     d.touched.add(id)
-    return { id, text, at: stamp.at, by: stamp.by, byName: stamp.byName, updated: stamp.at }
+    return { id, text, at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp) }
   })
   const gone = doc.workflow.filter((r) => !kept.has(r.id))
   const added = next.filter((r) => d.touched.has(r.id)).length
@@ -104,7 +104,7 @@ export function deviate(doc: ItemsDoc, args: { rule?: string; text: string; why:
   const why = longText(args.why, 'why')
   if (!why) throw new IssueError('empty-text', 'why: um desvio diz sempre por que; repita com why (o motivo de ter feito diferente)')
   const id = takeId(d, 'dev')
-  appendItem(d, 'dev', { id, ...args.rule === undefined ? {} : { rule: args.rule }, text, why, at: stamp.at, by: stamp.by, byName: stamp.byName, updated: stamp.at })
+  appendItem(d, 'dev', { id, ...args.rule === undefined ? {} : { rule: args.rule }, text, why, at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp) })
   record(d, 'deviate', `fez diferente${args.rule ? ` de ${args.rule}` : ''}: ${quoted(text)}, porque: ${cut(why, 200)}`, id)
   return commit(d)
 }

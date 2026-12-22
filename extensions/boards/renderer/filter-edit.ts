@@ -111,7 +111,7 @@ export interface EditorCtx {
   tags(): readonly string[]
   /** The projects (folders) of the issues' owners, as the daemon last told them. */
   dirs(): readonly string[]
-  /** The desks to choose from (the queue's), by id. */
+  /** The desks to choose from, by id: the queue desks, then the four drawers. */
   desks(): readonly { id: string; name: string }[]
   /** The desk the board is pinned to (undefined: it follows the desk of the place), and the way to pin it or let it go (null). */
   pinned(): string | undefined

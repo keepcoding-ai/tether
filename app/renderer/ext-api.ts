@@ -420,6 +420,35 @@ export interface ChooserSource {
   openUrl?(url: string, place: ChooserPlace): Promise<ChoiceResolution>
 }
 
+/** Rows an extension adds to the top bar's search box, in a group of their own below the tabs. */
+export interface SearchSource {
+  /** The heading of its rows ("Canais"). */
+  label: string
+  /** The noun the box's placeholder says ("canal"). */
+  noun: string
+  /**
+   * Asked with the trimmed text, never empty, only while the box is open. Answers now or later; while a later answer is
+   * awaited, the rows on screen whose name holds every word typed stay, and an answer for an old text is dropped. A throw
+   * or rejection lists nothing (the cause goes to the console).
+   */
+  items(query: string): readonly SearchItem[] | Promise<readonly SearchItem[]>
+  /** `items` answers late: it is asked once the typing pauses. */
+  remote?: boolean
+  /** The person picked the row `id`. */
+  open(id: string): void
+}
+
+export interface SearchItem {
+  /** Unique in its source. */
+  id: string
+  name: string
+  icon?: string
+  /** Dim text on the right (its state, its place). */
+  detail?: string
+  /** The pane that shows it when open: with that tab already among the tab rows, this row is not repeated and its `detail` is added to the tab's right text. */
+  paneId?: string
+}
+
 /** The id of the destination option picked in the chooser (the note's 'project', 'home', 'other'). */
 export type ChooserDestination = string
 
@@ -1063,8 +1092,10 @@ export interface TetherUi {
   desks: {
     /** The queue's desks, in order, the agent desks among them (`agent: true`). */
     list(): readonly DeskView[]
+    /** The four drawers, in order, each with the name in force (the person's, or the default one). They are never in `list`. */
+    drawers(): readonly { id: string; name: string }[]
     activeId(): string
-    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, or the visible desk changed. */
+    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, a drawer was renamed, or the visible desk changed. */
     onDidChange(listener: () => void): IDisposable
     /**
      * Where what this agent opens in the app is born: the daemon's affinity rule (`place-for-agent`), the desk and why.
@@ -1483,6 +1514,11 @@ export interface TetherUi {
     destinations(itemId: string, destinations: ChooserDestinations): IDisposable
     /** The rows of a type of the rail ('web', 'file', 'channel'); several sources of one type are listed in registration order. */
     source(scope: ChooserSourceScope, source: ChooserSource): IDisposable
+  }
+  /** The top bar's search box: rows an extension adds below the tabs. */
+  search: {
+    /** Groups are drawn in registration order, at most five rows each, in the order the source gave. */
+    source(source: SearchSource): IDisposable
   }
   /**
    * The top bar's status icons (left of the connection icon). The manifest declares the icon (`contributes.status`); this
