@@ -453,12 +453,12 @@ describe('status line', () => {
 
   test('PermissionRequest hook: present by default and when on, absent when off', () => {
     const hooks = (o: object) => (o as { hooks: Record<string, unknown> }).hooks
-    const ask = { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" Ask', timeout: 43200 }] }
+    const ask = { matcher: 'AskUserQuestion|ExitPlanMode', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" Ask', timeout: 43200 }] }
     const refusal = { matcher: '*', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" PermissionRequest' }] }
     assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null)).PermissionRequest, [ask, refusal])
     assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, true)).PermissionRequest, [ask, refusal])
     assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, false)).PermissionRequest, [ask], 'the question is heard with the refusal off')
-    assert.ok((hooks(hookSettings('C:/x/hook.mjs', null)).PostToolUse as object[]).some((h) => JSON.stringify(h) === JSON.stringify({ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" AskDone' }] })))
+    assert.ok((hooks(hookSettings('C:/x/hook.mjs', null)).PostToolUse as object[]).some((h) => JSON.stringify(h) === JSON.stringify({ matcher: 'AskUserQuestion|ExitPlanMode', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" AskDone' }] })))
   })
 
   test('the settings file of a launch follows denyPermissionPrompts', async () => {
@@ -469,9 +469,9 @@ describe('status line', () => {
       return JSON.parse(readFileSync(plan.args[1]!, 'utf8')).hooks as Record<string, unknown>
     }
     const matchers = async (on?: boolean) => ((await read(on)).PermissionRequest as { matcher: string }[]).map((h) => h.matcher)
-    assert.deepEqual(await matchers(), ['AskUserQuestion', '*'])
-    assert.deepEqual(await matchers(true), ['AskUserQuestion', '*'])
-    assert.deepEqual(await matchers(false), ['AskUserQuestion'])
+    assert.deepEqual(await matchers(), ['AskUserQuestion|ExitPlanMode', '*'])
+    assert.deepEqual(await matchers(true), ['AskUserQuestion|ExitPlanMode', '*'])
+    assert.deepEqual(await matchers(false), ['AskUserQuestion|ExitPlanMode'])
   })
 
   test('the hook script writes nothing on PermissionRequest outside bypass mode', () => {

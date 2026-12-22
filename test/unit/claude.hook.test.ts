@@ -400,3 +400,65 @@ describe('claude-hook: the questions of AskUserQuestion', () => {
     assert.equal(ask('ExitPlanMode'), '')
   })
 })
+
+describe('claude-hook: the plan of ExitPlanMode', () => {
+  const env = (home: string, more: Record<string, string> = {}) => ({ ...process.env, TETHER_HOME: home, TETHER_SLOT_ID: 's1', TETHER_AGENT: 'claude', ...more })
+  const payload = (plan: string, extra: Record<string, unknown> = {}) => JSON.stringify({ session_id: 'sid', tool_name: 'ExitPlanMode', tool_input: { plan, planFilePath: 'C:\\x\\.claude\\plans\\a.md' }, ...extra })
+  const asks = (home: string): string[] => {
+    const dir = join(home, 'slots')
+    return existsSync(dir) ? readdirSync(dir).filter((n) => /^s1\.ask\.[a-z0-9]+\.json$/.test(n)) : []
+  }
+  function waiting(home: string, stdin: string) {
+    const child = spawn(process.execPath, [HOOK, 'Ask'], { env: env(home), stdio: ['pipe', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (c: Buffer) => { out += c.toString() })
+    const done = new Promise<{ code: number | null; out: string }>((res) => child.on('close', (code) => res({ code, out })))
+    child.stdin.end(stdin)
+    return { child, done }
+  }
+  const asked = async (home: string, not = ''): Promise<string> => {
+    for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
+      const name = asks(home).find((n) => n !== not)
+      if (name) return name
+    }
+    throw new Error('no ask file')
+  }
+  const file = (home: string, name: string) => JSON.parse(readFileSync(join(home, 'slots', name), 'utf8')) as { id: string; pid: number; sessionId: string; plan: string }
+
+  test('leaves the plan, and the words of a change refuse the dialog without stopping the turn', async () => {
+    const home = tmpHome()
+    const hook = waiting(home, payload('1. write it'))
+    const name = await asked(home)
+    const f = file(home, name)
+    assert.deepEqual([f.pid, f.sessionId, f.plan, Object.keys(f).sort()], [hook.child.pid, 'sid', '1. write it', ['id', 'pid', 'plan', 'sessionId', 'ts']])
+    writeFileSync(join(home, 'slots', `s1.ask.${f.id}.answer.json`), JSON.stringify({ changes: 'use ola' }))
+    const r = await hook.done
+    assert.deepEqual(JSON.parse(r.out), { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'The user wants changes to the plan before approving it: use ola' } } })
+    assert.deepEqual(readdirSync(join(home, 'slots')), [])
+  })
+
+  test('a new plan of the slot ends the older wait; AskDone ends it whatever the input; the plan is capped', async () => {
+    const home = tmpHome()
+    const first = waiting(home, payload('old'))
+    const name = await asked(home)
+    const second = waiting(home, payload('é'.repeat(40_000)))
+    assert.deepEqual(await first.done, { code: 0, out: '' })
+    const next = await asked(home, name)
+    assert.ok(Buffer.byteLength(file(home, next).plan) <= 64 * 1024 && file(home, next).plan.length > 32_000)
+    runHook(['AskDone'], JSON.stringify({ tool_name: 'ExitPlanMode', tool_input: {} }), env(home))
+    assert.deepEqual(await second.done, { code: 0, out: '' })
+    assert.deepEqual(asks(home), [])
+  })
+
+  test('no plan, or another agent: exits at once with nothing; an answer of the other shape too', async () => {
+    const home = tmpHome()
+    for (const [stdin, more] of [[payload(''), {}], [payload('p', { tool_input: {} }), {}], [payload('p'), { TETHER_AGENT: 'claude-soul' }]] as const) {
+      const r = runHook(['Ask'], stdin, env(home, more))
+      assert.deepEqual([r.status, r.stdout, asks(home).length], [0, '', 0], stdin)
+    }
+    const hook = waiting(home, payload('p'))
+    const f = file(home, await asked(home))
+    writeFileSync(join(home, 'slots', `s1.ask.${f.id}.answer.json`), JSON.stringify({ answers: {} }))
+    assert.deepEqual(await hook.done, { code: 0, out: '' })
+  })
+})
