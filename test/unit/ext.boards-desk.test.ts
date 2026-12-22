@@ -41,10 +41,11 @@ describe('a board born in a desk', () => {
   test('beside a pane of the global pad it is not, whatever place.deskId says', () => {
     assert.equal(bornInDesk({ reference: 'pad-global', deskId: 'd_1' }, deskOf, desks), false)
   })
-  test('a system desk or the drawer are not desks with issues', () => {
+  test('a system desk is not a desk with issues; a drawer is one', () => {
     assert.equal(bornInDesk({ reference: 'browser-tab' }, deskOf, desks), false)
-    assert.equal(bornInDesk({ reference: 'drawer-tab' }, deskOf, desks), false)
-    assert.equal(bornInDesk({ deskId: 'drawer' }, deskOf, desks), false)
+    assert.equal(bornInDesk({ reference: 'drawer-tab' }, deskOf, desks), true)
+    assert.equal(bornInDesk({ deskId: 'drawer' }, deskOf, desks), true)
+    assert.equal(bornInDesk({ deskId: 'drawer-3' }, deskOf, desks), true)
   })
   test('with no reference only the place\'s desk id counts', () => {
     assert.equal(bornInDesk({ deskId: 'd_2' }, deskOf, desks), true)

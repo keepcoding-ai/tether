@@ -163,21 +163,45 @@ async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): P
 // ---- the desk ----------------------------------------------------------------------------------
 
 /** The name of a desk for the activity: the one the map gives, else the id it had (a removed desk keeps its issues). */
-export const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? id
+export const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? DRAWER_NAMES.get(id) ?? id
+
+/** The four drawers are desks of their own, outside the map's `desks`: the ids the app's `deskOf` answers for them, and their names. */
+export const DRAWER_NAMES: ReadonlyMap<string, string> = new Map([['drawer', 'Gaveta'], ['drawer-2', 'Gaveta 2'], ['drawer-3', 'Gaveta 3'], ['drawer-4', 'Gaveta 4']])
 
 /** The desk id `ref` names, checked against the desk map; undefined for "" (no desk). With no map known the id cannot be checked and is kept. */
 function deskOfRef(ctx: IssuesCtx, ref: string): string | undefined {
   const id = ref.trim()
   if (id === '') return undefined
   const map = ctx.desks?.map()
-  if (map && !map.desks.some((d) => d.id === id)) {
+  if (map && !map.desks.some((d) => d.id === id) && !DRAWER_NAMES.has(id)) {
     throw new IssueError('no-desk', `nenhuma mesa tem o id ${JSON.stringify(id)}; veja as mesas com agents_list (ou na barra de mesas do app) e repita com o id de uma delas`)
   }
   return id
 }
 
 /** The desk an agent's pane is in now (its id as the app uses it), when it is in one; the person has none. */
-const deskOfAuthor = (ctx: IssuesCtx, by: Who): string | undefined => (by.id === USER ? undefined : ctx.slots.get(by.id)?.desk?.id)
+const deskOfAuthor = (ctx: IssuesCtx, by: Who): string | undefined => {
+  if (by.id === USER) return undefined
+  const slot = ctx.slots.get(by.id)
+  // A pane in a drawer belongs to that drawer's desk; an older app's map names no drawer, and the first one is the only one it knew.
+  return slot?.desk?.id ?? (slot?.inDrawer ? slot.drawer ?? 'drawer' : undefined)
+}
+
+/** A drawer became the desk `to`: every issue that lived in drawer `from` (open, closed or hibernated) goes to it, one desk act each. Answers how many moved. */
+export async function rehomeDesk(ctx: IssuesCtx, by: Who, from: string, to: string): Promise<{ moved: number }> {
+  if (!DRAWER_NAMES.has(from)) throw new IssueError('no-desk', `só a gaveta passa suas issues para uma mesa nova; ${JSON.stringify(from)} não é uma gaveta`)
+  const ids = new Set<string>()
+  for (const pause of [undefined, 'any' as const]) {
+    let cursor: string | undefined
+    do {
+      const page = await ctx.store.list({ desk: from, closed: true, ...(pause ? { pause } : {}), ...(cursor ? { cursor } : {}) })
+      for (const s of page.issues) ids.add(s.id)
+      cursor = page.next
+    } while (cursor)
+  }
+  for (const id of ids) await linkDesk(ctx, by, { issue: id, desk: to })
+  return { moved: ids.size }
+}
 
 /** Puts the issue in a desk, moves it, or takes it out (`desk: ""`). The owner is not looked at. */
 export async function linkDesk(ctx: IssuesCtx, by: Who, a: ArgsOf<'desk'>): Promise<ActOutcome> {

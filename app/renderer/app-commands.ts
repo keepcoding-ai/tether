@@ -3,6 +3,7 @@
 // the tests name them); titles are what the palette and the menu show. Add an action here first: the palette,
 // the menu and the chord follow.
 import type { Command } from './commands.ts'
+import { CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_TITLE } from './drawer-convert-rules.ts'
 import { DRAWER_NUMBERS } from '../shared/drawer-settings.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { DIRECTIONS, DUPLICATE_LABEL, EMPTY_SUFFIX, NEW_EMPTY_DESK_LABEL, NEW_EMPTY_FRAME_LABEL, NEW_FRAME_LABEL, NEW_PANEL_LABEL, NEW_TAB_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
@@ -76,6 +77,8 @@ export interface CommandHost {
   /** Opens or closes drawer `n` (1…4), the same toggle as its ⚡. */
   toggleDrawerNumber(n: number): void
   quickShell(): void
+  /** "Converter gaveta em mesa": asks the new desk's name, then everything in the active drawer becomes that desk. */
+  convertDrawer(): void
   /** Closes the peek card (peek.ts); the session it shows keeps running. */
   closePeek(): void
   /** "Espiar guia…": a picker of every tab (and of the live agents with no tab); the pick opens in the card. */
@@ -226,6 +229,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'drawer.toggle', title: 'Abrir ou fechar a gaveta padrão', group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawer() },
     ...DRAWER_NUMBERS.map((n): Command => ({ id: `drawer.toggle.${n}`, title: `Gaveta ${n}: abrir/fechar`, group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawerNumber(n) })),
     { id: 'drawer.quick-terminal', title: 'Terminal rápido na gaveta', group: GROUP.drawer, icon: 'terminal-window', run: () => host.quickShell() },
+    { id: CONVERT_DRAWER_COMMAND, title: CONVERT_DRAWER_TITLE, group: GROUP.drawer, icon: 'cards', when: ctx => ctx.drawerFull === true, run: () => host.convertDrawer() },
     // ----- peek card -----
     // (There is no "Espiar o agente desta guia": the active pane is in view, and a peek at a tab in view only moves the keyboard to it.)
     // (The id stays "peek.pick": it was "Espiar agente…" and lists every tab now.)

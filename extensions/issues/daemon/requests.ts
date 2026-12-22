@@ -7,7 +7,7 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
-import { USER, type Who } from '../rules.ts'
+import { IssueError, USER, type Who } from '../rules.ts'
 import { readArgs, type ArgsName } from '../schema.ts'
 import * as ops from './ops.ts'
 import { tellAgent } from './talk.ts'
@@ -15,7 +15,7 @@ import { tellAgent } from './talk.ts'
 type Handler = (ctx: ops.IssuesCtx, by: Who, args: unknown) => Promise<unknown>
 
 /** The requests, by name: the verbs' operations and the two reads of the screen. */
-export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
+export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', Handler]> = [
   ['create', (c, by, a) => ops.createIssue(c, by, readArgs('create', a))],
   ['list', (c, _by, a) => ops.listIssues(c, readArgs('list', a))],
   ['read', async (c, _by, a) => {
@@ -28,6 +28,11 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['set', (c, by, a) => ops.setProperties(c, by, readArgs('set', a))],
   ['channel', (c, by, a) => ops.linkChannel(c, by, readArgs('channel', a))],
   ['desk', (c, by, a) => ops.linkDesk(c, by, readArgs('desk', a))],
+  ['desk-rehome', (c, by, a) => {
+    const { from, to } = (a ?? {}) as { from?: unknown; to?: unknown }
+    if (typeof from !== 'string' || typeof to !== 'string' || to === '') throw new IssueError('bad-filter', 'desk-rehome pede {from, to}')
+    return ops.rehomeDesk(c, by, from, to)
+  }],
   ['plan', (c, by, a) => ops.addPlan(c, by, readArgs('plan', a))],
   ['item', (c, by, a) => ops.changeItems(c, by, readArgs('item', a))],
   ['ask', (c, by, a) => ops.ask(c, by, readArgs('ask', a))],

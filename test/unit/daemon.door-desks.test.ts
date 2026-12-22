@@ -145,6 +145,21 @@ describe('agent door desks (D2)', () => {
     await port().forget(state.slotId)
   })
 
+  test('a pane parked in a drawer says which one (drawers), the first drawer\'s old `drawer` list still reads as in the drawer', async () => {
+    const two = await born('d1')
+    const one = await born('d1')
+    const base = mapOf()
+    await rec.client.request({ t: 'desk-map', map: { ...base, drawer: [{ id: one.slotId, type: 'terminal' }], drawers: [{ id: 'drawer', panes: [{ id: one.slotId, type: 'terminal' }] }, { id: 'drawer-2', panes: [{ id: two.slotId, type: 'terminal' }] }] } })
+    await rec.state(two.slotId, (s) => s.inDrawer === true && s.drawer === 'drawer-2')
+    await rec.state(one.slotId, (s) => s.inDrawer === true && s.drawer === 'drawer')
+    // An older app's map (no `drawers`): in the drawer, no id.
+    await rec.client.request({ t: 'desk-map', map: { ...base, drawer: [{ id: one.slotId, type: 'terminal' }] } })
+    await rec.state(one.slotId, (s) => s.inDrawer === true && s.drawer === undefined)
+    await rec.client.request({ t: 'desk-map', map: base })
+    await port().forget(one.slotId)
+    await port().forget(two.slotId)
+  })
+
   test('inert (satellite): reads empty, requestPane rejects door-unavailable', async () => {
     const api = new DoorHost({ log: () => {} }).apiFor('probe', new DisposableStore())
     assert.equal(api.desks.map(), undefined)
