@@ -28,3 +28,33 @@ export function convertedDeskName(typed: string): string {
 export function nameFieldKey(key: string): 'confirm' | 'cancel' | undefined {
   return key === 'Enter' ? 'confirm' : key === 'Escape' ? 'cancel' : undefined
 }
+
+/** What the person reads when the drawer's issues stayed behind. */
+export const ISSUES_LEFT_BEHIND = 'As issues da gaveta não vieram para a mesa nova'
+
+/** What taking the drawer's issues to the new desk needs. */
+export interface RehomeSteps {
+  /** Tells tetherd the desks there are now; resolves once it holds them, rejects when it did not take them. */
+  tellDesks(): Promise<void>
+  /** Asks the issues extension to move them. */
+  rehome(): Promise<unknown>
+  log(message: string): void
+  /** A short line to the person. */
+  tell(text: string): void
+}
+
+/**
+ * The drawer's issues follow it to the new desk, in this order: tetherd refuses a desk it does not know, so it hears of the new
+ * one first. A failure of either step is logged and told to the person; with no issues extension to answer (`unknown-request`)
+ * it is only logged. Never rejects: the conversion itself already happened.
+ */
+export async function rehomeDrawerIssues(steps: RehomeSteps): Promise<void> {
+  try {
+    await steps.tellDesks()
+    await steps.rehome()
+  } catch (e) {
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown }
+    steps.log(`tether: as issues da gaveta não foram para a mesa nova (${String(message ?? e)})`)
+    if (code !== 'unknown-request') steps.tell(ISSUES_LEFT_BEHIND)
+  }
+}

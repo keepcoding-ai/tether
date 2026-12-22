@@ -5,7 +5,7 @@
 import { treeSignature } from '../desk-tree-rules.ts'
 import type { ContextMenuRow, DeskSeal, DeskTree, DeskView, PaneHeadItem, PaneInfo, PaneSlotFacts, PickManySpec, PickSpec, TabEmblem, TabMenuPlace } from '../ext-api.ts'
 import type { ExtObjects } from '../../shared/api.ts'
-import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
+import type { DeskMap, Reply, SlotState } from '../../../src/daemon/protocol.ts'
 import { toDisposable, type IDisposable } from '../../shared/vscode-lifecycle.ts'
 import type { Layout } from '../layout.ts'
 import { DeskMapSender, deskMapOf } from './desk-map.ts'
@@ -29,7 +29,8 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
   /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOfParams`); undefined for any other. */
   paneFile?(component: string, params: unknown): string | undefined
   systemDeskName(deskId: string): string | undefined
-  sendDeskMap(map: DeskMap): void
+  /** Sends the map; the reply, when given back, says whether tetherd took it (`tellDesks`). */
+  sendDeskMap(map: DeskMap): void | Promise<Reply>
   /** Marks the slot's pane asleep (`asleepPanes` and `deskSleptPanes`), saving the layout when that changed something. Its process is not touched. */
   sleep(slotId: string): void
   /** Every slot the app knows. */
@@ -77,6 +78,8 @@ export type PaneSuspend = 'suspended' | 'already' | 'no-pane' | 'cannot'
 
 export class DoorHost {
   private readonly mapSender: DeskMapSender | undefined
+  /** The answer to the last map sent. */
+  private mapReply: Promise<Reply> | undefined
 
   private readonly port: DoorPort | undefined
   /** The extensions' object data, mirrored from tetherd. */
@@ -103,7 +106,7 @@ export class DoorHost {
     this.emblemPainter = new TabEmblemPainter(this.emblems)
     this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); this.marksChanged(paneId) })
     this.headPainter = new HeadItemPainter(this.heads)
-    this.mapSender = port && new DeskMapSender(map => port.sendDeskMap(map))
+    this.mapSender = port && new DeskMapSender(map => { this.mapReply = port.sendDeskMap(map) as Promise<Reply> | undefined })
   }
 
   private readonly deskMenus = new Set<{ ext: string; fn: (deskId: string) => ContextMenuRow[] }>()
@@ -185,6 +188,14 @@ export class DoorHost {
 
   /** layout.json was just handed to main (the save timer fired, after the layout was restored). */
   layoutSaved(): void { this.sendMap() }
+
+  /** Sends the map now, changed or not, and resolves once tetherd holds it; rejects when it refused it or is not there. */
+  async tellDesks(): Promise<void> {
+    if (!this.port?.layoutRestored()) throw new Error('as mesas ainda não foram restauradas')
+    this.sendMap(true)
+    const reply = await this.mapReply
+    if (reply?.t === 'error') throw new Error(reply.message)
+  }
 
   /**
    * The desk strip was drawn again: the queue, the visible desk, a name, a colour, a desk's sleep or its panes may have
