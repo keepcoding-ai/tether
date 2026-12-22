@@ -136,7 +136,7 @@ import { appMotors, registerAgentUi } from './agent-ui.ts'
 import { shownProfiles } from '../../src/core/motor-shown.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, SearchSource, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -6994,6 +6994,18 @@ function setupConnectionPopover(): void {
 
 let bell: { close(): void } | undefined
 let sessionSearch: SessionSearch | undefined
+/** The sources of the top bar's search, in registration order (TetherUi.search). */
+const searchSources: SearchSource[] = []
+function addSearchSource(source: SearchSource): () => void {
+  searchSources.push(source)
+  sessionSearch?.sourcesChanged()
+  return () => {
+    const i = searchSources.indexOf(source)
+    if (i === -1) return
+    searchSources.splice(i, 1)
+    sessionSearch?.sourcesChanged()
+  }
+}
 
 function closeToolbarPopups(): void {
   statusBar?.close()
@@ -7027,6 +7039,7 @@ function setupUi(): void {
     sessions: searchableTabs,
     placeOf: id => placeOf(id) ?? savedFramePlace(id),
     jump: jumpToTab,
+    sources: () => searchSources,
   })
   setupToolbarOverflow($('toolbar'))
   bell = setupBell({
@@ -8224,6 +8237,9 @@ function activateRendererExtensions(): void {
           return add(toDisposable(() => { if (chooserDestinations.get(itemId) === d) chooserDestinations.delete(itemId) }))
         },
         source: (scope, source) => add(toDisposable(addChooserSource(scope, source))),
+      },
+      search: {
+        source: source => add(toDisposable(addSearchSource(source))),
       },
       status: {
         register: item => {

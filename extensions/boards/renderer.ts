@@ -14,6 +14,7 @@ import { boardChooser } from './renderer/chooser.ts'
 import { desksAndDrawers } from './renderer/desk-names.ts'
 import { BoardsClient } from './renderer/client.ts'
 import { PlaceDesks } from './renderer/place-desks.ts'
+import { boardSearch } from './renderer/search.ts'
 import { boardIdOf, boardParams, boardPaneId, boardTitle } from './renderer/pane-rules.ts'
 import { boardTab } from './renderer/tabs.ts'
 
@@ -117,9 +118,11 @@ export function activate(ui: TetherUi): Disposable[] {
     reveal: (board) => { const id = boardPaneId(board); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     names: (slot) => (slot === 'user' ? 'você' : ui.agents.nameOf(slot)),
   }, (id) => client.board(id)?.name))
+  const search = ui.search.source(boardSearch({ client, links: ui.links }))
 
   return [
     chooser,
+    search,
     { dispose: () => { client.dispose() } },
     ui.links.registerKind('board', {
       // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.

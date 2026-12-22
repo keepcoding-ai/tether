@@ -699,4 +699,20 @@ describe('closed issues out of memory', () => {
     await s.flush()
     assert.equal((JSON.parse(await fsIo.readText(join(home, 'issues', 'closed.json'))) as { issues: unknown[] }).issues.length, 1)
   })
+
+  test('open_only answers a text query from memory, closed not listed nor counted; without it the closed are still counted', async () => {
+    const home = await newHome()
+    const { s, calls } = open(home)
+    const { issue: { id: openId } } = await create(s, 'loja aberta')
+    const { issue: { id: closedId } } = await create(s, 'loja fechada')
+    await closeIt(s, closedId)
+    await s.flush()
+    calls.length = 0
+    const only = await s.list({ text: 'loja', open_only: true, closed: true })
+    assert.deepEqual([only.issues.map((x) => x.id), only.total, only.counts.closed], [[openId], 1, 0])
+    assert.deepEqual(calls, [])
+    const usual = await s.list({ text: 'loja' })
+    assert.deepEqual([usual.total, usual.counts.closed], [1, 1])
+    assert.deepEqual(calls, ['tryReadText closed.json'])
+  })
 })

@@ -1,9 +1,15 @@
 // The toolbar's tab search (DOM): a magnifier button at the start of .tb-right; a click or
 // the chord opens its box over the desk switcher, until blur or Esc. Typing lists the matching tabs of
-// every kind and place under it, Enter or a click jumps to one. The ranking is session-search-rules.ts; main.ts feeds
-// the tabs, snapshotted when the box gains focus (keystrokes filter the snapshot), and does the jump.
+// every kind and place under it, then the rows of the extensions' sources; Enter or a click jumps to one. Ranking, merging
+// and selection are session-search-rules.ts; main.ts feeds the tabs, snapshotted when the box gains focus (keystrokes
+// filter the snapshot), and the sources, and does the jump.
+import type { SearchSource } from './ext-api.ts'
 import { highlightRuns } from './fuzzy.ts'
-import { activationOf, moveSelection, searchTabs, type SearchHit, type SearchTab } from './session-search-rules.ts'
+import { iconByName } from './icons.ts'
+import {
+  activationOf, emptyText, keptSelection, moveSelection, SearchAnswers, searchList, searchPlaceholder, searchTabs, tabPlaceText,
+  type ItemRow, type SearchHit, type SearchRow, type SearchTab, type TabRow,
+} from './session-search-rules.ts'
 
 export interface SessionSearchHost {
   /** Every tab (desks, drawer, pads), in the desks' order. */
@@ -12,11 +18,22 @@ export interface SessionSearchHost {
   placeOf(id: string): string | undefined
   /** Brings the pane to the front and focuses it. */
   jump(id: string): void
+  /** The extensions' sources (TetherUi.search), in registration order. */
+  sources(): readonly SearchSource[]
 }
 
 export interface SessionSearch {
   /** Opens the box over the desk switcher and puts the caret in it (the chord). */
   focus(): void
+  /** A source came or went: the placeholder and the open list follow. */
+  sourcesChanged(): void
+}
+
+const span = (className: string, text?: string): HTMLSpanElement => {
+  const el = document.createElement('span')
+  el.className = className
+  if (text !== undefined) el.textContent = text
+  return el
 }
 
 export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): SessionSearch {
@@ -25,8 +42,13 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   const list = wrap.querySelector<HTMLElement>('.ss-list')!
   let snapshot: SearchTab[] = []
   let hits: SearchHit[] = []
-  let selected = -1
+  /** The selectable rows on screen, and their elements. */
+  let listed: SearchRow[] = []
   let rows: HTMLElement[] = []
+  let selected = -1
+  /** The listed-only row that shows its id: a late answer redraws the list, and it keeps showing. */
+  let shownId: string | undefined
+  const answers = new SearchAnswers({ settle: () => render() })
 
   const bar = wrap.closest<HTMLElement>('#toolbar')
   const expand = (): void => {
@@ -45,40 +67,70 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   const open = (): void => { expand(); if (document.activeElement === input) snapshot = host.sessions(); else input.focus(); input.select() }
   wrap.querySelector<HTMLElement>('.ss-open')?.addEventListener('click', open)
 
-  const close = (): void => { list.hidden = true; input.setAttribute('aria-expanded', 'false') }
+  const close = (): void => { answers.close(); list.hidden = true; input.setAttribute('aria-expanded', 'false') }
+
+  const showId = (row: HTMLElement, id: string): void => {
+    const place = row.querySelector<HTMLElement>('.ss-place')
+    if (place) { place.textContent = `encerrada · ${id}`; row.title = `Sessão encerrada: ${id}` }
+  }
+
+  const tabRow = ({ tab: h, detail }: TabRow): HTMLElement => {
+    const row = document.createElement('div')
+    row.className = 'ss-item'
+    const title = span('ss-title')
+    for (const run of highlightRuns(h.label, h.positions)) {
+      if (run.hit) { const b = document.createElement('b'); b.textContent = run.text; title.append(b) }
+      else title.append(document.createTextNode(run.text))
+    }
+    if (h.ended) row.classList.add('ended')
+    row.append(title, span('ss-place', tabPlaceText(host.placeOf(h.id), h.ended, detail)))
+    if (h.id === shownId) showId(row, h.id)
+    return row
+  }
+
+  const itemRow = ({ item }: ItemRow): HTMLElement => {
+    const row = document.createElement('div')
+    row.className = 'ss-item'
+    if (item.icon) { const i = span('ss-ico'); i.append(iconByName(item.icon)); row.append(i) }
+    row.append(span('ss-title', item.name), span('ss-place', item.detail ?? ''))
+    return row
+  }
 
   const render = (): void => {
+    const sources = host.sources()
+    const said = answers.read(sources, input.value)
+    const next = searchList(input.value, hits, said)
+    selected = keptSelection(next.rows, listed[selected])
+    listed = next.rows
     list.replaceChildren()
     rows = []
-    hits.forEach((h, i) => {
-      const row = document.createElement('div')
-      row.className = 'ss-item' + (i === selected ? ' selected' : '')
+    const add = (row: HTMLElement): void => {
+      const i = rows.length
+      row.classList.toggle('selected', i === selected)
       row.setAttribute('role', 'option')
       row.setAttribute('aria-selected', String(i === selected))
-      const title = document.createElement('span')
-      title.className = 'ss-title'
-      for (const run of highlightRuns(h.label, h.positions)) {
-        if (run.hit) { const b = document.createElement('b'); b.textContent = run.text; title.append(b) }
-        else title.append(document.createTextNode(run.text))
-      }
-      const place = document.createElement('span')
-      place.className = 'ss-place'
-      const where = host.placeOf(h.id)
-      place.textContent = h.ended ? (where ? `${where} · encerrada` : 'encerrada') : where ?? ''
-      if (h.ended) row.classList.add('ended')
-      row.append(title, place)
       // mousedown, not click: the input's blur would close the list before the click lands.
       row.addEventListener('mousedown', e => { e.preventDefault(); go(i) })
       list.append(row)
       rows.push(row)
-    })
-    if (hits.length === 0 && input.value.trim() !== '') {
-      const empty = document.createElement('div')
-      empty.className = 'ss-empty'
-      empty.textContent = 'Nenhuma guia encontrada'
-      list.append(empty)
+    }
+    for (const r of next.tabs) add(tabRow(r))
+    for (const group of next.groups) {
+      const head = document.createElement('div')
+      head.className = 'ss-head'
+      head.setAttribute('role', 'presentation')
+      head.textContent = group.label
+      list.append(head)
+      for (const r of group.rows) add(itemRow(r))
     }
     const show = input.value.trim() !== ''
+    const text = emptyText(listed.length, said.some(a => a.waiting), sources.length)
+    if (show && text) {
+      const empty = document.createElement('div')
+      empty.className = 'ss-empty'
+      empty.textContent = text
+      list.append(empty)
+    }
     list.hidden = !show
     input.setAttribute('aria-expanded', String(show))
     list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
@@ -96,27 +148,33 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
     row.scrollIntoView({ block: 'nearest' })
   }
 
+  /** A new text: the selection starts again at the first row. */
   const update = (): void => {
     hits = searchTabs(input.value, snapshot)
-    selected = hits.length > 0 ? 0 : -1
+    listed = []
+    selected = -1
+    shownId = undefined
     render()
   }
 
-  const clear = (): void => { input.value = ''; hits = []; selected = -1; close() }
+  const clear = (): void => { input.value = ''; hits = []; listed = []; selected = -1; close() }
 
   const go = (i: number): void => {
-    const h = hits[i]
-    if (!h) return
+    const r = listed[i]
+    if (!r) return
     // An ended session with no pane is only listed: the row shows its id (to copy, to ask for it) and nothing else happens.
-    if (activationOf(h) === 'show-id') {
-      const place = rows[i]?.querySelector<HTMLElement>('.ss-place')
-      if (place) { place.textContent = `encerrada · ${h.id}`; rows[i]!.title = `Sessão encerrada: ${h.id}` }
+    if (r.tab && activationOf(r.tab) === 'show-id') {
+      shownId = r.tab.id
+      showId(rows[i]!, shownId)
       return
     }
     clear()
     input.blur()
-    host.jump(h.id)
+    if (r.tab) host.jump(r.tab.id)
+    else r.source.open(r.item.id)
   }
+
+  const placehold = (): void => { input.placeholder = searchPlaceholder(host.sources().map(s => s.noun)) }
 
   input.addEventListener('input', update)
   input.addEventListener('focus', () => { snapshot = host.sessions(); if (input.value.trim() !== '') update() })
@@ -124,7 +182,7 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      select(moveSelection(selected, e.key === 'ArrowDown' ? 1 : -1, hits.length))
+      select(moveSelection(selected, e.key === 'ArrowDown' ? 1 : -1, listed.length))
     } else if (e.key === 'Enter') {
       e.preventDefault()
       go(selected)
@@ -136,5 +194,14 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
     }
   })
 
-  return { focus: open }
+  placehold()
+  return {
+    focus: open,
+    // The list's state tells whether the box is open: the input stays the active element when the window loses focus.
+    sourcesChanged: () => {
+      placehold()
+      answers.close()
+      if (!list.hidden) render()
+    },
+  }
 }

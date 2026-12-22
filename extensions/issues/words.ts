@@ -21,6 +21,9 @@ export const issueTitled = (s: { number: number; title: string }): string => `${
 /** The same for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
 export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${s.number}: ${s.title}`
 
+/** The group and the noun of the issues in the top bar's search box. */
+export const TOP_SEARCH = { label: 'Issues', noun: ISSUE_WORD.one } as const
+
 /** The tip of the sign on a pad's row whose issue has its tab open. */
 export const TAB_OPEN_TIP = 'Já aberta numa guia'
 /** The pad's submenu with what the issue's tab can do. */
