@@ -42,6 +42,9 @@ export interface LinkOrigin {
   over?: HTMLElement
 }
 
+/** An origin as the app's own link menu builds it (not part of the extensions' API): `asTab`, the row asked for a tab. */
+export type AppLinkOrigin = LinkOrigin & { asTab?: boolean }
+
 /** The way an origin asks a link to open (`how`, else the older `peek`, else `open`). */
 export const howOf = (origin: LinkOrigin): LinkHow => origin.how ?? (origin.peek ? 'peek' : 'open')
 

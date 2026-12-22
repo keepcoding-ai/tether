@@ -36,7 +36,7 @@ import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHold
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { activeDeskOf, activeDeskSender } from '../shared/active-desk.ts'
-import { type LinkAct, linkDesk, personBirth, rememberedDesk } from './person-desk-rules.ts'
+import { type LinkAct, defaultDesk, linkDesk, personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { DeskInfo as AffinityDesk } from '../../src/core/desk-affinity.ts'
 import { SurfaceHosts, type FreezeTiming } from './surface-host.ts'
@@ -154,12 +154,12 @@ import { generateSettingsSchema } from '../shared/settings-schema.ts'
 import { monaco, setSettingsSchema } from './monaco.ts'
 import { installMonacoLinks } from './monaco-links.ts'
 import { channelPaneOf, channelRefs, openChannelLink, openSpeechLink, setChannelSource, showSpeechNext } from './channel-links.ts'
-import { type LinkPreview, type LinkPreviewFacts, linkPreviewOf, previewSizeOf } from './link-preview-rules.ts'
+import { type LinkPreview, type LinkPreviewFacts, type LinkTargetNow, linkPreviewOf, opensInQuickViewFirst, previewSizeOf } from './link-preview-rules.ts'
 import { type QuickFrame, type QuickSize, quickAbilities } from './quick-card-rules.ts'
 import { isImagePath } from '../shared/preview.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
-import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type AppLinkOrigin, type LinkOrigin } from './link-open.ts'
 import { linkElement } from './link-element.ts'
 import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
@@ -167,7 +167,7 @@ import { createLinkBits } from './link-bits.ts'
 import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
 import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, normalizePlainClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
-import { plainClickPref, setPlainClickPref } from './link-click-pref.ts'
+import { plainClickChosen, plainClickPref, setPlainClickPref } from './link-click-pref.ts'
 import { plainClickStars } from './link-menu-star.ts'
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
@@ -5987,25 +5987,49 @@ const emptyHost: EmptyHost = {
  * terminal in the Foco de Mesa), at the line and column the link names.
  */
 function followLink(target: LinkTarget, origin: LinkOrigin): void {
+  let starredFollow = false
   // A plain click on an address in text rendered to be read takes the row the person starred in its menu.
   if (origin.plain === true) {
     const { plain: _plain, ...rest } = origin
     const action = plainClickOf(target, linkMenuFacts(target, rest))
     if (action !== 'follow') { runLinkRow(action, target, rest); return }
+    // "Abrir em guia" starred by her own hand is her choice for the click: it wins over the quick view.
+    starredFollow = target.kind === 'external' && rest.plainOpens === true && plainClickChosen() === 'follow'
     origin = rest
   }
   const how = howOf(origin)
   if (how === 'external') { openOutside(target); return }
   // `peek` / `view`: the target's quick view, small or large (link-preview-rules.ts decides which); none, it opens in a tab.
   const size = previewSizeOf(how)
-  const preview = size ? linkPreviewOf(target, linkPreviewFacts()) : undefined
+  const preview = linkPreviewOf(target, linkPreviewFacts())
   if (preview && size) { showLinkPreview(preview, target, origin, size); return }
+  // A link followed with the plain open gesture is seen first in the large quick view, with no desk (link-preview-rules.ts).
+  if (preview && opensInQuickViewFirst(target, { ...origin, how, starredFollow }, preview, linkTargetNow(preview))) { showLinkPreview(preview, target, origin, 'large', true); return }
   openLinkInTab(target, origin)
 }
 setLinkHandler(followLink)
+// Read ahead: the first plain click already knows the row she starred.
+plainClickPref()
 
-/** `open`: an address in a tab of the tether's browser (the system's browser without it), a pane, note or channel in its tab, a file the way Ctrl+P opens it. */
-function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
+/** Whether the target of a preview already has a tab (its link then reveals it, as ever), or is a pane with nothing to show. */
+function linkTargetNow(preview: LinkPreview): LinkTargetNow {
+  switch (preview.kind) {
+    case 'pane': {
+      const hasTab = findPanel(preview.paneId) !== undefined
+      const s = slots.get(preview.paneId)
+      return { hasTab, ended: !hasTab && !(s && isLiveSlot(s)) }
+    }
+    case 'file': return { hasTab: panelOfFile(preview.path) !== undefined }
+    case 'channel': return { hasTab: channelPaneOf(preview.channelId) !== undefined }
+    default: return { hasTab: false }
+  }
+}
+
+/**
+ * `open`: an address in a tab of the tether's browser (the system's browser without it), a pane, note or channel in its tab, a
+ * file the way Ctrl+P opens it. `desk`: the desk a file or a channel is born in, said by who asks ("Abrir em <desk>").
+ */
+function openLinkInTab(target: LinkTarget, origin: LinkOrigin, desk?: string): void {
   if (target.kind === 'external') {
     const browser = tetherBrowserOpener()
     if (!browser) { window.tether.openExternal(target.url); return }
@@ -6018,14 +6042,14 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
   }
   if (target.kind === 'tether') { void followTetherLink(target.url, origin); return }
   if (target.kind === 'channel') {
-    const home = channelPaneOf(target.id) ? undefined : linkHome({ navigation: origin.navigation, from: origin.slotId })
+    const home = channelPaneOf(target.id) ? undefined : desk ?? linkHome({ navigation: origin.navigation, from: origin.slotId })
     openChannelLink(target.id, home ? { deskId: home, front: true } : undefined)
     return
   }
   // An agent: its tab (a live one with no tab, its own card); a slot the app does not have live goes the tether://tab way (its dialogs).
   if (target.kind === 'agent') { if (!focusAgentPane(target.id)) void followTetherLink(tabUrl(target.id)); return }
   if (target.kind === 'speech') {
-    const home = channelPaneOf(target.channel) ? undefined : linkHome({ navigation: origin.navigation, from: origin.slotId })
+    const home = channelPaneOf(target.channel) ? undefined : desk ?? linkHome({ navigation: origin.navigation, from: origin.slotId })
     if (!home) { openSpeechLink(target.channel, target.seq); return }
     showSpeechNext(target.channel, target.seq)
     openChannelLink(target.channel, { deskId: home, front: true })
@@ -6043,7 +6067,7 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     return
   }
   const options = linkFileOptions(target.position, origin)
-  const home = panelOfFile(target.path) ? undefined : linkHome({ side: origin.side, navigation: origin.navigation, from: origin.slotId })
+  const home = panelOfFile(target.path) ? undefined : desk ?? linkHome({ side: origin.side, navigation: origin.navigation, from: origin.slotId })
   if (!home) { void openFile(fileOpenHost, target.path, options); return }
   const { reference: _, ...elsewhere } = options
   void openFile(fileOpenHost, target.path, { ...elsewhere, deskId: home, front: true })
@@ -6078,13 +6102,17 @@ function linkDock(origin: LinkOrigin): { over: HTMLElement; quick: QuickFrame } 
   return { over, quick: { area, abilities: () => quickAbilities('desktop', false) } }
 }
 
-/** "Espiar" / "Visualizar" of a link: its quick view at that size (docked over the link's pane when known, else modal). */
-function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkOrigin, size: QuickSize): void {
+/**
+ * The quick view of a link at that size (docked over the link's pane when known, else modal). `first`: the link was followed,
+ * not espied ("Espiar" / "Visualizar"): the card's button that keeps it goes to the default desk (offerLink).
+ */
+function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkOrigin, size: QuickSize, first = false): void {
   const dock = linkDock(origin)
+  const offer = (paneId: string): void => { if (first) offerLink(paneId, preview, target, origin) }
   switch (preview.kind) {
-    case 'pane': quickPane(preview.paneId, dock, size); return
+    case 'pane': quickPane(preview.paneId, dock, size); offer(preview.paneId); return
     case 'url': {
-      void tetherBrowserOpener()?.peek?.(preview.url).then(paneId => { if (paneId) quickPane(paneId, dock, size) })
+      void tetherBrowserOpener()?.peek?.(preview.url).then(paneId => { if (paneId) { quickPane(paneId, dock, size); offer(paneId) } })
       return
     }
     case 'channel': {
@@ -6094,12 +6122,59 @@ function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkO
       if (!type || !channel) { openLinkInTab(target, origin); return }
       // A speech link: the view the card lends or builds shows that speech.
       if (preview.seq !== undefined) showSpeechNext(channel.id, preview.seq)
-      quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
+      const shown = quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
+      if (shown) offer(shown)
       return
     }
-    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size); return
+    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size, offer, first); return
     case 'registered': linkKindHandler(preview.linkKind)?.preview?.(preview.id, { size, ...(dock ? { over: dock.over } : {}) })
   }
+}
+
+/**
+ * A followed link's card: with a default desk its button says "Abrir em <desk>" and sends the target there. An address got a
+ * tab of its own in the Browser desk for the card: that one moves to the desk picked, and closes if the card lets go of it unkept.
+ */
+function offerLink(paneId: string, preview: LinkPreview, target: LinkTarget, origin: LinkOrigin): void {
+  const born = preview.kind === 'url' ? desks.deskOf(paneId) : undefined
+  peekCard?.setLink({
+    id: paneId,
+    desk: () => defaultDesk(desks.desks),
+    open: deskId => {
+      if (born !== undefined) { moveLinkTab(paneId, deskId); return }
+      if (preview.kind === 'pane') { openSlotOnDesk(paneId, deskId); return }
+      // The desk on the screen needs no saying, unless the link's pane is elsewhere (a pad, the drawer) and would keep the tab.
+      const onScreen = deskId === desks.activeDeskId && (origin.slotId === undefined || desks.deskOf(origin.slotId) === deskId)
+      openLinkInTab(target, origin, onScreen ? undefined : deskId)
+    },
+    // A file or a channel keeps its line or speech, and its place beside the link's pane.
+    ...(preview.kind === 'file' || preview.kind === 'channel' ? { here: () => openLinkInTab(target, origin) } : {}),
+    ...(born === undefined ? {} : {
+      tab: {
+        places: { desks: () => desks.desks, currentDesk: () => desks.activeDeskId, openOnDesk: moveLinkTab, choosePlace: id => { void openMove(id) } },
+        gone: () => closeUnkeptLinkTab(paneId, born),
+      },
+    }),
+  })
+}
+
+/** The tab of an address kept in a desk: it leaves the Browser desk for that one, in front there; the person stays where she is. */
+function moveLinkTab(paneId: string, deskId: string): void {
+  if (!moveKeepingWork(liveTypeOf(paneTypes, paneId)?.work, () => paneContentOf(paneId), () => movePaneToDesk(paneId, deskId))) return
+  scheduleSave()
+  if (deskId === desks.activeDeskId) revealPane(paneId)
+}
+
+/**
+ * The tab born for an address's card closes (as its ×, into the closed history) once the card let go of it and nothing kept it.
+ * Looked at a turn later: kept is a tab moved elsewhere, brought to the screen, or back in the card.
+ */
+function closeUnkeptLinkTab(paneId: string, born: string): void {
+  setTimeout(() => {
+    const panel = findPanel(paneId)
+    if (!panel || peekCard?.paneId === paneId || framePadOf(paneId) || desks.deskOf(paneId) !== born || tabInView(tabPlaceOf(paneId, panel))) return
+    void closePanel(paneId)
+  }, 0)
 }
 
 /** A pane in the card: docked over `dock` at `size`, or in the modal card (an agent with no tab: its own card, as always). */
@@ -6118,13 +6193,14 @@ function quickScreen(typeId: string, spec: { id: string; title?: string; params?
  * A file's quick view: the pane "Abrir em guia" would show it in (the file openers' `paneFor`), its open tab lent or a copy
  * built, at the line and column of the link. A file with no such pane (binary, too large, gone, no opener) opens as Ctrl+click.
  */
-async function quickFile(path: string, position: LineColumn | undefined, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
+async function quickFile(path: string, position: LineColumn | undefined, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize, offer: (paneId: string) => void, first: boolean): Promise<void> {
   const pane = await filePaneFor(path, linkFileOptions(position, origin))
-  if (!pane) { openLinkInTab(target, origin); return }
+  // A followed link to a file whose tab turns out to exist reveals it, as ever.
+  if (!pane || (first && pane.existing && findPanel(pane.existing))) { openLinkInTab(target, origin); return }
   let shown: string | undefined
   if (pane.existing && findPanel(pane.existing)) { quickPane(pane.existing, dock, size); shown = pane.existing }
   else shown = quickScreen(pane.typeId, { id: pane.id, ...(pane.title !== undefined ? { title: pane.title } : {}), ...(pane.params !== undefined ? { params: pane.params } : {}) }, dock, size)
-  if (shown) pane.reveal?.(shown)
+  if (shown) { pane.reveal?.(shown); offer(shown) }
 }
 
 /** Which pane the openers would show a file in, without opening it: text or an image only (the rest goes to the system's program). */
@@ -6201,7 +6277,9 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
   }
   const how = action === 'peek' || action === 'view' || action === 'external' ? action : 'open'
   // An address's "Abrir em guia" row sits under "Nesta mesa": it names its place (the default desk is for the link itself).
-  openLink(target, { ...origin, ...(action === 'follow-side' ? { side: true } : {}), ...(action === 'follow' && target.kind === 'external' ? { thisDesk: true } : {}), how })
+  // A menu row "Abrir em guia" asks for a tab: no quick view first.
+  const asked: AppLinkOrigin = { ...origin, ...(action === 'follow-side' ? { side: true } : {}), ...(action === 'follow' ? { asTab: true } : {}), ...(action === 'follow' && target.kind === 'external' ? { thisDesk: true } : {}), how }
+  openLink(target, asked)
 }
 
 /** The same rows for a surface with a menu of its own (the note editor's Monaco menu): link-menu.ts linkMenuRows. */
