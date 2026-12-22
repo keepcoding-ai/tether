@@ -11,6 +11,7 @@ import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
 import { bornInDesk } from './desk-rules.ts'
 import { boardChooser } from './renderer/chooser.ts'
+import { desksAndDrawers } from './renderer/desk-names.ts'
 import { BoardsClient } from './renderer/client.ts'
 import { PlaceDesks } from './renderer/place-desks.ts'
 import { boardIdOf, boardParams, boardPaneId, boardTitle } from './renderer/pane-rules.ts'
@@ -94,7 +95,7 @@ export function activate(ui: TetherUi): Disposable[] {
     move: (paneId) => { ui.panes.move(paneId) },
     now: () => Date.now(),
     desks,
-    deskList: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })),
+    deskList: () => desksAndDrawers(ui.desks),
   }
 
   const spec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>

@@ -16,6 +16,7 @@ import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
 import { buildWho, cardView, titleButton, type CardView } from './card.ts'
 import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
+import { drawersLast } from './desk-names.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
 
@@ -371,7 +372,8 @@ export class ListView {
     this.element.classList.toggle('bd-sorted', this.passing())
     this.scopes.clear()
     this.cut = ordered.map((x) => x.id)
-    const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now, inp.deskName)
+    const made = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now, inp.deskName)
+    const grouped = made && inp.grouping === 'desk' ? drawersLast(made) : made
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
     setHidden(this.empty, list.some((g) => g.items.length > 0))
     const keep = new Set<string>()

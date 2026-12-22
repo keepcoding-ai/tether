@@ -65,7 +65,7 @@ export interface BoardHost {
   now(): number
   /** The desk of each place (a tab, a pad); absent where the app gives none. */
   desks?: PlaceDesks
-  /** The queue desks, by id (the choices of the mesa condition). */
+  /** The desks an issue can be in: the queue desks, then the four drawers (names and choices). */
   deskList?(): readonly { id: string; name: string }[]
 }
 
