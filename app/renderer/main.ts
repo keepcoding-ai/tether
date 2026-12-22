@@ -119,7 +119,7 @@ import { moveKeepingWork, settleForOwner } from './pane-work.ts'
 import { createGuideExits, deskUnits, frameUnit, paneUnit, wholeDeskUnit } from './guide-exits.ts'
 import { askName, NAME_FIELD_INPUT_ID } from './name-field.ts'
 import { drawerMoreButton } from './drawer-pill-more.ts'
-import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_ROW, CONVERTED_DESK_DEFAULT, CONVERTED_DESK_LABEL } from './drawer-convert-rules.ts'
+import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_ROW, CONVERTED_DESK_DEFAULT, CONVERTED_DESK_LABEL, rehomeDrawerIssues } from './drawer-convert-rules.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -136,7 +136,7 @@ import { appMotors, registerAgentUi } from './agent-ui.ts'
 import { shownProfiles } from '../../src/core/motor-shown.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, SearchSource, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -253,7 +253,7 @@ const door = new DoorHost({
   paneType: component => (component === COMPONENT ? 'terminal' : paneTypes.byComponent(component)?.id ?? component),
   paneFile: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.fileOfParams?.(params)),
   systemDeskName: id => desks.systemDesks.find(d => d.id === id)?.name,
-  sendDeskMap: map => { void window.tether.request({ t: 'desk-map', map }) },
+  sendDeskMap: map => window.tether.request({ t: 'desk-map', map }),
   slots: () => slots.values(),
   slot: slotId => slots.get(slotId),
   ownerName: slotId => { const o = slots.get(slotId); return o ? panelTitle(o) : undefined },
@@ -1739,7 +1739,7 @@ function renderStrip(): void {
   // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
   pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
-  door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
+  door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId, drawers: drawerNames() }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
 }
@@ -2042,6 +2042,11 @@ function deskViews(): DeskView[] {
     const padPanes = [...framePads].filter(p => p.deskId === d.id || (p.panelId !== undefined && desks.deskOf(p.panelId) === d.id)).flatMap(p => p.desk.panels.map(x => x.id))
     return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, ...(d.agent ? { agent: true } : {}), panes: [...(desks.desk(d.id)?.panels ?? []).map(p => p.id), ...padPanes] }
   })
+}
+
+/** The four drawers with the names in force (TetherUi.desks.drawers). */
+function drawerNames(): { id: string; name: string }[] {
+  return desks.drawerDesks.map(d => ({ id: d.id, name: d.name }))
 }
 
 /** What the tree shows of one pane (TetherUi.desks.tree). */
@@ -3151,9 +3156,18 @@ async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
   afterDrawerMove()
   const first = target.activePanel?.id
   if (first) requestAnimationFrame(() => focusPane(first))
-  // The drawer was a desk with issues: they follow it to the new desk (the issues' own desk act, one per issue). A refusal or a
-  // daemon without the issues extension leaves them where they were; the conversion itself already happened.
-  void door.daemonFor('issues').request('desk-rehome', { from: drawerId, to: id }).catch(() => undefined)
+  // The drawer was a desk with issues: they follow it to the new desk (the issues' own desk act, one per issue), once the layout
+  // was handed to main and tetherd answered that it holds the desk map with the new desk.
+  void rehomeDrawerIssues({
+    tellDesks: () => {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined }
+      if (layoutRestored) void window.tether.saveLayout(layoutJSON())
+      return door.tellDesks()
+    },
+    rehome: () => door.daemonFor('issues').request('desk-rehome', { from: drawerId, to: id }),
+    log: message => console.warn(message),
+    tell: text => { showToast({ text }) },
+  })
   return true
 }
 
@@ -6037,15 +6051,15 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
     return
   }
-  void openFile(fileOpenHost, target.path, linkFileOptions(target.position, origin))
+  void openFile(fileOpenHost, target.path, linkFileOptions(target, origin))
 }
 
 /** How a file link opens: from a terminal in the clicked pane's tab group (from a pad's terminal in the Foco de Mesa), at the line and column the link names. */
-function linkFileOptions(position: LineColumn | undefined, origin: LinkOrigin): OpenFileOptions {
+function linkFileOptions({ position, fragment }: { position?: LineColumn; fragment?: string }, origin: LinkOrigin): OpenFileOptions {
   const slotId = origin.slotId
   const reference = fileReferenceOf(origin, slotId !== undefined && framePadOf(slotId) !== undefined)
   const root = (slotId ? paneCwdOf(slotId) : undefined) ?? origin.baseDir ?? ''
-  return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}) }
+  return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}), ...(fragment ? { fragment } : {}) }
 }
 
 /** The pane type of the channels extension (its manifest's `paneTypes`): a channel's quick view builds one of it. */
@@ -6088,7 +6102,7 @@ function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkO
       quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
       return
     }
-    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size); return
+    case 'file': void quickFile(preview, target, origin, dock, size); return
     case 'registered': linkKindHandler(preview.linkKind)?.preview?.(preview.id, { size, ...(dock ? { over: dock.over } : {}) })
   }
 }
@@ -6109,8 +6123,8 @@ function quickScreen(typeId: string, spec: { id: string; title?: string; params?
  * A file's quick view: the pane "Abrir em guia" would show it in (the file openers' `paneFor`), its open tab lent or a copy
  * built, at the line and column of the link. A file with no such pane (binary, too large, gone, no opener) opens as Ctrl+click.
  */
-async function quickFile(path: string, position: LineColumn | undefined, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
-  const pane = await filePaneFor(path, linkFileOptions(position, origin))
+async function quickFile(file: { path: string; position?: LineColumn; fragment?: string }, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
+  const pane = await filePaneFor(file.path, linkFileOptions(file, origin))
   if (!pane) { openLinkInTab(target, origin); return }
   let shown: string | undefined
   if (pane.existing && findPanel(pane.existing)) { quickPane(pane.existing, dock, size); shown = pane.existing }
@@ -7007,6 +7021,18 @@ function setupConnectionPopover(): void {
 
 let bell: { close(): void } | undefined
 let sessionSearch: SessionSearch | undefined
+/** The sources of the top bar's search, in registration order (TetherUi.search). */
+const searchSources: SearchSource[] = []
+function addSearchSource(source: SearchSource): () => void {
+  searchSources.push(source)
+  sessionSearch?.sourcesChanged()
+  return () => {
+    const i = searchSources.indexOf(source)
+    if (i === -1) return
+    searchSources.splice(i, 1)
+    sessionSearch?.sourcesChanged()
+  }
+}
 
 function closeToolbarPopups(): void {
   statusBar?.close()
@@ -7040,6 +7066,7 @@ function setupUi(): void {
     sessions: searchableTabs,
     placeOf: id => placeOf(id) ?? savedFramePlace(id),
     jump: jumpToTab,
+    sources: () => searchSources,
   })
   setupToolbarOverflow($('toolbar'))
   bell = setupBell({
@@ -8007,6 +8034,7 @@ function activateRendererExtensions(): void {
       },
       desks: {
         list: () => deskViews(),
+        drawers: () => drawerNames(),
         activeId: () => desks.activeDeskId,
         onDidChange: listener => add(door.onDesksChange(listener)),
         placeForAgent: slotId => door.agentDesks.placeForAgent(slotId),
@@ -8237,6 +8265,9 @@ function activateRendererExtensions(): void {
           return add(toDisposable(() => { if (chooserDestinations.get(itemId) === d) chooserDestinations.delete(itemId) }))
         },
         source: (scope, source) => add(toDisposable(addChooserSource(scope, source))),
+      },
+      search: {
+        source: source => add(toDisposable(addSearchSource(source))),
       },
       status: {
         register: item => {

@@ -32,6 +32,7 @@ export function movable(deps: VerbDeps, caller: VerbCaller, guia: string, cap: C
 
 export const moveVerb: VerbDef = {
   name: 'move',
+  needsProof: true,
   description: "Move one of your panes to another desk of yours (`desk`, id or name), whatever it holds (agent, terminal, note, preview, channel…). Both desks must be yours. A running process keeps running; a hibernated pane stays hibernated (from then on only waking that pane wakes it, not waking a desk) and a suspended one stays suspended. The pane's own pad goes with it; a pane in the desk's pad goes to the same pad of the new desk; a pane in another pane's pad is refused (`in-pad`: it goes with that pane). Nothing comes to the front. Already there answers `already: true`. Refuses a hibernated destination (`desk-asleep`), `with-user` when the person holds the pane and `unsaved` when what is typed in it cannot be saved.",
   help: 'Muda uma guia sua para outra mesa sua, sem reiniciar nem acordar nada.',
   input: { type: 'object', properties: { guia: GUIA_PROP, desk: { type: 'string', description: 'The destination: a desk of yours (id or name).' } }, required: ['guia', 'desk'] },

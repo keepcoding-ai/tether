@@ -81,6 +81,9 @@ export interface ActsRig {
 /** The queue desks the rig's app has. */
 export const DESKS = [{ id: 'd_obra', name: 'Obra' }, { id: 'd_casa', name: 'Casa' }]
 
+/** The drawers, the second one renamed by the person. */
+export const DRAWERS = [{ id: 'drawer', name: 'Gaveta' }, { id: 'drawer-2', name: 'Recados' }, { id: 'drawer-3', name: 'Gaveta 3' }, { id: 'drawer-4', name: 'Gaveta 4' }]
+
 export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Partial<IssueHost> } = {}): Promise<ActsRig> {
   const daemon = new Daemon(scene)
   const client = new IssuesClient(daemon)
@@ -116,7 +119,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Par
       peek: (channel, quote) => { chan.quotes.push({ how: 'peek', channel, quote }); return chan.door.peek },
     },
     onChannel: (id, l) => { const set = chan.heard.get(id) ?? new Set(); chan.heard.set(id, set); set.add(l); return { dispose: () => { set.delete(l) } } },
-    desks: { list: () => DESKS, nameOf: (id) => DESKS.find((d) => d.id === id)?.name, onDidChange: () => ({ dispose: () => {} }) },
+    desks: { list: () => DESKS, drawers: () => DRAWERS, nameOf: (id) => [...DESKS, ...DRAWERS].find((d) => d.id === id)?.name, onDidChange: () => ({ dispose: () => {} }) },
     say: (t) => { said.push(t) },
     mountPlan: () => ({ update: () => {}, reveal: () => true, setVisible: () => {}, dispose: () => {} }) as PlanLike,
     markdown: () => { markdown.asked++; return markdown.fail ? Promise.reject(markdown.fail) : Promise.resolve({ element: new FNode('iframe') as never, set: () => {}, dispose: () => {} }) },

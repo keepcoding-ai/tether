@@ -344,7 +344,8 @@ export function openLabel(item: ChooserItem | undefined, busy = false): { verb: 
   const create = item.button?.verb === 'create'
   const verb = busy ? (create ? 'Criando' : 'Abrindo') : create ? 'Criar' : 'Abrir'
   const name = item.kind === 'profile' ? item.name : item.button?.name ?? item.name
-  return { verb, name: busy ? `${name}…` : name }
+  // A name that already ends in "…" (the "Nova issue…" line) keeps one ellipsis while busy.
+  return { verb, name: busy && !name.endsWith('…') ? `${name}…` : name }
 }
 
 /**

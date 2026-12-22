@@ -25,7 +25,7 @@ import { typedLineStep } from '../core/session-facts.ts'
 import { isSameProcess, pidExists, processStartTime } from '../core/liveness.ts'
 import { canonicalDir, pausePath, slotAnswerPath, slotAttentionPath, slotEventsPath, slotMetaPath, slotPauseReportPath, slotPauseRequestPath, slotRondaPath, slotRunPath, slotsDir } from '../core/paths.ts'
 import { cliScript } from '../core/tab-env.ts'
-import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
+import { RondaChannel, rondaChannelOf, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
 import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
@@ -223,8 +223,9 @@ export interface DaemonOptions {
   /** How often a due ronda re-checks a busy agent (default RONDA_RETRY_MS). */
   rondaRetryMs?: number
   /**
-   * How the ronda's channel is offered to an agent (undefined = it has none). Default: the agent's contribution (`channel`
-   * with `mcp.http`), except for agents whose adapter is overridden (test fakes speak no MCP unless the test says so here).
+   * How the ronda's channel is offered to an agent (undefined = it has none). Default: the agent's contribution (`channel`,
+   * or `channelPlan` and `rondaPlan`, with `mcp.http`: rondaChannelOf), except for agents whose adapter is overridden (test
+   * fakes speak no MCP unless the test says so here).
    */
   channelOf?: (agent: AgentName) => RondaChannelAgent | undefined
   /** tether-procd's pipe (default: procdPipePath of this daemon's pipe). */
@@ -376,6 +377,8 @@ interface Slot {
   relaunching?: true
   /** Whether the CURRENT process was launched with --dangerously-skip-permissions (set at spawn). */
   runUnsafe?: boolean
+  /** Why the CURRENT process took no ronda channel (RondaChannelAgent.refusal of its plan; null = no refusal). Undefined: not launched by this daemon. */
+  runRondaRefusal?: string | null
   scrollback: Scrollback
   /** The pty's real size is not known (adopted from a host that does not report it): `cols`/`rows` are a guess, so nothing resizes the pty on its own until a client sizes it. */
   sizeUnknown?: true
@@ -632,9 +635,7 @@ class DaemonImpl implements Daemon {
     this.rondaRetryMs = opts.rondaRetryMs ?? RONDA_RETRY_MS
     this.channelOf = opts.channelOf ?? ((agent) => {
       if (this.adapterOverrides[agent]) return undefined
-      const c = agentRegistry.get(agent)
-      if (!c?.channel || !c.mcp?.http) return undefined
-      return { args: c.channel(RONDA_SERVER_NAME), inject: c.mcp.inject, ...(c.channelConfirm ? { confirm: c.channelConfirm } : {}) }
+      return rondaChannelOf(agentRegistry.get(agent))
     })
     this.rondaChannel = new RondaChannel({
       home: opts.home,
@@ -1969,6 +1970,7 @@ class DaemonImpl implements Daemon {
     slot.capKill = undefined
     slot.whyUnconfirmed = undefined
     slot.runUnsafe = isUnsafe(plan.args)
+    slot.runRondaRefusal = channel?.refusal?.(plan.args) ?? null
     slot.sizeUnknown = undefined // a pty spawned here has the slot's size
     slot.repaintAskedAt = undefined
     const hosted = this.panelHostOn
@@ -2846,6 +2848,7 @@ class DaemonImpl implements Daemon {
         { const pause = this.pauseMoreAnswer(req.slotId, req.accept); await this.flushPause(); return { t: 'ok', id, pause } }
       case 'ronda-set': {
         const slot = this.slot(req.slotId)
+        await this.hydrate(slot) // the session's recipe (events file) may name a remote host, and the ronda on disk must not be missed
         const unavailable = this.rondaUnavailable(slot)
         if (unavailable) throw new RequestError('ronda-unavailable', unavailable)
         for (const k of ['interval', 'nudge', 'criterion'] as const) {
@@ -3512,11 +3515,24 @@ class DaemonImpl implements Daemon {
     return undefined
   }
 
-  /** Why the ronda cannot be switched on in this slot at all (an agent with no channel); undefined = it can. */
+  /**
+   * Why the ronda cannot be switched on in this slot at all (an agent with no channel, or a command line that takes none);
+   * undefined = it can. A process this daemon launched answers by its own plan; otherwise (stopped, or adopted from a previous
+   * tetherd) by the args the slot's files hold.
+   */
   private rondaUnavailable(slot: Slot): string | undefined {
     if (slot.meta.agent === 'shell') return 'a ronda não está disponível num terminal sem agente: ela acorda um agente por um canal dele, e um shell não tem canal.'
-    if (!this.channelOf(slot.meta.agent)) return `a ronda não está disponível para o agente ${slot.meta.agent}: ele não recebe mensagens por canal, e o tether não digita no terminal.`
-    return undefined
+    const channel = this.channelOf(slot.meta.agent)
+    if (!channel) return `a ronda não está disponível para o agente ${slot.meta.agent}: ele não recebe mensagens por canal, e o tether não digita no terminal.`
+    if (isAlive(slot) && slot.runRondaRefusal !== undefined) return slot.runRondaRefusal ?? undefined
+    return channel.refusal?.(this.launchArgsOf(slot))
+  }
+
+  /** The args the slot's launch carries, from its files: the profile (an adopted run's snapshot of it), the session's recipe, its own and the daemon's. */
+  private launchArgsOf(slot: Slot): string[] {
+    const { meta } = slot
+    const profile = withAgentLaunch(meta.agent, (isAlive(slot) ? this.profileOf(meta, []) : this.profileOf(meta)).launch)
+    return [...(profile?.args ?? []), ...(slot.binding?.resume?.args ?? []), ...meta.args, ...(meta.agent === 'shell' ? [] : defaultAgentArgs(meta.agent))]
   }
 
   /** (Re)arms the slot's ronda timer: at nextAt, or a retry while it is due. */

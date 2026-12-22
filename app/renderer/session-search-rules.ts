@@ -1,8 +1,11 @@
 // The toolbar's tab search (pure): which tabs match the typed text and in what order. Every tab counts, of any kind
 // (agent, shell, browser, note, previews, screens, empty) and wherever it lives (desks, drawer, pads). The DOM is
 // session-search.ts; main.ts feeds it the tabs, with the title and the extra searchable text of each (the place is
-// looked up only for the rows shown).
-import { fuzzyMatch } from './fuzzy.ts'
+// looked up only for the rows shown). Below the tabs come the rows of the extensions' sources (TetherUi.search): asked
+// through the chooser's feed, merged and kept selected here.
+import { SourceFeed, type FeedOptions } from './chooser-feed.ts'
+import type { SearchItem, SearchSource } from './ext-api.ts'
+import { foldChars, fuzzyMatch } from './fuzzy.ts'
 import { folderNameOf } from '../shared/agent-info.ts'
 
 export interface SearchTab {
@@ -70,6 +73,110 @@ export function searchTabs(query: string, tabs: readonly SearchTab[], limit = SE
   })
   hits.sort((a, b) => Number(!!a.hit.listOnly) - Number(!!b.hit.listOnly) || b.hit.score - a.hit.score || a.index - b.index)
   return hits.slice(0, limit).map(h => h.hit)
+}
+
+/** Rows of each source's group at most. */
+export const SOURCE_LIMIT = 5
+
+/** What one source says about the typed text; `waiting`: its items are of an older text. */
+export interface SourceAnswer { source: SearchSource; items: readonly SearchItem[]; waiting: boolean }
+
+/** What the sources say while the box is open. */
+export class SearchAnswers {
+  private feed: SourceFeed<SearchItem, SearchItem, string> | undefined
+  private readonly opts: Omit<FeedOptions<SearchItem, SearchItem, string>, 'rowOf' | 'exact'>
+
+  constructor(opts: Omit<FeedOptions<SearchItem, SearchItem, string>, 'rowOf' | 'exact'>) { this.opts = opts }
+
+  /** The answers for `text`, asking who must be asked. An empty text asks nobody and drops every wait. */
+  read(sources: readonly SearchSource[], text: string): SourceAnswer[] {
+    const query = text.trim()
+    if (query === '' || sources.length === 0) { this.close(); return [] }
+    const feed = this.feed ??= new SourceFeed<SearchItem, SearchItem, string>({
+      report: (label, q, err) => console.error(`search source ${label} (query "${q}")`, err),
+      ...this.opts,
+      rowOf: (_, item) => item,
+      exact: true,
+    })
+    return sources.map(source => ({ source, items: feed.read([{ scope: source.label, source }], query), waiting: feed.waiting(source, query) }))
+  }
+
+  /** The box closed: no wait stays, and what arrives later draws nothing. */
+  close(): void {
+    this.feed?.dispose()
+    this.feed = undefined
+  }
+}
+
+/** A selectable row: a tab (`detail`: what items of its pane add to its right text) or a source's item. */
+export interface TabRow { tab: SearchHit; detail?: string; source?: undefined; item?: undefined }
+export interface ItemRow { source: SearchSource; item: SearchItem; tab?: undefined; detail?: undefined }
+export type SearchRow = TabRow | ItemRow
+
+export interface SearchList {
+  tabs: TabRow[]
+  groups: { label: string; rows: ItemRow[] }[]
+  /** Every selectable row, in the order drawn. */
+  rows: SearchRow[]
+}
+
+const folded = (text: string): string => foldChars(text).join('')
+
+/**
+ * The tabs, then one group per source. An item whose pane is an open tab among the rows is not repeated: its detail goes
+ * to the tab's row. Items of an older text stay only while their name holds every word typed, so Enter never opens a row
+ * that does not fit.
+ */
+export function searchList(query: string, hits: readonly SearchHit[], answers: readonly SourceAnswer[]): SearchList {
+  const tabs: TabRow[] = hits.map(tab => ({ tab }))
+  const open = new Map(tabs.filter(r => !r.tab.listOnly).map(r => [r.tab.id, r]))
+  const words = folded(query).split(/\s+/).filter(Boolean)
+  const groups: SearchList['groups'] = []
+  for (const { source, items, waiting } of answers) {
+    const rows: ItemRow[] = []
+    for (const item of items) {
+      const tab = item.paneId === undefined ? undefined : open.get(item.paneId)
+      if (tab) {
+        if (item.detail) tab.detail = tab.detail ? `${tab.detail} · ${item.detail}` : item.detail
+        continue
+      }
+      if (rows.length === SOURCE_LIMIT) continue
+      const name = waiting ? folded(item.name) : ''
+      if (!waiting || words.every(w => name.includes(w))) rows.push({ source, item })
+    }
+    if (rows.length > 0) groups.push({ label: source.label, rows })
+  }
+  return { tabs, groups, rows: [...tabs, ...groups.flatMap(g => g.rows)] }
+}
+
+/** The right text of a tab's row. */
+export function tabPlaceText(place: string | undefined, ended: boolean | undefined, detail: string | undefined): string {
+  return [place, ended ? 'encerrada' : undefined, detail].filter(Boolean).join(' · ')
+}
+
+/** The same row in another listing: a tab by its pane, an item by its source and id. */
+export function sameRow(a: SearchRow, b: SearchRow): boolean {
+  return a.tab ? a.tab.id === b.tab?.id : a.source === b.source && a.item.id === b.item?.id
+}
+
+/** The selection after rows came or went: the same row wherever it is now, else the first. */
+export function keptSelection(rows: readonly SearchRow[], selected: SearchRow | undefined): number {
+  const i = selected ? rows.findIndex(r => sameRow(selected, r)) : -1
+  return i >= 0 ? i : rows.length > 0 ? 0 : -1
+}
+
+/** The box's placeholder: the tabs and the noun of each source. */
+export function searchPlaceholder(nouns: readonly string[]): string {
+  const all = [...new Set(['guia', ...nouns])]
+  const last = all.pop()!
+  return `Buscar ${all.length > 0 ? `${all.join(', ')} ou ${last}` : last}…`
+}
+
+/** What the open list says when it has no row; undefined when it has one. */
+export function emptyText(rows: number, waiting: boolean, sources: number): string | undefined {
+  if (rows > 0) return undefined
+  if (waiting) return 'Buscando…'
+  return sources === 0 ? 'Nenhuma guia encontrada' : 'Nada encontrado'
 }
 
 /** The next selected row for ↑ (-1) / ↓ (+1), wrapping; -1 when there are no rows. */

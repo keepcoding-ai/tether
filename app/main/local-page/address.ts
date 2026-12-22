@@ -59,6 +59,17 @@ export function addressOfPath(root: AddressRoot, file: string, platform: Platfor
   }
 }
 
+const MAX_FRAGMENT = 1024
+
+/**
+ * The address with the page's fragment. Everything a URL parser could rewrite is encoded here, so the address the webview
+ * is given stays, byte for byte, the one that was answered.
+ */
+export function withFragment(address: string, fragment: unknown): string {
+  if (typeof fragment !== 'string' || fragment === '' || fragment.length > MAX_FRAGMENT) return address
+  return `${address}#${fragment.toWellFormed().replace(/[^A-Za-z0-9\-._~!$&()*+,;=:@/?%]+/g, run => encodeURIComponent(run).replace(/'/g, '%27'))}`
+}
+
 /** The local path an address names, or undefined when it is refused. Text only: reading it is up to openLocalFile. */
 export function pathOfAddress(root: AddressRoot, url: string, platform: Platform = process.platform): string | undefined {
   try {

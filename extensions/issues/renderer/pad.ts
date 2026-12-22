@@ -14,7 +14,7 @@
 //   - the closed issues (view or search) are read with `keep: false`, so the client's cache never holds them, and they are let go
 //     of when the view is left or the search is cleared.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ContextMenuEntry, PadCrumb, PadHost, PadView } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuItem, PadCrumb, PadHost, PadView } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resource-pad.ts'
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
@@ -23,20 +23,23 @@ import { issueTitled } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
 import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { ActMenuRow } from './acts.ts'
+import { everyDesk, type DeskSource } from './desk-names.ts'
 import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
 import { cutWords, headCount, hiddenOf, MAX_PAGES, movedBy, PAGE, searchArgs } from './pad-cut-rules.ts'
-import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
+import { bindRow, createRow, fileGesture, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
-  applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
+  applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, oneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
-  passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
+  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
+  filterEntryOf, filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  flipCount,
 } from './pad-rules.ts'
 
 /** The agent's mark and name as a list draws it (`bare`: the mark alone, for a group's header). */
@@ -51,7 +54,7 @@ export interface PadDetail {
 /** What the pad asks of the extension. */
 export interface PadDeps {
   client: IssuesClient
-  desks: { list(): readonly { id: string; name: string }[]; nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
+  desks: DeskSource & { nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
   /** The agents: a change of one's name or mark (the slot), and how to draw the mark. */
   agents: { onDidChange(listener: (slot: string) => void): IDisposable; chip: OwnerChip }
   /** Which issues have their tab open, and when that changes for some (the ids). */
@@ -63,7 +66,7 @@ export interface PadDeps {
   /** From a `dragstart`: the drag of the issue's tab (`ui.panes.beginDragOf`); false when it cannot start. */
   beginDrag(id: string, ev: DragEvent): boolean
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
-  menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
+  menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[], via: PadVia): void
   /** The creation gesture ("Nova issue"): the dialog, which starts with the title given, and the request. Answers the issue made, or undefined when the person left. */
   create(title?: string): Promise<string | undefined>
   /** The form of "Suspender…" / "Hibernar…" (the reason, when it may come back); undefined when the person left. */
@@ -81,6 +84,10 @@ export interface PadDeps {
   say(text: string): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
+  /** Opening a file of this machine as the app opens a file link (a delivery's file in a row); absent, the file only shows. `mac`: Cmd is the link key. */
+  files?: { open(path: string, how: LinkHow): void; mac?: boolean }
+  /** A delivery with no attachment, pressed in a row: the issue at that item in the quick view (`peek`) or in a tab (`open`). Absent, the press does nothing. */
+  openItem?(issue: string, item: string, how: 'peek' | 'open'): void
   now(): number
 }
 
@@ -106,7 +113,9 @@ interface Resolve {
   undoItem: string | undefined
 }
 /** The note that follows a batch: what it did, and the plan that reverses exactly that. */
-interface BatchNote { text: string; plan: UndoStep[]; busy: boolean }
+interface BatchNote { text: string; plan: UndoStep[]; busy: boolean; /** The issue the note's "Ver na lista" goes to (a reopened one). */ go?: string }
+/** An act of the row's menu, taken through the batch path with that one issue. */
+export type PadVia = (act: BatchAct, desk?: string) => void
 const BOX_GROUP = 'moment.you'
 /** The key of an issue's row in that group. */
 const youKey = (id: string): string => `${BOX_GROUP}|${id}`
@@ -367,6 +376,7 @@ export class IssuesPad implements PadView {
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
       linkify: (t) => deps.linkify(t),
+      mac: deps.files?.mac === true,
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)
@@ -430,8 +440,10 @@ export class IssuesPad implements PadView {
       b.append(el('span', 'ip-bl', BATCH_LABEL[act]), el('i', 'ip-bk'))
       this.barActs.append(b)
     }
-    const undo = btn('ip-lnk', 'bundo', 'Desfazer', 'Desfazer este lote (Ctrl+Z)')
-    this.barNote.append(el('span', 'ip-bt'), undo, btn('ip-lnk', 'bnote-x', 'Fechar'))
+    const undo = btn('ip-lnk', 'bundo', 'Desfazer', 'Desfazer (Ctrl+Z)')
+    const go = btn('ip-lnk', 'bgo', 'Ver na lista')
+    go.hidden = true
+    this.barNote.append(el('span', 'ip-bt'), undo, go, btn('ip-lnk', 'bnote-x', 'Fechar'))
     this.bar.hidden = true
     this.bar.append(this.barHead, this.barActs, this.barNote)
     this.listBox.append(this.bar)
@@ -457,6 +469,7 @@ export class IssuesPad implements PadView {
     root.append(this.strip, this.top, this.listBox, this.closedBox, this.detailBox, this.wfBox)
 
     root.addEventListener('click', this.onClick)
+    root.addEventListener('auxclick', this.onAux)
     root.addEventListener('keydown', this.onKey)
     root.addEventListener('contextmenu', this.onContext)
     root.addEventListener('dragstart', this.onDragStart)
@@ -533,7 +546,7 @@ export class IssuesPad implements PadView {
     for (const s of this.open.values()) this.count(s, 1)
   }
   private count(s: Summary, sign: 1 | -1): void {
-    if (s.withYou > 0) this.tally.n += sign
+    if (waitsForYou(s)) this.tally.n += sign
     this.tally.q += sign * s.questions
     this.tally.d += sign * s.delivered
   }
@@ -823,6 +836,7 @@ export class IssuesPad implements PadView {
     if (this.focusBox) this.takeFocusBox()
     if (this.answered) this.takeNext()
     if (this.afterReopen) this.takeRefocus()
+    if (this.showId) this.takeShow()
   }
   private rendering = false
 
@@ -846,6 +860,13 @@ export class IssuesPad implements PadView {
     for (const b of Array.from(this.flip.children) as HTMLElement[]) {
       const on = b.dataset.v === this.side
       if (b.getAttribute('aria-pressed') !== String(on)) { b.setAttribute('aria-pressed', String(on)); b.classList.toggle('on', on) }
+      if (b.dataset.v === 'issues') {
+        const n = flipCount(this.side, waiting)
+        const cnt = b.querySelector('.ip-cnt') as HTMLElement | null
+        if (n === 0) cnt?.remove()
+        else if (cnt === null) b.append(el('span', 'ip-cnt', String(n)))
+        else if (cnt.textContent !== String(n)) cnt.textContent = String(n)
+      }
     }
     const issues = this.side === 'issues'
     this.search.hidden = !issues
@@ -911,7 +932,7 @@ export class IssuesPad implements PadView {
     const owners = new Map<string, string>()
     const tags = new Set<string>()
     for (const s of this.open.values()) { if (s.owner && s.ownerName) owners.set(s.owner, s.ownerName); for (const t of s.tags) tags.add(t) }
-    return { owners, desks: new Map(this.deps.desks.list().map((d) => [d.id, d.name])), tags: [...tags].sort((a, b) => a.localeCompare(b, 'pt')) }
+    return { owners, desks: new Map(everyDesk(this.deps.desks).map((d) => [d.id, d.name])), tags: [...tags].sort((a, b) => a.localeCompare(b, 'pt')) }
   }
 
   private paintNil(filt: boolean): void {
@@ -922,7 +943,8 @@ export class IssuesPad implements PadView {
     const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'encerrada' : 'encerradas'}${this.filters.length ? ', com os filtros de cima' : ': título, etiqueta, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
     box.append(icon(filt ? 'magnifying-glass' : 'check'), h, p)
     if (filt) {
-      box.append(btn('ip-btn', 'clear', 'Limpar'))
+      const alt = this.filters.length > 0 && q ? withoutChips(this.open.values(), this.terms, this.names) : 0
+      box.append(alt > 0 ? btn('ip-btn', 'dropf', `Sem os filtros aparecem ${alt}`) : btn('ip-btn', 'clear', 'Limpar'))
       if (q) { const b = btn('ip-btn quiet', 'new'); b.dataset.v = q; b.append(icon('plus'), document.createTextNode('Criar issue com este título')); box.append(b) }
     } else { const b = btn('ip-btn', 'new'); b.append(icon('plus'), document.createTextNode('Nova issue')); box.append(b) }
   }
@@ -957,12 +979,29 @@ export class IssuesPad implements PadView {
 
   // ---- gestures -----------------------------------------------------------------------------
 
+  /** A delivery's button in a row: the gestures of an attachment's name (its file, or the issue at the delivery when it has none). */
+  private fileGesture(e: MouseEvent): boolean {
+    const f = this.deps.files
+    const { client } = this.deps
+    return fileGesture(e, {
+      pathOf: (issue, name) => client.pathOf(issue, name),
+      open: (path, how) => { f?.open(path, how) },
+      item: (issue, item, how) => { this.deps.openItem?.(issue, item, how) },
+      say: (text) => { this.deps.say(text) },
+      mac: f?.mac === true,
+    })
+  }
+
+  /** The middle button (a click event never comes of it). */
+  private readonly onAux = (e: MouseEvent): void => { if (e.button === 1) this.fileGesture(e) }
+
   private readonly onClick = (e: MouseEvent): void => {
     const t = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-a]')
     if (!t) return
     const row = t.closest<HTMLElement>('[data-key]')
     const id = row?.dataset.id
     switch (t.dataset.a) {
+      case 'file': this.fileGesture(e); break
       case 'row':
         if (!id) break
         if (e.ctrlKey || e.metaKey) this.pickToggle(id)
@@ -977,6 +1016,7 @@ export class IssuesPad implements PadView {
       case 'bxundo': { const bid = row?.dataset.id; if (bid) void this.undoBox(bid); break }
       case 'bxx': { const bid = row?.dataset.id; if (bid) this.closeBox(bid); break }
       case 'bundo': void this.undoBatch(); break
+      case 'bgo': { const g = this.note?.go; if (g) this.showInList(g); break }
       case 'bnote-x': this.note = undefined; this.barDirty = true; this.schedule(); break
       case 'tab': if (id) this.deps.openTab(id); break
       case 'menu': if (id) this.rowMenu(id, t); break
@@ -988,6 +1028,7 @@ export class IssuesPad implements PadView {
       case 'delf': this.filters.splice(Number(t.dataset.n), 1); this.filtersChanged(); break
       case 'addf': { const [k, ...v] = (t.dataset.v ?? '').split('|'); this.filters.push({ k: k as Filter['k'], v: v.join('|') }); this.q = this.dropLastWord(this.q); this.input.value = this.q; this.filtersChanged(); break }
       case 'clear': this.q = ''; this.input.value = ''; this.filters = []; this.filtersChanged(); break
+      case 'dropf': this.filters = []; this.filtersChanged(); break
       case 'clearq': this.q = ''; this.input.value = ''; this.filtersChanged(); this.input.focus({ preventScroll: true }); break
       case 'clearc': this.cq = ''; this.cinput.value = ''; this.askClosed(true); this.cinput.focus({ preventScroll: true }); break
       case 'cmore': void this.loadClosed(true); break
@@ -1183,10 +1224,7 @@ export class IssuesPad implements PadView {
       for (let i = at - 1; i >= 0 && near.length < 2; i--) if (view.items[i]!.kind === 'issue') near.push(view.items[i]!.key)
       this.afterReopen = { mode: this.mode, near, gone: key }
     }
-    try {
-      await this.deps.client.reopen(id)
-      this.deps.say('Issue reaberta: voltou para a lista.')
-    } catch (e) { this.afterReopen = undefined; this.deps.say(e instanceof Error ? e.message : String(e)) }
+    if (!(await this.runOne('reopen', id))) this.afterReopen = undefined
   }
 
   /** Once the reopened row is gone (the event came, the view was rebuilt) and nothing in the pad holds the keyboard, give it to the row that took its place. */
@@ -1307,8 +1345,9 @@ export class IssuesPad implements PadView {
         b.disabled = r.c === 0
       })
     } else if (noting) {
-      const [text, undo] = Array.from(this.barNote.children) as HTMLElement[]
+      const [text, undo, go] = Array.from(this.barNote.children) as HTMLElement[]
       if (text!.textContent !== this.note!.text) text!.textContent = this.note!.text
+      go!.hidden = this.note!.go === undefined
       ;(undo as HTMLButtonElement).disabled = this.note!.busy
     }
   }
@@ -1328,7 +1367,11 @@ export class IssuesPad implements PadView {
   /** The desk menu of "Levar para": the pick, or undefined when the menu closes without one. */
   private askDesk(opener: HTMLElement): Promise<string | undefined> {
     return new Promise((resolve) => {
-      const rows: ContextMenuEntry[] = this.deps.desks.list().map((d) => ({ id: `issues.batch-desk-${d.id}`, icon: 'squares-four', label: d.name, run: () => { resolve(d.id) } }))
+      const rows: ContextMenuEntry[] = []
+      for (const d of everyDesk(this.deps.desks)) {
+        if (d.drawer && rows.length > 0 && !rows.includes('sep')) rows.push('sep')
+        rows.push({ id: `issues.batch-desk-${d.id}`, icon: d.drawer ? 'lightning' : 'squares-four', label: d.name, run: () => { resolve(d.id) } })
+      }
       rows.push('sep', { id: 'issues.batch-desk-none', icon: 'x', label: 'Sem mesa', run: () => { resolve('') } })
       const r = opener.getBoundingClientRect()
       this.deps.menuAt(r.left, r.top, rows, opener)
@@ -1344,30 +1387,76 @@ export class IssuesPad implements PadView {
       target = await this.askDesk(opener)
       if (target === undefined || this.disposed) return
     }
+    await this.perform(act, chosen, target, false)
+  }
+
+  /** An act from one row's menu: the batch path with a one-item choice, so the note and the undo are the same. True when it was done. */
+  private async runOne(act: BatchAct, id: string, desk?: string): Promise<boolean> {
+    const s = this.env.summary(id)
+    if (!s || this.batching) return false
+    return this.perform(act, [s], act === 'desk' ? desk ?? '' : undefined, true)
+  }
+
+  private async perform(act: BatchAct, chosen: Summary[], target: string | undefined, one: boolean): Promise<boolean> {
     const hit = chosen.filter((s) => applies(act, s, target))
-    if (hit.length === 0) { this.deps.say(`${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return }
+    if (hit.length === 0) { this.deps.say(one ? `${BATCH_LABEL[act]}: não vale para esta issue agora.` : `${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return false }
     let ask: PauseAsk | undefined
     if (act === 'suspend' || act === 'hibernate') {
       ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? issueTitled(hit[0]!) : `${hit.length} issues`)
-      if (ask === undefined || this.disposed) return
+      if (ask === undefined || this.disposed) return false
     }
     this.batching = true
     const results = await Promise.allSettled(hit.map((s) => this.apply(act, s.id, ask, target)))
     this.batching = false
-    if (this.disposed) return
+    if (this.disposed) return false
     const done = hit.filter((_, i) => results[i]!.status === 'fulfilled')
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (failed.length > 0) {
       const why = failed[0]!.reason
-      this.deps.say(`${BATCH_LABEL[act]}: ${failed.length} de ${hit.length} não foram. ${why instanceof Error ? why.message : String(why)}`)
+      const reason = why instanceof Error ? why.message : String(why)
+      this.deps.say(one ? reason : `${BATCH_LABEL[act]}: ${failed.length} de ${hit.length} não foram. ${reason}`)
     }
-    if (done.length === 0) return
+    if (done.length === 0) return false
     const plan = undoPlan(act, done, target)
     const ids = [...this.sel]
     this.sel.clear()
     this.anchor = undefined
-    this.note = { text: doneWords(act, done.length), plan, busy: false }
+    const first = done[0]!
+    const text = one
+      ? oneWords(act, first.title, { lost: first.withYou, desk: target ? this.deps.desks.nameOf(target) ?? target : '', drawer: everyDesk(this.deps.desks).some((d) => d.drawer && d.id === target) })
+      : doneWords(act, done.length)
+    this.note = { text, plan, busy: false, ...(one && act === 'reopen' ? { go: first.id } : {}) }
     this.pickChanged(ids)
+    this.barDirty = true
+    this.schedule()
+    return true
+  }
+
+  /** "Ver na lista": the list (leaving the closed view or a detail), the row brought into sight. */
+  private showInList(id: string): void {
+    if (this.mode === 'detail') this.disposeDetail()
+    if (this.mode === 'closed') this.dropClosed()
+    this.stack.length = 0
+    this.mode = 'list'
+    this.side = 'issues'
+    this.showId = id
+    this.listDirty = true
+    this.host.persist()
+    this.paintMode()
+    this.paintCrumb()
+    this.schedule()
+  }
+  private showId: string | undefined
+
+  private takeShow(): void {
+    const id = this.showId
+    if (!id || this.mode !== 'list') { this.showId = undefined; return }
+    const at = this.list.items.findIndex((i) => i.kind === 'issue' && i.id === id)
+    this.showId = undefined
+    if (at < 0) return
+    this.list.rows.setScrollTop(this.list.topOf(at))
+    this.rendering = true
+    this.schedule()
   }
 
   /** Reverses exactly the last batch: each issue goes back to what it was before it. */
@@ -1585,6 +1674,21 @@ export class IssuesPad implements PadView {
       if (this.mode !== 'list' && !typing) { e.preventDefault(); this.back(); return }
       return
     }
+    if (t === this.input && !e.isComposing && !e.defaultPrevented && plainKey(e)) {
+      const act = searchKeyOf(e.key, this.input.value === '', this.filters.length)
+      if (act === 'chip-pop') { e.preventDefault(); this.filters.pop(); this.filtersChanged(); return }
+      if (act) {
+        const at = this.list.items.findIndex((i) => i.kind === 'issue')
+        const first = this.list.items[at]
+        if (first?.kind === 'issue') { e.preventDefault(); if (act === 'first-focus') this.focusAt(this.list, at); else this.openIssue(first.id) }
+        return
+      }
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const radio = t.closest<HTMLElement>('.ip-by [role="radio"]')
+      const next = radio && !e.isComposing && plainKey(e) ? byStep(e.key, this.by) : undefined
+      if (next) { e.preventDefault(); this.setBy(next); this.byBar.querySelector<HTMLElement>(`[data-v="${next}"]`)?.focus(); return }
+    }
     if (e.defaultPrevented || typing || e.altKey || e.metaKey) return
     if (e.key === '/' && !e.ctrlKey) {
       e.preventDefault()
@@ -1598,6 +1702,10 @@ export class IssuesPad implements PadView {
     const id = row?.dataset.id
     if (!id) return
     if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); this.deps.openTab(id); return }
+    if (e.key.toLowerCase() === 'e' && plainKey(e) && this.mode === 'list') {
+      const fb = row!.querySelector<HTMLElement>('.ip-fb[data-file]')
+      if (fb && !fb.hidden) { e.preventDefault(); fb.click(); return }
+    }
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && this.mode === 'list') { e.preventDefault(); this.openResolve(id); return }
     if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); this.pickToggle(id); return }
     if (e.key.toLowerCase() === 'm' && !e.ctrlKey) {
@@ -1623,7 +1731,7 @@ export class IssuesPad implements PadView {
     if (shown('reopen')) extra.push({ id: 'issues.pad-reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir', run: () => { void this.reopen(id, row?.dataset.key) } })
     extra.push({ id: 'issues.pad-open-tab', icon: 'arrow-square-out', label: 'Abrir em guia', run: () => { this.deps.openTab(id) } }, 'sep')
     const r = opener.getBoundingClientRect()
-    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra)
+    this.deps.menu(id, at?.x ?? r.left, at?.y ?? r.bottom, opener, extra, (act, desk) => { void this.runOne(act, id, desk) })
   }
 
   /**
@@ -1930,9 +2038,41 @@ export class IssuesPad implements PadView {
     }
     const rows: ContextMenuEntry[] = [{ id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', pin: 'primary', run: () => { this.create() } }, 'sep']
     for (const [k, t] of BYS) rows.push({ id: `issues.pad-by-${k}`, icon: 'rows', label: `Agrupar por ${t}`, checked: this.by === k, radio: true, run: () => { this.setBy(k) } })
-    rows.push('sep')
+    rows.push('sep', ...this.filterRows(), 'sep')
     for (const [k, t] of ORDERS) rows.push({ id: `issues.pad-order-${k}`, icon: 'sliders-horizontal', label: t, checked: this.order === k, radio: true, run: () => { this.setOrder(k) } })
+    const groups = this.list.items.filter((it): it is GroupItem => it.kind === 'group')
+    if (this.mode === 'list' && groups.length > 0) {
+      const all = foldAllTo(groups.map((g) => g.open))
+      rows.push('sep', { id: 'issues.pad-fold-all', icon: all.open ? 'caret-down' : 'caret-right', label: all.label, run: () => { this.foldAll(all.open) } })
+    }
     return rows
+  }
+
+  /** The "Filtrar" block of the ⋯: the two quick filters and a submenu each for tag, owner and desk, all kept as chips like the typed ones. */
+  private filterRows(): ContextMenuEntry[] {
+    const m = filterMenuOf([...this.open.values()], this.filters, this.pool())
+    const one = (r: FilterRow, n: string): ContextMenuItem => ({ id: `issues.pad-filter-${r.k}-${n}`, icon: r.k === 'ask' ? 'warning' : r.k === 'blocked' ? 'prohibit' : '', label: r.k === 'ask' || r.k === 'blocked' ? r.label : `${r.label} (${r.count})`, checked: r.on, run: () => { this.toggleFilter(r.k, r.v) } })
+    const sub = (id: string, icon: string, label: string, list: FilterRow[]): ContextMenuItem => {
+      const e = filterEntryOf(id, icon, label, list)
+      if (e.shape === 'row') return { ...one(e.row, '0'), icon: e.icon, label: e.label }
+      return { id: `issues.pad-filter-${e.id}`, icon: e.icon, label: e.label, run: () => {}, children: e.rows.map((r, n) => one(r, String(n))) }
+    }
+    return [...m.quick.map((r) => one(r, 'quick')), sub('tag', 'tag', 'Por tag', m.tags), sub('owner', 'robot', 'Por dono', m.owners), sub('desk', 'cards', 'Por mesa', m.desks)]
+  }
+
+  private toggleFilter(k: Filter['k'], v: string): void {
+    const on = this.filters.some((f) => f.k === k && f.v === v)
+    this.filters = on ? this.filters.filter((f) => f.k !== k || f.v !== v) : [...this.filters, { k, v }]
+    this.filtersChanged()
+    this.host.menuChanged()
+  }
+
+  private foldAll(open: boolean): void {
+    const map = this.foldsNow
+    for (const it of this.list.items) if (it.kind === 'group') map[it.gkey] = open
+    this.listDirty = true
+    if (!this.filtering) this.host.persist()
+    this.schedule()
   }
 
   setVisible(visible: boolean): void {
@@ -1984,6 +2124,7 @@ export class IssuesPad implements PadView {
     clearTimeout(this.ctimer)
     this.resize.disconnect()
     this.element.removeEventListener('click', this.onClick)
+    this.element.removeEventListener('auxclick', this.onAux)
     this.element.removeEventListener('keydown', this.onKey)
     this.element.removeEventListener('contextmenu', this.onContext)
     this.element.removeEventListener('dragstart', this.onDragStart)

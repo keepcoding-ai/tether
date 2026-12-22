@@ -58,6 +58,7 @@ function paneEntry(deps: VerbDeps, labelsOf: (paneId: string) => readonly { name
 
 export const listVerb: VerbDef = {
   name: 'list',
+  needsProof: false,
   description: 'List what you own in the tether: your desks (each with its panes) and the panes given to you outside them. `relation` says what you may do with a pane: command, self (your own pane), or see (read only). `labels` are the labels it wears. `off` lists the abilities turned off for it. Use it to find your way again after compacting.',
   help: 'Lista o que é seu: as mesas com as guias e as guias dadas a você.',
   input: { type: 'object', properties: { desk: { type: 'string', description: 'Only this desk (id or name).' }, all: { type: 'boolean', description: 'Also the panes you only see inside your desks (default: yes); false keeps only the ones you command.' }, label: { type: 'string', description: 'Only the panes wearing this label (name, case-insensitive).' } } },

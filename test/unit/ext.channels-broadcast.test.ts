@@ -15,8 +15,8 @@ import { registerChannelRequests } from '../../extensions/channels/daemon/reques
 import { createVerb } from '../../extensions/channels/daemon/verbs/create.ts'
 import { roundVerb } from '../../extensions/channels/daemon/verbs/round.ts'
 import { sayVerb } from '../../extensions/channels/daemon/verbs/say.ts'
-import { failOf, type VerbDef, type VerbDeps } from '../../extensions/channels/daemon/verbs/common.ts'
-import { advance, newRound, parseTarget, resolveTarget, roundPage, type AgentFacts } from '../../extensions/channels/broadcast.ts'
+import { failOf, TARGET_PROP, type VerbDef, type VerbDeps } from '../../extensions/channels/daemon/verbs/common.ts'
+import { advance, newRound, parseTarget, receivedOf, resolveTarget, roundPage, withDefaultStates, type AgentFacts } from '../../extensions/channels/broadcast.ts'
 import { broadcastSayRefusal, broadcastSees, lineVisibleTo, USER, windowsOf, type Channel, type Line } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 import { idleIo } from './channels.idle-io.ts'
@@ -31,23 +31,58 @@ describe('broadcast: the pure parts', () => {
     { id: 'a4', name: 'delta', state: 'live' },
   ]
 
-  test('parseTarget: the four kinds checked, unknown keys and bad values refused, `{}` is every agent', () => {
+  test('parseTarget: every kind checked, unknown keys, empty arrays and bad values refused, one `from` or several', () => {
     assert.deepEqual(parseTarget({}), {})
     assert.deepEqual(parseTarget({ desks: ['obra', 'obra'], states: ['live'], names: ['x'], from: { seq: 3, options: [1, 2], notReplied: true, replied: false } }),
       { desks: ['obra'], states: ['live'], names: ['x'], from: { seq: 3, options: [1, 2], notReplied: true } })
+    assert.deepEqual(parseTarget({ from: [{ seq: 3, received: true }, { seq: 5, replied: true, received: false }], except: ['a', 'a'], plus: ['b'] }),
+      { from: [{ seq: 3, received: true }, { seq: 5, replied: true }], except: ['a'], plus: ['b'] })
+    for (const bad of [{ states: [] }, { names: [] }, { except: [] }, { plus: [] }, { plus: 'b' }, { except: [1] }, { from: [] }, { from: null }, { from: [null] }, { from: [[{ seq: 1 }]] }, { from: [{ seq: 1 }, { seq: 0 }] }, { from: { seq: 1, options: [] } }, { from: { seq: 1, received: 1 } }, { from: [{ seq: 1, x: 1 }] }])
+      assert.equal(parseTarget(bad), 'bad-request', JSON.stringify(bad))
     for (const bad of [null, [], 'x', { other: 1 }, { states: ['awake'] }, { desks: [] }, { names: [''] }, { from: { seq: 0 } }, { from: { seq: 1, options: [0] } }, { from: { seq: 1, replied: 'sim' } }, { from: { seq: 1, x: 1 } }])
       assert.equal(parseTarget(bad), 'bad-request', JSON.stringify(bad))
   })
 
   test('resolveTarget: AND across kinds, OR inside one; desks by id or name, names by id or name; from narrows', () => {
-    assert.deepEqual(resolveTarget({}, agents), ['a1', 'a2', 'a3', 'a4'])
-    assert.deepEqual(resolveTarget({ desks: ['obra'] }, agents), ['a1', 'a2'])
-    assert.deepEqual(resolveTarget({ desks: ['d1', 'casa'] }, agents), ['a1', 'a2', 'a3'])
+    const any = ['live', 'suspended', 'asleep'] as const
+    assert.deepEqual(resolveTarget({ states: [...any] }, agents), ['a1', 'a2', 'a3', 'a4'])
+    assert.deepEqual(resolveTarget({ desks: ['obra'], states: [...any] }, agents), ['a1', 'a2'])
+    assert.deepEqual(resolveTarget({ desks: ['d1', 'casa'], states: [...any] }, agents), ['a1', 'a2', 'a3'])
     assert.deepEqual(resolveTarget({ states: ['live', 'asleep'] }, agents), ['a1', 'a3', 'a4'])
     assert.deepEqual(resolveTarget({ desks: ['obra'], states: ['live'] }, agents), ['a1'], 'AND across kinds')
     assert.deepEqual(resolveTarget({ names: ['bravo', 'a4'] }, agents), ['a2', 'a4'])
-    assert.deepEqual(resolveTarget({ from: { seq: 1 } }, agents, new Set(['a3', 'a4'])), ['a3', 'a4'])
+    assert.deepEqual(resolveTarget({ from: { seq: 1 }, states: ['asleep', 'live'] }, agents, new Set(['a3', 'a4'])), ['a3', 'a4'])
     assert.deepEqual(resolveTarget({ from: { seq: 1 }, states: ['live'] }, agents, new Set(['a3', 'a4'])), ['a4'])
+  })
+
+  test('the default states: `{}`, only desks and only except are the live ones; from without names adds the suspended; names reads no state', () => {
+    const ended: AgentFacts[] = [...agents, { id: 'a5', name: 'eco', desk: { id: 'd1', name: 'obra' } }]
+    const all = new Set(ended.map((a) => a.id))
+    assert.deepEqual(resolveTarget({}, ended), ['a1', 'a4'])
+    assert.deepEqual(resolveTarget({ desks: ['obra', 'casa'] }, ended), ['a1'])
+    assert.deepEqual(resolveTarget({ except: ['alfa'] }, ended), ['a4'])
+    assert.deepEqual(resolveTarget({ from: { seq: 1 } }, ended, all), ['a1', 'a2', 'a4'], 'the hibernated stays asleep')
+    assert.deepEqual(resolveTarget({ from: [{ seq: 1 }, { seq: 2 }], desks: ['obra', 'casa'] }, ended, all), ['a1', 'a2'])
+    assert.deepEqual(resolveTarget({ names: ['charlie', 'eco'] }, ended), ['a3', 'a5'])
+    assert.deepEqual(resolveTarget({ names: ['charlie'], from: { seq: 1 } }, ended, all), ['a3'], 'named, from does not bring the default back')
+    assert.deepEqual(resolveTarget({ names: ['charlie', 'alfa'], states: ['live'] }, ended), ['a1'], 'a state given always filters')
+    assert.deepEqual(resolveTarget({ from: { seq: 1 } }, ended), [], 'an unresolved from reaches nobody')
+    assert.deepEqual(withDefaultStates({}), { states: ['live'] })
+    assert.deepEqual(withDefaultStates({ except: ['x'] }), { except: ['x'], states: ['live'] })
+    assert.deepEqual(withDefaultStates({ desks: ['obra'], plus: ['x'] }), { desks: ['obra'], plus: ['x'], states: ['live'] })
+    assert.deepEqual(withDefaultStates({ from: { seq: 1 } }), { from: { seq: 1 }, states: ['live', 'suspended'] })
+    for (const same of [{ names: ['x'] }, { plus: ['x'] }, { plus: ['x'], except: ['y'] }, { states: ['asleep' as const] }]) assert.deepEqual(withDefaultStates(same), same)
+    for (const spec of [{}, { from: { seq: 1 } }, { plus: ['x'] }]) assert.deepEqual(withDefaultStates(withDefaultStates(spec)), withDefaultStates(spec))
+  })
+
+  test('plus and except: plus adds whatever the state, alone it is exactly those, except wins over it; the agents\' order', () => {
+    assert.deepEqual(resolveTarget({ plus: ['charlie'] }, agents), ['a3'], 'only plus: the live ones do not come along')
+    assert.deepEqual(resolveTarget({ plus: ['a4', 'charlie'], except: ['delta'] }, agents), ['a3'], 'except is no filter')
+    assert.deepEqual(resolveTarget({ states: ['live'], plus: ['a3'] }, agents), ['a1', 'a3', 'a4'], 'in the agents\' order')
+    assert.deepEqual(resolveTarget({ desks: ['obra'], plus: ['charlie'] }, agents), ['a1', 'a3'], 'the default still holds for the desks')
+    assert.deepEqual(resolveTarget({ from: { seq: 1 }, plus: ['a3'] }, agents, new Set(['a2'])), ['a2', 'a3'])
+    assert.deepEqual(resolveTarget({ names: ['alfa', 'bravo'], except: ['a1'] }, agents), ['a2'], 'by id or by name')
+    assert.deepEqual(resolveTarget({ plus: ['a3'], except: ['charlie'] }, agents), [])
   })
 
   test('the round: forward only, every level crossed counted once, a closed round never moves; the page and the inverted view', () => {
@@ -63,6 +98,7 @@ describe('broadcast: the pure parts', () => {
     assert.deepEqual(roundPage(r, { cursor: 'c', limit: 2 }).items.map((i) => i.id), ['c'])
     assert.deepEqual(roundPage(r, { state: 'not-replied' }).items.map((i) => i.id), ['a', 'c'])
     assert.equal(roundPage(r, { state: 'queued' }).total, 1)
+    assert.deepEqual(receivedOf(r), ['a', 'b'], 'every state but queued')
     r.closed = { at: 'x', by: 'owner' }
     assert.equal(advance(r, 'c', 'read', 't'), false)
   })
@@ -184,7 +220,7 @@ describe('broadcast: the fan-out over the real store', () => {
     delivered.length = 0
     const r = await ch.say('O', bc, { body: 'quem usa fable?', target: { desks: ['obra'] }, quick: true })
     assert.ok(r.ok)
-    assert.deepEqual(r.line.target, { ids: ['B', 'C'], spec: { desks: ['obra'] } })
+    assert.deepEqual(r.line.target, { ids: ['B', 'C'], spec: { desks: ['obra'], states: ['live'] } }, 'the default states written in')
     assert.equal(r.line.quick, true)
     assert.deepEqual(Object.keys(r.receipts).sort(), ['B', 'C'])
     assert.deepEqual(delivered.map((d) => d.slot).sort(), ['B', 'C'])
@@ -361,8 +397,94 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.deepEqual(again.line.target?.ids, ['D'])
   })
 
+  test('the default states in every path: say, the owner\'s reply, poll and the verb never reach the hibernated unasked; the line keeps them', async () => {
+    const line = async (target: object, more: object = {}) => {
+      const r = await ch.say('O', bc, { body: 'alvo', target, ...more })
+      assert.ok(r.ok, JSON.stringify(target))
+      return r.line
+    }
+    const first = await line({})
+    assert.deepEqual(first.target, { ids: ['B', 'C'], spec: { states: ['live'] } })
+    assert.deepEqual((await line({}, { replyTo: first.seq })).target, { ids: ['B', 'C'], spec: { states: ['live'] } })
+    const stored = (await store.history(bc)).find((l) => l.seq === first.seq)
+    assert.deepEqual(stored?.target, first.target, 'on disk too')
+    const p = await ch.poll('O', bc, { question: 'ok?', target: {} })
+    assert.ok(p.ok)
+    assert.deepEqual(p.line.target, first.target)
+    for (const id of ['B', 'C']) assert.ok((await ch.vote(id, bc, { poll: p.line.seq, vote: 1 })).ok)
+    const said = await run(sayVerb, 'O', { canal: 'avisos', text: 'pelo verbo', target: {} })
+    assert.equal(said.isError, undefined, said.text)
+    assert.deepEqual((await store.history(bc)).at(-1)?.target, first.target)
+    assert.deepEqual(await ch.say('O', bc, { body: 'x', target: { desks: ['casa'] } }), { ok: false, error: 'nobody-targeted' }, 'a desk with nobody live')
+    assert.deepEqual(await ch.say('O', bc, { body: 'x', target: { states: [] } }), { ok: false, error: 'bad-request' })
+    // The hibernated only when asked: by name, by hand or by its state.
+    assert.deepEqual((await line({ names: ['parado'] })).target, { ids: ['S'], spec: { names: ['parado'] } })
+    assert.deepEqual((await line({ plus: ['parado'] })).target, { ids: ['S'], spec: { plus: ['parado'] } })
+    assert.deepEqual((await line({ desks: ['obra'], plus: ['S'], except: ['bravo'] })).target, { ids: ['C', 'S'], spec: { desks: ['obra'], states: ['live'], plus: ['S'], except: ['bravo'] } })
+    assert.deepEqual((await line({ states: ['asleep'] })).target?.ids, ['S'])
+    assert.deepEqual((await line({ plus: ['dono', 'B'] })).target?.ids, ['B'], 'never the owner, not even by hand')
+    assert.deepEqual(await ch.say('O', bc, { body: 'x', target: { plus: ['B'], except: ['bravo'] } }), { ok: false, error: 'nobody-targeted' })
+  })
+
+  test('from: several messages add up, `received` is who it reached, the parts of one entry add up; the hibernated stays out', async () => {
+    const idsOf = async (target: object) => {
+      const r = await ch.say('O', bc, { body: 'de novo', target })
+      return r.ok ? r.line.target?.ids : r.error
+    }
+    const one = await ch.say('O', bc, { body: 'um', target: { names: ['B', 'S'] } })
+    path.C = 'queued'
+    const two = await ch.say('O', bc, { body: 'dois', target: { names: ['C', 'D'] } })
+    path.C = 'inside'
+    assert.ok(one.ok && two.ok)
+    const [a, b] = [one.line.seq, two.line.seq]
+    assert.ok((await ch.say('B', bc, { body: 'ok', replyTo: a })).ok)
+    assert.deepEqual(await idsOf({ from: { seq: a } }), ['B'], 'the hibernated of its target is not woken')
+    assert.deepEqual(await idsOf({ from: { seq: a }, states: ['live', 'asleep'] }), ['B', 'S'], 'unless its state is asked')
+    assert.deepEqual(await idsOf({ from: { seq: a }, plus: ['S'] }), ['B', 'S'])
+    assert.deepEqual(await idsOf({ from: [{ seq: a }, { seq: b }] }), ['B', 'C', 'D'], 'the live and the suspended of both')
+    assert.deepEqual(await idsOf({ from: { seq: a, received: true }, states: ['live', 'suspended', 'asleep'] }), ['B'], 'S is still queued')
+    assert.deepEqual(await idsOf({ from: { seq: b, received: true } }), ['D'], 'C is still in the core\'s queue: not received')
+    assert.deepEqual(await idsOf({ from: { seq: a, received: true, notReplied: true }, states: ['live', 'asleep'] }), ['B', 'S'])
+    assert.deepEqual(await idsOf({ from: [{ seq: a, replied: true }, { seq: b, notReplied: true }] }), ['B', 'C', 'D'])
+    assert.equal(await idsOf({ from: [{ seq: a }, { seq: 1 }] }), 'unknown-round', 'one bad entry refuses the whole')
+    assert.equal(await idsOf({ from: [{ seq: a }, { seq: b, options: [1] }] }), 'bad-request')
+    // A poll, open and then closed: who received it comes from its round; an option adds to it.
+    const p = await ch.poll('O', bc, { question: 'qual?', options: ['x', 'y'], target: { names: ['B', 'S'] } })
+    assert.ok(p.ok)
+    const seq = p.line.seq
+    assert.ok((await ch.vote('B', bc, { poll: seq, vote: 2 })).ok)
+    const check = async (): Promise<void> => {
+      assert.deepEqual(await idsOf({ from: { seq, received: true }, states: ['live', 'asleep'] }), ['B'])
+      assert.deepEqual(await idsOf({ from: { seq, received: true, notReplied: true }, states: ['live', 'asleep'] }), ['B', 'S'])
+      assert.equal(await idsOf({ from: { seq, options: [1] } }), 'nobody-targeted')
+      assert.deepEqual(await idsOf({ from: [{ seq, options: [2] }, { seq: b }] }), ['B', 'C', 'D'])
+    }
+    await check()
+    assert.ok((await ch.round('O', bc, { seq, close: true })).ok)
+    await check()
+  })
+
+  test('old lines still read: a `{}` spec comes back as written, and so does a single `from`', async () => {
+    const at = new Date(nowMs).toISOString()
+    const old = await store.append(bc, { at, kind: 'message', from: { id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B', 'S'], spec: {} } } as never)
+    const single = await store.append(bc, { at, kind: 'message', from: { id: 'O', name: 'dono', role: 'owner' }, body: 'antiga', target: { ids: ['B'], spec: { from: { seq: old.seq, replied: true } } } } as never)
+    const lines = await store.history(bc)
+    assert.deepEqual(lines.find((l) => l.seq === old.seq)?.target, { ids: ['B', 'S'], spec: {} }, 'no default is written into the past')
+    assert.deepEqual(lines.find((l) => l.seq === single.seq)?.target?.spec, { from: { seq: old.seq, replied: true } })
+  })
+
+  test('the verb\'s schema offers what parseTarget takes and says the default states', () => {
+    assert.deepEqual(Object.keys(TARGET_PROP.properties).sort(), ['desks', 'except', 'from', 'names', 'plus', 'states'])
+    const fromPair = TARGET_PROP.properties.from.anyOf as unknown as readonly [{ properties: Record<string, unknown> }, { items: unknown }]
+    const [single, many] = fromPair
+    assert.deepEqual(Object.keys(single.properties).sort(), ['notReplied', 'options', 'received', 'replied', 'seq'])
+    assert.equal(many.items, single)
+    assert.doesNotMatch(TARGET_PROP.description, /every agent/)
+    assert.match(TARGET_PROP.description, /`\{\}` or only `desks` reaches the live agents/)
+  })
+
   test('channels_round: pages with a cursor, the inverted view, counters; states and desks filters reach the right panes', async () => {
-    const r = await ch.say('O', bc, { body: 'todos', target: {} })
+    const r = await ch.say('O', bc, { body: 'todos', target: { states: ['live', 'suspended', 'asleep'] } })
     assert.ok(r.ok)
     assert.deepEqual(r.line.target?.ids, ['B', 'C', 'D', 'S'], 'every agent but the owner')
     assert.ok((await ch.say('C', bc, { body: 'ok', replyTo: r.line.seq })).ok)
@@ -383,7 +505,7 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.ok(states.ok)
     assert.deepEqual(states.line.target?.ids, ['D', 'S'])
     // The verb: a target in a broadcast, refused in a common channel; a member's say goes through the broadcast rule.
-    const said = await run(sayVerb, 'O', { canal: 'avisos', text: 'pelo verbo', target: { desks: ['casa'] }, quick: true })
+    const said = await run(sayVerb, 'O', { canal: 'avisos', text: 'pelo verbo', target: { desks: ['casa'], states: ['suspended'] }, quick: true })
     assert.equal(said.isError, undefined, said.text)
     assert.equal(((await run(sayVerb, 'D', { canal: 'avisos', text: 'sem ser perguntado' })).data as { error?: string } | undefined)?.error, 'broadcast-not-asked')
   })

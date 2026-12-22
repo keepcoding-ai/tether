@@ -3,9 +3,10 @@
 //   - the person's own hands: the executor's low-level hooks say when the last PHYSICAL input came; for PERSON_IDLE_MS after
 //     it the person counts as active and the agent asks her leave (the core's corner card, through the door's `person.ask`):
 //     "Liberar" opens a use window for that slot (her hands do not block it until the window ends or its computer session
-//     does), "Recusar" refuses, and no answer within ASK_WAIT_MS refuses while the question stays on her screen (one open
+//     does), "Recusar" refuses, her own text refuses too and reaches the agent (in the refusal, or through `tell` when no
+//     action waits for it any more), and no answer within ASK_WAIT_MS refuses while the question stays on her screen (one open
 //     question per slot: a new action rejoins it). Without a queue to ask through, the action is refused as before;
-//   - a slot whose card the person declined stays refused: its every gated action (and batch) asks her again, however idle she
+//   - a slot whose card the person declined, or answered with text, stays refused: its every gated action (and batch) asks her again, however idle she
 //     is, until a "Liberar" (the only thing that clears the mark) or `forget`; `markRefused` is the same mark for the frame's "Parar";
 //   - the turn of the cursor between slots: the slot that did a mouse or keyboard action holds the turn for TURN_HOLD_MS,
 //     renewed at each action; a ComputerBatch holds it from its start to its end. Another slot waits up to TURN_WAIT_MS and is
@@ -76,6 +77,8 @@ export type RefusalReason = 'paused' | 'person' | 'turn' | 'deciding'
 export const REFUSAL_PAUSED = 'the person paused computer use; wait until they resume'
 export const REFUSAL_PERSON = 'the person is using the mouse/keyboard; try again in a moment'
 export const REFUSAL_DECLINED = 'the person declined; talk to them before trying again'
+/** She wrote instead of choosing: nothing was granted, and the text is what the agent must read. */
+export const refusalReplied = (text: string): string => `the person did not grant it and wrote to you instead; follow what they say before trying again. Their text:\n${text}`
 export const REFUSAL_NO_ANSWER = 'no answer: the question stays on the person\'s screen; try again later'
 export const REFUSAL_DECIDING = 'the person is deciding whether to install an extension; only they can answer it. Wait until they finish'
 export const refusalTurn = (name: string): string => `another agent (${name}) is using the mouse; try again`
@@ -145,6 +148,8 @@ export interface ComputerControlOptions {
   lastCap?: number
   /** Asks the person on behalf of a slot (the door's `person.ask`); absent or rejecting, her hands refuse as before. */
   ask?(slotId: string, question: PersonQuestion): Promise<AskAnswer>
+  /** Hands an agent a text of the person that no waiting action is left to carry (she wrote after ASK_WAIT_MS). */
+  tell?(slotId: string, text: string): void
   /** The slot's active computer session now (sessions.ts `current`): a use window ends with the session it was used in. */
   sessionOf?(slotId: string): string | undefined
   askWaitMs?: number
@@ -156,6 +161,9 @@ export interface ComputerControlOptions {
 interface UseWindow { until: number; session: string | undefined }
 
 interface Held { slotId: string; name: string; since: number; until: number; batch: number }
+
+/** A slot's open question and how many of its actions wait for the answer now. */
+interface Asking { answer: Promise<AskAnswer | undefined>; waiting: number }
 
 const TIMED_OUT: unique symbol = Symbol('timed out')
 
@@ -170,6 +178,7 @@ export class ComputerControl {
   private readonly waitMs: number
   private readonly lastCap: number
   private readonly askFn: ComputerControlOptions['ask']
+  private readonly tell: ComputerControlOptions['tell']
   private readonly sessionOf: (slotId: string) => string | undefined
   private readonly askWaitMs: number
   private readonly deciding: () => boolean
@@ -180,8 +189,8 @@ export class ComputerControl {
   private readonly realClock: boolean
   private readonly windows = new Map<string, UseWindow>()
   /** Per slot, its one open question: resolves with the answer, or undefined when the queue would not ask. */
-  private readonly asking = new Map<string, Promise<AskAnswer | undefined>>()
-  /** Slots the person refused (declined card, or stopped from the frame): they ask again until a "Liberar". */
+  private readonly asking = new Map<string, Asking>()
+  /** Slots the person refused (declined card, answered with text, or stopped from the frame): they ask again until a "Liberar". */
   private readonly refused = new Set<string>()
   private mode: ComputerControlMode = 'agent'
   private pausedAt: number | null = null
@@ -207,6 +216,7 @@ export class ComputerControl {
     this.waitMs = o.waitMs ?? TURN_WAIT_MS
     this.lastCap = Math.max(1, o.lastCap ?? LAST_CAP)
     this.askFn = o.ask
+    this.tell = o.tell
     const sessionOf = o.sessionOf
     this.sessionOf = slotId => { try { return sessionOf?.(slotId) } catch { return undefined } }
     this.askWaitMs = o.askWaitMs ?? ASK_WAIT_MS
@@ -351,7 +361,7 @@ export class ComputerControl {
     if (this.held?.slotId === slotId) { this.held = undefined; this.changed() }
   }
 
-  /** The person refused this slot (declined its card, or stopped it from the frame): it asks again until a "Liberar". */
+  /** The person refused this slot (declined its card, answered it with text, or stopped it from the frame): it asks again until a "Liberar". */
   markRefused(slotId: string): void {
     this.refused.add(slotId)
     this.windows.delete(slotId)
@@ -413,22 +423,30 @@ export class ComputerControl {
   private async askPerson(slotId: string): Promise<void> {
     const ask = this.askFn
     if (!ask) throw new ControlRefusal('person', REFUSAL_PERSON)
-    let p = this.asking.get(slotId)
-    if (!p) {
+    let open = this.asking.get(slotId)
+    if (!open) {
       let raw: Promise<AskAnswer>
       try { raw = ask(slotId, USE_QUESTION) } catch (e) { raw = Promise.reject(e as Error) }
-      const q: Promise<AskAnswer | undefined> = raw.then(a => a, () => undefined).then(a => {
+      const q: Asking = { waiting: 0, answer: raw.then(a => a, () => undefined).then(a => {
         // A late answer still counts (the question never expires), unless the slot was forgotten meanwhile.
         if (this.asking.get(slotId) !== q) return a
         this.asking.delete(slotId)
         if (a?.outcome === 'answered' && a.actionId === ASK_GRANT) this.grant(slotId, a.values?.[ASK_WINDOW_FIELD])
         else if (a?.outcome === 'declined') this.markRefused(slotId)
+        else if (a?.outcome === 'replied') {
+          this.markRefused(slotId)
+          if (q.waiting === 0) this.tell?.(slotId, refusalReplied(a.text ?? ''))
+        }
         return a
-      })
+      }) }
       this.asking.set(slotId, q)
-      p = q
+      open = q
     }
-    const a = await this.within(p, this.askWaitMs)
+    const question = open
+    question.waiting++
+    const a = await this.within(question.answer, this.askWaitMs).finally(() => { question.waiting-- })
+    // Before the check below: this refusal is the only one that carries her text.
+    if (a !== TIMED_OUT && a?.outcome === 'replied') throw new ControlRefusal('person', refusalReplied(a.text ?? ''))
     this.refuseWhileDeciding() // whatever she answered (a "Liberar" keeps its window for later)
     if (a === TIMED_OUT) throw new ControlRefusal('person', REFUSAL_NO_ANSWER)
     if (a === undefined) throw new ControlRefusal('person', REFUSAL_PERSON)

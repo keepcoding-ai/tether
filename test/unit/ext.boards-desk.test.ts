@@ -6,6 +6,10 @@ import { describe, test } from 'node:test'
 import { HERE, NONE, bornInDesk, currentDesk, followsPlace, issueDesk, passesDesk } from '../../extensions/boards/desk-rules.ts'
 import { conds, lineOf, passes, type Filter } from '../../extensions/boards/filter-rules.ts'
 import { PlaceDesks, type DeskSource } from '../../extensions/boards/renderer/place-desks.ts'
+import { desksAndDrawers, drawersLast } from '../../extensions/boards/renderer/desk-names.ts'
+import { rowView } from '../../extensions/boards/renderer/list-view.ts'
+import { deskRows } from '../../extensions/boards/many-rules.ts'
+import { groupsOf } from '../../extensions/boards/view-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
 const sum = (id: string, desk?: string): Summary => ({
@@ -143,5 +147,27 @@ describe('the tracker of places', () => {
     assert.deepEqual(told, [])
     pin = undefined; fire()
     assert.deepEqual(told, ['d_2'], 'unpinned: it follows the active desk from then on')
+  })
+})
+
+describe('the drawers are named and offered as desks', () => {
+  const drawers = [{ id: 'drawer', name: 'Gaveta' }, { id: 'drawer-2', name: 'Arquivo' }, { id: 'drawer-3', name: 'Gaveta 3' }, { id: 'drawer-4', name: 'Gaveta 4' }]
+  const all = desksAndDrawers({ list: () => [{ id: 'd_1', name: 'Loja' }, { id: 'd_2', name: 'Site' }], drawers: () => drawers })
+  const nameOf = (id: string): string => all.find((d) => d.id === id)?.name ?? id
+  const now = Date.parse('2026-12-11T10:00:00.000Z')
+
+  test('the list shows the name of a default and of a renamed drawer', () => {
+    assert.equal(rowView(sum('a', 'drawer'), now, false, undefined, nameOf).desk, 'Gaveta')
+    assert.equal(rowView(sum('b', 'drawer-2'), now, false, undefined, nameOf).desk, 'Arquivo')
+    assert.match(lineOf({ desk: ['drawer-2'] }, nameOf, nameOf), /da mesa Arquivo/)
+  })
+  test('by desk: only the drawers with issues, after the desks and in their order, before "sem mesa"', () => {
+    const items = [sum('a', 'drawer-2'), sum('b'), sum('c', 'd_2'), sum('d', 'drawer'), sum('e', 'd_1')]
+    assert.deepEqual(drawersLast(groupsOf(items, 'desk', now, nameOf)).map((g) => g.label), ['Loja', 'Site', 'Gaveta', 'Arquivo', 'sem mesa'])
+  })
+  test('the picker offers the four drawers after the desks, the current one marked', () => {
+    const rows = deskRows([sum('a', 'drawer-2')], '', all)
+    assert.deepEqual(rows.map((r) => r.t), ['Sem mesa', 'Loja', 'Site', 'Gaveta', 'Arquivo', 'Gaveta 3', 'Gaveta 4'])
+    assert.deepEqual(rows.filter((r) => r.on).map((r) => r.v), ['drawer-2'])
   })
 })

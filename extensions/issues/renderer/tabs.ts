@@ -10,11 +10,14 @@ import { plural, tabCount, waitingPause } from './view-rules.ts'
 export const CLOSE_LABEL = 'Fechar painel'
 
 /** An issue's tab: the flag (the channel's icon while it shows the channel), the number and title (the pane's own title while the issue was not read) and, when anything waits for the person, how many. */
-export function issueTabView(title: string | undefined, summary: (Pick<Summary, 'withYou' | 'pause'> & Partial<Pick<Summary, 'number' | 'title'>>) | undefined, view: PaneView = 'issue'): PaneTabView {
+export function issueTabView(title: string | undefined, summary: (Pick<Summary, 'withYou' | 'pause'> & Partial<Pick<Summary, 'number' | 'title'>>) | undefined, view: PaneView = 'issue', news = false): PaneTabView {
   const count = summary ? tabCount(summary) : 0
   return {
     icon: view === 'channel' ? 'chats-circle' : 'flag', title: summary?.title === undefined ? paneTitle(title) : paneTitle(summary.title, summary.number),
-    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] } : {}),
+    ...(count > 0 || news ? { marks: [
+      ...(news ? [{ kind: 'unread' as const, tip: 'novidades desde a última vez que você viu' }] : []),
+      ...(count > 0 ? [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] : []),
+    ] } : {}),
   }
 }
 
@@ -24,6 +27,8 @@ export interface IssueTabHost {
   summary(issue: string): Summary | undefined
   /** The view the tab shows, from its saved params and the issue's channel (flip-rules.ts chipView). */
   view(params: unknown, summary: Summary | undefined): PaneView
+  /** Whether the issue has news for the person since she last looked (news-rules.ts hasNews); absent = never. */
+  news?(summary: Summary | undefined): boolean
   /** `changed` runs when the issue's summary moves; ONE client listener serves every tab. */
   watch(issue: string, changed: () => void): IDisposable
   close(paneId: string): void
@@ -34,7 +39,7 @@ export function issueTab(host: IssueTabHost): PaneTabSpec {
     describe: (pane) => {
       const issue = issueIdOf(pane.params, pane.id)
       const summary = issue ? host.summary(issue) : undefined
-      return issueTabView(pane.title, summary, host.view(pane.params, summary))
+      return issueTabView(pane.title, summary, host.view(pane.params, summary), host.news?.(summary) ?? false)
     },
     onDidChange: (id, changed) => {
       const issue = issueIdOf(undefined, id)

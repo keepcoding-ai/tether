@@ -95,6 +95,10 @@ test('outcomes: Recusar is declined (a question only); answered carries the acti
   assert.deepEqual(outcomeOf(q, 'answered', { actionId: 'open', optionId: 'main', values: { note: '', e2e: true } }),
     { id: 'q', outcome: 'answered', actionId: 'open', optionId: 'main', values: { e2e: true } })
   assert.equal(outcomeOf(q, 'answered', { actionId: 'nope' }), undefined)
+  assert.deepEqual(outcomeOf(q, 'replied', { actionId: 'open', optionId: 'main', text: ' faz de outro jeito ', values: { note: 'n', e2e: false } }),
+    { id: 'q', outcome: 'replied', text: 'faz de outro jeito', values: { note: 'n' } }, 'the text, never an action or an option')
+  assert.equal(outcomeOf(q, 'replied', { text: ' ' }), undefined)
+  assert.equal(outcomeOf(notice('n'), 'replied', { text: 'oi' }), undefined, 'a notice asks nothing')
   assert.deepEqual(outcomeOf(notice('n'), 'dismissed'), { id: 'n', outcome: 'dismissed' })
 })
 
