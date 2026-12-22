@@ -287,7 +287,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
 
   /** "Membros de #canal": the box over the conversation with the members' pack on; marking agents outside and confirming calls them. */
   async function members(arg: ChannelArg): Promise<void> {
-    const ch = await channelFor(arg, 'open', PICK.members, 'Membros do canal', activeChannel())
+    const ch = await channelFor(arg, 'joinable', PICK.members, 'Membros do canal', activeChannel())
     if (!ch) return
     await dir.refresh().catch(() => {})
     const text = PICK.agentMembers(ch.name)
@@ -394,7 +394,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const asked = channel === undefined
       for (;;) {
         if (!channel) {
-          const id = await ui.pick.list(channelSpec(list, 'open', SCOPE_TEXT.join))
+          const id = await ui.pick.list(channelSpec(list, 'joinable', SCOPE_TEXT.join))
           if (id === undefined) return
           channel = list.find(c => c.id === id)
           if (!channel) return
@@ -421,13 +421,13 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       }
     }
     if (!channel && agent === undefined) {
-      const spec = channelSpec(list, 'open', SCOPE_TEXT[kind])
+      const spec = channelSpec(list, kind === 'join' ? 'joinable' : 'open', SCOPE_TEXT[kind])
       const r = await ui.pick.steps(spec, id => agentSpec(kind, list.find(c => c.id === id)!))
       if (!r) return
       channel = list.find(c => c.id === r.first)
       agent = r.second
     } else if (!channel) {
-      const id = await ui.pick.list(channelSpec(list, 'open', SCOPE_TEXT[kind]))
+      const id = await ui.pick.list(channelSpec(list, kind === 'join' ? 'joinable' : 'open', SCOPE_TEXT[kind]))
       if (id === undefined) return
       channel = list.find(c => c.id === id)
     } else if (agent === undefined) {

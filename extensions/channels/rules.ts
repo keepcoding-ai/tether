@@ -109,6 +109,11 @@ export interface Member {
   /** The seq of the newest line whose reactions already rode to it (reactionRide); absent: none yet. */
   reactionsSeen?: number
   /**
+   * When (ISO) the reactions waiting for this member go to it on their own, the channel staying quiet (`reactionNoticeDelay`):
+   * armed by the first of them that asks for it, brought forward by a more urgent one, gone with the delivery that carries them.
+   */
+  reactionDue?: string
+  /**
    * The seq of the newest line the member has READ: one delivered to its pane with its text (inside, or typed and submitted),
    * or read with `channels read`. A merged notice carries no text, so it moves nothing. Only grows; absent: none yet. It is what
    * the pane draws as a small avatar on that speech (see `readersOf`).
@@ -166,7 +171,7 @@ export interface Line {
   seq: number
   at: string
   /**
-   * A `reaction` is a light signal on a message (`react`): it takes a seq, is never delivered and opens no turn in anyone. A
+   * A `reaction` is a light signal on a message (`react`): it takes a seq and is never delivered itself (the author of the speech gets it by the ride or `reactionNoticeDelay`). A
    * `poll` opens a poll (`poll` says what), a `vote` is one called's vote on it (the latest one counts); the poll's close is a
    * `notice` with `event.type: 'poll-close'` and `result`. None of the three is a line of the conversation (isPollLine).
    */
@@ -625,6 +630,29 @@ export interface Reaction {
   name?: string
 }
 
+/** How long a quiet channel waits before the reactions go to the author of the speech: what asks for an answer goes sooner. */
+export const REACTION_URGENT_MS = 2 * 60_000
+export const REACTION_CALM_MS = 10 * 60_000
+
+/** The wait a reaction of this meaning asks for; undefined for `seen` and free emojis, which never go on their own. */
+export function reactionNoticeDelay(name: string | undefined): number | undefined {
+  if (name === 'disagree' || name === 'question') return REACTION_URGENT_MS
+  return name === 'agree' || name === 'done' ? REACTION_CALM_MS : undefined
+}
+
+/** The nearest `Member.reactionDue` of every channel (ms since the epoch), the `parked` members left out; undefined when nothing waits. */
+export function nextReactionDue(channels: readonly Channel[], parked: (ch: Channel, agent: AgentId) => boolean): number | undefined {
+  let next: number | undefined
+  for (const ch of channels) {
+    for (const [agent, m] of Object.entries(ch.members)) {
+      if (m.reactionDue === undefined || parked(ch, agent)) continue
+      const at = Date.parse(m.reactionDue)
+      if (next === undefined || at < next) next = at
+    }
+  }
+  return next
+}
+
 /** Two spellings of one emoji (with or without the emoji-presentation selector) are the same reaction. */
 export function reactionKey(emoji: string): string {
   return emoji.replace(/️/g, '')
@@ -710,6 +738,18 @@ export interface ReactionRide {
   last: number
 }
 
+/** The reaction lines after `after`, by anyone but `agent`, on a message of `agent` that is among `lines`. */
+function freshReactions(lines: readonly Line[], agent: AgentId, after: number): Line[] {
+  const mine = new Set<number>()
+  for (const l of lines) if (l.kind === 'message' && l.from.id === agent) mine.add(l.seq)
+  return lines.filter((l) => l.seq > after && l.kind === 'reaction' && l.react && l.from.id !== agent && mine.has(l.react.seq))
+}
+
+/** Whether what would ride to `agent` still holds a reaction that goes on its own (`reactionNoticeDelay`). */
+export function reactionWaits(lines: readonly Line[], agent: AgentId, after: number): boolean {
+  return [...sumReactions(freshReactions(lines, agent, after)).values()].some((t) => t.some((r) => reactionNoticeDelay(r.name) !== undefined))
+}
+
 /**
  * The reactions that ride on the next delivery to `agent`: those given after the cursor `after`, by anyone but `agent`, on a
  * message of `agent` that is among `lines` (ascending, the channel's tail up to the line delivered). A reaction put and taken
@@ -717,9 +757,7 @@ export interface ReactionRide {
  */
 export function reactionRide(lines: readonly Line[], agent: AgentId, after: number): ReactionRide {
   const last = lines.length ? Math.max(after, lines[lines.length - 1]!.seq) : after
-  const mine = new Set<number>()
-  for (const l of lines) if (l.kind === 'message' && l.from.id === agent) mine.add(l.seq)
-  const fresh = lines.filter((l) => l.seq > after && l.kind === 'reaction' && l.react && l.from.id !== agent && mine.has(l.react.seq))
+  const fresh = freshReactions(lines, agent, after)
   if (fresh.length === 0) return { last }
   const sums = [...sumReactions(fresh)].sort((a, b) => b[0] - a[0])
   const total = sums.reduce((n, [, t]) => n + t.length, 0)

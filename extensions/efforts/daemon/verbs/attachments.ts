@@ -7,6 +7,7 @@ const opt = <K extends string>(key: K, value: string | undefined): { [P in K]?: 
 
 export const attachVerb: EffortVerbDef = {
   name: 'attach',
+  needsProof: true,
   description: 'Attach a file to an effort: a file of this machine (`path`, absolute; it is copied in) or content held in memory (`content`, base64, with its `name`, up to 20 MB: a picture you only have in memory). `name`: the name it takes; a taken name gets " (2)". A secret\'s name (.env, keys, certificates, credentials) is refused.',
   help: 'Anexa um arquivo a um effort (cópia; --name para outro nome; --content para conteúdo em base64).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, path: { type: 'string' }, name: { type: 'string' }, content: { type: 'string' } }, required: ['effort'] },
@@ -20,6 +21,7 @@ export const attachVerb: EffortVerbDef = {
 export const renameAttachmentVerb: EffortVerbDef = {
   // A verb's name takes hyphens only: the MCP tool is `efforts_rename_attachment`, the CLI `tether efforts rename-attachment`.
   name: 'rename-attachment',
+  needsProof: true,
   description: 'Rename an attachment of an effort (`from` to `to`).',
   help: 'Renomeia um anexo de um effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, from: { type: 'string' }, to: { type: 'string' } }, required: ['effort', 'from', 'to'] },
@@ -32,6 +34,7 @@ export const renameAttachmentVerb: EffortVerbDef = {
 
 export const detachVerb: EffortVerbDef = {
   name: 'detach',
+  needsProof: true,
   description: 'Take an attachment out of an effort (`name`); the file is kept apart, never deleted.',
   help: 'Tira um anexo de um effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, name: { type: 'string' } }, required: ['effort', 'name'] },

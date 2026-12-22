@@ -23,6 +23,7 @@ export function deskInMap(api: Pick<VerbApi, 'desks'>, deskId: string, ms: numbe
 
 export const giveDeskVerb: VerbDef = {
   name: 'give-desk',
+  needsProof: true,
   description: "Give a new agent desk to an agent you govern (its own pane sits in a desk of yours, or was given to you): an empty desk 'Mesa de <agent>' is born in the window, closed, and the agent owns it. Never to yourself; one agent desk per agent (`one-agent-desk` names the one it has); needs the app open. Answers the desk's id and name.",
   help: 'Dá uma mesa de agente nova a um agente que você governa (nunca a si mesmo; uma por agente).',
   input: { type: 'object', properties: { to: { type: 'string', description: 'The agent (slot id or name) that receives the desk.' } }, required: ['to'] },

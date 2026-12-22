@@ -6024,15 +6024,15 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     void window.tether.openPath(target.path).then(r => { if (!r.ok) void askDialog(fileOpenFailedSituation(r.message)) })
     return
   }
-  void openFile(fileOpenHost, target.path, linkFileOptions(target.position, origin))
+  void openFile(fileOpenHost, target.path, linkFileOptions(target, origin))
 }
 
 /** How a file link opens: from a terminal in the clicked pane's tab group (from a pad's terminal in the Foco de Mesa), at the line and column the link names. */
-function linkFileOptions(position: LineColumn | undefined, origin: LinkOrigin): OpenFileOptions {
+function linkFileOptions({ position, fragment }: { position?: LineColumn; fragment?: string }, origin: LinkOrigin): OpenFileOptions {
   const slotId = origin.slotId
   const reference = fileReferenceOf(origin, slotId !== undefined && framePadOf(slotId) !== undefined)
   const root = (slotId ? paneCwdOf(slotId) : undefined) ?? origin.baseDir ?? ''
-  return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}) }
+  return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}), ...(fragment ? { fragment } : {}) }
 }
 
 /** The pane type of the channels extension (its manifest's `paneTypes`): a channel's quick view builds one of it. */
@@ -6075,7 +6075,7 @@ function showLinkPreview(preview: LinkPreview, target: LinkTarget, origin: LinkO
       quickScreen(CHANNEL_PANE_TYPE, { id: `${type.idPrefix ?? ''}${channel.id}`, title: `#${channel.name}` }, dock, size)
       return
     }
-    case 'file': void quickFile(preview.path, preview.position, target, origin, dock, size); return
+    case 'file': void quickFile(preview, target, origin, dock, size); return
     case 'registered': linkKindHandler(preview.linkKind)?.preview?.(preview.id, { size, ...(dock ? { over: dock.over } : {}) })
   }
 }
@@ -6096,8 +6096,8 @@ function quickScreen(typeId: string, spec: { id: string; title?: string; params?
  * A file's quick view: the pane "Abrir em guia" would show it in (the file openers' `paneFor`), its open tab lent or a copy
  * built, at the line and column of the link. A file with no such pane (binary, too large, gone, no opener) opens as Ctrl+click.
  */
-async function quickFile(path: string, position: LineColumn | undefined, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
-  const pane = await filePaneFor(path, linkFileOptions(position, origin))
+async function quickFile(file: { path: string; position?: LineColumn; fragment?: string }, target: LinkTarget, origin: LinkOrigin, dock: { over: HTMLElement; quick: QuickFrame } | undefined, size: QuickSize): Promise<void> {
+  const pane = await filePaneFor(file.path, linkFileOptions(file, origin))
   if (!pane) { openLinkInTab(target, origin); return }
   let shown: string | undefined
   if (pane.existing && findPanel(pane.existing)) { quickPane(pane.existing, dock, size); shown = pane.existing }

@@ -10,6 +10,8 @@ import { isImagePath } from '../shared/preview.ts'
 export interface OpenFileOptions {
   side: boolean
   position?: LineColumn
+  /** A web page's preview opens on this (what followed `#` in the link). */
+  fragment?: string
   /** The folder the file was reached from: the note remembers it as the root of its next Ctrl+P. */
   root: string
   /** The pane whose tab group receives the tab (default: the focused pane). */

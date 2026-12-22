@@ -32,8 +32,11 @@ export const soulAgent: AgentContribution = {
   // servers are lent to the remote agent, so a remote soul gets no HTTP server.
   mcp: { inject: withMcpConfigFlag, http: true, httpFor: (plan) => !isRemoteSoul(plan) },
   // The door's channel: `--channels tether` lets the server's `notifications/claude/channel` open a turn (without it soul drops
-  // them, though it declares the capability). No `channel`: the ronda is not offered to soul.
+  // them, though it declares the capability).
   channelPlan: soulChannelPlan,
+  // The ronda's channel goes the same way (`--channels tether-ronda`; the flag is repeatable and adds up). Its server is HTTP, so
+  // a remote soul cannot take it.
+  rondaPlan: { refusal: (args) => (hasRemoteFlag(args) ? REMOTE_RONDA_REFUSAL : undefined) },
   // The tether's skills as a shared folder (SOUL_CLI_SHARED_FOLDERS, like `-S`): `<dir>/skills/<skill>/SKILL.md`, and the skills'
   // own agents as `<dir>/agents/<name>/AGENT.md` (a loose .md there draws a warning, so one folder per agent).
   skills: soulSkills,
@@ -42,9 +45,15 @@ export const soulAgent: AgentContribution = {
 /** soul's options for a remote engine; next to them `--channels` is a usage error and soul does not start. */
 const REMOTE_FLAGS = new Set(['-H', '--host', '--target'])
 
+const REMOTE_RONDA_REFUSAL = 'a ronda não está disponível num Soul remoto: ela chega por um canal que o tether serve nesta máquina, e o Soul remoto não alcança esse canal.'
+
+function hasRemoteFlag(args: readonly string[]): boolean {
+  return args.some((a) => REMOTE_FLAGS.has(a) || /^--(host|target)=/.test(a))
+}
+
 /** The command line points soul at a remote engine (-H, --host, --target, with or without `=`). */
 export function isRemoteSoul(plan: LaunchPlan): boolean {
-  return plan.args.some((a) => REMOTE_FLAGS.has(a) || /^--(host|target)=/.test(a))
+  return hasRemoteFlag(plan.args)
 }
 
 /**

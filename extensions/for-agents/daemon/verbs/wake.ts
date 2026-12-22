@@ -51,6 +51,7 @@ async function wakeDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
 
 export const wakeVerb: VerbDef = {
   name: 'wake',
+  needsProof: true,
   description: 'Wake one of your hibernated panes (`guia`: its process starts again, resuming its session) or a desk of yours (`desk`: the panes its hibernation put to sleep start again; panes hibernated one by one stay asleep). Nothing takes the front from the person. Already awake answers `already: true`; `with-user` when the person holds the pane (a desk spares and lists those).',
   help: 'Acorda uma guia hibernada (retomando a sessão) ou uma mesa sua.',
   input: SLEEP_INPUT,
