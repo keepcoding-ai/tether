@@ -7,7 +7,7 @@ import {
   type ActResult, type Draft,
 } from './plan-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
@@ -16,7 +16,7 @@ export { DELIVERABLE_STATE_NAME }
 
 const born = (text: string, why: string | undefined, stamp: Stamp) => {
   const reason = longText(why, 'why')
-  return { text: wantLine(text, 'text'), ...(reason ? { why: reason } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, updated: stamp.at }
+  return { text: wantLine(text, 'text'), ...(reason ? { why: reason } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, ...touched(stamp) }
 }
 
 // ---- questions -------------------------------------------------------------------------------
@@ -73,7 +73,7 @@ export function resolveQuestion(doc: ItemsDoc, args: { item: string; answer?: st
 
 // ---- deliverables ----------------------------------------------------------------------------
 
-interface NewDeliverable { text: string; why?: string; how?: string; milestone?: string; topics?: readonly string[] }
+interface NewDeliverable { text: string; why?: string; how?: string; file?: string; milestone?: string; topics?: readonly string[] }
 
 /** A milestone a deliverable may point to: an item of the plan. An empty one is none. */
 function wantMilestone(d: Draft, id: string | undefined): string | undefined {
@@ -87,7 +87,7 @@ function addDeliverable(d: Draft, a: NewDeliverable, delivered: boolean): string
   const milestone = wantMilestone(d, a.milestone)
   const id = takeId(d, 'deliverables')
   appendItem(d, 'deliverables', {
-    id, ...base, ...(how ? { how } : {}), ...(milestone ? { milestone } : {}), round: 1,
+    id, ...base, ...(how ? { how } : {}), ...(a.file ? { file: a.file } : {}), ...(milestone ? { milestone } : {}), round: 1,
     ...(delivered ? { state: 'delivered', deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName } : { state: 'planned' }),
   })
   return id
@@ -128,31 +128,42 @@ function finishRework(d: Draft, deliverable: string): void {
   }
 }
 
-/** Delivers what was planned or returned, or something new, born delivered. */
-export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how?: string; milestone?: string; topics?: readonly string[] }, stamp: Stamp): ActResult {
+/** Delivers what was planned or returned, or something new, born delivered. `file`: the name of an attachment the store found in the issue; "" takes it out. */
+export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how?: string; file?: string; milestone?: string; topics?: readonly string[] }, stamp: Stamp): ActResult {
   if (stamp.by === USER) throw new IssueError('agent-only', 'quem entrega é o agente; para pedir algo, acrescente o entregável com `item` ou fale com o dono da issue')
   if ((args.item === undefined) === (args.text === undefined)) throw new IssueError('bad-arg', 'deliver: diga item (um entregável da issue, como d3) ou text (um novo), um dos dois')
   const d = openDraft(doc, stamp)
   let id: string
   if (args.item === undefined) {
     if (!longText(args.how, 'how')) throw new IssueError('bad-arg', 'deliver: falta how; diga como conferir o que está sendo entregue')
-    id = addDeliverable(d, { text: args.text!, how: args.how, milestone: args.milestone, topics: args.topics }, true)
+    id = addDeliverable(d, { text: args.text!, how: args.how, file: args.file, milestone: args.milestone, topics: args.topics }, true)
   } else {
     const was = itemAt(d, 'deliverables', args.item)
     id = was.id
     if (was.state !== 'planned' && was.state !== 'returned') throw wrongState(was)
     patchItem(d, 'deliverables', id, {
       ...(args.how === undefined ? {} : { how: longText(args.how, 'how') }),
+      ...(args.file === undefined ? {} : { file: args.file || undefined }),
       ...(args.milestone === undefined ? {} : { milestone: wantMilestone(d, args.milestone) }),
       ...(args.topics === undefined ? {} : { why: longText(linkWhy(was.why, { topics: args.topics }), 'why') }),
       state: 'delivered', round: was.state === 'returned' ? was.round + 1 : was.round,
       deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName,
-      note: undefined, decidedAt: undefined, decidedBy: undefined, decidedByName: undefined,
+      // A returned one keeps who asked and what (note, decidedBy*) for the redelivery to quote; only the date starts again.
+      decidedAt: undefined,
+      ...(was.state === 'returned' ? {} : { note: undefined, decidedBy: undefined, decidedByName: undefined }),
     })
     if (was.state === 'returned') finishRework(d, id)
   }
   const now = itemAt(d, 'deliverables', id)
   record(d, 'deliver', `entregou ${quoted(now.text)}${now.round > 1 ? `, rodada ${now.round}` : ''}${now.how ? `. Como conferir: ${now.how}` : ''}`, id)
+  return commit(d)
+}
+
+/** The attachment `name` left the issue: no deliverable points to it any more. The one entry says the attachment was taken out. Nothing changes when none did. */
+export function dropDeliveryFile(doc: ItemsDoc, name: string, stamp: Stamp, said: string): ActResult {
+  const d = openDraft(doc, stamp)
+  for (const { id, file } of doc.deliverables) if (file === name) patchItem(d, 'deliverables', id, { file: undefined })
+  record(d, 'detach', said)
   return commit(d)
 }
 
@@ -172,7 +183,7 @@ export function approve(doc: ItemsDoc, args: { items: readonly string[]; said?: 
   for (const id of new Set(args.items)) {
     const was = itemAt(d, 'deliverables', id)
     if (was.state !== 'delivered') throw wrongState(was)
-    patchItem(d, 'deliverables', id, { state: 'approved', decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
+    patchItem(d, 'deliverables', id, { state: 'approved', note: undefined, decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
     record(d, 'approve', `aprovou ${quoted(was.text)}${said}`, id)
   }
   return commit(d)

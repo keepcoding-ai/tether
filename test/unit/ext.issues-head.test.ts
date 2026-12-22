@@ -51,6 +51,31 @@ describe('the line "com você"', () => {
   })
 })
 
+describe('an agent changes while the issue is open', () => {
+  test('the badges of that agent are redone, and only that agent\'s change does it', async () => {
+    const s = new Scene('M\n  > a')
+    const listeners: ((slot: string) => void)[] = []
+    let state = 'open'
+    let built = 0
+    const r = await setupActs(s, {
+      host: {
+        chip: (_, name) => { built++; const e = new FNode('span'); e.append(name); return e as never },
+        chipKey: (id, name) => `${id}|${name}|${state}`,
+        agentChanged: (l) => { listeners.push(l); return { dispose: () => { listeners.splice(listeners.indexOf(l), 1) } } },
+      },
+    })
+    assert.equal(listeners.length, 1)
+    const owner = s.document().summary.owner!
+    const before = built
+    state = 'gone'
+    listeners[0]!('someone-else')
+    assert.equal(built, before)
+    listeners[0]!(owner)
+    assert.ok(built > before, 'the owner badge was drawn again')
+    void r
+  })
+})
+
 describe('the properties', () => {
   const summary = (s: Scene): Parameters<PropBar['set']>[0] => propsOf(s.document().summary, (id) => (id === 'c_1' ? { id, name: 'obra', closed: false } : undefined), () => 'Obra', '3 regras')
   const rig = (open = false): { bar: PropBar; calls: string[]; el: FNode; table: FNode } => {
@@ -186,6 +211,7 @@ describe('the header in the tab', () => {
     one(r.el, '[data-pv-sec]').fire('click')
     assert.equal(plan().attrs.get('aria-expanded'), 'true')
     one(r.el, '[data-pv-menu]').fire('click')
+    await tick(); await tick()
     assert.deepEqual(r.menuIds(), ['issues.channel-create', '-', 'issues.channel-tie:c_1'], 'the closed channel is not offered')
     r.menuRow('issues.channel-tie:c_1').run()
     await tick()

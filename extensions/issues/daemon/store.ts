@@ -26,23 +26,24 @@
 // (no sizes, no hashes) has its issues read once more.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { safeAttachmentName } from '../../../app/shared/records/names.ts'
+import { REMOVED_DIR, safeAttachmentName } from '../../../app/shared/records/names.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/records/frontmatter.ts'
-import { defaultRandom } from '../../../app/shared/records/ids.ts'
+import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { mapLimit } from '../../../src/core/limit.ts'
 import { listAttachmentFiles, moveToRemoved, putAttachment, removeAttachment } from '../../../src/daemon/attachment-files.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
-import { addDeliverables, applyBlock } from '../item-rules.ts'
+import { addDeliverables, applyBlock, dropDeliveryFile } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, touched, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
-  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
+  type AppListArgs, type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
 } from '../schema.ts'
 
 /** The index is written at most this long after the first change it does not have yet. */
@@ -59,7 +60,9 @@ const ATTACH_WORDS = {
   'bad-name': 'o nome do arquivo não serve (vazio, escondido ou só separadores); passe name com um nome simples, como notas.md',
   'no-source': 'não há arquivo no path dado; confira o caminho (um arquivo desta máquina, não uma pasta) e repita',
   'no-attachment': 'não há anexo com esse nome nesta issue; veja os nomes com `read`',
+  'other-file': 'o anexo com esse nome já é outro arquivo, ou foi tirado da issue; nada foi gravado. Veja os anexos com `read`',
 } as const
+const ATTACH_ID_CHARS = 7
 
 export interface StoreOptions {
   io: DaemonIo
@@ -71,8 +74,8 @@ export interface StoreOptions {
   flushMs?: number
 }
 
-/** The filters of the verb `list`, with the agents already resolved to slot ids. */
-export type ListQuery = ArgsOf<'list'>
+/** The filters of the verb `list`, with the agents already resolved to slot ids, plus the app's `open_only`. */
+export type ListQuery = AppListArgs
 export interface ListPage {
   issues: Summary[]
   /** How many match, beyond the page. */
@@ -99,7 +102,8 @@ export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: st
 export type ActivityRead = ActivityEntry & { n: number }
 export interface BrokenFolder { id: string; reason: string }
 
-export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue, description: string) => ActResult
+/** `file`: the attachment the act names, as the folder spells it ("" and undefined come as they were given). */
+export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue, description: string, file?: string) => ActResult
 /** `description`: the new body, when the act changes it. */
 export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc }, stamp: Stamp) => IssueResult & { description?: string }
 
@@ -110,17 +114,19 @@ export interface IssuesStore {
   /** Fresh from disk. */
   get(id: string): Promise<IssueRecord>
   create(input: CreateInput, who: Who): Promise<Acted>
-  /** An act on the items: one write of items.json. */
-  actOnItems(id: string, who: Who, rule: ItemsRule): Promise<Acted>
+  /** An act on the items: one write of items.json. `file`: an attachment the act names, looked for in the issue's queue before the rule; one that is not there refuses the act. */
+  actOnItems(id: string, who: Who, rule: ItemsRule, file?: string): Promise<Acted>
   /** An act on the issue itself: one write of ISSUE.md; `rev`, which counts items.json, stays. */
   actOnIssue(id: string, who: Who, rule: IssueRule): Promise<Acted>
-  /** Writes (or, with "", takes out) the markdown block of an item, in the same act that flags the item. Fresh files; nothing in memory. */
-  setBlock(id: string, who: Who, item: string, text: string): Promise<Acted>
-  /** The text of an item's block, read now; undefined when the item has none. */
+  /** Writes (or, with "", takes out) the markdown block of an item, in the same act that flags the item, or of an attachment (`file:<name>`). With `fileId`, only if the attachment is still that one (looked at in the issue's queue, with the write). Fresh files; nothing in memory. */
+  setBlock(id: string, who: Who, item: string, text: string, fileId?: string): Promise<Acted>
+  /** The text of the block of an item or of an attachment (`file:<name>`), read now; undefined when it has none. */
   readBlock(id: string, item: string): Promise<string | undefined>
   /** Puts a file in the issue's attachments (a copy of `sourcePath`, or `bytes`); answers the name it got. */
-  attach(id: string, who: Who, o: { name?: string; sourcePath?: string; bytes?: Uint8Array }): Promise<Acted & { name: string }>
-  /** Moves an attachment to attachments/.removed/. */
+  attach(id: string, who: Who, o: { name?: string; sourcePath?: string; bytes?: Uint8Array; mark?: string }): Promise<Acted & { name: string }>
+  /** Sets the short mark of an attachment that is there; "" takes it out. */
+  markAttachment(id: string, who: Who, name: string, mark: string): Promise<Acted & { name: string }>
+  /** Takes the attachment off the deliverables that point to it and moves it to attachments/.removed/, its block to blocks/files/.removed/; attachments/.removed/.by.json keeps its id and its mark and says which block was its. */
   detach(id: string, who: Who, name: string): Promise<Acted>
   /** Where the attachments are on disk: the folder, or one file of it by name (a name that is not a plain file name is refused). */
   attachmentPath(id: string, name?: string): Promise<string>
@@ -152,6 +158,8 @@ type Hashes = { issue: string; items: string }
 /** What the index knows of the two files: when, how big, and a short hash of the text. */
 interface Marks { mtimes: Times; sizes: Times; hashes: Hashes }
 type File = 'issue' | 'items'
+/** What attachments/.by.json keeps of a file: who put it (nobody known for one put there by hand) its short mark and the id its `attach` gave it. */
+interface FileNote { by?: string; byName?: string; mark?: string; id?: string; /** Only in .removed/: the name its block has in blocks/files/.removed/. */ block?: string }
 interface Entry { summary: Summary; marks: Marks; /** What `text` searches, folded. */ haystack: string }
 /** What memory keeps of a closed issue: what `#N` and the channels need, and the hashes an act compares. */
 interface ClosedMark { number: number; channel?: string; hashes: Hashes }
@@ -165,8 +173,8 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').t
 const haystackOf = (s: Summary): string => fold([`${issueNo(s.number)} ${s.number} issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
-/** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). Shape 2 had another stage rule: it still holds for a closed issue, whose stage never changed. */
-const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && (e.shape === 3 || (e.shape === 2 && e.stage === 'closed')) ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
+/** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). Shape 2 had another stage rule and shape 3 had no `delivery`: both still hold for a closed issue, whose stage never changed and where no delivery waits. */
+const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && (e.shape === 4 || (e.shape !== undefined && e.stage === 'closed')) ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
 const pauseAsked = (q: ListQuery): boolean => q.pause !== undefined || q.batch !== undefined || q.canReturn !== undefined
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -193,14 +201,49 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const activityPath = (id: string): string => join(root, id, 'activity.jsonl')
   const blocksDir = (id: string): string => join(root, id, 'blocks')
   const blockPath = (id: string, item: string): string => join(blocksDir(id), `${item}.md`)
+  /** The blocks of the attachments: a folder of their own, so none meets an item's `p3.md`. */
+  const fileBlocksDir = (id: string): string => join(blocksDir(id), 'files')
+  /** An attachment's name comes from outside: its block is named by the hash of it, so no length, accent, dot or reserved name reaches the disk. Hex, as a folder may not tell the case. */
+  const fileBlockName = (name: string): string => `${createHash('sha256').update(name).digest('hex').slice(0, 40)}.md`
   const attachDir = (id: string): string => join(root, id, 'attachments')
   /** Who put each attachment: the folder alone does not say. Hidden, so it is never listed or taken as a file name. */
-  const authorsPath = (id: string): string => join(attachDir(id), '.by.json')
-  const attachFail = (code: 'bad-name' | 'no-source' | 'no-attachment'): IssueError => new IssueError(code, ATTACH_WORDS[code])
-  async function readAuthors(id: string): Promise<Record<string, { by: string; byName: string }>> {
-    const text = await io.tryReadText(authorsPath(id))
-    if (text === undefined) return {}
-    try { const j: unknown = JSON.parse(text); return j !== null && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, { by: string; byName: string }> : {} } catch { return {} }
+  const notesPath = (dir: string): string => join(dir, '.by.json')
+  const attachFail = (code: keyof typeof ATTACH_WORDS): IssueError => new IssueError(code, ATTACH_WORDS[code])
+  /** A Map, as the names come from outside: one like `__proto__` is a key like any other. */
+  async function readNotes(dir: string): Promise<Map<string, FileNote>> {
+    const text = await io.tryReadText(notesPath(dir))
+    if (text === undefined) return new Map()
+    try {
+      const j: unknown = JSON.parse(text)
+      return new Map(j !== null && typeof j === 'object' && !Array.isArray(j) ? Object.entries(j as Record<string, FileNote>) : [])
+    } catch { return new Map() }
+  }
+  const writeNotes = (dir: string, notes: Map<string, FileNote>): Promise<void> => io.writeTextAtomic(notesPath(dir), `${JSON.stringify(Object.fromEntries(notes))}\n`)
+  const namesIn = async (dir: string): Promise<string[]> => {
+    try { return (await io.readdir(dir)).filter((e) => e.isFile && !e.name.startsWith('.')).map((e) => e.name) } catch (e) { if (isMissing(e)) return []; throw e }
+  }
+  function wantPlainName(name: string): string {
+    const safe = safeAttachmentName(name)
+    if (!safe || safe !== name) throw attachFail('bad-name')
+    return safe
+  }
+  /** The attachment `name` as the folder spells it (a disk that does not tell the case finds it by another spelling; its block and its mark go by the real one). */
+  async function attachmentOnDisk(id: string, name: string): Promise<string> {
+    wantPlainName(name)
+    const names = await namesIn(attachDir(id))
+    if (names.includes(name)) return name
+    const like = names.filter((n) => n.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase())
+    if (like.length !== 1 || !(await io.exists(join(attachDir(id), name)))) throw attachFail('no-attachment')
+    return like[0]!
+  }
+  /** The same for an item that points to the attachment: the refusal also says to attach it first. */
+  const attachmentToPoint = (id: string, name: string): Promise<string> => attachmentOnDisk(id, name).catch((e: unknown) => {
+    throw e instanceof IssueError && e.code === 'no-attachment' ? new IssueError(e.code, `${e.message}, ou anexe antes com \`attach\``) : e
+  })
+  /** Moves the block of an attachment to blocks/files/.removed/; answers the name it has there, or undefined when there was none. */
+  async function dropFileBlock(id: string, name: string): Promise<string | undefined> {
+    const dir = fileBlocksDir(id)
+    return (await io.exists(join(dir, fileBlockName(name)))) ? moveToRemoved(io, dir, fileBlockName(name)) : undefined
   }
 
   /** The open issues. */
@@ -235,7 +278,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   // ---- the index -----------------------------------------------------------------------------
 
   const entryOf = (summary: Summary, marks: Marks): Entry => ({ summary, marks, haystack: haystackOf(summary) })
-  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 3 })
+  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 4 })
 
   /** The entries of closed.json as they are on disk; a file that does not validate is logged and counts as empty. */
   async function readClosedFile(): Promise<ClosedFile['issues']> {
@@ -397,11 +440,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   }
 
   /** One act: `apply` gives what it leaves to write, or undefined when it changes nothing. */
-  const act = (id: string, apply: (cur: Loaded) => Step | undefined): Promise<Acted> => queue(id, async () => {
+  const act = (id: string, apply: (cur: Loaded) => Step | undefined | Promise<Step | undefined>): Promise<Acted> => queue(id, async () => {
     await ready
     const cur = await loadListed(id)
     const edited = editedByHand(cur)
-    const step = apply(cur)
+    const step = await apply(cur)
     if (!step) {
       if (edited) announceEdit(cur)
       return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: shown(cur.summary), changed: [], removed: [], entries: [] }
@@ -420,6 +463,30 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       ...(step.files ? { attachments: true as const } : {}),
     })
     return { issue, description, doc, summary: shown(summary), changed, removed, entries }
+  })
+
+  /** An act on what goes with an attachment (its block, its mark): the issue's `updated`, one entry, and the event says the attachments changed. */
+  function fileStep(cur: Loaded, who: Who, kind: 'block' | 'attach', said: string, write: () => Promise<unknown>): Step {
+    const stamp = stampOf(who)
+    const issue = { ...cur.issue, ...touched(stamp) }
+    return {
+      issue, description: cur.description, doc: cur.doc, changed: [], removed: [], entries: [activityEntry(stamp, kind, said)], files: true, file: 'issue',
+      write: async () => { await write(); return writeIssue(issue, cur.description) },
+    }
+  }
+
+  const setFileBlock = (id: string, who: Who, asked: string, text: string, fileId?: string): Promise<Acted> => act(id, async (cur) => {
+    const name = await attachmentOnDisk(id, asked).catch((e: unknown) => {
+      throw fileId !== undefined && e instanceof IssueError && e.code === 'no-attachment' ? attachFail('other-file') : e
+    })
+    if (fileId !== undefined && (await readNotes(attachDir(id))).get(name)?.id !== fileId) throw attachFail('other-file')
+    const path = join(fileBlocksDir(id), fileBlockName(name))
+    const had = await io.exists(path)
+    if (text.trim() === '') return had ? fileStep(cur, who, 'block', `tirou o bloco do anexo ${name}`, () => dropFileBlock(id, name)) : undefined
+    return fileStep(cur, who, 'block', `${had ? 'trocou' : 'escreveu'} o bloco do anexo ${name} (${text.length} caracteres)`, async () => {
+      await io.mkdirp(fileBlocksDir(id))
+      await io.writeTextAtomic(path, text)
+    })
   })
 
   // ---- boot ----------------------------------------------------------------------------------
@@ -539,7 +606,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
       const tag = q.tag === undefined ? undefined : fold(q.tag)
       const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
-      const wanted = (stage: Stage): boolean => (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
+      const openOnly = q.open_only === true
+      const wanted = (stage: Stage): boolean => !(openOnly && stage === 'closed') && (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
       const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
       let hibernated = 0
       const asked = pauseAsked(q)
@@ -564,10 +632,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
       const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
-      const read = wanted('closed') || filtered ? await closedSummaries() : undefined
+      // `open_only` never reads them, filtered or not, and answers no count of them.
+      const read = !openOnly && (wanted('closed') || filtered) ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)
-      if (read === undefined) counts.closed = closedIds.size
+      if (read === undefined) counts.closed = openOnly ? 0 : closedIds.size
       else {
         for (const id of closedIds.keys()) {
           const s = closedUnsaved.get(id)?.summary ?? read.get(id)
@@ -614,8 +683,9 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       return { issue, description, doc, summary: shown(summary), changed: [...planned?.changed ?? [], ...full?.changed ?? [], ...flowed?.changed ?? []], removed: [], entries }
     }),
 
-    actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
-      const r = rule(doc, stampOf(who), issue, description)
+    actOnItems: (id, who, rule, file) => act(id, async ({ issue, description, doc }) => {
+      const name = file ? await attachmentToPoint(id, file) : file
+      const r = rule(doc, stampOf(who), issue, description, name)
       return r.doc === doc ? undefined : { issue, description, ...r, file: 'items', write: () => writeItems(id, r.doc) }
     }),
 
@@ -630,7 +700,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       }
     }),
 
-    setBlock: (id, who, item, text) => act(id, (cur) => {
+    setBlock: (id, who, item, text, fileId) => attachmentName(item) !== undefined ? setFileBlock(id, who, attachmentName(item)!, text, fileId) : act(id, (cur) => {
       const on = text.trim() !== ''
       const r = applyBlock(cur.doc, { item, on, text }, stampOf(who))
       if (r.doc === cur.doc) return undefined
@@ -643,6 +713,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
     async readBlock(id, item) {
       await ready
+      const file = attachmentName(item)
+      if (file !== undefined) return io.tryReadText(join(fileBlocksDir(id), fileBlockName(wantPlainName(file))))
       if (!ITEM_ID_RE.test(item)) throw new IssueError('no-item', `"${item}" não é um id de item; use q3, p3, y3 ou d3, como \`read\` mostra`)
       return io.tryReadText(blockPath(id, item))
     },
@@ -652,44 +724,83 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const r = await act(id, (cur) => {
         const stamp = stampOf(who)
         const entries: ActivityEntry[] = []
-        return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
+        return { issue: { ...cur.issue, ...touched(stamp) }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
           name = await putAttachment(io, attachDir(id), o, attachFail)
-          const by = await readAuthors(id)
-          by[name] = { by: stamp.by, byName: stamp.byName }
-          await io.writeTextAtomic(authorsPath(id), `${JSON.stringify(by)}\n`)
-          entries.push(activityEntry(stamp, 'attach', `anexou ${name}`))
-          return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
+          // What a file of this name, taken away by hand, left behind is not this one's.
+          await dropFileBlock(id, name)
+          const notes = await readNotes(attachDir(id))
+          notes.set(name, { by: stamp.by, byName: stamp.byName, id: base36(random, ATTACH_ID_CHARS), ...(o.mark ? { mark: o.mark } : {}) })
+          await writeNotes(attachDir(id), notes)
+          entries.push(activityEntry(stamp, 'attach', `anexou ${name}${o.mark ? ` com a marca "${o.mark}"` : ''}`))
+          return writeIssue({ ...cur.issue, ...touched(stamp) }, cur.description)
         } }
       })
       return { ...r, name }
     },
 
-    detach: (id, who, name) => act(id, (cur) => {
+    markAttachment: async (id, who, asked, mark) => {
+      let name = asked
+      const r = await act(id, async (cur) => {
+        name = await attachmentOnDisk(id, asked)
+        const notes = await readNotes(attachDir(id))
+        const { mark: had, ...rest } = notes.get(name) ?? {}
+        if ((had ?? '') === mark) return undefined
+        return fileStep(cur, who, 'attach', mark === '' ? `tirou a marca do anexo ${name}` : `marcou o anexo ${name}: "${mark}"`, () => {
+          notes.set(name, { ...rest, ...(mark === '' ? {} : { mark }) })
+          return writeNotes(attachDir(id), notes)
+        })
+      })
+      return { ...r, name }
+    },
+
+    detach: (id, who, asked) => act(id, async (cur) => {
       const stamp = stampOf(who)
-      const entries: ActivityEntry[] = []
-      return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
-        await removeAttachment(io, attachDir(id), name, attachFail)
-        const by = await readAuthors(id)
-        if (by[name] !== undefined) { delete by[name]; await io.writeTextAtomic(authorsPath(id), `${JSON.stringify(by)}\n`) }
-        entries.push(activityEntry(stamp, 'detach', `tirou o anexo ${name}`))
-        return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
-      } }
+      const name = await attachmentOnDisk(id, asked)
+      const said = `tirou o anexo ${name}`
+      const pointed = dropDeliveryFile(cur.doc, name, stamp, said)
+      const move = async (): Promise<void> => {
+        const kept = await removeAttachment(io, attachDir(id), name, attachFail)
+        const block = await dropFileBlock(id, name)
+        const notes = await readNotes(attachDir(id))
+        const note = notes.get(name)
+        if (block !== undefined || note?.mark !== undefined || note?.id !== undefined) {
+          const dir = join(attachDir(id), REMOVED_DIR)
+          await writeNotes(dir, (await readNotes(dir)).set(kept, { ...note, ...(block === undefined ? {} : { block }) }))
+        }
+        if (notes.delete(name)) await writeNotes(attachDir(id), notes)
+      }
+      // One file tells the act: items.json when a deliverable pointed to the attachment (its `updated` is the issue's too), else ISSUE.md.
+      if (pointed.doc !== cur.doc) {
+        return { issue: cur.issue, description: cur.description, ...pointed, files: true, file: 'items', write: async () => { await move(); return writeItems(id, pointed.doc) } }
+      }
+      const issue = { ...cur.issue, ...touched(stamp) }
+      return {
+        issue, description: cur.description, doc: cur.doc, changed: [], removed: [], entries: [activityEntry(stamp, 'detach', said)], files: true, file: 'issue',
+        write: async () => { await move(); return writeIssue(issue, cur.description) },
+      }
     }),
 
     async attachmentPath(id, name) {
       await ready
       if (!known(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
       if (name === undefined) return attachDir(id)
-      const safe = safeAttachmentName(name)
-      if (!safe || safe !== name) throw attachFail('bad-name')
-      return join(attachDir(id), safe)
+      return join(attachDir(id), wantPlainName(name))
     },
 
     async attachments(id) {
       await ready
       if (!known(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
-      const [files, by] = await Promise.all([listAttachmentFiles(io, attachDir(id)), readAuthors(id)])
-      return files.map((f) => ({ name: f.name, size: f.size, at: f.modified, ...by[f.name] }))
+      // The blocks are known by one listing of their folder, never a look per attachment.
+      const [files, notes, blocks] = await Promise.all([listAttachmentFiles(io, attachDir(id)), readNotes(attachDir(id)), namesIn(fileBlocksDir(id))])
+      const withBlock = new Set(blocks)
+      return files.map((f) => {
+        const { by, byName, mark, id: fileId } = notes.get(f.name) ?? {}
+        return {
+          name: f.name, size: f.size, at: f.modified, ...(by === undefined ? {} : { by }), ...(byName === undefined ? {} : { byName }),
+          ...(typeof mark === 'string' && mark !== '' ? { mark } : {}), ...(withBlock.has(fileBlockName(f.name)) ? { block: true as const } : {}),
+          ...(typeof fileId === 'string' && fileId !== '' ? { id: fileId } : {}),
+        }
+      })
     },
 
     async activity(id, q = {}) {

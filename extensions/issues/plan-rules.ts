@@ -3,7 +3,7 @@
 // and counts for the whole plan: the rules, the summary and the screen all read it, so no one disagrees and no one searches.
 // An act opens a draft of the document, changes it and commits: any refusal on the way throws and the given document is as it
 // was. Every act costs one pass over the plan, however many items it names.
-import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, USER, wantLine, type Act, type Stamp } from './rules.ts'
+import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, touched, USER, wantLine, type Act, type Stamp } from './rules.ts'
 import { derivePlan, PLAN_STATE_NAME, type PlanNode, type PlanView } from './plan-walk.ts'
 import { LISTS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type List } from './schema.ts'
 
@@ -45,7 +45,7 @@ export function itemAt<S extends List>(d: Draft, section: S, id: string): ItemOf
 
 /** Changes an item: `patch` over it, an `undefined` value taking the field away. */
 export function patchItem<S extends List>(d: Draft, section: S, id: string, patch: { [K in keyof ItemOf<S>]?: ItemOf<S>[K] | undefined }): void {
-  const merged: Record<string, unknown> = { ...itemAt(d, section, id), ...patch, updated: d.stamp.at }
+  const merged: Record<string, unknown> = { ...itemAt(d, section, id), ...patch, ...touched(d.stamp) }
   for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
   const list = d.doc[section] as ItemOf<S>[]
   list[d.at.get(id)!] = merged as ItemOf<S>
@@ -153,7 +153,7 @@ export function addToPlan(d: Draft, items: readonly PlanDraftItem[], where: Move
     branch.push(id)
     d.touched.add(id)
     return {
-      id, text, ...(why ? { why } : {}), at: d.stamp.at, by: d.stamp.by, byName: d.stamp.byName, updated: d.stamp.at,
+      id, text, ...(why ? { why } : {}), at: d.stamp.at, by: d.stamp.by, byName: d.stamp.byName, ...touched(d.stamp),
       ...(parent ? { parent } : {}), state: draft.state ?? 'planned', ...(draft.redo ? { redo: draft.redo } : {}),
     }
   })

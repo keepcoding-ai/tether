@@ -488,14 +488,14 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner joined the desk channel by its own join')
     assert.equal(m.owner.id, panes.beta!.slotId, "the desk channel's owner did not change")
     await until(async () => (await bodies(deskId)).some((b) => /^#6 ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
-    await until(async () => (await bodies('obra')).some((b) => b === '#6 saiu deste canal'), 30_000, 'the line of leaving in the channel left')
+    await until(async () => (await bodies('obra')).some((b) => b === '#6 saiu deste canal.'), 30_000, 'the line of leaving in the channel left')
     await waitUntil(() => notices('alfa').slice(before).some((n) => /#6 ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
     assert.equal((await listOf({ channel: 'obra' })).total, 0)
 
     // Unlink: one line in the channel left, the issue keeps no channel.
     const untied = await person('channel', { issue: 6, channel: '' })
     assert.equal(untied.summary.channel, undefined)
-    await until(async () => (await bodies(deskId)).filter((b) => b === '#6 saiu deste canal').length === 1, 30_000, 'the line of leaving in the desk channel')
+    await until(async () => (await bodies(deskId)).filter((b) => b === '#6 saiu deste canal.').length === 1, 30_000, 'the line of leaving in the desk channel')
     assert.equal((await members('obra')).owner.id, panes.beta!.slotId)
   })
 })

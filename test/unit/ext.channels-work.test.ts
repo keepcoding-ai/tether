@@ -195,7 +195,7 @@ describe('channel work: the rules', () => {
   test("a broadcast's target goes along with the draft: alone, the draft is not empty", () => {
     const box: ComposerDraft = { text: '', picked: '', reply: undefined, quote: undefined, files: [], poll: undefined, edit: undefined }
     assert.equal(new ChannelDraft('c1', box, []).empty, true)
-    const target = { seals: [{ kind: 'state' as const, state: 'live' as const }], kind: 'quick' as const, mode: 'open' as const }
+    const target = { packs: { states: ['live' as const], desks: [], rounds: [], minus: ['a'], plus: [] }, kind: 'quick' as const, mode: 'open' as const }
     const d = new ChannelDraft('c1', box, [], target)
     assert.equal(d.empty, false)
     assert.deepEqual(d.target, target)

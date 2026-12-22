@@ -9,7 +9,7 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
+import type { AppListArgs, ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
 import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
 import type { SharedInfo } from './wf-rules.ts'
 
@@ -21,6 +21,9 @@ export interface IssuesDaemon {
   retrier?(again: () => void): OfflineRetry
 }
 
+/** The payload of the daemon's event `desk-owners` (the renderer keeps its own copy of the shape): one desk, or the whole map. */
+export type DeskOwnersEvent = { deskId: string; owner?: string } | { all: Record<string, string> }
+
 /** The most summaries the cache keeps (the one least recently asked for goes first). */
 export const MAX_SUMMARIES = 500
 
@@ -28,7 +31,7 @@ export const MAX_SUMMARIES = 500
 
 /** The answer of `list`. */
 export interface IssueListPage { issues: Summary[]; total: number; counts: Record<Stage, number>; next?: string; broken: number; /** Hibernated issues the list left out. */ hibernated?: number }
-export type ListArgs = ArgsOf<'list'>
+export type ListArgs = AppListArgs
 /** What a pause may say: why, and when it may come back. */
 export type PauseAsk = Pick<ArgsOf<'suspend'>, 'reason' | 'back'>
 
@@ -146,6 +149,12 @@ export class IssuesClient {
   private readonly workflowListeners = new Set<() => void>()
   private sub: IDisposable | undefined
   private wfSub: IDisposable | undefined
+  /** { deskId: ownerSlotId }, filled by the first ask and kept by the event `desk-owners`. */
+  private deskOwners: Record<string, string> | undefined
+  /** Events that came while the first reading was out. */
+  private deskOwnersLoading: DeskOwnersEvent[] | undefined
+  private deskOwnersSub: IDisposable | undefined
+  private readonly deskOwnerListeners = new Set<() => void>()
   /** Issues gone while a `list` was out: the page may still carry them. */
   private readonly goneMeanwhile = new Set<string>()
   private listsOut = 0
@@ -165,6 +174,11 @@ export class IssuesClient {
     this.sub = undefined
     this.wfSub?.dispose()
     this.wfSub = undefined
+    this.deskOwnersSub?.dispose()
+    this.deskOwnersSub = undefined
+    this.deskOwners = undefined
+    this.deskOwnersLoading = undefined
+    this.deskOwnerListeners.clear()
     for (const entry of this.docs.values()) entry.retry?.dispose()
     this.docs.clear()
     this.cache.clear()
@@ -180,6 +194,56 @@ export class IssuesClient {
   }
 
   private workflowsChanged(): void { for (const l of [...this.workflowListeners]) l() }
+
+  // ---- who owns each desk ----------------------------------------------------------------------
+
+  /**
+   * The slot that conducts a desk, or undefined (no owner, or not read yet). The first ask starts the one reading and the one hearing
+   * of the event `desk-owners`; until then nothing is requested. A caller that needs the answer listens with `onDeskOwners`.
+   */
+  deskOwnerOf(deskId: string): string | undefined {
+    this.loadDeskOwners()
+    return this.deskOwners?.[deskId]
+  }
+
+  /** Told when the map of desk owners changed (and once when the first reading arrives). Asking to listen counts as the first ask. */
+  onDeskOwners(listener: () => void): IDisposable {
+    this.deskOwnerListeners.add(listener)
+    this.loadDeskOwners()
+    return { dispose: () => { this.deskOwnerListeners.delete(listener) } }
+  }
+
+  private loadDeskOwners(): void {
+    if (this.deskOwners || this.deskOwnersLoading) return
+    // Listen before reading: what happens while the reading is out waits here and is applied over it.
+    this.deskOwnersSub ??= this.daemon.onEvent<DeskOwnersEvent>('desk-owners', (e) => { this.onDeskOwnersEvent(e) })
+    const held: DeskOwnersEvent[] = []
+    this.deskOwnersLoading = held
+    this.daemon.request<Record<string, string>>('desk-owners').then((map) => {
+      this.deskOwnersLoading = undefined
+      this.deskOwners = { ...map }
+      for (const e of held) this.applyDeskOwners(e)
+      this.deskOwnersChanged()
+    }, () => { this.deskOwnersLoading = undefined })
+  }
+
+  private onDeskOwnersEvent(e: DeskOwnersEvent): void {
+    if (this.deskOwnersLoading) { this.deskOwnersLoading.push(e); return }
+    // No cache yet: nobody asked, the next ask reads the daemon afresh.
+    if (!this.deskOwners) return
+    this.applyDeskOwners(e)
+    this.deskOwnersChanged()
+  }
+
+  private applyDeskOwners(e: DeskOwnersEvent): void {
+    if ('all' in e) { this.deskOwners = { ...e.all }; return }
+    const next = { ...this.deskOwners }
+    if (e.owner === undefined) delete next[e.deskId]
+    else next[e.deskId] = e.owner
+    this.deskOwners = next
+  }
+
+  private deskOwnersChanged(): void { for (const l of [...this.deskOwnerListeners]) l() }
 
   // ---- summaries -----------------------------------------------------------------------------
 
@@ -445,8 +509,8 @@ export class IssuesClient {
     const r = await this.call<{ block?: string }>('read', issue, { issue, item })
     return r.block ?? ''
   }
-  /** Writes the item's block; "" takes it out (the daemon keeps the file apart). */
-  setBlock(issue: string, item: string, text: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text }) }
+  /** Writes the item's block; "" takes it out (the daemon keeps the file apart). `fileId`: the attachment it was opened on; another one under that name is refused (`other-file`). */
+  setBlock(issue: string, item: string, text: string, fileId?: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text, ...(fileId === undefined ? {} : { fileId }) }) }
   /** Writes the issue's rules from the person's text, one per line (the daemon keeps the id of a rule whose text stays). */
   workflowSet(issue: string, text: string): Promise<WorkflowDone> { return this.call('workflow', issue, { op: 'set', issue, text }) }
   /** Copies a shared workflow (name or id) into the issue: `merge` only adds the model's missing rules. */

@@ -164,6 +164,13 @@ describe('folder, button, Esc', () => {
     assert.deepEqual(openLabel(undefined), { verb: 'Abrir', name: '' })
   })
 
+  test('busy adds one ellipsis only when the name has none yet', () => {
+    const item = (name: string, verb: 'open' | 'create' = 'open') => ({ kind: 'note', name, button: { verb, name } }) as unknown as Parameters<typeof openLabel>[0]
+    assert.deepEqual(openLabel(item('issue…'), true), { verb: 'Abrindo', name: 'issue…' })
+    assert.deepEqual(openLabel(item('nota'), true), { verb: 'Abrindo', name: 'nota…' })
+    assert.deepEqual(openLabel(item('issue…')), { verb: 'Abrir', name: 'issue…' })
+  })
+
   test('Esc in layers: clear the text, close the folder list, cancel', () => {
     assert.equal(escLayer({ query: 'cl', recentsOpen: true }), 'clear')
     assert.equal(escLayer({ query: '', recentsOpen: true }), 'close-recents')

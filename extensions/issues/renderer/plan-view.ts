@@ -12,6 +12,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import { sameData } from './doc-rules.ts'
+import { flashArrivals, sameNews } from './news-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { STATE_ICON } from './marks.ts'
 import {
@@ -33,8 +34,12 @@ export interface PlanViewOptions {
   /** The folds of a restored tab, and each time the person (or a link) changes them. */
   folds?: PlanFolds
   onFolds?(folds: PlanFolds): void
+  /** The person folded or unfolded a milestone or a run, and the rows are drawn: what is on show now may be seen. */
+  onShown?(): void
   /** False when born in a tab that is not on show. */
   visible?: boolean
+  /** The items whose block is being written: a row of theirs on show stays on show when the plan changes by itself. */
+  writing?(): readonly string[]
   /** A row was made or repainted (not a run of finished ones): the row's own parts for whoever adds a sign or a block to it. */
   onRow?(row: PlanRowHook): void
 }
@@ -72,6 +77,9 @@ export class PlanAccordion {
   /** The row the Tab key stops at. */
   private active: string | undefined
   private hit: string | undefined
+  private news: ReadonlySet<string> = new Set()
+  /** The ids that just came into the news while the plan was on show: the rows that flash once. */
+  private flash = new Set<string>()
   private watching: { resize: ResizeObserver; spaces: IntersectionObserver } | undefined
   private disposed = false
 
@@ -89,16 +97,30 @@ export class PlanAccordion {
   get folds(): PlanFolds { return this.openFolds }
 
   /** The plan as it is now. `ids`: the items that changed (doc-rules `Applied.ids`; those of other sections do not matter here). */
-  update(view: PlanView, ids: readonly string[], light = false): void {
+  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news): void {
     if (this.disposed) return
     const before = this.view
-    const touched = before === undefined || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
+    const newsMoved = !sameNews(news, this.news)
+    // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
+    if (newsMoved && before) {
+      // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
+      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id))
+    }
+    this.news = news
+    const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
     this.view = view
     this.light = light
     if (!touched) return
     for (const id of ids) if (!view.at.has(id)) for (const key of [id, `${id}*`, `${id}+`]) this.measured.delete(key)
     if (!this.visible) { this.stale = true; return }
     this.relist(new Set(ids))
+  }
+
+  /** The ids of the items whose rows are on show: the ones a person sees unfolded (a closed run or group hides what is inside). */
+  shown(): string[] {
+    const out: string[] = []
+    for (const row of this.list.rows) if (row.kind !== 'run') out.push(row.key); else if (row.open) out.push(...row.ids)
+    return out
   }
 
   /** The tab went out of sight or came back. Out of sight nothing is computed; back, what changed meanwhile is paid once. */
@@ -158,13 +180,23 @@ export class PlanAccordion {
     this.o.onFolds?.(folds)
   }
 
-  /** The rows again, from the plan and the folds. `hold`: the row that must not move (what was folded); else the first in view. */
-  private relist(changed: ReadonlySet<string>, hold?: string, show?: string): void {
+  /**
+   * The folds to draw by: the person's, with the way open to each row on show whose block is being written (a milestone that ends, a
+   * finished neighbour, would fold it under her hands). `shut`: what she folds now, which stays folded. Nothing of this is kept.
+   */
+  private foldsToDraw(view: PlanView, shut: PlanRow | undefined): PlanFolds {
+    let folds = this.openFolds
+    for (const id of this.o.writing?.() ?? []) if (this.ownIndex(id) !== undefined && !(shut && holds(view, shut, id))) folds = reveal(view, folds, id)
+    return folds
+  }
+
+  /** The rows again, from the plan and the folds. `hold`: the row that must not move (what was folded); else the first in view. `shut`: the row she folds. */
+  private relist(changed: ReadonlySet<string>, hold?: string, show?: string, shut?: PlanRow): void {
     const view = this.view
     if (!view) return
     this.stale = false
     const old = this.list
-    this.list = planRows(view, this.openFolds, this.light)
+    this.list = planRows(view, this.foldsToDraw(view, shut), this.light, this.news)
     this.o.root.classList.toggle('light', this.light)
     const focused = this.o.root.contains(document.activeElement)
     if (this.active !== undefined && this.ownIndex(this.active) === undefined) {
@@ -172,6 +204,7 @@ export class PlanAccordion {
       this.active = to === undefined ? undefined : this.list.rows[to]!.key
     }
     this.draw({ changed, hold, with: show, old, focused })
+    this.flash.clear()
   }
 
   private draw(how: { changed?: ReadonlySet<string>; hold?: string | undefined; with?: string | undefined; old?: PlanList; focused?: boolean } = {}): void {
@@ -190,7 +223,7 @@ export class PlanAccordion {
       // Where the edge will be once the anchor is back in its place: however much came in above it, it is in the window.
       if (tops && anchor) top = tops[this.ownIndex(anchor.key)!]! - (anchor.top - page.top)
       this.span = tops ? spanAt(tops, top, page.height, OVERSCAN) : { start: 0, end: rows.length }
-      const pinned = new Set([focused ? this.active : undefined, how.with].map((key) => (key === undefined ? undefined : at.get(key))))
+      const pinned = new Set([focused ? this.active : undefined, how.with, ...(this.o.writing?.() ?? [])].map((key) => (key === undefined ? undefined : at.get(key))))
       const { start, end } = this.span
       this.place(piecesOf(rows, tops ?? topsOf(rows, this.measured), (i) => (i >= start && i < end) || pinned.has(i)))
       const kept = anchor && this.drawn.get(anchor.key)
@@ -337,7 +370,7 @@ export class PlanAccordion {
       this.drawn.set(row.key, d)
       this.paint(d, row)
       touched = true
-    } else if (!sameData(d.row, row)) { this.paint(d, row, d.row); if (d.actions) this.o.strips.update(d.actions, row.key); touched = true }
+    } else if (!sameData(d.row, row) || (row.kind !== 'run' && this.flash.has(row.key))) { this.paint(d, row, d.row); if (d.actions) this.o.strips.update(d.actions, row.key); touched = true }
     d.row = row
     if (touched && d.actions && this.o.onRow) {
       const { element, card } = d
@@ -360,8 +393,9 @@ export class PlanAccordion {
     set('aria-current', row.kind === 'milestone' && row.here ? 'step' : undefined)
     // A neighbour came or went: only the numbers above changed, not what is seen.
     const seen = (r: PlanRow): unknown => ({ ...r, pos: 0, size: 0, level: 0, up: '', card: '' })
-    if (was && sameData(seen(was), seen(row))) return
-    const hit = element.classList.contains('hit') ? ' hit' : ''
+    const flashing = (row.kind !== 'run' && this.flash.delete(row.key)) || element.classList.contains('flash')
+    if (was && sameData(seen(was), seen(row)) && (!flashing || element.classList.contains('flash'))) return
+    const hit = (element.classList.contains('hit') ? ' hit' : '') + (row.news ? ' news' : '') + (flashing ? ' flash' : '')
     if (row.kind === 'run') {
       element.className = `pa-f${hit}`
       element.dataset.fold = ''
@@ -412,7 +446,7 @@ export class PlanAccordion {
       text.append(title, ...row.says.map(says))
     }
     if (row.why) text.append(el('span', 'pa-why', this.o.linkify(row.why)))
-    d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [el('span', 'pa-st', row.word)] : []))
+    d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [Object.assign(el('span', 'pa-st', row.word), { title: row.word })] : []))
   }
 
   // ---- gestures -----------------------------------------------------------------------------
@@ -436,8 +470,9 @@ export class PlanAccordion {
     const opens = row.open !== true
     this.keepFolds(toggleFold(this.view, this.openFolds, row))
     this.active = row.key
-    this.relist(new Set(), row.key)
+    this.relist(new Set(), row.key, undefined, opens ? undefined : row)
     if (opens) this.drawn.get(row.key)?.body?.classList.add('in')
+    this.o.onShown?.()
   }
 
   private go(index: number): void {
@@ -508,6 +543,7 @@ export class PlanAccordion {
 
   /** The flash ends by itself (its animation is the clock). */
   private readonly onAnimationEnd = (ev: Event): void => {
+    if ((ev as AnimationEvent).animationName === 'pa-flash') (ev.target as HTMLElement).classList.remove('flash')
     if ((ev as AnimationEvent).animationName !== 'pa-hit' || this.hit === undefined) return
     this.drawn.get(this.hit)?.element.classList.remove('hit')
     this.hit = undefined
@@ -524,6 +560,15 @@ const placeOf = (d: Drawn): number => (d.card ? d.card.getBoundingClientRect().t
 const says = (s: RowSays): HTMLElement => el('span', `pa-ln ${s.state}`,
   el('b', '', `${s.label}${s.more > 0 ? ` ${s.more + 1}` : ''}`), ` ${s.text}`,
   ...(s.why ? [el('span', '', `: ${s.why}`)] : []), ...(s.more > 0 ? [el('span', '', ` e mais ${s.more}`)] : []))
+
+/** Folding this row hides the item: one of a run, or under one of it, or under the group. */
+function holds(view: PlanView, row: PlanRow, id: string): boolean {
+  const own = row.kind === 'run' ? row.ids : [row.key]
+  for (let cur: string | undefined = id; cur !== undefined; cur = view.nodes[view.at.get(cur) ?? -1]?.item.parent) {
+    if (own.includes(cur) && (cur !== id || row.kind === 'run')) return true
+  }
+  return false
+}
 
 /** The children of `parent` become these, in this order; one already in its place is not moved (a move would take the focus from it). */
 function fill(parent: HTMLElement, nodes: readonly HTMLElement[]): void {

@@ -286,3 +286,73 @@ test('something above the plan gets shorter with no scroll: the space that came 
   for (const s of r.root.find('pa-sp')) assert.ok(s.getBoundingClientRect().top >= 600)
   assert.ok(inView(r).length > 5)
 })
+
+test('a row whose block is being written stays on show when the plan would fold it by itself; what she folds stays folded; nothing of it is kept', () => {
+  const plan = [item('m', undefined), item('a', 'm', 'done'), item('b', 'm', 'doing'), item('c', 'm')]
+  let writing = ['b']
+  const kept: PlanFolds[] = []
+  const r = mount({ writing: () => writing, onFolds: (f) => { kept.push(f) } })
+  r.view.update(derivePlan(plan), [])
+  const row = r.row('b')
+  // `b` ends: it would join `a` in a closed run, and the milestone would close when all is done.
+  plan[2] = item('b', 'm', 'done')
+  r.view.update(derivePlan(plan), ['b'])
+  assert.ok(r.drawn().includes('b') && r.row('b') === row, 'the same row')
+  plan[3] = item('c', 'm', 'done')
+  r.view.update(derivePlan(plan), ['c'])
+  assert.ok(r.drawn().includes('b') && r.row('b') === row)
+  assert.deepEqual([kept, r.view.folds], [[], {}], 'the folds are still hers')
+  r.row('m').children[0]!.fire('click')
+  assert.deepEqual(r.drawn(), ['m'])
+  r.view.update(derivePlan(plan.map((p) => (p.id === 'c' ? item('c', 'm') : p))), ['c'])
+  assert.deepEqual(r.drawn(), ['m'], 'a change does not open what she folded')
+  // With nothing being written the plan folds by itself, as always.
+  writing = []
+  const s = mount({ writing: () => writing })
+  s.view.update(derivePlan([item('m'), item('a', 'm', 'doing')]), [])
+  assert.deepEqual(s.drawn(), ['m', 'a'])
+  s.view.update(derivePlan([item('m'), item('a', 'm', 'done')]), ['a'])
+  assert.deepEqual(s.drawn(), ['m'])
+})
+
+test('news: a row gaining news flashes once and keeps the flash when the mark is taken (seen on show); folding tells onShown', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  let shown = 0
+  const r = mount({ folds: { m: true }, onShown: () => { shown++ } })
+  r.view.update(derivePlan(plan), [], false, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  r.view.update(derivePlan(plan), [], false, new Set(['a']))
+  assert.ok(r.row('a').classList.contains('news') && r.row('a').classList.contains('flash'), 'arrives: ring and flash')
+  // She has seen it (the memory moved): the ring goes, the flash stays until its animation ends.
+  r.view.update(derivePlan(plan), [], false, new Set())
+  assert.equal(r.row('a').classList.contains('news'), false)
+  assert.ok(r.row('a').classList.contains('flash'), 'the flash is not cut short')
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  // Folding the milestone tells that the rows on show changed.
+  r.row('m').find('pa-ti')[0]!.fire('click')
+  assert.equal(shown, 1)
+})
+
+test('the state word of a task says its state as title', () => {
+  const r = mount()
+  r.view.update(derivePlan([item('p0', undefined, 'blocked')]), [])
+  const w = r.root.find('pa-st')[0]!
+  assert.equal(w.nodes[0], 'travado')
+  assert.equal(w.title, 'travado')
+})
+
+test('news arrives while hidden and is seen on return in the same update: the row flashes once, without the ring', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  const r = mount({ folds: { m: true } })
+  r.view.update(derivePlan(plan), [], false, new Set())
+  r.view.setVisible(false)
+  r.view.update(derivePlan(plan), [], false, new Set(['a']))
+  r.view.update(derivePlan(plan), [], false, new Set())
+  r.view.setVisible(true)
+  assert.ok(r.row('a').classList.contains('flash'), 'flashes on its first drawing')
+  assert.equal(r.row('a').classList.contains('news'), false)
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  r.view.update(derivePlan(plan), ['a'], false, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false, 'only once')
+})
