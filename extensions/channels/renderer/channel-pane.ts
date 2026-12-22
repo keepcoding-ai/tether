@@ -648,7 +648,7 @@ export function createChannelViews(host: ChannelHost) {
         return l ? replyDraft(l) : undefined
       },
       slash: {
-        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>(['join', 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
+        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>([...(this.isBroadcast() ? [] : ['join' as const]), 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
@@ -3372,7 +3372,10 @@ export function createChannelViews(host: ChannelHost) {
         e === 'sep' || 'heading' in e ? e
           : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}),
             ...(e.pin ? { pin: e.pin } : {}), ...(e.pinAt !== undefined ? { pinAt: e.pinAt } : {}), ...(e.tip ? { tip: e.tip } : {}), ...(e.hint ? { hint: e.hint } : {}) }
+      // A broadcast's poll goes to the target: the same rule that turns the send button off.
+      const reachesNobody = this.isBroadcast() ? !host.broadcast || this.reachOf(this.targetAgents())?.ids.length === 0 : undefined
       const entries = channelMenu(answer.channel, answer, {
+        ...(reachesNobody !== undefined ? { reachesNobody } : {}),
         flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
         pins: this.pins.length, findOpen: this.find.isOpen(),
         // The lock is where the bar has actions (the app's view), disabled with its cause while she cannot start one.
@@ -5280,7 +5283,7 @@ export function createChannelViews(host: ChannelHost) {
           this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
         }))
       }
-      if (!this.inert() && manages() && !this.isClosed()) {
+      if (!this.inert() && manages() && !this.isClosed() && !this.isBroadcast()) {
         const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
         add.prepend(glyph('user-plus'))
         add.title = PANE_TEXT.joinMenu

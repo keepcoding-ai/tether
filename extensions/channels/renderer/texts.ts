@@ -707,6 +707,8 @@ export interface ChannelMenuView {
   reserve?: { why?: keyof typeof RESERVE_TEXT.why }
   /** The search in the conversation is open now (its row is checked). */
   findOpen?: boolean
+  /** Only a broadcast: the target reaches nobody now (it has no members to count). */
+  reachesNobody?: boolean
 }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
@@ -758,7 +760,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     // The person's two gestures on the whole channel (only where she manages it); the pane's strip undoes each in one click.
     if (view.flip) for (const f of flipRows({ ...c, ...(answer ? { members: answer.members.length } : {}) })) rows.push({ id: f.id, icon: f.id === 'quiet' ? 'speaker-slash' : 'ear-slash', label: f.label, group: 'agent' })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
-    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...(nobody ? { disabled: true } : {}) })
+    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...((c.kind === 'broadcast' ? view.reachesNobody : nobody) ? { disabled: true } : {}) })
   }
   rows.push('sep',
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },

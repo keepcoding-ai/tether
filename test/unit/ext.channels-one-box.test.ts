@@ -224,6 +224,13 @@ describe('a broadcast counts the agents it reached', () => {
     assert.match(none.list.textContent, /Nenhuma mensagem ainda\..*Escolha quem recebe/)
     assert.equal(none.pane.querySelector('.ch-join-empty'), null, 'nobody joins a broadcast')
     assert.equal(none.pane.querySelector('.ch-join')?.hidden ?? true, true)
+    assert.equal(none.pane.querySelector('.ch-madd'), null, 'no "Adicionar" in the members column')
+    const field = none.box.querySelector('.ch-field') as unknown as FakeElement & { value: string; selectionStart: number; selectionEnd: number }
+    field.value = '/'
+    field.selectionStart = field.selectionEnd = 1
+    field.fire('input')
+    assert.match(none.pane.textContent, /silenciar/, 'the "/" list is open')
+    assert.doesNotMatch(none.pane.textContent, /\/entrar/)
     none.dispose()
   })
 

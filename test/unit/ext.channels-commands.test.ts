@@ -120,6 +120,11 @@ test('menu row ids: every row of the channel and member menus has a "channels.<v
     const ids = rowIds(channelMenu(c, { channel: c, members: [], removed: [] }, { membersOpen: true, star: { on: true } }), CHANNEL_MENU_ROW_ID)
     assert.equal(new Set(ids).size, ids.length)
   }
+  // A broadcast has no members: the poll row follows the target.
+  const all = { ...CONF, kind: 'broadcast' as const }
+  const poll = (reachesNobody: boolean) => channelMenu(all, { channel: all, members: [], removed: [] }, { reachesNobody }).find((e): e is Extract<typeof e, { id: string }> => e !== 'sep' && 'id' in e && e.id === 'poll')!
+  assert.equal(poll(false).disabled, undefined)
+  assert.equal(poll(true).disabled, true)
   assert.equal(MEMBER_MENU_ROW_ID.mute, MEMBER_MENU_ROW_ID.unmute)
   for (const muted of [false, true]) {
     const ids = rowIds(memberMenu({ name: 'x', owner: false, muted, fromDesk: false }), MEMBER_MENU_ROW_ID)
