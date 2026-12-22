@@ -475,9 +475,10 @@ describe('broadcast: the fan-out over the real store', () => {
 
   test('the verb\'s schema offers what parseTarget takes and says the default states', () => {
     assert.deepEqual(Object.keys(TARGET_PROP.properties).sort(), ['desks', 'except', 'from', 'names', 'plus', 'states'])
-    const [single, many] = TARGET_PROP.properties.from.anyOf
-    assert.deepEqual(Object.keys(single!.properties!).sort(), ['notReplied', 'options', 'received', 'replied', 'seq'])
-    assert.equal(many!.items, single)
+    const fromPair = TARGET_PROP.properties.from.anyOf as unknown as readonly [{ properties: Record<string, unknown> }, { items: unknown }]
+    const [single, many] = fromPair
+    assert.deepEqual(Object.keys(single.properties).sort(), ['notReplied', 'options', 'received', 'replied', 'seq'])
+    assert.equal(many.items, single)
     assert.doesNotMatch(TARGET_PROP.description, /every agent/)
     assert.match(TARGET_PROP.description, /`\{\}` or only `desks` reaches the live agents/)
   })
