@@ -4,13 +4,20 @@
 //      the file in it (the note editor "Abrir em guia" would open);
 //   2. closing it leaves no tab behind;
 //   3. Ctrl+Shift+click ("Visualizar") opens the large card, the same file;
-//   4. the right button on the link: the menu has "Espiar" and "Visualizar" with their gestures.
+//   4. the right button on the link: the menu has "Espiar" and "Visualizar" with their gestures;
+//   5. a plain click on the link shows the file in the large card first, with no tab;
+//   6. a plain click on an address shows it in the large card, and closing the card closes the tab born for it; "Ir até a
+//      guia" keeps it;
+//   7. with a default desk the card says "Abrir em <desk>": the address's tab and the file's tab go there, the person stays;
+//      the link of a file that has a tab reveals it, with no card.
 // Run alone: node --test test/e2e/app.link-preview.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
@@ -24,10 +31,15 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { inBrowser } from './browser-kit.ts'
 
 type Hooks = {
   ext: { channels: { run(id: string, arg?: unknown): void } }
   notes(): { id: string; path: string }[]
+  activeDesk(): string
+  createDesk(side: 'before' | 'after', relativeTo?: string): string
+  switchDesk(id: string): void
+  deskOf(id: string): string | undefined
 }
 declare const window: { __tether: Hooks }
 declare const document: any
@@ -39,6 +51,8 @@ const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const SHOTS = process.env.LINK_PREVIEW_SHOTS_DIR ?? 'C:/atrium/.tmp/tether-chat-texto/link-piece'
 const slash = (p: string): string => p.replace(/\\/g, '/')
 
+type Tabs = { registry: { list(): { tabId: string; url: string }[] } }
+
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
@@ -49,7 +63,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+  page.on('pageerror', e => console.error(`renderer error: ${e.stack ?? e.message}`))
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
   return { app, page }
 }
@@ -74,7 +88,7 @@ async function card(page: Page): Promise<{ open: boolean; mode?: string; size?: 
 }
 
 test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+Shift+click in the large one', { timeout: 420_000 }, async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
@@ -87,6 +101,10 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
   const api: ChannelsApi = { slots: doorApi.slots, attention: doorApi.attention, delivery: doorApi.delivery, events: doorApi.events, settings: { get: () => undefined }, log: m => logs.push(m) }
   const ch: Channels = createChannels(api, await openStore(fsIo, home))
   for (const d of registerChannelRequests(doorApi, Promise.resolve(ch))) own.add(d)
+
+  const site = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>Pagina do link</title><link rel="icon" href="data:,"><h1>PAGINA DO LINK</h1>') })
+  await new Promise<void>(r => site.listen(0, '127.0.0.1', () => r()))
+  const address = `http://localhost:${(site.address() as AddressInfo).port}/pagina`
 
   let app: ElectronApplication | undefined
   try {
@@ -102,6 +120,8 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     const said = await ch.say(USER, id, { body: `abra o arquivo ${f} agora` })
     assert.ok(said.ok)
     const seq = said.line.seq
+    const linked = await ch.say(USER, id, { body: `veja ${address} também` })
+    assert.ok(linked.ok)
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
@@ -155,7 +175,81 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     assert.ok(rows.some(r => r.startsWith('Espiar') && r.includes('Ctrl+Alt+clique')), `menu: ${rows.join(' | ')}`)
     assert.ok(rows.some(r => r.startsWith('Visualizar') && r.includes('Ctrl+Shift+clique')), `menu: ${rows.join(' | ')}`)
     await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
+
+    // ---- 5. a plain click: the large card first, no tab; with no default desk the button is the usual one ----
+    const opened = (): Promise<unknown> => page.waitForFunction(() => document.getElementById('peek')?.dataset.open === 'true')
+    const shut = (): Promise<unknown> => page.waitForFunction(() => document.getElementById('peek')?.dataset.open !== 'true')
+    await link.click()
+    await opened()
+    await page.waitForFunction(SHOWS_FILE)
+    const plain = await card(page)
+    assert.equal(plain.size, 'large', JSON.stringify(plain))
+    assert.equal(plain.screen, 'note')
+    assert.equal((await page.locator('#peek button.peek-open:visible').innerText()).trim(), 'Abrir nesta mesa')
+    await closeCard()
+    assert.equal((await page.evaluate(() => window.__tether.notes())).length, 0, 'no note tab was opened')
+
+    // ---- 6. an address: the tab born for the card closes with it ----
+    const web = pane.locator(`.ch-msg[data-seq="${linked.line.seq}"] a.ch-link`).first()
+    const tabs = (): Promise<number> => inBrowser(app!, () => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.registry.list().length)
+    const tabsBecome = async (n: number, what: string): Promise<void> => {
+      for (let i = 0; i < 100 && await tabs() !== n; i++) await new Promise(r => setTimeout(r, 100))
+      assert.equal(await tabs(), n, what)
+    }
+    const shown = async (): Promise<string> => {
+      await web.click()
+      await opened()
+      return (await page.locator('#peek .peek-pane').getAttribute('data-pane'))!
+    }
+    await shown()
+    assert.equal((await card(page)).size, 'large')
+    await tabsBecome(1, 'the card has a tab of the browser')
+    await closeCard()
+    await tabsBecome(0, 'closing the card closed the tab born for it')
+
+    const desk = await page.evaluate(() => window.__tether.activeDesk())
+    const kept = await shown()
+    await page.locator('#peek button.qv-go:visible').click()
+    await shut()
+    assert.notEqual(await page.evaluate(() => window.__tether.activeDesk()), desk, 'went to the tab')
+    await tabsBecome(1, '"Ir até a guia" keeps the tab')
+    assert.ok(await page.evaluate(p => window.__tether.deskOf(p), kept))
+    await page.evaluate(d => window.__tether.switchDesk(d), desk)
+
+    // ---- 7. with a default desk the card names it and sends the target there ----
+    const chosen = await page.evaluate(d => window.__tether.createDesk('after', d), desk)
+    await page.evaluate(d => window.__tether.switchDesk(d), desk)
+    await page.locator(`.seg[data-desk="${chosen}"]:visible`).click({ button: 'right' })
+    await page.locator('#ctx-menu li', { hasText: 'Mesa padrão' }).click()
+    await pane.waitFor({ state: 'visible' })
+
+    const moved = await shown()
+    const button = page.locator('#peek button.peek-open:visible')
+    assert.match((await button.innerText()).trim(), /^Abrir em /)
+    await page.screenshot({ path: join(SHOTS, 'abrir-em-mesa.png') })
+    await button.click()
+    await shut()
+    await page.waitForFunction(([p, d]) => window.__tether.deskOf(p!) === d, [moved, chosen] as const)
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), desk, 'the person stays where she is')
+    await tabsBecome(2, 'the kept tabs stay')
+
+    await link.click()
+    await opened()
+    await page.waitForFunction(SHOWS_FILE)
+    assert.match((await button.innerText()).trim(), /^Abrir em /)
+    await button.click()
+    await shut()
+    await page.waitForFunction(() => window.__tether.notes().length === 1)
+    const note = (await page.evaluate(() => window.__tether.notes()))[0]!.id
+    assert.equal(await page.evaluate(n => window.__tether.deskOf(n), note), chosen)
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), desk)
+
+    await link.click()
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, chosen)
+    assert.notEqual(await page.evaluate(() => document.getElementById('peek')?.dataset.open), 'true', 'a file with a tab is revealed, with no card')
   } finally {
+    site.close()
     if (app) await killElectron(app, root).catch(() => {})
     ch.dispose()
     await door.delivery.flush().catch(() => {})
