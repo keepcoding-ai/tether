@@ -24,7 +24,8 @@
 // `reactionsSeen` in the index: it is read from the channel's tail and never repeated after a restart. When the channel stays
 // quiet they go alone: a reaction that asks for it arms the member's `reactionDue` in the index (rules.ts
 // `reactionNoticeDelay`), a deadline of the same one clock as the polls'; a delivery that carries the ride drops it, else ONE
-// notice goes to an author that hears and runs (nothing is woken, nothing is appended to the record).
+// notice goes to an author that hears and runs (nothing is woken, nothing is appended to the record). For an author that does
+// not run the deadline stays, out of the clock, and `spawned` sends what passed meanwhile.
 // The read cursor (who read up to which speech, drawn as a small avatar on it): `readUpTo` of each member in the index, ONE number per
 // member per channel, raised from what the core already tells us: a delivery of the line's own text that reached the pane (inside,
 // or typed and submitted, at once or when the queue let it go: `onDidDeliver`), or a `channels read` (the verb). A merged notice has
@@ -673,13 +674,18 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     await store.flush()
   }
 
+  /** A member whose reactions wait for its process: the deadline stays in the index and the clock ignores it. */
+  const parked = (ch: Channel, agent: AgentId): boolean => !ch.closed && hears(ch, agent) && isAway(agent)
+
   /**
    * The member's `reactionDue` passed: what would still ride goes alone, in one notice, the cursor past it. Nothing goes when no
-   * reaction that asks for it is left, the channel is closed, or the member does not hear or run. Inside the lane.
+   * reaction that asks for it is left, the channel is closed, or the member does not hear; one that does not run keeps the
+   * deadline for `spawned`. Inside the lane.
    */
   async function tellReactions(ch: Channel, agent: AgentId): Promise<void> {
+    if (parked(ch, agent)) return
     store.clearReactionDue(ch.id, agent)
-    if (!ch.closed && hears(ch, agent) && !isAway(agent)) {
+    if (!ch.closed && hears(ch, agent)) {
       const lines = await tailOnce(ch.id)()
       const from = cursorOf(ch, agent)
       if (reactionWaits(lines, agent, from)) {
@@ -1367,7 +1373,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    */
   function arm(): void {
     if (disposed) return
-    const next = [nextPollDeadline(store.channels()), book.nextDeadline(), nextReactionDue(store.channels())].filter((t) => t !== undefined)
+    const next = [nextPollDeadline(store.channels()), book.nextDeadline(), nextReactionDue(store.channels(), parked)].filter((t) => t !== undefined)
     point(next.length ? Math.min(...next) : undefined)
   }
   function point(at: number | undefined): void {
@@ -1383,6 +1389,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       void due().catch((e: unknown) => api.log(`canais: prazo das enquetes e reações: ${(e as Error).message}`))
     }, Math.min(Math.max(0, at - clock.now()), MAX_DELAY_MS))
   }
+  const reactionEnded = (m: Member | undefined): boolean => m?.reactionDue !== undefined && Date.parse(m.reactionDue) <= clock.now()
   /**
    * The clock rang: every poll whose deadline passed closes by `timeout` (`away` when it passed before this tetherd opened), and
    * the reactions whose wait ended go to their authors.
@@ -1399,9 +1406,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     await Promise.all(store.channels().filter((ch) => isBroadcast(ch) && book.openOf(ch.id).some((r) => Date.parse(r.closesAt) <= now)).map((ch) => lane(ch.id, async () => {
       for (const r of book.openOf(ch.id)) if (Date.parse(r.closesAt) <= clock.now()) await closeRound(ch, r.seq, 'timeout')
     })))
-    const ended = (m: Member): boolean => m.reactionDue !== undefined && Date.parse(m.reactionDue) <= clock.now()
-    await Promise.all(store.channels().filter((ch) => Object.values(ch.members).some(ended)).map((ch) => lane(ch.id, async () => {
-      for (const [agent, m] of Object.entries(ch.members)) if (ended(m)) await tellReactions(ch, agent)
+    const owed = (ch: Channel): AgentId[] => Object.keys(ch.members).filter((a) => reactionEnded(ch.members[a]) && !parked(ch, a))
+    await Promise.all(store.channels().filter((ch) => owed(ch).length).map((ch) => lane(ch.id, async () => {
+      for (const agent of owed(ch)) await tellReactions(ch, agent)
     })))
     arm()
   }
@@ -2395,6 +2402,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       // A poll still open that never reached it: the request now, with the time that is left.
       await Promise.all(store.channelsOf(agent).filter((c) => openPolls(c).some((p) => owesRequest(c, p, agent)))
         .map((c) => lane(c.id, async () => { for (const p of openPolls(c)) await ask(c, p, [agent]) })))
+      // Reactions whose wait ended while it did not run go now; the ones still waiting go back to the clock.
+      const waiting = store.channelsOf(agent).filter((c) => c.members[agent]?.reactionDue !== undefined)
+      await Promise.all(waiting.map((c) => lane(c.id, async () => { if (reactionEnded(c.members[agent])) await tellReactions(c, agent) })))
+      if (waiting.length) arm()
       const per = missed.get(agent)
       if (!per) return
       missed.delete(agent)

@@ -640,12 +640,12 @@ export function reactionNoticeDelay(name: string | undefined): number | undefine
   return name === 'agree' || name === 'done' ? REACTION_CALM_MS : undefined
 }
 
-/** The nearest `Member.reactionDue` of every channel (ms since the epoch); undefined when nothing waits. */
-export function nextReactionDue(channels: readonly Channel[]): number | undefined {
+/** The nearest `Member.reactionDue` of every channel (ms since the epoch), the `parked` members left out; undefined when nothing waits. */
+export function nextReactionDue(channels: readonly Channel[], parked: (ch: Channel, agent: AgentId) => boolean): number | undefined {
   let next: number | undefined
   for (const ch of channels) {
-    for (const m of Object.values(ch.members)) {
-      if (m.reactionDue === undefined) continue
+    for (const [agent, m] of Object.entries(ch.members)) {
+      if (m.reactionDue === undefined || parked(ch, agent)) continue
       const at = Date.parse(m.reactionDue)
       if (next === undefined || at < next) next = at
     }

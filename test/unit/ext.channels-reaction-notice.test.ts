@@ -143,16 +143,51 @@ describe('reactions of a quiet channel', () => {
     assert.equal(due(), undefined)
   })
 
-  test('an author that does not run or does not hear gets nothing; the wait is dropped, the ride stays', async () => {
+  test('an author that does not run keeps the wait out of the clock; one notice when it spawns', async () => {
     await react('disagree')
     slots.A!.status = 'exited'
-    await advance(2 * MIN)
+    await advance(60 * MIN)
     assert.equal(sent().length, 0)
-    assert.equal(due(), undefined)
+    assert.notEqual(due(), undefined)
+    assert.equal(ch.pollClock().armed, false, 'nothing spins')
     slots.A!.status = 'running'
-    assert.ok((await ch.say(USER, id, { body: 'Voltou?' })).ok)
-    assert.equal(sent()[0]!.reactions, `${speech} ❌ bravo`)
+    await ch.spawned('A')
+    assert.equal(sent().length, 1)
+    assert.match(sent()[0]!.body, /❌ bravo/)
+    assert.equal(due(), undefined)
+    await ch.spawned('A')
+    assert.equal(sent().length, 1)
+  })
 
+  test('back before the deadline: it still goes at its time', async () => {
+    await react('agree')
+    slots.A!.status = 'exited'
+    ch.dispose()
+    ch = await open()
+    assert.equal(ch.pollClock().armed, false)
+    await advance(3 * MIN)
+    slots.A!.status = 'running'
+    await ch.spawned('A')
+    assert.equal(sent().length, 0)
+    await advance(7 * MIN)
+    assert.equal(sent().length, 1)
+  })
+
+  test('overdue after a restart, the author not up yet: it goes when it spawns', async () => {
+    await react('question')
+    ch.dispose()
+    slots.A!.status = 'exited'
+    await advance(30 * MIN)
+    ch = await open()
+    await files.idle()
+    assert.equal(sent().length, 0)
+    assert.equal(ch.pollClock().armed, false)
+    slots.A!.status = 'running'
+    await ch.spawned('A')
+    assert.equal(sent().length, 1)
+  })
+
+  test('a deafened author gets nothing and the wait is dropped', async () => {
     await react('question')
     assert.ok((await ch.deafen(USER, id, 'A')).ok)
     const n = sent().length
