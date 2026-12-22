@@ -63,6 +63,13 @@ export interface AskItem {
   advanced?: AskAdvanced
   /** A notice's life: absent → {@link DEFAULT_NOTICE_MS}; null → never expires. A question ignores it (never expires). */
   ttlMs?: number | null
+  /**
+   * The app's only: the card mirrors a question that lives elsewhere (a pane's request, app/renderer/pane-requests.ts). Its
+   * actions are told and the card stays until it is removed; the ways out are its own actions, so there is no "Recusar".
+   */
+  mirror?: boolean
+  /** The app's only: when a mirrored question ends (ms epoch), shown as a countdown. */
+  until?: number
 }
 
 /** What became of an item. `expired` is a notice's only; `declined` is a question's ("Recusar"). */
@@ -83,7 +90,7 @@ export interface AskAnswer {
 }
 
 /** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
-export type AskWireItem = Omit<AskItem, 'agent'> & { slotId: string }
+export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & { slotId: string }
 
 /** The `ask:items` event, and the answer of the `ask:items` request the app makes when it connects. */
 export interface AskItemsEvent { items: AskWireItem[] }
