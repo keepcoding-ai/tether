@@ -248,6 +248,8 @@ export class IssuePane {
   private chost: HTMLElement | undefined
   private embed: EmbeddedChannel | undefined
   private embedFor: string | undefined
+  /** The Esc now held down closed what was over the conversation: its repeats are not the channel's. */
+  private escTook = false
   /** The issue's scroll position while the channel's view is in front. */
   private scrollKept: number | undefined
   private readonly flip = make('span', 'is-flip')
@@ -1006,6 +1008,8 @@ export class IssuePane {
     const channel = this.tied
     if (channel === undefined || !this.host.mountChannel) return false
     const host = make('div', 'is-chost')
+    // On the way down: the channel's composer keeps every Esc it sees, and on an empty field it interrupts the agents.
+    host.addEventListener('keydown', (e) => { this.onChannelKey(e, host) }, true)
     this.element.append(host)
     const embed = this.host.mountChannel(host, channel, this.issueId)
     if (!embed) {
@@ -1339,10 +1343,36 @@ export class IssuePane {
 
   /** Esc over the channel closes the table and the description on top of the speeches; a field that took the key first keeps it. */
   private onKey(e: KeyboardEvent): void {
-    if (e.key !== 'Escape' || e.defaultPrevented || this.view !== 'channel' || this.disposed) return
-    if (!this.descOpen && !(this.propBar?.open ?? false)) return
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !this.somethingOver()) return
     if ((e.target as HTMLElement | null)?.closest?.('.is-desc-ed')) return
     e.preventDefault()
+    this.closeOver()
+  }
+
+  /**
+   * Esc pressed inside the channel, before the channel sees it: while the table or the description is over the speeches it closes them
+   * and goes no further; the next one is the channel's. What is open above them keeps its Esc: the composer's list (its field points
+   * at the active row only while the list is open) and a dialog or menu of the channel that has the focus.
+   */
+  private onChannelKey(e: KeyboardEvent, channel: HTMLElement): void {
+    if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
+    const held = e.repeat && this.escTook
+    this.escTook = held
+    if (!held) {
+      if (!this.somethingOver()) return
+      const at = e.target as HTMLElement
+      const above = at.closest('[role="dialog"], [role="menu"]')
+      if (at.hasAttribute('aria-activedescendant') || (above && channel.contains(above))) return
+      this.escTook = true
+      this.closeOver()
+    }
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  private somethingOver(): boolean { return !this.disposed && this.view === 'channel' && (this.descOpen || (this.propBar?.open ?? false)) }
+
+  private closeOver(): void {
     const inside = this.overBox.contains(document.activeElement)
     if (this.descOpen) this.toggleDescription()
     if (this.propBar?.open) { this.propBar.setOpen(false); this.memory.set(propKey(this.issueId, true), false) }
