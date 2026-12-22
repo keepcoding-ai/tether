@@ -58,7 +58,7 @@ import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/protocol.ts'
-import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
+import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
   agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
@@ -67,7 +67,7 @@ import {
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
-  broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetState,
+  broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetFrom, type TargetState,
 } from '../rules.ts'
 import { withFiles, type FileRefusal } from '../attachments.ts'
 import { storeFiles, type FileSource } from './files.ts'
@@ -1150,17 +1150,35 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     })
   }
 
-  /** The agents of an earlier round of the channel that `from` picks (a poll's voters of options, who replied or not). */
-  async function fromSet(ch: Channel, from: NonNullable<BroadcastTarget['from']>): Promise<Set<AgentId> | Refusal> {
+  /** The agents of every earlier round `from` names, together; the first entry that cannot be read refuses the whole. */
+  async function fromSet(ch: Channel, from: TargetFrom | readonly TargetFrom[]): Promise<Set<AgentId> | Refusal> {
+    const all = new Set<AgentId>()
+    for (const one of [from].flat()) {
+      const got = await fromOne(ch, one)
+      if (typeof got === 'string') return got
+      for (const id of got) all.add(id)
+    }
+    return all
+  }
+
+  /** The agents of an earlier round of the channel that `from` picks (a poll's voters of options, who replied or not, who received it). */
+  async function fromOne(ch: Channel, from: TargetFrom): Promise<Set<AgentId> | Refusal> {
     const out = new Set<AgentId>()
     const add = (id: Who): void => { if (id !== USER) out.add(id) }
-    const pick = from.options !== undefined || from.replied === true || from.notReplied === true
+    const pick = from.options !== undefined || from.replied === true || from.notReplied === true || from.received === true
+    // Who a poll reached is in its round, not in the poll.
+    const addReceived = async (): Promise<boolean> => {
+      if (!from.received) return true
+      const round = await book.load(ch.id, from.seq)
+      if (round) for (const id of receivedOf(round)) add(id)
+      return round !== undefined
+    }
     const p = ch.polls?.[String(from.seq)]
     if (p) {
       const called = p.to.map((t) => t.id)
       for (const [id, v] of Object.entries(p.votes)) if (!pick || from.replied || from.options?.includes(v.option)) add(id)
       if (!pick || from.notReplied) for (const id of called) if (!Object.hasOwn(p.votes, id)) add(id)
-      return out
+      return await addReceived() ? out : 'unknown-round'
     }
     const closedAt = ch.pollsClosed?.find((c) => c.poll === from.seq)?.line
     if (closedAt !== undefined) {
@@ -1168,21 +1186,23 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (l?.seq !== closedAt || !l.result) return 'unknown-round'
       for (const t of l.result.tally) if (!pick || from.replied || from.options?.includes(t.option)) for (const v of t.voters) add(v.id)
       if (!pick || from.notReplied) for (const m of l.result.missing) add(m.id)
-      return out
+      return await addReceived() ? out : 'unknown-round'
     }
     const round = await book.load(ch.id, from.seq)
     if (!round) return 'unknown-round'
     if (from.options !== undefined) return 'bad-request'
     if (!pick || from.replied) for (const id of repliedOf(round, true)) add(id)
     if (!pick || from.notReplied) for (const id of repliedOf(round, false)) add(id)
+    if (from.received) for (const id of receivedOf(round)) add(id)
     return out
   }
 
-  /** The agent ids `raw` reaches in the broadcast, resolved now; never its author nor the owner. */
+  /** The agent ids `raw` reaches in the broadcast, resolved now, and the spec the line keeps (its default states written in); never its author nor the owner. */
   async function resolveIds(ch: Channel, raw: unknown, who: Who): Promise<{ ids: AgentId[]; spec: BroadcastTarget } | Refusal> {
     if (raw === undefined) return 'no-target'
-    const spec = parseTarget(raw)
-    if (spec === 'bad-request') return spec
+    const parsed = parseTarget(raw)
+    if (parsed === 'bad-request') return parsed
+    const spec = withDefaultStates(parsed)
     const from = spec.from ? await fromSet(ch, spec.from) : undefined
     if (typeof from === 'string') return from
     const owner = agentOwnerOf(ch)
