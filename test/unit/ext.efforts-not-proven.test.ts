@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, describe, test } from 'node:test'
 import { fsIo } from '../../src/daemon/ext-io.ts'
+import { gitOps } from '../../src/exec/ops-git.ts'
+import { createCodeKit } from '../../extensions/efforts/daemon/code.ts'
 import type { EffortsCtx } from '../../extensions/efforts/daemon/ops.ts'
 import { openEffortsStore } from '../../extensions/efforts/daemon/store.ts'
 import { EFFORT_VERBS, registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
@@ -32,7 +34,7 @@ describe('efforts: without the proof of identity only reading runs', () => {
     const slot = (s: string) => (NAMES[s] ? { slotId: s, name: NAMES[s], kind: 'claude', cwd: 'C:/x', status: 'running' } : undefined)
     store = openEffortsStore({ io: fsIo, home })
     await store.ready
-    const ctx = { store, slots: { get: slot, list: () => [slot(A), slot(B)] }, channels: () => Promise.resolve(undefined), log: (m: string) => logs.push(m) } as unknown as EffortsCtx
+    const ctx = { store, slots: { get: slot, list: () => [slot(A), slot(B)] }, channels: () => Promise.resolve(undefined), log: (m: string) => logs.push(m), code: createCodeKit({ run: (cwd, args) => gitOps.gitRun(cwd, args), io: fsIo, home }) } as unknown as EffortsCtx
     door = doorFor('efforts', slot)
     registerEffortVerbs({ verbs: door.verbs, log: (m: string) => logs.push(m) } as never, Promise.resolve(ctx))
     const made = await door.run(A, 'create', { title: 'de A' }, `key-${A}`)
@@ -52,7 +54,7 @@ describe('efforts: without the proof of identity only reading runs', () => {
 
   test('the reads run marked and change nothing', async () => {
     const was = await snapshot()
-    for (const [name, args] of [['list', {}], ['read', { effort: id }], ['activity', { effort: id }], ['labels', {}], ['path', { effort: id }]] as const) {
+    for (const [name, args] of [['list', {}], ['read', { effort: id }], ['activity', { effort: id }], ['labels', {}], ['path', { effort: id }], ['code-probe', { path: homes.at(-1) }]] as const) {
       const r = await door.run(B, name, args)
       assert.equal(codeOf(r), 'ok', r.text)
       assert.equal(data(r).proven, false, name)

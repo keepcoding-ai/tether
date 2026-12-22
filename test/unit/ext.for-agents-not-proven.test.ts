@@ -43,7 +43,7 @@ describe('agents: without the proof of identity only reading runs', () => {
       desks, objects: objs, onSlot: () => none, log: (m: string) => { logs.push(m) },
       slots: { get: slot, list: () => [slot(A), slot(B)], onState: () => none },
       events: { emit: () => {} }, requests: { handle: () => none }, delivery: { pathOf: () => 'inside', pending: () => [] },
-      context: { fresh: async () => undefined }, verbs: door.verbs,
+      context: { fresh: async (slotId: string) => ({ slotId, engine: 'claude', usedTokens: 1000, windowTokens: 200_000, usedPercent: 0.5, at: new Date().toISOString() }) }, verbs: door.verbs,
     }
     disposables.push(...registerVerbs(api as never, { store, gate: {} as never }))
   })
@@ -59,9 +59,13 @@ describe('agents: without the proof of identity only reading runs', () => {
   })
 
   test('the reads run marked', async () => {
-    const r = await door.run(A, 'list')
-    assert.equal(codeOf(r), 'ok', r.text)
-    assert.equal(data(r).proven, false)
+    const was = snapshot()
+    for (const name of FREE) {
+      const r = await door.run(A, name)
+      assert.equal(codeOf(r), 'ok', r.text)
+      assert.equal(data(r).proven, false, name)
+    }
+    assert.equal(snapshot(), was)
   })
 
   test('attack: B names A\'s slot to give itself a pane of A\'s desk: refused, the ownership stays; A with its key does it', async () => {
