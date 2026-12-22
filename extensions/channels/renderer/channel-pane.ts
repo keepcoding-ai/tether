@@ -76,8 +76,8 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
+  HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline, stickAfterScroll,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -397,6 +397,8 @@ export function createChannelViews(host: ChannelHost) {
     private error = ''
     private loaded = false
     private stick = true
+    /** The conversation's height the size observers last saw (stickAfterScroll). */
+    private handledHeight: number | undefined
     private unread = 0
     /** Scrolled far above the end (reading-rules.ts isFarUp), as of the last scroll event. */
     private farUp = false
@@ -2364,7 +2366,7 @@ export function createChannelViews(host: ChannelHost) {
       // The filtered conversation is the search's own view: it keeps neither the pane's scroll memory nor its seen marks.
       if (this.find.isFiltering()) { if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder(); return }
       this.lastTop = m.scrollTop
-      this.stick = isNearBottom(m.scrollTop, m.clientHeight, m.scrollHeight)
+      this.stick = stickAfterScroll(this.stick, this.handledHeight, m.scrollTop, m.clientHeight, m.scrollHeight)
       // A glide to the end is under way: the pane is at the end until it arrives (or the person takes over).
       if (this.gliding) { if (m.scrollHeight - m.scrollTop - m.clientHeight <= 1) this.gliding = false; else this.stick = true }
       this.farUp = !this.stick && isFarUp(m.scrollTop, m.clientHeight, m.scrollHeight)
@@ -2385,6 +2387,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.classList.toggle('ch-mtop', top)
       if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
       this.paintSide()
+      this.handledHeight = this.msgs.clientHeight
       const vis = this.visible()
       const shown = vis && !this.wasVisible
       this.wasVisible = vis
@@ -3425,6 +3428,7 @@ export function createChannelViews(host: ChannelHost) {
     private watchContent(): void {
       if (this.disposed) return
       this.contentRo ??= new ResizeObserver(() => {
+        this.handledHeight = this.msgs.clientHeight
         if (this.disposed || this.pendingScroll !== undefined || !this.visible() || this.find.isFiltering()) return
         // Reading above: whatever changed height over the speech she is on is paid back, so the speech stays where it was.
         if (!this.stick) { this.anchorBack(this.anchor); return }

@@ -548,6 +548,15 @@ export function muteBar(answer: MembersAnswer): string {
 export const isNearBottom = (scrollTop: number, clientHeight: number, scrollHeight: number, slack = BOTTOM_SLACK_PX): boolean =>
   scrollHeight - (scrollTop + clientHeight) <= slack
 
+/**
+ * `stick` after a scroll event. `handled` is the conversation's height the size observers last saw (undefined: none yet). A
+ * scroll event of an earlier append can be delivered after something took room from the conversation (a card) and before the
+ * observer ran: the distance to the end then comes from the resize, not from a scroll, so such an event never turns `stick`
+ * off. At a height already handled, the position alone decides.
+ */
+export const stickAfterScroll = (stick: boolean, handled: number | undefined, scrollTop: number, clientHeight: number, scrollHeight: number): boolean =>
+  handled !== undefined && handled !== clientHeight ? stick : isNearBottom(scrollTop, clientHeight, scrollHeight)
+
 export const unreadLabel = (n: number): string => (n === 1 ? '1 fala nova' : `${n} falas novas`)
 
 // ---------- what the person really sees (the "seen" rule) ----------

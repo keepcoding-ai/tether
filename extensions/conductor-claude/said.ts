@@ -21,6 +21,7 @@ const PLAN_LABELS: Readonly<Record<string, string>> = {
   'Yes, manually approve edits': 'Sim, e aprovar cada edição',
   'Yes, auto-accept edits': 'Sim, e aceitar as edições',
   'Yes, and bypass permissions': 'Sim, e seguir sem permissões',
+  'Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session': 'Sim, e seguir sem permissões nesta sessão',
   'Tell Claude what to change': 'Dizer o que mudar',
 }
 
