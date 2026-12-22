@@ -26,11 +26,11 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  addSeal, agentsCount, channelLabel, desksOf, reachedAgents, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
-  tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
+  agentsCount, channelLabel, desksOf, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
+  roundGroups, chaseMissing, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
 } from './broadcast-rules.ts'
-import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
-import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
+import { ownerExtrasEl, quickListEl, restoreTargetPlace, targetPlace, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
+import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
@@ -414,13 +414,18 @@ export function createChannelViews(host: ChannelHost) {
     private separatorAt: number | undefined
     private wasVisible = false
     // ---------- the broadcast (P8b): the next message's target, and the rounds of the owner's messages ----------
-    private bcSeals: Seal[] = []
+    private bcPacks: Packs = freshPacks()
+    /** The row of the desks ("+ mesas") is open under the target. */
+    private bcAdding = false
+    /** What the target row was last drawn with, to redraw it only when a change of the agents moves something in it. */
+    private bcDrawn = ''
+    private bcFrame = 0
     private bcKind: BroadcastKind = 'question'
     private bcMode: BroadcastMode = 'closed'
-    /** The "+ selo" row is open under the seals. */
-    private bcAdding = false
     /** Each owner's message's round as last read: its head (counters), its targets (in pages), and whether a read is due. */
     private readonly rounds = new Map<number, RoundInfo>()
+    /** The groups of the owner's messages with their names open, by packKey. */
+    private readonly namesOpen = new Set<string>()
     /** The quick lists' replies opened whole ("ver inteira"), as `seq:agent`. */
     private readonly quickOpen = new Set<string>()
     /** The lines of the last paint by seq (a broadcast only): the owner's rows and the quick lists find theirs without a scan. */
@@ -612,7 +617,7 @@ export function createChannelViews(host: ChannelHost) {
       ...(has('polls') ? {
         poll: {
           members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
-          open: async (args: PollArgs) => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals), mode: this.bcMode } : { ...args }) },
+          open: async (args: PollArgs) => { await this.ask('poll', this.isBroadcast() ? { ...args, target: this.targetSpec(), mode: this.bcMode } : { ...args }) },
         },
       } : {}),
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
@@ -623,7 +628,7 @@ export function createChannelViews(host: ChannelHost) {
       textKept: () => this.draftSeat?.kept() === true,
       ...(board ? {
         pending: {
-          // A broadcast's message carries the target of its seals when it goes: it is never held (the seals may change meanwhile).
+          // A broadcast's message carries the target of its packs when it goes: it is never held (the packs may change meanwhile).
           hold: (h: HeldSpeech) => { if (this.inert() || this.isBroadcast() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
           count: () => board.count(this.channelId),
           popLast: () => board.popLast(this.channelId),
@@ -913,6 +918,7 @@ export function createChannelViews(host: ChannelHost) {
       document.addEventListener('visibilitychange', this.onWatch)
       // A layer that only toggles `open` (a dialog kept in the page) gives the keyboard back as it closes: look again then.
       document.addEventListener('focusin', this.onFocusMove)
+      if (host.broadcast) this.subs.push(host.broadcast.onDidChange(() => this.onAgentsChanged()))
       this.subs.push(marks.onDidChange(() => {
         this.paintNewBar()
         // A reaction that asks her may arrive while its speech is in view: it is seen at once.
@@ -962,10 +968,10 @@ export function createChannelViews(host: ChannelHost) {
       return draft.empty ? undefined : draft
     }
 
-    /** A broadcast's next-message target as the person set it (seals, type, mode); undefined while it is the one a view starts with. */
+    /** A broadcast's next-message target as the person set it (packs, type, mode); undefined while it is the one a view starts with. */
     private targetDraft(): TargetDraft | undefined {
-      if (this.bcSeals.length === 0 && this.bcKind === 'question' && this.bcMode === 'closed') return undefined
-      return { seals: [...this.bcSeals], kind: this.bcKind, mode: this.bcMode }
+      if (JSON.stringify(this.bcPacks) === JSON.stringify(freshPacks()) && this.bcKind === 'question' && this.bcMode === 'closed') return undefined
+      return { packs: this.bcPacks, kind: this.bcKind, mode: this.bcMode }
     }
 
     /**
@@ -980,12 +986,12 @@ export function createChannelViews(host: ChannelHost) {
       this.stored = undefined
       this.draftSeat?.changed()
       if (draft.target) {
-        this.bcSeals = [...draft.target.seals]
+        this.bcPacks = draft.target.packs
         this.bcKind = draft.target.kind
         this.bcMode = draft.target.mode
         this.paintRounds()
       }
-      // The target row shows the seals and whether the poll is the type (a poll form may have come back).
+      // The target row shows the packs and whether the poll is the type (a poll form may have come back).
       this.paintTarget()
       for (const [seq, reason] of draft.reasons) {
         Object.assign(this.inputOf(seq), reason)
@@ -2419,7 +2425,7 @@ export function createChannelViews(host: ChannelHost) {
       if (vis && this.stripStale) this.paintStrip()
       if (!vis) return
       if (shown && this.loaded && this.armDivider()) this.paintMsgs()
-      if (shown) this.readStaleRounds()
+      if (shown) { this.readStaleRounds(); this.onAgentsChanged() }
       // First time it has a size (the tab was hidden, or the pane was just rebuilt): put it where the person left it.
       if (this.pendingScroll !== undefined) {
         // Not before there is something to scroll: a fresh pane waits for its first page.
@@ -3269,7 +3275,7 @@ export function createChannelViews(host: ChannelHost) {
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
       // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
       this.composer.setIdentities(talkable.map(m => identityOfAgent(m.id, m.name)))
-      // A broadcast has no fixed members: its box speaks to the target of the seals (only where the host draws them).
+      // A broadcast has no fixed members: its box speaks to the target of the packs (only where the host draws them).
       this.composer.setAudience(this.isBroadcast() ? (host.broadcast ? 1 : 0) : this.answer.members.length)
       this.paintTarget()
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
@@ -3288,8 +3294,8 @@ export function createChannelViews(host: ChannelHost) {
       // In a reserved conversation the speech carries the audience the screen shows: the daemon refuses it when that changed.
       const c = this.answer?.channel
       if (c?.kind === 'broadcast') {
-        // The target is the seals' (resolved by the daemon now); the type and the mode go with it. "para" has no place here.
-        await this.ask('say', { text, target: specOf(this.bcSeals), ...(this.bcKind === 'quick' ? { quick: true } : {}), mode: this.bcMode, ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+        // The target is the packs' (resolved by the daemon now); the type and the mode go with it. "para" has no place here.
+        await this.ask('say', { text, target: this.targetSpec(), ...(this.bcKind === 'quick' ? { quick: true } : {}), mode: this.bcMode, ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
         this.toEnd()
         return
       }
@@ -3612,67 +3618,112 @@ export function createChannelViews(host: ChannelHost) {
 
     private agentOwner(): string | undefined { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? o.id : undefined }
 
-    /** The agents of a pack, or undefined while its round's targets are not read yet (the read starts). */
-    private packIds(p: Extract<Seal, { kind: 'pack' }>): ReadonlySet<string> | undefined {
+    /** The agents of a group of an earlier message, or undefined while its round's targets are not read yet (the read starts, once). */
+    private roundIds(p: RoundPack): ReadonlySet<string> | undefined {
       if (p.what === 'option') {
         const o = this.cardFor(p.seq)?.options.find(x => x.n === p.n)
         return new Set(o?.voters.map(v => v.id) ?? [])
       }
       const r = this.rounds.get(p.seq)
-      if (!r?.members) { this.readRound(p.seq); return undefined }
-      return new Set(r.members.filter(m => (m.state === 'replied') === (p.what === 'replied')).map(m => m.id))
+      if (r?.members) return roundMembers(p.what, r.members)
+      // A read that failed is not repeated here: its end paints the row again.
+      if (!r?.failed) this.readRound(p.seq)
+      return undefined
     }
 
-    /** The agents the seals reach now (the agents read once per gesture); undefined while a pack is not known. */
-    private targetIds(agents: readonly BroadcastAgent[]): string[] | undefined {
+    /** The agents the target may reach: every one but the broadcast's owner (the daemon never reaches it). */
+    private targetAgents(): BroadcastAgent[] {
       const owner = this.agentOwner()
-      return resolveSeals(this.bcSeals, agents, p => this.packIds(p))?.filter(id => id !== owner)
+      return (host.broadcast?.agents() ?? []).filter(a => a.id !== owner)
     }
 
-    /** The target row over the box: drawn again on every change of the seals, the type, the mode or a pack's round. */
+    private reachOf(agents: readonly BroadcastAgent[]): Reach | undefined {
+      return resolvePacks(this.bcPacks, agents, p => this.roundIds(p))
+    }
+
+    /** The target that goes with the message; packs that bring nobody are said here, in the box, before asking the daemon. */
+    private targetSpec(): BroadcastTarget {
+      const spec = specOfPacks(this.bcPacks)
+      if (!spec) throw new Error(PACK_TEXT.nobody)
+      return spec
+    }
+
+    /** A gesture on the target: the row and the marks under the owner's messages follow it. */
+    private setPacks(packs: Packs): void {
+      this.bcPacks = packs
+      this.paintTarget()
+      this.paintRounds()
+    }
+
+    /** What the row shows of a reach: its numbers. */
+    private drawnOf(r: Reach | undefined): string {
+      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states, ...(this.bcAdding ? [[...r.desks]] : [])]) : ''
+    }
+
+    /** The agents changed: at most one look per frame, and the row is redrawn (never under a press) only when a number moved. */
+    private onAgentsChanged(): void {
+      if (this.bcFrame || !this.isBroadcast() || !this.visible()) return
+      this.bcFrame = requestAnimationFrame(() => {
+        this.bcFrame = 0
+        if (!this.disposed && this.drawnOf(this.reachOf(this.targetAgents())) !== this.bcDrawn) this.paintTarget()
+      })
+    }
+
+    /** The target row over the box: drawn again on every change of the packs, the type, the mode or a pack's round. */
     private paintTarget(): void {
       if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
-      const agents = host.broadcast.agents()
-      const ids = this.targetIds(agents)
-      this.composer.setTarget(targetRowEl({ seals: this.bcSeals, count: ids?.length, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen(), adding: this.bcAdding, ...(this.bcAdding ? { desks: desksOf(agents) } : {}) }, {
-        sum: () => void this.openTargetBox(),
-        seal: key => { const s = this.bcSeals.find(x => sealKey(x) === key); void this.openTargetBox(undefined, s?.kind === 'pack' ? key : undefined) },
-        unseal: key => { this.bcSeals = removeSeal(this.bcSeals, key); this.paintTarget(); this.paintRounds() },
-        add: () => { this.bcAdding = !this.bcAdding; this.paintTarget() },
-        toggle: s => { this.bcSeals = toggleSeal(this.bcSeals, s); this.paintTarget(); this.paintRounds() },
+      const agents = this.targetAgents()
+      const reach = this.reachOf(agents)
+      this.bcDrawn = this.drawnOf(reach)
+      const place = targetPlace(this.composer.element.querySelector('.bc-target'))
+      const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen(), adding: this.bcAdding, desks: this.bcAdding ? desksOf(agents).sort(compareNamed) : [] }, {
+        addDesks: () => { this.bcAdding = !this.bcAdding; this.paintTarget() },
+        box: pack => void this.openTargetBox(undefined, pack?.kind === 'round' ? packKey(pack) : undefined),
+        toggle: pack => this.setPacks(togglePack(this.bcPacks, pack)),
+        warned: act => { if (reach) this.setPacks(act === 'dropAsleep' ? dropAsleep(this.bcPacks, reach) : includeAsleep(this.bcPacks)) },
+        giveBack: () => this.setPacks(giveBackAll(this.bcPacks)),
+        dropPlus: () => this.setPacks(dropPlus(this.bcPacks)),
         kind: k => {
           if (k === 'poll') { this.composer.openPoll(); this.paintTarget(); return }
           this.bcKind = k
           this.paintTarget()
         },
         mode: m => { this.bcMode = m; this.paintTarget() },
-      }))
+      })
+      this.composer.setTarget(row, reach?.ids.length === 0)
+      restoreTargetPlace(row, place)
     }
 
     /**
-     * The rich box of the next message's target, the target marked to adjust it. Its chips: desks, states and the packs (the seals'
-     * and, from an owner's message, its boxes and its whole target); `packOn` starts one on. What she confirms is the target by hand.
+     * The rich box of the next message's target, the target marked to adjust it. Its chips: desks, states and the groups (the packs'
+     * and, from an owner's message, its boxes and its whole target); `tagOn` starts one on. What she changes there becomes
+     * exceptions and hand additions: the packs stay as they are.
      */
-    private async openTargetBox(from?: Line, packOn?: string): Promise<void> {
+    private async openTargetBox(from?: Line, tagOn?: string): Promise<void> {
       const b = host.broadcast
       if (!b || !this.answer) return
-      const agents = b.agents()
-      const packs: BoxPack[] = []
-      for (const s of this.bcSeals) if (s.kind === 'pack') { const ids = this.packIds(s); if (ids) packs.push({ key: sealKey(s), label: s.label, ids: [...ids] }) }
-      if (from?.target) {
-        packs.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · alvo`, ids: from.target.ids })
-        for (const row of this.tallyOf(from)) {
-          const pack: Seal = { kind: 'pack', seq: from.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: packLabel(from.seq, row.what, row.label, from.kind === 'poll') }
-          if (packs.some(p => p.key === sealKey(pack))) continue
-          const ids = row.ids ? new Set(row.ids) : this.packIds(pack as Extract<Seal, { kind: 'pack' }>)
-          if (ids) packs.push({ key: sealKey(pack), label: pack.label, ids: [...ids] })
-        }
+      const agents = this.targetAgents()
+      const reach = this.reachOf(agents)
+      // A group not read yet: what is marked could not be told from what the packs bring.
+      if (!reach) return
+      const chips: BoxPack[] = []
+      const offer = (round: RoundPack): void => {
+        const key = packKey({ kind: 'round', round })
+        if (chips.some(p => p.key === key)) return
+        const ids = this.roundIds(round)
+        if (ids) chips.push({ key, label: roundLabel(round), ids: [...ids] })
       }
-      const before = this.targetIds(agents) ?? []
-      const chosen = await b.pickTarget({ title: BROADCAST_TEXT.boxTitle(this.answer.channel.name), agents, marked: before, packs, ...(packOn !== undefined && packs.some(p => p.key === packOn) ? { packOn } : {}) })
+      for (const p of this.bcPacks.rounds) offer(p)
+      if (from?.target) {
+        chips.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · ${PACK_TEXT.wholeTarget}`, ids: from.target.ids })
+        for (const g of this.groupsOf(from)) offer(g)
+      }
+      const before = reach.ids
+      const chosen = await b.pickTarget({ title: BROADCAST_TEXT.boxTitle(this.answer.channel.name), agents, marked: before, packs: chips, ...(tagOn !== undefined && chips.some(p => p.key === tagOn) ? { packOn: tagOn } : {}) })
       if (!chosen || this.disposed) return
-      const same = chosen.length === before.length && chosen.every(id => before.includes(id))
-      if (!same) { this.bcSeals = addSeal(this.bcSeals, { kind: 'chosen', ids: chosen }); this.paintTarget(); this.paintRounds() }
+      const now = new Set(chosen), had = new Set(before)
+      const flips = [...before.filter(id => !now.has(id)), ...chosen.filter(id => !had.has(id))]
+      if (flips.length) this.setPacks(flips.reduce((p, id) => toggleAgent(p, reach, id), this.bcPacks))
     }
 
     /** "para N agentes" on the owner's message: opens the box with that message's target as a chip. */
@@ -3684,9 +3735,28 @@ export function createChannelViews(host: ChannelHost) {
       return b
     }
 
-    private tallyOf(l: Line): TallyRow[] {
-      const card = l.kind === 'poll' ? this.cardFor(l.seq) : undefined
-      return tallyRows({ ...(card ? { poll: card.options.map(o => ({ n: o.n, text: o.text, voters: o.voters.map(v => v.id) })) } : {}), counts: this.rounds.get(l.seq)?.head?.counts, targets: l.target?.ids.length ?? 0 })
+    private groupsOf(l: Line): RoundGroup[] {
+      const poll = l.kind === 'poll' ? (this.cardFor(l.seq)?.options ?? []).map(o => ({ n: o.n, text: o.text, voters: o.voters.map(v => v.id) })) : undefined
+      return roundGroups({ seq: l.seq, ...(poll ? { poll } : {}), counts: this.rounds.get(l.seq)?.head?.counts })
+    }
+
+    /** A group's agents by name; one that is gone keeps the name the round has. */
+    private namesOf(g: RoundGroup): GroupName[] | undefined {
+      const ids = this.roundIds(g)
+      if (!ids) return undefined
+      const was = new Map((this.rounds.get(g.seq)?.members ?? []).map(m => [m.id, m.name] as const))
+      return [...ids].map((id): GroupName => {
+        const a = this.bcAgents.get(id)
+        return { name: a?.name ?? was.get(id) ?? id, ...(a?.desk ? { desk: a.desk.name } : {}), ...(a?.state ? { state: a.state } : {}) }
+      }).sort((a, b) => compareNames(a.name, b.name))
+    }
+
+    /** "Falar só com quem falta": the target becomes that group, and the keyboard goes to the box. */
+    private chase(seq: number): void {
+      const ids = this.roundIds(roundPack(seq, 'notReplied'))
+      if (!ids) return
+      this.setPacks(chaseMissing(seq, ids, this.targetAgents()).packs)
+      this.composer.focus()
     }
 
     /** The owner's message gets, after its words, what the broadcast adds; a quick question also its list. */
@@ -3704,17 +3774,26 @@ export function createChannelViews(host: ChannelHost) {
       const r = this.rounds.get(l.seq)
       const view = ownerView(l.target?.ids.length ?? 0, r?.head?.counts, r?.members)
       const deskName = (id: string): string | undefined => { for (const a of this.bcAgents.values()) if (a.desk?.id === id) return a.desk.name; return undefined }
+      const groupWords = (seq: number, what: RoundPack['what'], n?: number): string | undefined => {
+        const card = this.cardFor(seq)
+        if (!card) return undefined
+        return what === 'option' ? card.options.find(o => o.n === n)?.text : what === 'replied' ? BROADCAST_TEXT.voted : undefined
+      }
       return ownerExtrasEl({
-        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
-        mode: l.mode === 'open' ? 'open' : 'closed', view, tally: this.tallyOf(l), marked: row => tallyOn(this.bcSeals, l.seq, row.what, row.n),
+        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName, groupWords), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
+        mode: l.mode === 'open' ? 'open' : 'closed', view, groups: this.groupsOf(l), marked: g => packOn(this.bcPacks, { kind: 'round', round: g }),
+        names: g => (this.namesOpen.has(packKey({ kind: 'round', round: g })) ? this.namesOf(g) : undefined),
+        missing: view.m - view.n, canChase: r?.members !== undefined,
         round: r?.head ? (r.head.closed ? 'closed' : 'open') : undefined,
       }, {
-        box: row => void this.openTargetBox(l, row ? sealKey({ kind: 'pack', seq: l.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: '' }) : `alvo:${l.seq}`),
-        mark: row => {
-          this.bcSeals = toggleTally(this.bcSeals, { kind: 'pack', seq: l.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: packLabel(l.seq, row.what, row.label, l.kind === 'poll') })
-          this.paintRounds()
-          this.paintTarget()
+        box: () => void this.openTargetBox(l, `alvo:${l.seq}`),
+        mark: ({ count: _, ...round }) => this.setPacks(togglePack(this.bcPacks, { kind: 'round', round })),
+        names: g => {
+          const k = packKey({ kind: 'round', round: g })
+          if (!this.namesOpen.delete(k)) this.namesOpen.add(k)
+          this.paintRound(l.seq)
         },
+        chase: () => this.chase(l.seq),
         close: () => { void this.ask('round', { seq: l.seq, close: true }).catch(() => undefined) },
       })
     }
@@ -3747,10 +3826,13 @@ export function createChannelViews(host: ChannelHost) {
       if (roll) roll.replaceWith(this.quickEl(l))
     }
 
-    /** The boxes' marks follow the seals: every owner's row on screen is painted again (a gesture, never per line). */
+    /** The boxes' marks follow the packs: every owner's row on screen is painted again (a gesture, never per line). */
     private paintRounds(): void {
       for (const x of this.msgs.querySelectorAll<HTMLElement>('.bc-x')) this.paintRound(Number(x.dataset.seq))
     }
+
+    /** A group of this message is one of the target's packs: its round is read even with the message off screen. */
+    private inTarget(seq: number): boolean { return this.bcPacks.rounds.some(p => p.seq === seq) }
 
     /** The daemon's `round` (counters only): painted at once; the targets are read again only while the pane is seen. */
     onRound(ev: RoundEvent): void {
@@ -3762,12 +3844,12 @@ export function createChannelViews(host: ChannelHost) {
       this.rounds.set(ev.seq, info)
       if (!this.visible()) return
       this.paintRound(ev.seq)
-      if (this.msgs.querySelector(`.bc-x[data-seq="${ev.seq}"]`)) this.readRound(ev.seq)
+      if (this.inTarget(ev.seq) || this.msgs.querySelector(`.bc-x[data-seq="${ev.seq}"]`)) this.readRound(ev.seq)
     }
 
     /** The pane came into view: the rounds that moved while it was hidden and are on screen are read again. */
     private readStaleRounds(): void {
-      for (const [seq, r] of this.rounds) if (r.stale && !r.failed && this.msgs.querySelector(`.bc-x[data-seq="${seq}"]`)) this.readRound(seq)
+      for (const [seq, r] of this.rounds) if (r.stale && !r.failed && (this.inTarget(seq) || this.msgs.querySelector(`.bc-x[data-seq="${seq}"]`))) this.readRound(seq)
     }
 
     /** Reads a round's head and its targets (pages of ROUND_PAGE_MAX); one read at a time per round, a later ask runs once after it. */
@@ -3796,7 +3878,7 @@ export function createChannelViews(host: ChannelHost) {
         if (this.disposed) return
         if (r.again) { r.again = false; this.readRound(seq); return }
         this.paintRound(seq)
-        if (this.bcSeals.some(s => s.kind === 'pack' && s.seq === seq)) this.paintTarget()
+        if (this.inTarget(seq)) this.paintTarget()
       })()
     }
 

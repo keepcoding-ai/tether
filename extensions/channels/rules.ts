@@ -1163,9 +1163,16 @@ export type TargetState = 'live' | 'suspended' | 'asleep'
 export const TARGET_STATES: readonly TargetState[] = ['live', 'suspended', 'asleep']
 
 /**
- * Whom one owner's message (or poll) of a broadcast reaches. The kinds combine as AND, the entries of one kind as OR; no kind
- * at all is every agent. `from`: the agents of an earlier round of the same channel: a poll's voters of `options`, and/or who
- * replied (`replied`) or did not (`notReplied`); none of the three is every target of that round.
+ * The agents of one earlier round of the same channel. The parts add up: a poll's voters of `options`, who replied (`replied`),
+ * who did not (`notReplied`), who the message reached (`received`: any state but `queued`). None of them is the round's whole target.
+ */
+export interface TargetFrom { seq: number; options?: number[]; replied?: boolean; notReplied?: boolean; received?: boolean }
+
+/**
+ * Whom one owner's message (or poll) of a broadcast reaches: ((desks AND states AND names AND from) OR plus) minus except. The
+ * entries of one kind add up. With `states` absent the default never wakes a hibernated agent nobody named: `names` reads no
+ * state, `from` without `names` is live and suspended, anything else is live. A target with `plus` and no filter is exactly
+ * those. The line stores the default written in; an old line whose spec is `{}` went to every agent.
  */
 export interface BroadcastTarget {
   /** Desk ids or names. */
@@ -1173,7 +1180,12 @@ export interface BroadcastTarget {
   states?: TargetState[]
   /** Agent ids or pane names. */
   names?: string[]
-  from?: { seq: number; options?: number[]; replied?: boolean; notReplied?: boolean }
+  /** Earlier rounds; several add up. */
+  from?: TargetFrom | TargetFrom[]
+  /** Agent ids or pane names left out, whatever brought them in (wins over `plus`). */
+  except?: string[]
+  /** Agent ids or pane names added to what the filters reach. */
+  plus?: string[]
 }
 
 /** `Line.target`: the agent ids resolved once, at send time, and the filter they came from (absent on a round's summary). */
