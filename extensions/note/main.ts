@@ -112,7 +112,7 @@ export function activate(main: TetherMain): IDisposable[] {
       if (!list.includes(repoRoot)) main.state.update('gitignoreDeclined', [...list, repoRoot])
     }),
     ipc.handle('openInBrowser', path => openHtmlInBrowser(path)),
-    ipc.handle('htmlOpen', (partition, path) => htmlPreviews.open(partition, path)),
+    ipc.handle('htmlOpen', (partition, path, fragment) => htmlPreviews.open(partition, path, fragment)),
     ipc.on('htmlClose', partition => htmlPreviews.close(partition)),
     // Every app window's webviews become isolated previews (nothing else may be a webview).
     main.webviews.guard(host => guardHtmlPreviews(host, htmlPreviews)),

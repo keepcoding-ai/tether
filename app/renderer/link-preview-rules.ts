@@ -18,7 +18,7 @@ import type { QuickSize } from './quick-card-rules.ts'
 
 export type LinkPreview =
   | { kind: 'pane'; paneId: string }
-  | { kind: 'file'; path: string; position?: LineColumn }
+  | { kind: 'file'; path: string; position?: LineColumn; fragment?: string }
   /** `seq`: the speech the card shows (a speech link); absent, the channel where it was. */
   | { kind: 'channel'; channelId: string; seq?: number }
   | { kind: 'url'; url: string }
@@ -47,7 +47,7 @@ export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): Link
       return facts.channels ? { kind: 'channel', channelId: target.channel, seq: target.seq } : undefined
     case 'file':
       if (target.isDirectory) return undefined
-      return { kind: 'file', path: target.path, ...(target.position ? { position: target.position } : {}) }
+      return { kind: 'file', path: target.path, ...(target.position ? { position: target.position } : {}), ...(target.fragment ? { fragment: target.fragment } : {}) }
     case 'channel':
       return facts.channels ? { kind: 'channel', channelId: target.id } : undefined
     case 'external':
