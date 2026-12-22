@@ -1,32 +1,28 @@
 // The agent's settings by the box (a conversation of two whose source has `controls`: the Direto): one discreet pill that sums
-// them up in a line ("Opus 5.5 · alto · automático · ⚡") and, on a click, a card anchored to it, opening upward, with every
-// setting the agent declares, in the declared order. A choice with few short options is a segmented row, any other a list
-// with ✓ on the current one (`layoutOf`); a toggle is a row with a switch. The card stays open while the person changes
-// several things and closes on a click outside it or Esc. The values are the agent's: read when the pill is made, after each
-// change (and again a moment later: what the agent shows lags), and when lines arrive (at most once per READ_EVERY). An
-// agent that declares nothing draws nothing.
+// them up in a line ("Opus 5.5 · alto · automático · ⚡") and, on a click, a card anchored to it, opening upward. Each choice
+// the agent declares is a tab, in the declared order, its name over the value that holds; the open tab's options are a list
+// with ✓ on the current one. The toggles are switches under the list, whatever tab is open; a single choice has no tab bar.
+// The card opens on the tab last opened in this view. All the panels are stacked in one cell and only the open one is seen,
+// so the card has the height of the tallest and the tabs do not move under the mouse. The card stays open while the person
+// changes several things and closes on a click outside it or Esc. The values are the agent's: read when the pill is made,
+// after each change (and again a moment later: what the agent shows lags), and when lines arrive (at most once per
+// READ_EVERY). An agent that declares nothing draws nothing.
 //
-// Colors are declared, never named here: an option's `tone` (`strong`, `max`) colors the word in the pill and the current
-// segment in the card; a toggle's `mark` is its sign in the pill while it is on.
+// What an option looks like is declared, never named here: its `tone` (`strong`, `max`) colors the word in the pill and the
+// label in the list (`warn` colors only its icon: an alert), `description` is the line under the label, `icon` or `level`
+// (dots out of the highest level of the control) goes before it. A toggle's `mark` is its sign in the pill while it is on,
+// and its `icon` the one beside its switch.
 //
 // Cost: one pill per conversation on screen; the card is drawn only while open, and its outside-click listener on the
 // document lives only while it is open. No timer while nothing asked for one, and a timer that fires out of sight only marks
 // the pill stale (the pointer over it, or the next line in sight, reads again). Every timer and listener goes with `dispose`.
 import type { PairControl, PairControlResult, PairControls } from './pair.ts'
 import { CONTROLS_TEXT as T } from './texts.ts'
+import { glyph, type GlyphName } from './glyphs.ts'
 
 /** The least time between two reads moved by new lines, and the late read after a change (the agent's own screen lags). */
 export const READ_EVERY = 2000
 export const READ_LATE = 1500
-
-/**
- * A choice reads as a segmented row when it has at most SEGMENT_MAX options and every label has at most SEGMENT_LABEL_MAX
- * characters ("Muito alto" fits); else as a list of rows. A toggle is always a row with a switch.
- */
-export const SEGMENT_MAX = 5
-export const SEGMENT_LABEL_MAX = 10
-
-export type ControlLayout = 'segmented' | 'list' | 'toggle'
 
 export interface ControlsClock {
   now(): number
@@ -83,13 +79,6 @@ const realClock: ControlsClock = {
   clear: h => { clearTimeout(h as ReturnType<typeof setTimeout>) },
 }
 
-/** How a choice is drawn in the card (see SEGMENT_MAX). */
-export function layoutOf(c: PairControl): ControlLayout {
-  if (c.kind === 'toggle') return 'toggle'
-  const options = c.options ?? []
-  return options.length <= SEGMENT_MAX && options.every(o => o.label.length <= SEGMENT_LABEL_MAX) ? 'segmented' : 'list'
-}
-
 /** One word of the pill: its text and, when the value weighs, its tone. */
 export interface PillPart { id: string; text: string; tone?: 'strong' | 'max' }
 
@@ -112,7 +101,7 @@ export function pillParts(controls: readonly PairControl[]): PillPart[] {
     out.push({
       id: c.id,
       text: named === undefined ? T.unknown(c.label) : first ? named : named.toLowerCase(),
-      ...(option?.tone ? { tone: option.tone } : {}),
+      ...(option?.tone && option.tone !== 'warn' ? { tone: option.tone } : {}),
     })
     first = false
   }
@@ -138,7 +127,16 @@ const btn = (className: string, text?: string): HTMLButtonElement => {
   b.type = 'button'
   return b
 }
-const toneClass = (tone: 'strong' | 'max' | undefined): string => (tone ? ` tone-${tone}` : '')
+const toneClass = (tone: 'strong' | 'max' | 'warn' | undefined): string => (tone ? ` tone-${tone}` : '')
+
+/** Numbers the strips of this window: the ids that tie a tab to its panel are unique across panes. */
+let strips = 0
+
+/** The value a tab says under its name: the option's own label (short), else how the agent names it; a dash when not known. */
+function tabValue(c: PairControl): string {
+  if (typeof c.value !== 'string' || c.value === '') return '—'
+  return c.options?.find(o => o.value === c.value)?.label ?? c.display ?? c.value
+}
 
 export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
   const clock = deps.clock ?? realClock
@@ -166,6 +164,13 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
   let lateTimer: unknown
   let pillSig = ''
   let cardSig = ''
+  const uid = `ch-ctl-${++strips}`
+  /** The tab open now, or last: the card opens on it again. */
+  let tab: string | undefined
+  /** The panels drawn, by control: a redraw keeps where each list was scrolled to. */
+  let panels = new Map<string, HTMLElement>()
+  const choices = (): PairControl[] => controls.filter(c => c.kind === 'choice')
+  const openTab = (): string | undefined => { const all = choices(); return (all.find(c => c.id === tab) ?? all[0])?.id }
   /** The card's buttons by `<control>:<value>` (a toggle: its id), drawn again with the card: the focus follows them. */
   let keyed = new Map<string, HTMLButtonElement>()
   let keyOf = new Map<HTMLElement, string>()
@@ -196,66 +201,145 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     pill.setAttribute('aria-expanded', String(open))
     card.hidden = !open
     if (!open) { if (cardSig !== '') { cardSig = ''; card.replaceChildren() } return }
-    const nextCard = JSON.stringify([controls, [...busy], refusal])
+    const nextCard = JSON.stringify([controls, [...busy], refusal, openTab()])
     if (nextCard === cardSig) return
     cardSig = nextCard
     // The focus inside the card stays on the same option across a redraw.
     const had = keyOf.get(document.activeElement as HTMLElement)
+    const scrolled = [...panels].map(([id, p]) => [id, p.scrollTop] as const)
     keyed = new Map()
+    panels = new Map()
     card.replaceChildren(...cardBody())
+    for (const [id, top] of scrolled) { const p = panels.get(id); if (p && top) p.scrollTop = top }
     keyOf = new Map([...keyed].map(([k, b]) => [b, k]))
     if (had !== undefined) refocus(keyed.get(had))
   }
 
   const cardBody = (): HTMLElement[] => {
     const out: HTMLElement[] = []
-    let prev: ControlLayout | undefined
-    for (const c of controls) {
-      const layout = layoutOf(c)
-      if (prev !== undefined && !(prev === 'toggle' && layout === 'toggle')) out.push(el('div', 'ch-ctl-line'))
-      prev = layout
-      const working = busy.has(c.id)
-      if (layout === 'toggle') { out.push(toggleRow(c, working)); continue }
-      out.push(el('div', 'ch-ctl-h', c.label))
-      const group = el('div', layout === 'segmented' ? 'ch-ctl-seg' : 'ch-ctl-list')
-      group.setAttribute('role', 'radiogroup')
-      group.setAttribute('aria-label', c.label)
-      group.dataset.control = c.id
-      if (working) { group.classList.add('busy'); group.setAttribute('aria-busy', 'true'); group.title = T.busy }
-      for (const o of c.options ?? []) {
-        const on = o.value === c.value
-        const b = btn(layout === 'segmented' ? `ch-ctl-opt${on ? ' on' : ''}${toneClass(o.tone)}` : `ch-ctl-row${on ? ' on' : ''}`)
-        b.setAttribute('role', 'radio')
-        b.setAttribute('aria-checked', String(on))
-        b.dataset.control = c.id
-        b.dataset.value = o.value
-        keyed.set(`${c.id}:${o.value}`, b)
-        b.disabled = working
-        if (layout === 'segmented') b.textContent = o.label
-        else b.append(el('span', 'ch-ctl-lab', o.label), el('span', 'ch-ctl-k', on ? '✓' : ''))
-        b.addEventListener('click', ev => { if (!on) { pointerPick = (ev as MouseEvent).detail > 0; void set(c, o.value, `${c.id}:${o.value}`) } })
-        group.append(b)
+    const all = choices()
+    const current = openTab()
+    const tabbed = all.length > 1
+    if (tabbed) out.push(tabBar(all, current!))
+    if (all.length > 0) {
+      const stack = el('div', 'ch-ctl-panels')
+      for (const c of all) {
+        const panel = el('div', `ch-ctl-panel${c.id === current ? '' : ' off'}`)
+        if (tabbed) {
+          panel.id = `${uid}-panel-${c.id}`
+          panel.setAttribute('role', 'tabpanel')
+          panel.setAttribute('aria-labelledby', `${uid}-tab-${c.id}`)
+        }
+        panel.dataset.panel = c.id
+        panel.append(optionList(c))
+        panels.set(c.id, panel)
+        stack.append(panel)
       }
-      out.push(group)
+      out.push(stack)
     }
     if (refusal) {
       const err = el('div', 'ch-ctl-err', refusal)
       err.setAttribute('role', 'alert')
-      out.push(el('div', 'ch-ctl-line'), err)
+      out.push(err)
+    }
+    const toggles = controls.filter(c => c.kind === 'toggle')
+    if (toggles.length > 0) {
+      const foot = el('div', 'ch-ctl-foot')
+      for (const c of toggles) foot.append(toggleRow(c, busy.has(c.id)))
+      out.push(foot)
     }
     return out
   }
 
+  /** One tab per choice, one Tab stop among them: the arrows, Home and End open the next one and take the focus there. */
+  const tabBar = (all: PairControl[], current: string): HTMLElement => {
+    const bar = el('div', 'ch-ctl-tabs')
+    bar.setAttribute('role', 'tablist')
+    bar.setAttribute('aria-label', T.strip)
+    all.forEach((c, i) => {
+      const on = c.id === current
+      const b = btn('ch-ctl-tab')
+      b.id = `${uid}-tab-${c.id}`
+      b.setAttribute('role', 'tab')
+      b.setAttribute('aria-selected', String(on))
+      b.setAttribute('aria-controls', `${uid}-panel-${c.id}`)
+      b.setAttribute('tabindex', on ? '0' : '-1')
+      b.dataset.tab = c.id
+      const value = tabValue(c)
+      b.title = `${c.label}: ${value}`
+      b.append(el('span', 'ch-ctl-tab-name', c.label), el('span', 'ch-ctl-tab-now', value))
+      keyed.set(`tab:${c.id}`, b)
+      b.addEventListener('click', ev => { pointerPick = (ev as MouseEvent).detail > 0; showTab(c.id) })
+      b.addEventListener('keydown', ev => {
+        const k = ev as KeyboardEvent
+        const to = k.key === 'ArrowRight' ? (i + 1) % all.length : k.key === 'ArrowLeft' ? (i + all.length - 1) % all.length
+          : k.key === 'Home' ? 0 : k.key === 'End' ? all.length - 1 : undefined
+        if (to === undefined) return
+        k.preventDefault()
+        k.stopPropagation()
+        pointerPick = false
+        showTab(all[to]!.id)
+      })
+      bar.append(b)
+    })
+    return bar
+  }
+
+  const showTab = (id: string): void => {
+    tab = id
+    paint()
+    refocus(keyed.get(`tab:${id}`))
+  }
+
+  const optionList = (c: PairControl): HTMLElement => {
+    const working = busy.has(c.id)
+    const options = c.options ?? []
+    const levels = Math.max(0, ...options.map(o => o.level ?? 0))
+    const icons = options.some(o => o.icon)
+    const group = el('div', `ch-ctl-list${levels ? ' lead-meter' : icons ? ' lead-icon' : ''}`)
+    group.setAttribute('role', 'radiogroup')
+    group.setAttribute('aria-label', c.label)
+    group.dataset.control = c.id
+    if (working) { group.classList.add('busy'); group.setAttribute('aria-busy', 'true'); group.title = T.busy }
+    for (const o of options) {
+      const on = o.value === c.value
+      const b = btn(`ch-ctl-row${on ? ' on' : ''}${toneClass(o.tone)}`)
+      b.setAttribute('role', 'radio')
+      b.setAttribute('aria-checked', String(on))
+      b.dataset.control = c.id
+      b.dataset.value = o.value
+      keyed.set(`${c.id}:${o.value}`, b)
+      b.disabled = working
+      if (levels || icons) {
+        const lead = el('span', 'ch-ctl-lead')
+        lead.setAttribute('aria-hidden', 'true')
+        if (levels) for (let n = 1; n <= levels; n++) lead.append(el('span', `ch-ctl-dot${n <= (o.level ?? 0) ? ' on' : ''}`))
+        else if (o.icon) lead.append(glyph(o.icon as GlyphName))
+        b.append(lead)
+      }
+      const text = el('span', 'ch-ctl-text')
+      text.append(el('span', 'ch-ctl-lab', o.label))
+      if (o.description) text.append(el('span', 'ch-ctl-desc', o.description))
+      b.append(text, el('span', 'ch-ctl-k', on ? '✓' : ''))
+      b.addEventListener('click', ev => { if (!on) { pointerPick = (ev as MouseEvent).detail > 0; void set(c, o.value, `${c.id}:${o.value}`) } })
+      group.append(b)
+    }
+    return group
+  }
+
   const toggleRow = (c: PairControl, working: boolean): HTMLButtonElement => {
     const on = c.value === true
-    const b = btn('ch-ctl-row ch-ctl-tog')
+    const b = btn('ch-ctl-tog')
     b.setAttribute('role', 'switch')
     b.setAttribute('aria-checked', String(on))
     b.dataset.control = c.id
     keyed.set(c.id, b)
     b.title = working ? T.busy : T.toggleTip(c.label, on)
     if (working) { b.classList.add('busy'); b.setAttribute('aria-busy', 'true'); b.disabled = true }
-    b.append(el('span', 'ch-ctl-lab', c.mark ? `${c.mark} ${c.label}` : c.label), el('span', `ch-ctl-sw${on ? ' on' : ''}`))
+    const name = el('span', 'ch-ctl-tog-name')
+    if (c.icon) name.append(glyph(c.icon as GlyphName))
+    name.append(el('span', 'ch-ctl-lab', !c.icon && c.mark ? `${c.mark} ${c.label}` : c.label))
+    b.append(name, el('span', `ch-ctl-sw${on ? ' on' : ''}`))
     b.addEventListener('click', ev => { pointerPick = (ev as MouseEvent).detail > 0; void set(c, !on, c.id) })
     return b
   }
@@ -267,10 +351,19 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     doc.addEventListener('pointerdown', outside, true)
     doc.addEventListener('keydown', onKey, true)
     paint()
-    // The focus goes into the card: on the first setting's current value (else its first button), for Tab and Esc.
-    const buttons = [...keyed.values()].filter(b => !b.disabled)
+    fitCard()
+    // The focus goes into the card: on the current value of the open tab (else its first button), for Tab and Esc.
+    const first = openTab()
+    const buttons = [...keyed.values()].filter(b => !b.disabled && b.dataset.control === first)
     ;(buttons.find(b => b.getAttribute('aria-checked') === 'true') ?? buttons[0])?.focus()
     if (stale) void read()
+  }
+  /** The card never grows past the pane's top (the pane clips): in a short pane its lists scroll. */
+  const fitCard = (): void => {
+    const pane = element.closest('.ch-pane')
+    if (!pane) return
+    const room = pill.getBoundingClientRect().top - pane.getBoundingClientRect().top - 10
+    if (room > 0) card.style.maxHeight = `${Math.round(room)}px`
   }
   /** Closes the card; `focusPill` gives the focus back to the pill (Esc), a click outside leaves it where it went. */
   const close = (focusPill: boolean): void => {
@@ -306,7 +399,8 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     // The clicked button was disabled while it applied and lost the focus: it comes back so the keyboard goes on.
     if (open) {
       const a = document.activeElement
-      if (!a || a === document.body || element.contains(a)) { const b = keyed.get(key); if (b && !b.disabled) refocus(b) }
+      // With another tab opened meanwhile the option is out of sight: the focus stays where the person took it.
+      if (!a || a === document.body || element.contains(a)) { const b = keyed.get(key); if (b && !b.disabled && c.id === openTab()) refocus(b) }
     }
     readNowAndLater()
   }

@@ -55,14 +55,17 @@ export type PairKeys = { key: string } | { text: string }
  * One of the agent's settings the person changes from the conversation (its model, effort, mode, fast mode), as the agent
  * declares it (the daemon's `direct.controls`): a choice among `options`, or a toggle. `value`: what holds now (absent: not
  * known); `display`: how the value reads when the option's own label would not say it ("Opus 5.5"). An option's `tone`
- * colors it (`strong` green, `max` red); a toggle's `mark` is its sign in the summary while it is on ("⚡").
+ * colors it (`strong` green, `max` red; `warn` marks an alert: its icon turns yellow), `description` is the line under its
+ * label, `icon` (a name of the app's icons) or `level` (1..n, drawn as filled dots out of the highest one) goes before it. A
+ * toggle's `mark` is its sign in the summary while it is on ("⚡"), its `icon` the one beside its switch.
  */
 export interface PairControl {
   id: string
   label: string
   kind: 'choice' | 'toggle'
-  options?: Array<{ value: string; label: string; tone?: 'strong' | 'max' }>
+  options?: Array<{ value: string; label: string; tone?: 'strong' | 'max' | 'warn'; description?: string; icon?: string; level?: number }>
   mark?: string
+  icon?: string
   value?: string | boolean
   display?: string
 }

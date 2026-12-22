@@ -13,37 +13,38 @@
 // the person like a question). Silence is `unconfirmed`.
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ConductError, type AgentControl, type AgentControls, type ConductorContext, type ControlOutcome, type ControlReading, type Proven, type ScreenText } from '../for-agents/conductor-api.ts'
+import { ConductError, type AgentControl, type AgentControls, type ConductorContext, type ControlOption, type ControlOutcome, type ControlReading, type Proven, type ScreenText } from '../for-agents/conductor-api.ts'
 import { footerRows, modeOfFooter, panelOf, readClaudeText, type ClaudeMode, type ClaudePanel, type Seen } from './screen.ts'
 
 export const MODEL_OPTIONS = [
-  { value: 'opus', label: 'Opus', tone: 'strong' },
-  { value: 'sonnet', label: 'Sonnet' },
-  { value: 'haiku', label: 'Haiku' },
-  { value: 'fable', label: 'Fable', tone: 'max' },
+  { value: 'opus', label: 'Opus', tone: 'strong', description: 'Para trabalho complexo e o do dia a dia' },
+  { value: 'sonnet', label: 'Sonnet', description: 'O mais eficiente para tarefas simples' },
+  { value: 'haiku', label: 'Haiku', description: 'O mais rápido, para respostas curtas' },
+  { value: 'fable', label: 'Fable', tone: 'max', description: 'Para os desafios mais difíceis' },
 ] as const
 
+// No tone: color is for alerts, and effort is only how much the model thinks.
 export const EFFORT_OPTIONS = [
-  { value: 'low', label: 'Baixo' },
-  { value: 'medium', label: 'Médio' },
-  { value: 'high', label: 'Alto', tone: 'strong' },
-  { value: 'xhigh', label: 'Muito alto', tone: 'strong' },
-  { value: 'max', label: 'Máximo', tone: 'max' },
+  { value: 'low', label: 'Baixo', level: 1, description: 'Responde logo, pensa pouco' },
+  { value: 'medium', label: 'Médio', level: 2, description: 'O equilíbrio de sempre' },
+  { value: 'high', label: 'Alto', level: 3, description: 'Pensa mais antes de agir' },
+  { value: 'xhigh', label: 'Muito alto', level: 4, description: 'Para problemas difíceis' },
+  { value: 'max', label: 'Máximo', level: 5, description: 'Tudo o que ele tem; mais lento e caro' },
 ] as const
 
-export const MODE_OPTIONS: readonly { value: ClaudeMode; label: string }[] = [
-  { value: 'default', label: 'Perguntar' },
-  { value: 'acceptEdits', label: 'Aceitar edições' },
-  { value: 'plan', label: 'Planejar' },
-  { value: 'auto', label: 'Automático' },
-  { value: 'bypassPermissions', label: 'Sem permissões' },
+export const MODE_OPTIONS: readonly (ControlOption & { value: ClaudeMode })[] = [
+  { value: 'default', label: 'Perguntar', icon: 'shield-warning', description: 'Pede licença antes de mexer em arquivos ou rodar comandos' },
+  { value: 'acceptEdits', label: 'Aceitar edições', icon: 'pencil-simple', description: 'Edita arquivos sem perguntar; comandos ainda pedem licença' },
+  { value: 'plan', label: 'Planejar', icon: 'clipboard-text', description: 'Só lê e planeja; não muda nada até você aprovar' },
+  { value: 'auto', label: 'Automático', icon: 'arrows-clockwise', description: 'Decide sozinho o que é seguro e pergunta só o arriscado' },
+  { value: 'bypassPermissions', label: 'Sem permissões', icon: 'warning', tone: 'warn', description: 'Faz tudo sem perguntar' },
 ]
 
 export const CLAUDE_CONTROLS: readonly AgentControl[] = [
   { id: 'model', label: 'Modelo', kind: 'choice', options: MODEL_OPTIONS },
   { id: 'effort', label: 'Esforço', kind: 'choice', options: EFFORT_OPTIONS },
   { id: 'mode', label: 'Modo', kind: 'choice', options: MODE_OPTIONS },
-  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡' },
+  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', icon: 'lightning' },
 ]
 
 /** The model alias whose name the model's id or display name contains (case-insensitive); undefined when none does. */

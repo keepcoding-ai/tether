@@ -139,10 +139,14 @@ export interface LastAnswer { text: string; at: string; source: string; turn?: s
  * An option's `tone` says how much it weighs, and the chat colors it: `strong` (a heavier model, a higher effort) or `max`
  * (the heaviest). A toggle's `mark` is the short sign the chat's summary shows while it is on ("⚡"); without one, its label.
  */
-export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly ControlOption[]; mark?: string }
+export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly ControlOption[]; mark?: string; icon?: string }
 
-/** One value of a choice: what goes to the agent (`value`), how it reads (`label`) and, when it weighs, its `tone`. */
-export interface ControlOption { value: string; label: string; tone?: 'strong' | 'max' }
+/**
+ * One value of a choice: what goes to the agent (`value`), how it reads (`label`) and, when it weighs, its `tone` (`warn`: an
+ * alert). Optional, for the card: the line under the label, an icon of the app (app/renderer/icons.ts) and the intensity
+ * (1..n, drawn as dots).
+ */
+export interface ControlOption { value: string; label: string; tone?: 'strong' | 'max' | 'warn'; description?: string; icon?: string; level?: number }
 
 /** A control as read now: `value` (an option's value, or a boolean for a toggle) and, when the agent names it better, `display` ("Opus 5.5"). */
 export interface ControlReading { value?: string | boolean; display?: string }

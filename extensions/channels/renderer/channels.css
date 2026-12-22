@@ -212,10 +212,11 @@
 /* The keys of a held speech's hint (Esc / Enter), drawn as keys. */
 .ch-say-hint kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
 /* The line under the box: the agent's settings (agent-controls.ts) at its left; hidden while the conversation has none. */
-.ch-say-foot { display: flex; align-items: center; min-width: 0; }
+/* The settings' card hangs from the foot, not from the pill: its width is bounded by the box's, however narrow the pane. */
+.ch-say-foot { position: relative; display: flex; align-items: center; min-width: 0; }
 .ch-say-foot[hidden], .ch-ctls[hidden] { display: none; }
 /* The pill: one discreet line that informs and does not bother; the card opens upward from it, at its left edge. */
-.ch-ctls { position: relative; display: inline-flex; min-width: 0; }
+.ch-ctls { display: inline-flex; min-width: 0; }
 .ch-ctl-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; min-width: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--fg-dim); font: 11.5px var(--ui); white-space: nowrap; overflow: hidden; cursor: pointer; }
 .ch-ctl-pill:hover, .ch-ctl-pill.open { background: var(--bg-hover); border-color: var(--border); }
 .ch-ctl-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -226,28 +227,49 @@
 .ch-ctl-w.tone-strong { color: var(--ok); }
 .ch-ctl-w.tone-max { color: var(--err); }
 /* The card: the app's menu look. */
-.ch-ctl-card { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; width: 300px; max-width: calc(100vw - 32px); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); box-shadow: var(--shadow); color: var(--fg); font: 12.5px var(--ui); }
+.ch-ctl-card { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; box-sizing: border-box; width: min(380px, 100%); max-height: 70vh; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); overflow: hidden; color: var(--fg); font: 13px/1.4 var(--ui); }
 .ch-ctl-card[hidden] { display: none; }
-.ch-ctl-h { padding: 6px 8px 3px; font-size: 11px; color: var(--fg-dim); }
-.ch-ctl-line { height: 1px; margin: 5px 4px; background: var(--border); }
-.ch-ctl-seg { display: flex; margin: 2px 8px 4px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.ch-ctl-opt { flex: 1; min-width: 0; padding: 3px 0; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--fg-dim); font: 11.5px var(--ui); text-align: center; white-space: nowrap; cursor: pointer; }
-.ch-ctl-opt:first-child { border-left: 0; }
-.ch-ctl-opt:hover:not(:disabled) { background: var(--bg-hover); }
-.ch-ctl-opt.on { background: var(--bg-3); color: var(--fg); font-weight: 600; }
-.ch-ctl-opt.on.tone-strong { color: var(--ok); }
-.ch-ctl-opt.on.tone-max { color: var(--err); }
-.ch-ctl-opt:focus-visible, .ch-ctl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ch-ctl-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--fg); font: 12.5px var(--ui); text-align: left; cursor: pointer; }
+/* The tabs: each says its name over the value that holds; the open one is joined to the list under it (same background). */
+.ch-ctl-tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 8px 8px 0; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.ch-ctl-tab { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-bottom: -1px; padding: 8px 10px 11px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--fg); font: 13px var(--ui); text-align: left; cursor: pointer; }
+.ch-ctl-tab:hover { background: var(--bg-3); }
+.ch-ctl-tab-name { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-ctl-tab-now { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-ctl-tab[aria-selected="true"] { border-color: var(--border); background: var(--bg); }
+.ch-ctl-tab[aria-selected="true"] .ch-ctl-tab-name { color: var(--accent); }
+.ch-ctl-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+.ch-ctl-tab:focus-visible, .ch-ctl-row:focus-visible, .ch-ctl-tog:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The panels share one cell: the card has the height of the tallest, whichever is seen. */
+.ch-ctl-panels { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.ch-ctl-panel { grid-area: 1 / 1; min-height: 0; overflow-y: auto; }
+.ch-ctl-panel.off { visibility: hidden; }
+.ch-ctl-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+.ch-ctl-row { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg); font: 13px/1.4 var(--ui); text-align: left; cursor: pointer; }
 .ch-ctl-row:hover:not(:disabled) { background: var(--bg-hover); }
-.ch-ctl-lab { flex: 1; min-width: 0; }
-.ch-ctl-k { width: 14px; text-align: right; }
-.ch-ctl-seg.busy, .ch-ctl-list.busy, .ch-ctl-tog.busy { opacity: .55; cursor: progress; }
-.ch-ctl-sw { position: relative; flex: none; width: 30px; height: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); }
-.ch-ctl-sw::after { content: ""; position: absolute; top: 1px; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); }
-.ch-ctl-sw.on { background: var(--warn); }
-.ch-ctl-sw.on::after { left: 15px; background: var(--bg); }
-.ch-ctl-err { padding: 4px 8px; font-size: 11.5px; color: var(--err); }
+.ch-ctl-row.on { background: var(--bg-3); }
+.ch-ctl-lead { flex: none; display: flex; align-items: center; color: var(--fg-dim); }
+.lead-icon .ch-ctl-lead { justify-content: center; width: 26px; }
+.ch-ctl-lead svg.ph { width: 16px; height: 16px; }
+.ch-ctl-row.tone-warn .ch-ctl-lead { color: var(--warn); }
+.lead-meter .ch-ctl-lead { gap: 4px; }
+.ch-ctl-dot { box-sizing: border-box; width: 9px; height: 9px; border: 1px solid var(--border); border-radius: 50%; background: var(--bg-hover); }
+.ch-ctl-dot.on { border-color: var(--fg-dim); background: var(--fg-dim); }
+.ch-ctl-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.ch-ctl-row .ch-ctl-lab { font-weight: 600; }
+.ch-ctl-row.tone-strong .ch-ctl-lab { color: var(--ok); }
+.ch-ctl-row.tone-max .ch-ctl-lab { color: var(--err); }
+.ch-ctl-desc { font-size: 12px; color: var(--fg-dim); }
+.ch-ctl-k { flex: none; width: 14px; text-align: right; font-size: 14px; color: var(--accent); }
+.ch-ctl-foot { flex: none; border-top: 1px solid var(--border); background: var(--bg-2); }
+.ch-ctl-tog { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 10px 14px; border: 0; background: transparent; color: var(--fg); font: 13px var(--ui); text-align: left; cursor: pointer; }
+.ch-ctl-tog-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ch-ctl-tog-name svg.ph { width: 16px; height: 16px; color: var(--warn); }
+.ch-ctl-list.busy, .ch-ctl-tog.busy { opacity: .55; cursor: progress; }
+.ch-ctl-sw { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-hover); }
+.ch-ctl-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); }
+.ch-ctl-sw.on { background: color-mix(in srgb, var(--warn) 40%, var(--bg-hover)); }
+.ch-ctl-sw.on::after { left: 18px; background: var(--warn); }
+.ch-ctl-err { flex: none; padding: 6px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--err); }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }

@@ -69,6 +69,9 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
     pill: () => root.querySelector('.ch-ctl-pill')!,
     card: () => root.querySelector('.ch-ctl-card')!,
     option: (id: string, value: string) => root.querySelectorAll(`.ch-ctl-card [data-control="${id}"]`).find(b => b.dataset.value === value)!,
+    tabs: () => root.querySelectorAll('.ch-ctl-tab'),
+    /** The controls whose panel is seen. */
+    seen: () => root.querySelectorAll('.ch-ctl-panel').filter(p => !p.classList.contains('off')).map(p => p.dataset.panel),
     toggle: (id: string) => root.querySelector(`.ch-ctl-tog[data-control="${id}"]`)!,
   }
 }
@@ -105,16 +108,7 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.strip.snapshot().open, false, 'nothing to open')
   })
 
-  test('segmented when at most 5 options of at most 10 characters, else a list; a toggle is a switch', () => {
-    assert.equal(M.layoutOf(CLAUDE[0]!), 'segmented')
-    assert.equal(M.layoutOf(CLAUDE[1]!), 'segmented', '"Muito alto" fits')
-    assert.equal(M.layoutOf(CLAUDE[2]!), 'list', '"Aceitar edições" does not')
-    assert.equal(M.layoutOf(CLAUDE[3]!), 'toggle')
-    const six = { id: 'x', label: 'X', kind: 'choice', options: ['a', 'b', 'c', 'd', 'e', 'f'].map(v => ({ value: v, label: v })) } as PairControl
-    assert.equal(M.layoutOf(six), 'list', 'six options')
-  })
-
-  test('the card: every setting in the declared order, segmented or list, the current one marked and toned, the toggle last', async () => {
+  test('the card: a tab per choice in the declared order with its value, one panel seen, the toggle under them', async () => {
     const r = rig()
     await r.strip.read()
     assert.equal(r.card().hidden, true, 'closed at first')
@@ -123,9 +117,14 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.strip.snapshot().open, true)
     assert.equal(r.card().hidden, false)
     assert.equal(r.pill().getAttribute('aria-expanded'), 'true')
-    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-h').map(h => h.textContent), ['Modelo', 'Esforço', 'Modo'])
-    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-seg').map(g => g.dataset.control), ['model', 'effort'])
-    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-list').map(g => g.dataset.control), ['mode'])
+    assert.equal(r.card().querySelector('.ch-ctl-tabs')!.getAttribute('role'), 'tablist')
+    assert.deepEqual(r.tabs().map(t => [t.querySelector('.ch-ctl-tab-name')!.textContent, t.querySelector('.ch-ctl-tab-now')!.textContent]),
+      [['Modelo', 'Opus'], ['Esforço', 'Máximo'], ['Modo', 'Automático']])
+    assert.deepEqual(r.tabs().map(t => [t.getAttribute('role'), t.getAttribute('aria-selected'), t.getAttribute('tabindex')]),
+      [['tab', 'true', '0'], ['tab', 'false', '-1'], ['tab', 'false', '-1']])
+    assert.deepEqual(r.seen(), ['model'])
+    assert.deepEqual(r.card().querySelectorAll('.ch-ctl-list').map(g => [g.dataset.control, g.getAttribute('role')]),
+      [['model', 'radiogroup'], ['effort', 'radiogroup'], ['mode', 'radiogroup']])
     const max = r.option('effort', 'max')
     assert.ok(max.classList.contains('on') && max.classList.contains('tone-max'))
     assert.equal(max.getAttribute('aria-checked'), 'true')
@@ -136,17 +135,70 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(page.activeElement, r.option('model', 'opus'), 'the focus goes into the card, on the current model')
   })
 
+  test('tabs: a click or the arrows, Home and End open one; the card opens again on the last', async () => {
+    const r = rig()
+    await r.strip.read()
+    r.pill().click()
+    r.tabs()[1]!.click()
+    assert.deepEqual(r.seen(), ['effort'])
+    assert.equal(page.activeElement, r.tabs()[1])
+    const press = (i: number, key: string): void => { r.tabs()[i]!.fire('keydown', { key, preventDefault() {}, stopPropagation() {} }) }
+    press(1, 'ArrowRight')
+    assert.deepEqual(r.seen(), ['mode'])
+    press(2, 'ArrowRight')
+    assert.deepEqual(r.seen(), ['model'], 'round the end')
+    press(0, 'ArrowLeft')
+    assert.deepEqual(r.seen(), ['mode'])
+    press(2, 'Home')
+    assert.deepEqual(r.seen(), ['model'])
+    press(0, 'End')
+    assert.equal(page.activeElement, r.tabs()[2])
+    r.pill().click()
+    r.pill().click()
+    assert.deepEqual(r.seen(), ['mode'])
+    assert.equal(page.activeElement, r.option('mode', 'auto'))
+  })
+
+  test('a single choice has no tab bar', async () => {
+    const r = rig({ controls: [CLAUDE[2]!, CLAUDE[3]!] })
+    await r.strip.read()
+    r.pill().click()
+    assert.equal(r.card().querySelector('.ch-ctl-tabs'), null)
+    assert.equal(r.card().querySelector('.ch-ctl-panel')!.getAttribute('role'), null)
+    assert.ok(r.toggle('fast'))
+  })
+
+  test('what an option declares is drawn: description, icon, dots out of the highest level; nothing declared, a plain list', async () => {
+    const r = rig({ controls: structuredClone(CLAUDE_CONTROLS) as PairControl[] })
+    await r.strip.read()
+    r.pill().click()
+    assert.equal(r.option('model', 'haiku').querySelector('.ch-ctl-desc')!.textContent, 'O mais rápido, para respostas curtas')
+    assert.equal(r.option('model', 'haiku').querySelector('.ch-ctl-lead'), null)
+    const high = r.option('effort', 'high')
+    assert.equal(high.querySelectorAll('.ch-ctl-dot').length, 5)
+    assert.equal(high.querySelectorAll('.ch-ctl-dot').filter(d => d.classList.contains('on')).length, 3)
+    assert.ok(r.option('mode', 'bypassPermissions').classList.contains('tone-warn'))
+    assert.equal(r.option('mode', 'plan').querySelector('.ch-ctl-lead')!.childElementCount, 1, 'its icon')
+    assert.equal(r.toggle('fast').textContent, 'Rápido', 'the icon takes the mark\'s place')
+    r.declare([{ id: 'x', label: 'X', kind: 'choice', options: [{ value: 'a', label: 'A' }] }])
+    await r.strip.read()
+    const plain = r.option('x', 'a')
+    assert.deepEqual([plain.querySelector('.ch-ctl-lead'), plain.querySelector('.ch-ctl-desc')], [null, null])
+    assert.equal(plain.textContent, 'A')
+  })
+
   test('a choice sets the one picked and the card stays open; the same one again sets nothing; reads now and a moment later', async () => {
     const r = rig()
     await r.strip.read()
     r.pill().click()
+    r.tabs()[1]!.click()
     r.option('effort', 'max').click()
     await r.settle()
     assert.deepEqual(r.sets, [], 'the current one: nothing')
     const before = r.reads
     r.option('effort', 'low').click()
     assert.deepEqual(r.strip.snapshot().busy, ['effort'], 'busy while it applies')
-    assert.equal(r.card().querySelector('.ch-ctl-seg[data-control="effort"]')!.classList.contains('busy'), true)
+    assert.equal(r.card().querySelector('.ch-ctl-list[data-control="effort"]')!.classList.contains('busy'), true)
     await r.settle()
     assert.deepEqual(r.sets, [['effort', 'low']])
     assert.equal(r.strip.snapshot().open, true, 'still open: several can be changed')
@@ -346,10 +398,16 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.reads, n)
   })
 
-  test('Claude declares the tones and the mark: opus and high/xhigh strong, fable and max max, fast by ⚡', () => {
+  test('Claude declares the tones and the mark: opus strong, fable max, bypass an alert, no tone in effort, fast by ⚡', () => {
     const tones = Object.fromEntries(CLAUDE_CONTROLS.filter(c => c.options).map(c => [c.id, Object.fromEntries(c.options!.filter(o => o.tone).map(o => [o.value, o.tone]))]))
-    assert.deepEqual(tones, { model: { opus: 'strong', fable: 'max' }, effort: { high: 'strong', xhigh: 'strong', max: 'max' }, mode: {} })
+    assert.deepEqual(tones, { model: { opus: 'strong', fable: 'max' }, effort: {}, mode: { bypassPermissions: 'warn' } })
     assert.equal(CLAUDE_CONTROLS.find(c => c.id === 'fast')!.mark, '⚡')
+    for (const c of CLAUDE_CONTROLS) for (const o of c.options ?? []) assert.ok(o.description, `${c.id} ${o.value}`)
+    assert.deepEqual(CLAUDE_CONTROLS.find(c => c.id === 'effort')!.options!.map(o => o.level), [1, 2, 3, 4, 5])
+  })
+
+  test('the alert tone stays out of the pill', () => {
+    assert.deepEqual(M.pillParts([{ ...CLAUDE_CONTROLS[2]!, value: 'bypassPermissions' } as PairControl]), [{ id: 'mode', text: 'Sem permissões' }])
   })
 })
 
