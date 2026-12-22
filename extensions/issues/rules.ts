@@ -5,7 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import type { PlanView } from './plan-walk.ts'
+import { milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
@@ -406,6 +406,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
+  const milestones = milestoneCounts(view)
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -420,6 +421,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     withYou: withYouOf(issue, doc), questions: open.length,
     delivered: count('delivered'), approved: count('approved'), deliverables: doc.deliverables.length - count('parked'),
     counts: { ...view.counts },
+    ...(milestones ? { milestones } : {}),
     ...(view.now ? { now: view.now.text } : {}),
     ...(open[0] ? { question: open[0].text } : {}),
     ...(delivery ? { delivery } : {}),
