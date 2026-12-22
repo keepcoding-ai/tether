@@ -3,7 +3,8 @@
 // Several at once make a carousel ‹ n/m ›, never a stack: questions first, then the notices that expire, then the ones that
 // never do. A notice's time runs only while it is the card in view and nobody holds it (pointer, focus, the expanded box),
 // so three 5 s notices arriving together take 5 s each, one after the other. A question never expires and can always be
-// declined. Pure (no DOM, no clock): the card feeds it the elapsed time and draws what it says.
+// declined, or (from the expanded box) answered with the person's own text: `replied`, which is neither a yes nor a refusal and
+// grants nothing. Pure (no DOM, no clock): the card feeds it the elapsed time and draws what it says.
 
 /** daemon → app: the open items of the agents (src/daemon/ask.ts); also the request a connecting app reads them with. */
 export const ASK_ITEMS_EVENT = 'ask:items'
@@ -12,6 +13,9 @@ export const ASK_ANSWER_REQUEST = 'ask:answer'
 
 /** A notice's life when its sender names none: the same 8 s the toast always had. */
 export const DEFAULT_NOTICE_MS = 8000
+
+/** The person's own text as the answer to a question: at most this long (what `person_ask` allows its own body). */
+export const ASK_REPLY_MAX = 2000
 
 export type AskKind = 'notice' | 'question'
 
@@ -65,8 +69,11 @@ export interface AskItem {
   ttlMs?: number | null
 }
 
-/** What became of an item. `expired` is a notice's only; `declined` is a question's ("Recusar"). */
-export type AskOutcomeKind = 'answered' | 'declined' | 'expired' | 'dismissed'
+/**
+ * What became of an item. `expired` is a notice's only; `declined` ("Recusar") and `replied` a question's. `replied`: she wrote
+ * `text` instead of choosing. It approves nothing and is not a plain refusal: only `answered` may grant.
+ */
+export type AskOutcomeKind = 'answered' | 'declined' | 'replied' | 'expired' | 'dismissed'
 
 export type AskValues = Record<string, string | boolean>
 
@@ -78,8 +85,10 @@ export interface AskAnswer {
   optionId?: string
   /** The button pressed (answered). */
   actionId?: string
-  /** The advanced fields the person changed (answered or declined). */
+  /** The advanced fields the person changed (answered, declined or replied). */
   values?: AskValues
+  /** What the person wrote (replied only): trimmed, never empty, at most {@link ASK_REPLY_MAX}. */
+  text?: string
 }
 
 /** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
@@ -218,18 +227,30 @@ export function changedValues(item: AskItem, values: AskValues): AskValues | und
 /** A question with options and no buttons: a click on an option is the answer (as ask_user does). */
 export const optionAnswers = (item: AskItem): boolean => item.kind === 'question' && !!item.options?.length && !item.actions?.length
 
+/** The person's text as it travels: LF line breaks, no control characters, trimmed; undefined when empty or over {@link ASK_REPLY_MAX}. */
+export function replyTextOf(raw: string | undefined): string | undefined {
+  const t = (raw ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim()
+  return t && t.length <= ASK_REPLY_MAX ? t : undefined
+}
+
 /**
- * The answer an item gets. `expired` belongs to a notice that expires, `declined` to a question; any other pairing is
- * refused (undefined). Answered carries the action and, for a question with options, the option chosen.
+ * The answer an item gets. `expired` belongs to a notice that expires, `declined` and `replied` to a question; any other
+ * pairing is refused (undefined). Answered carries the action and, for a question with options, the option chosen; replied
+ * carries the text and never an action or an option.
  */
 export function outcomeOf(
   item: AskItem,
   outcome: AskOutcomeKind,
-  pick: { actionId?: string | undefined; optionId?: string | undefined; values?: AskValues | undefined } = {},
+  pick: { actionId?: string | undefined; optionId?: string | undefined; values?: AskValues | undefined; text?: string | undefined } = {},
 ): AskAnswer | undefined {
   if (outcome === 'expired' && ttlOf(item) === null) return undefined
-  if (outcome === 'declined' && item.kind !== 'question') return undefined
+  if ((outcome === 'declined' || outcome === 'replied') && item.kind !== 'question') return undefined
   const answer: AskAnswer = { id: item.id, outcome }
+  if (outcome === 'replied') {
+    const text = replyTextOf(pick.text)
+    if (text === undefined) return undefined
+    answer.text = text
+  }
   if (outcome === 'answered') {
     if (pick.actionId !== undefined) {
       if (!item.actions?.some(a => a.id === pick.actionId)) return undefined
@@ -238,7 +259,7 @@ export function outcomeOf(
     if (pick.optionId !== undefined && item.options?.some(o => o.id === pick.optionId)) answer.optionId = pick.optionId
     if (answer.actionId === undefined && answer.optionId === undefined) return undefined
   }
-  if ((outcome === 'answered' || outcome === 'declined') && pick.values) {
+  if ((outcome === 'answered' || outcome === 'declined' || outcome === 'replied') && pick.values) {
     const changed = changedValues(item, pick.values)
     if (changed) answer.values = changed
   }

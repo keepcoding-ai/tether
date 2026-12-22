@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { DisposableStore, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import { ASK_ANSWER_REQUEST, ASK_ITEMS_EVENT, type AskItemsEvent } from '../../app/shared/ask-rules.ts'
+import { ASK_ANSWER_REQUEST, ASK_ITEMS_EVENT, ASK_REPLY_MAX, type AskItemsEvent } from '../../app/shared/ask-rules.ts'
 import { AskQueue, ASK_MAX_OPEN } from '../../src/daemon/ask.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { DeliveryMessage, ExtRequestHandler, VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/door/types.ts'
@@ -60,6 +60,37 @@ describe('ask queue', () => {
     const id = t.idOf(await t.call('person_ask', 's1', { title: 'Posso?', actions: [{ id: 'yes', label: 'Sim' }] }))
     await t.answer({ id, outcome: 'declined' })
     assert.match(t.delivered[0]!.msg.body, new RegExp(`${id}.*declined`))
+  })
+
+  test('replied: the text reaches the agent, as neither an approval nor a refusal, with no option or action', async () => {
+    const t = make()
+    const id = t.idOf(await t.call('person_ask', 's1', { title: 'Posso?', options: [{ id: 'a', label: 'A' }], actions: [{ id: 'yes', label: 'Sim' }] }))
+    await t.answer({ id, outcome: 'replied', text: ' Usa a janela.\r\nSem o mouse.\u001b ', actionId: 'yes', optionId: 'a' })
+    assert.equal(t.events.at(-1)!.items.length, 0, 'the request is closed')
+    const body = t.delivered[0]!.msg.body
+    assert.match(body, new RegExp(`${id}.*replied.*neither an approval nor a plain refusal.*nothing was granted`))
+    assert.ok(body.endsWith('\nUsa a janela.\nSem o mouse.'), body)
+    assert.doesNotMatch(body, /answered|declined|action yes|option a/)
+  })
+
+  test('replied is checked at the door: no text, too long a text or a notice is refused and the item stays open', async () => {
+    const t = make()
+    const id = t.idOf(await t.call('person_ask', 's1', { title: 'Posso?', actions: [{ id: 'yes', label: 'Sim' }] }))
+    for (const text of [undefined, 7, '  \n ', 'x'.repeat(ASK_REPLY_MAX + 1)]) await assert.rejects(async () => t.answer({ id, outcome: 'replied', text }), /replied needs a text/)
+    const n = t.idOf(await t.call('person_notify', 's1', { title: 'Pronto', actions: [{ id: 'open', label: 'Abrir' }] }))
+    await assert.rejects(async () => t.answer({ id: n, outcome: 'replied', text: 'oi' }), /does not fit/)
+    assert.equal(t.delivered.length, 0)
+    await t.answer({ id, outcome: 'replied', text: 'x'.repeat(ASK_REPLY_MAX) })
+    assert.equal(t.delivered.length, 1)
+  })
+
+  test('replied to an in-process question resolves with the text and delivers nothing', async () => {
+    const t = make()
+    const p = t.queue.ask('s1', { title: 'Posso?', actions: [{ id: 'yes', label: 'Sim' }] })
+    const id = t.queue.snapshot().items[0]!.id
+    await t.answer({ id, outcome: 'replied', text: 'agora não' })
+    assert.deepEqual(await p, { id, outcome: 'replied', text: 'agora não' })
+    assert.equal(t.delivered.length, 0)
   })
 
   test('a question needs options or actions', async () => {
