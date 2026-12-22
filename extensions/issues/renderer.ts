@@ -295,7 +295,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // A write of this window to the shared workflows: the map is old, and the names in sight (a tab's title) are read again. An issue event only marks it old.
   const wfWrites = client.onWorkflowsChanged(() => { names.invalidate(); if (wlive.size > 0) void names.refresh() })
   const wfSeen = client.onSeen(() => { names.invalidate() })
-  const chips = new WorkflowChips(names, pageEnv(), { open: (id) => { ui.links.follow({ kind: 'workflow', id }, { navigation: true }) } })
+  const chips = new WorkflowChips(names, pageEnv(), { open: (id) => { ui.links.follow({ kind: 'workflow', id }) } })
   const chipsHandle = ui.links.provideBits(chips)
   ui.test.expose('workflowPane', (id: string) => { const p = wlive.get(id); return p instanceof WorkflowPane ? p.snapshot() : undefined })
 
