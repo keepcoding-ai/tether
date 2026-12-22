@@ -179,6 +179,8 @@ export interface SlotState {
    */
   desk?: { id: string; name: string }
   inDrawer?: true
+  /** With `inDrawer`: which drawer (its id as the app's `deskOf` answers: `drawer`, `drawer-2`…). Absent: an older app's map, or no id known. */
+  drawer?: string
   noDesk?: true
   /** The desk the slot was born on (SlotMeta.originDesk), fixed for its life. Absent: not recorded (older slots are never backfilled). */
   originDesk?: { id: string; name: string }
@@ -247,6 +249,8 @@ export interface DeskMap {
   desks: DeskMapDesk[]
   /** The drawer, which is not a desk. */
   drawer: DeskMapPane[]
+  /** The four drawers with their ids (each is a desk of its own for the issues); `drawer` stays the first one's panes. Absent: an older app. */
+  drawers?: { id: string; panes: DeskMapPane[] }[]
   /** The desk on the app's screen (a queue desk or a system one); absent when the app did not say. */
   onScreen?: string
 }
@@ -382,6 +386,8 @@ export type Request =
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
   | { t: 'profiles-list'; id: number }
+  /** <home>/agents.json changed (the app derived, edited or removed an agent): read it now and register what it holds. */
+  | { t: 'agents-reload'; id: number }
   /** Create (no id) or edit (id) a profile. Reply: the saved `profile` and `warnings`; `invalid-profile` lists the errors. */
   | { t: 'profile-save'; id: number; profile: ProfileInput }
   /** Remove a profile; slots that use it keep their snapshot. */

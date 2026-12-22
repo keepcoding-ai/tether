@@ -205,6 +205,44 @@ describe('pairHost: the channel\'s view draws it', () => {
     pairs.dispose()
   })
 
+  test('the agent\'s settings are one pill under the box, at its left; its card sets them; a refusal goes to the box\'s error line; none without controls', async () => {
+    page.body.replaceChildren()
+    const pairs = createPairMount(place)
+    const sets: Array<[string, string | boolean]> = []
+    const src = fakeSource(PAGE)
+    ;(src as { controls?: PairSource['controls'] }).controls = {
+      read: async () => [{ id: 'model', label: 'Modelo', kind: 'choice', options: [{ value: 'opus', label: 'Opus', tone: 'strong' }, { value: 'sonnet', label: 'Sonnet' }], value: 'opus', display: 'Opus 5.5' }, { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', value: false }],
+      set: async (id, value) => { sets.push([id, value]); return { state: 'unsent' } },
+    }
+    const where = new FakeElement('div')
+    page.body.append(where)
+    const view = pairs.mount(where, src)
+    await tick(); await tick(); await tick()
+    const pane = view.element
+    const foot = pane.querySelector('.ch-say-foot')!
+    assert.ok(foot, 'the line under the box')
+    assert.equal(foot.hidden, false)
+    assert.ok(foot.firstElementChild?.classList.contains('ch-ctls'), 'the settings at its left')
+    assert.equal(foot.querySelector('.ch-say-keys'), null, 'no keys hint')
+    const pill = foot.querySelector('.ch-ctl-pill')!
+    assert.deepEqual(pill.querySelectorAll('.ch-ctl-w').map(w => w.textContent), ['Opus 5.5'])
+    pill.click()
+    assert.equal(foot.querySelector('.ch-ctl-card')!.hidden, false, 'the card opens')
+    foot.querySelector('.ch-ctl-tog[data-control="fast"]')!.click()
+    await tick(); await tick()
+    assert.deepEqual(sets, [['fast', true]])
+    const error = pane.querySelector('.ch-say-error')!
+    assert.equal(error.hidden, true, 'the card is open: the refusal is only in the card')
+    assert.equal(foot.querySelector('.ch-ctl-err')!.textContent, 'Rápido: não chegou ao agente.')
+    view.dispose()
+
+    const plain = pairs.mount(where, fakeSource(PAGE))
+    await tick(); await tick()
+    assert.equal(plain.element.querySelector('.ch-ctls'), null, 'a source without controls: no pill')
+    plain.dispose()
+    pairs.dispose()
+  })
+
   test('at most 150 lines while it reads the end: past it the oldest go, and the top brings the older page back', async () => {
     page.body.replaceChildren()
     const pairs = createPairMount(place)
@@ -242,5 +280,56 @@ describe('pairHost: the channel\'s view draws it', () => {
     assert.equal(Number(pane.querySelectorAll('.ch-msg')[0]!.dataset.seq), first - 50 * 1024, 'the older page comes back on top')
     view.dispose()
     pairs.dispose()
+  })
+
+  test("the conversation's own words in place of the channel's: loading, start, nothing yet, the failure and each speech's full time", async () => {
+    const words = {
+      loading: 'Carregando a conversa…', start: 'Início da conversa', empty: 'Nada ainda nesta conversa.',
+      failed: (m: string) => `Não foi possível abrir o Direto: ${m}`, when: (at: string) => `quando ${at}`,
+    }
+    const draw = async (src: Fake): Promise<{ pane: FakeElement; done(): void }> => {
+      page.body.replaceChildren()
+      const pairs = createPairMount(place)
+      const where = new FakeElement('div')
+      page.body.append(where)
+      const view = pairs.mount(where, src)
+      return { pane: view.element, done: () => { view.dispose(); pairs.dispose() } }
+    }
+    // Loading: the first page has not come.
+    let release!: () => void
+    const slow = Object.assign(fakeSource({ ...PAGE, more: false }), { words })
+    const newest = slow.newest
+    slow.newest = limit => new Promise<PairPage>(r => { release = () => { void newest(limit).then(r) } })
+    const a = await draw(slow)
+    await tick()
+    assert.equal(a.pane.querySelector('.ch-msgs .ch-empty')?.textContent, 'Carregando a conversa…')
+    release(); await tick(); await tick(); await tick()
+    // The start held: said above the first speech; every speech has its full time.
+    assert.equal(a.pane.querySelector('.ch-start')?.textContent, 'Início da conversa')
+    assert.equal(a.pane.querySelector('.ch-msgs')!.children.findIndex(e => e.classList.contains('ch-start')), 0, 'above the first speech')
+    for (const m of a.pane.querySelectorAll('.ch-msg')) assert.equal((m as unknown as { title?: string }).title, `quando ${AT}`)
+    a.done()
+    // More above: no start yet.
+    const b = await draw(Object.assign(fakeSource(PAGE), { words }))
+    await tick(); await tick()
+    assert.equal(b.pane.querySelector('.ch-start'), null, 'the start is not held yet')
+    b.done()
+    // Nothing said yet: one line, the conversation's.
+    const c = await draw(Object.assign(fakeSource({ lines: [], more: false }), { words }))
+    await tick(); await tick()
+    assert.equal(c.pane.querySelector('.ch-msgs .ch-empty')?.textContent, 'Nada ainda nesta conversa.')
+    c.done()
+    // The first page refused: the conversation's words with the reason.
+    const failing = Object.assign(fakeSource(PAGE), { words })
+    failing.newest = async () => { throw new Error('tetherd fora') }
+    const d = await draw(failing)
+    await tick(); await tick()
+    assert.match(d.pane.querySelector('.ch-msgs .ch-empty p.t')?.textContent ?? '', /^Não foi possível abrir o Direto: tetherd fora$/)
+    d.done()
+    // Without words: the channel's own.
+    const e = await draw(fakeSource({ lines: [], more: false }))
+    await tick(); await tick()
+    assert.match(e.pane.querySelector('.ch-msgs .ch-empty')?.textContent ?? '', /Ninguém falou ainda/)
+    e.done()
   })
 })

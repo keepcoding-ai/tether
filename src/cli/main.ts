@@ -25,7 +25,8 @@ import { cmdContext } from './context.ts'
 import { attach } from './attach.ts'
 import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncateStart } from './format.ts'
 import { ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
-import { agentChoices, agentRegistry } from '../agents/registry.ts'
+import { agentChoices, agentRegistry, registryMotors } from '../agents/registry.ts'
+import { shownProfiles } from '../core/motor-shown.ts'
 import { cmdPause } from './pause.ts'
 import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
@@ -37,6 +38,7 @@ import { cmdUsage } from './usage.ts'
 import { cmdTrace } from './trace.ts'
 import { contributedTraceSources } from '../agents/load.ts'
 import '../agents/load-sync.ts'
+import '../agents/derived-load-sync.ts'
 import { connectWithCause, context, lastActivity, resolveSlot, SlotNotFound, statesFromStore, tryConnect, type Context } from './slots.ts'
 
 export const USAGE = `uso: tether <comando> [opções]
@@ -627,13 +629,16 @@ function envLine(env: Record<string, string> | undefined): string {
 async function cmdProfiles(args: string[]): Promise<number> {
   const p = parseArgs(args, { flags: ['json'] })
   const ctx = context()
-  const { client, profiles, problem } = await loadProfiles(ctx)
+  const { client, profiles: all, problem } = await loadProfiles(ctx)
   client?.close()
   if (p.flags.has('json')) {
-    out(JSON.stringify(profiles, null, 2) + '\n')
+    out(JSON.stringify(all, null, 2) + '\n')
     return 0
   }
   if (problem) err(`atenção: ${problem}\n`)
+  // The table is the person's view: profiles of an agent whose extension is off stay in the file (and in --json), not here.
+  const profiles = shownProfiles(all, registryMotors())
+  const hidden = all.length - profiles.length
   if (profiles.length === 0) {
     out('nenhum perfil. Crie um com: tether profile add claude "Claude" --default\n')
     return 0
@@ -648,6 +653,7 @@ async function cmdProfiles(args: string[]): Promise<number> {
     truncateStart(x.cwd ?? '-', 32),
   ])
   out(table(['ID', 'NOME', 'AGENTE', 'PADRÃO', 'ARGS', 'ENV', 'PASTA'], rows))
+  if (hidden) out(`(${hidden} perfil(is) de agentes com a extensão desligada ficam guardados e não aparecem aqui; ligue a extensão nas Configurações)\n`)
   return 0
 }
 

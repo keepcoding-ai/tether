@@ -309,3 +309,81 @@ export function hasAll(screen: readonly string[], fragments: readonly string[]):
 
 /** The trust-folder dialog of a folder Claude has not met. */
 export const TRUST_DIALOG: readonly string[] = ['Quick safety check', 'Yes, I trust this folder', 'Enter to confirm']
+/** The trust dialog's row with the cursor on the answer that keeps Claude running. */
+export const TRUST_YES_SELECTED = /^\s*❯\s*Yes, I trust this folder/
+
+// ---- the permission mode in the footer ---------------------------------------------------------------------------------------
+// Under the prompt box's bottom rule Claude shows the mode that shift+tab cycles: `⏵⏵ auto mode on (shift+tab to cycle)`,
+// `⏵⏵ bypass permissions on · …`, `⏵⏵ accept edits on …`, `⏸ plan mode on …` (fixtures of 2.1.33x); the default mode shows
+// none of them.
+
+/** Claude Code's permission modes (its `--permission-mode` names). */
+export type ClaudeMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
+
+const MODE_ROW = /^\s*(?:⏵⏵|⏸)\s*(.+?)\s+on\b/i
+const MODE_NAMES: readonly [RegExp, ClaudeMode][] = [
+  [/^auto mode$/i, 'auto'],
+  [/^bypass permissions$/i, 'bypassPermissions'],
+  [/^accept edits$/i, 'acceptEdits'],
+  [/^plan mode$/i, 'plan'],
+]
+
+/**
+ * The mode the footer shows, or undefined when the screen does not show the footer (no box with both its rules, or the bottom
+ * rule is the last row) or names a mode not known here. A footer under the box with no mode row is the default mode.
+ */
+export function modeOfFooter(screen: readonly string[]): ClaudeMode | undefined {
+  const rules: number[] = []
+  screen.forEach((row, i) => { if (isTopRule(row) || CUT_RULE.test(row)) rules.push(i) })
+  if (rules.length < 2) return undefined
+  const bottom = rules[rules.length - 1]!
+  const footer = screen.slice(bottom + 1)
+  if (footer.length === 0) return undefined
+  for (const row of footer) {
+    const m = MODE_ROW.exec(row)
+    if (!m) continue
+    const hit = MODE_NAMES.find(([re]) => re.test(m[1]!.trim()))
+    return hit?.[1]
+  }
+  return 'default'
+}
+
+// ---- a panel over the box -----------------------------------------------------------------------------------------------------
+// A slash command may open a panel in place of the prompt box instead of doing its work: `/fast` without usage credits shows
+// `↯ Fast mode`, a line of explanation, `ℹ Fast mode requires usage credits · …` and `esc to cancel` on the last row, under a rule
+// of `▔` (2.1.352, 17/12). The panel is known by its footer (an `esc to …` that is not `esc to interrupt`, or `enter to …`) on
+// the last rows, with no prompt box under it; its lines are the rows from the rule above the footer down to it.
+
+const PANEL_FOOT = /\besc to (?:cancel|close|exit|go back|dismiss)\b|\benter to (?:select|confirm|continue)\b/i
+const PANEL_RULE = /^\s*[▔─━═]{10,}\s*$/
+/** A row of a notice inside a panel: what it says after its mark is the panel's reason. */
+const NOTICE = /^\s*[ℹ⚠✗✘×!]\uFE0F?\s+(\S.*)$/u
+/** The most rows a panel is read up from its footer when no rule bounds it. */
+const PANEL_ROWS = 12
+
+export interface ClaudePanel {
+  /** The panel's rows that say something, trimmed, the footer left out. */
+  lines: string[]
+  /** What it says first that matters: its notice (`ℹ …`) without the mark, else its first line with a letter, without its mark. */
+  says: string
+}
+
+/** The panel Claude shows in place of the prompt box (one row per screen row), or undefined when the screen shows none. */
+export function panelOf(rows: readonly string[]): ClaudePanel | undefined {
+  let last = rows.length - 1
+  while (last >= 0 && rows[last]!.trim() === '') last--
+  if (last < 0) return undefined
+  // The footer is the last row or the one above it (a hint may follow it).
+  let foot = -1
+  for (let i = last; i >= Math.max(0, last - 1); i--) if (PANEL_FOOT.test(rows[i]!)) { foot = i; break }
+  if (foot < 0) return undefined
+  // A prompt box under the footer is not a panel's: the footer belongs to something else.
+  if (rows.slice(foot + 1).some((r) => r.startsWith('❯'))) return undefined
+  let top = foot - 1
+  while (top >= 0 && foot - top <= PANEL_ROWS && !PANEL_RULE.test(rows[top]!)) top--
+  const lines = rows.slice(top + 1, foot).map((r) => r.trim()).filter((r) => r !== '' && !PANEL_RULE.test(r))
+  if (lines.some((r) => r.startsWith('❯') && !/^❯\s*\d+\./.test(r))) return undefined
+  const notice = lines.map((r) => NOTICE.exec(r)?.[1]).find((r) => r !== undefined)
+  const first = lines.find((r) => /\p{L}/u.test(r))?.replace(/^[^\p{L}\p{N}]+/u, '')
+  return { lines, says: (notice ?? first ?? '').trim() }
+}

@@ -15,14 +15,19 @@ export interface ProductExtensions {
 export const PRODUCT_EXTENSIONS: ProductExtensions = {
   builtin: ['pause', 'settings-screen', 'keybindings-screen', 'quick-actions', 'perf-screen', 'note', 'skills'],
   default: [
-    'claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul', 'hands', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
+    'claude', 'codex', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',
   ],
+  // Not here, so off until the person turns it on in Settings (extensions.enabled; a choice already written keeps winning): the
+  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'crush', 'aider', 'soul'), 'hands'
+  // (its program comes with the installer) and 'claude-soul' (needs an account and the hands; the client never sees it by default).
   companions: {
     'conductor-terminal': 'for-agents',
     'conductor-claude': 'for-agents',
     'conductor-codex': 'for-agents',
-    'conductor-hands': 'for-agents',
-    'conductor-soul': 'for-agents',
+    // Follows the hands itself (and still needs for-agents, its `requires`): no hands conductor while the hands is off.
+    'conductor-hands': 'hands',
+    // Follows the soul itself (and still needs for-agents, its `requires`): no soul conductor while the soul is off.
+    'conductor-soul': 'soul',
   },
 }

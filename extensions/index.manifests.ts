@@ -24,6 +24,11 @@ import { manifest as hermes } from './hermes/manifest.ts'
 import { manifest as omp } from './omp/manifest.ts'
 import { manifest as opencode } from './opencode/manifest.ts'
 import { manifest as openclaude } from './openclaude/manifest.ts'
+import { manifest as qwen } from './qwen/manifest.ts'
+import { manifest as grok } from './grok/manifest.ts'
+import { manifest as crush } from './crush/manifest.ts'
+import { manifest as aider } from './aider/manifest.ts'
+import { manifest as claudeSoul } from './claude-soul/manifest.ts'
 import { manifest as issues } from './issues/manifest.ts'
 import { manifest as boards } from './boards/manifest.ts'
 import { manifest as keybindingsScreen } from './keybindings-screen/manifest.ts'
@@ -67,6 +72,11 @@ export const manifests: readonly ExtensionManifest[] = [
   omp,
   opencode,
   openclaude,
+  qwen,
+  grok,
+  crush,
+  aider,
+  claudeSoul,
   issues,
   boards,
   keybindingsScreen,

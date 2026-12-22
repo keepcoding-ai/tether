@@ -1,0 +1,8 @@
+# The distributable that carries Node, for a machine without it: `npm run dist:node`. Everything else is electron-builder.yml;
+# app/dist-node (node.exe and its LICENSE, from scripts/fetch-node.mjs) lands in resources/node, where app/main/bundled-node.ts
+# looks for it.
+extends: electron-builder.yml
+artifactName: tether-${version}-${os}-${arch}-node.${ext}
+extraResources:
+  - from: app/dist-node
+    to: node

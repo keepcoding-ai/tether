@@ -61,6 +61,11 @@ export interface ProfilesRead {
 export interface ProfileLaunch {
   args: string[]
   env?: Record<string, string>
+  /**
+   * How many of `args`, from the first, are the agent's own (agents.json, withAgentLaunch): an adapter whose CLI takes args
+   * of its own after the command (Claude-like) puts them right after it; any other reads them as the first profile args.
+   */
+  lead?: number
 }
 
 export const UNSAFE_ARG = '--dangerously-skip-permissions'

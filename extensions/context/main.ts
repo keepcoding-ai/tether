@@ -6,13 +6,14 @@ import type { TetherMain } from '../../app/main/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ContextChannels } from './ipc.ts'
 import { ContextService } from './service.ts'
+import { agentRegistry } from '../../src/agents/registry.ts'
 
 export { manifest } from './manifest.ts'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 export function activate(main: TetherMain): IDisposable[] {
-  const service = new ContextService({ home: main.home, agentKind: slotId => main.agents.get(slotId)?.kind })
+  const service = new ContextService({ home: main.home, agentKind: slotId => main.agents.get(slotId)?.kind, derivedOf: kind => agentRegistry.get(kind)?.derived })
   const ipc = main.ipc<ContextChannels>()
   return [
     ipc.handle('snapshot', req => {

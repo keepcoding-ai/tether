@@ -152,6 +152,24 @@ describe('for-agents: the ownership in the daemon (X2)', () => {
     assert.equal(b.fa.store.deskOwnership('ma'), undefined)
   })
 
+  test('an agent gives an agent desk only to an agent it governs, never to itself, one per agent; givenBy names it', async () => {
+    const back = mapWith([A, p1, p2], [K, p3])
+    const base = mapWith([A, p1, K], [p3, p2])
+    await sendMap({ ...base, desks: [...base.desks, { ...desk('ma', []), agent: true }, { ...desk('mb', []), agent: true }, { ...desk('mc', []), agent: true }] })
+    await appSet('desk', 'casa', 'owner', { owner: K, since: new Date().toISOString(), givenBy: 'user' } satisfies Ownership)
+    await assert.rejects(b.fa.store.giveDesk('ma', A, A), { code: 'self' })
+    await assert.rejects(b.fa.store.giveDesk('ma', p3, A), { code: 'not-governed' }, 'Atrium governs Kai, Kai governs p3: not Atrium')
+    await assert.rejects(b.fa.store.giveDesk('casa', p1, A), { code: 'not-owner' }, 'a common desk only the person gives')
+    const o = await b.fa.store.giveDesk('ma', K, A)
+    assert.equal(o.givenBy, A)
+    assert.equal(b.fa.store.deskOwnership('ma')?.givenBy, A)
+    await assert.rejects(b.fa.store.giveDesk('mb', K, A), { code: 'one-agent-desk', message: /ma/ })
+    await assert.rejects(b.fa.store.giveDesk('ma', K, A), { code: 'not-owner' }, 'a desk with an owner is not passed by an agent')
+    assert.equal((await b.fa.store.giveDesk('mc', p3, K)).givenBy, K)
+    await appSet('desk', 'casa', 'owner')
+    await sendMap(back)
+  })
+
   test('the desk\'s owner gives a pane to another: the hold and the route change to it', async () => {
     await assert.rejects(b.fa.store.givePane(p2, K, K), { code: 'not-owner' }, 'Kai is not the owner of the desk')
     await b.fa.store.givePane(p2, K, A)

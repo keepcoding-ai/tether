@@ -137,7 +137,7 @@ export function replaceLine(t: Timeline, line: Line): Timeline {
 
 // ---------- rows ----------
 
-export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner' | 'create' | 'info' | 'activity'
+export type NoticeGlyph = 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'owner' | 'create' | 'info' | 'activity' | 'interrupt'
 
 export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
   switch (type) {
@@ -150,6 +150,7 @@ export const noticeGlyph = (type: LineEventType | undefined): NoticeGlyph => {
     case 'reopen': return 'reopen'
     case 'create': return 'create'
     case 'activity': return 'activity'
+    case 'interrupt': return 'interrupt'
     case 'owner-ended': case 'owner-changed': return 'owner'
     default: return 'info'
   }

@@ -372,7 +372,7 @@ describe('opencode contribution', () => {
     const renderer = readFileSync(join(import.meta.dirname, '..', '..', 'extensions', 'index.renderer.ts'), 'utf8')
     assert.match(renderer, /\{ manifest: omp\.manifest, activate: omp\.activate \},\r?\n  \{ manifest: opencode\.manifest, activate: opencode\.activate \},/)
     assert.ok(manifests.includes(manifest))
-    assert.ok(PRODUCT_EXTENSIONS.default.includes('opencode'))
+    assert.ok(!PRODUCT_EXTENSIONS.default.includes('opencode'))
     assert.deepEqual(manifest.hosts, ['renderer', 'daemon'])
     assert.equal(opencodeUi.name, 'opencode')
     assert.equal(opencodeUi.label, 'OpenCode')

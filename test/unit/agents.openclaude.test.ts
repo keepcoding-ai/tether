@@ -243,7 +243,7 @@ describe('openclaude registration', () => {
     assert.ok(daemonIndex.some((e) => e.manifest.id === 'openclaude' && e.activate === activate))
     // The renderer index pulls the editor's CSS: read as text.
     assert.match(readFileSync(join(import.meta.dirname, '../../extensions/index.renderer.ts'), 'utf8'), /\{ manifest: openclaude\.manifest, activate: openclaude\.activate \}/)
-    assert.ok(PRODUCT_EXTENSIONS.default.includes('openclaude'))
+    assert.ok(!PRODUCT_EXTENSIONS.default.includes('openclaude'))
     assert.equal(openclaudeUi.name, 'openclaude')
     assert.equal(openclaudeUi.label, 'OpenClaude')
     assert.equal(OPENCLAUDE_SPEC.configDir.env, 'OPENCLAUDE_CONFIG_DIR')
@@ -269,7 +269,6 @@ describe('claude on the factory: the same as before it', () => {
     assert.deepEqual(claudeAgent.attention, { idle: false, bel: false })
     assert.deepEqual(claudeAgent.defaultProfiles(process.env, process.platform), [
       { id: 'claude', name: 'Claude', agent: 'claude', args: [], default: true },
-      { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: [UNSAFE_ARG] },
     ])
     assert.deepEqual(claudeAgent.reservedArgs, {
       '--resume': 'o tether escolhe a sessão que o slot retoma',

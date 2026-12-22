@@ -12,6 +12,7 @@ import type { AddPanelOptions, IDockviewPanel, SerializedDockview } from 'dockvi
 import { choiceToRemember, rememberedClose, type DialogAnswer, type DialogSpec } from '../shared/dialog.ts'
 import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
 import type { Desk } from './desk.ts'
+import { deskContent, type DeskLayout, type DrawerLayout } from './layout.ts'
 import type { MoveOp } from './move-rules.ts'
 import { PaneLeave, type CloseHook, type LeaveNotice, type LeaveQuestion, type LeaveResult, type MoveUnit } from './pane-leave.ts'
 import { holdsWork, type PaneWorkDeclaration } from './pane-work.ts'
@@ -276,6 +277,34 @@ export function frameUnit(source: Desk, frameId: string, place: (view: Serialize
       }
       for (const id of missing) {
         const p = view.panels[id]
+        if (!p) continue
+        source.addPanel({ id, component: p.contentComponent ?? 'terminal', ...(p.tabComponent ? { tabComponent: p.tabComponent } : {}), ...(p.title ? { title: p.title } : {}), ...(p.params ? { params: p.params } : {}) } as AddPanelOptions)
+      }
+    },
+  }
+}
+
+/**
+ * Everything `source` holds as one desk (the frames' grid with its sizes, every frame's split and tabs, the boards' state),
+ * loaded by `place` as the very same arrangement: how the drawer becomes a desk. Every pane is taken out first, so each
+ * terminal detaches before its new view attaches; the slots are never touched. Back: when nothing arrived, `source` loads
+ * what it held again; otherwise each missing pane goes back into `source` as a tab.
+ */
+export function wholeDeskUnit(source: Desk, place: (content: DrawerLayout) => void): MoveUnit {
+  const ids = source.panels.map(p => p.id)
+  let held: DeskLayout | undefined
+  return {
+    ids,
+    remove: () => {
+      held = source.toJSON()
+      for (const frameId of source.frameIds) source.takeFrame(frameId)
+    },
+    add: () => { place(deskContent(held!)) },
+    back: missing => {
+      if (!held) return
+      if (ids.every(id => missing.includes(id))) { source.fromJSON(held); return }
+      for (const id of missing) {
+        const p = Object.values(held.frames.views).map(v => v.panels[id]).find(x => x !== undefined)
         if (!p) continue
         source.addPanel({ id, component: p.contentComponent ?? 'terminal', ...(p.tabComponent ? { tabComponent: p.tabComponent } : {}), ...(p.title ? { title: p.title } : {}), ...(p.params ? { params: p.params } : {}) } as AddPanelOptions)
       }

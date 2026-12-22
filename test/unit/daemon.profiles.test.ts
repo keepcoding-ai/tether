@@ -11,12 +11,16 @@ import { profilesPath, type Profile } from '../../src/core/profile.ts'
 import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
+import { AGENT_EXTENSIONS, agentsOn, type RegistryOn } from './registry.helpers.ts'
 
 let home: string
 let daemon: Daemon
 let cwd: string
+// The person turned on every agent extension (settings extensions.enabled): the daemon's lists hold every agent CLI. A fresh install is the last describe.
+let registryOn: RegistryOn
 
 before(async () => {
+  registryOn = agentsOn(AGENT_EXTENSIONS)
   // TETHER_<AGENT>_ARGS (the dev's own shell may pin e.g. --dangerously-skip-permissions) would make every plain slot "unsafe".
   for (const k of Object.keys(process.env)) if (/^TETHER_[A-Z_]+_ARGS$/.test(k)) delete process.env[k]
   home = tempHome()
@@ -26,8 +30,14 @@ before(async () => {
 })
 after(async () => {
   await daemon.close()
+  registryOn.dispose()
   await removeHome(home)
 })
+
+/** The factory no longer creates "Claude modo dev"; an install that already has it saved keeps it: save it, as such an install would have. */
+async function saveClaudeDev(c: Recorder): Promise<void> {
+  await c.client.request({ t: 'profile-save', profile: { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: ['--dangerously-skip-permissions'] } })
+}
 
 /** A shell profile that runs node with a script printing its argv and an env var, then exits. */
 const nodeProfile = (name: string, extra: Record<string, unknown> = {}): Omit<Profile, 'id'> => ({
@@ -44,7 +54,7 @@ describe('profiles over the protocol', () => {
     const c = await Recorder.connect(daemon.pipe)
     const { profiles, problem } = await c.client.request({ t: 'profiles-list' })
     assert.equal(problem, undefined)
-    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev'])
+    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev', 'omp', 'omp-dev', 'opencode', 'opencode-dev', 'openclaude', 'openclaude-dev', 'qwen', 'qwen-dev', 'grok', 'grok-dev', 'crush', 'crush-dev', 'aider', 'aider-dev', 'claude-pela-soul'])
     assert.deepEqual(JSON.parse(readFileSync(profilesPath(home), 'utf8')).profiles, profiles)
     c.close()
   })
@@ -84,6 +94,7 @@ describe('profiles over the protocol', () => {
 
   test('create with a profile of another kind is refused; with an unknown profile too', async () => {
     const c = await Recorder.connect(daemon.pipe)
+    await saveClaudeDev(c)
     await assert.rejects(c.client.request({ t: 'create', kind: 'shell', cwd, profileId: 'claude-dev' }), (e: DaemonError) => e.code === 'bad-request' && /é de claude/.test(e.message))
     await assert.rejects(c.client.request({ t: 'create', kind: 'claude', cwd, profileId: 'nada' }), (e: DaemonError) => e.code === 'unknown-profile')
     c.close()
@@ -91,6 +102,7 @@ describe('profiles over the protocol', () => {
 
   test('a claude slot created with "Claude modo dev": state carries profileId, profileName and unsafe; the meta keeps the snapshot', async () => {
     const c = await Recorder.connect(daemon.pipe)
+    await saveClaudeDev(c)
     const { slot } = await c.client.request({ t: 'create', kind: 'claude', cwd, profileId: 'claude-dev', args: ['--model', 'haiku'] })
     assert.equal(slot!.profileId, 'claude-dev')
     assert.equal(slot!.profileName, 'Claude modo dev')
@@ -187,3 +199,26 @@ describe('the profile applied to a real launch (shell kind: node as the "shell")
 
 // DaemonClient is imported for its type in the assertions above; keep the module graph honest.
 void DaemonClient
+
+describe('a fresh install (no extension chosen by the person)', () => {
+  let freshHome: string
+  let fresh: Daemon
+  before(async () => {
+    registryOn.dispose()
+    registryOn = agentsOn([])
+    freshHome = tempHome()
+    fresh = await startDaemon({ home: freshHome, pipe: uniquePipe(freshHome) })
+  })
+  after(async () => {
+    await fresh.close()
+    await removeHome(freshHome)
+  })
+
+  test('profiles-list holds claude, codex and codex-dev besides the shell: no qwen or other CLI that is off', async () => {
+    const c = await Recorder.connect(fresh.pipe)
+    const { profiles, problem } = await c.client.request({ t: 'profiles-list' })
+    assert.equal(problem, undefined)
+    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'codex', 'codex-dev'])
+    c.close()
+  })
+})

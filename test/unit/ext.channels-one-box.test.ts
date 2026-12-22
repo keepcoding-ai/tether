@@ -123,7 +123,7 @@ describe('one chat: the same box and the same list in every conversation', () =>
     const base = shape(drawn.channel.box, NOT_OFFERED)
     assert.match(base, /ch-say-in\(.*textarea\.ch-field/, 'it is the channel\'s box: one line, the field inside')
     for (const [name, d] of Object.entries(drawn)) assert.equal(shape(d.box, NOT_OFFERED), base, `${name}: the same box`)
-    // The box is the one the channel has: no row of buttons, no "Enter envia" hint, no text on the send button.
+    // The box is the one the channel has: no row of buttons, no text on the send button.
     for (const [name, d] of Object.entries(drawn)) {
       assert.equal(d.box.querySelectorAll('.ch-say-row').length, 0, `${name}: no second form of the box`)
       assert.ok(d.box.classList.contains('mn'), `${name}: the box is the channel's`)
@@ -135,6 +135,24 @@ describe('one chat: the same box and the same list in every conversation', () =>
     assert.ok(hiddenOf(drawn.direct.box).some(h => h.includes('ch-dsel')), 'the Direto hides the recipients\' list')
     assert.equal(drawn.direct.box.querySelectorAll('.ch-pf, .ch-pollbtn').length, 0, 'the Direto has no polls')
     assert.ok(drawn.channel.box.querySelectorAll('.ch-pf').length > 0, 'the channel has them')
+    for (const d of Object.values(drawn)) d.dispose()
+  })
+
+  test('no keys hint under the box in any conversation; the line under it holds only the agent\'s settings, hidden without them', async () => {
+    const drawn = {
+      channel: await drawChannel(channelOf('c_1', 'obra'), 'tab'),
+      embedded: await drawChannel(channelOf('c_2', 'obra'), 'embed'),
+      broadcast: await drawChannel(channelOf('b_1', 'todos', 'broadcast'), 'tab'),
+      direct: await drawDirect(),
+    }
+    for (const [name, d] of Object.entries(drawn)) {
+      assert.equal(d.box.querySelectorAll('.ch-say-keys').length, 0, `${name}: no keys line`)
+      assert.doesNotMatch(d.box.textContent, /Enter envia|nova linha/, `${name}: no keys words`)
+      const kids = d.box.children
+      const foot = kids[kids.indexOf(d.box.querySelector(':scope > .ch-say-in')!) + 1]!
+      assert.ok(foot.classList.contains('ch-say-foot'), `${name}: the line right under the box`)
+      assert.equal(foot.hidden, true, `${name}: empty and hidden without settings`)
+    }
     for (const d of Object.values(drawn)) d.dispose()
   })
 

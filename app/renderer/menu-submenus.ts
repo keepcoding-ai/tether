@@ -84,43 +84,78 @@ export function followPointer(menu: HTMLElement): void {
   })
 }
 
-/** Wires the ≡ menu's submenu rows (`li.sub` holding a `ul.submenu`). */
+/** What a key does in a menu with submenus (`submenuKey`); 'pass' leaves the key to the menu's own handler. */
+export type SubmenuKeyAct = 'next' | 'prev' | 'first' | 'last' | 'open' | 'up' | 'swallow' | 'pass'
+
+/**
+ * The keys of a menu with submenus, pure: arrows, Home and End move within the focused list (the root or the submenu the focus is
+ * in); →, Enter and Space open the submenu of a submenu row and focus its first row; ← and Esc inside a submenu close that level
+ * alone and give the focus back to its row ('up'); → on a plain row of a submenu is swallowed, ← on the root is swallowed too.
+ */
+export function submenuKey(key: string, at: { inSub: boolean; onSubRow: boolean }): SubmenuKeyAct {
+  switch (key) {
+    case 'ArrowDown': return 'next'
+    case 'ArrowUp': return 'prev'
+    case 'Home': return 'first'
+    case 'End': return 'last'
+    case 'ArrowRight': return at.onSubRow ? 'open' : at.inSub ? 'swallow' : 'pass'
+    case 'Enter': case ' ': return at.onSubRow ? 'open' : 'pass'
+    case 'ArrowLeft': return at.inSub ? 'up' : 'swallow'
+    case 'Escape': return at.inSub ? 'up' : 'pass'
+    default: return 'pass'
+  }
+}
+
+/** Wires the ≡ menu's submenu rows (`li.sub` holding a `ul.submenu`), at any depth: one submenu open per level. */
 export function attachSubmenus(menu: HTMLElement): SubmenuController {
-  let openLi: HTMLElement | undefined
+  /** The open submenu rows, by level: `opened[0]` is a row of the root, `opened[1]` a row of its submenu, and so on. */
+  const opened: HTMLElement[] = []
+  /** The pointer's last spot over each open row (not its submenu): the apex of that level's safe triangle. */
+  const apexes: (Point | undefined)[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   let pointer: Point = { x: 0, y: 0 }
-  let apex: Point | undefined
   let moved = 0
 
   const ulOf = (li: HTMLElement): HTMLElement => li.querySelector<HTMLElement>(':scope > ul.submenu')!
   const clear = (): void => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
-
-  const close = (): void => {
-    clear()
-    if (!openLi) return
-    ulOf(openLi).hidden = true
-    openLi.setAttribute('aria-expanded', 'false')
-    openLi = undefined
-    apex = undefined
+  /** The list a row lies in: the root, or a submenu. */
+  const listOf = (li: HTMLElement): HTMLElement => li.parentElement as HTMLElement
+  /** A row's level: 0 in the root, 1 in a submenu of the root, and so on. */
+  const levelOf = (li: HTMLElement): number => {
+    let n = 0
+    for (let el = listOf(li); el !== menu; el = (el.parentElement as HTMLElement).parentElement as HTMLElement) n++
+    return n
   }
+
+  /** Closes the submenus from `level` down (that level's and every one inside it). */
+  const closeFrom = (level: number): void => {
+    while (opened.length > level) {
+      const li = opened.pop()!
+      apexes.length = opened.length
+      ulOf(li).hidden = true
+      li.setAttribute('aria-expanded', 'false')
+    }
+  }
+  const close = (): void => { clear(); closeFrom(0) }
 
   const open = (li: HTMLElement, focusFirst: boolean): void => {
     clear()
-    if (openLi === li) { if (focusFirst) focusFirstOf(li); return }
-    close()
+    const level = levelOf(li)
+    if (opened[level] === li) { closeFrom(level + 1); if (focusFirst) focusFirstOf(li); return }
+    closeFrom(level)
     const ul = ulOf(li)
     ul.style.maxHeight = ''
     ul.hidden = false
     // Measured from the viewport's left edge: left unset, the room it shrinks to fit is what remains right of the row (a menu hugging the right edge would measure narrower than it ends up).
     ul.style.left = '0px'
     const size = { width: Math.ceil(ul.getBoundingClientRect().width), height: ul.scrollHeight + (ul.offsetHeight - ul.clientHeight) }
-    const p = placeSubmenu(menu.getBoundingClientRect(), li.getBoundingClientRect(), size, { width: window.innerWidth, height: window.innerHeight })
+    const p = placeSubmenu(listOf(li).getBoundingClientRect(), li.getBoundingClientRect(), size, { width: window.innerWidth, height: window.innerHeight })
     ul.style.left = `${p.left}px`
     ul.style.top = `${p.top}px`
     ul.style.maxHeight = `${p.maxHeight}px`
     li.dataset.side = p.side
     li.setAttribute('aria-expanded', 'true')
-    openLi = li
+    opened[level] = li
     if (focusFirst) focusFirstOf(li)
   }
 
@@ -128,14 +163,16 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
   const focusFirstOf = (li: HTMLElement): void => { rowsOf(ulOf(li))[0]?.focus() }
   const go = (li: HTMLElement | undefined): void => { li?.focus(); li?.scrollIntoView({ block: 'nearest' }) }
 
-  /** Runs `fn` after `delay`, but not while the pointer is still moving through the safe triangle toward the open submenu. */
-  const later = (delay: number, fn: () => void): void => {
+  /** Runs `fn` after `delay`, but not while the pointer is still moving through the safe triangle toward the submenu open at `level`. */
+  const later = (level: number, delay: number, fn: () => void): void => {
     clear()
     const tick = (wait: number): void => {
       timer = setTimeout(() => {
         timer = undefined
-        if (openLi && apex && !ulOf(openLi).hidden && Date.now() - moved < 120) {
-          const [a, b, c] = safeTriangle(apex, ulOf(openLi).getBoundingClientRect(), (openLi.dataset.side as 'right' | 'left') ?? 'right')
+        const at = opened[level]
+        const apex = apexes[level]
+        if (at && apex && !ulOf(at).hidden && Date.now() - moved < 120) {
+          const [a, b, c] = safeTriangle(apex, ulOf(at).getBoundingClientRect(), (at.dataset.side as 'right' | 'left') ?? 'right')
           if (inTriangle(pointer, a, b, c)) { tick(60); return }
         }
         fn()
@@ -147,20 +184,18 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
   menu.addEventListener('mousemove', ev => {
     pointer = { x: ev.clientX, y: ev.clientY }
     moved = Date.now()
-    // Over the opener's own row (not its submenu): the pointer starts its trip from here.
-    if (openLi) {
-      const t = ev.target as Element
-      if (openLi.contains(t) && !ulOf(openLi).contains(t)) apex = pointer
-    }
+    // Over an open row itself (not its submenu): the pointer starts its trip from here.
+    const t = ev.target as Element
+    opened.forEach((li, level) => { if (li.contains(t) && !ulOf(li).contains(t)) apexes[level] = pointer })
   })
 
   menu.addEventListener('mouseover', ev => {
     const li = (ev.target as Element).closest<HTMLElement>('li')
     if (!li || !menu.contains(li)) return
-    const inSub = li.parentElement !== menu
-    if (inSub || li === openLi) { clear(); return }
-    if (li.classList.contains('sub')) later(SUBMENU_SHOW_DELAY, () => open(li, false))
-    else if (openLi) later(SUBMENU_HIDE_DELAY, close)
+    const level = levelOf(li)
+    if (li === opened[level]) { clear(); return }
+    if (li.classList.contains('sub')) later(level, SUBMENU_SHOW_DELAY, () => open(li, false))
+    else if (opened[level]) later(level, SUBMENU_HIDE_DELAY, () => closeFrom(level))
     else clear()
   })
 
@@ -180,27 +215,26 @@ export function attachSubmenus(menu: HTMLElement): SubmenuController {
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return false
       const active = document.activeElement as HTMLElement | null
       const li = active && menu.contains(active) ? active.closest<HTMLElement>(ROW) : null
-      const container = li ? li.parentElement as HTMLElement : menu
-      const inSub = container !== menu
+      const container = li ? listOf(li) : menu
       const rows = rowsOf(container)
       const i = li ? rows.indexOf(li) : -1
-      switch (ev.key) {
-        case 'ArrowDown': ev.preventDefault(); go(rows[(i + 1) % rows.length]); return true
-        case 'ArrowUp': ev.preventDefault(); go(rows[(i - 1 + rows.length) % rows.length]); return true
-        case 'Home': ev.preventDefault(); go(rows[0]); return true
-        case 'End': ev.preventDefault(); go(rows[rows.length - 1]); return true
-        case 'ArrowRight':
-          if (li?.classList.contains('sub')) { ev.preventDefault(); open(li, true); return true }
-          return inSub
-        case 'Enter': case ' ':
-          if (li?.classList.contains('sub')) { ev.preventDefault(); open(li, true); return true }
-          return false
-        case 'ArrowLeft': case 'Escape':
-          if (!inSub) return ev.key === 'ArrowLeft'
+      const act = submenuKey(ev.key, { inSub: container !== menu, onSubRow: li?.classList.contains('sub') === true })
+      switch (act) {
+        case 'next': ev.preventDefault(); go(rows[(i + 1) % rows.length]); return true
+        case 'prev': ev.preventDefault(); go(rows[(i - 1 + rows.length) % rows.length]); return true
+        case 'first': ev.preventDefault(); go(rows[0]); return true
+        case 'last': ev.preventDefault(); go(rows[rows.length - 1]); return true
+        case 'open': ev.preventDefault(); open(li!, true); return true
+        case 'swallow': return true
+        case 'up': {
           ev.preventDefault()
           ev.stopPropagation()
-          { const parent = container.parentElement as HTMLElement; close(); parent.focus() }
+          const parent = container.parentElement as HTMLElement
+          clear()
+          closeFrom(levelOf(parent))
+          parent.focus()
           return true
+        }
         default: return false
       }
     },

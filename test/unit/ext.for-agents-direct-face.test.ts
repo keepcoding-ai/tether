@@ -5,9 +5,10 @@ import { describe, test } from 'node:test'
 import {
   cardOf, DirectModel, grown, itemOf, shifted, slideDown, slideUp, tailSpan, WINDOW_CAP, WINDOW_STEP,
 } from '../../extensions/for-agents/renderer/direct-model.ts'
-import { direct, directEngines } from '../../extensions/for-agents/renderer/direct.ts'
+import { direct, directEngines, hasDirect } from '../../extensions/for-agents/renderer/direct.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
+import { FakeElement, loadView, page } from './support/channel-dom.ts'
 
 const ev = (id: string, kind = 'agent', text = id): Record<string, unknown> => ({ id, kind, text })
 const ids = (m: DirectModel): string[] => m.items.map(e => e.id)
@@ -143,6 +144,17 @@ describe('for-agents: the Direto face model', () => {
     assert.ok(!e.has('shell'))
   })
 
+  test('a derived agent has the Direto when its base declares it, and only then', () => {
+    const engines = new Set(['claude', 'codex'])
+    const bases: Record<string, string> = { portia: 'claude', other: 'gemini' }
+    const baseOf = (k: string): string | undefined => bases[k]
+    assert.equal(hasDirect(engines, 'claude', baseOf), true)
+    assert.equal(hasDirect(engines, 'portia', baseOf), true, 'derived from claude')
+    assert.equal(hasDirect(engines, 'other', baseOf), false, 'its base does not declare it (or its extension is off)')
+    assert.equal(hasDirect(engines, 'shell', baseOf), false)
+    assert.equal(hasDirect(engines, undefined, baseOf), false)
+  })
+
   test('the engines come from the extensions that are on in the window, not from the whole catalog', () => {
     const outside = (id: string): ExtensionManifest => ({ id, displayName: id, contributes: { remote: [{ id: `${id}-engine`, use: 'direct', title: id }] } }) as unknown as ExtensionManifest
     const enginesOf = (on: readonly ExtensionManifest[]): string[] => {
@@ -160,5 +172,57 @@ describe('for-agents: the Direto face model', () => {
     assert.deepEqual(enginesOf([outside('off-one')]), ['off-one-engine'])
     assert.deepEqual(enginesOf([]), [])
     assert.deepEqual(enginesOf(manifests.filter(m => m.id === 'claude')).includes('off-one-engine'), false)
+  })
+
+  test('with the Canais extension off the Direto is still offered, and it mounts the channel\'s view itself (no clip)', async () => {
+    const tick = (): Promise<void> => new Promise(resolve => { setImmediate(resolve) })
+    // A bundle of its own: the channels' feed in it was never published (the Canais extension off).
+    const mod = await loadView<{ direct: typeof direct }>('extensions/for-agents/renderer/direct.ts')
+    type Spec = { mount(host: FakeElement, paneId: string): { focus(): void; dispose(): void }; toggle(paneId: string): { label: string } | undefined }
+    let spec: Spec | undefined
+    const asked: string[] = []
+    const none = (): { dispose(): void } => ({ dispose() {} })
+    const ui = {
+      extensions: { on: () => manifests },
+      panes: {
+        registerFace: (_id: string, s: Spec) => { spec = s; return none() }, tabMenu: none, describe: () => ({ agent: 'claude' }),
+        faceOf: () => undefined, setFace() {}, personEmblem: () => undefined, onDidChangeMarks: none, peek() {}, identityMenu() {},
+      },
+      agents: { get: () => undefined, nameOf: () => 'ana' },
+      commands: { registerCommand: none, run: async () => 'ran' },
+      daemon: {
+        request: async (name: string) => { asked.push(name); return name === 'direct.read' ? { events: [{ id: 'a', kind: 'agent', text: 'Olá', pos: 1024, at: '2026-12-15T10:00:00.000Z' }], cursor: null } : {} },
+        onEvent: none,
+      },
+      settings: { get: () => undefined },
+      desks: { tree: () => ({ desks: [] }), onDidChangeTree: none },
+      links: { follow() {}, resolvePath: () => undefined, showMenu() {}, element: () => new FakeElement('a') },
+      menus: { context() {} }, dialogs: { ask: async () => ({}) }, toast: { show() {} }, shell: { writeClipboard() {} },
+      keybindings: { table: () => ({ bindingsOf: () => [], hint: () => '' }) },
+      test: { expose() {} },
+    }
+    // The app's hover bar (the core's action bar) asks main for the menus' state: a stand-in that never answers.
+    const win = ((globalThis as { window?: object }).window ?? globalThis) as { tether?: unknown }
+    const hadTether = win.tether
+    win.tether = { onUi() {}, getUi: () => new Promise(() => {}) }
+    const ds = mod.direct(ui as never)
+    assert.equal(spec!.toggle('p1')?.label, 'Abrir o Direto', 'offered with the Canais extension off')
+    page.body.replaceChildren()
+    const where = new FakeElement('div')
+    page.body.append(where)
+    const face = spec!.mount(where, 'p1')
+    await tick(); await tick(); await tick()
+    const pane = where.querySelector('.ch-pane')
+    assert.ok(pane, 'the channel\'s view, the same piece')
+    assert.ok(pane.classList.contains('fa-direct'))
+    assert.match(pane.querySelector('.ch-msg')?.textContent ?? '', /Olá/)
+    assert.ok(pane.querySelector('.ch-say .ch-field'), 'the box')
+    assert.equal(pane.querySelector('.ch-say .ch-clip'), null, 'no clip: the files need the channels\' main side')
+    assert.equal(where.querySelector('.fa-direct-off'), null, 'never the old "not available" note')
+    assert.ok(asked.includes('direct.open') && asked.includes('direct.read'))
+    face.dispose()
+    assert.ok(asked.includes('direct.close'), 'closed with its face')
+    for (const d of ds) d.dispose()
+    win.tether = hadTether
   })
 })

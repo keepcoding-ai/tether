@@ -107,7 +107,8 @@ export interface PaneInfo {
 export type MenuPin = 'icon' | 'primary' | 'highlight'
 /**
  * A menu item. With `children` it is a submenu row instead: it opens its rows beside the menu (hover, click, → or Enter) and
- * `run` is not called. One level only: a child's own `children` are ignored. A submenu with no rows is drawn disabled.
+ * `run` is not called. A child with `children` of its own is a submenu inside it (one open per level: → and ← go down and up a
+ * level, Esc closes the top one). A submenu with no rows is drawn disabled.
  */
 export interface ContextMenuItem {
   /**
@@ -153,6 +154,8 @@ export interface ContextMenuItem {
   pinAt?: number
   /** The gesture that does the same, written on the right of the row ("Ctrl+clique"). */
   hint?: string
+  /** A mark of the row's state drawn on the right of the row, in place of `hint` ("aberta", a leaf and "suspensa"); the menu only, never a bar's pin. */
+  trail?: HTMLElement
   /**
    * The pin's tooltip when the label alone does not say the reach ("Pausar" → "Pausar todas as guias dos agentes"); the
    * shortcut (`hint`) still follows it. Absent: the label.
@@ -194,7 +197,20 @@ export interface ContextMenuHeading { heading: string }
  * `strip: false` leaves out the strip of pins (the "⋮" of an action bar: the bar is the strip); `preset`: the rows' `pin`
  * count as the extension's pins for the surface while the person wrote none (the surface of an action bar).
  */
-export interface ContextMenuSurface { menu: string; strip?: boolean; preset?: boolean; /** The plain Portuguese name the quick-actions screen lists the surface by (no id). */ label?: string }
+export interface ContextMenuSurface {
+  menu: string
+  strip?: boolean
+  preset?: boolean
+  /** The plain Portuguese name the quick-actions screen lists the surface by (no id). */
+  label?: string
+  /**
+   * A list of values to pick from (a setting's options): the rows drawn as given, with no marks, no strip of pins, no
+   * "Ações rápidas…" (the surface is not kept nor customized).
+   */
+  plain?: boolean
+  /** `y` is the top edge of the opener: the menu opens upward, its bottom just above it, so what is under the menu stays in sight. */
+  above?: boolean
+}
 /** What a menu provider of an extension gives (`panes.tabMenu`, `desks.menu`): items, separators and heading lines. */
 export type ContextMenuRow = ContextMenuEntry | ContextMenuHeading
 /**
@@ -1450,7 +1466,7 @@ export interface TetherUi {
   profiles: {
     /** Adds a checkbox to the editor for AI-agent profiles; the value lives in `profile.extensions.<this id>.<key>`. */
     registerOption(option: ProfileOption): IDisposable
-    /** The launch profiles (tetherd's profiles.json), by engine as the editor lists them. Env: only the variables' names. */
+    /** The launch profiles (tetherd's profiles.json) the person sees, as the editor lists them: none of an agent whose extension is off. Env: only the variables' names. */
     list(): readonly ProfileView[]
     /** The list changed (a `profiles` event, a reload). */
     onDidChange(listener: () => void): IDisposable

@@ -2,7 +2,7 @@
 // `profile add|edit|rm`, `new --profile` (the profile names the agent), `show` with the profile line.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { profilesPath, type Profile } from '../../src/core/profile.ts'
@@ -69,7 +69,8 @@ describe('tether profiles (CLI)', () => {
   test('without a daemon: profiles lists the defaults (created on first read); --json is the raw list', () => {
     const r = tether(env, 'profiles')
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /claude-dev\s+Claude modo dev\s+claude\s+-\s+--dangerously-skip-permissions/)
+    assert.match(r.stdout, /codex-dev\s+Codex modo dev\s+codex\s+-\s+--dangerously-bypass-approvals-and-sandbox/) // secret-guard:allow
+    assert.doesNotMatch(r.stdout, /claude-dev/, 'the factory does not create "Claude modo dev"')
     assert.match(r.stdout, /^soul\s+soul\s+soul\s+sim\s+-g/m)
     const list = profilesOf(tether(env, 'profiles', '--json'))
     assert.ok(list.some((p) => p.id === 'claude' && p.default))
@@ -198,6 +199,8 @@ describe('tether profiles (CLI)', () => {
     // The daemon of the previous test is gone only at `after`; use a home of its own.
     const h = tempHome()
     const e = { TETHER_HOME: h, TETHER_PIPE: uniquePipe(h) }
+    // An install that already has "Claude modo dev" saved keeps it (the factory no longer creates it).
+    writeFileSync(profilesPath(h), JSON.stringify({ v: 1, profiles: [{ id: 'claude', name: 'Claude', agent: 'claude', args: [], default: true }, { id: 'claude-dev', name: 'Claude modo dev', agent: 'claude', args: ['--dangerously-skip-permissions'] }] }))
     const w = join(h, 'work')
     mkdirSync(w)
     createSlot(h, { v: 1, slotId: 'cc000001', name: 'frio', agent: 'claude', cwd: w, args: [], createdAt: new Date().toISOString() })

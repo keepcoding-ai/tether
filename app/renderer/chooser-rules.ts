@@ -8,7 +8,7 @@ import type { Profile, ProfileInput } from '../../src/daemon/protocol.ts'
 import type { ProfileAgent } from '../../src/core/profile.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { foldChars, foldQuery, fuzzyMatch } from './fuzzy.ts'
-import { agentUi, agentUiNames } from './agent-ui.ts'
+import { agentUi, shownAgentNames } from './agent-ui.ts'
 import type { ChooserGroupContribution, ChooserItemContribution } from '../../extensions/types.ts'
 
 /** A Phosphor icon name of icons.ts (IconName). Not imported: icons.ts pulls the SVG assets, and this module stays pure for the unit tests. */
@@ -87,8 +87,8 @@ export function choiceNeedsFolder(choice: Choice): boolean {
 /** An agent's name, an extension's group id ('note'), or 'empty'. */
 export type ItemGroup = ProfileAgent | string
 /** The agents' groups in the profile manager's order; contributed groups follow, then (popup only) the empty pane. */
-/** The agents' groups (their extensions' AgentUi, registration order) and the shell's. */
-const agentGroups = (): ItemGroup[] => [...agentUiNames(), 'shell']
+/** The agents' groups (the shown agents, registration order: agent-ui.ts motorShown) and the shell's. */
+const agentGroups = (): ItemGroup[] => [...shownAgentNames(), 'shell']
 /** An agent with no AgentUi (its extension is off) shows under its own name. */
 const groupLabel = (g: ItemGroup): string => (g === 'shell' ? 'Shell' : g === 'empty' ? 'Vazio' : agentUi(g)?.label ?? contributedGroups.find(c => c.id === g)?.label ?? g)
 const groupIcon = (g: ItemGroup): IconName => (g === 'shell' ? 'terminal-window' : g === 'empty' ? 'plus' : (agentUi(g)?.icon as IconName | undefined) ?? (contributedGroups.find(c => c.id === g)?.icon as IconName | undefined) ?? 'terminal-window')

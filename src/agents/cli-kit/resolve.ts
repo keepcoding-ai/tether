@@ -2,7 +2,8 @@
 // between tether and the CLI: cmd mangles quotes and `%` in the args). Generalizes resolveCodexCommand (src/exec/ops-agents.ts),
 // which keeps its own copy. Every disk look goes through the executor (`exists`, `readText`), so tetherd's loop never stats.
 //
-// Order on Windows:
+// Order on Windows (and elsewhere, before the lookup): 0. the command the person set for the agent in the profile manager
+// (src/agents/original-edits.ts, keyed by `name`: each kit agent's executable is named after it), as is;
 //   1. the engine's override variable (`TETHER_<NAME>_CMD`), a command line split like a shell would (msys paths accepted);
 //   2. an npm shim (`<name>.cmd` with its node script beside it) anywhere on PATH: runs as `node <script>`, with the node next
 //      to the shim when there is one. The script is the declared `npmScript` or the one the shim itself names;
@@ -16,6 +17,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Executor } from '../../exec/executor.ts'
 import { agentExecutor } from '../agent-exec.ts'
+import { editedCommand } from '../original-edits.ts'
 import { fromMsysPath, splitCommandLine } from '../soul.ts'
 
 export type ResolvedVia = 'override' | 'npm-shim' | 'scoop' | 'binary' | 'cmd' | 'none'
@@ -129,6 +131,8 @@ async function resolvePosix(spec: CliResolveSpec, dirs: string[], d: Required<Cl
 export async function resolveCliCommand(spec: CliResolveSpec, env: Env = process.env, deps: CliResolveDeps = {}, exec: Executor = agentExecutor()): Promise<CliCommand> {
   const platform = deps.platform ?? process.platform
   const d: Required<CliResolveDeps> = { platform, home: deps.home ?? homedir(), ...defaultDeps(exec), ...stripUndefined(deps) }
+  const edited = editedCommand(spec.name)
+  if (edited) return { command: edited, prefix: [], found: true, via: 'override' }
   const override = spec.overrideVar ? env[spec.overrideVar]?.trim() : undefined
   if (override) {
     const [command, ...prefix] = splitCommandLine(override)

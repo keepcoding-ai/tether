@@ -102,6 +102,7 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     back: channelId => held.get(channelId)?.source.back,
     degraded: channelId => { const h = held.get(channelId); return h?.degraded ? h.source.degradedText ?? DEGRADED : undefined },
     onDidChange: listener => { pairListeners.add(listener); return { dispose: () => { pairListeners.delete(listener) } } },
+    controls: channelId => held.get(channelId)?.source.controls,
   }
 
   let placeBusy: HostDisposable | undefined
@@ -110,6 +111,8 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     pair,
     talkOnly: true,
     ...(opts.attach ? { attachTalk: true } : {}),
+    // The conversation's own words in place of a channel's (the Direto's "Carregando a conversa…"), from its source.
+    words: channelId => held.get(channelId)?.source.words,
     request: async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
       const h = of(args.channel)
       if (name === 'members') return membersOf(h.source) as T
@@ -126,6 +129,13 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
         const files = opts.attach && Array.isArray(args.files) ? args.files as FileSource[] : []
         try { await (files.length > 0 ? h.source.say(text, files) : h.source.say(text)) } catch (e) { throw Object.assign(new Error((e as Error).message), { refusal: true }) }
         return {} as T
+      }
+      if (name === 'interrupt') {
+        const other = { id: h.source.other.id, name: h.source.other.name() }
+        if (!h.source.interrupt) return { interrupted: [], skipped: [{ ...other, reason: 'unsupported' }] } as T
+        const r = await h.source.interrupt()
+        const done = r.state === 'stopped' || r.state === 'sent'
+        return { interrupted: done ? [{ ...other, state: r.state }] : [], skipped: done ? [] : [{ ...other, reason: r.reason ?? r.state }] } as T
       }
       // Nothing else is asked of a conversation of two (seen, reactions…): answered as done.
       return {} as T
@@ -158,6 +168,7 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
         return { dispose: () => { busyListeners.delete(listener); if (busyListeners.size === 0) { placeBusy?.dispose(); placeBusy = undefined } } }
       },
     },
+    interrupts: channelId => held.get(channelId)?.source.interrupt !== undefined,
     personEmblem: id => place.personEmblem?.(id),
     onDidChangeEmblems: listener => place.onDidChangeEmblems?.(listener) ?? NOTHING,
     moderatorName: () => place.moderatorName?.(),

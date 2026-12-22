@@ -4,10 +4,12 @@
 // echo awaited, Enter, the box checked); several lines = a bracketed paste, 400 ms, `\r` (the model receives `<pasted_content>`); `esc` once interrupts and fires no `Stop`; on a permission card the digit acts
 // with no Enter (`1` once, `2` always, `4` or `esc` denies); a new folder opens the trust dialog whose default is "No, exit":
 // down, 400 ms, enter. What no probe proved is marked `proven: false`.
+import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { claudeControls } from './controls.ts'
+import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -223,7 +225,12 @@ function targetAnswerFile(ctx: ConductorContext): string {
  * with its own banner, footer and colors, and NO sonda ran on it yet; they still need calibration there.
  */
 export function claudeLikeConductor(kind: string): Conductor {
-  return { ...claudeConductorBase, id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && t.slot?.kind === kind ? 10 : undefined) }
+  // An agent derived from this one (src/agents/derived.ts) runs the same CLI under another command: same screen, same acts.
+  const serves = (k: string | undefined): boolean => k !== undefined && (k === kind || baseAgentOf(k) === kind)
+  // The controls are Claude Code's own models and modes: a fork (OpenClaude) or another model server (claude-soul) has not
+  // proven them, so only Claude declares them.
+  const { controls, ...base } = claudeConductorBase
+  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
 }
 
 const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
@@ -244,8 +251,8 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
   },
 
   /**
-   * The trust dialog of a folder Claude has not met: only when every fragment is on the screen, and only once, then it waits for
-   * the prompt. The channels dialog is the core's (`channelConfirm`). Ends with the prompt, the slot's end, or after BOOT_MAX_MS.
+   * The trust dialog of a folder Claude has not met: only when every fragment is on the screen, the cursor taken to "Yes" and
+   * Enter pressed once, there; then it waits for the prompt. The channels dialog is the core's (`channelConfirm`). Ends with the prompt, the slot's end, or after BOOT_MAX_MS.
    */
   async boot(ctx: ConductorContext): Promise<void> {
     const deadline = Date.now() + BOOT_MAX_MS
@@ -256,10 +263,18 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
       const read = await ctx.screen()
       const screen = read.screen
       if (!answered && hasAll(screen, TRUST_DIALOG)) {
+        // Enter only with the cursor seen on "Yes, I trust"; otherwise one `down` and a new look. A blind down+enter answers
+        // "No, exit" (and Claude quits) when another key moved the cursor in between.
+        const onYes = screen.some((row) => TRUST_YES_SELECTED.test(row))
         try {
-          await ctx.keys(['down', 'enter'], { gapMs: TRUST_GAP_MS })
-          answered = true
-          ctx.log('boot: diálogo de confiança respondido')
+          await ctx.keys([onYes ? 'enter' : 'down'])
+          if (onYes) {
+            answered = true
+            ctx.log('boot: diálogo de confiança respondido')
+          } else {
+            await sleep(TRUST_GAP_MS)
+            continue
+          }
         } catch (e) {
           // The pane is not in the owner's desk yet (the app adds it a moment after `open`): try again.
           if (!(asConduct(e) && e.code === 'not-commanded')) throw e
@@ -301,6 +316,12 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     else await ctx.write([{ data: what }])
     return { value: undefined, proven: seen.kind !== 'question' || what !== 'esc' }
   },
+
+  /** Model, effort, mode and fast (controls.ts): `/model` and `/effort` through `command`, the mode by shift+tab. */
+  controls: claudeControls({
+    command: (ctx, name, args) => claudeConductorBase.command!(ctx, name, args),
+    refuseOverCard: async (ctx, what) => { refuseOverCard(await seeScreen(ctx), what) },
+  }),
 
   /**
    * `/name args`, submitted as a line (`submitLine`): `proven` only when the box was seen to let it go, else `unsent` says why.
@@ -349,3 +370,7 @@ export const claudeConductor: Conductor = claudeLikeConductor(CLAUDE_CONDUCTOR_I
 /** OpenClaude's panes, with Claude Code's screen reading and TUI calibration (unproven there, see claudeLikeConductor). */
 export const OPENCLAUDE_CONDUCTOR_ID = 'openclaude'
 export const openclaudeConductor: Conductor = claudeLikeConductor(OPENCLAUDE_CONDUCTOR_ID)
+
+/** Claude pela Soul's panes: Claude Code itself, opened by the hands with the model served by a Soul agent. */
+export const CLAUDE_SOUL_CONDUCTOR_ID = 'claude-soul'
+export const claudeSoulConductor: Conductor = claudeLikeConductor(CLAUDE_SOUL_CONDUCTOR_ID)

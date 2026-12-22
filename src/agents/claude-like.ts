@@ -5,7 +5,7 @@
 // variable, the CLAUDE* variables it reads. The agent contribution lives apart, in claude-like-agent.ts: it reads
 // core/profile.ts, which loads the extensions, and claude.ts must not reach it.
 import { access, open, readdir, stat } from 'node:fs/promises'
-import path, { dirname, join, resolve } from 'node:path'
+import path, { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -24,8 +24,14 @@ export interface ClaudeLikeSpec {
   name: string
   /** Shown in the profiles' names (`Claude`, `Claude modo dev`). */
   label: string
-  /** The config folder: `env` when set (the slot's profile env first), else `dir` under the home folder. */
-  configDir: { env: string; dir: string }
+  /**
+   * The config folder: `env` when set (the slot's profile env first), else `dir` under the home folder. `path`, when given, is
+   * a fixed folder that wins over both for the tether's own lookups (transcripts, title): a derived agent whose command sets
+   * the CLI's config folder itself (src/agents/derived.ts). It never reaches the launched process. `chosen` is the folder the
+   * person set for an original agent in the profile manager (src/agents/original-edits.ts): the launch puts it in `env` when
+   * the profile does not set that variable, and the lookups read it after the slot's own variable.
+   */
+  configDir: { env: string; dir: string; path?: string; chosen?: () => string | undefined }
   /** The project's own settings folder (`.claude`): the status line chains the user's own command from there. */
   projectDirName: string
   /** CLAUDE* variables that survive the strip (a fork's provider settings); absent = every CLAUDE* goes. */
@@ -51,11 +57,11 @@ function defaultStatusLinePath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..', 'report', 'claude-statusline.mjs')
 }
 
-/** The status line's args: none for Claude Code's folders (the script's defaults), else `<config env> <config dir> <project dir>`. */
+/** The status line's args: none for Claude Code's folders (the script's defaults), else `<config env> <config dir> <project dir>` (an absolute dir quoted, with forward slashes: the command runs under bash). */
 export function statusLineArgs(spec: Pick<ClaudeLikeSpec, 'configDir' | 'projectDirName'>): string[] {
   const { env, dir } = spec.configDir
   if (env === STATUSLINE_DEFAULTS.env && dir === STATUSLINE_DEFAULTS.dir && spec.projectDirName === STATUSLINE_DEFAULTS.project) return []
-  return [env, dir, spec.projectDirName]
+  return [env, isAbsolute(dir) ? `"${dir.replace(/\\/g, '/')}"` : dir, spec.projectDirName]
 }
 
 /**
@@ -212,8 +218,12 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
     const ex = input.exec ?? agentExecutor()
     const settings = await ensureSettingsFileOf(spec, home, ex, input.denyPermissionPrompts !== false)
     const args = [SETTINGS_FLAG, settings]
-    // Profile args first (the baseline), the slot's own args, then this launch's: a repeated option takes its last value.
-    const own = [...(profile?.args ?? []), ...slot.args, ...extraArgs]
+    // The agent's own args (ProfileLaunch.lead) go right after the command, before everything else: a wrapper command
+    // (`hands launch claude ... --`) must see them first. Then the profile args (the baseline), the slot's own args, then
+    // this launch's: a repeated option takes its last value.
+    const leadCount = profile?.lead ?? 0
+    const lead = (profile?.args ?? []).slice(0, leadCount)
+    const own = [...(profile?.args ?? []).slice(leadCount), ...slot.args, ...extraArgs]
     if (resume) args.push('--resume', resume.sessionId)
     else if (!own.some((a) => PICKS_SESSION.has(a))) args.push('--session-id', randomUUID())
     // Over the whole list, as Claude reads it; the slot's stored args stay, and a first open still uses them all.
@@ -224,14 +234,19 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1' // a variable name, not a secret: secret-guard:allow
     // The profile's env goes on AFTER the CLAUDE* strip: an explicit config dir (a second account) must reach the CLI.
     Object.assign(env, profile?.env ?? {})
+    const chosen = spec.configDir.chosen?.()
+    if (chosen && !env[spec.configDir.env]) env[spec.configDir.env] = chosen
     env[ENV_SLOT] = slot.slotId
     env[ENV_AGENT] = spec.name
     env[ENV_HOME] = home
     const { command, prefix } = await spec.resolve(env, ex)
     withCommandDirOnPath(env, command)
+    const head = [...prefix, ...lead]
     return {
       command,
-      args: prefix.length ? [...prefix, ...args] : args,
+      args: head.length ? [...head, ...args] : args,
+      // Only with the agent's own args: the tether's leading flags then go after them (and after the resolved prefix).
+      ...(lead.length ? { lead: head.length } : {}),
       // Canonical even for slots/bindings recorded before the fix (a lower-case drive letter would hide
       // the project's sessions from Claude's /resume picker).
       cwd,
@@ -242,9 +257,9 @@ function planOf(spec: ClaudeLikeSpec): (input: PlanInput) => Promise<LaunchPlan>
 
 // ---- reading the CLI's files ----
 
-/** The slot's config variable (its profile env) wins over ours; the default is `<home>/<dir>`. */
+/** A fixed `path` first; then the slot's config variable (its profile env), the folder the person chose, ours; the default is `<home>/<dir>` (`dir` itself when absolute). */
 export function configDirOf(dir: ClaudeLikeSpec['configDir'], opts?: LookupOptions): string {
-  return opts?.env?.[dir.env] || process.env[dir.env] || join(homedir(), dir.dir)
+  return dir.path || opts?.env?.[dir.env] || dir.chosen?.() || process.env[dir.env] || (isAbsolute(dir.dir) ? dir.dir : join(homedir(), dir.dir))
 }
 
 /** Claude's project folder name for a cwd: every non-alphanumeric character becomes '-'. */

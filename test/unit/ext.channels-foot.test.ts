@@ -1,5 +1,6 @@
 // The speech's foot (issue #74): every speech ends in a foot line that is always drawn (its room is reserved, so hovering changes no size),
-// and the hover bar lives in the foot's slot, never beside or between speeches. The real view runs on a stand-in page (support/channel-dom.ts).
+// and the hover bar lives in the foot's slot, never beside or between speeches.
+// Under the conversation, the strip of who is at work: always there, one chip per agent, each with its own stop. The real view runs on a stand-in page (support/channel-dom.ts).
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -114,5 +115,101 @@ describe('the speech foot: always there, and the hover bar enters its slot', () 
     mine.fire('mouseover')
     assert.equal(bar.parentElement, slotOf(mine), 'it moved to the person’s speech, inside the foot')
     assert.equal(view.element.querySelectorAll('.ch-hb').length, 1, 'one bar for the whole conversation')
+  })
+})
+
+describe('the strip of who is at work, between the conversation and the box', () => {
+  const member = (id: string, name: string) => ({ id, name, muted: false, since: AT, by: 'user', alive: true, path: 'inside' })
+  const members = [member('a1', 'ana'), member('b2', 'beto'), member('c3', '<b>caio</b>')]
+  const rig = (opts: { interrupts?: boolean } = {}) => {
+    const busy = new Set<string>()
+    const asked: Array<{ agent?: string; done: () => void }> = []
+    let tell = (): void => {}
+    const v = createChannelViews({
+      ...host,
+      request: (name: string, args: Record<string, unknown>) => name === 'members' ? Promise.resolve({ channel, members, removed: [] })
+        : name === 'interrupt' ? new Promise(resolve => { asked.push({ ...(args.agent !== undefined ? { agent: String(args.agent) } : {}), done: () => resolve({ interrupted: [], skipped: [], seq: 1 }) }) })
+          : host.request(name),
+      busy: { is: (id: string) => busy.has(id), onDidChange: (l: () => void) => { tell = l; return { dispose() {} } } },
+      interrupts: () => opts.interrupts !== false,
+    }) as Views
+    return { v, asked, work: (...ids: string[]) => { busy.clear(); for (const id of ids) busy.add(id); tell() } }
+  }
+  const openIn = async (v: Views): Promise<FakeElement> => {
+    views = v
+    const view = await open()
+    const strip = view.element.querySelector('.ch-thinking')
+    assert.ok(strip, 'the strip is there before anybody works')
+    return strip
+  }
+  const names = (strip: FakeElement): string[] => strip.querySelectorAll('.ch-oname').map(e => e.textContent)
+  const stopOf = (strip: FakeElement, id: string): FakeElement => {
+    const b = strip.querySelector(`.ch-work[data-agent="${id}"]`)?.querySelector('.ch-stop')
+    assert.ok(b, `the stop of ${id}`)
+    return b
+  }
+
+  test('its height is fixed in the css, it is in the flow of the page and nothing fades it', () => {
+    const css = readFileSync(new URL('../../extensions/channels/renderer/channels.css', import.meta.url), 'utf8')
+    const rule = css.split('\n').find(l => l.startsWith('.ch-thinking {'))
+    assert.ok(rule)
+    assert.match(rule, /[^-]height: 30px/)
+    assert.doesNotMatch(rule, /position|opacity|pointer-events/)
+    assert.doesNotMatch(css, /\.near\b/)
+  })
+
+  test('it stays, empty, when nobody works; one chip per agent, the name as text; the general stop only from two on', async () => {
+    const r = rig()
+    const strip = await openIn(r.v)
+    assert.equal(strip.parentElement?.classList.contains('ch-foot'), true)
+    assert.equal(strip.childElementCount, 0)
+    assert.equal(strip.classList.contains('on'), false)
+    r.work('c3')
+    assert.equal(strip.classList.contains('on'), true)
+    assert.deepEqual(names(strip), ['<b>caio</b>'])
+    assert.equal(strip.querySelector('.ch-work')!.textContent.startsWith('<b>caio</b> está pensando…'), true)
+    assert.equal(strip.querySelector('.ch-stop.all'), null)
+    const kept = strip.querySelector('.ch-work[data-agent="c3"]')
+    r.work('a1', 'c3')
+    assert.deepEqual(names(strip), ['ana', '<b>caio</b>'])
+    assert.equal(strip.querySelector('.ch-work[data-agent="c3"]'), kept, 'the chip of who goes on working is the same element')
+    assert.equal((strip.querySelector('.ch-stop.all') as unknown as { title: string }).title, 'Interromper todos')
+    assert.equal((stopOf(strip, 'a1') as unknown as { title: string }).title, 'Interromper ana')
+    r.work()
+    assert.equal(strip.childElementCount, 0)
+    assert.equal(strip.classList.contains('on'), false)
+  })
+
+  test('the stop of an agent asks for it alone and holds only its own button (and the general one) until answered', async () => {
+    const r = rig()
+    const strip = await openIn(r.v)
+    r.work('a1', 'b2')
+    const all = strip.querySelector('.ch-stop.all')!
+    stopOf(strip, 'a1').click()
+    stopOf(strip, 'a1').click()
+    assert.deepEqual(r.asked.map(a => a.agent), ['a1'], 'asked once')
+    assert.equal(stopOf(strip, 'a1').disabled, true)
+    assert.equal(stopOf(strip, 'b2').disabled, false, 'the other goes on answering')
+    assert.equal(all.disabled, true)
+    stopOf(strip, 'b2').click()
+    assert.deepEqual(r.asked.map(a => a.agent), ['a1', 'b2'])
+    r.asked[0]!.done(); await tick()
+    assert.equal(stopOf(strip, 'a1').disabled, false)
+    assert.equal(stopOf(strip, 'b2').disabled, true, 'the answer of one does not free the other')
+    r.asked[1]!.done(); await tick()
+    assert.equal(all.disabled, false)
+    all.click()
+    assert.equal(r.asked[2]!.agent, undefined, 'the general one names nobody')
+    assert.deepEqual([stopOf(strip, 'a1').disabled, stopOf(strip, 'b2').disabled, all.disabled], [true, true, true])
+    r.asked[2]!.done(); await tick()
+    assert.deepEqual([stopOf(strip, 'a1').disabled, stopOf(strip, 'b2').disabled, all.disabled], [false, false, false])
+  })
+
+  test('a view that may not interrupt has the chips and no stop', async () => {
+    const r = rig({ interrupts: false })
+    const strip = await openIn(r.v)
+    r.work('a1', 'b2')
+    assert.deepEqual(names(strip), ['ana', 'beto'])
+    assert.equal(strip.querySelectorAll('.ch-stop').length, 0)
   })
 })

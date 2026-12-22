@@ -10,6 +10,14 @@ import { isContextEngine, type ContextCursor, type ContextExtras, type ContextGa
 import type { ContextComposition } from '../context/composition.ts'
 import type { SlotState } from './protocol.ts'
 import type { SlotEventKind } from './ext-api.ts'
+import { baseAgentOf } from '../agents/registry.ts'
+
+/** The kind itself when the service reads it, else the base it was derived from when the service reads that. */
+export function contextEngineOf(kind: string): string | undefined {
+  if (isContextEngine(kind)) return kind
+  const base = baseAgentOf(kind)
+  return isContextEngine(base) ? base : undefined
+}
 
 export const STALE_MS = 1_000
 export const MIN_INTERVAL_MS = 1_000
@@ -64,6 +72,11 @@ export interface ContextServiceOptions {
   maxQueue?: number
   /** The lane's composition read (the executor's `contextComposition`); without it no composition is known. */
   compose?: (engine: string, slotId: string, home: string, line: { offset: number; length: number }) => Promise<ContextComposition | null>
+  /**
+   * The engine that reads an agent kind (`claude` for an agent derived from Claude, src/agents/derived.ts), undefined for a kind
+   * the service does not read. Default: the kind itself when it is an engine, else its base (src/agents/registry.ts baseAgentOf).
+   */
+  engineOf?: (kind: string) => string | undefined
   /** Tests: told about every slice sent to the lane (slot, why, bytes read, whether the read is done). */
   onRead?: (ev: { slotId: string; reason: ContextReason; bytes: number; done: boolean }) => void
 }
@@ -138,6 +151,7 @@ export class ContextService implements ContextQuery, IDisposable {
       minIntervalMs: opts.minIntervalMs ?? MIN_INTERVAL_MS,
       budgetBytes: opts.budgetBytes ?? BUDGET_BYTES,
       maxQueue: opts.maxQueue ?? MAX_QUEUE,
+      engineOf: opts.engineOf ?? contextEngineOf,
       onRead: opts.onRead,
       compose: opts.compose,
     }
@@ -244,13 +258,14 @@ export class ContextService implements ContextQuery, IDisposable {
   /** Every state the daemon broadcasts. The first state of a slot only records the baseline (no read at rest). */
   noteState(state: SlotState): void {
     if (this.disposed) return
-    if (!isContextEngine(state.kind)) { if (this.entries.has(state.slotId)) this.forget(state.slotId); return }
+    const engine = this.o.engineOf(state.kind)
+    if (engine === undefined) { if (this.entries.has(state.slotId)) this.forget(state.slotId); return }
     const busy = state.turn === 'busy'
     const sessionId = state.binding?.sessionId
     let e = this.entries.get(state.slotId)
-    if (!e || e.engine !== state.kind) {
+    if (!e || e.engine !== engine) {
       if (e) this.forget(state.slotId)
-      e = { slotId: state.slotId, seq: this.seq++, engine: state.kind, gauge: undefined, extras: undefined, cursor: null, readAt: undefined, startedAt: undefined, queued: undefined, running: false, again: undefined, continuing: false, busy, sessionId }
+      e = { slotId: state.slotId, seq: this.seq++, engine, gauge: undefined, extras: undefined, cursor: null, readAt: undefined, startedAt: undefined, queued: undefined, running: false, again: undefined, continuing: false, busy, sessionId }
       this.entries.set(state.slotId, e)
       return
     }

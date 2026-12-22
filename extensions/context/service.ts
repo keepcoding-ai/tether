@@ -12,7 +12,7 @@ import { isAbsolute } from 'node:path'
 import { statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { cacheHitRatio, detectContextJumps } from '../../src/context/live.ts'
-import { inventoryKey, type Inventory } from '../../src/context/inventory.ts'
+import { inventoryKey, readInventory, type Inventory } from '../../src/context/inventory.ts'
 import { ContextMeter, type MeasureInput, type MeasureResult } from '../../src/context/measure.ts'
 import { claudeProvider, codexProvider, handsProvider, soulProvider, type ContextProvider, type ReaderLike } from './providers.ts'
 import type { InventoryView, JumpView, MeasureReply, MeasureRequest, SnapshotReply, SnapshotRequest, TranscriptView, TurnRow } from './ipc.ts'
@@ -39,6 +39,13 @@ export interface ServiceDeps {
   makeReader?: (path: string) => ReaderLike
   /** Providers by agent kind; default: claude, codex, soul and hands. */
   providers?: Record<string, ContextProvider>
+  /**
+   * A kind derived from another (src/agents/derived.ts): its base and the folder of its sessions. Such a kind is read with its
+   * base's provider over that folder, without "Medir" (that runs the base's own CLI, on the base's folder). Default: none.
+   */
+  derivedOf?: (kind: string) => { base: string; configDir?: string } | undefined
+  /** The inventory of a derived kind over its config folder (tests); default: readInventory with that folder. */
+  readInventoryAt?: (cwd: string, configDir: string | undefined) => Promise<Inventory>
   meter?: { measure(input: MeasureInput): Promise<MeasureResult> }
   isDirectory?: (path: string) => boolean
   /** Replaces the sweep timer in tests: receives the sweep and returns its disposer. */
@@ -58,6 +65,7 @@ export class ContextService {
   private readonly now: () => number
   private readonly deps: ServiceDeps
   private readonly providers: Record<string, ContextProvider>
+  private readonly derived = new Map<string, { key: string; provider: ContextProvider }>()
 
   constructor(deps: ServiceDeps) {
     this.deps = deps
@@ -119,11 +127,29 @@ export class ContextService {
   private gate(slotId: string, cwd: string): Gate {
     const kind = this.deps.agentKind(slotId)
     if (kind === undefined) return { supported: false, reason: 'unknown-slot' }
-    const provider = Object.hasOwn(this.providers, kind) ? this.providers[kind] : undefined
+    const provider = this.providerOf(kind)
     if (!provider) return { supported: false, reason: 'not-claude' }
     const isDir = this.deps.isDirectory ?? ((p: string) => { try { return statSync(p).isDirectory() } catch { return false } })
     if (typeof cwd !== 'string' || !isAbsolute(cwd) || !isDir(cwd)) return { supported: false, reason: 'unknown-slot' }
     return { kind, provider }
+  }
+
+  private providerOf(kind: string): ContextProvider | undefined {
+    return Object.hasOwn(this.providers, kind) ? this.providers[kind] : this.derivedProvider(kind)
+  }
+
+  /** The provider of a kind derived from claude, made on first use and kept while the derivation stays the same. */
+  private derivedProvider(kind: string): ContextProvider | undefined {
+    const d = this.deps.derivedOf?.(kind)
+    if (!d || d.base !== 'claude') return undefined
+    const key = `${kind}|${d.configDir ?? ''}`
+    const hit = this.derived.get(kind)
+    if (hit?.key === key) return hit.provider
+    const configDir = d.configDir
+    const at = this.deps.readInventoryAt ?? ((cwd: string, c: string | undefined) => readInventory(cwd, c ? { configDir: c } : {}))
+    const provider: ContextProvider = { ...claudeProvider({ home: this.deps.home, readInventory: cwd => at(cwd, configDir) }), canMeasure: false }
+    this.derived.set(kind, { key, provider })
+    return provider
   }
 
   private lastModel(slotId: string): string {
@@ -191,7 +217,7 @@ export class ContextService {
     const pending = this.inflightInv.get(id)
     if (pending) return pending
     const job = (async (): Promise<InvEntry> => {
-      const inv = await this.providers[kind]!.readInventory(cwd)
+      const inv = await this.providerOf(kind)!.readInventory(cwd)
       const t = this.now()
       const entry: InvEntry = { inv, key: inventoryKey(inv), view: inventoryView(inv), readAt: t, checkedAt: t }
       entry.view.key = entry.key

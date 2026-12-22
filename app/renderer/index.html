@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' tether-ext:; style-src 'self' 'unsafe-inline' tether-ext:; img-src 'self' data: blob: tether-ext:; font-src 'self' tether-ext:">
   <title>tether</title>
-  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="../dist/xterm.css">
   <link rel="stylesheet" href="../dist/dockview.css">
   <link rel="stylesheet" href="../dist/palette.css">
   <link rel="stylesheet" href="../dist/renderer.css">
@@ -219,7 +219,7 @@
             <input type="text" name="cwd" placeholder="(a última pasta usada)" spellcheck="false" autocomplete="off">
             <button type="button" id="btn-profile-cwd-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
           </span>
-          <span class="hint">Sugerida ao abrir um painel novo com este perfil.</span>
+          <span class="hint" id="profile-cwd-hint">Sugerida ao abrir um painel novo com este perfil.</span>
           <span class="field-error" data-for="cwd" hidden></span>
         </label>
         <label class="field check">
@@ -232,6 +232,80 @@
           <button type="button" id="btn-profile-duplicate"><span class="i" data-icon="copy"></span>Duplicar</button>
           <span class="spacer"></span>
           <button type="submit" id="btn-profile-save" class="primary"><span class="i" data-icon="check"></span>Salvar <kbd>Ctrl+Enter</kbd></button>
+        </footer>
+      </form>
+      <!-- A derived agent (profiles.ts startDerive/editAgent, src/agents/derived.ts): shown instead of the profile's form. -->
+      <form id="form-derived" class="manager-form derived-form" novalidate hidden>
+        <input type="hidden" name="id">
+        <h3 id="derived-title" class="derived-title">Novo agente derivado</h3>
+        <p id="derived-lead" class="hint derived-lead">Herda tudo do agente base: retomar a sessão, medidor de contexto, fim de turno, skills e MCP. Só muda o que você preencher aqui.</p>
+        <div class="derived-pair">
+          <div id="derived-base-field" class="field">
+            <span>Derivado de</span>
+            <span id="derived-base" class="row"><!-- profiles.ts: createSelect --></span>
+          </div>
+          <label class="field">
+            <span>Nome</span>
+            <input type="text" name="name" class="ui" placeholder="Meu agente" spellcheck="false" autocomplete="off">
+            <span class="field-error" data-for="name" hidden></span>
+          </label>
+        </div>
+        <label id="derived-command-field" class="field">
+          <span>Comando</span>
+          <span class="row">
+            <input type="text" name="command" placeholder="C:\Users\voce\meu-agente\bin\agent.exe" spellcheck="false" autocomplete="off">
+            <button type="button" id="btn-derived-command-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
+          </span>
+          <span id="derived-command-hint" class="hint">Roda no lugar de <code>claude.exe</code>. Recebe os mesmos argumentos que o Tether passaria ao Claude. Aceita <code>.exe</code> e <code>.cmd</code>.</span>
+          <span class="field-error" data-for="command" hidden></span>
+        </label>
+        <label id="derived-config-field" class="field">
+          <span>Pasta de config</span>
+          <span class="row">
+            <input type="text" name="configDir" placeholder="(vazio: ~/.claude)" spellcheck="false" autocomplete="off">
+            <button type="button" id="btn-derived-config-browse"><span class="i" data-icon="folder-open"></span>Procurar…</button>
+          </span>
+          <span id="derived-config-hint" class="hint">Onde este agente guarda sessões e login. O Tether procura aqui para retomar a conversa e medir o contexto. Vazio = <code>~/.claude</code>. Não muda nada no processo: quem define a pasta continua sendo o comando.</span>
+          <span class="field-error" data-for="configDir" hidden></span>
+        </label>
+        <label class="field">
+          <span>Linha de comando</span>
+          <input type="text" name="args" placeholder="launch claude --proxy --" spellcheck="false" autocomplete="off">
+          <span class="hint">Argumentos que vêm logo depois do comando, antes de tudo o que o Tether e o perfil passam. Separados por espaço; aspas agrupam (<code>--add-dir "C:\Meus Projetos"</code>).</span>
+          <span id="derived-args-preview" class="chips" aria-live="polite"></span>
+          <span class="field-error" data-for="args" hidden></span>
+        </label>
+        <div class="field">
+          <span>Variáveis de ambiente</span>
+          <div id="derived-env" class="env-rows"></div>
+          <button type="button" id="btn-derived-env-add" class="link"><span class="i" data-icon="plus"></span>Adicionar variável</button>
+          <span class="hint">Valem em todo início deste agente. Se o perfil tiver uma variável de mesmo nome, vale a do perfil.</span>
+          <span class="field-error" data-for="env" hidden></span>
+        </div>
+        <div class="field">
+          <span>Ícone</span>
+          <span id="derived-icons" class="row derived-icons"></span>
+          <input type="file" id="derived-icon-file" accept=".svg,.png,image/svg+xml,image/png" hidden>
+          <span class="field-error" data-for="icon" hidden></span>
+        </div>
+        <div class="field">
+          <span>Cor</span>
+          <span id="derived-colors" class="row derived-colors"></span>
+          <span class="field-error" data-for="color" hidden></span>
+        </div>
+        <div class="field">
+          <span>Prévia</span>
+          <span id="derived-preview" class="row derived-preview"></span>
+          <span class="hint">Como aparece na lista, no campo <i>Agente</i> e na aba da guia. “Enviar…” aceita um SVG ou PNG próprio.</span>
+        </div>
+        <p class="field-error general" data-for="general" hidden></p>
+        <footer class="actions">
+          <button type="button" id="btn-derived-delete" class="danger"><span class="i" data-icon="trash"></span>Apagar agente…</button>
+          <button type="button" id="btn-derived-duplicate"><span class="i" data-icon="copy"></span>Duplicar</button>
+          <button type="button" id="btn-derived-reset" title="Apaga o que você mudou: o agente volta a ser como vem com o Tether" hidden><span class="i" data-icon="arrow-counter-clockwise"></span>Voltar ao padrão</button>
+          <span class="spacer"></span>
+          <button type="button" id="btn-derived-cancel">Cancelar</button>
+          <button type="submit" id="btn-derived-save" class="primary"><span class="i" data-icon="check"></span><span class="label">Criar agente</span></button>
         </footer>
       </form>
     </div>

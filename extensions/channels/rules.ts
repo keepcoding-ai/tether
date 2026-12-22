@@ -156,7 +156,7 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet' | 'round-close'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet' | 'round-close' | 'interrupt'
   /** A line of what an agent does in a conversation of two (pair-host.ts): the channel's record never writes it. */
   | 'activity'
 

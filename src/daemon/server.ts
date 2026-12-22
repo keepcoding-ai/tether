@@ -16,7 +16,7 @@ import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseS
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
 import { checkKill, describeAge, describeCapReason, describeUnconfirmed, ScreenProgress, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
-import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
+import { agentChoices, agentRegistry, isAgentName, withAgentLaunch } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
 import type { AgentAdapter, LaunchPlan } from '../agents/types.ts'
 import type { AgentName, Binding, RunInfo, SlotCreator, SlotMeta, SlotWant, TetherEvent } from '../core/event.ts'
@@ -194,6 +194,8 @@ export interface DaemonOptions {
   extBuilds?: Record<string, string>
   /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
   agentNames?: AgentNames
+  /** Re-reads <home>/agents.json and brings the agent registry in step (src/agents/derived-store.ts); `agents-reload`. */
+  reloadAgents?: () => Promise<void>
   /** Overrides READY_FALLBACK_MS (tests). */
   readyFallbackMs?: number
   /** Overrides HELLO_TIMEOUT_MS (tests). */
@@ -536,6 +538,7 @@ class DaemonImpl implements Daemon {
   private readonly transformPlan: ((plan: LaunchPlan, meta: SlotMeta, state?: SlotState) => LaunchPlan | Promise<LaunchPlan>) | undefined
   private readonly onSlot: ((kind: SlotEventKind, slot: SlotState) => void) | undefined
   private readonly agentNames: AgentNames | undefined
+  private readonly reloadAgents: (() => Promise<void>) | undefined
   private readonly readyFallbackMs: number
   private readonly helloTimeoutMs: number
   private readonly afarBurstGapMs: number
@@ -606,6 +609,7 @@ class DaemonImpl implements Daemon {
     this.transformPlan = opts.transformPlan
     this.onSlot = opts.onSlot
     this.agentNames = opts.agentNames
+    this.reloadAgents = opts.reloadAgents
     this.fsProbe = opts.fsProbe
     this.ownExecutor = opts.executor === undefined
     this.executor = opts.executor ?? createExecutor({ mode: process.env.TETHER_EXECUTOR === 'worker' ? 'worker' : 'inline', log: this.log })
@@ -2146,7 +2150,7 @@ class DaemonImpl implements Daemon {
     if (current && snapshotProfile(meta, current)) {
       this.saveMeta(meta)
     }
-    const profile = this.profileOf(meta, profiles).launch
+    const profile = withAgentLaunch(meta.agent, this.profileOf(meta, profiles).launch)
     let plan: LaunchPlan
     if (meta.agent === 'shell') plan = await shellAdapter.plan({ slot: meta, cwd: resume?.cwd, profile, exec: this.executor })
     else {
@@ -2786,6 +2790,10 @@ class DaemonImpl implements Daemon {
         setImmediate(() => void this.close().then(() => this.onShutdown?.()))
         return { t: 'ok', id }
       }
+      case 'agents-reload': {
+        await this.reloadAgents?.()
+        return { t: 'ok', id }
+      }
       case 'profiles-list': {
         await this.profileStore.fresh() // an answer to the person: whatever the CLI wrote a moment ago is in it
         const read = this.profileStore.read()
@@ -2795,6 +2803,8 @@ class DaemonImpl implements Daemon {
         const input = req.profile as Partial<ProfileInput> | undefined
         if (!input || typeof input !== 'object') throw new RequestError('bad-request', 'perfil obrigatório')
         if (!isProfileAgent(input.agent)) throw new RequestError('invalid-profile', `agente inválido: ${String(input.agent)} (use ${agentChoices()})`)
+        // An agent derived a moment ago (agents.json) may not have reached this registry yet: read the file before refusing.
+        if (input.agent !== 'shell' && !agentRegistry.has(input.agent)) await this.reloadAgents?.()
         let saved: { profile: Profile; warnings: string[] }
         try {
           saved = this.profileStore.save({ ...input, agent: input.agent, name: String(input.name ?? ''), args: Array.isArray(input.args) ? input.args : [] })

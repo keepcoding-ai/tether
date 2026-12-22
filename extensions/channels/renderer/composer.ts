@@ -76,6 +76,8 @@ export interface ComposerOptions {
   pending?: { hold(s: HeldSpeech): boolean; count(): number; popLast(): HeldSpeech | undefined; sendNow(): void }
   /** Where the box says what it has and what it is doing. Absent: a log of its own (a box nobody asks). */
   work?: WorkLog
+  /** Esc with the box empty stops the members at work (the general stop of the "pensando" strip) while `can`. Absent: Esc never does. */
+  interrupt?: { can(): boolean; run(): void }
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -131,7 +133,6 @@ export function placeholderOf(words: ReturnType<typeof sayWords>, s: { enabled: 
 /** The field's height: one line, and the most it grows to before it scrolls inside. */
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
-export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
 export const SAY_OFF_NOTE = 'A caixa de fala está desligada: ninguém ouve ainda. Chame um agente para falar.'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -210,6 +211,10 @@ export interface Composer {
   restore(d: BoxDraft): void
   /** The held speeches of the channel changed: the box's hint (Esc / empty Enter) shows while any waits. */
   pendingChanged(): void
+  /** The other one's settings (agent-controls.ts) in the line under the box, at its left; undefined takes them away. */
+  setSettings(strip: HTMLElement | undefined): void
+  /** Says something on the box's error line (a setting that did not hold); undefined clears it. */
+  alert(text: string | undefined): void
   /** A held speech comes back into the box (Esc, "Cancelar", a failed delivery): its words above the text, its "para" and its reply. */
   takeBack(s: HeldSpeech): void
   /** What would be lost with the box, apart from the operations in progress. */
@@ -335,6 +340,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   error.setAttribute('role', 'alert')
   error.hidden = true
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
+  // The line under the box: the other one's settings (when the conversation has them) at its left; empty and hidden otherwise.
+  // The one place where the settings stand: setSettings puts them here.
+  const foot = el('div', 'ch-say-foot')
+  foot.hidden = true
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
@@ -403,14 +412,12 @@ export function createComposer(opts: ComposerOptions): Composer {
     // The clip stays in the box (the menu's "Arquivo ou imagem" is the same road): one button at its left, in every conversation that can attach.
     clipBtn.classList.add('ch-clip-in')
     inline.append(...(box ? [clipBtn] : []), field, sendBtn)
-    field.title = FIELD_HINT
   } else {
     clipBtn.classList.add('ch-plus')
     clipBtn.replaceChildren(glyph('plus'))
     emojiBtn.classList.add('ch-emoji-in')
     inline.append(...(box ? [clipBtn] : []), field, emojiBtn, sendBtn)
     if (opts.poll) bar.append(pollBtn)
-    field.title = FIELD_HINT
   }
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
   const listId = `ch-mention-${++composerSeq}`
@@ -458,7 +465,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, inline, foot, ...(opts.poll && !menued ? [bar] : []), pendHint, note, error, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -922,10 +929,11 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (ev.key === 'Escape' && !ev.isComposing) {
       // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
       ev.preventDefault(); ev.stopPropagation()
-      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined || quoting !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0 })
+      const interrupt = field.value.trim() === '' && opts.interrupt?.can() === true
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined || quoting !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0, interrupt })
       if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit()
       else if (layer === 'pending') { const back = opts.pending!.popLast(); if (back) api.takeBack(back) }
-      else if (layer === 'reply') cancelReply(); else field.blur()
+      else if (layer === 'reply') cancelReply(); else if (layer === 'interrupt') opts.interrupt!.run(); else field.blur()
       return
     }
     if (ev.key === 'ArrowUp' && ev.ctrlKey) { answerLast(ev); return }
@@ -1116,6 +1124,15 @@ export function createComposer(opts: ComposerOptions): Composer {
       paintReply()
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
+    setSettings(strip) {
+      if ((foot.firstChild ?? null) === (strip ?? null)) return
+      foot.replaceChildren(...(strip ? [strip] : []))
+      foot.hidden = strip === undefined
+    },
+    alert(text) {
+      error.textContent = text ?? ''
+      error.hidden = text === undefined
+    },
     takeBack(s) {
       leaveEdit()
       walker.reset()

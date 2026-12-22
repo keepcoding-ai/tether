@@ -629,7 +629,8 @@ export class Desk {
   }
 
   private removeIfEmpty(frame: Frame): void {
-    if (!this.frames.has(frame.id) || frame.dock.panels.length > 0 || this.frames.size <= 1) return
+    // By identity: a frame emptied by a move whose desk was loaded again meanwhile is not the frame that now has its id.
+    if (this.frames.get(frame.id) !== frame || frame.dock.panels.length > 0 || this.frames.size <= 1) return
     this.grid.removePanel(frame)
     this.host.onLayoutChange()
   }

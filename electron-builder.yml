@@ -21,6 +21,7 @@ buildDependenciesFromSource: false
 icon: brand/assets/app/tether.ico
 files:
   - package.json
+  - bin/**
   - app/dist/**
   - app/renderer/**
   - app/shared/**
@@ -28,7 +29,6 @@ files:
   - brand/assets/app/mask.json
   - extensions/**
   - src/**
-  - node_modules/@xterm/xterm/css/xterm.css
   - "!**/*.map"
   - "!**/*.test.*"
   - "!**/test/**"
@@ -44,8 +44,18 @@ files:
   - from: extensions/skills/library/tether-dev/references/api
     to: extensions/skills/library/tether-dev/references/api
     filter: "*.d.ts"
+  # Same for a nested node_modules: the vendored browser server ships its own, and auditVendor checks every file of it.
+  - from: extensions/browser/vendor/tether-browser/node_modules
+    to: extensions/browser/vendor/tether-browser/node_modules
+    filter: "**/*"
+# The hands the tether runs (hands.exe and VERSION, from scripts/fetch-hands.mjs): resources/hands, where
+# app/main/bundled-hands.ts looks for it. electron-builder.node.yml adds only the node (extraResources of an extended config are concatenated: repeating it copies the hands twice, at once, and fails with EBUSY).
+extraResources:
+  - from: app/dist-hands
+    to: hands
 # Binaries and files read by a process outside Electron (rg, node-pty's conpty, the daemon's .ts) cannot live in the asar.
 asarUnpack:
+  - bin/**
   - node_modules/@vscode/ripgrep-*/**
   - app/shared/**
   - brand/brand.json

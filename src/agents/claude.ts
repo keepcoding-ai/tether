@@ -4,6 +4,7 @@
 import type { Binding } from '../core/event.ts'
 import type { Executor } from '../exec/executor.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
+import { editedCommand, editedConfigDir } from './original-edits.ts'
 import {
   claudeLikeAdapter, configDirOf, ensureSettingsFileOf, findTranscriptIn, stripClaudeEnv, titleOfTranscript, transcriptSource, watchTitleFrom,
   type AsyncLookupDeps, type ClaudeLikeSpec, type WatchTitleDeps,
@@ -16,10 +17,13 @@ export {
 } from './claude-like.ts'
 
 /**
- * Finds the `claude` executable so it can be spawned without a shell: PATH, known install dirs, the user's login shell
- * (a `bash -lic` that can take seconds, so the executor runs it). Falls back to the bare name. See ops-agents.ts.
+ * Finds the `claude` executable so it can be spawned without a shell: the command the person set for Claude in the profile
+ * manager (original-edits.ts), else PATH, known install dirs, the user's login shell (a `bash -lic` that can take seconds, so
+ * the executor runs it). Falls back to the bare name. See ops-agents.ts.
  */
 export function resolveClaudeCommand(env: Record<string, string | undefined> = process.env, exec: Executor = agentExecutor()): Promise<string> {
+  const edited = editedCommand('claude')
+  if (edited) return Promise.resolve(edited)
   return exec.run('resolveClaude', [plainEnv(env)])
 }
 
@@ -27,7 +31,7 @@ export function resolveClaudeCommand(env: Record<string, string | undefined> = p
 export const CLAUDE: ClaudeLikeSpec = {
   name: 'claude',
   label: 'Claude',
-  configDir: { env: 'CLAUDE_CONFIG_DIR', dir: '.claude' },
+  configDir: { env: 'CLAUDE_CONFIG_DIR', dir: '.claude', chosen: () => editedConfigDir('claude') },
   projectDirName: '.claude',
   resolve: async (env, exec) => ({ command: await resolveClaudeCommand(env, exec), prefix: [] }),
 }

@@ -3,6 +3,7 @@
 // portal's lines); pair-host.ts makes of them a ChannelHost, and the channel's view is the screen of both.
 
 import type { FileSource } from '../attachments.ts'
+import type { ChatWords } from './host.ts'
 
 export interface PairDisposable { dispose(): void }
 
@@ -31,6 +32,31 @@ export interface PairPage {
 
 export interface PairCard { kind: string; title: string; text?: string; options: Array<{ id: string; label: string }> }
 
+/**
+ * One of the agent's settings the person changes from the conversation (its model, effort, mode, fast mode), as the agent
+ * declares it (the daemon's `direct.controls`): a choice among `options`, or a toggle. `value`: what holds now (absent: not
+ * known); `display`: how the value reads when the option's own label would not say it ("Opus 5.5"). An option's `tone`
+ * colors it (`strong` green, `max` red); a toggle's `mark` is its sign in the summary while it is on ("⚡").
+ */
+export interface PairControl {
+  id: string
+  label: string
+  kind: 'choice' | 'toggle'
+  options?: Array<{ value: string; label: string; tone?: 'strong' | 'max' }>
+  mark?: string
+  value?: string | boolean
+  display?: string
+}
+
+/** What setting a control answers: `applied`, or `unsent`, `refused`, `unavailable` with the `reason` when there is one. */
+export interface PairControlResult { state: string; reason?: string }
+
+export interface PairControls {
+  /** The settings the agent declares now; empty: it declares none (nothing is drawn). */
+  read(): Promise<PairControl[]>
+  set(id: string, value: string | boolean): Promise<PairControlResult>
+}
+
 export interface PairSource {
   /** The view's channel id (`direct:<slot>`): its kept place, its draft and its sent history go by it. */
   readonly id: string
@@ -55,8 +81,17 @@ export interface PairSource {
   readonly back?: { label: string; run(): void }
   /** Whether the other one works now, when the source knows it (the phone); absent: the host's own busy state (the PC). */
   readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable }
+  /**
+   * Stops the other one's turn (the engine's interrupt, as the person asked): what happened, `stopped`/`sent`, or `not-busy` or
+   * `refused` with the `reason`. Absent: the conversation offers no "Interromper" (the phone).
+   */
+  interrupt?(): Promise<{ state: string; reason?: string }>
+  /** The agent's settings by the box (model, effort, mode). Absent: no strip (the phone, a channel). */
+  readonly controls?: PairControls
   /** The words of the degraded state. */
   readonly degradedText?: string
+  /** The conversation's own words where a channel's would be wrong (loading, start, empty, failed, each speech's time). Absent: a channel's. */
+  readonly words?: ChatWords
   /** Closes the conversation (the reader at the other end). */
   close(): void
 }

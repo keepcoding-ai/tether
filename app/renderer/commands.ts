@@ -24,6 +24,8 @@ export interface CommandContext {
   /** How many desks exist. */
   desks: number
   drawerOpen: boolean
+  /** The drawer the window means (the active one) holds something besides the "Vazio" pane: it can become a desk. */
+  drawerFull?: boolean
   /** The peek card is open (peek.ts). */
   peekOpen?: boolean
   /** What owns the keyboard right now. */

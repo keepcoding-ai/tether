@@ -56,6 +56,18 @@ describe('deskMapOf', () => {
     assert.equal(deskMapOf(layout, typeOf).desks[1]!.name, 'ext.agents')
   })
 
+  test('the four drawers go by id in `drawers`; `drawer` stays the first one\'s', () => {
+    // A drawer is read as one only with a grid that has a root.
+    const framesOf = (id: string, pane: string) => { const f = desk(id, id, { f: { [pane]: 'terminal' } }).frames as unknown as { grid: object }; f.grid = { root: {} }; return f }
+    const layout = layoutOf([desk('d1', 'A', {})], {
+      drawer: { frames: framesOf('dr', 'g1') },
+      moreDrawers: { 'drawer-3': { frames: framesOf('dr3', 'g3') } },
+    } as never)
+    const map = deskMapOf(layout, typeOf)
+    assert.deepEqual(map.drawers!.map(d => [d.id, d.panes.map(p => p.id)]), [['drawer', ['g1']], ['drawer-2', []], ['drawer-3', ['g3']], ['drawer-4', []]])
+    assert.deepEqual(map.drawer, [{ id: 'g1', type: 'terminal' }])
+  })
+
   test('a desk with no name falls back to its id; a panel with no component is a terminal', () => {
     const d = desk('d9', '', { f: { p: 'terminal' } })
     ;(d.frames.views.f as unknown as { panels: Record<string, unknown> }).panels.p = { id: 'p' }

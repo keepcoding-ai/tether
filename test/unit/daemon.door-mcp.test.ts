@@ -408,6 +408,17 @@ describe('agent door MCP server (D5)', () => {
     assert.equal(mcp.wakes('w4'), false, 'relaunched without the channel')
     mcp.revoke('w1')
     assert.equal(mcp.wakes('w1'), false)
+    // Claude pela Soul: Claude Code on the hands' API key drops the development channels, while its stream opens. With the
+    // delivery on, its launch takes no channel flag, and the open stream does not make it wake (the delivery types instead).
+    const on2 = mcp.enableDelivery()
+    const cs = agentRegistry.get('claude-soul')!
+    const csCtx = ctxOf('w5', { agent: cs, channel: undefined, rondaOffered: false })
+    const planned = await mcp.prepare(plainPlan(), csCtx)
+    assert.equal(planned.channel, false)
+    assert.ok(!planned.plan.args.some((a) => /channels/.test(a)), 'no channel flag for claude-soul')
+    await open('w5', 'claude-code', csCtx)
+    assert.equal(mcp.wakes('w5'), false, 'claude-soul: the stream is open, the channel never is')
+    on2.dispose()
     for (const ac of streams) ac.abort()
     own.dispose()
   })

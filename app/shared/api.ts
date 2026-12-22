@@ -3,6 +3,7 @@
 import type { AttentionState, MuteChoice } from './os-notify.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
+import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
 import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
@@ -128,6 +129,16 @@ export type ConnectionState = { connected: true; pipe: string; pid: number; vers
 export type ProfilesList = { profiles: Profile[]; problem?: string }
 export type ProfileSaved = { ok: true; profile: Profile; warnings: string[] } | { ok: false; message: string }
 export type ProfileDeleted = { ok: true } | { ok: false; message: string }
+export type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit }
+/**
+ * The derived agents (<home>/agents.json, src/agents/derived.ts) and the edits of the original agents (same file; absent when
+ * none); `problem` when the file had entries skipped.
+ */
+export type DerivedAgentsList = { agents: DerivedAgent[]; originals?: OriginalAgentEdit[]; problem?: string }
+/** An original agent's edit saved: `edit` absent when every field was blank (the agent is back as it comes). */
+export type OriginalAgentSaved = { ok: true; edit?: OriginalAgentEdit } | { ok: false; message: string }
+export type DerivedAgentSaved = { ok: true; agent: DerivedAgent } | { ok: false; message: string }
+export type DerivedAgentDeleted = { ok: true } | { ok: false; message: string }
 
 /** A new note file, created empty; `askGitignore` names the repository whose `.gitignore` lacks `.tether/`. */
 export type NotePrepared = { path: string; askGitignore?: string }
@@ -172,6 +183,15 @@ export interface TetherApi {
   deleteProfile(profileId: string): Promise<ProfileDeleted>
   /** Menu "Exibir → Perfis de lançamento…": main asks the renderer to open the profile manager. */
   onOpenProfiles(listener: () => void): () => void
+  /**
+   * Derived agents (<home>/agents.json): main writes the file, registers them in its own registry and asks tetherd to read it
+   * (`agents-reload`), so a profile of a new agent saves at once. Deleting one leaves its profiles to the caller.
+   */
+  listDerivedAgents(): Promise<DerivedAgentsList>
+  saveDerivedAgent(agent: DerivedAgentInput): Promise<DerivedAgentSaved>
+  deleteDerivedAgent(id: string): Promise<DerivedAgentDeleted>
+  /** An original agent's edit (same file): every field blank removes it, and the agent is back as it comes. */
+  saveOriginalAgent(edit: OriginalAgentEdit): Promise<OriginalAgentSaved>
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
   openExternal(url: string): void

@@ -1,15 +1,19 @@
 // The Direto on the PC (tether de bolso): every terminal agent whose engine declares the Direto (`contributes.remote` with
-// `use: 'direct'`) gets a toggle on its pane, an icon of the pane's header (`PaneFace.toggle`) and a row of its menu ("Abrir o Direto" ↔ "Voltar ao
+// `use: 'direct'`), or derived from one that does, gets a toggle on its pane, an icon of the pane's header (`PaneFace.toggle`) and a row of its menu ("Abrir o Direto" ↔ "Voltar ao
 // terminal"), and the command `for-agents.direct`. The face is the channel's own view over the agent's conversation (one chat:
 // channels/renderer/pair-host.ts, through the channels' feed `mountPair`), mounted by the app only while on screen; the
-// conversation itself is direct-source.ts. Without the Canais extension there is no Direto.
+// conversation itself is direct-source.ts. The view is the channels' piece imported as is (pair-mount.ts), not their extension:
+// with the Canais extension on, its mount is used (it attaches files through the channels' main side); off, the Direto mounts the
+// same piece itself over the app's screen services (local-panes.ts `localPairPlace`), with no clip.
 //
 // Cost: the menu row is a Set lookup per pane asked; the daemon's feed (three event names) is heard only while at least one face
 // is on screen, by one listener each, routed by slot through a Map; a face out of view holds nothing (the app disposes it).
 import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { derivedAgent } from '../../../app/renderer/derived-agents.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { channelEmbeds } from '../../channels/renderer/embed.ts'
-import type { MountedPair } from '../../channels/renderer/pair-mount.ts'
+import { localPairPlace } from '../../channels/renderer/local-panes.ts'
+import { createPairMount, type MountedPair, type PairMount } from '../../channels/renderer/pair-mount.ts'
 import { manifests } from '../../index.manifests.ts'
 import type { ExtensionManifest } from '../../types.ts'
 import { directSource, directStats, type DirectSource } from './direct-source.ts'
@@ -26,14 +30,27 @@ export function directEngines(list: readonly ExtensionManifest[]): Set<string> {
   return out
 }
 
+/**
+ * Whether an agent kind has the Direto: an engine that declares it, or a derived agent (src/agents/derived.ts) whose base
+ * does. `baseOf` is the derived agent's base, undefined for any other kind.
+ */
+export function hasDirect(engines: ReadonlySet<string>, kind: string | undefined, baseOf: (kind: string) => string | undefined): boolean {
+  if (kind === undefined) return false
+  if (engines.has(kind)) return true
+  const base = baseOf(kind)
+  return base !== undefined && engines.has(base)
+}
+
 export function direct(ui: TetherUi): Disposable[] {
   const engines = directEngines(ui.extensions.on())
   /** The faces on screen, by slot (one face per pane; a pane is one slot): the conversation and the view drawing it. */
   const faces = new Map<string, { source: DirectSource; view: MountedPair }>()
   let feed: IDisposable[] = []
+  /** The Direto's own mount of the channel's view, made the first time one is mounted with the Canais extension off. */
+  let own: PairMount | undefined
 
-  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does; the Direto's screen is the channels'. */
-  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => kind !== undefined && engines.has(kind) && channelEmbeds.active
+  /** The pane's agent kind as the pane knows it (its slot), else as the agents' view does; a derived agent goes by its base. */
+  const offered = (paneId: string, kind = ui.panes.describe(paneId)?.agent ?? ui.agents.get(paneId)?.kind): boolean => hasDirect(engines, kind, k => derivedAgent(k)?.base)
   const isOn = (paneId: string): boolean => ui.panes.faceOf(paneId) === DIRECT_FACE
   const toggle = (paneId: string): void => {
     if (!offered(paneId) && !isOn(paneId)) return
@@ -68,16 +85,10 @@ export function direct(ui: TetherUi): Disposable[] {
         request: (name, args) => ui.daemon.request(name, args),
         name: () => ui.agents.nameOf(paneId),
         back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } },
+        interrupts: true,
+        controls: true,
       })
-      const view = channelEmbeds.mountPair(host, source)
-      if (!view) {
-        // The Canais extension went off meanwhile: the way back is all there is.
-        const p = document.createElement('p')
-        p.className = 'fa-direct-off'
-        p.textContent = T.degraded
-        host.append(p)
-        return { focus: () => {}, dispose: () => { p.remove() } }
-      }
+      const view = channelEmbeds.mountPair(host, source) ?? (own ??= createPairMount(localPairPlace(ui))).mount(host, source)
       view.element.classList.add('fa-direct')
       view.element.dataset.slot = paneId
       faces.set(paneId, { source, view })
@@ -116,6 +127,6 @@ export function direct(ui: TetherUi): Disposable[] {
       const id = o && o.kind === 'pane' && typeof o.id === 'string' ? o.id : ui.panes.activeId()
       if (id) toggle(id)
     }),
-    toDisposable(() => { for (const f of [...faces.values()]) f.view.dispose(); faces.clear(); unlisten() }),
+    toDisposable(() => { for (const f of [...faces.values()]) f.view.dispose(); faces.clear(); unlisten(); own?.dispose(); own = undefined }),
   ]
 }

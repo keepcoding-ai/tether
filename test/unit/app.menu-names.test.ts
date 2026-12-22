@@ -30,7 +30,7 @@ describe('menuRowName', () => {
 
 describe('the rows of the context menu and of the ≡', () => {
   const main = read('app', 'renderer', 'main.ts')
-  const rowOf = bodyOf(main, 'const rowOf = (item: MenuEntry, sub: boolean)')
+  const rowOf = bodyOf(main, 'const rowOf = (item: MenuEntry)')
   test('a plain row and a submenu row are named by menuRowName', () => {
     assert.ok((rowOf.match(/menuRowName\(item\)/g) ?? []).length >= 2)
   })

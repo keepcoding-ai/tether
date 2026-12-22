@@ -75,7 +75,7 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, addCites, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  interruptedLine, quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
@@ -286,6 +286,11 @@ export interface Channels {
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
   quiet(who: Who, id: ChannelId, on: boolean, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person interrupted these members' turns (requests.ts `interrupt`; the act is for-agents' interrupt-act.ts): one system
+   * line that names them, in the record for every member to read and delivered to none (they stopped and wait for her).
+   */
+  interrupted(who: Who, id: ChannelId, agents: readonly AgentId[], opts?: FromAfar): Promise<Outcome<{ line: Line }>>
   /**
    * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
    * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
@@ -790,10 +795,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
 
   /**
-   * Every member but `except` gets the line; `personal` gives some of them their own text instead. `audience`: agents that are no
-   * members (a broadcast's targets) that get it too, each by its `personal` text.
+   * Every member but `except` gets the line; `personal` gives some of them their own text instead, and a `null` text gives that
+   * one nothing. `audience`: agents that are no members (a broadcast's targets) that get it too, each by its `personal` text.
    */
-  async function fanout(ch: Channel, line: Line, except?: AgentId, personal?: ReadonlyMap<AgentId, string>, audience?: readonly AgentId[]): Promise<Record<AgentId, LineReceipt>> {
+  async function fanout(ch: Channel, line: Line, except?: AgentId, personal?: ReadonlyMap<AgentId, string | null>, audience?: readonly AgentId[]): Promise<Record<AgentId, LineReceipt>> {
     const out: Record<AgentId, LineReceipt> = {}
     // Reactions ride only on a message (a line that is delivered anyway), never on a notice or a reaction.
     const tail = line.kind === 'message' ? tailOnce(ch.id, line.seq) : undefined
@@ -801,6 +806,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     await Promise.all(who.map(async (agent) => {
       if (agent === except) return
       const text = personal?.get(agent)
+      if (text === null) return
       if (text !== undefined) { await tell(agent, ch, text, line); return }
       // Only who hears gets it, and a derived line only who sees its target: a merged or a return notice never counts the rest.
       if (!(await reaches(ch, agent, line))) return
@@ -1380,9 +1386,19 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return isDeskChannel(ch) ? ch : fail('bad-request')
   }
   const refused = (v: Channel | { ok: false; error: Refusal }): v is { ok: false; error: Refusal } => 'ok' in v
-  /** The join notice of each joiner, for the fan-out of the line that brought them. */
-  const joinNotices = (ch: Channel, joined: readonly AgentId[]): Map<AgentId, string> =>
-    new Map(joined.map((a) => [a, joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), api.delivery.routeOf(a), api.delivery.hasTools(a), nameOf(a))]))
+  /**
+   * The join notice of each joiner, for the fan-out of the line that brought them. A joiner that is not the desk's owner and has
+   * no path inside gets nothing (`null`): joining by the desk is automatic, and a typed notice (now, or queued and typed once
+   * the pane is held and up) opens a turn of its own in a pane the owner commands, right next to the owner's brief, whose answer
+   * then becomes the pane's last answer. The route, not who holds the pane now: a pane just opened is joined before it is held
+   * and alive. The first speech that reaches it carries the reply hint. The owner is still told: it learns it has the room.
+   */
+  const joinNotices = (ch: Channel, joined: readonly AgentId[]): Map<AgentId, string | null> =>
+    new Map(joined.map((a) => {
+      const route = api.delivery.routeOf(a)
+      const owner = ch.owner.kind === 'agent' && ch.owner.id === a
+      return [a, !owner && route !== 'inside' ? null : joinedNotice(ch.name, DESK_JOINER, Object.keys(ch.members).filter((m) => m !== a).map(nameOf), route, api.delivery.hasTools(a), nameOf(a))]
+    }))
   /** Joins `agent` by 'desk' in the store; whether it is new. Inside the lane. */
   async function deskJoin(ch: Channel, agent: AgentId): Promise<boolean> {
     const done = await store.join(ch.id, agent, nameOf(agent), 'desk')
@@ -2063,6 +2079,17 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         // P9: the line is in the conversation for everyone; the notice goes to the one muted.
         await tell(agent, ch, mutedNotice(ch.name, nameOf(who), opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    interrupted(who, id, agents, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (ch.closed) return fail('closed')
+        if (agents.length === 0) return fail('bad-request')
+        const line = await notice(ch, interruptedLine(nameOf(who), agents.map(nameOf)), 'interrupt', undefined, who, opts)
+        return { ok: true as const, line }
       })
     },
 

@@ -116,7 +116,10 @@ import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-head
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
 import { moveKeepingWork, settleForOwner } from './pane-work.ts'
-import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
+import { createGuideExits, deskUnits, frameUnit, paneUnit, wholeDeskUnit } from './guide-exits.ts'
+import { askName, NAME_FIELD_INPUT_ID } from './name-field.ts'
+import { drawerMoreButton } from './drawer-pill-more.ts'
+import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_ROW, CONVERTED_DESK_DEFAULT, CONVERTED_DESK_LABEL } from './drawer-convert-rules.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -129,7 +132,8 @@ import { emptyLayout as emptyPaneLayout, extensionsLayout, terminalLayout, TERMI
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
 import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
-import { registerAgentUi } from './agent-ui.ts'
+import { appMotors, registerAgentUi } from './agent-ui.ts'
+import { shownProfiles } from '../../src/core/motor-shown.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
@@ -200,6 +204,7 @@ import { extendProbe } from '../../src/core/perf-probe.ts'
 import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
 import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
+import { applyDerivedAgents } from './derived-agents.ts'
 import { chordOfEvent, chordOn, contributeKeybindings, formatKeys, isModifierOnly, keysLabel, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Chord, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linkKindOffSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
@@ -520,7 +525,7 @@ function commandContext(): CommandContext {
   const pad = sidebars?.current()
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
-    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
+    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
     pads: padRegistry.all().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
@@ -2377,7 +2382,7 @@ function renderDrawerButtons(): void {
       const n = drawerNumberOf(b.id) ?? 1
       const sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = String(n)
       const badge = document.createElement('span'); badge.className = 'cnt desk-badge drawer-badge'; badge.hidden = true
-      el.append(icon('lightning'), sel, badge)
+      el.append(icon('lightning'), sel, badge, drawerMoreButton())
       el.style.setProperty('--c', specialDeskTokens().fill)
       split.insertBefore(el, arrow)
     })
@@ -2402,6 +2407,9 @@ function paintDrawerBolt(btn: HTMLElement, id: string, open: boolean, tinted: bo
   if (mark === 'busy' && !dot) { const el = document.createElement('span'); el.className = 'busy-dot'; el.setAttribute('aria-label', 'em andamento'); btn.append(el) }
   else if (mark !== 'busy' && dot) dot.remove()
   if (btn.getAttribute('aria-pressed') !== String(open)) btn.setAttribute('aria-pressed', String(open))
+  const more = btn.querySelector<HTMLElement>('.drawer-more')
+  const showMore = open && canConvertDrawer(panels.map(p => p.id))
+  if (more && more.hidden === showMore) more.hidden = !showMore
   if (btn.classList.contains('tinted') !== tinted) btn.classList.toggle('tinted', tinted)
   const n = panels.length
   const what = isEmptyDrawer(panels.map(p => p.id)) ? 'vazia' : n === 1 ? '1 painel' : `${n} painéis`
@@ -2636,7 +2644,7 @@ function boardPeek(ids: readonly string[]): string | undefined {
 
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
-    || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
+    || document.querySelector(`dialog[open], #ctx-menu, #desk-colors, input.desk-rename, #${NAME_FIELD_INPUT_ID}`) !== null
     || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
@@ -3093,6 +3101,66 @@ function movePaneToDrawer(slotId: string): void {
 
 function moveFrameToDrawer(slotId: string): void {
   carryTo(desks.desk(desks.deskOf(slotId) ?? ''), drawer.desk, slotId, 'frame', afterDrawerMove)
+}
+
+/** Drawer `drawerId` holds something it can become a desk with (drawer-convert-rules.ts). */
+function drawerConvertible(drawerId: string): boolean {
+  return desks.isDrawer(drawerId) && canConvertDrawer((desks.desk(drawerId)?.panels ?? []).map(p => p.id))
+}
+
+/** "Converter gaveta em mesa": the name first (Esc changes nothing), then the conversion. */
+async function convertDrawerGesture(drawerId: string): Promise<void> {
+  if (!drawerConvertible(drawerId)) return
+  const typed = await askName({ label: CONVERTED_DESK_LABEL, value: CONVERTED_DESK_DEFAULT })
+  if (typed === undefined) return
+  await convertDrawer(drawerId, convertedDeskName(typed))
+}
+
+/**
+ * Everything drawer `drawerId` holds becomes a new common desk named `name`, at the end of the queue: the same frames, splits
+ * and tabs (guide-exits.ts wholeDeskUnit, through the person's carry, so what a tab holds goes along), and the drawer's desk
+ * pads into the new desk's same pads (as closing a desk carries them). Only views move: every slot keeps its process. The new
+ * desk comes to the front, which takes the drawer off the screen; the drawer is left empty. Nothing arrived (cancelled,
+ * refused): the new desk goes and the drawer keeps everything.
+ */
+async function convertDrawer(drawerId: string, name: string): Promise<boolean> {
+  const source = desks.desk(drawerId)
+  if (!source || !drawerConvertible(drawerId)) return false
+  const id = desks.create('after', desks.commonDesks.at(-1)?.id, { activate: false, name })
+  const target = desks.desk(id)
+  if (!target) return false
+  const places: Array<[Desk, Desk]> = []
+  for (const pad of [...framePads].filter(p => p.deskId === drawerId && p.desk.panels.length > 0)) {
+    const view = sidebars?.viewOf(pad.padId, id)
+    if (view instanceof FramesPad) places.push([pad.desk, view.desk])
+  }
+  const result = await guideExits.carry(() => [
+    ...(source.panels.length > 0 ? [wholeDeskUnit(source, content => { target.fromJSON({ ...content, ...target.meta }) })] : []),
+    ...places.flatMap(([from, to]) => deskUnits(from, to)),
+  ])
+  if (target.panels.length === 0 && !result.ok) {
+    desks.remove(id)
+    afterDrawerMove()
+    return false
+  }
+  desks.switchTo(id)
+  setFocusedPad(undefined)
+  afterDrawerMove()
+  const first = target.activePanel?.id
+  if (first) requestAnimationFrame(() => focusPane(first))
+  // The drawer was a desk with issues: they follow it to the new desk (the issues' own desk act, one per issue). A refusal or a
+  // daemon without the issues extension leaves them where they were; the conversion itself already happened.
+  void door.daemonFor('issues').request('desk-rehome', { from: drawerId, to: id }).catch(() => undefined)
+  return true
+}
+
+/** The drawer pill's menu (its ⋯ and its right click): what can be done with that drawer. */
+function openDrawerPillMenu(drawerId: string, x: number, y: number, opener?: HTMLElement): void {
+  const full = drawerConvertible(drawerId)
+  showContextMenu(x, y, [
+    { heading: deskName(drawerId) },
+    { id: CONVERT_DRAWER_COMMAND, icon: 'cards', label: full ? CONVERT_DRAWER_ROW : `${CONVERT_DRAWER_ROW} · gaveta vazia`, disabled: !full, run: () => { void convertDrawerGesture(drawerId) } },
+  ], opener)
 }
 
 /**
@@ -4999,7 +5067,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     slot.append(box)
     return slot
   }
-  const rowOf = (item: MenuEntry, sub: boolean): HTMLElement => {
+  const rowOf = (item: MenuEntry): HTMLElement => {
     if (item === SEP) { const sep = document.createElement('li'); sep.className = 'sep'; sep.setAttribute('role', 'separator'); return sep }
     if ('heading' in item) { const hd = document.createElement('li'); hd.className = 'hd'; hd.setAttribute('role', 'presentation'); hd.textContent = item.heading; return hd }
     const li = document.createElement('li'); li.setAttribute('role', item.checked === undefined ? 'menuitem' : item.radio ? 'menuitemradio' : 'menuitemcheckbox'); li.tabIndex = -1
@@ -5007,8 +5075,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     const m = marksOf(item)
     const key = m?.id ?? item.id
     if (key !== undefined) li.dataset.rowId = key
-    if (item.children && !sub) {
-      const kids = item.children.filter(c => c === SEP || !('children' in c) || !c.children)
+    // A submenu row, at any depth: a child with children of its own is a submenu inside this one (menu-submenus.ts).
+    if (item.children) {
+      const kids = item.children
       li.classList.add('sub'); li.setAttribute('aria-haspopup', 'menu'); li.setAttribute('aria-expanded', 'false')
       if (item.disabled || !kids.some(c => c !== SEP && !('heading' in c))) li.setAttribute('aria-disabled', 'true')
       if (item.tip) li.title = item.tip
@@ -5016,8 +5085,9 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.setAttribute('aria-label', item.label); ul.hidden = true
       // Rows with a control (menu-control.ts) need more width than plain rows: the class says so (no :has() over the submenu).
       if (kids.some(c => c !== SEP && !('heading' in c) && c.control)) ul.classList.add('with-ctl')
-      ul.append(...kids.map(c => rowOf(c, true)))
-      li.append(...rowIcon(item.icon), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : []), icon('caret-right', 'sub-arrow'), ul)
+      ul.append(...kids.map(c => rowOf(c)))
+      // The lead (an emblem) and the trail (a mark) as on a plain row; with marks, the trail rests in the marks' slot.
+      li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : item.trail ? [item.trail] : []), icon('caret-right', 'sub-arrow'), ul)
       li.addEventListener('click', ev => { ev.stopPropagation(); if (li.getAttribute('aria-disabled') !== 'true') submenus?.handleClick(ev) })
       return li
     }
@@ -5072,8 +5142,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     menu.replaceChildren()
     controls = new WeakMap()
     if (rows.some(e => e !== SEP && 'children' in e && e.children)) submenus ??= attachSubmenus(menu)
-    if (strip) menu.append(strip, rowOf(SEP, false))
-    for (const item of rows) menu.append(rowOf(item, false))
+    if (strip) menu.append(strip, rowOf(SEP))
+    for (const item of rows) menu.append(rowOf(item))
   }
   draw()
   followPointer(menu)
@@ -5384,7 +5454,7 @@ function basePaneEntries(id: string, forManager = false, withTop = true): MenuEn
 }
 
 /**
- * An extension's menu rows (items, separators, headings, one level of submenu) as the core's menu entries, each with its id.
+ * An extension's menu rows (items, separators, headings, submenus at any depth) as the core's menu entries, each with its id.
  * `ext`: the extension that gave the rows, when the caller knows it: a row without an id gets one derived from it and its
  * label (menu-row-ids.ts). Rows that went through the door's providers have theirs already.
  */
@@ -5394,7 +5464,8 @@ function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[]
     if (e === 'sep') return SEP
     if ('heading' in e) return { heading: String(e.heading) }
     const { children, hint, agent, ...item } = e
-    const trail = hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined
+    // The row's own mark of state wins over the gesture's hint.
+    const trail = item.trail ?? (hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined)
     // A row drawn by a character (glyph) shows it between its icon (none) and its label; the pin draws it as its icon.
     const lead = agent !== undefined ? leadOf(agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
     return { ...item, icon: item.icon as IconName, ...(trail ? { trail } : {}), ...lead, ...(Array.isArray(children) ? { children: fromExtMenu(children) } : {}) }
@@ -6247,6 +6318,16 @@ async function loadProfiles(): Promise<void> {
   setProfiles(r.profiles, r.problem)
 }
 
+/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
+async function loadDerivedAgents(): Promise<void> {
+  try {
+    const r = await window.tether.listDerivedAgents()
+    applyDerivedAgents(r.agents, r.originals)
+  } catch (err) {
+    console.error('derived agents', err)
+  }
+}
+
 function openProfiles(id?: string, opts?: { duplicate?: boolean }): void {
   const dlg = $<HTMLDialogElement>('dlg-new')
   if (dlg.open) dlg.close()
@@ -6587,6 +6668,7 @@ const commandHost: CommandHost = {
   toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(drawerPrefs.get().default)) },
   toggleDrawerNumber: n => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(n)) },
   quickShell: () => { void quickShell() },
+  convertDrawer: () => { void convertDrawerGesture(drawer.id) },
   closePeek,
   pickPeek,
   setTheme: setting => window.tether.setTheme(normalizeTheme(setting)),
@@ -6942,8 +7024,16 @@ function setupUi(): void {
   const drawerArrow = $('btn-drawer-menu')
   let drawerMenuWasOpen = false
   drawerArrow.addEventListener('pointerdown', () => { drawerMenuWasOpen = drawerArrow.getAttribute('aria-expanded') === 'true' })
+  $('drawer-split').addEventListener('contextmenu', ev => {
+    const bolt = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-bolt') : null
+    if (!bolt?.dataset.drawer) return
+    ev.preventDefault()
+    openDrawerPillMenu(bolt.dataset.drawer, ev.clientX, ev.clientY, bolt)
+  })
   $('drawer-split').addEventListener('click', ev => {
     const bolt = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-bolt') : null
+    const more = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-more') : null
+    if (more && bolt?.dataset.drawer) { ev.stopPropagation(); const r = more.getBoundingClientRect(); openDrawerPillMenu(bolt.dataset.drawer, r.left, r.bottom + 4, bolt); return }
     if (bolt?.dataset.drawer) { toggleTarget(bolt.dataset.drawer); return }
     if (ev.target instanceof Element && ev.target.closest('#btn-drawer-menu')) {
       // A click on the arrow while its menu is open closes it (the menu's own outside click already did).
@@ -7802,7 +7892,10 @@ function activateRendererExtensions(): void {
       ({ id: `ext:${manifest.id}:${menu?.menu ?? 'context'}`, label: menu?.label ?? `${manifest.displayName}: menu` })
     /** This extension's floating menu (`menus.context`, and a row's menu in its boxes). */
     const extContextMenu = (x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void => {
-      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, { ...extSurface(menu), ...(menu?.strip === false ? { strip: false } : {}), ...(menu?.preset ? { preset: true } : {}) })
+      // `plain`: no surface, so the rows are drawn as given (no marks, no strip, no "Ações rápidas…").
+      const shown = showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu?.plain ? undefined : { ...extSurface(menu), ...(menu?.strip === false ? { strip: false } : {}), ...(menu?.preset ? { preset: true } : {}) })
+      // `above`: the menu's bottom just above `y` (the opener's top edge), kept inside the window.
+      if (shown && menu?.above) shown.element.style.top = `${Math.max(4, y - shown.element.getBoundingClientRect().height - 2)}px`
     }
     /** The bar and the menu of a row in a box of this extension (`PickSpec.rowMenu`): its context menu, opened inside the box, on its surfaces. */
     const extRowMenus: PickRowMenus = { open: extContextMenu, surface: extSurface }
@@ -8100,7 +8193,7 @@ function activateRendererExtensions(): void {
       },
       profiles: {
         registerOption: option => add(registerProfileOption(id, option)),
-        list: () => profileViewsOf(profiles),
+        list: () => profileViewsOf(shownProfiles(profiles, appMotors)),
         onDidChange: listener => { profileListeners.add(listener); return add(toDisposable(() => { profileListeners.delete(listener) })) },
         edit: (profileId, opts) => openProfiles(profileId, opts?.duplicate ? { duplicate: true } : undefined),
       },
@@ -8263,17 +8356,24 @@ registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
 activateRendererExtensions()
+await loadDerivedAgents()
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
 void paintGeometry()
 manager = new ProfileManager({
-  profiles: () => profiles,
+  // The person's view: profiles of an agent whose extension is off stay in profiles.json, out of the editor.
+  profiles: () => shownProfiles(profiles, appMotors),
   problem: () => profilesProblem,
   slots: () => [...slots.values()],
   pickFolder: initial => window.tether.pickFolder(initial),
   save: input => window.tether.saveProfile(input),
   delete: id => window.tether.deleteProfile(id),
   reload: loadProfiles,
+  pickFile: initial => window.tether.pickFile(initial),
+  saveAgent: input => window.tether.saveDerivedAgent(input),
+  deleteAgent: id => window.tether.deleteDerivedAgent(id),
+  saveOriginal: edit => window.tether.saveOriginalAgent(edit),
+  reloadAgents: loadDerivedAgents,
 })
 setSelectMenu((x, y, rows, opener, onClose) => showContextMenu(x, y, fromExtMenu(rows), opener, onClose))
 // The pin's menu is drawn as given: no strip, no marks on its rows (the fixed level).

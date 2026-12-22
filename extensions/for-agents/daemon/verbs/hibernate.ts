@@ -22,8 +22,8 @@ export { HIBERNATE_EVENT, HIBERNATED_REQUEST, type HibernatedArgs, type Hibernat
 /** How long the verb waits for the app's answer before saying there is no app to do it. */
 export const SLEEP_ANSWER_MS = 10_000
 
-/** The app's answer: the state it reached and, for a desk, the panes it put to sleep or woke. */
-export interface SleepReply { state: string; panes: string[] }
+/** The app's answer: the state it reached, for a desk the panes it put to sleep or woke, and the desk it created. */
+export interface SleepReply { state: string; panes: string[]; desk?: string }
 
 /**
  * The asks in flight: one entry and one timer per pending call (bounded by the calls, never by agents or panes). An answer
@@ -46,10 +46,10 @@ export class SleepBridge {
       if (ctx.client !== 'app') refuse('not-app', 'só o app responde a este pedido')
       const a = (args ?? {}) as Partial<HibernatedArgs>
       const panes = a.panes ?? []
-      if (typeof a.ask !== 'string' || !SLEEP_STATES.includes(a.state as string) || !Array.isArray(panes) || !panes.every((p) => typeof p === 'string')) {
-        refuse('bad-request', 'hibernated: { ask, state, panes? }')
+      if (typeof a.ask !== 'string' || !SLEEP_STATES.includes(a.state as string) || !Array.isArray(panes) || !panes.every((p) => typeof p === 'string') || (a.desk !== undefined && typeof a.desk !== 'string')) {
+        refuse('bad-request', 'hibernated: { ask, state, panes?, desk? }')
       }
-      this.settle(a.ask, { state: a.state as string, panes })
+      this.settle(a.ask, { state: a.state as string, panes, ...(a.desk !== undefined ? { desk: a.desk } : {}) })
       return {}
     })
   }
@@ -78,9 +78,9 @@ export class SleepBridge {
 }
 
 /** The app's answer, or `no-app` when there was none. */
-export async function askApp(deps: VerbDeps, event: string, payload: Record<string, unknown>): Promise<SleepReply> {
+export async function askApp(deps: VerbDeps, event: string, payload: Record<string, unknown>, noApp = 'o app não respondeu: sem o app aberto não há quem faça a guia dormir, acordar, fechar ou mudar de mesa; nada foi feito'): Promise<SleepReply> {
   const r = await deps.sleep.ask(event, payload)
-  if (r === undefined) refuse('no-app', 'o app não respondeu: sem o app aberto não há quem faça a guia dormir, acordar, fechar ou mudar de mesa; nada foi feito')
+  if (r === undefined) refuse('no-app', noApp)
   return r
 }
 

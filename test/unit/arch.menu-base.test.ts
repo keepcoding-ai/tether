@@ -40,6 +40,7 @@ const PIN_USERS: Readonly<Record<string, string>> = {
  */
 const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
   'app/renderer/desk-switch.ts': 'desk-switch: the selector\'s options button, a desk list popover of its own',
+  'app/renderer/drawer-pill-more.ts': 'the "⋯" inside a drawer\'s ⚡ pill (one row, "Converter em mesa"): the pill\'s own menu, the same as its right click; a pill of the capsule, not a bar',
   'app/renderer/sessions-menu.ts': 'sessions list: the "…" at the end of a row (opens the row\'s menu through host.contextMenu)',
   'extensions/channels/renderer/viewer.ts': 'shared screen also bundled by the remote web client (createActionBar is app-only); the app draws its menus through host.menu → showContextMenu',
   'extensions/channels/renderer/channel-pane.ts': 'shared screen also bundled by the remote web client (createActionBar is app-only); the app draws its menus through host.menu → showContextMenu',

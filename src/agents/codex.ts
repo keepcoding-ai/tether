@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import type { Binding } from '../core/event.ts'
 import type { Executor } from '../exec/executor.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
+import { editedCommand } from './original-edits.ts'
 import { perf } from '../core/perf.ts'
 import { canonicalDir } from '../core/paths.ts'
 import { cleanEnv } from './claude.ts'
@@ -104,8 +105,13 @@ export interface CodexCommand {
   prefix: string[]
 }
 
-/** Finds codex so it can be spawned without a shell (the npm `codex.cmd` shim becomes `node <codex.js>`; see ops-agents.ts). */
+/**
+ * Finds codex so it can be spawned without a shell: the command the person set for Codex in the profile manager
+ * (original-edits.ts), else the lookup (the npm `codex.cmd` shim becomes `node <codex.js>`; see ops-agents.ts).
+ */
 export function resolveCodexCommand(env: Record<string, string | undefined> = process.env, exec: Executor = agentExecutor()): Promise<CodexCommand> {
+  const edited = editedCommand('codex')
+  if (edited) return Promise.resolve({ command: edited, prefix: [] })
   return exec.run('resolveCodex', [plainEnv(env)])
 }
 

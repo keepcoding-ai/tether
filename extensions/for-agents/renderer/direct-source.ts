@@ -5,7 +5,7 @@
 // The lines carry the transcript's `pos` (offset × POS_PER_LINE + n, stamped by the reader): an older page is read from the
 // offset of the first line held. A refusal of `direct.send` rejects with its words, and the box keeps the text.
 import { refusalText, type FileRefusal } from '../../channels/attachments.ts'
-import type { PairCard, PairDisposable, PairLine, PairPage, PairSource } from '../../channels/renderer/pair.ts'
+import type { PairCard, PairControl, PairControlResult, PairDisposable, PairLine, PairPage, PairSource } from '../../channels/renderer/pair.ts'
 import { cardOf, itemOf, type CardState, type NoteKind } from './direct-model.ts'
 import { DIRECT_TEXT as T } from './texts.ts'
 
@@ -15,7 +15,7 @@ import { DIRECT_TEXT as T } from './texts.ts'
  */
 export const POS_PER_LINE = 1024
 
-export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer' } as const
+export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', interrupt: 'direct.interrupt', controls: 'direct.controls', control: 'direct.control' } as const
 
 /** Counters of the Direto's requests, read by the tests (`ui.test.expose`). */
 export const directStats = { pagesRead: 0, opens: 0, closes: 0 }
@@ -30,6 +30,10 @@ export interface DirectDeps {
   name(): string
   back?: { label: string; run(): void }
   thinking?: PairSource['thinking']
+  /** The conversation offers "Interromper" (`direct.interrupt`, the app's daemon only). Absent: not offered (the phone). */
+  interrupts?: boolean
+  /** The conversation offers the agent's settings by the box (`direct.controls`/`direct.control`, the app's daemon only). Absent: none (the phone). */
+  controls?: boolean
 }
 
 export interface DirectSource extends PairSource {
@@ -111,8 +115,17 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
     id: directChannelId(slot),
     other: { id: slot, name: () => deps.name() },
     degradedText: T.degraded,
+    // The Direto's own words in the channel's view, where a channel's would be wrong.
+    words: { loading: T.loading, start: T.start, empty: T.empty, failed: T.failed, when: T.when },
     ...(deps.back ? { back: deps.back } : {}),
     ...(deps.thinking ? { thinking: deps.thinking } : {}),
+    ...(deps.interrupts ? { interrupt: () => deps.request<{ state: string; reason?: string }>(DIRECT_REQ.interrupt, { slot }) } : {}),
+    ...(deps.controls ? {
+      controls: {
+        read: async () => { const r = await deps.request<{ controls?: PairControl[] }>(DIRECT_REQ.controls, { slot }); return Array.isArray(r?.controls) ? r.controls : [] },
+        set: (id: string, value: string | boolean) => deps.request<PairControlResult>(DIRECT_REQ.control, { slot, id, value }),
+      },
+    } : {}),
     open,
     newest: async limit => { const p = await page(undefined, limit); loaded = true; return p },
     before: (pos, limit) => page(String(Math.floor(pos / POS_PER_LINE)), limit),

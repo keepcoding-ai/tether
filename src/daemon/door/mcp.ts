@@ -403,20 +403,23 @@ export class DoorMcp {
  */
 export function withDoorChannel(plan: LaunchPlan, ctx: Pick<LaunchContext, 'agent' | 'channel' | 'rondaOffered'>, delivery = false): { plan: LaunchPlan; channel: boolean } {
   if (!ctx.agent) return { plan, channel: false }
+  // "First" is after the command's own args (plan.lead), where the ronda put its channel too.
+  const at = plan.lead ?? 0
+  const head = plan.args.slice(0, at)
   if (!ctx.rondaOffered) {
     if (delivery && ctx.agent.channelPlan) {
       const next = ctx.agent.channelPlan(plan, [DOOR_MCP_SERVER])
       return next ? { plan: next, channel: true } : { plan, channel: false }
     }
     const own = delivery ? channelArgsOf(ctx.agent, [DOOR_MCP_SERVER]) : []
-    return own.length === 0 ? { plan, channel: false } : { plan: { ...plan, args: [...own, ...plan.args] }, channel: true }
+    return own.length === 0 ? { plan, channel: false } : { plan: { ...plan, args: [...head, ...own, ...plan.args.slice(at)] }, channel: true }
   }
   const ronda = ctx.channel?.args
   if (!ronda || ronda.length === 0) return { plan, channel: false }
-  if (ronda.some((a, i) => plan.args[i] !== a)) return { plan, channel: false }
+  if (ronda.some((a, i) => plan.args[at + i] !== a)) return { plan, channel: false }
   const both = channelArgsOf(ctx.agent, [RONDA_MCP_SERVER, DOOR_MCP_SERVER])
   if (both.length === 0) return { plan, channel: false }
-  return { plan: { ...plan, args: [...both, ...plan.args.slice(ronda.length)] }, channel: true }
+  return { plan: { ...plan, args: [...head, ...both, ...plan.args.slice(at + ronda.length)] }, channel: true }
 }
 
 async function writeAtomic(file: string, text: string): Promise<void> {

@@ -18,6 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
+import type { PairControls } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
@@ -108,6 +109,20 @@ export interface ChatShape {
   holdMax?: number
 }
 
+/** A conversation's own words where a channel's would be wrong (the Direto's): each one absent, the channel's own. */
+export interface ChatWords {
+  /** While the first page is read (a channel: "Lendo o canal…"). */
+  loading?: string
+  /** Above the first speech once the conversation's start is held (a channel: nothing). */
+  start?: string
+  /** Nothing said yet, in one line (a channel: "Ninguém falou ainda" and a line of help). */
+  empty?: string
+  /** The first page could not be read (a channel: "Não consegui ler o canal: …"). */
+  failed?: (message: string) => string
+  /** Each speech's tooltip, from its time (ISO): the date and time in full (a channel: the hour, on a continued speech only). */
+  when?: (at: string) => string
+}
+
 /** A card the other side of a conversation of two raises (a permission, a question), answered by one of its options. */
 export interface PairCardView { kind: string; title: string; text?: string; options: ReadonlyArray<{ id: string; label: string }> }
 
@@ -123,11 +138,15 @@ export interface ChannelHostPair {
   degraded(channelId: string): string | undefined
   /** The card or the degraded state of a channel changed. */
   onDidChange(listener: (channelId: string) => void): HostDisposable
+  /** The other one's settings by the box (model, effort, mode). Absent, or undefined for it: no strip. */
+  controls?(channelId: string): PairControls | undefined
 }
 
 export interface ChannelHost {
   /** What the conversation has (ChatShape). Absent: a channel, everything on. */
   readonly shape?: ChatShape
+  /** A conversation's own words (ChatWords), by its channel id. Absent, or undefined for it: a channel's. */
+  words?(channelId: string): ChatWords | undefined
   /** What only a conversation of two has (the card, the way back, the degraded state). Absent: none. */
   readonly pair?: ChannelHostPair
   /** The broadcast's screen (P8b). Absent (the remote): a broadcast is read only there. */
@@ -193,6 +212,11 @@ export interface ChannelHost {
    * told once per burst. Optional: a host that cannot know (the remote) has no "pensando" line.
    */
   readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
+  /**
+   * The view may stop the turns of the members at work in this channel (the stops of the "pensando" strip, Esc with the
+   * box empty, a member's "Interromper"), by `request('interrupt', { channel, agent? })`. Absent or false: none of the three.
+   */
+  interrupts?(channelId: string): boolean
   /** The emblem the person put on the agent's tab. */
   personEmblem(id: string): PaneEmblem | undefined
   /** An emblem changed (undefined: the library did). */

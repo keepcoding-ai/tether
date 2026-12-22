@@ -1452,8 +1452,8 @@ dialog.manager > header .cancel .ph { width: 16px; height: 16px; }
 .manager-form .field.invalid input[type="text"] { border-color: var(--err); }
 .manager-form input[type="text"] { width: 100%; }
 .manager-form input[type="text"].ui { font-family: var(--ui); }
-.manager-form .row.agents { gap: 18px; padding: 4px 0; }
-.manager-form .row.agents label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.manager-form .row.agents { flex-wrap: wrap; gap: 6px 18px; padding: 4px 0; }
+.manager-form .row.agents label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
 .manager-form .row.agents .ph { width: 16px; height: 16px; color: var(--accent); }
 .manager-form .row.agents input { accent-color: var(--accent); margin: 0 2px 0 0; }
 .manager-form .hint { display: block; color: var(--fg-dim); font-size: 11.5px; margin-top: 4px; line-height: 1.4; }
@@ -1484,6 +1484,42 @@ button.danger { color: var(--err); }
 button.danger:hover { background: color-mix(in srgb, var(--err) 12%, var(--bg-3)); }
 button.danger .ph { color: var(--err); }
 button[hidden] { display: none !important; }
+
+/* --- derived agents in the profile manager (profiles.ts, index.html #form-derived) --- */
+.manager-form[hidden] { display: none; }
+.profile-group h4 .g-derived { margin-left: auto; font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--fg-dim); opacity: .7; }
+.profile-group h4 .g-derive { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--accent); background: none; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 6px; padding: 1px 7px; }
+.profile-group h4 .g-derive:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.profile-group h4 .g-derived + .g-derive { margin-left: 6px; }
+.profile-group h4 .g-derive .ph { width: 11px; height: 11px; }
+.profile-group h4 .group-agent { display: inline-flex; align-items: center; gap: 6px; background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 6px 1px 2px; margin-left: -2px; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.profile-group h4 .group-agent:hover { color: var(--fg); border-color: var(--border); }
+.profile-group h4 .group-agent.selected { color: var(--fg); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.profile-group h4 .group-agent .ph { width: 13px; height: 13px; }
+.manager-form .row.agents .derive-link { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--accent); background: none; border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); border-radius: 6px; padding: 1px 8px; }
+.manager-form .row.agents .derive-link .ph { width: 12px; height: 12px; }
+.derived-title { margin: 0 0 2px; font-size: 15px; }
+.derived-lead { margin: 0 0 12px; }
+.derived-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.derived-form .derived-base { min-width: 160px; }
+.derived-icons { flex-wrap: wrap; gap: 6px; }
+.derived-icons .ico { position: relative; width: 36px; height: 36px; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; }
+.derived-icons .ico input { position: absolute; opacity: 0; pointer-events: none; }
+.derived-icons .ico .ph { width: 20px; height: 20px; }
+.derived-icons .ico:has(input:checked) { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.derived-icons .ico:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.derived-icons .ico.up { width: auto; padding: 0 10px; display: inline-flex; gap: 5px; font-size: 12px; color: var(--accent); border-style: dashed; }
+.derived-icons .ico.up .ph { width: 14px; height: 14px; }
+.derived-colors { gap: 10px; padding: 2px 0; }
+.derived-colors .sw { position: relative; cursor: pointer; line-height: 0; }
+.derived-colors .sw input { position: absolute; opacity: 0; pointer-events: none; }
+.derived-colors .sw span { display: inline-block; width: 22px; height: 22px; border-radius: 50%; }
+.derived-colors .sw:has(input:checked) span { outline: 2px solid var(--fg); outline-offset: 2px; }
+.derived-colors .sw:has(input:focus-visible) span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.derived-preview { gap: 18px; align-items: center; }
+.derived-preview .preview-item { display: inline-flex; min-width: 180px; padding: 7px 10px; border-radius: 8px; border: 1px solid transparent; gap: 10px; align-items: center; }
+.derived-preview .preview-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px solid var(--border); border-bottom: 2px solid var(--accent); border-radius: 6px 6px 0 0; background: var(--bg-3); font-size: 12px; }
+.derived-preview .preview-tab .ph { width: 15px; height: 15px; }
 
 /* --- terminal theme dialog (Tema do tether…): presets on the left, font on the right, sample below --- */
 dialog.term-theme { width: 900px; max-width: 94vw; padding: 0; max-height: 94vh; flex-direction: column; }
@@ -2376,3 +2412,12 @@ dialog.ask.emb-dlg { width: min(860px, 96vw); max-width: 96vw; height: min(600px
 #ctx-menu li .arow-seal .ph { width: 13px; height: 13px; color: inherit; }
 .ss-item.ended .ss-title { opacity: .55; }
 .ss-item.ended .ss-place { font-style: italic; user-select: text; }
+
+/* The drawer pill's ⋯ (shown while its drawer is on screen and holds something) and the field that names a new desk (name-field.ts). */
+.drawer-bolt .drawer-more { display: inline-flex; align-items: center; margin-left: 4px; padding: 0 2px; border-radius: 4px; color: var(--fg-dim); }
+.drawer-bolt .drawer-more[hidden] { display: none; }
+.drawer-bolt .drawer-more:hover { background: var(--bg-3); color: var(--fg); }
+.name-field { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1000; display: flex; flex-direction: column; gap: 6px; min-width: 300px; padding: 10px 12px; background: var(--bg-2); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); }
+.name-field label { font-size: 12px; color: var(--fg-dim); }
+.name-field input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 8px; outline: none; }
+.name-field .hint { font-size: 11px; color: var(--fg-dim); }

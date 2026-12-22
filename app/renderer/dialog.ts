@@ -4,15 +4,14 @@
 // focus stays inside, Esc cancels, Enter takes the default (never a destructive choice), arrows move
 // between cards. Also exports the choice-card renderer, shared with the panel overlays.
 import type { ChoiceTone, DialogAnswer, DialogChoice, DialogSpec } from '../shared/dialog.ts'
-import { icon, ICON_NAMES, type IconName } from './icons.ts'
+import { iconByName } from './icons.ts'
 import { markOf } from './agent-identity.ts'
 import type { HueName } from '../shared/palette.ts'
 
-const ICON_SET = new Set<string>(ICON_NAMES)
 
 /** The spec names icons as strings (shared types); an unknown name falls back to a neutral mark. */
 function iconEl(name: string): SVGSVGElement {
-  return icon((ICON_SET.has(name) ? name : 'question') as IconName)
+  return iconByName(name)
 }
 
 /** The agent's emblem or letter as the context block carries it (the spec is plain data: it may cross windows). */

@@ -6,7 +6,7 @@
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
-import { agentDesks } from './daemon/agent-desks.ts'
+import { agentDesks, registerResumePanes } from './daemon/agent-desks.ts'
 import { OwnershipStore, takesByTyping } from './daemon/ownership.ts'
 import { Reconciler } from './daemon/reconcile.ts'
 import { WriteGate } from './daemon/guard.ts'
@@ -53,6 +53,7 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
   const disposables: IDisposable[] = [
     ...bindDeskOwners(api.objects),
     api.desks.useAgentDesks(agentDesks(store, api.objects)),
+    registerResumePanes(api),
     api.objects.onDidChange((e) => { store.ownerChanged(e); reconciler.objectChanged(e) }),
     api.objects.onDidDrop((e) => { store.ownerDropped(e); if (e.kind === 'pane') reconciler.paneDropped(e.id) }),
     api.desks.onDidChange((map) => reconciler.deskMapChanged(map)),
