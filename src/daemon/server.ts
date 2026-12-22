@@ -1,6 +1,7 @@
 // tetherd: owns one PTY per slot, keeps each slot's scrollback, launches agents through the adapters and
 // watches <home>/slots/*.jsonl so every client sees the current binding. Speaks protocol.ts over a named
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
+import { PANE_LABELS_MAX } from '../../app/shared/label-rules.ts'
 import { withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
 import type { AgentNames } from '../core/agent-names.ts'
@@ -88,7 +89,7 @@ const PERSON_INPUT_SAVE_MS = 60_000
 /** Longest emblem id a slot keeps (the app's ids are short: built-in names or `u-<time in base 36>`). */
 const EMBLEM_ID_MAX = 64
 /** Bounds of a slot's labels: how many, and the longest id (label-rules.ts ids are `l-<time in base 36>`). */
-const LABELS_MAX = 32
+const LABELS_MAX = PANE_LABELS_MAX
 const LABEL_ID_MAX = 64
 
 export const DAEMON_VERSION = '0.3.8'

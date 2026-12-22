@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  addPaneLabel, createLabel, deleteLabel, editLabel, labelIdsOf, labelParam, LABEL_NAME_MAX, readLabels, removePaneLabel, shownLabels, type Label,
-} from '../../app/shared/label-rules.ts'
+  addPaneLabel, createLabel, deleteLabel, editLabel, labelIdsOf, labelParam, LABEL_NAME_MAX, readLabels, removePaneLabel, shownLabels, type Label, relabel } from '../../app/shared/label-rules.ts'
 
 const known = (n: string): boolean => n !== 'gone'
 const a: Label = { id: 'l-a', name: 'Urgente', color: 'red', icon: 'bug' }
@@ -37,4 +36,16 @@ test('a slot pane reads its slot, a pane with no slot its param', () => {
   assert.deepEqual(labelIdsOf(undefined, { labels: ['l-b'] }), ['l-b'])
   assert.deepEqual(labelIdsOf({}, { labels: ['l-b'] }), [])
   assert.deepEqual(labelIdsOf({ labels: ['l-a'] }, undefined), ['l-a'])
+})
+
+test('relabel: by name without case, creating the unknown ones; removing an unknown name changes nothing', () => {
+  const a = relabel([], [], { add: ['Bug'], remove: [], color: 'red', icon: 'bug' }, 1)
+  assert.equal(a.created, true)
+  assert.deepEqual(a.catalog.map(l => [l.name, l.color, l.icon]), [['Bug', 'red', 'bug']])
+  const b = relabel(a.catalog, a.ids, { add: ['BUG', 'novo'], remove: ['nada'] }, 2)
+  assert.equal(b.ids.length, 2)
+  assert.equal(b.catalog[1]!.icon, 'tag')
+  const c = relabel(b.catalog, b.ids, { add: [], remove: ['bug'] })
+  assert.equal(c.created, false)
+  assert.deepEqual(c.ids, [b.ids[1]])
 })

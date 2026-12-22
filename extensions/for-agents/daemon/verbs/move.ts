@@ -2,6 +2,7 @@
 // the caller's, with `open-close` on. The move is the app's (the layout lives there), asked through the bridge of hibernate.ts;
 // nothing here starts, stops or wakes a slot: a running pane keeps its process, a hibernated or suspended one stays so.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
+import type { CapabilityId } from '../../rules.ts'
 import { MOVE_PANE_EVENT, type MoveAnswer, type MovePaneEvent } from '../../sleep-names.ts'
 import { commanded, GUIA_PROP, ok, paneName, poolOf, refuse, resolveIn, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp, ownedDesk } from './hibernate.ts'
@@ -17,13 +18,13 @@ function ownPane(deps: VerbDeps, paneId: string): void {
   if (hand || deps.store.frozen().has(paneId) || !deps.api.slots.userFree(paneId)) refuse('with-user', 'a guia está com a pessoa agora; nada foi feito')
 }
 
-/** The pane to move, once the caller may move it. */
-function movable(deps: VerbDeps, caller: VerbCaller, guia: string): string {
+/** The pane to move (or to label, `label.ts`), once the caller may act on it. */
+export function movable(deps: VerbDeps, caller: VerbCaller, guia: string, cap: CapabilityId | null = 'open-close'): string {
   if (resolveIn(deps, poolOf(deps, caller.slotId), guia) === caller.slotId) {
     ownPane(deps, caller.slotId)
     return caller.slotId
   }
-  const { paneId } = commanded(deps, caller, guia, 'open-close')
+  const { paneId } = commanded(deps, caller, guia, cap ?? undefined)
   const why = deps.gate.check(paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   return paneId

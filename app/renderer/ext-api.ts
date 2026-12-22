@@ -49,6 +49,7 @@ import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
 import type { QuickFrame, QuickSize } from './quick-card-rules.ts'
+import type { Relabel } from '../shared/label-rules.ts'
 import type { AgentPane, RondaAnswer, RondaChange } from './agent-panes.ts'
 import type { ProfileView } from './profile-views.ts'
 import type { StatusView } from './status-rules.ts'
@@ -1038,6 +1039,12 @@ export interface TetherUi {
      * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
      */
     moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
+    /**
+     * Adds and removes labels of a pane by name (label-rules.ts relabel): the catalog in layout.json and the pane's ids (its
+     * slot's, else its `labels` param) are written before it resolves. Resolves with 'labeled', 'no-pane', 'bad-icon',
+     * 'too-many' or 'cannot'.
+     */
+    relabel(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'>
     /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with

@@ -185,6 +185,8 @@ import { ExtensionsPanel, extensionsTab, OUTSIDE_SURFACE, type ExtensionsHost } 
 import type { PickRowMenus } from './door/picker.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
+import { labelIdsOf, PANE_LABELS_MAX, readLabels, relabel, type Relabel, shownLabels } from '../shared/label-rules.ts'
+import { EMBLEM_ICONS } from './emblem-icons.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
@@ -258,6 +260,7 @@ const door = new DoorHost({
   closeGuide: (paneId, process) => closeGuideQuiet(paneId, process),
   closeSlotless: paneId => closeSlotlessSettled(paneId),
   moveQuiet: (paneId, from, to) => movePaneQuiet(paneId, from, to),
+  relabel: (paneId, change) => relabelPane(paneId, change),
   hibernate: async slotId => {
     const s = slots.get(slotId)
     if (!s || !findPanel(slotId)) return 'no-pane'
@@ -3843,6 +3846,30 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
     }
     if (reply.slot) applyState(reply.slot)
   })
+}
+
+/** `agents label` (for-agents): the catalog and the pane's ids, both on disk before it answers, so the daemon reads them. */
+async function relabelPane(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'> {
+  if (!layoutRestored) return 'cannot'
+  const slot = slots.get(paneId)
+  const panel = findPanel(paneId)
+  if (!slot && !panel) return 'no-pane'
+  const known = (name: string): boolean => EMBLEM_ICONS.some(i => i.n === name)
+  if (change.icon !== undefined && !known(change.icon)) return 'bad-icon'
+  const catalog = readLabels(layoutFile.labels, known)
+  // Ids the catalog lost (deleted labels) are dropped here, so they never count against the limit.
+  const next = relabel(catalog, shownLabels(catalog, labelIdsOf(slot, panel?.params)).map(l => l.id), change)
+  if (next.ids.length > PANE_LABELS_MAX) return 'too-many'
+  if (next.created) layoutFile = { ...layoutFile, labels: next.catalog }
+  if (slot) {
+    const reply = await window.tether.request({ t: 'set-slot-labels', slotId: paneId, labels: next.ids })
+    if (reply.t === 'error') return 'cannot'
+    if (reply.slot) applyState(reply.slot)
+  } else panel!.api.updateParameters({ labels: next.ids })
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = undefined }
+  await window.tether.saveLayout(layoutJSON())
+  door.layoutSaved()
+  return 'labeled'
 }
 
 /**
@@ -7973,6 +8000,7 @@ function activateRendererExtensions(): void {
         closeGuide: (paneId, opts) => door.closeGuide(paneId, opts?.process),
         closeSlotless: paneId => door.closeSlotless(paneId),
         moveQuiet: (paneId, from, to) => door.moveQuiet(paneId, from, to),
+        relabel: (paneId, change) => door.relabel(paneId, change),
         hibernate: paneId => door.hibernate(paneId),
         suspend: paneId => door.suspend(paneId),
         tabMenu: (provider, opts) => add(door.paneMenu(id, provider, opts, manifest.displayName)),

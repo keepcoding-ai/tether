@@ -16,6 +16,8 @@ export type LabelDraft = Omit<Label, 'id'>
 
 export const LABEL_NAME_MAX = 32
 const FALLBACK_ICON = 'tag'
+/** How many labels one pane wears (tetherd refuses more for a slot). */
+export const PANE_LABELS_MAX = 32
 
 const isHue = (x: unknown): x is HueName => typeof x === 'string' && (HUE_NAMES as readonly string[]).includes(x)
 
@@ -85,4 +87,43 @@ export function labelParam(params: unknown): string[] {
 /** The label ids a pane wears: its slot's when the daemon knows the slot, else its param. */
 export function labelIdsOf(slot: { labels?: readonly string[] | undefined } | undefined, params: unknown): string[] {
   return slot ? [...(slot.labels ?? [])] : labelParam(params)
+}
+
+/** A change of a pane's labels, by name (case-insensitive). `color` and `icon` style the labels this change creates. */
+export interface Relabel {
+  add: readonly string[]
+  remove: readonly string[]
+  color?: HueName
+  icon?: string
+}
+
+export const findLabel = (catalog: readonly Label[], name: string): Label | undefined => {
+  const wanted = name.trim().slice(0, LABEL_NAME_MAX).toLowerCase()
+  return catalog.find(l => l.name.toLowerCase() === wanted)
+}
+
+/**
+ * The catalog and a pane's ids after `change`: an added name the catalog lacks is created (by default the next colour of the
+ * palette and the "tag" icon), a removed name nobody has changes nothing.
+ */
+export function relabel(catalog: readonly Label[], ids: readonly string[], change: Relabel, now = Date.now()): { catalog: Label[]; ids: string[]; created: boolean } {
+  let list = [...catalog]
+  let worn = [...ids]
+  let created = false
+  for (const name of change.remove) {
+    const l = findLabel(list, name)
+    if (l) worn = removePaneLabel(worn, l.id)
+  }
+  for (const name of change.add) {
+    let l = findLabel(list, name)
+    if (!l) {
+      const made = createLabel(list, { name, color: change.color ?? HUE_NAMES[list.length % HUE_NAMES.length]!, icon: change.icon ?? FALLBACK_ICON }, now)
+      if (!made) continue
+      list = made.catalog
+      l = made.label
+      created = true
+    }
+    worn = addPaneLabel(worn, l.id)
+  }
+  return { catalog: list, ids: worn, created }
 }

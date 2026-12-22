@@ -29,6 +29,7 @@ import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
 import { suspendVerb } from './verbs/suspend.ts'
 import { interruptVerb } from './verbs/interrupt.ts'
 import { keysVerb } from './verbs/keys.ts'
+import { labelsVerb, labelVerb } from './verbs/labels.ts'
 import { lastAnswerVerb } from './verbs/last-answer.ts'
 import { listVerb } from './verbs/list.ts'
 import { moveVerb } from './verbs/move.ts'
@@ -45,10 +46,10 @@ import { wakeVerb } from './verbs/wake.ts'
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
 export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou }
 
-/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; compact after context. */
+/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; give-desk after give; compact after context; label and labels last. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, contextVerb, compactVerb, requestVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, giveDeskVerb, revokeVerb, contextVerb, compactVerb, requestVerb, labelVerb, labelsVerb,
 ]
 
 /** The one-line summary of the extension in the door's instructions (kept inside the client's cut). */
@@ -62,6 +63,7 @@ export const INSTRUCTIONS = [
   '`agents context` tells how full the context window of your own pane (or of a pane of yours) is: `usedPercent` is used over the whole window; when `discrepancy` is set, go by the larger of it and `engineReported`.',
   '`agents compact` compacts the conversation of your own pane (no `guia`; deferred to the end of your turn, and `agents context` shows `pendingCompact: true` until then) or of a pane you command, with the engine\'s own command; `file` names a file the summary must retain and `instructions` what else to keep (codex compacts only bare: `unsupported-instructions`). Measure with `agents context` first.',
   '`agents move` takes one of your panes to another desk of yours; it restarts and wakes nothing.',
+  '`agents label` puts labels on (`add`) or takes them off (`remove`) your own pane or a pane you command, by name; `agents labels` lists the catalog; `agents list` shows each pane\'s labels and filters by `label`.',
   '`agents request` asks the person for a pane of yours she is holding: when she leaves it idle the tether nudges you once; ask only if you need it. She answers on the pane (it comes back, or she still needs it); with no answer in the time she set it comes back to you, never while she has unsent text. The outcome reaches you as a notice. `kept` means she took it for herself: wait for her to give it back.',
   'What happens in your panes reaches you as <channel source="tether" origin="for-agents" ...>. The person sees everything and may take any pane back at any time; an act on a pane she holds answers `with-user`.',
 ].join('\n')
