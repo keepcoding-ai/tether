@@ -453,9 +453,12 @@ describe('status line', () => {
 
   test('PermissionRequest hook: present by default and when on, absent when off', () => {
     const hooks = (o: object) => (o as { hooks: Record<string, unknown> }).hooks
-    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null)).PermissionRequest, [{ matcher: '*', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" PermissionRequest' }] }])
-    assert.ok(hooks(hookSettings('C:/x/hook.mjs', null, true)).PermissionRequest)
-    assert.equal('PermissionRequest' in hooks(hookSettings('C:/x/hook.mjs', null, false)), false)
+    const ask = { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" Ask', timeout: 43200 }] }
+    const refusal = { matcher: '*', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" PermissionRequest' }] }
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null)).PermissionRequest, [ask, refusal])
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, true)).PermissionRequest, [ask, refusal])
+    assert.deepEqual(hooks(hookSettings('C:/x/hook.mjs', null, false)).PermissionRequest, [ask], 'the question is heard with the refusal off')
+    assert.ok((hooks(hookSettings('C:/x/hook.mjs', null)).PostToolUse as object[]).some((h) => JSON.stringify(h) === JSON.stringify({ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: 'node "C:/x/hook.mjs" AskDone' }] })))
   })
 
   test('the settings file of a launch follows denyPermissionPrompts', async () => {
@@ -465,9 +468,10 @@ describe('status line', () => {
       const plan = await claudeAdapter.plan({ slot: { ...slot, cwd: configs.make() }, home, extraArgs: [], ...(denyPermissionPrompts === undefined ? {} : { denyPermissionPrompts }) })
       return JSON.parse(readFileSync(plan.args[1]!, 'utf8')).hooks as Record<string, unknown>
     }
-    assert.ok((await read()).PermissionRequest)
-    assert.ok((await read(true)).PermissionRequest)
-    assert.equal('PermissionRequest' in (await read(false)), false)
+    const matchers = async (on?: boolean) => ((await read(on)).PermissionRequest as { matcher: string }[]).map((h) => h.matcher)
+    assert.deepEqual(await matchers(), ['AskUserQuestion', '*'])
+    assert.deepEqual(await matchers(true), ['AskUserQuestion', '*'])
+    assert.deepEqual(await matchers(false), ['AskUserQuestion'])
   })
 
   test('the hook script writes nothing on PermissionRequest outside bypass mode', () => {

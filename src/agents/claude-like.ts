@@ -85,7 +85,11 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
     },
     // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep).
     { matcher: 'TaskStop', hooks: [{ type: 'command', command: `node "${script}" SubagentKill` }] },
+    // A question answered in the terminal ends the hook that waited for its answer (claude-hook.mjs askStep).
+    { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: `node "${script}" AskDone` }] },
   ]
+  // AskUserQuestion's dialog: the hook waits beside it for an answer from the chat (12 h; the dialog stays usable).
+  const permissionRequest: object[] = [{ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: `node "${script}" Ask`, timeout: 43200 }] }]
   // Stop / Notification feed the attention badge (turn finished / waiting for the user); UserPromptSubmit marks the turn start.
   const settings: Record<string, unknown> = {
     hooks: {
@@ -95,13 +99,14 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
       Notification: hook('Notification'),
       UserPromptSubmit: hook('UserPromptSubmit'),
       PostToolUse: postToolUse,
+      PermissionRequest: permissionRequest,
       // A subagent's life (background ones keep the agent "working" after its Stop; see claude-hook.mjs backgroundStep).
       SubagentStart: hook('SubagentStart'),
       SubagentStop: hook('SubagentStop'),
     },
   }
   // Setting `agents.claude.denyPermissionPrompts` (default on): in bypass mode, tether answers every permission card with a refusal, so no pane waits on a person.
-  if (denyPermissionPrompts) (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: '*', hooks: [{ type: 'command', command: `node "${script}" PermissionRequest` }] }]
+  if (denyPermissionPrompts) permissionRequest.push({ matcher: '*', hooks: [{ type: 'command', command: `node "${script}" PermissionRequest` }] })
   // Model (loud when it is Fable), effort and cwd. Left out (null) only by callers that want hooks alone.
   if (statusLinePath !== null) settings.statusLine = { type: 'command', command: [`node "${statusLinePath.replace(/\\/g, '/')}"`, ...statusArgs].join(' ') }
   return settings

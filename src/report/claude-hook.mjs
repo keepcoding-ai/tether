@@ -1,13 +1,15 @@
 // Claude Code hook entry point. Claude runs it (via Git Bash on Windows) as:
 //   node "<abs path>/src/report/claude-hook.mjs" SessionStart|SessionEnd|Stop|Notification|UserPromptSubmit
+// (and PostToolUse, PermissionRequest, SubagentStart|SubagentStop|SubagentKill, Ask|AskDone)
 // with the hook payload on stdin and the slot's env (TETHER_SLOT_ID, TETHER_HOME).
 //
 // Rules (PRD RNF3): never write to stdout (SessionStart stdout is injected into Claude's
-// context), except the delivery to the agent on PostToolUse/UserPromptSubmit (polite pause, notices), as ONE JSON
-// per run; never exit non-zero, swallow every error, finish fast. Only node:fs/path/os.
+// context), except the delivery to the agent on PostToolUse/UserPromptSubmit (polite pause, notices) and the decision of
+// PermissionRequest / Ask, as ONE JSON per run; never exit non-zero, swallow every error, finish fast (only Ask waits, for
+// the person's answer). Only node:fs/path/os.
 // Plain JS on purpose: Node's TypeScript loader added ~40% to the hook's run time.
 // It does not import the core: it appends one JSON line itself.
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -226,6 +228,9 @@ export const DENY_MESSAGE =
   'Não reescreva o mesmo comando de outro jeito. Repense o passo na direção da segurança: por que isto precisava ser feito? ' +
   'Na dúvida, deixe como está e relate.'
 
+/** The tools that ask the person something: never refused in her place. */
+const ASKS_THE_PERSON = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
 /**
  * PermissionRequest: in bypass mode only (`permission_mode === 'bypassPermissions'`), answers deny on the person's behalf (no
  * `interrupt`, so the model keeps going with the message). In any other mode (default, acceptEdits, plan, absent) it writes
@@ -234,12 +239,90 @@ export const DENY_MESSAGE =
  * @param {Payload} payload @returns {{ out: string, trace: string } | undefined}
  */
 export function permissionStep(payload) {
-  if (payload.permission_mode !== 'bypassPermissions') return undefined
+  if (payload.permission_mode !== 'bypassPermissions' || ASKS_THE_PERSON.has(str(payload.tool_name) ?? '')) return undefined
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? /** @type {Payload} */ (payload.tool_input) : {}
   const what = str(input.command) ?? str(input.file_path) ?? ''
   const trace = `denied permission prompt: tool=${str(payload.tool_name) ?? '?'} agent=${str(payload.agent_type) ?? 'main'}${str(payload.agent_id) ? `/${str(payload.agent_id)}` : ''} ${JSON.stringify(what.slice(0, 200))}`
   const out = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: DENY_MESSAGE } } })
   return { out, trace }
+}
+
+// ---- the questions of AskUserQuestion, answered by the hook ----------------------------------------------------------
+// The terminal's dialog stays open while the hook waits, and the first answer wins. `<slot>.ask.<id>.json` carries the
+// questions to tetherd; `<slot>.ask.<id>.answer.json` brings the answer back. A removed ask file ends the wait.
+
+const ASK_POLL_MS = 150
+const ASK_MAX_MS = 12 * 60 * 60 * 1000
+
+/** The `questions` of an AskUserQuestion payload; undefined when it is another tool or they are not a valid non-empty list.
+ * @param {Payload} payload @returns {unknown[] | undefined} */
+function questionsOf(payload) {
+  if (payload.tool_name !== 'AskUserQuestion') return undefined
+  const input = payload.tool_input && typeof payload.tool_input === 'object' ? /** @type {Payload} */ (payload.tool_input) : undefined
+  const list = input?.questions
+  if (!Array.isArray(list) || list.length === 0) return undefined
+  return list.every((q) => q && typeof q === 'object' && str(q.question) && Array.isArray(q.options)) ? list : undefined
+}
+
+/** Removes the slot's ask files: all of them, or only those with the same questions. Answer files are the writer's to remove.
+ * @param {string} home @param {string} slotId @param {unknown[]} [questions] */
+function endAsks(home, slotId, questions) {
+  const dir = join(home, 'slots')
+  const prefix = `${slotId}.ask.`
+  const same = questions && JSON.stringify(questions)
+  /** @type {string[]} */
+  let names = []
+  try { names = readdirSync(dir) } catch { return }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !/^[a-z0-9]+\.json$/.test(name.slice(prefix.length))) continue
+    try {
+      if (same && JSON.stringify(JSON.parse(readFileSync(join(dir, name), 'utf8')).questions) !== same) continue
+      unlinkSync(join(dir, name))
+    } catch { /* gone */ }
+  }
+}
+
+/** @param {string} path */
+const drop = (path) => { try { unlinkSync(path) } catch { /* gone */ } }
+
+/**
+ * `Ask` (PermissionRequest of AskUserQuestion, the `claude` agent only): leaves the questions and waits for the answer;
+ * with one, prints the decision that closes the dialog. Ends silently when the ask file is removed or after ASK_MAX_MS.
+ * @param {string} stdin @returns {Promise<void>} */
+async function askStep(stdin) {
+  const slotId = process.env.TETHER_SLOT_ID
+  if (!slotId || agentOf() !== 'claude') return
+  const payload = /** @type {Payload} */ (JSON.parse(stdin))
+  const questions = questionsOf(payload)
+  if (!questions) return
+  const dir = join(tetherHome(), 'slots')
+  mkdirSync(dir, { recursive: true })
+  const id = Math.random().toString(36).slice(2, 12) || 'a'
+  const path = join(dir, `${slotId}.ask.${id}.json`)
+  const answerPath = join(dir, `${slotId}.ask.${id}.answer.json`)
+  const tmp = `${path}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify({ id, ts: new Date().toISOString(), pid: process.pid, sessionId: str(payload.session_id), questions }))
+  renameSync(tmp, path)
+  const end = Date.now() + ASK_MAX_MS
+  try {
+    while (Date.now() < end) {
+      if (!existsSync(path)) return
+      let raw
+      try { raw = readFileSync(answerPath, 'utf8') } catch { /* not yet */ }
+      if (raw !== undefined) {
+        const answers = JSON.parse(raw).answers
+        if (!answers || typeof answers !== 'object' || !Object.values(answers).every((a) => typeof a === 'string')) return
+        const out = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { questions, answers } } } })
+        await new Promise((done) => process.stdout.write(out, () => done(undefined)))
+        // The answer goes first: whoever waits for the ask file to go reads an answer still there as one not taken.
+        drop(answerPath)
+        return
+      }
+      await new Promise((r) => setTimeout(r, ASK_POLL_MS))
+    }
+  } finally {
+    drop(path)
+  }
 }
 
 /** @param {string} stdin */
@@ -261,6 +344,13 @@ function record(stdin) {
     }
     const hookName = process.argv[2] ?? str(payload.hook_event_name) ?? ''
     const ts = new Date().toISOString()
+    if (hookName === 'AskDone') {
+      const questions = questionsOf(payload)
+      if (questions) endAsks(home, slotId, questions)
+      return
+    }
+    // A new turn, a finished one or another session: no question of before is open (an Esc in the dialog fires no hook).
+    if (hookName === 'UserPromptSubmit' || hookName === 'SessionStart' || hookName === 'SessionEnd' || (hookName === 'Stop' && !str(payload.agent_id))) endAsks(home, slotId)
     if (hookName === 'PermissionRequest') {
       const denial = permissionStep(payload)
       if (denial) {
@@ -311,6 +401,7 @@ function main() {
     if (done) return
     done = true
     clearTimeout(timer)
+    if (process.argv[2] === 'Ask') { void askStep(data).catch(() => {}).then(() => process.exit(0)); return }
     record(data)
     process.exit(0)
   }

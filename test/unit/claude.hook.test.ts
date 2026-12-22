@@ -2,7 +2,7 @@
 import { test, describe, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { TetherEvent } from '../../src/core/event.ts'
 import { tempDirs } from './tmp.helpers.ts'
@@ -317,5 +317,86 @@ describe('claude-hook: notices from tetherd', () => {
     assert.equal(run(home, 'Stop').stdout, '')
     assert.equal(run(home, 'Notification', { notification_type: 'idle_prompt' }).stdout, '')
     assert.ok(existsSync(file(home)), 'still waiting for the main agent\'s next step')
+  })
+})
+
+describe('claude-hook: the questions of AskUserQuestion', () => {
+  const questions = [{ question: 'Color?', header: 'Color', options: [{ label: 'red' }, { label: 'blue' }], multiSelect: false }]
+  const payload = (extra: Record<string, unknown> = {}) => JSON.stringify({ session_id: 'sid', tool_name: 'AskUserQuestion', tool_input: { questions }, ...extra })
+  const env = (home: string, more: Record<string, string> = {}) => ({ ...process.env, TETHER_HOME: home, TETHER_SLOT_ID: 's1', TETHER_AGENT: 'claude', ...more })
+  const asks = (home: string): string[] => {
+    const dir = join(home, 'slots')
+    return existsSync(dir) ? readdirSync(dir).filter((n) => /^s1\.ask\.[a-z0-9]+\.json$/.test(n)) : []
+  }
+  /** The waiting hook: its process, what it printed and its exit code. */
+  function waiting(home: string, stdin = payload()) {
+    const child = spawn(process.execPath, [HOOK, 'Ask'], { env: env(home), stdio: ['pipe', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (c: Buffer) => { out += c.toString() })
+    const done = new Promise<{ code: number | null; out: string }>((res) => child.on('close', (code) => res({ code, out })))
+    child.stdin.end(stdin)
+    return { child, done }
+  }
+  const asked = async (home: string): Promise<string> => {
+    for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (asks(home).length) return asks(home)[0]!
+    throw new Error('no ask file')
+  }
+  const run = (home: string, event: string, stdin: string) => runHook([event], stdin, { TETHER_HOME: home, TETHER_SLOT_ID: 's1' })
+
+  test('leaves the questions, waits, prints the answer and removes both files', async () => {
+    const home = tmpHome()
+    const hook = waiting(home)
+    const name = await asked(home)
+    const file = JSON.parse(readFileSync(join(home, 'slots', name), 'utf8')) as { id: string; pid: number; sessionId: string; questions: unknown }
+    assert.equal(name, `s1.ask.${file.id}.json`)
+    assert.deepEqual([file.pid, file.sessionId, file.questions], [hook.child.pid, 'sid', questions])
+    writeFileSync(join(home, 'slots', `s1.ask.${file.id}.answer.json`), JSON.stringify({ answers: { 'Color?': 'blue' } }))
+    const r = await hook.done
+    assert.equal(r.code, 0)
+    assert.deepEqual(JSON.parse(r.out), { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { questions, answers: { 'Color?': 'blue' } } } } })
+    assert.deepEqual(readdirSync(join(home, 'slots')), [])
+  })
+
+  test('the ask file removed: exits silent', async () => {
+    const home = tmpHome()
+    const hook = waiting(home)
+    unlinkSync(join(home, 'slots', await asked(home)))
+    assert.deepEqual(await hook.done, { code: 0, out: '' })
+  })
+
+  test('PostToolUse ends only the same questions; a new turn or session ends all, a subagent\'s Stop none', async () => {
+    const home = tmpHome()
+    const hook = waiting(home)
+    const name = await asked(home)
+    const plant = (file: string) => writeFileSync(join(home, 'slots', file), JSON.stringify({ questions: [{ question: 'Other?' }] }))
+    plant('s1.ask.other.json')
+    plant('s12.ask.other.json')
+    run(home, 'AskDone', payload())
+    assert.deepEqual(await hook.done, { code: 0, out: '' })
+    assert.deepEqual(asks(home), ['s1.ask.other.json'], name)
+    run(home, 'Stop', JSON.stringify({ session_id: 'sid', agent_id: 'a1' }))
+    assert.equal(asks(home).length, 1)
+    for (const event of ['UserPromptSubmit', 'Stop', 'SessionStart', 'SessionEnd']) {
+      plant('s1.ask.other.json')
+      run(home, event, JSON.stringify({ session_id: 'sid' }))
+      assert.deepEqual(asks(home), [], event)
+    }
+    assert.ok(existsSync(join(home, 'slots', 's12.ask.other.json')))
+  })
+
+  test('another agent, another tool, no questions or bad stdin: exits at once with nothing', () => {
+    const home = tmpHome()
+    for (const [stdin, more] of [[payload(), { TETHER_AGENT: 'claude-soul' }], [payload({ tool_name: 'Bash' }), {}], [payload({ tool_input: { questions: [] } }), {}], ['{', {}]] as const) {
+      const r = runHook(['Ask'], stdin, env(home, more))
+      assert.deepEqual([r.status, r.stdout, asks(home).length], [0, '', 0], stdin)
+    }
+  })
+
+  test('bypass refuses Bash, never AskUserQuestion nor ExitPlanMode', () => {
+    const home = tmpHome()
+    const ask = (tool: string) => run(home, 'PermissionRequest', payload({ tool_name: tool, permission_mode: 'bypassPermissions' })).stdout
+    assert.match(ask('Bash'), /"behavior":"deny"/)
+    assert.equal(ask('AskUserQuestion'), '')
+    assert.equal(ask('ExitPlanMode'), '')
   })
 })
