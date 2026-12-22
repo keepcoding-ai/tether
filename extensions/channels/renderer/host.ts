@@ -23,7 +23,8 @@ import type { PairControls } from './pair.ts'
 export interface HostDisposable { dispose(): void }
 
 /** How a followed link opens (the app's LinkOrigin, the part the view uses). */
-export interface FollowOptions { side?: boolean; peek?: boolean }
+/** `navigation`: the view's own control, not a link in a speech (the app keeps today's placement, never the default desk). */
+export interface FollowOptions { side?: boolean; peek?: boolean; navigation?: boolean }
 
 /** The marks of the channels, the part the view reads and tells (marks.ts `Marks` satisfies it). */
 export interface ChannelHostMarks {

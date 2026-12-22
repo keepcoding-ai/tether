@@ -39,18 +39,18 @@ export function personBirth(act: PersonAct): PersonBirth | undefined {
 }
 
 /**
- * What a link the person follows says about its place. `placed`: the row or the link names one itself ("Abrir ao lado", a
- * "nesta mesa" row, a pad). `asker`: the agent whose link it is (its own placement applies). `onScreen`: the desk on the
+ * What a follow says about its place. `side` ("Abrir ao lado"), `thisDesk` (a "nesta mesa" row) and `pad` name one;
+ * `navigation`: the app's own UI, not a link in content. `asker`: the agent whose link it is (its own placement applies). `onScreen`: the desk on the
  * screen. `fromPad`: the link is in a pad, or a pad has the focus.
  */
-export interface LinkAct { placed?: boolean; asker?: string | undefined; onScreen: string; fromPad?: boolean }
+export interface LinkAct { side?: boolean | undefined; thisDesk?: boolean | undefined; navigation?: boolean | undefined; pad?: boolean; asker?: string | undefined; onScreen: string; fromPad?: boolean }
 
 /**
  * The default desk, when what this link opens is to be born there; undefined: placement as always. A default desk that is
  * already on the screen needs no redirect, unless the link comes from a pad (which would otherwise keep the tab).
  */
 export function linkDesk(act: LinkAct, desks: readonly { id: string; default?: boolean; agent?: boolean }[]): string | undefined {
-  if (act.placed || act.asker !== undefined) return undefined
+  if (act.side || act.thisDesk || act.pad || act.navigation || act.asker !== undefined) return undefined
   const home = desks.find(d => d.default && !d.agent)?.id
   return home === act.onScreen && !act.fromPad ? undefined : home
 }

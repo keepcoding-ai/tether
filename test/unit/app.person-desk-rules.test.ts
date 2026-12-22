@@ -26,8 +26,14 @@ describe('where a link the person follows is born', () => {
     assert.equal(linkDesk({ onScreen: 'q1', fromPad: true }, [{ id: 'q1' }, { id: 'q2' }]), undefined)
     assert.equal(linkDesk({ onScreen: 'q1' }, [{ id: 'q1' }, { id: 'a', default: true, agent: true }]), undefined)
   })
+  test('the app\'s own navigation (a row, card, button or menu item) is not a link: placement as always', () => {
+    assert.equal(linkDesk({ onScreen: 'q1', navigation: true }, row), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1', fromPad: true, navigation: true }, row), undefined)
+  })
   test('a place named by the row or the link, and an agent link, keep their own', () => {
-    assert.equal(linkDesk({ onScreen: 'q1', placed: true }, row), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1', side: true }, row), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1', thisDesk: true }, row), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1', pad: true }, row), undefined)
     assert.equal(linkDesk({ onScreen: 'q1', asker: 'slot-1' }, row), undefined)
   })
 })

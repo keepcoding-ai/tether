@@ -4570,7 +4570,7 @@ function copyPaneLink(id: string): void {
  * searched everywhere in the app. A pane closed but still known is offered back; an unknown one is said so. A note's
  * link reveals the note open on that file or opens it.
  */
-async function followTetherLink(url: string, side = false, from?: string): Promise<void> {
+async function followTetherLink(url: string, { side = false, navigation, slotId: from }: LinkOrigin = {}): Promise<void> {
   const link = parseTetherUrl(url)
   if (!link) return
   if (link.kind === 'note') {
@@ -4582,7 +4582,7 @@ async function followTetherLink(url: string, side = false, from?: string): Promi
     const pad = link.pad ? openPadForLink(link.pad, quiet) : undefined
     if (link.pad && !pad) return // said to the person already
     const open = panelOfFile(link.path)
-    const home = open ? undefined : linkHome({ placed: side || !!link.pad, asker: slot, from })
+    const home = open ? undefined : linkHome({ side, navigation, pad: !!link.pad, asker: slot, from })
     // A note asked into a pad while open somewhere else (a desk, another pad, the drawer) MOVES there: the pad is where it lives now.
     if (pad && open && !pad.desk.getPanel(open)) {
       if (await movePaneIntoPad(open, pad)) { if (quiet) signAgentOpened(open, slot); else drawAttention(open) }
@@ -4610,7 +4610,7 @@ async function followTetherLink(url: string, side = false, from?: string): Promi
     const quiet = linkManner(link.slot, link.front) === 'quiet'
     const asked = link.slot ? await agentLinkBirth(link.slot, link.front === true) : AS_TODAY
     const deskId = asked.at === 'background' ? asked.deskId : undefined
-    const home = channelPaneOf(link.id) ? undefined : linkHome({ asker: link.slot, from })
+    const home = channelPaneOf(link.id) ? undefined : linkHome({ navigation, asker: link.slot, from })
     const done = openChannelLink(link.id, { ...(deskId ? { deskId } : {}), ...(home ? { deskId: home, front: true } : {}), ...(quiet ? { quiet: true } : {}) })
     if (done === 'born' && link.slot) rememberAgentBirth(link.slot, asked)
     const paneId = done === 'born' || done === 'revealed' ? channelPaneOf(link.id) : undefined
@@ -4672,7 +4672,7 @@ async function followRegisteredLink(kind: 'issue' | 'board' | 'workflow', id: st
   const asked = !pad && !open && slot ? await agentLinkBirth(slot, ask.front === true) : AS_TODAY
   const deskId = asked.at === 'background' ? asked.deskId : undefined
   const step = planPaneLink({ open: open !== undefined, inWantedPad: !!(pad && open && pad.desk.getPanel(open)), pad: !!pad, quiet, behindDesk: deskId !== undefined, many: copyId !== undefined && open !== copyId })
-  const home = open ? undefined : linkHome({ placed: !!ask.pad || origin.side === true, asker: slot, from: origin.slotId })
+  const home = open ? undefined : linkHome({ side: origin.side, navigation: origin.navigation, pad: !!ask.pad, asker: slot, from: origin.slotId })
   let paneId = open
   if (step === 'move-into-pad') {
     if (!pad || !open || !(await movePaneIntoPad(open, pad))) return
@@ -6012,20 +6012,20 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     const originPane = origin.slotId ?? currentDesk().activePanel?.id
     // A followed link goes to the default desk, when there is one; else it opens in this desk (a tab in the group of the pane
     // the link is in). "Abrir ao lado" opens beside that pane, and a "nesta mesa" row in this desk.
-    const home = linkHome({ placed: origin.side === true || origin.thisDesk === true, from: origin.slotId })
+    const home = linkHome({ side: origin.side, thisDesk: origin.thisDesk, navigation: origin.navigation, from: origin.slotId })
     browser.open(target.url, { ...browserPlacement(origin.side === true ? 'browser-side' : 'follow'), ...(originPane ? { originPane } : {}), ...(home ? { deskId: home } : {}) })
     return
   }
-  if (target.kind === 'tether') { void followTetherLink(target.url, origin.side === true, origin.slotId); return }
+  if (target.kind === 'tether') { void followTetherLink(target.url, origin); return }
   if (target.kind === 'channel') {
-    const home = channelPaneOf(target.id) ? undefined : linkHome({ from: origin.slotId })
+    const home = channelPaneOf(target.id) ? undefined : linkHome({ navigation: origin.navigation, from: origin.slotId })
     openChannelLink(target.id, home ? { deskId: home, front: true } : undefined)
     return
   }
   // An agent: its tab (a live one with no tab, its own card); a slot the app does not have live goes the tether://tab way (its dialogs).
   if (target.kind === 'agent') { if (!focusAgentPane(target.id)) void followTetherLink(tabUrl(target.id)); return }
   if (target.kind === 'speech') {
-    const home = channelPaneOf(target.channel) ? undefined : linkHome({ from: origin.slotId })
+    const home = channelPaneOf(target.channel) ? undefined : linkHome({ navigation: origin.navigation, from: origin.slotId })
     if (!home) { openSpeechLink(target.channel, target.seq); return }
     showSpeechNext(target.channel, target.seq)
     openChannelLink(target.channel, { deskId: home, front: true })
@@ -6043,7 +6043,7 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     return
   }
   const options = linkFileOptions(target.position, origin)
-  const home = panelOfFile(target.path) ? undefined : linkHome({ placed: origin.side === true, from: origin.slotId })
+  const home = panelOfFile(target.path) ? undefined : linkHome({ side: origin.side, navigation: origin.navigation, from: origin.slotId })
   if (!home) { void openFile(fileOpenHost, target.path, options); return }
   const { reference: _, ...elsewhere } = options
   void openFile(fileOpenHost, target.path, { ...elsewhere, deskId: home, front: true })

@@ -16,6 +16,11 @@ export interface LinkOrigin {
   side?: boolean
   /** The menu row followed names this desk ("Abrir em guia" under "Nesta mesa"): the default desk does not take it. */
   thisDesk?: boolean
+  /**
+   * The follow is the app's own navigation (a row, card, button or menu item of its UI), not a link in content: placement as
+   * always, never the default desk.
+   */
+  navigation?: boolean
   /** Older form of `how: 'peek'`, kept for the surfaces that still pass it. */
   peek?: boolean
   /**
