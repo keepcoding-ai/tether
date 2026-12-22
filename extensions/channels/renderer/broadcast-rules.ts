@@ -3,7 +3,7 @@
 // daemon. Nothing here reads a reply's text but to show its first line as written: a reply is never grouped nor interpreted.
 import type { RoundCounts, RoundMember, RoundState } from '../broadcast.ts'
 import { type BroadcastTarget, type Line, type TargetFrom, type TargetState } from '../rules.ts'
-import type { PickItem, PickPageQuery, PickTag } from '../../../app/renderer/ext-api.ts'
+import type { PickItem } from '../../../app/renderer/ext-api.ts'
 import { compareNamed } from './names.ts'
 import { roomNameProblem } from './texts.ts'
 
@@ -29,7 +29,8 @@ export const BROADCAST_TEXT = {
   agents: (n: number | undefined): string => (n === undefined ? '… agentes' : `${n} ${n === 1 ? 'agente' : 'agentes'}`),
   /** The seal of the chooser's "Criar broadcast…" row. */
   newSeal: 'novo',
-  sumTitle: 'Ver e ajustar o alvo na caixa',
+  targetTitle: 'Ver os nomes',
+  targetNames: 'Para quem foi',
   sealTitle: 'Ver na caixa',
   kinds: { question: 'Pergunta', quick: 'Pergunta rápida', poll: 'Enquete' },
   kindLabel: 'Tipo',
@@ -62,12 +63,10 @@ export const BROADCAST_TEXT = {
   less: 'recolher',
   desk: (name: string): string => `mesa ${name}`,
   noDesk: 'sem mesa',
+  /** The empty broadcast: it has no fixed members, so there is nobody to call in. */
+  empty: 'Nenhuma mensagem ainda.',
+  emptyHelp: 'Escolha quem recebe, logo acima da caixa de texto, e escreva.',
   backToSleep: 'voltou a dormir',
-  boxTitle: (name: string): string => `Alvo da próxima mensagem em !${name}`,
-  boxUse: 'Usar',
-  boxUseHint: 'usa',
-  boxPlaceholder: 'Buscar agente',
-  boxEmpty: 'Nenhum agente com esses filtros.',
   wave: STATE_WORDS,
 } as const
 
@@ -142,6 +141,8 @@ export type RoundIds = (p: RoundPack) => ReadonlySet<string> | undefined
 export interface PackCount { n: number; of: number }
 
 export interface Reach {
+  /** No state is on: the packs bring nobody, whatever else is marked. */
+  noState: boolean
   /** Who receives, in the agents' order. */
   ids: string[]
   /** Taken out by hand among those the packs bring ("menos N"). */
@@ -174,6 +175,7 @@ export const PACK_TEXT = {
   addDesksTitle: 'Escolher mesas',
   nobody: 'Ninguém vai receber: marque um estado.',
   nobodyLeft: 'Ninguém vai receber: você tirou todos.',
+  nobodyThere: 'Ninguém vai receber: não há agente com o que está marcado.',
   asleep: (n: number): string => plural(n, '1 hibernado será acordado para receber e volta a dormir depois.', `${n} hibernados serão acordados para receber e voltam a dormir depois.`),
   dropAsleep: (n: number): string => plural(n, 'Tirar o hibernado', 'Tirar os hibernados'),
   leftOut: (n: number): string => plural(n, '1 desse grupo está hibernado e fica de fora.', `${n} desse grupo estão hibernados e ficam de fora.`),
@@ -187,7 +189,8 @@ export const PACK_TEXT = {
     placeholder: 'Buscar mesa ou agente',
     hint: 'Espaço marca · Tab troca de coluna · Enter confirma · Esc deixa como estava',
     packs: 'Pacotes',
-    list: (n: number): string => `Vão receber · ${n}`,
+    listLabel: 'Vão receber',
+    list: (n: number | undefined): string => `${PACK_TEXT.box.listLabel} · ${n ?? '…'}`,
     done: (n: number | undefined): string => `Pronto · ${PACK_TEXT.goes(n)}`,
     states: 'Estado',
     desks: (on: number): string => (on === 0 ? 'Mesas · sem marcar, valem todas' : `Mesas · ${on} ${plural(on, 'marcada', 'marcadas')}`),
@@ -197,6 +200,8 @@ export const PACK_TEXT = {
     outside: (n: number): string => `Fora dos pacotes · ${n}`,
     empty: 'Ninguém.',
     noMatch: 'Nada com esse nome.',
+    reading: 'Lendo quem está nessa mensagem…',
+    leave: 'Fechar e deixar como estava',
   },
 }
 
@@ -261,7 +266,7 @@ export function resolvePacks(packs: Packs, agents: readonly BroadcastAgent[], ro
   const states = new Set(packs.states), desks = new Set(packs.desks.map(d => d.id))
   const minus = new Set(packs.minus), plus = new Set(packs.plus)
   const count = (): PackCount => ({ n: 0, of: 0 })
-  const out: Reach = { ids: [], minus: [], plus: [], asleep: [], leftOut: 0, states: { live: count(), suspended: count(), asleep: count() }, desks: new Map() }
+  const out: Reach = { noState: states.size === 0, ids: [], minus: [], plus: [], asleep: [], leftOut: 0, states: { live: count(), suspended: count(), asleep: count() }, desks: new Map() }
   for (const a of agents) {
     const inState = a.state !== undefined && states.has(a.state)
     const inDesk = desks.size === 0 || (a.desk !== undefined && desks.has(a.desk.id))
@@ -351,7 +356,7 @@ export interface PackWarning { kind: 'nobody' | 'asleep' | 'leftOut'; text: stri
 
 export function warningsOf(r: Reach): PackWarning[] {
   const out: PackWarning[] = []
-  if (r.ids.length === 0) out.push({ kind: 'nobody', text: r.minus.length ? PACK_TEXT.nobodyLeft : PACK_TEXT.nobody })
+  if (r.ids.length === 0) out.push({ kind: 'nobody', text: r.noState ? PACK_TEXT.nobody : r.minus.length ? PACK_TEXT.nobodyLeft : PACK_TEXT.nobodyThere })
   if (r.asleep.length) out.push({ kind: 'asleep', text: PACK_TEXT.asleep(r.asleep.length), action: { act: 'dropAsleep', label: PACK_TEXT.dropAsleep(r.asleep.length) } })
   if (r.leftOut) out.push({ kind: 'leftOut', text: PACK_TEXT.leftOut(r.leftOut), action: { act: 'includeAsleep', label: PACK_TEXT.includeAsleep(r.leftOut) } })
   return out
@@ -377,6 +382,21 @@ export function roundGroups(o: { seq: number; poll?: ReadonlyArray<{ n: number; 
 
 /** The text as the search compares it: no accents, no case. */
 export const foldText = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+/** `text` cut around the first place the search finds in it, as written; the middle is empty when it is not there. */
+export function hitParts(text: string, query: string): [before: string, hit: string, after: string] {
+  const q = foldText(query.trim())
+  if (q === '') return [text, '', '']
+  // Folding may change a character's length: each folded one remembers the character it came from.
+  const chars = [...text.normalize('NFC')]
+  const from: number[] = []
+  let folded = ''
+  chars.forEach((c, i) => { const f = foldText(c); folded += f; for (let k = 0; k < f.length; k++) from.push(i) })
+  const at = folded.indexOf(q)
+  if (at < 0) return [text, '', '']
+  const a = from[at]!, b = from[at + q.length - 1]! + 1
+  return [chars.slice(0, a).join(''), chars.slice(a, b).join(''), chars.slice(b).join('')]
+}
 
 export interface HeadRow { kind: 'head'; text: string }
 /** A pack of the left column. `count`: "4", "3 de 7", or "…" while its round is not read. */
@@ -588,45 +608,6 @@ export function quickReplySeqs(lines: readonly Line[]): Set<number> {
     else if (l.kind === 'message' && l.replyTo !== undefined && quick.has(l.replyTo) && !l.target) out.add(l.seq)
   }
   return out
-}
-
-// ---------- the box of the target ----------
-
-const DESK_TAG = 'desk:'
-const STATE_TAG = 'state:'
-const PACK_TAG = 'pack:'
-
-/** A pack offered as a chip in the target's box: "msg 12 · sim · 10". */
-export interface BoxPack { key: string; label: string; ids: readonly string[] }
-
-export const packTagId = (key: string): string => PACK_TAG + key
-
-/** The chips of the target's box: the desks, the three states and the packs (alternatives inside each group). */
-export function targetTags(agents: readonly BroadcastAgent[], packs: readonly BoxPack[]): PickTag[] {
-  const desks = new Map<string, string>()
-  for (const a of agents) if (a.desk && !desks.has(a.desk.id)) desks.set(a.desk.id, a.desk.name)
-  return [
-    ...[...desks].map(([id, name]) => ({ id: DESK_TAG + id, label: name, group: 'Mesa' })),
-    ...WAVES.map(s => ({ id: STATE_TAG + s, label: STATE_WORDS[s], group: 'Estado' })),
-    ...packs.map(p => ({ id: packTagId(p.key), label: `${p.label} · ${p.ids.length}`, group: 'Pacote' })),
-  ]
-}
-
-/** A page of the target's box, from the agents read once per opening: the chips and the text filter; by desk, then by name. */
-export function targetPage(agents: readonly BroadcastAgent[], packs: readonly BoxPack[], q: PickPageQuery, limit = 50): { items: BroadcastAgent[]; next?: string } {
-  const desks = q.tags.filter(t => t.startsWith(DESK_TAG)).map(t => t.slice(DESK_TAG.length))
-  const states = q.tags.filter(t => t.startsWith(STATE_TAG)).map(t => t.slice(STATE_TAG.length))
-  const packIds = q.tags.filter(t => t.startsWith(PACK_TAG)).map(t => packs.find(p => packTagId(p.key) === t)).filter((p): p is BoxPack => p !== undefined)
-  const inPack = packIds.length ? new Set(packIds.flatMap(p => p.ids)) : undefined
-  const text = q.query.trim().toLowerCase()
-  const kept = agents.filter(a => (desks.length === 0 || (a.desk !== undefined && desks.includes(a.desk.id)))
-    && (states.length === 0 || (a.state !== undefined && states.includes(a.state)))
-    && (!inPack || inPack.has(a.id))
-    && (text === '' || a.name.toLowerCase().includes(text) || a.id.toLowerCase().includes(text) || (a.desk?.name.toLowerCase().includes(text) ?? false)))
-  const sorted = [...kept].sort((a, b) => (a.desk?.name ?? '￿').localeCompare(b.desk?.name ?? '￿') || compareNamed(a, b))
-  const at = q.cursor !== undefined ? Math.max(0, Number.parseInt(q.cursor, 10) || 0) : 0
-  const items = sorted.slice(at, at + limit)
-  return { items, ...(at + limit < sorted.length ? { next: String(at + limit) } : {}) }
 }
 
 /**
