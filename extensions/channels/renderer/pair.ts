@@ -37,10 +37,14 @@ export interface PairPage {
  * closed list. `view`: it is answered with keys, seeing the rows of the other one's screen as they are (a picker, a form, a screen
  * nobody knows); `keys` are the ones that screen names, with what it says they do.
  */
-export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean; /** The agent's questions as data, to be answered all at once with `reply`; where `reply` exists they take the screen's place. */ ask?: PairAsk }
+export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean; /** The agent's questions as data, to be answered all at once with `reply`; where `reply` exists they take the screen's place. */ ask?: PairAsk; /** `text` is markdown (a plan): drawn as a speech is, in the interface's font. */ markdown?: true }
 export interface PairQuestion { question: string; header: string; options: Array<{ label: string; description?: string }>; multiSelect: boolean }
 /** `id` names the whole set of questions: it holds while the screen's `id` changes (the person moving between its tabs). */
-export interface PairAsk { id: string; questions: PairQuestion[] }
+/**
+ * `changes`: no questions but a plan to approve; the id of the option that asks for changes, whose place the card gives to a
+ * field: `reply` takes one answer of no choices and that `text`.
+ */
+export interface PairAsk { id: string; questions: PairQuestion[]; changes?: string }
 /** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
 export interface PairAnswer { choices: number[]; text?: string }
 export interface PairView { rows: string[]; keys: Array<{ key: string; does: string }> }

@@ -251,6 +251,8 @@ export function closeOpenedDialog(t: CloseOpenedText): DialogSpec {
 
 // ---- the Direto (renderer/direct-source.ts) -------------------------------------------------------------------------------------
 export const DIRECT_TEXT = {
+  /** The title of the plan's card: the same words as the transcript's line of ExitPlanMode. */
+  planAsks: 'O plano está pronto: aprova?',
   open: 'Abrir o Direto',
   openTip: 'Ver a conversa deste agente como chat, no lugar do terminal',
   close: 'Voltar ao terminal',
@@ -281,8 +283,8 @@ export const DIRECT_TEXT = {
     changed: 'A tela mudou. Veja a pergunta de novo.',
     'answer-busy': 'A resposta anterior ainda está a caminho. Espere um instante.',
     'answer-unsupported': 'Esta pergunta só se responde no terminal do agente.',
-    'reply-unsent': 'O agente não recebeu as respostas. Responda no terminal dele.',
-    'reply-bad': 'Essas respostas não foram aceitas. Revise ou responda no terminal do agente.',
+    'reply-unsent': 'O agente não recebeu a resposta. Responda no terminal dele.',
+    'reply-bad': 'A resposta não foi aceita. Revise ou responda no terminal do agente.',
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const

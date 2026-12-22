@@ -440,6 +440,7 @@ export function createChannelViews(host: ChannelHost) {
       answer: async (choice, id) => host.pair?.answer(this.channelId, choice, id),
       keys: () => host.pair?.keys?.(this.channelId),
       reply: () => host.pair?.reply?.(this.channelId),
+      markdown: text => this.speech(text),
       alert: text => this.composer.alert(text),
     })
     /** The conversation was last drawn degraded (host.pair). */

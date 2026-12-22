@@ -848,6 +848,9 @@ export const PAIR_CARD_TEXT = {
   other: 'Outra resposta',
   many: 'pode marcar mais de uma',
   reply: 'Responder',
+  /** The field of a plan's card, in place of the option that asks for changes. */
+  changes: 'Dizer o que mudar',
+  changesSend: 'Enviar',
   keys: [
     ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
     ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],

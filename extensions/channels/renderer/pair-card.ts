@@ -4,8 +4,10 @@
 //   - The focus is never taken. It stays on its key while a screen is walked with keys; a question that takes the place of
 //     another never gets it on an option, and for a moment takes no click either: the click was for the one before.
 //   - The parts are kept and only what changed is drawn again, so a text being written in the field is not lost.
-// Its sheet is pair-card.css. The agent's questions that came as data (`ask`) are a form instead (pair-ask.ts).
+// Its sheet is pair-card.css. The agent's questions that came as data (`ask`) are a form instead (pair-ask.ts). A plan to
+// approve (`ask.changes`) is the list with a field in the place of the option that asks for changes.
 import { createAskForm, type AskForm } from './pair-ask.ts'
+import { ASK_TEXT_MAX } from './pair-ask.ts'
 import type { PairAnswer, PairCard, PairKeys } from './pair.ts'
 import { PAIR_CARD_TEXT as T } from './texts.ts'
 
@@ -25,6 +27,8 @@ export interface PairCardDeps {
   keys(): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
   /** Sends every answer of `card.ask`; undefined (or absent): the questions are drawn as the screen has them. */
   reply?(): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
+  /** A markdown text as a speech is drawn; absent: a card's markdown shows as it is. */
+  markdown?(text: string): HTMLElement
   /** The words of a refusal whose question is gone (the box's error line). */
   alert(text: string): void
   now?(): number
@@ -105,7 +109,11 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   let sig = ''
   let rowsSig: string | undefined
   let optsSig = ''
-  let buttons = new Map<string, HTMLButtonElement>()
+  let buttons = new Map<string, HTMLElement>()
+  /** The field of the last plan, with its draft: kept while off screen, for the same plan coming back. */
+  let changes: { id: string; element: HTMLElement; field: HTMLInputElement } | undefined
+  /** The markdown drawn now. */
+  let marked: string | undefined
   let sending = false
   let swappedAt = Number.NEGATIVE_INFINITY
   /** What is drawn now: the screen's question by its id, or the form by the id of its questions. */
@@ -116,8 +124,15 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   let refusal: { words: string; id: string } | undefined
   let disposed = false
 
-  const askOf = (card: PairCard): PairCard['ask'] => (card.ask && deps.reply?.() ? card.ask : undefined)
-  const keyOf = (card: PairCard): string => { const ask = askOf(card); return ask ? `ask:${ask.id}` : card.id }
+  /** The questions drawn as a form. */
+  const askOf = (card: PairCard): PairCard['ask'] => (card.ask && card.ask.questions.length > 0 && deps.reply?.() ? card.ask : undefined)
+  /** The plan's request, when a change of it can be written here. */
+  const planOf = (card: PairCard): PairCard['ask'] => (card.ask?.changes !== undefined && deps.reply?.() ? card.ask : undefined)
+  const keyOf = (card: PairCard): string => {
+    const ask = askOf(card)
+    const plan = planOf(card)
+    return ask ? `ask:${ask.id}` : plan ? `plan:${plan.id}` : card.id
+  }
 
   const act = async (send: (id: string) => Promise<string | undefined>, done?: () => void): Promise<void> => {
     const card = drawn
@@ -145,10 +160,39 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const keys = deps.keys()
     if (keys) void act(q => keys(input, q), done)
   }
-  const reply = (answers: PairAnswer[]): void => {
-    const ask = drawn && askOf(drawn)
+  const reply = (answers: PairAnswer[], done?: () => void): void => {
+    const ask = drawn && (askOf(drawn) ?? planOf(drawn))
     const send = deps.reply?.()
-    if (ask && send) void act(() => send(answers, ask.id))
+    if (ask && send) void act(() => send(answers, ask.id), done)
+  }
+  const changesRow = (id: string): NonNullable<typeof changes> => {
+    if (changes?.id === id) return changes
+    const row = el('div', 'ch-pcard-changes')
+    const input = el('input', 'ch-pcard-changes-field')
+    input.type = 'text'
+    input.maxLength = ASK_TEXT_MAX
+    input.autocomplete = 'off'
+    input.placeholder = T.changes
+    input.setAttribute('aria-label', T.changes)
+    const submit = (): void => {
+      const value = input.value
+      // A tab is a control character, which the daemon refuses.
+      const said = value.replace(/\t/g, ' ').trim()
+      if (said !== '') reply([{ choices: [], text: said }], () => { if (input.value === value) input.value = '' })
+    }
+    input.addEventListener('keydown', ev => {
+      // The box's own keys stay out of it.
+      ev.stopPropagation()
+      if (ev.key !== 'Enter' || ev.isComposing) return
+      ev.preventDefault()
+      submit()
+    })
+    const go = el('button', 'ch-btn ch-pcard-changes-send', T.changesSend)
+    go.type = 'button'
+    go.addEventListener('click', submit)
+    row.append(input, go)
+    changes = { id, element: row, field: input }
+    return changes
   }
   const writeField = (): void => {
     const value = field.value
@@ -194,7 +238,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     opts.replaceChildren()
     buttons = new Map()
     sig = optsSig = ''
-    rowsSig = undefined
+    rowsSig = marked = undefined
     if (form?.id !== ask.id) {
       dropForm()
       form = createAskForm(ask, { send: reply, held: () => now() - swappedAt < SWAPPED_MS })
@@ -209,7 +253,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const before = drawn
     drawn = card
     element.hidden = card === undefined
-    if (!card) { refusal = undefined; drawnKey = undefined; sig = optsSig = ''; rowsSig = undefined; buttons = new Map(); opts.replaceChildren(); dropForm(); return }
+    if (!card) { refusal = undefined; drawnKey = undefined; sig = optsSig = ''; rowsSig = marked = undefined; buttons = new Map(); opts.replaceChildren(); dropForm(); return }
     const key = keyOf(card)
     if (refusal && refusal.id !== key) refusal = undefined
     note.textContent = refusal?.words ?? ''
@@ -217,7 +261,8 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const ask = askOf(card)
     // The same questions under another screen id: nothing is drawn again, and no click is held back.
     if (ask && key === drawnKey) return
-    const next = ask ? '' : JSON.stringify([card, deps.keys() !== undefined])
+    const plan = planOf(card)
+    const next = ask ? '' : JSON.stringify([card, deps.keys() !== undefined, plan !== undefined])
     if (!ask && next === sig) return
     // Keys walking one screen are the same question; anything else in another's place is not.
     const walked = !ask && drawnKey === before?.id && before?.view !== undefined && card.view !== undefined
@@ -230,8 +275,15 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     paintHead(card.kind, card.title || card.kind)
     const keys = card.view && deps.keys() ? keysOf(card.view) : undefined
     const words = card.options.length === 0 && !keys ? [bodyOf(card), T.there].filter(Boolean).join('\n\n') : bodyOf(card)
-    text.textContent = words
-    text.hidden = words === ''
+    // A plan is drawn whole, as markdown: its rows are its own, whatever the buttons say.
+    const md = card.markdown && deps.markdown ? card.text ?? '' : undefined
+    element.classList.toggle('plan', md !== undefined)
+    text.classList.toggle('md', md !== undefined)
+    let fresh = false
+    if (md === undefined) text.textContent = words
+    else if (md !== marked) { text.replaceChildren(deps.markdown!(md)); fresh = true }
+    marked = md
+    text.hidden = (md ?? words) === ''
     const shownRows = card.view?.rows.join('\n')
     rows.textContent = shownRows ?? ''
     rows.hidden = !card.view
@@ -240,6 +292,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     // changed, the net goes to its end and a known panel to the row marked with ❯ (the end if none). Equal rows leave a hand-scrolled body alone.
     // Decided here, done as the last step: the keys, the field and the class change the height left for the body.
     let scrollTo: (() => void) | undefined
+    if (fresh) scrollTo = () => { body.scrollTop = 0 }
     if (shownRows === undefined) rowsSig = undefined
     else if (shownRows !== rowsSig) {
       rowsSig = shownRows
@@ -251,19 +304,27 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     element.classList.toggle('screen', card.view !== undefined)
 
     // A list is drawn again for every question; the keys of a screen only when they change, so the one in focus keeps it.
-    const listSig = JSON.stringify(keys ? ['keys', keys] : [card.id, card.options])
+    const listSig = JSON.stringify(keys ? ['keys', keys] : [card.id, card.options, plan?.id, plan?.changes])
     if (listSig !== optsSig) {
       optsSig = listSig
       const active = document.activeElement
       const had = [...buttons].find(([, b]) => b === active)?.[0]
-      const made = keys
+      const writing = changes !== undefined && active === changes.field
+      const made: Array<readonly [string, HTMLElement]> = keys
         ? keys.map(k => [JSON.stringify(k.input), button('ch-pcard-key', k.label, k.tip, () => press(k.input))] as const)
-        : card.options.map(o => { const b = button('ch-pcard-opt', o.label, undefined, () => choose(o.id)); b.dataset.choice = o.id; return [o.id, b] as const })
+        : card.options.map(o => {
+          if (plan && o.id === plan.changes) return [o.id, changesRow(plan.id).element] as const
+          const b = button('ch-pcard-opt', o.label, undefined, () => choose(o.id))
+          b.dataset.choice = o.id
+          return [o.id, b] as const
+        })
       buttons = new Map(made)
       opts.classList.toggle('keys', keys !== undefined)
       opts.hidden = made.length === 0
       opts.replaceChildren(...buttons.values())
       if (had !== undefined) (((keys && buttons.get(had)) || element) as HTMLElement).focus({ preventScroll: true })
+      // The same plan's field, drawn again, keeps who was writing in it; another's never gets her.
+      if (writing) (plan && changes!.id === plan.id ? changes!.field : element).focus({ preventScroll: true })
     }
     scrollTo?.()
   }

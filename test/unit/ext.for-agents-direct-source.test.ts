@@ -6,6 +6,8 @@ import { describe, test } from 'node:test'
 import { POS_PER_LINE as DAEMON_POS } from '../../src/agents/direct-log-parse.ts'
 import { directSource, pairLineOf, POS_PER_LINE, sendRefusal } from '../../extensions/for-agents/renderer/direct-source.ts'
 import { DIRECT_TEXT as T } from '../../extensions/for-agents/renderer/texts.ts'
+import { PLAN_TITLE } from '../../extensions/conductor-claude/said.ts'
+import { toolUse } from '../../src/agents/direct-log-claude.ts'
 
 function fake(answers: Record<string, (args: Record<string, unknown>) => unknown>) {
   const asked: Array<[string, Record<string, unknown>]> = []
@@ -176,7 +178,26 @@ describe('for-agents: the agent\'s questions answered all at once', () => {
     assert.deepEqual(told.at(-1), [[50, true]])
   })
 
-  test('the plan\'s line stays, and so does every line where there is no reply', async () => {
+  test('the plan\'s card: its ask only where it can be replied, its text as markdown, and its line covered here and from afar', async () => {
+    assert.equal(T.planAsks, PLAN_TITLE)
+    assert.equal(toolUse('ExitPlanMode', {}).text, T.planAsks)
+    const plan = { id: 'p', kind: 'ask', text: T.planAsks, pos: 60 }
+    const ask = { id: 'h1', questions: [], changes: '3' }
+    const card = { state: 'dialog', id: 'q-1', card: { title: 'Ready to code?', text: 'tela', options: [], said: { title: T.planAsks, text: '# Plano', options: [{ id: '3', label: 'Dizer o que mudar' }] }, ask } }
+    for (const replies of [true, false]) {
+      const f = fake({ 'direct.read': () => ({ events: [plan], cursor: null }) })
+      const s = directSource('s1', { request: f.request, name: () => 'ana', replies })
+      const told: Array<Array<[number, boolean]>> = []
+      s.onLines(ls => told.push(ls.map(l => [l.pos, l.covered === true])))
+      s.cardEvent(card)
+      assert.deepEqual([s.card!.now()!.ask, s.card!.now()!.markdown, s.card!.now()!.text], [replies ? ask : undefined, true, '# Plano'])
+      assert.equal((await s.newest(50)).lines[0]!.covered, true)
+      s.cardEvent({ state: 'idle' })
+      assert.deepEqual(told.at(-1), [[60, false]])
+    }
+  })
+
+  test('the plan\'s line stays under the questions\' card, and so does every line where there is no reply', async () => {
     const plan = { id: 'p', kind: 'ask', text: 'O plano está pronto: aprova?', pos: 60 }
     for (const replies of [true, false]) {
       const f = fake({ 'direct.read': () => ({ events: replies ? [plan] : [line], cursor: null }) })

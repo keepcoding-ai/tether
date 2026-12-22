@@ -324,6 +324,84 @@ describe('the agent\'s questions as a form', () => {
   })
 })
 
+describe('the plan to approve', () => {
+  const options = [{ id: '1', label: 'Sim, e seguir no automático' }, { id: '2', label: 'Sim, e aprovar cada edição' }, { id: '3', label: 'Dizer o que mudar' }]
+  const asked = (id: string, ask = 'h1', text = '# Plano'): PairCard => ({ id, kind: 'O agente espera uma escolha', title: 'O plano está pronto: aprova?', text, options, markdown: true, ask: { id: ask, questions: [], changes: '3' } })
+
+  function plan(o: { reply?: boolean } = {}) {
+    const state = { card: asked('q-1') as PairCard | undefined, refuse: undefined as string | undefined, now: 1000 }
+    const sent: Array<[unknown, string]> = []
+    const chosen: string[] = []
+    const drawn: string[] = []
+    const card = M.createPairCard({
+      card: () => state.card,
+      answer: async choice => { chosen.push(choice); return undefined },
+      keys: () => async () => undefined,
+      reply: () => (o.reply === false ? undefined : async (answers, id) => { sent.push([answers, id]); return state.refuse }),
+      markdown: text => { drawn.push(text); const d = new FakeElement('div'); d.className = 'ch-speech'; d.textContent = text; return d as unknown as HTMLElement },
+      alert: () => {},
+      now: () => state.now,
+    })
+    const root = card.element as unknown as FakeElement
+    page.body.append(root)
+    card.paint()
+    return {
+      root, state, sent, chosen, drawn,
+      labels: () => root.querySelectorAll('.ch-pcard-opt').map(b => b.textContent),
+      field: () => root.querySelector('.ch-pcard-changes-field') as unknown as FakeElement,
+      send: () => (root.querySelector('.ch-pcard-changes-send') as unknown as FakeElement).click(),
+      show(next: PairCard | undefined) { state.card = next; card.paint() },
+    }
+  }
+
+  test('the plan drawn as markdown, the options answered as ever, and a field in the place of the one that asks for changes', async () => {
+    const r = plan()
+    assert.deepEqual(r.drawn, ['# Plano'])
+    assert.equal(r.root.querySelector('.ch-speech')!.textContent, '# Plano')
+    assert.deepEqual(r.labels(), [options[0]!.label, options[1]!.label])
+    assert.equal(r.root.querySelector('.ch-pcard-opts')!.children[2]!.className, 'ch-pcard-changes')
+    assert.equal(r.root.querySelectorAll('.ch-pask').length, 0)
+    r.root.querySelectorAll('.ch-pcard-opt')[1]!.click()
+    await tick()
+    assert.deepEqual(r.chosen, ['2'])
+  })
+
+  test('Enter or "Enviar" sends the text, not while composing; the draft stays on a refusal and across screens of the same plan', async () => {
+    const r = plan()
+    r.field().value = '  use ola '
+    r.field().focus()
+    r.field().fire('keydown', { key: 'Enter', isComposing: true })
+    assert.deepEqual(r.sent, [])
+    r.state.refuse = 'não'
+    r.field().fire('keydown', { key: 'Enter' }); await tick()
+    assert.equal(r.field().value, '  use ola ')
+    const field = r.field()
+    r.show(asked('q-2'))
+    assert.equal(r.field(), field)
+    assert.equal(page.activeElement, field)
+    assert.equal(r.drawn.length, 1, 'the same plan is not drawn again')
+    r.show(undefined)
+    r.show(asked('q-3'))
+    assert.equal(r.field().value, '  use ola ')
+    r.state.refuse = undefined
+    r.send(); await tick()
+    assert.deepEqual(r.sent, [[[{ choices: [], text: 'use ola' }], 'h1'], [[{ choices: [], text: 'use ola' }], 'h1']])
+    assert.equal(r.field().value, '')
+    r.send(); await tick()
+    assert.equal(r.sent.length, 2, 'nothing to send')
+    r.field().value = 'x'
+    r.show(asked('q-4', 'h2'))
+    assert.equal(r.field().value, '', 'another plan starts empty')
+  })
+
+  test('without reply the buttons are as they come, over the same markdown', () => {
+    const r = plan({ reply: false })
+    assert.deepEqual(r.labels(), options.map(o => o.label))
+    assert.equal(r.root.querySelectorAll('.ch-pcard-changes').length, 0)
+    assert.deepEqual(r.drawn, ['# Plano'])
+  })
+})
+
 describe('its place in the view', () => {
   interface Mounted { element: FakeElement; dispose(): void }
   let createPairMount: (p: PairPlace) => { mount(where: FakeElement, s: PairSource): Mounted; dispose(): void }

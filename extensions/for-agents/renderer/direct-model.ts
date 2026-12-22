@@ -62,8 +62,10 @@ const optionsOf = (raw: unknown): DirectCardView['options'] => Array.isArray(raw
 
 /** `card.ask`, whole or not at all: an answer goes by the indexes, so a question or an option may not be dropped. */
 function askOf(raw: unknown): PairAsk | undefined {
-  const a = raw as { id?: unknown; questions?: unknown } | null | undefined
-  if (!a || typeof a.id !== 'string' || a.id === '' || !Array.isArray(a.questions) || a.questions.length === 0) return undefined
+  const a = raw as { id?: unknown; questions?: unknown; changes?: unknown } | null | undefined
+  if (!a || typeof a.id !== 'string' || a.id === '' || !Array.isArray(a.questions)) return undefined
+  const changes = typeof a.changes === 'string' && a.changes !== '' ? a.changes : undefined
+  if (a.questions.length === 0 && changes === undefined) return undefined
   const questions: PairQuestion[] = []
   for (const q of a.questions as ({ question?: unknown; header?: unknown; options?: unknown; multiSelect?: unknown } | null)[]) {
     if (!q || typeof q.question !== 'string' || q.question === '' || !Array.isArray(q.options)) return undefined
@@ -74,7 +76,7 @@ function askOf(raw: unknown): PairAsk | undefined {
     }
     questions.push({ question: q.question, header: typeof q.header === 'string' ? q.header : '', options, multiSelect: q.multiSelect === true })
   }
-  return { id: a.id, questions }
+  return { id: a.id, questions, ...(changes !== undefined ? { changes } : {}) }
 }
 
 function viewOf(raw: unknown): DirectScreenView | undefined {

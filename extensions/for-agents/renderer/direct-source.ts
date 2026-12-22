@@ -112,7 +112,7 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   let degraded = false
   let note: NoteKind | undefined
   const listen = <T>(set: Set<T>, l: T): PairDisposable => { set.add(l); return { dispose: () => { set.delete(l) } } }
-  // Never twice: while the card draws the agent's questions, the transcript's line of those same questions is covered.
+  // Never twice: while the card draws the agent's questions, or its plan, the transcript's line of that same request is covered.
   /** The `ask` lines seen, by `pos`. */
   const asks = new Map<number, PairLine>()
   /** The newest speech seen: an `ask` line older than it is a question of before. */
@@ -125,18 +125,25 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
       else if (l.who !== 'activity') spoke = Math.max(spoke, l.pos)
     }
   }
+  /** The request the card draws now: its name while it stays, and the words of its `ask` line. */
+  const drawnAsk = (): { key: string; text: string } | undefined => {
+    if (card.state === 'none') return undefined
+    const { title, ask } = card.card
+    // The plan's card is known by its title, which is the line's words: with or without the hook's plan, here or from afar.
+    if (title === T.planAsks) return { key: 'plan', text: title }
+    return deps.replies && ask && ask.questions.length > 0 ? { key: ask.id, text: lineTextOf(ask) } : undefined
+  }
   /** Chooses the covered line again; returns the lines that changed, as they are now. */
   const recover = (): PairLine[] => {
-    const ask = deps.replies && card.state !== 'none' ? card.card.ask : undefined
+    const ask = drawnAsk()
     let pos: number | undefined
     if (ask) {
-      const text = lineTextOf(ask)
-      for (const l of asks.values()) if (l.pos > spoke && l.pos > (pos ?? -1) && l.text.trim() === text) pos = l.pos
-      // Once covered it stays so while its questions are open, whatever is said after it.
-      if (pos === undefined && covered?.ask === ask.id) pos = covered.pos
+      for (const l of asks.values()) if (l.pos > spoke && l.pos > (pos ?? -1) && l.text.trim() === ask.text) pos = l.pos
+      // Once covered it stays so while its request is open, whatever is said after it.
+      if (pos === undefined && covered?.ask === ask.key) pos = covered.pos
     }
     const before = covered?.pos
-    covered = ask && pos !== undefined ? { ask: ask.id, pos } : undefined
+    covered = ask && pos !== undefined ? { ask: ask.key, pos } : undefined
     if (before === covered?.pos) return []
     return [before, covered?.pos].flatMap(p => { const l = p === undefined ? undefined : asks.get(p); return l ? [mark(l)] : [] })
   }
@@ -180,7 +187,7 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   const cardNow = (): PairCard | undefined => {
     if (card.state === 'none') return undefined
     const { id, title, text, options, view, ask } = card.card
-    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}), ...(view && card.state === 'screen' ? { net: true } : {}), ...(ask && deps.replies ? { ask } : {}) }
+    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}), ...(view && card.state === 'screen' ? { net: true } : {}), ...(ask && deps.replies ? { ask } : {}), ...(ask?.changes !== undefined ? { markdown: true as const } : {}) }
   }
   /** Types for the question `id` and reads what the screen asks then (the next one, or none), whatever the answer was. */
   const act = async (name: string, args: Record<string, unknown>, refused = answerRefusal): Promise<string | undefined> => {
