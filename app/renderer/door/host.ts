@@ -198,10 +198,10 @@ export class DoorHost {
   }
 
   /**
-   * The desk strip was drawn again: the queue, the visible desk, a name, a colour, a desk's sleep or its panes may have
-   * changed. The listeners hear only an actual change.
+   * The desk strip was drawn again: the queue, the visible desk, a name (a drawer's too), a colour, a desk's sleep or its panes
+   * may have changed. The listeners hear only an actual change.
    */
-  stripRendered(view: () => { desks: readonly DeskView[]; activeId: string }, tree?: () => DeskTree): void {
+  stripRendered(view: () => { desks: readonly DeskView[]; activeId: string; drawers?: readonly { id: string; name: string }[] }, tree?: () => DeskTree): void {
     const signature = JSON.stringify(view())
     if (signature !== this.deskSignature) {
       this.deskSignature = signature

@@ -1736,7 +1736,7 @@ function renderStrip(): void {
   // The strip redraws on every switch, rename and recolour of a desk, so this is where the user extensions' `desks.active` is fed.
   pushActiveDesk(tinted ? activeDeskOf(tinted, !active) : undefined)
   renderDrawerButtons()
-  door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
+  door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId, drawers: drawerNames() }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
 }
@@ -2039,6 +2039,11 @@ function deskViews(): DeskView[] {
     const padPanes = [...framePads].filter(p => p.deskId === d.id || (p.panelId !== undefined && desks.deskOf(p.panelId) === d.id)).flatMap(p => p.desk.panels.map(x => x.id))
     return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, ...(d.agent ? { agent: true } : {}), panes: [...(desks.desk(d.id)?.panels ?? []).map(p => p.id), ...padPanes] }
   })
+}
+
+/** The four drawers with the names in force (TetherUi.desks.drawers). */
+function drawerNames(): { id: string; name: string }[] {
+  return desks.drawerDesks.map(d => ({ id: d.id, name: d.name }))
 }
 
 /** What the tree shows of one pane (TetherUi.desks.tree). */
@@ -7988,6 +7993,7 @@ function activateRendererExtensions(): void {
       },
       desks: {
         list: () => deskViews(),
+        drawers: () => drawerNames(),
         activeId: () => desks.activeDeskId,
         onDidChange: listener => add(door.onDesksChange(listener)),
         placeForAgent: slotId => door.agentDesks.placeForAgent(slotId),

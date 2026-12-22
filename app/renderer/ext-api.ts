@@ -1063,8 +1063,10 @@ export interface TetherUi {
   desks: {
     /** The queue's desks, in order, the agent desks among them (`agent: true`). */
     list(): readonly DeskView[]
+    /** The four drawers, in order, each with the name in force (the person's, or the default one). They are never in `list`. */
+    drawers(): readonly { id: string; name: string }[]
     activeId(): string
-    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, or the visible desk changed. */
+    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, a drawer was renamed, or the visible desk changed. */
     onDidChange(listener: () => void): IDisposable
     /**
      * Where what this agent opens in the app is born: the daemon's affinity rule (`place-for-agent`), the desk and why.
