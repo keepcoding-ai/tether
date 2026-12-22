@@ -443,3 +443,9 @@ test('giveFolds: only "Outros agentes" folds, starts folded, and the choice is k
   f.set('Outros agentes', true)
   assert.equal(giveFolds(store).closed('Outros agentes'), true)
 })
+
+test('channelPick joinable: a broadcast is never offered to call an agent into', () => {
+  const room = sum({ id: 'b1', name: 'todos', kind: 'broadcast' })
+  const p = channelPick([...LIST, room], 'joinable', 'desk-1')
+  assert.deepEqual([p.featured!.value, ...p.items.map(i => i.value)], ['desk_desk-1', 'c2'])
+})

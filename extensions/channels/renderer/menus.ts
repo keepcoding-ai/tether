@@ -4,10 +4,10 @@
 import type { ContextMenuRow, Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { CHANNEL_PANE_PREFIX, CMD } from '../manifest.ts'
 import type { Directory } from './commands.ts'
-import { ICON, MENU } from './texts.ts'
+import { ICON, inScope, MENU } from './texts.ts'
 
 export function createMenus(ui: TetherUi, dir: Directory, open: (channelId: string, name?: string) => void, openAtDesk: (channelId: string, deskId: string, name?: string) => void): Disposable[] {
-  const anyOpen = (): boolean => dir.list().some(c => !c.closed)
+  const anyOpen = (): boolean => inScope(dir.list(), 'joinable').length > 0
 
   const tab = ui.panes.tabMenu(pane => {
     // A channel's own menu (join, mute, close, reopen...) is drawn whole by the pane type from `channelMenu`: nothing is added here.

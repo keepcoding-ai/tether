@@ -47,7 +47,7 @@ export const PICK = {
 } as const
 
 /** Which channels a command's first step lists. */
-export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open'
+export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open' | 'joinable'
 
 /** The channels a scope keeps: the desk's channel never closes or reopens by hand (C17). */
 export function inScope(list: readonly ChannelSummary[], scope: ChannelScope): ChannelSummary[] {
@@ -55,6 +55,8 @@ export function inScope(list: readonly ChannelSummary[], scope: ChannelScope): C
     case 'all': return [...list]
     case 'open': return list.filter(c => !c.closed)
     case 'closed': return list.filter(c => c.closed && c.desk === undefined)
+    // The channels an agent can be called into: the daemon refuses joining a broadcast.
+    case 'joinable': return list.filter(c => !c.closed && c.kind !== 'broadcast')
     case 'common-open': return list.filter(c => !c.closed && c.desk === undefined)
   }
 }
