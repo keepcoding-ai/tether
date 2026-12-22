@@ -1040,7 +1040,7 @@ dialog.picker.bc-box[open] { display: flex; flex-direction: column; }
 .bc-bar { height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
 .bc-bar i { display: block; height: 100%; background: var(--wc); }
 .bc-tally { display: flex; flex-direction: column; gap: 2px; }
-.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) minmax(33%, 1fr) 58px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
+.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) minmax(min(33%, 100% - 182px), 1fr) 58px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
 .bc-tl.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .bc-tl-pick { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 0; text-align: left; min-width: 0; }
 .bc-tl-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
