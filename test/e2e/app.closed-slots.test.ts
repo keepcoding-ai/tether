@@ -117,7 +117,7 @@ async function inject(page: Page, slotId: string, patch: Partial<SlotState>): Pr
   }, [slotId, patch] as const)
 }
 
-/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Ferramentas" → "Tema…" → the palette's "Tema: Claro/Escuro". */
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Ferramentas" → "Tema…" → the palette's "Tema" setting. */
 async function setTheme(page: Page, scheme: 'dark' | 'light'): Promise<void> {
   await closeMenu(page)
   // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
@@ -129,7 +129,8 @@ async function setTheme(page: Page, scheme: 'dark' | 'light'): Promise<void> {
     await page.click('#btn-menu')
     await page.click('#app-menu > li.sub[data-submenu="tools"]')
     await page.click('#app-menu li[data-command="theme.pick"]')
-    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+    await page.click('#palette-list .pal-item[data-setting="theme"]')
+    await page.click(`.picker .pk-item:has(.pk-label:text-is("${scheme === 'dark' ? 'Escuro' : 'Claro'}"))`)
   }
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
