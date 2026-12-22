@@ -281,6 +281,8 @@ export const DIRECT_TEXT = {
     changed: 'A tela mudou. Veja a pergunta de novo.',
     'answer-busy': 'A resposta anterior ainda está a caminho. Espere um instante.',
     'answer-unsupported': 'Esta pergunta só se responde no terminal do agente.',
+    'reply-unsent': 'O agente não recebeu as respostas. Responda no terminal dele.',
+    'reply-bad': 'Essas respostas não foram aceitas. Revise ou responda no terminal do agente.',
     failed: (m: string) => `Não deu certo: ${m}`,
   },
 } as const

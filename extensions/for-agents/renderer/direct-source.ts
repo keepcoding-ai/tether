@@ -5,7 +5,7 @@
 // The lines carry the transcript's `pos` (offset × POS_PER_LINE + n, stamped by the reader): an older page is read from the
 // offset of the first line held. A refusal of `direct.send` rejects with its words, and the box keeps the text.
 import { refusalText, type FileRefusal } from '../../channels/attachments.ts'
-import type { PairCard, PairControl, PairControlChange, PairControlResult, PairDisposable, PairKeys, PairLine, PairPage, PairSource } from '../../channels/renderer/pair.ts'
+import type { PairAnswer, PairAsk, PairCard, PairControl, PairControlChange, PairControlResult, PairDisposable, PairKeys, PairLine, PairPage, PairSource } from '../../channels/renderer/pair.ts'
 import { cardOf, itemOf, type CardState, type NoteKind } from './direct-model.ts'
 import { DIRECT_TEXT as T } from './texts.ts'
 
@@ -15,7 +15,7 @@ import { DIRECT_TEXT as T } from './texts.ts'
  */
 export const POS_PER_LINE = 1024
 
-export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', keys: 'direct.keys', interrupt: 'direct.interrupt', controls: 'direct.controls', control: 'direct.control' } as const
+export const DIRECT_REQ = { open: 'direct.open', close: 'direct.close', read: 'direct.read', card: 'direct.card', send: 'direct.send', answer: 'direct.answer', keys: 'direct.keys', reply: 'direct.reply', interrupt: 'direct.interrupt', controls: 'direct.controls', control: 'direct.control' } as const
 
 /** Counters of the Direto's requests, read by the tests (`ui.test.expose`). */
 export const directStats = { pagesRead: 0, opens: 0, closes: 0 }
@@ -36,6 +36,8 @@ export interface DirectDeps {
   controls?: boolean
   /** A question answered with keys can be answered here (`direct.keys`, the app's daemon only). Absent: shown, with no keys (the phone). */
   keys?: boolean
+  /** The agent's questions can be answered all at once (`direct.reply`, the app's daemon only). Absent: the screen's card (the phone). */
+  replies?: boolean
 }
 
 export interface DirectSource extends PairSource {
@@ -86,6 +88,16 @@ export function answerRefusal(reason: string): { kind: NoteKind; words: string }
   }
 }
 
+/** The words of a refusal of `direct.reply`: an answer the agent did not take, or cannot take, is given at its terminal. */
+export function replyRefusal(reason: string): { kind: NoteKind; words: string } {
+  if (reason === 'unsent') return { kind: 'unsent', words: T.note['reply-unsent'] }
+  if (reason === 'bad-request') return { kind: 'failed', words: T.note['reply-bad'] }
+  return answerRefusal(reason)
+}
+
+/** The text of the transcript's `ask` line of these questions (src/agents/direct-log-claude.ts). */
+const lineTextOf = (ask: PairAsk): string => ask.questions.map(q => q.question).join('\n').trim()
+
 const PAGE_MAX = 200
 
 export function directSource(slot: string, deps: DirectDeps): DirectSource {
@@ -100,13 +112,54 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   let degraded = false
   let note: NoteKind | undefined
   const listen = <T>(set: Set<T>, l: T): PairDisposable => { set.add(l); return { dispose: () => { set.delete(l) } } }
-  const setCard = (raw: unknown): void => { card = cardOf(raw); for (const l of [...cardListeners]) l() }
+  // Never twice: while the card draws the agent's questions, the transcript's line of those same questions is covered.
+  /** The `ask` lines seen, by `pos`. */
+  const asks = new Map<number, PairLine>()
+  /** The newest speech seen: an `ask` line older than it is a question of before. */
+  let spoke = -1
+  let covered: { ask: string; pos: number } | undefined
+  const mark = (l: PairLine): PairLine => (l.pos === covered?.pos ? { ...l, covered: true } : l)
+  const learn = (lines: readonly PairLine[]): void => {
+    for (const l of lines) {
+      if (l.ask) asks.set(l.pos, l)
+      else if (l.who !== 'activity') spoke = Math.max(spoke, l.pos)
+    }
+  }
+  /** Chooses the covered line again; returns the lines that changed, as they are now. */
+  const recover = (): PairLine[] => {
+    const ask = deps.replies && card.state !== 'none' ? card.card.ask : undefined
+    let pos: number | undefined
+    if (ask) {
+      const text = lineTextOf(ask)
+      for (const l of asks.values()) if (l.pos > spoke && l.pos > (pos ?? -1) && l.text.trim() === text) pos = l.pos
+      // Once covered it stays so while its questions are open, whatever is said after it.
+      if (pos === undefined && covered?.ask === ask.id) pos = covered.pos
+    }
+    const before = covered?.pos
+    covered = ask && pos !== undefined ? { ask: ask.id, pos } : undefined
+    if (before === covered?.pos) return []
+    return [before, covered?.pos].flatMap(p => { const l = p === undefined ? undefined : asks.get(p); return l ? [mark(l)] : [] })
+  }
+  const tellLines = (lines: PairLine[]): void => { if (lines.length > 0) for (const l of [...lineListeners]) l(lines) }
+  /** Lines just read, as they are to be shown; `changed`: lines held from before that are covered or uncovered by them. */
+  const take = (lines: PairLine[]): { lines: PairLine[]; changed: PairLine[] } => {
+    learn(lines)
+    const changed = recover().filter(c => !lines.some(l => l.pos === c.pos))
+    return { lines: lines.map(mark), changed }
+  }
+  const setCard = (raw: unknown): void => {
+    card = cardOf(raw)
+    tellLines(recover())
+    for (const l of [...cardListeners]) l()
+  }
   const readCard = async (): Promise<void> => { const c = await deps.request<unknown>(DIRECT_REQ.card, { slot }); if (!closed) setCard(c) }
   const page = async (cursor: string | undefined, limit: number): Promise<PairPage> => {
     directStats.pagesRead++
     const r = await deps.request<{ events?: unknown[]; cursor?: string | null; epoch?: string }>(DIRECT_REQ.read, { slot, limit: Math.min(limit, PAGE_MAX), ...(cursor !== undefined ? { cursor } : {}) })
     const lines = (r.events ?? []).flatMap(e => { const l = pairLineOf(e); return l ? [l] : [] })
-    return { lines, more: typeof r.cursor === 'string', ...(typeof r.epoch === 'string' ? { epoch: r.epoch } : {}) }
+    const taken = take(lines)
+    tellLines(taken.changed)
+    return { lines: taken.lines, more: typeof r.cursor === 'string', ...(typeof r.epoch === 'string' ? { epoch: r.epoch } : {}) }
   }
   const open = async (): Promise<{ degraded?: boolean }> => {
     directStats.opens++
@@ -126,15 +179,15 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   }
   const cardNow = (): PairCard | undefined => {
     if (card.state === 'none') return undefined
-    const { id, title, text, options, view } = card.card
-    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}), ...(view && card.state === 'screen' ? { net: true } : {}) }
+    const { id, title, text, options, view, ask } = card.card
+    return { id, kind: T.card[card.state], title: title || (card.state === 'screen' ? T.card.screenTitle : T.card[card.state]), ...(text ? { text } : {}), options, ...(view ? { view } : {}), ...(view && card.state === 'screen' ? { net: true } : {}), ...(ask && deps.replies ? { ask } : {}) }
   }
   /** Types for the question `id` and reads what the screen asks then (the next one, or none), whatever the answer was. */
-  const act = async (name: string, args: Record<string, unknown>): Promise<string | undefined> => {
+  const act = async (name: string, args: Record<string, unknown>, refused = answerRefusal): Promise<string | undefined> => {
     let words: string | undefined
     try {
       const r = await deps.request<{ ok?: boolean; reason?: string }>(name, { slot, ...args })
-      const refusal = r?.ok ? undefined : answerRefusal(r?.reason ?? 'failed')
+      const refusal = r?.ok ? undefined : refused(r?.reason ?? 'failed')
       note = refusal?.kind
       words = refusal?.words
     } catch (e) { note = 'failed'; words = T.note.failed((e as Error).message) }
@@ -182,12 +235,14 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
       onDidChange: l => listen(cardListeners, l),
       answer: (choice, id) => act(DIRECT_REQ.answer, { choice, id }),
       ...(deps.keys ? { keys: (input: PairKeys, id: string) => act(DIRECT_REQ.keys, { ...input, id }) } : {}),
+      ...(deps.replies ? { reply: (answers: PairAnswer[], askId: string) => act(DIRECT_REQ.reply, { ask: askId, answers }, replyRefusal) } : {}),
     },
     close: () => { closed = true; closeNow() },
     feed: events => {
       if (closed) return
       const lines = events.flatMap(e => { const l = pairLineOf(e); return l ? [l] : [] })
-      if (lines.length > 0) for (const l of [...lineListeners]) l(lines)
+      const taken = take(lines)
+      tellLines([...taken.changed, ...taken.lines])
     },
     cardEvent: raw => { if (!closed) setCard(raw) },
     controlEvent: raw => {
@@ -198,6 +253,9 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
     reset: d => {
       degraded = d
       loaded = false
+      asks.clear()
+      spoke = -1
+      covered = undefined
       // The question is the screen's, not the conversation's: the one held goes, and the screen says whether it still stands.
       if (card.state !== 'none') setCard(undefined)
       if (!closed) void readCard().catch(() => { /* the feed's card event still comes */ })

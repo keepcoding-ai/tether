@@ -123,3 +123,66 @@ describe('for-agents: the Direto as a conversation of two', () => {
     assert.deepEqual(f.asked.find(([n]) => n === 'direct.keys'), ['direct.keys', { slot: 's1', key: 'enter', id: 'q-2' }])
   })
 })
+
+describe('for-agents: the agent\'s questions answered all at once', () => {
+  const ask = { id: 'a1', questions: [{ question: 'Qual cor?', header: 'Cor', multiSelect: false, options: [{ label: 'Verde', description: 'folha' }] }, { question: 'Qual tamanho?', header: 'T', multiSelect: true, options: [] }] }
+  const asking = (form: unknown = ask) => ({ state: 'question', id: 'q-1', card: { title: 'Ask', text: '', options: [], ask: form } })
+  const line = { id: 'x', kind: 'ask', text: 'Qual cor?\nQual tamanho?', pos: 30 }
+  const old = { ...line, id: 'o', pos: 10 }
+  const said = { id: 's', kind: 'agent', text: 'feito', pos: 20 }
+
+  test('`card.ask` is read whole or not at all; only where it can be replied', () => {
+    const s = directSource('s1', { request: fake({}).request, name: () => 'ana', replies: true })
+    s.cardEvent(asking())
+    assert.deepEqual(s.card!.now()?.ask, ask)
+    for (const bad of [{ id: 'a1', questions: [] }, { id: '', questions: ask.questions }, { id: 'a1', questions: [{ question: 'q', options: [{ label: 1 }] }] }]) {
+      s.cardEvent(asking(bad))
+      assert.equal(s.card!.now()?.ask, undefined)
+    }
+    const afar = directSource('s1', { request: fake({}).request, name: () => 'ana' })
+    afar.cardEvent(asking())
+    assert.equal(afar.card!.now()?.ask, undefined)
+    assert.equal(afar.card!.reply, undefined)
+  })
+
+  test('the reply goes to direct.reply; a refusal says where to answer', async () => {
+    let answer: unknown = { ok: true }
+    const f = fake({ 'direct.reply': () => answer, 'direct.card': () => asking() })
+    const s = directSource('s1', { request: f.request, name: () => 'ana', replies: true })
+    assert.equal(await s.card!.reply!([{ choices: [0] }, { choices: [], text: 'G' }], 'a1'), undefined)
+    assert.deepEqual(f.asked[0], ['direct.reply', { slot: 's1', ask: 'a1', answers: [{ choices: [0] }, { choices: [], text: 'G' }] }])
+    for (const [reason, words] of [['unsent', T.note['reply-unsent']], ['bad-request', T.note['reply-bad']], ['changed', T.note.changed]] as const) {
+      answer = { ok: false, reason }
+      assert.equal(await s.card!.reply!([], 'a1'), words)
+    }
+  })
+
+  test('never twice: the line of the open questions is covered, on a page and on the feed, and told again when the card goes', async () => {
+    const f = fake({ 'direct.read': () => ({ events: [old, said, line], cursor: null }) })
+    const s = directSource('s1', { request: f.request, name: () => 'ana', replies: true })
+    const told: Array<Array<[number, boolean]>> = []
+    s.onLines(ls => told.push(ls.map(l => [l.pos, l.covered === true])))
+    s.cardEvent(asking())
+    assert.deepEqual((await s.newest(50)).lines.map(l => l.covered === true), [false, false, true], 'only the newest, not the one of before')
+    s.cardEvent({ state: 'idle' })
+    assert.deepEqual(told, [[[30, false]]])
+    s.cardEvent(asking())
+    assert.deepEqual(told.at(-1), [[30, true]], 'the card after the line: taken back')
+    s.feed([{ id: 'n', kind: 'agent', text: 'ok', pos: 40 }])
+    assert.deepEqual(told.at(-1), [[40, false]], 'still covered while its questions are open')
+    s.cardEvent(asking({ ...ask, id: 'a2', questions: [ask.questions[0]] }))
+    assert.deepEqual(told.at(-1), [[30, false]], 'other questions: it comes back')
+    s.feed([{ id: 'm', kind: 'ask', text: 'Qual cor?', pos: 50 }])
+    assert.deepEqual(told.at(-1), [[50, true]])
+  })
+
+  test('the plan\'s line stays, and so does every line where there is no reply', async () => {
+    const plan = { id: 'p', kind: 'ask', text: 'O plano está pronto: aprova?', pos: 60 }
+    for (const replies of [true, false]) {
+      const f = fake({ 'direct.read': () => ({ events: replies ? [plan] : [line], cursor: null }) })
+      const s = directSource('s1', { request: f.request, name: () => 'ana', replies })
+      s.cardEvent(asking())
+      assert.equal((await s.newest(50)).lines[0]!.covered, undefined)
+    }
+  })
+})

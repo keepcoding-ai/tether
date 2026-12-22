@@ -89,6 +89,7 @@ export function direct(ui: TetherUi): Disposable[] {
         interrupts: true,
         controls: true,
         keys: true,
+        replies: true,
       })
       const view = channelEmbeds.mountPair(host, source) ?? (own ??= createPairMount(localPairPlace(ui))).mount(host, source)
       view.element.classList.add('fa-direct')
