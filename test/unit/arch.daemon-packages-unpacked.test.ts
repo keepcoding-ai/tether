@@ -82,3 +82,12 @@ test('every package the tetherd graph imports (and its dependencies) is unpacked
   const missing = [...needed].filter(([name]) => !unpacked.some((re) => re.test(name))).map(([name, by]) => `${name}  (imported by ${by})`)
   assert.deepEqual(missing, [], `packages the tetherd loads but electron-builder.yml's asarUnpack leaves inside the asar (add node_modules/<name>/**):\n  ${missing.join('\n  ')}`)
 })
+
+// koffi is loaded by a computed require in the executor's operations (src/exec/win-key-file.ts), which the walk above never enters.
+test('koffi, which makes the key files of tetherd and of the hosts, is a runtime dependency, unpacked, with its Windows binary', () => {
+  assert.match(readFileSync(join(ROOT, 'src/exec/win-key-file.ts'), 'utf8'), /requireNative\('koffi'\)/)
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
+  assert.ok(pkg.dependencies.koffi, 'in dependencies: electron-builder leaves devDependencies out')
+  assert.ok(unpackedPackages().some((re) => re.test('koffi')), 'electron-builder.yml unpacks node_modules/koffi/**')
+  assert.ok(existsSync(join(ROOT, 'node_modules/koffi/build/koffi/win32_x64/koffi.node')), 'the x64 binary comes with the package') // a path: secret-guard:allow
+})
