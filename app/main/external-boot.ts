@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { EXTENSIONS_DIR, isPlainObject } from '../shared/installed-extensions.ts'
 import { ownFaults, stuckReason, type LoadPhase } from '../shared/external-ext.ts'
+import { captureThrown } from '../shared/fault-sink.ts'
 import { createExternalErrors } from '../shared/external-errors.ts'
 import { FAULTS_FILE, faultsText, NO_FAULTS, parseFaults, withFault, withoutFaults, type ExternalReport, type Faults, type FaultProcess, type ReportedFailure } from '../shared/external-faults.ts'
 import { BootMarkFile, type BootProcess } from '../../src/core/ext-boot-mark.ts'
@@ -112,6 +113,7 @@ export class ExternalBoot {
     if (!places.length) return
     const errors = createExternalErrors({
       places, log: this.deps.log, now: this.now,
+      onError: (id, error, what) => captureThrown(what === 'unhandled rejection' ? 'rejection' : 'uncaught', `ext:${id}`, error),
       onFault: (id, error) => { this.deps.discard(id, error); void this.fault('main', id, error) },
     })
     const emit = source.emit.bind(source)

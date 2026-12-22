@@ -149,6 +149,8 @@ export type NoteWritten = { ok: true; mtimeMs: number } | { ok: false; message: 
 export type NoteRenamed = { ok: true } | { ok: false; message: string }
 
 export interface TetherApi {
+  /** Hands an error of this page to main's fault registry. */
+  reportFault(fault: import('./fault-page.ts').PageFault): void
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */

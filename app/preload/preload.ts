@@ -26,6 +26,7 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
 ipcRenderer.on('perf:ping', (_e, seq: number) => ipcRenderer.send('perf:pong', seq))
 
 const api: TetherApi = {
+  reportFault: fault => ipcRenderer.send('faults:record', fault),
   request: body => ipcRenderer.invoke('tether:request', body),
   notice: (notice: Notice) => ipcRenderer.send('tether:notice', notice),
   onEvent: listener => on<DaemonEvent>('tether:event', listener),
