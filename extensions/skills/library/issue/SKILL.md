@@ -129,7 +129,7 @@ Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). 
 
 ## 6. A issue e a mesa
 
-Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora de todas. Ao abrir, a issue toma sozinha a mesa em que o seu painel está, uma vez só: ela não acompanha o painel depois, e trocar o dono nunca troca a mesa. Para outra mesa na criação, passe o id em `desk` de `issues_create`; a pessoa, sem mesa, abre issue sem mesa. "Leve a issue x para a mesa y" é `issues_desk {"issue": 12, "desk": "<id da mesa>"}`; "tira essa issue das mesas" é `"desk": ""`. O id vem de `agents_list`; id que não existe é recusado, com o id na mensagem. `issues_list` filtra por `desk` (o id); `issues_read` diz em que mesa ela está.
+Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora de todas. Ao abrir, a issue toma sozinha a mesa em que o seu painel está, uma vez só: ela não acompanha o painel depois, e trocar o dono nunca troca a mesa. Para outra mesa na criação, passe o id em `desk` de `issues_create`; a pessoa, sem mesa, abre issue sem mesa. "Leve a issue x para a mesa y" é `issues_desk {"issue": 12, "desk": "<id da mesa>"}`; "tira essa issue das mesas" é `"desk": ""`. O id vem de `agents_list` (se você tem as ferramentas `agents_*`; senão, peça à pessoa); id que não existe é recusado, com o id na mensagem. `issues_list` filtra por `desk` (o id); `issues_read` diz em que mesa ela está.
 
 ## 7. Pausar a issue
 
