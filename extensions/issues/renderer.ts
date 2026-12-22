@@ -20,6 +20,7 @@ import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
+import { issueSearch } from './renderer/search.ts'
 import { newIssueRows } from './renderer/new-issue-menu.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
@@ -361,6 +362,8 @@ export function activate(ui: TetherUi): Disposable[] {
     now: () => Date.now(),
   }
   const chooser = ui.chooser.source('issue', issueChooser(chooserHost, titledOf))
+  // `keep: false`: a search must not push its rows through the bounded summary cache and evict what the screen uses.
+  const search = ui.search.source(issueSearch({ list: (args) => client.list(args, { keep: false }),byNumber: (n) => client.readNumber(n), links: ui.links, now: () => Date.now() }))
 
   // ---- the pad "Issues": the list on the left bar, an issue inside the pad (renderer/pad.ts) ------------
 
@@ -554,7 +557,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
-    summaries, heard, closedHeard, presence, placed, chooser, newIssueMenu, stripHandle, quotesHandle,
+    summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
     { dispose: () => { seals.dispose() } },

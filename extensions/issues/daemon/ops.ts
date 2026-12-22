@@ -15,7 +15,7 @@ import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, r
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
-import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
+import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { issueNo } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
@@ -97,7 +97,7 @@ export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: stri
 
 // ---- reading -----------------------------------------------------------------------------------
 
-export async function listIssues(ctx: IssuesCtx, a: ArgsOf<'list'>): Promise<ListPage> {
+export async function listIssues(ctx: IssuesCtx, a: AppListArgs): Promise<ListPage> {
   return ctx.store.list({
     ...a, ...(a.owner === undefined ? {} : { owner: agentFilter(ctx, a.owner) }), ...(a.to === undefined ? {} : { to: agentFilter(ctx, a.to) }),
     ...(a.channel === undefined ? {} : { channel: await channelFilter(ctx, a.channel) }),

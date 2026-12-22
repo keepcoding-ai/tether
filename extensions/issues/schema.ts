@@ -396,6 +396,8 @@ export const ARGS = {
 } as const
 export type ArgsName = keyof typeof ARGS
 export type ArgsOf<N extends ArgsName> = z.infer<(typeof ARGS)[N]>
+/** The list as the app may ask it. `open_only` stays out of ARGS so no tool schema shows it: open issues only, closed not counted, no disk read. */
+export type AppListArgs = ArgsOf<'list'> & { open_only?: boolean }
 
 // ---- reading, with the refusal in words ------------------------------------------------------
 

@@ -42,7 +42,7 @@ import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_R
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
-  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
+  type AppListArgs, type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
 } from '../schema.ts'
 
 /** The index is written at most this long after the first change it does not have yet. */
@@ -71,8 +71,8 @@ export interface StoreOptions {
   flushMs?: number
 }
 
-/** The filters of the verb `list`, with the agents already resolved to slot ids. */
-export type ListQuery = ArgsOf<'list'>
+/** The filters of the verb `list`, with the agents already resolved to slot ids, plus the app's `open_only`. */
+export type ListQuery = AppListArgs
 export interface ListPage {
   issues: Summary[]
   /** How many match, beyond the page. */
@@ -539,7 +539,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
       const tag = q.tag === undefined ? undefined : fold(q.tag)
       const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
-      const wanted = (stage: Stage): boolean => (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
+      const openOnly = q.open_only === true
+      const wanted = (stage: Stage): boolean => !(openOnly && stage === 'closed') && (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
       const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
       let hibernated = 0
       const asked = pauseAsked(q)
@@ -564,10 +565,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
       const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
-      const read = wanted('closed') || filtered ? await closedSummaries() : undefined
+      // `open_only` never reads them, filtered or not, and answers no count of them.
+      const read = !openOnly && (wanted('closed') || filtered) ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)
-      if (read === undefined) counts.closed = closedIds.size
+      if (read === undefined) counts.closed = openOnly ? 0 : closedIds.size
       else {
         for (const id of closedIds.keys()) {
           const s = closedUnsaved.get(id)?.summary ?? read.get(id)

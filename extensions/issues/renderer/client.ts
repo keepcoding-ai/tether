@@ -9,7 +9,7 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
+import type { AppListArgs, ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
 import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
 import type { SharedInfo } from './wf-rules.ts'
 
@@ -28,7 +28,7 @@ export const MAX_SUMMARIES = 500
 
 /** The answer of `list`. */
 export interface IssueListPage { issues: Summary[]; total: number; counts: Record<Stage, number>; next?: string; broken: number; /** Hibernated issues the list left out. */ hibernated?: number }
-export type ListArgs = ArgsOf<'list'>
+export type ListArgs = AppListArgs
 /** What a pause may say: why, and when it may come back. */
 export type PauseAsk = Pick<ArgsOf<'suspend'>, 'reason' | 'back'>
 
