@@ -79,8 +79,8 @@ const FOOT_ESC = /^esc to (?:cancel|close|exit|go back|dismiss)$/i
 const FOOT_ROWS = 3
 interface Foot { start: number; text: string }
 const hintsOf = (text: string): string[] => text.split(' · ').map((p) => p.trim())
-/** A part of the footer that is no key: the name of the file an editor key opens, cut at its start. */
-const FOOT_FILE = /^…\S+$/
+/** A part of the footer that is no key: the name of the file an editor key opens, cut at its start or under the home (`~…`). */
+const FOOT_FILE = /^(?:…|~(?=[…\\/]))\S+$/
 /** The hints that leave a closed list one: they move in it, choose, or leave it; any other key does something of its own. */
 const CLOSED_HINT = /^(?:esc|(?:↑\/↓|[↑↓]) to navigate|←\/→ to switch|enter to (?:select|confirm|continue)|tab to amend|shift\+tab|ctrl\+)/i
 /** The row a list hangs under its option to say what a key does there; not part of the label. */
@@ -294,6 +294,19 @@ function viewOf(rows: readonly string[], foot: Foot, last: number): CardSeen | u
 }
 
 /**
+ * A request whose footer has a rule, titled or not, as the last row right under it (a named session draws the box's top rule
+ * there): that rule is no part of the request, which is read as if it were not there. Strict, since that row may also be the top of
+ * a box not drawn yet: the footer is a whole one and the request stands under a rule of its own.
+ */
+function underRule(rows: readonly string[], last: number, width: number): CardSeen | undefined {
+  if (last < 1 || !isTopRule(rows[last]!)) return undefined
+  const above = rows.slice(0, last)
+  const foot = footAt(above, last - 1)
+  if (!foot || !topOf(above, foot.start - 1)) return undefined
+  return cardOf(above, foot.start, foot.text, width) ?? viewOf(above, foot, last - 1)
+}
+
+/**
  * The requests of the first run, before any conversation: the theme (unnumbered, a key footer with no esc, a sample of code
  * between the list and the footer) and the login (numbered, with no footer). Both stand on a screen with no rule, no prompt box and
  * nothing of a conversation, under a title; the list is the only place with a cursor.
@@ -444,7 +457,7 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   const width = cols ?? Math.max(...rows.map(displayWidth))
   const foot = footAt(rows, last)
   const loose = foot ?? (FOOTER.test(rows[last]!) ? { start: last, text: rows[last]!.trim() } : undefined)
-  const asked = (loose ? cardOf(rows, loose.start, loose.text, width) : undefined) ?? (foot ? viewOf(rows, foot, last) : undefined) ?? firstRun(rows, last, width)
+  const asked = (loose ? cardOf(rows, loose.start, loose.text, width) : undefined) ?? (foot ? viewOf(rows, foot, last) : undefined) ?? underRule(rows, last, width) ?? firstRun(rows, last, width)
   if (asked) return asked
 
   // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.

@@ -39,6 +39,8 @@ const ASKS: Record<string, string> = {
   's21-resume': 'dialog | Resume session (1 of 12) | [space enter esc]', 's22-rewind': 'dialog | Rewind | [up down enter esc]',
   's24-exit-com-fundo': 'dialog | Background work is running | 1:Exit and stop tasks / 2:Move to background and exit / 3:Stay',
   's26-plano': 'dialog | Would you like to proceed? | 1:Yes, and use auto mode / 2:Yes, manually approve edits / 3:Tell Claude what to change',
+  ...Object.fromEntries(['s54-plano-guia-nomeada', 's55-plano-opcao-3', 's57-plano-arquivo-no-home'].map((n) => [n, 'dialog | Ready to code? | 1:Yes, and use auto mode / 2:Yes, manually approve edits / 3:Tell Claude what to change'])),
+  's56-plano-texto-digitado': 'dialog | Ready to code? | 1:Yes, and use auto mode / 2:Yes, manually approve edits / 3:use a palavra ola',
   's31-mcp-permissao': 'permission | Tool use | yes:Yes / always:Yes, and don\'t ask again for this tool in this project / no:No',
   's32-elicitation': 'dialog | MCP server “elic” requests your input | [up down backspace esc]',
   's40-primeira-vez-1': 'dialog | Choose the text style that looks best with your terminal | 1:Auto (match terminal) / 2:Dark mode / 3:Light mode / 4:Dark mode (colorblind-friendly) / 5:Light mode (colorblind-friendly) / 6:Dark mode (ANSI colors only) / 7:Light mode (ANSI colors only)',
@@ -141,6 +143,24 @@ describe('a copy of a request is not one', () => {
       assert.equal(line(readClaudeScreen([...said, '', R, '❯', R, FOOT], undefined, 80)), 'idle')
       assert.ok(!('card' in readClaudeScreen(said, undefined, 80)), 'even with the box not drawn yet')
       assert.equal(line(readClaudeScreen([...said, '', '✽ Musing… (2s)', '', R, '❯ rascunho', R, FOOT], undefined, 80)), 'busy')
+    }
+  })
+
+  test('a titled rule as the last row, under the footer, is no part of the request', () => {
+    for (const name of ['s02-bash-permissao', 's06-ask-3-perguntas', 's26-plano']) {
+      const s = shot(name)
+      let last = s.screen.length - 1
+      while (s.screen[last]!.trim() === '') last--
+      const titled = `${'─'.repeat(s.cols - 12)} uma-guia ─`
+      assert.equal(line(readClaudeScreen([...s.screen.slice(0, last + 1), titled], undefined, s.cols)), ASKS[name], name)
+    }
+  })
+
+  test('a copy of a request with the box\'s top rule under it, the box not drawn yet, is not one', () => {
+    for (const name of Object.keys(ASKS)) {
+      const s = shot(name)
+      const copy = ['● É assim:', ...regionOf(s).map((r) => `  ${r}`.slice(0, s.cols))]
+      assert.ok(!('card' in readClaudeScreen([...copy, `${'─'.repeat(s.cols - 12)} uma-guia ─`], undefined, s.cols)), name)
     }
   })
 
