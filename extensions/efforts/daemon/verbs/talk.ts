@@ -4,6 +4,7 @@ import { authorOfCaller, EFFORT_PROP, ok, optInt, optString, optStrings, refuse,
 
 export const askVerb: EffortVerbDef = {
   name: 'ask',
+  needsProof: true,
   description: 'Open a decision for the person in an effort: `question`, and `options` when it is a choice. She answers it on her screen (or anyone with `answer`).',
   help: 'Abre uma decisão para a pessoa (--options A --options B).',
   input: {
@@ -21,6 +22,7 @@ export const askVerb: EffortVerbDef = {
 
 export const answerVerb: EffortVerbDef = {
   name: 'answer',
+  needsProof: true,
   description: 'Answer an open decision of an effort (`decision`: its id, `d1`…): a free `answer`, or `choice` (the option\'s index, 0 for the first). `rev` (optional): the decision\'s revision you read; if it was edited since, the answer is refused (`decision-changed`).',
   help: 'Responde uma decisão (<decisão> <resposta> ou --choice N, 0 é a primeira; --rev N recusa se a pergunta mudou).',
   input: {
@@ -48,6 +50,7 @@ export function editOptionsOf(args: Record<string, unknown>): string[] | undefin
 
 export const editDecisionVerb: EffortVerbDef = {
   name: 'edit-decision',
+  needsProof: true,
   description: 'Edit an OPEN decision of an effort (`decision`: its id, `d1`…): a new `question` and/or `options` (the whole list replaces the old one; `[]` removes it). What you omit stays. The old text stays in the Activity. `rev` (optional): the revision you read; if it changed, the edit is refused (`decision-changed`).',
   help: 'Edita uma decisão aberta (<decisão> <pergunta>, --options A --options B troca a lista, --options "" a remove, --rev N).',
   input: {
@@ -69,6 +72,7 @@ export const editDecisionVerb: EffortVerbDef = {
 
 export const unanswerVerb: EffortVerbDef = {
   name: 'unanswer',
+  needsProof: true,
   description: 'Take back the answer of a decision (`decision`: its id, `d1`…): it is open again for the person, and the old answer stays in the Activity.',
   help: 'Reabre uma decisão respondida (<decisão>).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, decision: { type: 'string' } }, required: ['effort', 'decision'] },
@@ -81,6 +85,7 @@ export const unanswerVerb: EffortVerbDef = {
 
 export const noteVerb: EffortVerbDef = {
   name: 'note',
+  needsProof: true,
   description: "Write a note into an effort's Activity: what whoever takes it over later needs to know.",
   help: 'Anota na atividade de um effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, text: { type: 'string' } }, required: ['effort', 'text'] },
@@ -93,6 +98,7 @@ export const noteVerb: EffortVerbDef = {
 
 export const activityVerb: EffortVerbDef = {
   name: 'activity',
+  needsProof: false,
   description: "Read an effort's Activity, newest first: every change and note with who did it and when. Older pages: pass the last entry's `n` as `before`.",
   help: 'Lê a atividade de um effort (--limit, --before).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, limit: { type: 'integer' }, before: { type: 'integer' } }, required: ['effort'] },
