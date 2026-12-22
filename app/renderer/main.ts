@@ -6,7 +6,7 @@ import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
-import type { ConnectionState, RequestBody } from '../shared/api.ts'
+import type { ConnectionState, RequestBody, SettingEntry } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import { stepFontSize, type FontSizeCommand } from '../shared/font.ts'
 import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -32,7 +32,7 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { editSetting } from './palette-settings.ts'
+import { editSetting, TERMINAL_FONT_KEY, TERMINAL_THEME_KEY, terminalEntries } from './palette-settings.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
@@ -6686,7 +6686,8 @@ const commandHost: CommandHost = {
   relaunchApp: () => window.tether.command('relaunch-app'),
   toggleDevTools: () => window.tether.command('toggle-devtools'),
   toggleFullscreen: () => window.tether.command('toggle-fullscreen'),
-  showPalette: (mode, query) => palette.show(mode, query),
+  showPalette: mode => palette.show(mode),
+  editSetting: key => { void changeSettingByKey(key) },
   reopenClosed: () => reopenClosed(),
   cycleTab: step => {
     const active = currentDesk().activePanel
@@ -6924,6 +6925,27 @@ let themeMenu: SelectMenu | undefined
 
 function closeThemeMenu(): void { themeMenu?.close(); themeMenu = undefined }
 
+/** Every setting Ctrl+P shows: the registry's and the terminal's look. */
+async function listSettings(): Promise<SettingEntry[]> {
+  return [...(await window.tether.settingsList()).entries, ...terminalEntries(appearance)]
+}
+
+async function changeSetting(entry: SettingEntry): Promise<void> {
+  if (entry.key === TERMINAL_THEME_KEY) { themeDialog.show(); return }
+  if (entry.key === TERMINAL_FONT_KEY) { themeDialog.show('font'); return }
+  await editSetting(entry, {
+    pick: spec => door.pickList(spec),
+    set: (key, value) => window.tether.settingsSet(key, value),
+    reset: key => window.tether.settingsReset(key),
+    fail: message => showToast({ text: message, ms: 8000 }),
+  })
+}
+
+async function changeSettingByKey(key: string): Promise<void> {
+  const entry = (await listSettings()).find(e => e.key === key)
+  if (entry) await changeSetting(entry)
+}
+
 function setupThemeMenu(): void {
   const btn = $('btn-theme')
   const rows: { id: string; setting: ThemeState['setting']; icon: IconName }[] = [
@@ -7040,13 +7062,8 @@ function setupUi(): void {
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))
   palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode, {
-    list: async () => (await window.tether.settingsList()).entries,
-    edit: entry => editSetting(entry, {
-      pick: spec => door.pickList(spec),
-      set: (key, value) => window.tether.settingsSet(key, value),
-      reset: key => window.tether.settingsReset(key),
-      fail: message => showToast({ text: message, ms: 8000 }),
-    }),
+    list: listSettings,
+    edit: changeSetting,
   })
   setupMenu()
   setupBuilder()

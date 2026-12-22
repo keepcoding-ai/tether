@@ -117,7 +117,7 @@ async function focusPane(page: Page, id: string): Promise<void> {
   await page.waitForFunction(id => window.__tether.activeId() === id, id)
 }
 
-/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the palette's "Tema" setting. */
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the theme setting's value box. */
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
   await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
@@ -129,7 +129,6 @@ async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
     await page.click('#btn-menu')
     await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
     await page.click('#app-menu li[data-command="theme.pick"]')
-    await page.click('#palette-list .pal-item[data-setting="theme"]')
     await page.click(`.picker .pk-item:has(.pk-label:text-is("${scheme === 'dark' ? 'Escuro' : 'Claro'}"))`)
   }
   await page.waitForFunction(s => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === s, scheme)

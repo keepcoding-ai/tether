@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import type { SettingEntry } from '../../app/shared/api.ts'
 import { CORE_SETTINGS } from '../../app/shared/core-settings.ts'
 import { ConfigurationRegistry, type SettingSchema, type SettingValue } from '../../app/shared/vscode-configuration-registry.ts'
-import { editSetting, parseSettingText, PLAIN_SETTINGS_MAX, rankSettings, settingPick, typedHint, valueLabel, type SettingAction } from '../../app/renderer/palette-settings.ts'
+import { editSetting, parseSettingText, PLAIN_SETTINGS_MAX, rankSettings, settingPick, TERMINAL_FONT_KEY, TERMINAL_THEME_KEY, terminalEntries, typedHint, valueLabel, type SettingAction } from '../../app/renderer/palette-settings.ts'
+import { DEFAULT_APPEARANCE } from '../../app/shared/terminal-theme.ts'
 import { manifest as channels } from '../../extensions/channels/manifest.ts'
 
 const DELAY = 'extensions.channels.sendDelay'
@@ -64,6 +65,23 @@ describe('rankSettings', () => {
     assert.equal(keys('gaveta', 'default').length, PLAIN_SETTINGS_MAX)
     assert.ok(keys('gaveta').length > PLAIN_SETTINGS_MAX)
     assert.deepEqual(keys(' '), [])
+  })
+})
+
+describe('terminalEntries', () => {
+  const all = [...entries(), ...terminalEntries({ ...DEFAULT_APPEARANCE, preset: 'vscode', font: 'jetbrains-mono', fontSize: 16 })]
+  const find = (q: string, mode: 'default' | 'commands') => rankSettings(all, q, mode)
+
+  test('"tema" and "fonte" find the terminal rows in both modes, with the value in force', () => {
+    for (const mode of ['default', 'commands'] as const) {
+      assert.equal(find('tema', mode).find(r => r.entry.key === TERMINAL_THEME_KEY)?.value, 'VS Code Modern')
+      assert.ok(find('tema', mode).some(r => r.entry.key === 'theme'))
+      assert.equal(find('fonte', mode).find(r => r.entry.key === TERMINAL_FONT_KEY)?.value, 'JetBrains Mono, 16 px')
+    }
+  })
+
+  test('their keys are not the registry\'s', () => {
+    assert.equal(new Set(all.map(e => e.key)).size, all.length)
   })
 })
 

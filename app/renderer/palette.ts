@@ -155,9 +155,9 @@ export class CommandPalette {
     return this.dialog.open ? parsePaletteInput(this.input.value).mode : undefined
   }
 
-  /** Opens the box in a mode (or switches the mode of an open box); `query` pre-fills the search ("Tema" for Ctrl+K Ctrl+T). */
-  show(mode: PaletteMode, query = ''): void {
-    this.input.value = initialInput(mode) + query
+  /** Opens the box in a mode (or switches the mode of an open box). */
+  show(mode: PaletteMode): void {
+    this.input.value = initialInput(mode)
     if (!this.dialog.open) this.dialog.showModal()
     if (mode === 'default') { this.provider()?.begin(); delete this.dialog.dataset.mode } // a fresh list, not the last query's
     this.input.focus()

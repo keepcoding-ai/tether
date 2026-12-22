@@ -2,6 +2,7 @@
 // configuration registry declares (core and extensions), with nothing per setting. Which settings a query finds, how a value
 // reads, and the list picker's box that changes one (choices for a boolean or an enum, typed text for the rest).
 import type { SettingEntry, SettingWriteResult } from '../shared/api.ts'
+import { fontOf, presetOf, type TerminalAppearance } from '../shared/terminal-theme.ts'
 import { isValidSetting, type SettingSchema, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { fold, type Range } from '../shared/word-filter.ts'
 import type { TypedPickSpec } from './door/picker-rules.ts'
@@ -19,6 +20,19 @@ export interface RankedSetting {
   /** Highlighted ranges in the title and in the group. */
   titleRanges: Range[]
   groupRanges: Range[]
+}
+
+/** The terminal's look lives outside the registry (settings.json `terminal`): its rows open its own dialog, not a value box. */
+export const TERMINAL_THEME_KEY = 'terminal.preset'
+export const TERMINAL_FONT_KEY = 'terminal.font'
+
+export function terminalEntries(a: TerminalAppearance): SettingEntry[] {
+  const row = (key: string, title: string, value: string, description: string): SettingEntry =>
+    ({ key, node: 'core', nodeTitle: 'Terminal', schema: { type: 'string', default: value, title, description, section: 'Terminal' }, value, configured: false })
+  return [
+    row(TERMINAL_THEME_KEY, 'Tema do terminal', presetOf(a.preset).label, 'As cores dos terminais.'),
+    row(TERMINAL_FONT_KEY, 'Fonte do terminal', `${fontOf(a.font).label}, ${a.fontSize} px`, 'Família, tamanho, peso, altura da linha e ligaduras.'),
+  ]
 }
 
 /** The row's group: the page's section for the core (its node is the whole app), the extension's name for the others. */

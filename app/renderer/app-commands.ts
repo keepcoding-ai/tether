@@ -106,7 +106,9 @@ export interface CommandHost {
   relaunchApp(): void
   toggleDevTools(): void
   toggleFullscreen(): void
-  showPalette(mode: PaletteMode, query?: string): void
+  showPalette(mode: PaletteMode): void
+  /** The value box of one setting (the same one a row of Ctrl+P opens). */
+  editSetting(key: string): void
   /** Ctrl+Shift+T: the last pane closed comes back (a slot resumes; a pane type says what else reopens). */
   reopenClosed(): void
   /** The tabs of the active group: next / previous (wrapping), the N-th, the last. */
@@ -231,7 +233,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pad.move-to-other-side', title: 'Mover prancheta para a outra barra', group: GROUP.sidebars, icon: 'arrows-left-right', when: ctx => !!ctx.pad, run: () => host.moveCurrentPad() },
     { id: 'pad.reset-location', title: 'Restaurar posição padrão da prancheta', group: GROUP.sidebars, icon: 'arrow-counter-clockwise', when: ctx => !!ctx.pad && !!ctx.padMoved, run: () => host.restoreCurrentPad() },
     // ----- look -----
-    { id: 'theme.pick', title: 'Tema… (a paleta filtrada)', group: GROUP.look, icon: 'palette', run: () => host.showPalette('commands', 'Tema') },
+    { id: 'theme.pick', title: 'Tema…', group: GROUP.look, icon: 'palette', run: () => host.editSetting('theme') },
     { id: 'ui.zoom-in', title: 'Aumentar o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-plus', run: () => host.zoom(1) },
     { id: 'ui.zoom-out', title: 'Diminuir o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-minus', run: () => host.zoom(-1) },
     { id: 'ui.zoom-reset', title: 'Zoom da interface em 100%', group: GROUP.look, icon: 'magnifying-glass', run: () => host.zoom('reset') },

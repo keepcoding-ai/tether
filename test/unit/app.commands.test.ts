@@ -21,7 +21,7 @@ function stubHost(calls: string[]): CommandHost {
     toggleDrawer: log('toggleDrawer'), toggleDrawerNumber: log('toggleDrawerNumber'), quickShell: log('quickShell'), convertDrawer: log('convertDrawer'), closePeek: log('closePeek'), pickPeek: log('pickPeek'), asleepMenu: log('asleepMenu'),
     zoom: log('zoom'), chatTextScale: log('chatTextScale'), openTerminalTheme: log('openTerminalTheme'), fontSize: log('fontSize'),
     openProfiles: log('openProfiles'), sessionsManage: log('sessionsManage'), sessionSearch: log('sessionSearch'), sessionsMenu: log('sessionsMenu'), restoreConfirmations: log('restoreConfirmations'), associateLinks: log('associateLinks'), closeWindow: log('closeWindow'), quitAll: log('quitAll'),
-    restartDaemon: log('restartDaemon'), reloadAll: log('reloadAll'), relaunchApp: log('relaunchApp'), toggleDevTools: log('toggleDevTools'), toggleFullscreen: log('toggleFullscreen'), showPalette: log('showPalette'),
+    restartDaemon: log('restartDaemon'), reloadAll: log('reloadAll'), relaunchApp: log('relaunchApp'), toggleDevTools: log('toggleDevTools'), toggleFullscreen: log('toggleFullscreen'), showPalette: log('showPalette'), editSetting: log('editSetting'),
     splitEmpty: log('splitEmpty'), newEmptyDesk: log('newEmptyDesk'),
     reopenClosed: log('reopenClosed'), cycleTab: log('cycleTab'), goToTab: log('goToTab'), focusNeighbour: log('focusNeighbour'),
     closeFrameTabs: log('closeFrameTabs'), showExtensions: log('showExtensions'),
@@ -125,6 +125,12 @@ describe('the app commands', () => {
         assert.ok(r.get(b.command), `${keysLabel(b.keys, mac)} → ${b.command} (nobody)`)
       }
     }
+  })
+
+  test('theme.pick opens the value box of the theme setting, not a filtered palette', () => {
+    calls.length = 0
+    void byId.get('theme.pick')!.run('key')
+    assert.deepEqual(calls, ['editSetting "theme"'])
   })
 
   test('the key commands exist with the ids the CLI and the palette will use', () => {
