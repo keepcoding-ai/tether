@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { DeskInfo } from '../../src/core/desk-affinity.ts'
-import { personBirth, rememberedDesk } from '../../app/renderer/person-desk-rules.ts'
+import { linkDesk, personBirth, rememberedDesk } from '../../app/renderer/person-desk-rules.ts'
 
 const desks: DeskInfo[] = [
   { id: 'q1', kind: 'queue' },
@@ -10,6 +10,27 @@ const desks: DeskInfo[] = [
   { id: 'sys.browser', kind: 'system' },
   { id: 'sys.regency', kind: 'system' },
 ]
+
+describe('where a link the person follows is born', () => {
+  const row = [{ id: 'q1' }, { id: 'q2', default: true }]
+  test('the default desk, from any other desk, the drawer or a pad', () => {
+    assert.equal(linkDesk({ onScreen: 'q1' }, row), 'q2')
+    assert.equal(linkDesk({ onScreen: 'drawer' }, row), 'q2')
+    assert.equal(linkDesk({ onScreen: 'q1', fromPad: true }, row), 'q2')
+    assert.equal(linkDesk({ onScreen: 'q2', fromPad: true }, row), 'q2')
+  })
+  test('already on the screen: placement as always', () => {
+    assert.equal(linkDesk({ onScreen: 'q2' }, row), undefined)
+  })
+  test('no default desk, or one marked on an agent desk: placement as always', () => {
+    assert.equal(linkDesk({ onScreen: 'q1', fromPad: true }, [{ id: 'q1' }, { id: 'q2' }]), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1' }, [{ id: 'q1' }, { id: 'a', default: true, agent: true }]), undefined)
+  })
+  test('a place named by the row or the link, and an agent link, keep their own', () => {
+    assert.equal(linkDesk({ onScreen: 'q1', placed: true }, row), undefined)
+    assert.equal(linkDesk({ onScreen: 'q1', asker: 'slot-1' }, row), undefined)
+  })
+})
 
 describe('what the person opens without pointing', () => {
   test('an ordinary desk on the screen: born there, no trip', () => {

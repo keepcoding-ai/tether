@@ -38,6 +38,23 @@ export function personBirth(act: PersonAct): PersonBirth | undefined {
   return { ...placed, goThere }
 }
 
+/**
+ * What a link the person follows says about its place. `placed`: the row or the link names one itself ("Abrir ao lado", a
+ * "nesta mesa" row, a pad). `asker`: the agent whose link it is (its own placement applies). `onScreen`: the desk on the
+ * screen. `fromPad`: the link is in a pad, or a pad has the focus.
+ */
+export interface LinkAct { placed?: boolean; asker?: string | undefined; onScreen: string; fromPad?: boolean }
+
+/**
+ * The default desk, when what this link opens is to be born there; undefined: placement as always. A default desk that is
+ * already on the screen needs no redirect, unless the link comes from a pad (which would otherwise keep the tab).
+ */
+export function linkDesk(act: LinkAct, desks: readonly { id: string; default?: boolean; agent?: boolean }[]): string | undefined {
+  if (act.placed || act.asker !== undefined) return undefined
+  const home = desks.find(d => d.default && !d.agent)?.id
+  return home === act.onScreen && !act.fromPad ? undefined : home
+}
+
 /** Where a pane is when it closes, for the way back: only an ordinary desk is worth remembering (a system desk's tabs are not reopened into it). */
 export function rememberedDesk(deskId: string | undefined, desks: readonly DeskInfo[]): string | undefined {
   return deskId !== undefined && desks.some(d => d.id === deskId && d.kind === 'queue') ? deskId : undefined
