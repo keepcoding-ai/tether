@@ -12,8 +12,6 @@ import arrowsInLineVertical from '@phosphor-icons/core/assets/regular/arrows-in-
 import arrowsOutSimple from '@phosphor-icons/core/assets/regular/arrows-out-simple.svg'
 import arrowsInSimple from '@phosphor-icons/core/assets/regular/arrows-in-simple.svg'
 import bug from '@phosphor-icons/core/assets/regular/bug.svg'
-import warning from '@phosphor-icons/core/assets/regular/warning.svg'
-import lightning from '@phosphor-icons/core/assets/regular/lightning.svg'
 import appWindow from '@phosphor-icons/core/assets/regular/app-window.svg'
 import listNumbers from '@phosphor-icons/core/assets/regular/list-numbers.svg'
 import sortAscending from '@phosphor-icons/core/assets/regular/sort-ascending.svg'
@@ -214,8 +212,6 @@ const SVG = {
   'arrows-out-simple': arrowsOutSimple,
   'arrows-in-simple': arrowsInSimple,
   bug,
-  warning,
-  lightning,
   'arrow-clockwise': arrowClockwise,
   'arrow-u-up-left': arrowUUpLeft,
   'hand-grabbing': handGrabbing,
