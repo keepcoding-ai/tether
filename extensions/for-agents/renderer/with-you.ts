@@ -1,12 +1,12 @@
 // The pane that stays with the person, in the app ("D ajustada"; the rules are with-you-rules.ts, the daemon side
-// daemon/with-you.ts): the banner on each pane she holds ("Pegar para mim" / "Devolver", or the owner's request with
+// daemon/with-you.ts): the request on each pane she holds ("Pegar para mim" / "Devolver", or the owner's request with
 // "Devolver" / "Ainda preciso"), the "Comigo" indicator of the top bar (count, list, "Devolver todos") and the touches the
 // daemon's quiet periods are made of.
 //
 // Cost: one pass per change of the data (coalesced in a microtask) that walks only the panes with a `hand` of their own; the
 // touches cost a Set lookup per gesture and send at most one request per pane every TOUCH_EVERY_MS (a key over an open request
-// goes at once: it answers it); the countdown is one interval, alive only while a request with a deadline is open.
-import type { Disposable, PaneBanner, TetherUi } from '../../../app/renderer/ext-api.ts'
+// goes at once: it answers it); the countdown is the core's (`deadline`).
+import type { Disposable, PaneRequest, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { toDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { WITH_YOU_STATUS } from '../manifest.ts'
 import { OBJECT_KEYS, effective, type DeskFacts, type Frozen, type Hand, type Ownership } from '../rules.ts'
@@ -43,9 +43,8 @@ export function withYou(ui: TetherUi): Disposable[] {
   const asks = new Map<string, Ask>()
   const held = new Set<string>()
   const lastSent = new Map<string, number>()
-  /** The banner on the app now, per pane, as a key: a pass writes only what differs. */
+  /** The request on the app now, per pane, as a key: a pass writes only what differs. */
   const shown = new Map<string, string>()
-  let tick: ReturnType<typeof setInterval> | undefined
   let queued = false
   let disposed = false
 
@@ -62,39 +61,34 @@ export function withYou(ui: TetherUi): Disposable[] {
   }
   const still = (id: string): void => { const a = asks.get(id); if (a) set(id, OBJECT_KEYS.ask, { ...a, answer: 'keep' } satisfies Ask) }
 
-  const bannerOf = (r: HeldRow, now: number): PaneBanner => {
+  const requestOf = (r: HeldRow): PaneRequest => {
     const owner = nameOf(r.owner)
     const ask = asks.get(r.paneId)
     if (ask) {
-      return { tone: 'ask', text: bannerText({ owner, ask, keep: r.keep, now }), actions: [
+      return { id: 'ask', from: r.owner, text: bannerText({ owner, ask, keep: r.keep }), ...(ask.until !== undefined ? { deadline: Date.parse(ask.until) } : {}), actions: [
         { id: 'for-agents.give-back', label: WITH_YOU_TEXT.give, primary: true, run: () => giveBack(r.paneId) },
         { id: 'for-agents.still', label: WITH_YOU_TEXT.still, run: () => still(r.paneId) },
       ] }
     }
     const back = { id: 'for-agents.give-back', label: WITH_YOU_TEXT.giveBack(owner), run: () => giveBack(r.paneId) }
     return r.keep
-      ? { text: bannerText({ owner, keep: true, now }), actions: [back] }
-      : { text: bannerText({ owner, keep: false, now }), actions: [{ id: 'for-agents.keep', label: WITH_YOU_TEXT.keep, run: () => keep(r.paneId) }, back] }
+      ? { id: 'hold', tone: 'info', from: r.owner, text: bannerText({ owner, keep: true }), actions: [back] }
+      : { id: 'hold', tone: 'info', from: r.owner, text: bannerText({ owner, keep: false }), actions: [{ id: 'for-agents.keep', label: WITH_YOU_TEXT.keep, run: () => keep(r.paneId) }, back] }
   }
 
-  const paintBanners = (): void => {
-    const now = Date.now()
+  const paintRequests = (): void => {
     const want = new Set<string>()
     if (on()) {
       for (const r of rows) {
         want.add(r.paneId)
-        const b = bannerOf(r, now)
-        const key = JSON.stringify([b.tone, b.text, b.actions?.map(a => a.label)])
+        const b = requestOf(r)
+        const key = JSON.stringify([b.id, b.text, b.deadline, b.actions.map(a => a.label)])
         if (shown.get(r.paneId) === key) continue
         shown.set(r.paneId, key)
-        ui.panes.setBanner(r.paneId, b)
+        ui.panes.setRequests(r.paneId, [b])
       }
     }
-    for (const id of [...shown.keys()]) if (!want.has(id)) { shown.delete(id); ui.panes.setBanner(id, undefined) }
-    // The countdown runs only while a request with a deadline is on screen.
-    const counting = on() && rows.some(r => asks.get(r.paneId)?.until !== undefined)
-    if (counting && !tick) tick = setInterval(paintBanners, 1000)
-    if (!counting && tick) { clearInterval(tick); tick = undefined }
+    for (const id of [...shown.keys()]) if (!want.has(id)) { shown.delete(id); ui.panes.setRequests(id, undefined) }
   }
 
   const apply = (): void => {
@@ -123,7 +117,7 @@ export function withYou(ui: TetherUi): Disposable[] {
     held.clear()
     for (const x of rows) held.add(x.paneId)
     for (const id of [...lastSent.keys()]) if (!held.has(id)) lastSent.delete(id)
-    paintBanners()
+    paintRequests()
     if (changed) status.update()
   }
 
@@ -208,8 +202,7 @@ export function withYou(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand('for-agents.return-all', () => { for (const r of rows) giveBack(r.paneId) }),
     toDisposable(() => {
       disposed = true
-      if (tick) clearInterval(tick)
-      for (const id of shown.keys()) ui.panes.setBanner(id, undefined)
+      for (const id of shown.keys()) ui.panes.setRequests(id, undefined)
       shown.clear()
     }),
   ]

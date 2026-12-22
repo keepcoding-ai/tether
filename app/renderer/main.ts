@@ -91,6 +91,8 @@ import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
 import { showToast, toastSnapshot } from './toast.ts'
 import { askCarousel } from './ask-card.ts'
+import { PaneRequests } from './pane-requests.ts'
+import type { AskIdentityInput } from '../shared/ask-rules.ts'
 import { ASK_OWNER, wireAgentAsks } from './ask-agents.ts'
 import { slotTitle } from '../shared/agent-info.ts'
 import { openMoveDialog } from './move-dialog.ts'
@@ -111,7 +113,7 @@ import { buildFrameTree, closeFrames, hasContent, padHolding, panesOf, pruneMeta
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { createConnectionGate } from './connection-gate.ts'
-import { remeasureTabStrips, repaintStripBars, TabStripActions } from './tab-strip.ts'
+import { remeasureTabStrips, repaintRequestChips, repaintStripBars, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
@@ -177,7 +179,7 @@ import { attachSubmenus, followPointer } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
-import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneFace, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
+import type { CreateResult, DeskTree, DeskView, PaneFace, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
@@ -230,7 +232,7 @@ const paneTabs = new Map<string, PaneTab>()
 /** Badges the extensions put on their pads' icons and system desks' pills (seal-rules.ts). */
 const badges = new BadgeBoard()
 /** Attention seals the extensions raised on panes. */
-const seals = new SealBoard(() => refreshSeals())
+const seals = new SealBoard(paneId => refreshSeals(paneId))
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
   layoutRestored: () => layoutRestored,
@@ -282,15 +284,37 @@ const door = new DoorHost({
   },
   log: message => console.warn(message),
 })
+const askIdentityOf = (slotId: string): AskIdentityInput => {
+  const s = slots.get(slotId)
+  return { kind: s?.kind ?? 'shell', name: s ? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? slotId }) : slotId, seed: slotId, emblem: emblemOfPanel(slotId) }
+}
 // The agents' notices and questions (src/daemon/ask.ts) on the corner card; the identity comes from the slot.
 wireAgentAsks({
   daemon: door.daemonFor(ASK_OWNER),
   carousel: askCarousel(),
-  identityOf: slotId => {
-    const s = slots.get(slotId)
-    return { kind: s?.kind ?? 'shell', name: s ? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? slotId }) : slotId, seed: slotId, emblem: emblemOfPanel(slotId) }
-  },
+  identityOf: askIdentityOf,
   openAgent: slotId => revealPane(slotId),
+})
+/** The dot a pane's request puts on its tab while the pane is out of sight, by pane. */
+const requestSeals = new Map<string, number>()
+/** What the panes need from the person (`TetherUi.panes.setRequests`): docked on the pane, or on the corner card. */
+const paneRequests = new PaneRequests({
+  shellOf: id => paneShells.get(id),
+  exists: id => slots.has(id) || findPanel(id) !== undefined,
+  titleOf: id => findPanel(id)?.api.title ?? askIdentityOf(id).name,
+  identityOf: askIdentityOf,
+  openAgent: id => revealPane(id),
+  reveal: id => revealPane(id),
+  focusPane: id => focusPane(id),
+  setAttention: (id, message) => {
+    const seal = requestSeals.get(id)
+    if (message === undefined) { if (seal !== undefined) { requestSeals.delete(id); seals.resolve(seal) } }
+    else if (seal === undefined) requestSeals.set(id, seals.raise('core', id, message, true).id)
+    else seals.update(seal, message)
+  },
+  chipsChanged: () => repaintRequestChips(),
+  linkify: text => linkifyText(text, { plainOpens: true }),
+  carousel: askCarousel(),
 })
 const sealActivations = new Map<number, Set<() => void>>()
 /** The empty panes (F5): a reserved place with the chooser inside (app/renderer/empty-panel.ts). */
@@ -525,7 +549,7 @@ function commandContext(): CommandContext {
   const pad = sidebars?.current()
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
-    pane: !!activeId, ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
+    pane: !!activeId, ...(activeId && paneRequests.has(activeId) ? { request: true } : {}), ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
     pads: padRegistry.all().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
@@ -577,7 +601,6 @@ const host: PanelHost = {
   isSuspended: id => isSuspendedPane(id),
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
-  bannerOf: id => paneBanners.get(id)?.banner,
   faceOf: faceId => paneFaces.get(faceId)?.face,
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
   getStartError: id => startErrors.get(id),
@@ -765,6 +788,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         if (!type) throw new Error(`tipo de painel desconhecido: ${name}`)
         // Every pane's content goes in a shell, the part dockview holds, so it can be lent alive (lendPane).
         const shell: PaneShell = tracked(new PaneShell(type.create()), paneShells, () => shell.id)
+        shell.onChange = () => paneRequests.paneChanged(shell.id)
         return shell
       },
       // Whatever the saved tab name: the tab finds its type in `init`, by the pane's id and params (paneTabHost.typeOf).
@@ -788,6 +812,8 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
           try { showTabMenu(id, x, y, undefined, { rows, lead, preset }) } finally { padSection = undefined }
         },
         toggleDetails: id => togglePaneDetails(id),
+        requestChip: id => paneRequests.chip(id),
+        openRequest: (id, keyboard) => paneRequests.open(id, keyboard),
         addTab: id => { newTabBeside(id) },
         canPreview: id => liveTypeOf(paneTypes, id)?.canPreviewSide?.(id) ?? false,
         faceToggle: id => paneFaceToggle(id),
@@ -1483,10 +1509,13 @@ function paneAttention(id: string): 'done' | 'waiting' | undefined {
   return effectiveAttention(slots.get(id)?.attention, seals.onPane(id).length)
 }
 
-/** Seals or badges changed: tabs, pills, pad icons and the drawer button are drawn again. */
-function refreshSeals(): void {
-  for (const t of paneTabs.values()) t.refresh()
-  for (const p of panels.values()) p.render()
+/** Seals or badges changed: tabs (`paneId`'s alone when only its seals did), pills, pad icons and the drawer button are drawn again. */
+function refreshSeals(paneId?: string): void {
+  if (paneId !== undefined) renderSlot(paneId)
+  else {
+    for (const t of paneTabs.values()) t.refresh()
+    for (const p of panels.values()) p.render()
+  }
   renderStrip()
   sidebars?.render()
 }
@@ -3672,6 +3701,7 @@ async function moveToFolder(slotId: string): Promise<void> {
 function applyState(slot: SlotState): void {
   const before = slots.get(slot.slotId)
   slots.set(slot.slotId, slot)
+  if (!before) paneRequests.paneChanged(slot.slotId)
   if (before && (before.emblem !== slot.emblem || before.hue !== slot.hue)) slotIdentityChanged(slot.slotId)
   agentNames.learn(slot)
   queue.update(slot.slotId, slot.status === 'queued')
@@ -3730,6 +3760,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
     case 'state': applyState(ev.slot); break
     case 'removed': {
       slots.delete(ev.slotId)
+      paneRequests.paneChanged(ev.slotId)
       door.slotRemoved(ev.slotId)
       startErrors.delete(ev.slotId)
       if (peekCard?.slotId === ev.slotId) peekCard.dropSlot(ev.slotId)
@@ -4009,19 +4040,8 @@ function isTypingInput(data: string): boolean {
   return data.length > 0 && (!data.startsWith('\x1b') || data.startsWith('\x1b[200~'))
 }
 
-/** The extensions' banners on terminal panes (`TetherUi.panes.setBanner`): one per pane, the last extension that set it. */
-const paneBanners = new Map<string, { ext: string; banner: PaneBanner }>()
-function setPaneBanner(ext: string, paneId: string, banner: PaneBanner | undefined): void {
-  const had = paneBanners.get(paneId)
-  if (!banner) {
-    if (!had || had.ext !== ext) return
-    paneBanners.delete(paneId)
-  } else paneBanners.set(paneId, { ext, banner })
-  panels.get(paneId)?.setBanner(banner)
-}
-function dropBannersOf(ext: string): void {
-  for (const [paneId, b] of [...paneBanners]) if (b.ext === ext) { paneBanners.delete(paneId); panels.get(paneId)?.setBanner(undefined) }
-}
+/** An extension's `setBanner` is a request of its own, apart from the ones of its `setRequests`. */
+const bannerOwner = (ext: string): string => `${ext}#banner`
 /** The extensions' faces of terminal panes (`TetherUi.panes.registerFace`), by face id; which one a pane shows lives in its params (`face`). */
 const paneFaces = new Map<string, { ext: string; face: PaneFace }>()
 function registerPaneFace(ext: string, faceId: string, face: PaneFace): { dispose(): void } {
@@ -6639,6 +6659,7 @@ const commandHost: CommandHost = {
   toggleNoSuspend: id => setNoSuspend(id, !suspended.isNoSuspend(id)),
   hibernatePane: id => { const s = slots.get(id); if (s && (isLiveSlot(s) || suspended.has(id)) && !hibernations.has(id)) void hibernatePanes([id], `da guia "${panelTitle(s)}"`) },
   toggleDetails: id => { if (slots.has(id)) togglePaneDetails(id) },
+  openRequest: id => paneRequests.open(id, true),
   copyLink: id => copyPaneLink(id),
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },
   openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
@@ -7370,6 +7391,7 @@ declare global {
       pill(): { state: string; text: string; continuations: number }
       keyTable(): { keys: string; command: string; where: string[]; source: string }[]
       closedPanes(): number
+      paneRequests(): ReturnType<PaneRequests['snapshot']>
       /** The empty panes: id, the folder the chooser shows, the radio selected, focus, error. */
       empties(): EmptySnapshot[]
       empty(id: string): EmptySnapshot | undefined
@@ -7634,6 +7656,7 @@ function setupTestHooks(): void {
     pill: () => pill.snapshot(),
     keyTable: () => keyTable().bindings.map(b => ({ keys: formatKeys(b.keys), command: b.command, where: [...b.where], source: b.source })),
     closedPanes: () => closedPanes.length,
+    paneRequests: () => paneRequests.snapshot(),
     empties: () => [...empties.values()].map(e => e.snapshot()),
     empty: id => empties.get(id)?.snapshot(),
     chooser: () => popupChooser?.snapshot(),
@@ -7883,7 +7906,7 @@ function activateRendererExtensions(): void {
     // what is live; disposing the store still disposes every remaining one, each exactly once.
     const add = <T extends IDisposable>(d: T): T => addSelfRemoving(own, d)
     // What the extension put on the UI goes with it.
-    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); dropBannersOf(id) }))
+    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); paneRequests.removeOwner(id); paneRequests.removeOwner(bannerOwner(id)) }))
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
@@ -7952,7 +7975,8 @@ function activateRendererExtensions(): void {
         setTabLine: (paneId, hue) => door.setTabLine(id, paneId, hue),
         setHeadItem: (paneId, item) => door.setHeadItem(id, paneId, item),
         headItems: paneId => door.headItems(paneId),
-        setBanner: (paneId, banner) => setPaneBanner(id, paneId, banner),
+        setRequests: (paneId, requests) => paneRequests.set(id, paneId, requests),
+        setBanner: (paneId, banner) => paneRequests.set(bannerOwner(id), paneId, banner && [{ id: 'banner', text: banner.text, tone: banner.tone ?? 'info', actions: banner.actions ?? [] }]),
         registerFace: (faceId, face) => add(registerPaneFace(id, faceId, face)),
         setFace: (paneId, faceId) => setPaneFace(paneId, faceId),
         faceOf: paneId => paneFaceOf(paneId),

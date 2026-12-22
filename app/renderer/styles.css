@@ -1119,14 +1119,42 @@ html.standalone dialog.ask header { -webkit-app-region: drag; }
 /* --- suspended pane: the last screen stays in view, with a discreet sign in the corner (a click anywhere resumes) --- */
 .panel-suspended { position: absolute; top: 8px; right: 12px; z-index: 3; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px; font-size: 11px; color: var(--fg-dim); background: var(--bg-2); border: 1px solid var(--border); border-radius: 999px; opacity: .85; cursor: default; user-select: none; }
 .panel-suspended[hidden] { display: none; }
-/* An extension's strip over the top of the terminal (panes.setBanner): absolute, so the terminal never refits for it. */
-.panel-banner { position: absolute; top: 8px; right: 12px; left: 12px; z-index: 4; margin-left: auto; width: fit-content; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 8px 5px 10px; font-size: 12px; color: var(--fg); background: var(--bg-2); border: 1px solid var(--border); border-radius: 7px; box-shadow: var(--shadow); }
-.panel-banner .tx { flex: 1 1 auto; min-width: 0; }
-.panel-banner.ask { background: color-mix(in srgb, var(--x-alert) 14%, var(--bg-2)); border-color: color-mix(in srgb, var(--x-alert) 55%, transparent); }
-.panel-banner .pb-btn { font: 600 12px var(--ui, inherit); color: var(--fg); background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
-.panel-banner .pb-btn:hover { background: var(--bg-hover); }
-.panel-banner .pb-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.panel-banner .pb-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A pane's request (pane-requests.ts), docked between the pane's header and its content: in the flow, so the content moves down.
+   The countdown's box has a fixed width and one line: a tick never changes the height. */
+.pane-shell.docked { display: flex; flex-direction: column; }
+.pane-shell.docked > :not(.pane-request) { flex: 1 1 0; min-height: 0; }
+.pane-request { flex: none; padding: 8px 10px; background: var(--frame-bg); }
+.pane-request[hidden] { display: none; }
+.preq-card { display: grid; gap: 8px; max-width: 760px; max-height: 40vh; overflow: auto; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); color: var(--fg); font-size: 12.5px; }
+.preq-card.ask { border-color: var(--x-alert); background: color-mix(in srgb, var(--x-alert) 10%, var(--bg)); }
+.preq-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.preq-tag { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--x-alert); color: var(--x-alert-foreground); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
+.preq-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; padding: 0; border: 0; background: none; color: var(--fg); font: 600 12.5px var(--ui); white-space: nowrap; }
+button.preq-who { cursor: pointer; }
+button.preq-who:hover .aid-name { text-decoration: underline; }
+.preq-seal { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.preq-sp { flex: 1 1 0; }
+.preq-left { flex: none; min-width: 6ch; text-align: right; white-space: nowrap; font: 11.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--fg-dim); }
+.preq-nav { flex: none; display: inline-flex; align-items: center; gap: 2px; font: 11.5px var(--mono); color: var(--fg-dim); }
+.preq-step { width: 22px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: 15px var(--ui); line-height: 1; cursor: pointer; }
+.preq-step:hover { background: var(--bg-hover); color: var(--fg); }
+.preq-step:disabled { opacity: .35; background: none; cursor: default; }
+.preq-fold { flex: none; padding: 0; border: 0; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; }
+.preq-fold:hover { color: var(--fg); }
+.preq-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.preq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.preq-foot:empty { display: none; }
+.preq-act { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: 12px var(--ui); cursor: pointer; }
+.preq-act:hover { background: var(--bg-hover); }
+.preq-act.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ask .preq-act.pri { background: var(--x-alert); border-color: var(--x-alert); color: var(--x-alert-foreground); }
+.preq-act.pri:hover { filter: brightness(1.08); }
+.pane-request button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The folded card on the pane's header. */
+.tab-actions .req-chip { flex: none; gap: 5px; height: 18px; margin: 0 4px; padding: 0 8px; border-radius: 999px; background: var(--bg-3); color: var(--fg); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.tab-actions .req-chip.ask { background: var(--x-alert); color: var(--x-alert-foreground); }
+.tab-actions .req-chip[hidden] { display: none; }
+.tab-actions .req-chip:hover { filter: brightness(1.08); }
 .panel-suspended .ph { width: 12px; height: 12px; }
 .panel-suspended.resuming { color: var(--warn); }
 .panel-overlay .card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; width: 460px; max-width: 100%; box-shadow: var(--shadow); }

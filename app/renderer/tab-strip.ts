@@ -57,6 +57,9 @@ export interface TabStripHost {
   /** The pane's whole menu as rows, without their pins (the header's bar shows only what the person pinned, besides its own two). */
   paneEntries(id: string): ContextMenuEntry[]
   toggleDetails(id: string): void
+  /** The pane's folded request (pane-requests.ts) as a chip before the bar; undefined: none. A click unfolds it (`keyboard`: and gives it the keyboard). */
+  requestChip?(id: string): { text: string; tone: 'ask' | 'info'; title: string } | undefined
+  openRequest?(id: string, keyboard: boolean): void
   /** The "+": an empty pane as a new tab beside `activeId` (the group's active pane), origin `add`. */
   addTab(activeId: string): void
   /** Whether the pane is a markdown note (the button that opens its preview beside it shows only then). */
@@ -140,6 +143,11 @@ export function repaintStripBars(): void {
   for (const s of strips) s.repaintBar()
 }
 
+/** The panes' folded requests changed: each strip reads its active pane's and writes only what differs. */
+export function repaintRequestChips(): void {
+  for (const s of strips) s.paintRequest()
+}
+
 /** A pad came into view: the strips in it that skipped a pass while it was out pay it now. */
 export function remeasureTabStripsIn(root: HTMLElement): void {
   for (const s of strips) if (s.owes && root.contains(s.element)) s.schedule()
@@ -155,6 +163,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
   private asleep: string[] = []
   /** The action bar of the header: the preview and status-bar buttons, then the "⋮" (the pane's menu). */
   private readonly bar: ActionBar
+  /** The active pane's folded request, made by the first one. */
+  private request: HTMLButtonElement | undefined
+  private requestKey = ''
   /** What the bar last drew (it is redrawn only when one of them changes). */
   private barKey = ''
   private group: IDockviewGroupPanel | undefined
@@ -445,7 +456,33 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   repaintBar(): void { if (this.group) this.paintToggle() }
 
+  /** The chip of the active pane's folded request; the tabs give it the room. */
+  paintRequest(): void {
+    const id = this.activeId()
+    const chip = id ? this.host.requestChip?.(id) : undefined
+    const key = chip ? JSON.stringify(chip) : ''
+    if (key === this.requestKey) return
+    this.requestKey = key
+    if (!this.request) {
+      const b = document.createElement('button')
+      b.type = 'button'; b.dataset.action = 'pane-request'
+      b.setAttribute('aria-expanded', 'false')
+      b.addEventListener('click', ev => { ev.stopPropagation(); const at = this.activeId(); if (at) this.host.openRequest?.(at, ev.detail === 0) })
+      this.request = b
+      this.element.prepend(b)
+    }
+    this.request.hidden = !chip
+    if (chip) {
+      this.request.className = chip.tone === 'ask' ? 'req-chip ask' : 'req-chip'
+      this.request.textContent = chip.text
+      this.request.title = chip.title
+      this.request.setAttribute('aria-label', `${chip.text}. ${chip.title}`)
+    }
+    this.schedule()
+  }
+
   private paintToggle(): void {
+    this.paintRequest()
     const p = this.group?.activePanel
     this.element.hidden = !p
     // The bar changes with the pane (its preview button), the status bar's state, the face it shows, and the pane's menu rows.

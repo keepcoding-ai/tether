@@ -42,6 +42,7 @@ export type { ChooserSourceItem, ChooserSourceResult }
 /** The rail's types a source can fill. */
 export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
 import type { ProfileOption } from './profile-options.ts'
+import type { PaneRequest } from './pane-request-rules.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
 import type { PaneState } from '../shared/pane-state.ts'
@@ -73,6 +74,7 @@ export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'
 export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from './agent-panes.ts'
 export type { ProfileView } from './profile-views.ts'
+export type { PaneRequest, PaneRequestAction } from './pane-request-rules.ts'
 export type { Badge, AttentionHandle, AttentionRaise } from './seal-rules.ts'
 export type { Brand } from '../shared/brand.ts'
 export type { KitBar, KitBarOptions, UiKit } from './ext-kit.ts'
@@ -615,9 +617,8 @@ export interface TabEmblem {
  * for any pane (a view that lists panes shows the same line).
  */
 /**
- * A strip of an extension inside a terminal pane, over the top of its terminal (it never resizes it): a short sentence and up
- * to three buttons. `tone: 'ask'` is a question that waits for the person (drawn in the alert colour, announced). The text is
- * redrawn only when it differs, so a countdown may set it every second.
+ * A pane's request in its first, simpler form (`panes.setBanner`): one per extension per pane, 'info' unless it says 'ask', no
+ * asker and no deadline. New code uses `PaneRequest` (`panes.setRequests`); both draw the same card.
  */
 export interface PaneBanner {
   text: string
@@ -950,9 +951,12 @@ export interface TetherUi {
     /** This extension's line in the pane's status bar (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
     setHeadItem(paneId: string, item: PaneHeadItem | undefined): void
     /**
-     * This extension's strip inside a terminal pane (see PaneBanner); `undefined` removes it. One per pane (the last extension
-     * that set one draws). A pane with no terminal draws nothing. It goes with the extension.
+     * What ANY pane needs from the person, from this extension (see PaneRequest), in place of what an earlier call put there; an
+     * empty list or `undefined` takes them away. The core draws one card for all the extensions' requests on the pane, with
+     * ‹ n/m ›: docked on top of it, or on the corner card while it is out of sight. They go with the extension.
      */
+    setRequests(paneId: string, requests: readonly PaneRequest[] | undefined): void
+    /** The older, simpler form of `setRequests` (see PaneBanner), kept for the extensions that use it; `undefined` removes it. */
     setBanner(paneId: string, banner: PaneBanner | undefined): void
     /** This extension's face `faceId` (see PaneFace), offered to any terminal pane; it goes with the extension. */
     registerFace(faceId: string, face: PaneFace): IDisposable

@@ -74,6 +74,9 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Onde mora:** `app/shared/dialog.ts`, `app/renderer/dialog.ts`, `app/renderer/situations.ts`, `app/renderer/dialog-window.ts`; o seletor em `app/renderer/door/picker.ts`, `picker-rules.ts` e `picker.css`.
 - **Pergunta de agente:** o agente pergunta com `person_ask` (não espera: devolve um `id`; a resposta, a recusa ou o descarte voltam depois como aviso no canal dele). É um pedido pendente que nunca expira, no mesmo cartão e carrossel do aviso, com opções ou ações, "Recusar" e "Ampliar" (opções avançadas). Fila em memória no daemon, no máximo 3 itens abertos por agente.
 - **Onde mora (pergunta de agente):** `src/daemon/ask.ts` (`AskQueue`: o pedido pendente com resposta, e os verbos `person_notify` e `person_ask`, registrados sob `core` na porta do próprio tetherd, em `src/daemon/door/host.ts`, para todo agente), `app/renderer/ask-card.ts`, `app/renderer/ask-agents.ts`, `app/shared/ask-rules.ts` (eventos `ask:items` e `ask:answer`).
+- **Pedido da guia:** quando uma guia precisa da pessoa, o pedido se encaixa no topo dela; com a guia fora da vista, vai ao cartão do canto. O estado da guia fica no selo do cabeçalho.
+- **Como se usa (pedido da guia):** `ui.panes.setRequests(paneId, requests: PaneRequest[])` troca os pedidos desta extensão na guia, de qualquer tipo (`id`, `from` = slot do agente que pede, `text`, `tone`, `deadline`, `actions`, uma delas `primary`); lista vazia tira. O núcleo desenha um cartão só, com ‹ n/m › (primeiro o que espera a pessoa, depois o prazo mais curto, depois o mais antigo), que empurra o conteúdo para baixo; "recolher" ou Esc o dobra num selo do cabeçalho, sem responder. Clicar numa ação só roda o `run` dela: quem pediu é que tira o pedido. O prazo é só mostrado: quem pediu decide o que acontece no fim. `tone: 'info'` só informa: não vai ao canto nem acende a bolinha. Comando "Ir ao pedido da guia" (`pane.request`) leva o teclado a ele. `ui.panes.setBanner` é a forma antiga, de um pedido só, e desenha o mesmo cartão.
+- **Onde mora (pedido da guia):** `app/renderer/pane-requests.ts` (cartão, canto e contagem), `app/renderer/pane-request-rules.ts` (ordem, carrossel, à vista ou no canto), `app/renderer/pane-shell.ts` (`dock`), estilo em `app/renderer/styles.css` (`.pane-request`).
 
 ## 7. Guia (aba, tipo de guia)
 
@@ -144,7 +147,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 17. Emblema
 
 - **O que é:** um ícone com cor no chip da aba; a biblioteca vive no `layout.json` (os embutidos e os da pessoa), e a aba guarda só o id. O emblema e a cor de um agente moram no slot e sobrevivem à aba.
-- **Como se usa:** `ui.panes.setEmblem(paneId, emblem: TabEmblem)` / `setEmblems`, `ui.panes.emblems`, `ui.panes.personEmblem`, `ui.panes.emblemMenu`; linha colorida da aba: `ui.panes.setTabLine`; item no cabeçalho: `ui.panes.setHeadItem`; faixa no topo da guia: `ui.panes.setBanner`.
+- **Como se usa:** `ui.panes.setEmblem(paneId, emblem: TabEmblem)` / `setEmblems`, `ui.panes.emblems`, `ui.panes.personEmblem`, `ui.panes.emblemMenu`; linha colorida da aba: `ui.panes.setTabLine`; item no cabeçalho: `ui.panes.setHeadItem`.
 - **Onde mora:** `app/renderer/emblem-rules.ts`, `app/renderer/tab-emblems.ts`, `app/renderer/emblem-icons.ts`, `app/renderer/tab-marks.ts`.
 - **Doc (só com o clone):** `docs/tab-emblems-preview.html`.
 
