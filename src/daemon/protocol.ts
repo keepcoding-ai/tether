@@ -197,6 +197,8 @@ export interface SlotState {
   emblem?: string
   /** The hue the person chose for the agent (SlotMeta.hue, HSL 0..359). Absent: the automatic one (agentHue of the slot id). */
   hue?: number
+  /** The label ids on the pane (SlotMeta.labels). Absent: none. */
+  labels?: string[]
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -382,6 +384,8 @@ export type Request =
    * `null` removes it. Reply: `slot`.
    */
   | { t: 'set-slot-identity'; id: number; slotId: string; emblem?: string | null; hue?: number | null }
+  /** The labels on the pane, replacing the ones it had (`[]` removes all). Reply: `slot`. */
+  | { t: 'set-slot-labels'; id: number; slotId: string; labels: string[] }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */

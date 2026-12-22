@@ -87,6 +87,9 @@ const CONTEXT_PAGE_MAX = 500
 const PERSON_INPUT_SAVE_MS = 60_000
 /** Longest emblem id a slot keeps (the app's ids are short: built-in names or `u-<time in base 36>`). */
 const EMBLEM_ID_MAX = 64
+/** Bounds of a slot's labels: how many, and the longest id (label-rules.ts ids are `l-<time in base 36>`). */
+const LABELS_MAX = 32
+const LABEL_ID_MAX = 64
 
 export const DAEMON_VERSION = '0.3.8'
 
@@ -978,6 +981,7 @@ class DaemonImpl implements Daemon {
     if (typeof slot.meta.emblem === 'string' && slot.meta.emblem) s.emblem = slot.meta.emblem
     const hue = chosenHue(slot.meta.hue)
     if (hue !== undefined) s.hue = hue
+    if (slot.meta.labels?.length) s.labels = slot.meta.labels
     this.door.decorate(slot.meta, s)
     return s
   }
@@ -2785,6 +2789,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slot: await this.renameById(req.slotId, req.name) }
       case 'set-slot-identity':
         return { t: 'ok', id, slot: await this.setIdentityById(req.slotId, req.emblem, req.hue) }
+      case 'set-slot-labels':
+        return { t: 'ok', id, slot: await this.setLabelsById(req.slotId, req.labels) }
       case 'shutdown': {
         this.log('shutdown requested')
         setImmediate(() => void this.close().then(() => this.onShutdown?.()))
@@ -3148,6 +3154,22 @@ class DaemonImpl implements Daemon {
     if (typeof hue === 'number') meta.hue = hue
     else if (hue === null) delete meta.hue
     if (`${meta.emblem}|${meta.hue}` !== before) {
+      this.saveMeta(meta)
+      this.broadcastState(slot)
+      await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply
+    }
+    return this.stateOf(slot)
+  }
+
+  /** Replaces the labels on the pane; repeated ids count once. */
+  private async setLabelsById(slotId: unknown, labels: unknown): Promise<SlotState> {
+    const slot = this.slot(slotId)
+    if (!(Array.isArray(labels) && labels.every((l): l is string => typeof l === 'string' && l.length > 0 && l.length <= LABEL_ID_MAX))) throw new RequestError('bad-request', 'etiquetas inválidas')
+    const next = [...new Set(labels)]
+    if (next.length > LABELS_MAX) throw new RequestError('bad-request', `no máximo ${LABELS_MAX} etiquetas por guia`)
+    const meta = slot.meta
+    if (JSON.stringify(meta.labels) !== JSON.stringify(next)) {
+      meta.labels = next
       this.saveMeta(meta)
       this.broadcastState(slot)
       await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply

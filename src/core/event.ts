@@ -105,6 +105,8 @@ export interface SlotMeta {
   emblem?: string
   /** The hue the person chose for the agent (HSL, integer 0..359). Absent: the one derived from the slot id (agentHue). */
   hue?: number
+  /** Ids of the labels on the pane (catalog: layout.json `labels`; unknown ids are ignored). `[]`: cleared, so sync clears it elsewhere too. Absent: never set. */
+  labels?: string[]
 }
 
 /**
