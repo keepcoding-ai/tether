@@ -7,7 +7,8 @@
 import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { ConductError, type AskedAnswer, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
+import { askedOf, replyToAsk } from './asked.ts'
 import { claudeControls, currentModel } from './controls.ts'
 import { isSwitchModel, saidOf } from './said.ts'
 import { displayWidth, echoGap, hasAll, panelOf, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
@@ -262,8 +263,8 @@ export function claudeLikeConductor(kind: string): Conductor {
   const serves = (k: string | undefined): boolean => k !== undefined && (k === kind || baseAgentOf(k) === kind)
   // The controls are Claude Code's own models and modes, and a screen not known here is worth showing only where the reader is
   // calibrated: a fork (OpenClaude) or another model server (claude-soul) has not proven either, so only Claude declares them.
-  const { controls, showsUnknown, ...base } = claudeConductorBase
-  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls, showsUnknown } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
+  const { controls, showsUnknown, reply, ...base } = claudeConductorBase
+  return { ...base, ...(kind === CLAUDE_CONDUCTOR_ID ? { controls, showsUnknown, reply } : {}), id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && serves(t.slot?.kind) ? 10 : undefined) }
 }
 
 const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
@@ -379,11 +380,19 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     return fromSubmit(await submitLine(ctx, line))
   },
 
+  /** The answers of the chat to AskUserQuestion, handed to the hook that waits (asked.ts): nothing is typed. */
+  async reply(ctx: ConductorContext, askId: string, answers: readonly AskedAnswer[]): Promise<Proven<void>> {
+    const seen = await seeScreen(ctx)
+    await replyToAsk(ctx, hasCard(seen) ? asDetected(seen) : undefined, askId, answers)
+    return { value: undefined, proven: true }
+  },
+
   async detect(ctx: ConductorContext): Promise<Detected> {
     const seen = await seeScreen(ctx)
+    const ask = await askedOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
     if (hasCard(seen)) {
       const said = isSwitchModel(seen.card) ? saidOf(seen.card, await currentModel(ctx)) : undefined
-      return { state: seen.kind, card: said ? { ...seen.card, said } : seen.card }
+      return { state: seen.kind, card: said || ask ? { ...seen.card, ...(said ? { said } : {}), ...(ask ? { ask } : {}) } : seen.card }
     }
     // An interrupted agent is stopped: for the owner that is idle.
     if (seen.kind === 'interrupted') return { state: 'idle' }

@@ -57,7 +57,14 @@ export interface DetectedCard {
   busy?: true
   /** The request has no closed list: the person answers it with keys, seeing it as it is. */
   view?: ScreenView
+  /** The agent's questions as its hook reported them, to be answered all at once with `reply`. The id and the options above stay the screen's. */
+  ask?: AskedForm
 }
+
+export interface AskedQuestion { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }
+export interface AskedForm { id: string; questions: AskedQuestion[] }
+/** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
+export interface AskedAnswer { choices: number[]; text?: string }
 
 export type Detected =
   | { state: 'busy' | 'idle' }
@@ -188,6 +195,11 @@ export interface Conductor {
    */
   answer?(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>>
   command?(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>>
+  /**
+   * Answers every question of `card.ask` at once (one entry per question), typing nothing in the terminal. Throws `ConductError`:
+   * `changed` when that question is not the live one, `bad-request`, `unsent` when the agent did not take the answer.
+   */
+  reply?(ctx: ConductorContext, askId: string, answers: readonly AskedAnswer[]): Promise<Proven<void>>
   detect?(ctx: ConductorContext): Promise<Detected>
   lastAnswer?(ctx: ConductorContext): Promise<Proven<LastAnswer> | undefined>
   read?(ctx: ConductorContext, opts: { part?: string; lines?: number; since?: number }): Promise<{ text: string; meta?: Record<string, unknown> }>
@@ -202,8 +214,8 @@ export interface Conductor {
 }
 
 /** The acts a conductor may have (each optional member that is a function). */
-export type ConductorAct = 'launchArgs' | 'boot' | 'send' | 'interrupt' | 'answer' | 'command' | 'detect' | 'lastAnswer' | 'read'
-export const CONDUCTOR_ACTS: readonly ConductorAct[] = ['launchArgs', 'boot', 'send', 'interrupt', 'answer', 'command', 'detect', 'lastAnswer', 'read']
+export type ConductorAct = 'launchArgs' | 'boot' | 'send' | 'interrupt' | 'answer' | 'command' | 'detect' | 'lastAnswer' | 'read' | 'reply'
+export const CONDUCTOR_ACTS: readonly ConductorAct[] = ['launchArgs', 'boot', 'send', 'interrupt', 'answer', 'command', 'detect', 'lastAnswer', 'read', 'reply']
 
 const CONDUCTOR_ID_RE = /^[a-z][a-z0-9-]*$/
 
