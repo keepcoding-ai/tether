@@ -40,7 +40,7 @@ function rangesOf(words: readonly string[], text: string): Range[] {
 
 /**
  * The settings for a query: every word is somewhere in "group: title", the key or the description, whatever the case and the
- * accents. Words are matched whole (not by the initials, as commands are): a description is long enough to have any initials.
+ * accents. In the default mode only "group: title" counts, so a query for a file name is not taken by a key or a description. Words are matched whole (not by the initials, as commands are): a description is long enough to have any initials.
  * Those found by the title come first, then by the group or the key, then by the description; ties keep the page's order.
  */
 export function rankSettings(entries: readonly SettingEntry[], query: string, mode: PaletteMode): RankedSetting[] {
@@ -53,7 +53,9 @@ export function rankSettings(entries: readonly SettingEntry[], query: string, mo
     const title = fold(entry.schema.title)
     const named = `${fold(group)}: ${title}\n${fold(entry.key)}`
     const all = `${named}\n${fold(entry.schema.description ?? '')}`
-    const place = [title, named, all].findIndex(text => words.every(w => text.includes(w)))
+    const grouped = `${fold(group)}: ${title}`
+    const texts = mode === 'default' ? [title, grouped] : [title, named, all]
+    const place = texts.findIndex(text => words.every(w => text.includes(w)))
     if (place < 0) continue
     found.push({
       place,

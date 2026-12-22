@@ -38,6 +38,13 @@ describe('rankSettings', () => {
     }
   })
 
+  test('the default mode finds by title or group only, not by key or description', () => {
+    assert.ok(keys('canais: atraso', 'default').includes(DELAY))
+    assert.ok(rankSettings(entries(), 'canais', 'default').length > 0, 'by the group')
+    assert.deepEqual(keys('senddelay', 'default'), [])
+    assert.deepEqual(keys('nao entregue', 'default'), [])
+  })
+
   test('group, description and key count; case and accents do not; every word must be found', () => {
     assert.ok(keys('CANAIS: envio').includes(DELAY))
     assert.ok(keys('nao entregue').includes(DELAY), 'only in the description')
