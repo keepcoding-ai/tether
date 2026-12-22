@@ -6,6 +6,7 @@ import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
 import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
+import { everyDesk } from './renderer/desk-names.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -254,8 +255,9 @@ export function activate(ui: TetherUi): Disposable[] {
     onChannel: (id, listener) => directory.onDidChange(id, listener),
     desks: {
       list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })),
+      drawers: () => ui.desks.drawers(),
       // A queue desk is answered from the list; only a system desk (or an id that is no desk) asks the tree, which is built when asked.
-      nameOf: (id) => ui.desks.list().find((d) => d.id === id)?.name ?? ui.desks.tree().desks.find((d) => d.id === id)?.name,
+      nameOf: (id) => everyDesk(ui.desks).find((d) => d.id === id)?.name ?? ui.desks.tree().desks.find((d) => d.id === id)?.name,
       onDidChange: (listener) => ui.desks.onDidChange(listener),
     },
     onClosed: (issue, listener) => {
@@ -580,7 +582,7 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
     linkify,
-    desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
+    desks: host.desks,
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,

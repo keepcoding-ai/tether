@@ -235,7 +235,7 @@ async function tab(scene: Scene, o: { plan?: object; beside?: () => boolean } = 
     client, linkify: (t) => page.createTextNode(t) as never, copyLink: () => {}, menu: () => {},
     bar: () => ({ element: new PNode('button') as never, dispose: () => {} }), pick: async () => undefined,
     channels: { list: () => [], create: async () => ({ refusal: '' }), openWithQuote: () => false, peek: () => false },
-    onChannel: () => quiet, desks: { list: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
+    onChannel: () => quiet, desks: { list: () => [], drawers: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,
     agents: () => [], say: () => {}, saved: () => {}, now: () => Date.parse('2026-12-12T12:00:00.000Z'), ...(o.beside ? { channelBeside: o.beside } : {}),
     mountPlan: (options) => new PlanAccordion(options),
     markdown: async (onPress) => { state.press = onPress; return { element: new PNode('iframe') as never, set: () => {}, dispose: () => {} } },

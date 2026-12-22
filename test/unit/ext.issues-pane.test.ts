@@ -71,7 +71,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     pick: () => Promise.resolve(undefined),
     channels: { list: () => [], create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
     onChannel: () => ({ dispose: () => {} }),
-    desks: { list: () => [], nameOf: () => undefined, onDidChange: () => ({ dispose: () => {} }) },
+    desks: { list: () => [], drawers: () => [], nameOf: () => undefined, onDidChange: () => ({ dispose: () => {} }) },
     onClosed: () => ({ dispose: () => {} }),
     agents: () => [],
     say: () => {},

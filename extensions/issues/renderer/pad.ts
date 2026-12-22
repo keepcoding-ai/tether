@@ -25,6 +25,7 @@ import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { ActMenuRow } from './acts.ts'
+import { everyDesk, type DeskSource } from './desk-names.ts'
 import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
@@ -53,7 +54,7 @@ export interface PadDetail {
 /** What the pad asks of the extension. */
 export interface PadDeps {
   client: IssuesClient
-  desks: { list(): readonly { id: string; name: string }[]; nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
+  desks: DeskSource & { nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
   /** The agents: a change of one's name or mark (the slot), and how to draw the mark. */
   agents: { onDidChange(listener: (slot: string) => void): IDisposable; chip: OwnerChip }
   /** Which issues have their tab open, and when that changes for some (the ids). */
@@ -931,7 +932,7 @@ export class IssuesPad implements PadView {
     const owners = new Map<string, string>()
     const tags = new Set<string>()
     for (const s of this.open.values()) { if (s.owner && s.ownerName) owners.set(s.owner, s.ownerName); for (const t of s.tags) tags.add(t) }
-    return { owners, desks: new Map(this.deps.desks.list().map((d) => [d.id, d.name])), tags: [...tags].sort((a, b) => a.localeCompare(b, 'pt')) }
+    return { owners, desks: new Map(everyDesk(this.deps.desks).map((d) => [d.id, d.name])), tags: [...tags].sort((a, b) => a.localeCompare(b, 'pt')) }
   }
 
   private paintNil(filt: boolean): void {
@@ -1366,7 +1367,11 @@ export class IssuesPad implements PadView {
   /** The desk menu of "Levar para": the pick, or undefined when the menu closes without one. */
   private askDesk(opener: HTMLElement): Promise<string | undefined> {
     return new Promise((resolve) => {
-      const rows: ContextMenuEntry[] = this.deps.desks.list().map((d) => ({ id: `issues.batch-desk-${d.id}`, icon: 'squares-four', label: d.name, run: () => { resolve(d.id) } }))
+      const rows: ContextMenuEntry[] = []
+      for (const d of everyDesk(this.deps.desks)) {
+        if (d.drawer && rows.length > 0 && !rows.includes('sep')) rows.push('sep')
+        rows.push({ id: `issues.batch-desk-${d.id}`, icon: d.drawer ? 'lightning' : 'squares-four', label: d.name, run: () => { resolve(d.id) } })
+      }
       rows.push('sep', { id: 'issues.batch-desk-none', icon: 'x', label: 'Sem mesa', run: () => { resolve('') } })
       const r = opener.getBoundingClientRect()
       this.deps.menuAt(r.left, r.top, rows, opener)
@@ -1418,7 +1423,7 @@ export class IssuesPad implements PadView {
     this.anchor = undefined
     const first = done[0]!
     const text = one
-      ? oneWords(act, first.title, { lost: first.withYou, desk: target ? this.deps.desks.nameOf(target) ?? target : '' })
+      ? oneWords(act, first.title, { lost: first.withYou, desk: target ? this.deps.desks.nameOf(target) ?? target : '', drawer: everyDesk(this.deps.desks).some((d) => d.drawer && d.id === target) })
       : doneWords(act, done.length)
     this.note = { text, plan, busy: false, ...(one && act === 'reopen' ? { go: first.id } : {}) }
     this.pickChanged(ids)

@@ -8,6 +8,7 @@ import {
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
+import { everyDesk } from '../../extensions/issues/renderer/desk-names.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
 const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString()
@@ -300,6 +301,16 @@ test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is alr
   assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
   assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
   assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
+})
+
+test('a drawer counts under its name in the filter and heads its group; one with no issue is not offered', () => {
+  const desks = everyDesk({ list: () => [{ id: 'd1', name: 'Atrium' }], drawers: () => [{ id: 'drawer', name: 'Gaveta' }, { id: 'drawer-2', name: 'Recados' }, { id: 'drawer-3', name: 'Gaveta 3' }] })
+  const items = [issue({ desk: 'drawer' }), issue({ desk: 'drawer-2' }), issue({ desk: 'drawer-2' })]
+  const pool = { owners: new Map<string, string>(), desks: new Map(desks.map((d) => [d.id, d.name])), tags: [] }
+  assert.deepEqual(filterMenuOf(items, [], pool).desks.map((r) => `${r.label}:${r.count}`), ['Gaveta:1', 'Recados:2'])
+  assert.deepEqual(suggest('reca', items, pool, []).map((s) => `${s.v}:${s.c}`), ['drawer-2:2'])
+  const named: Names = { desk: (id) => pool.desks.get(id ?? '') ?? '' }
+  assert.deepEqual(groupsOf('desk', items, NOW, named).map((g) => g.title), ['Recados', 'Gaveta'])
 })
 
 test('the ⋯ kinds of "Filtrar": one value is one row that says its kind, with the kind\'s icon; two or more stay a submenu', () => {

@@ -103,6 +103,7 @@ test('the note of an act on one row, as the drawing words it', () => {
   assert.equal(oneWords('resume', 'Rota nova'), '“Rota nova” retomada')
   assert.equal(oneWords('reopen', 'Rota nova'), '“Rota nova” reaberta')
   assert.equal(oneWords('desk', 'Rota nova', { desk: 'Casa' }), '“Rota nova” em ※Casa')
+  assert.equal(oneWords('desk', 'Rota nova', { desk: 'Gaveta', drawer: true }), '“Rota nova” em Gaveta')
   assert.equal(oneWords('desk', 'Rota nova', { desk: '' }), '“Rota nova” fora de mesa')
 })
 

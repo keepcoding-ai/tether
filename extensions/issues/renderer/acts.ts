@@ -26,6 +26,7 @@ import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
 import { issueTitled, VISION_ACT } from '../words.ts'
+import { everyDesk, type DeskSource } from './desk-names.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
@@ -45,11 +46,8 @@ export interface ActsChannels extends DiscussFeed {
   create(name: string): Promise<{ ok: true; id: string } | { refusal: string }>
 }
 
-/** The queue desks the person has, as the issue's acts use them. */
-export interface ActsDesks {
-  /** The desks an issue can be taken to, in the order of the app's desk bar. */
-  list(): readonly { id: string; name: string }[]
-}
+/** The desks an issue can be taken to, as the issue's acts use them: the queue's (in the order of the app's desk bar) and the drawers. */
+export type ActsDesks = DeskSource
 
 /** What the gestures ask of the tab and of the app. */
 export interface ActsHost {
@@ -1077,12 +1075,18 @@ export class Acts implements RowActs {
     return channelRowIds(linked).map((id) => by[id]!)
   }
 
-  /** "Levar para": a submenu with each desk (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
+  /** "Levar para": a submenu with each desk, then the drawers (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
   private deskRows(current: string | undefined): ActMenuRow[] {
     const busy = this.running('desk')
-    const kids: ActMenuEntry[] = this.host.desks.list().map((d): ActMenuRow => d.id === current
-      ? { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, hint: 'está aqui', run: () => {}, disabled: true }
-      : { id: `issues.desk-to-${d.id}`, icon: 'squares-four', label: `※ ${d.name}`, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
+    const kids: ActMenuEntry[] = []
+    for (const d of everyDesk(this.host.desks)) {
+      // The separator stands before the first drawer, and only when there are desks above it.
+      if (d.drawer && kids.length > 0 && !kids.includes('sep')) kids.push('sep')
+      const row = { id: `issues.desk-to-${d.id}`, icon: d.drawer ? 'lightning' : 'squares-four', label: d.drawer ? d.name : `※ ${d.name}` }
+      kids.push(d.id === current
+        ? { ...row, hint: 'está aqui', run: () => {}, disabled: true }
+        : { ...row, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
+    }
     if (current !== undefined) {
       if (kids.length > 0) kids.push('sep')
       kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
