@@ -2539,9 +2539,12 @@ export function createChannelViews(host: ChannelHost) {
 
     /**
      * An open channel that is known to have nobody in it. A view that only reads never says so: its empty state is the way to
-     * bring someone in, a gesture it does not have.
+     * bring someone in, a gesture it does not have. Nor does a broadcast: it has no fixed members (noMessages is its empty state).
      */
-    private noMembers(): boolean { return manages() && this.answer !== undefined && !this.isClosed() && this.answer.members.length === 0 }
+    private noMembers(): boolean { return manages() && !this.isBroadcast() && this.answer !== undefined && !this.isClosed() && this.answer.members.length === 0 }
+
+    /** A broadcast where nothing was said yet: at most system lines. */
+    private noMessages(): boolean { return this.isBroadcast() && !this.timeline.more && !this.timeline.lines.some(l => l.kind === 'message' || l.kind === 'poll') }
 
     private actionBtn(className: string, label: string, icon: Parameters<typeof glyph>[0], run: () => void): HTMLButtonElement {
       const b = el('button', className)
@@ -2710,7 +2713,7 @@ export function createChannelViews(host: ChannelHost) {
     private barState(): PaneSnapshot['actions'] {
       const known = this.answer !== undefined
       const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
-        : !this.isClosed() ? 'join'
+        : !this.isClosed() ? (this.isBroadcast() ? 'none' : 'join')
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
       // In the app's tab the accent is the bar's highlight pin: it carries its text in the wide composition with somebody in the
@@ -3531,6 +3534,14 @@ export function createChannelViews(host: ChannelHost) {
         const join = this.actionBtn('ch-btn primary ch-join-empty', PANE_TEXT.joinMenu, 'user-plus', () => this.joinAgent())
         join.append(PANE_TEXT.joinMenu)
         box.append(join)
+        m.append(box)
+      } else if (this.noMessages()) {
+        const box = el('div', 'ch-empty ch-nobody')
+        const ill = el('span', 'ch-ill')
+        ill.append(glyph('chats-circle'))
+        box.append(ill, el('p', 't', BROADCAST_TEXT.empty))
+        // The help points at the target row, which only a view that writes has.
+        if (host.broadcast && !this.inert()) box.append(el('p', 'help', BROADCAST_TEXT.emptyHelp))
         m.append(box)
       } else if (rows.length === 0) {
         const box = el('div', 'ch-empty')

@@ -63,6 +63,9 @@ export const BROADCAST_TEXT = {
   less: 'recolher',
   desk: (name: string): string => `mesa ${name}`,
   noDesk: 'sem mesa',
+  /** The empty broadcast: it has no fixed members, so there is nobody to call in. */
+  empty: 'Nenhuma mensagem ainda.',
+  emptyHelp: 'Escolha quem recebe, logo acima da caixa de texto, e escreva.',
   backToSleep: 'voltou a dormir',
   wave: STATE_WORDS,
 } as const
@@ -138,6 +141,8 @@ export type RoundIds = (p: RoundPack) => ReadonlySet<string> | undefined
 export interface PackCount { n: number; of: number }
 
 export interface Reach {
+  /** No state is on: the packs bring nobody, whatever else is marked. */
+  noState: boolean
   /** Who receives, in the agents' order. */
   ids: string[]
   /** Taken out by hand among those the packs bring ("menos N"). */
@@ -170,6 +175,7 @@ export const PACK_TEXT = {
   addDesksTitle: 'Escolher mesas',
   nobody: 'Ninguém vai receber: marque um estado.',
   nobodyLeft: 'Ninguém vai receber: você tirou todos.',
+  nobodyThere: 'Ninguém vai receber: não há agente com o que está marcado.',
   asleep: (n: number): string => plural(n, '1 hibernado será acordado para receber e volta a dormir depois.', `${n} hibernados serão acordados para receber e voltam a dormir depois.`),
   dropAsleep: (n: number): string => plural(n, 'Tirar o hibernado', 'Tirar os hibernados'),
   leftOut: (n: number): string => plural(n, '1 desse grupo está hibernado e fica de fora.', `${n} desse grupo estão hibernados e ficam de fora.`),
@@ -260,7 +266,7 @@ export function resolvePacks(packs: Packs, agents: readonly BroadcastAgent[], ro
   const states = new Set(packs.states), desks = new Set(packs.desks.map(d => d.id))
   const minus = new Set(packs.minus), plus = new Set(packs.plus)
   const count = (): PackCount => ({ n: 0, of: 0 })
-  const out: Reach = { ids: [], minus: [], plus: [], asleep: [], leftOut: 0, states: { live: count(), suspended: count(), asleep: count() }, desks: new Map() }
+  const out: Reach = { noState: states.size === 0, ids: [], minus: [], plus: [], asleep: [], leftOut: 0, states: { live: count(), suspended: count(), asleep: count() }, desks: new Map() }
   for (const a of agents) {
     const inState = a.state !== undefined && states.has(a.state)
     const inDesk = desks.size === 0 || (a.desk !== undefined && desks.has(a.desk.id))
@@ -350,7 +356,7 @@ export interface PackWarning { kind: 'nobody' | 'asleep' | 'leftOut'; text: stri
 
 export function warningsOf(r: Reach): PackWarning[] {
   const out: PackWarning[] = []
-  if (r.ids.length === 0) out.push({ kind: 'nobody', text: r.minus.length ? PACK_TEXT.nobodyLeft : PACK_TEXT.nobody })
+  if (r.ids.length === 0) out.push({ kind: 'nobody', text: r.noState ? PACK_TEXT.nobody : r.minus.length ? PACK_TEXT.nobodyLeft : PACK_TEXT.nobodyThere })
   if (r.asleep.length) out.push({ kind: 'asleep', text: PACK_TEXT.asleep(r.asleep.length), action: { act: 'dropAsleep', label: PACK_TEXT.dropAsleep(r.asleep.length) } })
   if (r.leftOut) out.push({ kind: 'leftOut', text: PACK_TEXT.leftOut(r.leftOut), action: { act: 'includeAsleep', label: PACK_TEXT.includeAsleep(r.leftOut) } })
   return out

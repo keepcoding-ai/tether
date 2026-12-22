@@ -177,11 +177,13 @@ test('packs: the hand marks stay out of the packs, which recalculate; giving bac
 
 test('packs: the warnings say who is woken, who stays out hibernated and that nobody receives', () => {
   const group = with_(round(roundPack(5, 'notReplied')))
-  assert.deepEqual(warningsOf(reachOf(group)).map(w => [w.kind, w.text]), [['nobody', 'Ninguém vai receber: marque um estado.'], ['leftOut', '1 desse grupo está hibernado e fica de fora.']])
+  assert.deepEqual(warningsOf(reachOf(group)).map(w => [w.kind, w.text]), [['nobody', 'Ninguém vai receber: não há agente com o que está marcado.'], ['leftOut', '1 desse grupo está hibernado e fica de fora.']])
   const woken = warningsOf(reachOf(includeAsleep(group)))
   assert.deepEqual(woken.map(w => [w.kind, w.action?.act]), [['asleep', 'dropAsleep']])
   const all = { ...freshPacks(), minus: ['a', 'd', 'e'] }
   assert.equal(warningsOf(reachOf(all))[0]!.text, 'Ninguém vai receber: você tirou todos.')
+  assert.equal(warningsOf(reachOf(with_(state('live'))))[0]!.text, 'Ninguém vai receber: marque um estado.')
+  assert.equal(warningsOf(resolvePacks(freshPacks(), [], ids)!)[0]!.text, 'Ninguém vai receber: não há agente com o que está marcado.')
 })
 
 test('packs: "falar só com quem falta" is the group with its states, never the hibernated', () => {

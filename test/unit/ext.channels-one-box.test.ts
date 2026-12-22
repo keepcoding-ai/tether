@@ -221,6 +221,9 @@ describe('a broadcast counts the agents it reached', () => {
     page.body.replaceChildren()
     const none = await drawChannel(channelOf('b_2', 'todos', 'broadcast'), 'tab', [])
     assert.match(header(none), /^0 agentes/)
+    assert.match(none.list.textContent, /Nenhuma mensagem ainda\..*Escolha quem recebe/)
+    assert.equal(none.pane.querySelector('.ch-join-empty'), null, 'nobody joins a broadcast')
+    assert.equal(none.pane.querySelector('.ch-join')?.hidden ?? true, true)
     none.dispose()
   })
 
