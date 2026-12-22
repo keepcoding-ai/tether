@@ -126,6 +126,15 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     }
   }
 
+  /** After the renames: without a daemon each write starts from the file as it is now. */
+  async function applyLabels(changes: NonNullable<NonNullable<ApplyPlan['slots']>['labels']>): Promise<void> {
+    for (const c of changes) {
+      if (opts.daemon) { await opts.daemon.request({ t: 'set-slot-labels', slotId: c.slotId, labels: c.labels }); continue }
+      const meta = listSlots(home).find((m) => m.slotId === c.slotId)
+      if (meta) writeSlotMeta(home, { ...meta, labels: c.labels })
+    }
+  }
+
   /** Through the keeper when tetherd is up; with no service the file is written here, the other desks and the overall habits kept. */
   async function applyHabits(desks: HabitsWork): Promise<void> {
     if (opts.daemon) { await opts.daemon.request({ t: 'habits-apply', desks }); return }
@@ -157,7 +166,10 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
 
     async apply(plan: ApplyPlan): Promise<void> {
       if (plan.profiles) await applyProfiles(plan.profiles)
-      if (plan.slots) await applySlots(plan.slots)
+      if (plan.slots) {
+        await applySlots(plan.slots)
+        await applyLabels(plan.slots.labels ?? [])
+      }
       if (plan.settings) {
         const file = settingsPath(userDir)
         writeAtomic(file, rewriteSettingsText(readText(file), plan.settings))
