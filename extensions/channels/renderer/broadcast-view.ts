@@ -1,10 +1,10 @@
-// The broadcast's screen (`!`, P8b), the DOM part: the target row of the box (seals, "N agentes", "+ selo", the type and the mode),
+// The broadcast's screen (`!`, P8b), the DOM part: the target row of the box (the packs, "N vão receber", the type and the mode),
 // what goes on the owner's message (its seals, kind and mode, n/m, "leram", the breakdown, the three waves, the boxes to mark, the
 // round's close) and the list of a quick question. The broadcast IS the channel's timeline (channel-pane.ts rowEl): these only add
 // to the owner's row. No daemon: the pane gives the data and the gestures; every builder makes a fresh element, painted in place.
 import { glyph, type GlyphName } from './glyphs.ts'
 import {
-  BROADCAST_TEXT, DOT_TEXT, sealKey, WAVES, sealLabel, STATE_SEAL, type IdentityDot, type OwnerView, type QuickRow, type Seal, type TallyRow,
+  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_SEAL, STATE_WORDS, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type QuickRow, type Reach, type TallyRow,
 } from './broadcast-rules.ts'
 
 export type BroadcastKind = 'question' | 'quick' | 'poll'
@@ -38,70 +38,88 @@ export function identityDot(cells: readonly HTMLElement[], dot: IdentityDot | un
 }
 
 export interface TargetRowState {
-  seals: readonly Seal[]
-  /** How many agents the seals reach; undefined while a pack is not known yet. */
-  count: number | undefined
+  packs: Packs
+  /** Whom the packs reach; undefined while a round of theirs is not read yet. */
+  reach: Reach | undefined
   kind: BroadcastKind
   mode: BroadcastMode
   /** The poll form is open (the type says Enquete). */
   pollOpen: boolean
-  /** The "+ selo" row is open under the seals, with these desks. */
-  adding?: boolean
-  desks?: ReadonlyArray<{ id: string; name: string }>
 }
 
 export interface TargetRowActs {
-  sum(): void
-  seal(key: string): void
-  unseal(key: string): void
-  add(): void
-  /** A chip of the "+ selo" row: its seal on or off. */
-  toggle(seal: Seal): void
+  /** Opens the box, on a pack when given. */
+  box(pack?: Pack): void
+  toggle(pack: Pack): void
+  giveBack(): void
+  dropPlus(): void
   kind(k: BroadcastKind): void
   mode(m: BroadcastMode): void
 }
 
-/** The target row over the box: "para" [seals] [N agentes] [+ selo], then the type and the mode, then what they mean. */
+/** A control of the target row with a stable name (`data-act`), by which the keyboard finds it again after the row is redrawn. */
+function actButton(act: string, className: string, text: string | undefined, run: () => void): HTMLButtonElement {
+  const b = button(className, text)
+  b.dataset.act = act
+  b.addEventListener('click', run)
+  return b
+}
+
+/** The `data-act` that has the keyboard inside the row, when it does. */
+export const targetFocus = (row: Element | null): string | undefined => {
+  const at = document.activeElement
+  return at instanceof HTMLElement && row?.contains(at) ? at.dataset.act : undefined
+}
+
+/** Gives the keyboard back to the control it was on, or to the total when that control is gone. */
+export function refocusTarget(row: HTMLElement, act: string | undefined): void {
+  if (act === undefined) return
+  const all = [...row.querySelectorAll<HTMLElement>('[data-act]')]
+  ;(all.find(b => b.dataset.act === act) ?? all.find(b => b.dataset.act === 'sum'))?.focus({ preventScroll: true })
+}
+
+/** A chip with its way out: the label opens the box, the x takes it off. */
+function chipEl(o: { key: string; label: string; className?: string; off: string }, open: () => void, drop: () => void): HTMLElement {
+  const chip = el('span', `bc-seal${o.className ? ` ${o.className}` : ''}`)
+  chip.dataset.pack = o.key
+  const b = actButton(`open:${o.key}`, 'bc-seal-b', o.label, open)
+  b.title = BROADCAST_TEXT.sealTitle
+  const x = actButton(`off:${o.key}`, 'bc-seal-x', undefined, drop)
+  x.title = o.off
+  x.setAttribute('aria-label', o.off)
+  x.append(glyph('x'))
+  chip.append(b, x)
+  return chip
+}
+
+/** The target row over the box: "para" [states] | [groups] [menos N] [mais N] [N vão receber], then the type and the mode, then what they mean. */
 export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   const root = el('div', 'bc-target')
-  const seals = el('div', 'bc-seals')
-  seals.append(el('span', 'bc-lb', 'para'))
-  if (s.seals.length === 0) {
-    const all = el('span', 'bc-seal')
-    const b = button('bc-seal-b', BROADCAST_TEXT.everyone)
-    b.title = BROADCAST_TEXT.sumTitle
-    b.addEventListener('click', () => on.sum())
-    all.append(b)
-    seals.append(all)
+  const row = el('div', 'bc-seals')
+  row.append(el('span', 'bc-lb', 'para'))
+  for (const state of WAVES) {
+    const pack: Pack = { kind: 'state', state }
+    const pressed = packOn(s.packs, pack)
+    const b = actButton(packKey(pack), 'bc-fchip', undefined, () => on.toggle(pack))
+    b.dataset.st = state
+    b.setAttribute('aria-pressed', String(pressed))
+    if (pressed) { const mark = el('span', 'bc-on'); mark.append(glyph('bc-check')); b.append(mark) }
+    b.append(el('span', 'bc-wdot'), `${STATE_WORDS[state]} `, el('b', '', s.reach ? String(s.reach.states[state].n) : '…'))
+    row.append(b)
   }
-  for (const seal of s.seals) {
-    const key = sealKey(seal)
-    const label = sealLabel(seal)
-    const chip = el('span', `bc-seal${seal.kind === 'pack' ? ' pack' : ''}`)
-    chip.dataset.seal = key
-    if (seal.kind === 'state') { chip.dataset.st = seal.state; chip.append(el('span', 'bc-wdot')) }
-    const b = button('bc-seal-b', label)
-    b.title = BROADCAST_TEXT.sealTitle
-    b.addEventListener('click', () => on.seal(key))
-    const x = button('bc-seal-x')
-    x.title = BROADCAST_TEXT.sealOff(label)
-    x.setAttribute('aria-label', BROADCAST_TEXT.sealOff(label))
-    x.append(glyph('x'))
-    x.addEventListener('click', () => on.unseal(key))
-    chip.append(b, x)
-    seals.append(chip)
+  row.append(el('span', 'bc-rule'))
+  for (const round of s.packs.rounds) {
+    const pack: Pack = { kind: 'round', round }
+    row.append(chipEl({ key: packKey(pack), label: roundLabel(round), className: 'pack', off: PACK_TEXT.dropRound(round) }, () => on.box(pack), () => on.toggle(pack)))
   }
-  const sum = button('bc-sum', BROADCAST_TEXT.agents(s.count))
-  sum.title = BROADCAST_TEXT.sumTitle
-  sum.addEventListener('click', () => on.sum())
-  const add = button('bc-add')
-  add.title = BROADCAST_TEXT.addSealTitle
-  add.setAttribute('aria-expanded', String(s.adding === true))
-  add.append(glyph('plus'), BROADCAST_TEXT.addSeal)
-  add.addEventListener('click', () => on.add())
-  seals.append(sum, add)
-  root.append(seals)
-  if (s.adding) root.append(sealRowEl(s.seals, s.desks ?? [], on.toggle))
+  const minus = s.reach?.minus.length ?? 0, plus = s.reach?.plus.length ?? 0
+  if (minus) row.append(chipEl({ key: 'minus', label: PACK_TEXT.minus(minus), className: 'ex', off: PACK_TEXT.giveBack(minus) }, () => on.box(), () => on.giveBack()))
+  if (plus) row.append(chipEl({ key: 'plus', label: PACK_TEXT.plus(plus), className: 'ex', off: PACK_TEXT.dropPlus }, () => on.box(), () => on.dropPlus()))
+  const n = s.reach?.ids.length
+  const sum = actButton('sum', `bc-sum${n === 0 ? ' none' : ''}`, PACK_TEXT.sum(n), () => on.box())
+  sum.title = PACK_TEXT.sumTitle
+  row.append(sum)
+  root.append(row)
 
   const kinds = el('div', 'bc-kinds')
   const kindGroup = el('span', 'bc-group')
@@ -111,6 +129,7 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   for (const k of ['question', 'quick', 'poll'] as const) {
     const b = button(`ch-btn bc-kind${k === shown ? ' on' : ''}`, BROADCAST_TEXT.kinds[k])
     b.dataset.kind = k
+    b.dataset.act = `kind:${k}`
     b.setAttribute('role', 'radio')
     b.setAttribute('aria-checked', String(k === shown))
     b.addEventListener('click', () => on.kind(k))
@@ -122,6 +141,7 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   for (const m of ['closed', 'open'] as const) {
     const b = button(`ch-btn bc-mode${m === s.mode ? ' on' : ''}`)
     b.dataset.mode = m
+    b.dataset.act = `mode:${m}`
     b.setAttribute('role', 'radio')
     b.setAttribute('aria-checked', String(m === s.mode))
     b.append(glyph(m === 'closed' ? 'bc-lock' : 'bc-eye'), BROADCAST_TEXT.modes[m] + (m === 'closed' ? BROADCAST_TEXT.modeDefault : ''))
@@ -152,24 +172,6 @@ export interface OwnerActs {
   box(row?: TallyRow): void
   mark(row: TallyRow): void
   close(): void
-}
-
-/** The "+ selo" row: "mesa" and a toggle chip per desk, then "estado" and a chip per state with its dot; pressed = a seal. */
-function sealRowEl(seals: readonly Seal[], desks: ReadonlyArray<{ id: string; name: string }>, toggle: (s: Seal) => void): HTMLElement {
-  const row = el('div', 'bc-seal-row')
-  const on = new Set(seals.map(sealKey))
-  const chip = (seal: Seal, text: string): HTMLButtonElement => {
-    const b = button('bc-fchip')
-    b.dataset.seal = sealKey(seal)
-    b.setAttribute('aria-pressed', String(on.has(sealKey(seal))))
-    if (seal.kind === 'state') { b.dataset.st = seal.state; b.append(el('span', 'bc-wdot')) }
-    b.append(text)
-    b.addEventListener('click', () => toggle(seal))
-    return b
-  }
-  if (desks.length) row.append(el('span', 'bc-lb', BROADCAST_TEXT.sealRow.desk), ...desks.map(d => chip({ kind: 'desk', id: d.id, name: d.name }, d.name)))
-  row.append(el('span', 'bc-lb', BROADCAST_TEXT.sealRow.state), ...WAVES.map(st => chip({ kind: 'state', state: st }, BROADCAST_TEXT.sealRow.states[st])))
-  return row
 }
 
 /** What the broadcast puts on the owner's message: the target's seals, kind and mode, n/m, "leram", the breakdown, the waves, the boxes. */

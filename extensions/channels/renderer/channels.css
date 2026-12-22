@@ -958,7 +958,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-hint { font-size: 11.5px; color: var(--fg-dim); border-left: 2px solid var(--accent); padding: 2px 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 0 5px 5px 0; }
 .bc-seal { display: inline-flex; align-items: center; height: 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--bg-2)); color: var(--fg); overflow: hidden; }
 .bc-seal.pack { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: color-mix(in srgb, var(--ok) 11%, var(--bg-2)); }
-.bc-seal[data-st] .bc-wdot { margin-left: 8px; }
+.bc-seal.ex { border-color: var(--fg-dim); border-style: dashed; background: none; }
 .bc-seal-b { height: 100%; padding: 0 4px 0 10px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .bc-seal-b:only-child { padding-right: 10px; }
 .bc-seal-b:hover { text-decoration: underline; }
@@ -966,6 +966,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-seal-x:hover { color: var(--fg); background: var(--bg-hover); }
 .bc-seal-x svg.ph { width: 11px; height: 11px; }
 .bc-sum { height: 22px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bc-sum.none { background: var(--bg-3); color: var(--fg); }
 .bc-add { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--border); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
 .bc-add:hover { color: var(--fg); }
 .bc-add svg.ph { width: 12px; height: 12px; }
@@ -975,6 +976,11 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-fchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); font: 11.5px var(--ui); cursor: pointer; }
 .bc-fchip:hover { background: var(--bg-hover); color: var(--fg); }
 .bc-fchip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--fg); font-weight: 600; }
+.bc-seals .bc-fchip { font-size: 12px; color: var(--fg); }
+.bc-fchip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bc-on { display: inline-grid; place-items: center; width: 11px; height: 11px; }
+.bc-on svg.ph { width: 11px; height: 11px; color: var(--accent); }
+.bc-rule { width: 1px; height: 16px; margin: 0 3px; background: var(--border); }
 .bc-wdot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc, var(--fg-dim)); flex: none; }
 [data-st="live"] > .bc-wdot, .bc-wv[data-w="live"] { --wc: var(--bc-vivo); }
 [data-st="suspended"] > .bc-wdot, .bc-wv[data-w="suspended"] { --wc: var(--bc-susp); }
@@ -993,9 +999,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-lbl { font-size: 13px; color: var(--fg); }
 .bc-read .bc-lbl { font-size: 12.5px; }
 .bc-brk { font-size: 11.5px; color: var(--fg-dim); }
-.bc-waves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bc-waves { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .bc-wv { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
-.bc-wv.idle { opacity: .5; }
 .bc-wh { display: flex; align-items: center; gap: 5px; }
 .bc-wh b { color: var(--fg); font-weight: 600; }
 .bc-wn { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--fg); }
