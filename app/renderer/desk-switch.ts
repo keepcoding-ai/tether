@@ -288,7 +288,7 @@ export class DeskSwitch {
     return this.awake.map(d => {
       const m = this.mark(d.id)
       const a: DeskAttention = typeof m === 'object' ? m.attention : { done: 0, waiting: 0 }
-      return { id: d.id, name: d.name, color: d.color, active: d.id === this.active, done: a.done, waiting: a.waiting, busy: m === 'busy' || (typeof m === 'object' && m.busy === true), lines: a.lines ?? [], ...(typeof m === 'object' && m.routedHue !== undefined ? { routedHue: m.routedHue } : {}) }
+      return { id: d.id, name: d.name, color: d.color, active: d.id === this.active, ...(d.default ? { isDefault: true } : {}), done: a.done, waiting: a.waiting, busy: m === 'busy' || (typeof m === 'object' && m.busy === true), lines: a.lines ?? [], ...(typeof m === 'object' && m.routedHue !== undefined ? { routedHue: m.routedHue } : {}) }
     })
   }
 
@@ -440,6 +440,11 @@ export class DeskSwitch {
     seg.style.setProperty('--seg-text', t.text)
     const name = document.createElement('span'); name.className = 'seg-name'; name.textContent = d.name
     seg.append(name)
+    if (d.default) {
+      const star = icon('star-fill')
+      star.classList.add('desk-default')
+      seg.append(star)
+    }
     const seals = deskSeals.of(d.id)
     const state = v.done + v.waiting > 0 ? undefined : v.busy ? 'busy' as const : 'idle' as const
     for (const p of seals) seg.append(p.seal.agent ? this.ownerGlyph(p, d, state, measuring) : this.sealGlyph(p, d.id, measuring))
@@ -467,12 +472,12 @@ export class DeskSwitch {
     seg.setAttribute('role', 'tab')
     seg.setAttribute('aria-selected', String(active))
     seg.tabIndex = active ? 0 : -1
-    seg.setAttribute('aria-label', `${d.name}${total === 0 ? '' : `, ${total} com atenção`}`)
+    seg.setAttribute('aria-label', `${d.name}${d.default ? ', mesa padrão' : ''}${total === 0 ? '' : `, ${total} com atenção`}`)
     const go = index < 9 ? ` (${hint})` : ''
     const what = total === 0 ? (v.busy ? '\nEm andamento' : '') : `${att.lines.map(l => `\n${l}`).join('')}\n${[att.waiting ? `${att.waiting} esperando você` : '', att.done ? `${att.done} terminou` : ''].filter(Boolean).join(', ')}`
     const sealLines = seals.map(p => p.seal.tooltip).filter(Boolean).map(l => `\n${l}`).join('')
     const routedLine = v.routedHue !== undefined ? '\nTem guia esperando um agente' : ''
-    seg.title = `${d.name}${go}${what}${routedLine}${sealLines}\nDuplo clique renomeia; clique direito: mais opções. Arraste para reordenar.`
+    seg.title = `${d.name}${d.default ? ' · padrão' : ''}${go}${what}${routedLine}${sealLines}\nDuplo clique renomeia; clique direito: mais opções. Arraste para reordenar.`
     seg.addEventListener('mousedown', ev => { if (ev.button === 0 && !(ev.target as Element).closest('input')) ev.preventDefault() })
     seg.addEventListener('click', () => { if (this.swallowClick) return; this.host.switchTo(d.id) })
     seg.addEventListener('dblclick', ev => { ev.preventDefault(); if (this.swallowClick) return; this.startRename(d.id) })

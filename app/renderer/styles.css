@@ -144,6 +144,7 @@ body { display: flex; flex-direction: column; }
 /* A pane's tab dragged over a desk of the strip: dropping it there opens "Mover…" with that desk (desk-switch.ts). */
 .seg.pane-drop { box-shadow: inset 0 0 0 2px var(--seg-text, var(--accent)); background: color-mix(in srgb, var(--seg-fill, var(--accent)) 30%, transparent); }
 .seg .seg-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.seg .desk-default { width: 10px; height: 10px; flex: none; opacity: .75; }
 .seg .desk-rename { width: 120px; font: inherit; font-weight: 500; color: var(--fg); background: var(--bg-2); border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; outline: none; }
 .cnt { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; background: var(--x-alert); color: var(--x-alert-foreground); box-shadow: 0 0 0 2px var(--desk-bg); }
 .cnt[hidden] { display: none; }

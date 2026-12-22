@@ -1986,6 +1986,8 @@ function deskMenuEntries(id: string, at: () => { x: number; y: number }, opts?: 
   const items: MenuItem[] = [
     { id: 'desk.rename', icon: 'pencil-simple', label: 'Renomear', run: () => strip.startRename(id) },
     { id: 'desk.color', icon: 'palette', label: 'Cor…', run: () => { const p = at(); strip.pickColor(id, info?.color ?? 'blue', p.x, p.y) } },
+    // The default desk takes what the person's links open (person-desk-rules.ts linkDesk); never an agent's desk.
+    ...(info && !agent ? [{ id: 'desk.default', icon: info.default ? 'star-fill' as const : 'star' as const, label: 'Mesa padrão', tip: 'Os links que você abre nascem nesta mesa', checked: info.default === true, run: () => desks.setDefault(id, !info.default) }] : []),
     { id: 'desk.new-before', icon: 'arrow-line-left', label: 'Nova mesa antes', run: () => { createBlankDesk('before', id, stay) } },
     { id: 'desk.new', icon: 'arrow-line-right', label: 'Nova mesa depois', run: () => { createBlankDesk('after', id, stay) } },
   ]
