@@ -127,6 +127,7 @@ const api: TetherApi = {
   settingsOpen: () => ipcRenderer.invoke('settings:open'),
   attentionGet: () => ipcRenderer.invoke('attention:get'),
   perfGet: since => ipcRenderer.invoke('perf:get', since),
+  perfHistory: hours => ipcRenderer.invoke('perf:history', hours),
   perfReport: report => ipcRenderer.send('perf:renderer', report),
   attentionSeen: (slotId?: string) => ipcRenderer.send('attention:seen', slotId),
   attentionMute: choice => ipcRenderer.send('attention:mute', choice),

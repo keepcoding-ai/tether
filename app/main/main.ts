@@ -48,6 +48,7 @@ import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
 import { startPriorityKeeper } from './priority.ts'
 import { startAppMemLog } from './mem-log.ts'
+import { registerPerfHistory } from './perf-history.ts'
 import { normalizeUi, type UiSettings } from '../shared/ui-settings.ts'
 import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExtensionsSettings } from '../shared/vscode-configuration-registry.ts'
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
@@ -1267,6 +1268,7 @@ function createMenu(): void {
 
 ipcMain.handle('tether:request', (_e, body: RequestBody) => panelRouter.request(body))
 registerPerf(ipcMain, request, probe, () => win?.webContents)
+registerPerfHistory(ipcMain, home)
 app.on('will-quit', stopPerf)
 app.on('will-quit', () => panelLink.stop())
 // Last chance for the disk work still in flight (the log, a settings or layout write queued while the windows closed): quit is held
