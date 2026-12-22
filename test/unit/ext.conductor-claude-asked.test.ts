@@ -155,3 +155,52 @@ describe('the answer to the questions', () => {
     assert.equal(existsSync(join(slotsDir(home), `${id}.ask.abc.answer.json`)), false)
   })
 })
+
+describe('the plan', () => {
+  const plan = (askId: string, text: string, ts = '2026-12-22T10:00:00.000Z', pid = process.pid): void =>
+    writeFileSync(slotAskPath(home, id, askId), JSON.stringify({ id: askId, ts, pid, sessionId: 's', plan: text }))
+  const card = async (screen: string, kind?: string) => { const s = await claudeConductor.detect!(context(screen, kind)); assert.ok('card' in s); return s.card }
+  const PT = ['Sim, e seguir no automático', 'Sim, e aprovar cada edição', 'Dizer o que mudar']
+  const refused = (code: string) => (e: { code?: string }) => e.code === code
+
+  test('said in Portuguese with the newest live plan of the hook, the screen\'s ids, and the option that asks for changes', async () => {
+    plan('old', 'velho', '2026-12-22T09:00:00.000Z')
+    plan('new', '# Plano')
+    plan('dead', 'morto', '2026-12-22T11:00:00.000Z', DEAD_PID)
+    for (const screen of ['s26-plano', 's54-plano-guia-nomeada', 's55-plano-opcao-3', 's56-plano-texto-digitado']) {
+      const c = await card(screen)
+      assert.deepEqual([c.said?.title, c.said?.text, c.ask], ['O plano está pronto: aprova?', '# Plano', { id: 'new', questions: [], changes: '3' }], screen)
+      assert.deepEqual(c.said!.options.map((o) => o.id), c.options.map((o) => o.id))
+      assert.deepEqual(c.said!.options.map((o) => o.label), screen === 's56-plano-texto-digitado' ? [...PT.slice(0, 2), 'use a palavra ola'] : PT)
+    }
+  })
+
+  test('with no hook the screen\'s text stays and nothing is asked; a permission has no plan', async () => {
+    const c = await card('s26-plano')
+    assert.deepEqual([c.said?.text, c.ask], [c.text, undefined])
+    plan('new', 'p')
+    assert.equal((await card('s02-bash-permissao')).said, undefined)
+    assert.equal((await card('s26-plano', 'openclaude')).ask, undefined)
+  })
+
+  test('the change asked goes to the hook, trimmed; another shape, an old plan or another screen is refused', async () => {
+    plan('new', 'p')
+    const file = slotAskAnswerPath(home, id, 'new')
+    let written = ''
+    const hook = setInterval(() => {
+      if (!existsSync(file)) return
+      written = readFileSync(file, 'utf8')
+      clearInterval(hook)
+      void rm(file).then(() => rm(slotAskPath(home, id, 'new')))
+    }, 10)
+    try {
+      for (const list of [[{ choices: [0] }], [{ choices: [], text: '  ' }], [{ choices: [], text: 'a\tb' }], [{ choices: [], text: 'x'.repeat(2001) }], []]) {
+        await assert.rejects(claudeConductor.reply!(context('s54-plano-guia-nomeada'), 'new', list), refused('bad-request'))
+      }
+      await assert.rejects(claudeConductor.reply!(context('s54-plano-guia-nomeada'), 'old', [{ choices: [], text: 'x' }]), refused('changed'))
+      await assert.rejects(claudeConductor.reply!(context('s02-bash-permissao'), 'new', [{ choices: [], text: 'x' }]), refused('changed'))
+      assert.deepEqual(await claudeConductor.reply!(context('s54-plano-guia-nomeada'), 'new', [{ choices: [], text: ' use ola\r\ne só ' }]), { value: undefined, proven: true })
+    } finally { clearInterval(hook) }
+    assert.deepEqual(JSON.parse(written), { changes: 'use ola\ne só' })
+  })
+})

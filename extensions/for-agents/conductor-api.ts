@@ -62,7 +62,8 @@ export interface DetectedCard {
 }
 
 export interface AskedQuestion { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }
-export interface AskedForm { id: string; questions: AskedQuestion[] }
+/** `changes`: a plan and no questions; the id of the card's option that asks for changes, answered with one `text` (no choices). */
+export interface AskedForm { id: string; questions: AskedQuestion[]; changes?: string }
 /** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
 export interface AskedAnswer { choices: number[]; text?: string }
 

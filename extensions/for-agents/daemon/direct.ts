@@ -18,7 +18,7 @@
 //                                               `no-id` without one, `busy` while the last answer is still on its way
 //   direct.keys   { slot, id, key | text }   -> { ok: true } | { ok: false, reason }   the app only: one key (VIEW_KEYS or a digit) or
 //                                               a short text of one line for a question answered with keys; same refusals
-//   direct.reply  { slot, ask, answers }     -> { ok: true } | { ok: false, reason }   the app only: every question of `card.ask`
+//   direct.reply  { slot, ask, answers }     -> { ok: true } | { ok: false, reason }   the app only: the plan's change, or every question of `card.ask`
 //                                               answered at once (`{ choices, text? }` each); nothing is typed, so her typing in the
 //                                               pane does not refuse it. `changed`, `bad-request`, `unsent` or `busy`
 //   direct.interrupt { slot }                -> PersonInterrupted (interrupt-act.ts)  the app only: the agent's turn stops (Esc),

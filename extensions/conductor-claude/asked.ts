@@ -1,8 +1,11 @@
 // The questions of Claude Code's AskUserQuestion, as its hook reported them (src/report/claude-hook.mjs `Ask`), and the
 // answer to them. The SCREEN says whether the form is open; the hook's file only brings the data and takes the answer, so
 // with no file the screen's card stays as it is. Only `claude` panes: no other agent's hook waits.
+// The plan of ExitPlanMode goes the same way (`plan` in the file in place of `questions`): the transcript's input of that tool
+// may be empty or an older version, the hook's is the one asked about. Its only answer from here is a request for changes.
 import { pidExists } from '../../src/core/liveness.ts'
 import { slotAskAnswerPath, slotAskPath, slotsDir } from '../../src/core/paths.ts'
+import { changesOption, isPlan } from './said.ts'
 import { ConductError, type AskedAnswer, type AskedForm, type AskedQuestion, type ConductorContext, type Detected } from '../for-agents/conductor-api.ts'
 
 /** `waitMs`: how long the file may lag behind the screen; `takenMs`: how long the hook has to take an answer. */
@@ -33,23 +36,31 @@ function questionOf(v: unknown): AskedQuestion | undefined {
   return { question: q.question, header: typeof q.header === 'string' ? q.header : '', options, multiSelect: q.multiSelect === true }
 }
 
-/** The form of this pane's hooks that the screen shows: only of a live hook; with several, the one with the screen's tabs. */
-async function liveAsk(ctx: ConductorContext, tabs: readonly string[]): Promise<AskedForm | undefined> {
+/** The files of this pane's live hooks, with their ids. */
+async function liveFiles(ctx: ConductorContext): Promise<{ id: string; ts: string; questions?: unknown; plan?: unknown }[]> {
   const prefix = `${ctx.target.paneId}.ask.`
   const names = (await ctx.io.readdir(slotsDir(ctx.home))).map((e) => e.name).filter((n) => n.startsWith(prefix) && /^[a-z0-9]+\.json$/.test(n.slice(prefix.length)))
-  const live: (AskedForm & { ts: string })[] = []
+  const live: { id: string; ts: string; questions?: unknown; plan?: unknown }[] = []
   for (const name of names) {
     const id = name.slice(prefix.length, -'.json'.length)
     const raw = await ctx.io.tryReadText(slotAskPath(ctx.home, ctx.target.paneId, id))
     if (!raw) continue
     try {
-      const f = JSON.parse(raw) as { pid?: unknown; ts?: unknown; questions?: unknown }
-      if (typeof f.pid !== 'number' || !pidExists(f.pid) || !Array.isArray(f.questions)) continue
-      const questions = f.questions.map(questionOf)
-      if (questions.length === 0 || questions.includes(undefined)) continue
-      live.push({ id, ts: String(f.ts ?? ''), questions: questions as AskedQuestion[] })
-    } catch { /* not a form of the hook's */ }
+      const f = JSON.parse(raw) as { pid?: unknown; ts?: unknown; questions?: unknown; plan?: unknown }
+      if (typeof f.pid !== 'number' || !pidExists(f.pid)) continue
+      live.push({ id, ts: String(f.ts ?? ''), questions: f.questions, plan: f.plan })
+    } catch { /* not a file of the hook's */ }
   }
+  return live
+}
+
+/** The form of this pane's hooks that the screen shows: only of a live hook; with several, the one with the screen's tabs. */
+async function liveAsk(ctx: ConductorContext, tabs: readonly string[]): Promise<AskedForm | undefined> {
+  const live = (await liveFiles(ctx)).flatMap((f) => {
+    if (!Array.isArray(f.questions)) return []
+    const questions = f.questions.map(questionOf)
+    return questions.length === 0 || questions.includes(undefined) ? [] : [{ id: f.id, ts: f.ts, questions: questions as AskedQuestion[] }]
+  })
   const matching = live.length === 1 ? live : live.filter((a) => a.questions.map((q) => q.header.trim()).join('\n') === tabs.join('\n'))
   const found = matching.sort((a, b) => b.ts.localeCompare(a.ts))[0]
   return found && { id: found.id, questions: found.questions }
@@ -57,6 +68,46 @@ async function liveAsk(ctx: ConductorContext, tabs: readonly string[]): Promise<
 
 const tryLiveAsk = async (ctx: ConductorContext, tabs: readonly string[]): Promise<AskedForm | undefined> => {
   try { return await liveAsk(ctx, tabs) } catch { return undefined }
+}
+
+export interface LivePlan { id: string; plan: string }
+
+/** The newest plan of a live hook of this pane. */
+async function livePlan(ctx: ConductorContext): Promise<LivePlan | undefined> {
+  try {
+    const plans = (await liveFiles(ctx)).flatMap((f) => (typeof f.plan === 'string' && f.plan ? [{ id: f.id, ts: f.ts, plan: f.plan }] : []))
+    const found = plans.sort((a, b) => b.ts.localeCompare(a.ts))[0]
+    return found && { id: found.id, plan: found.plan }
+  } catch { return undefined }
+}
+
+/** The plan's card each pane already waited for, as `waited` below does for the forms. */
+const waitedPlan = new Map<string, string>()
+
+/** The plan the hook holds for the card read from the screen; undefined when it is not the plan's or no hook waits on it. */
+export async function askedPlanOf(ctx: ConductorContext, seen: Detected | undefined): Promise<LivePlan | undefined> {
+  const pane = ctx.target.paneId
+  if (ctx.target.slot?.kind !== 'claude') return undefined
+  if (!seen || !('card' in seen) || !isPlan(seen.card)) { waitedPlan.delete(pane); return undefined }
+  let found = await livePlan(ctx)
+  const key = seen.card.text
+  if (found || waitedPlan.get(pane) === key) return found
+  waitedPlan.set(pane, key)
+  for (const end = Date.now() + ASK_TIMING.waitMs; !found && Date.now() < end;) {
+    await sleep(ASK_TIMING.pollMs)
+    found = await livePlan(ctx)
+  }
+  return found
+}
+
+/** The hook's `changes`: the one text of the request, within the caps. */
+export function changesFor(answers: readonly AskedAnswer[]): string {
+  const [one] = answers
+  const text = (one?.text ?? '').replace(/\r\n?/g, '\n').trim()
+  if (answers.length !== 1 || one!.choices.length !== 0 || !text || text.length > ASK_TEXT_MAX || CONTROLS.test(text)) {
+    throw new ConductError('bad-request', 'o que mudar no plano: um texto de até 2000 caracteres, sem caracteres de controle')
+  }
+  return text
 }
 
 /** The form each pane already waited for, so that a form with no file delays one reading only. */
@@ -99,12 +150,16 @@ export function answersFor(form: AskedForm, answers: readonly AskedAnswer[]): Re
  * and `unsent`. Nothing is typed in the terminal, and nothing of the answer is logged.
  */
 export async function replyToAsk(ctx: ConductorContext, seen: Detected | undefined, askId: string, answers: readonly AskedAnswer[]): Promise<void> {
+  const claude = ctx.target.slot?.kind === 'claude'
+  const onPlan = seen !== undefined && 'card' in seen && isPlan(seen.card) && changesOption(seen.card) !== undefined
   const tabs = askTabs(seen)
-  const form = tabs && ctx.target.slot?.kind === 'claude' ? await tryLiveAsk(ctx, tabs) : undefined
-  if (!form || form.id !== askId) throw new ConductError('changed', 'essas perguntas não estão mais abertas; nada foi enviado')
+  const form = claude && tabs ? await tryLiveAsk(ctx, tabs) : undefined
+  const open = claude && onPlan ? await livePlan(ctx) : form
+  if (!open || open.id !== askId) throw new ConductError('changed', 'esse pedido não está mais aberto; nada foi enviado')
+  const body = form ? { answers: answersFor(form, answers) } : { changes: changesFor(answers) }
   const answer = slotAskAnswerPath(ctx.home, ctx.target.paneId, askId)
   const asked = slotAskPath(ctx.home, ctx.target.paneId, askId)
-  await ctx.io.writeTextAtomic(answer, JSON.stringify({ answers: answersFor(form, answers) }))
+  await ctx.io.writeTextAtomic(answer, JSON.stringify(body))
   const end = Date.now() + ASK_TIMING.takenMs
   while (await ctx.io.exists(asked) && Date.now() < end) await sleep(ASK_TIMING.pollMs)
   // The hook removes the answer before the question: an answer still here was not taken.

@@ -8,9 +8,9 @@ import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type AskedAnswer, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { askedOf, replyToAsk } from './asked.ts'
+import { askedOf, askedPlanOf, replyToAsk } from './asked.ts'
 import { claudeControls, currentModel } from './controls.ts'
-import { isSwitchModel, saidOf } from './said.ts'
+import { changesOption, isPlan, isSwitchModel, planSaid, saidOf } from './said.ts'
 import { displayWidth, echoGap, hasAll, panelOf, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
@@ -380,7 +380,7 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     return fromSubmit(await submitLine(ctx, line))
   },
 
-  /** The answers of the chat to AskUserQuestion, handed to the hook that waits (asked.ts): nothing is typed. */
+  /** The answers of the chat to AskUserQuestion, or its request for changes to a plan, handed to the hook that waits (asked.ts): nothing is typed. */
   async reply(ctx: ConductorContext, askId: string, answers: readonly AskedAnswer[]): Promise<Proven<void>> {
     const seen = await seeScreen(ctx)
     await replyToAsk(ctx, hasCard(seen) ? asDetected(seen) : undefined, askId, answers)
@@ -389,9 +389,12 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
 
   async detect(ctx: ConductorContext): Promise<Detected> {
     const seen = await seeScreen(ctx)
-    const ask = await askedOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
+    const asked = await askedOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
+    const plan = await askedPlanOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
     if (hasCard(seen)) {
-      const said = isSwitchModel(seen.card) ? saidOf(seen.card, await currentModel(ctx)) : undefined
+      const changes = plan && changesOption(seen.card)
+      const ask = asked ?? (plan && changes ? { id: plan.id, questions: [], changes } : undefined)
+      const said = isPlan(seen.card) ? planSaid(seen.card, plan?.plan) : isSwitchModel(seen.card) ? saidOf(seen.card, await currentModel(ctx)) : undefined
       return { state: seen.kind, card: said || ask ? { ...seen.card, ...(said ? { said } : {}), ...(ask ? { ask } : {}) } : seen.card }
     }
     // An interrupted agent is stopped: for the owner that is idle.
