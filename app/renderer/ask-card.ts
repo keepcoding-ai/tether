@@ -2,14 +2,15 @@
 // stack; several open make a carousel ‹ n/m › (app/shared/ask-rules.ts has the order, the clock and the outcomes). A notice
 // carries its time as a ring and goes away on its own; a question waits, with its options, its buttons and "Recusar".
 // "Ampliar" opens the same item in a box with its details and the advanced options that exist only there; "Reduzir"
-// brings the card back. Styles in ask-card.css. It costs nothing at rest: no element and no timer while nothing is open,
+// brings the card back. Only that box also takes the person's own text: a quiet line under the options that turns into a
+// textarea on a click (`replied`). Styles in ask-card.css. It costs nothing at rest: no element and no timer while nothing is open,
 // and one timer only while a card is in view and has a number that changes.
 import { identityView, type IdentityInput } from './agent-identity.ts'
 import { hueOf } from './agent-hue.ts'
 import { icon } from './icons.ts'
 import { createSelect } from './select-button.ts'
 import {
-  addItem, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, spentFraction,
+  addItem, ASK_REPLY_MAX, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, replyTextOf, spentFraction,
   stepCarousel, tick, visibleEntry, visibleIndex,
   type AskAnswer, type AskEntry, type AskField, type AskItem, type AskOutcomeKind, type AskState, type AskValues,
 } from '../shared/ask-rules.ts'
@@ -35,8 +36,8 @@ export interface AskCarousel {
   snapshot(): { visible: AskItem | undefined; label: string | undefined; ids: string[] }
 }
 
-/** What the person picked on an item still open (its option, its advanced values). */
-interface Pick { optionId: string | undefined; values: AskValues }
+/** What the person picked on an item still open (its option, its advanced values) and wrote to its agent (`writing`: the box is open). */
+interface Pick { optionId: string | undefined; values: AskValues; writing: boolean; text: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -133,7 +134,7 @@ export function createAskCarousel(): AskCarousel {
   const pickOf = (item: AskItem): Pick => {
     let p = picks.get(item.id)
     if (!p) {
-      p = { optionId: initialOption(item), values: {} }
+      p = { optionId: initialOption(item), values: {}, writing: false, text: '' }
       for (const f of item.advanced?.options ?? []) p.values[f.id] = f.value
       picks.set(item.id, p)
     }
@@ -142,7 +143,7 @@ export function createAskCarousel(): AskCarousel {
 
   const finish = (item: AskItem, outcome: AskOutcomeKind, actionId?: string, optionId?: string): void => {
     const p = pickOf(item)
-    const answer = outcomeOf(item, outcome, { actionId, optionId: optionId ?? p.optionId, values: p.values })
+    const answer = outcomeOf(item, outcome, { actionId, optionId: optionId ?? p.optionId, values: p.values, text: p.text })
     if (!answer) return
     change(() => { state = removeItem(state, item.id); forget(item.id) })
     emit(answer)
@@ -295,6 +296,45 @@ export function createAskCarousel(): AskCarousel {
     return row
   }
 
+  /** The person's own words to the agent: a line until she clicks it, then the box. Leaving by Esc keeps the draft; "Cancelar" drops it. */
+  const replyView = (item: AskItem): HTMLElement => {
+    const p = pickOf(item)
+    if (!p.writing) {
+      const line = button('ask-say', '✎ Responder com outra coisa…')
+      line.addEventListener('click', () => {
+        change(() => { p.writing = true })
+        host?.querySelector<HTMLTextAreaElement>('.ask-reply textarea')?.focus()
+      })
+      return line
+    }
+    const box = el('div', 'ask-reply')
+    const input = el('textarea', '')
+    input.placeholder = 'Escreva ao agente…'
+    input.setAttribute('aria-label', 'Escreva ao agente')
+    input.maxLength = ASK_REPLY_MAX
+    input.value = p.text
+    const cancel = button('ask-action ask-reply-cancel', 'Cancelar')
+    const send = button('ask-action ask-pri ask-reply-send', 'Enviar ao agente')
+    const paint = (): void => { send.disabled = replyTextOf(p.text) === undefined }
+    const back = (): void => {
+      change(() => { p.writing = false })
+      host?.querySelector<HTMLElement>('.ask-say')?.focus()
+    }
+    input.addEventListener('input', () => { p.text = input.value; paint() })
+    input.addEventListener('keydown', e => {
+      if (e.isComposing) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back() }
+      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); finish(item, 'replied') }
+    })
+    cancel.addEventListener('click', () => { p.text = ''; back() })
+    send.addEventListener('click', () => finish(item, 'replied'))
+    paint()
+    const bar = el('div', 'ask-reply-bar')
+    bar.append(el('span', 'ask-reply-hint', 'Enter envia · Esc volta à linha'), cancel, send)
+    box.append(input, bar)
+    return box
+  }
+
   const card = (entry: AskEntry): HTMLElement => {
     const { item } = entry
     const c = el('div', `ask-card ask-${item.kind}`)
@@ -323,7 +363,7 @@ export function createAskCarousel(): AskCarousel {
     }
     if (item.advanced) {
       const more = button('ask-more', 'Ampliar')
-      more.addEventListener('click', () => change(() => { expanded = true }))
+      more.addEventListener('click', () => change(() => { expanded = true; pickOf(item).writing = false }))
       bar.append(more)
     }
     if (bar.childElementCount) c.append(bar)
@@ -359,7 +399,7 @@ export function createAskCarousel(): AskCarousel {
       const no = button('ask-ch ask-decline', '')
       no.append(el('b', '', 'Recusar'), el('span', '', 'Nada acontece; o agente recebe a recusa.'))
       no.addEventListener('click', () => finish(item, 'declined'))
-      d.append(no)
+      d.append(no, replyView(item))
     }
     scrim.append(d)
     return scrim
@@ -371,6 +411,10 @@ export function createAskCarousel(): AskCarousel {
     if (!v) { host?.remove(); hover = false; focus = false; return }
     const h = ensureHost()
     const hadFocus = h.contains(document.activeElement)
+    // Another item arriving redraws the card: who is writing to the agent keeps the focus and the caret.
+    const typing = document.activeElement?.matches('.ask-reply textarea') ? document.activeElement as HTMLTextAreaElement : undefined
+    const typingIn = typing?.closest<HTMLElement>('.ask-dlg')?.dataset['id']
+    const caret = typing ? [typing.selectionStart, typing.selectionEnd] as const : undefined
     const box = expanded ? dialog(v) : card(v)
     const agent = v.item.agent
     box.style.setProperty('--ask-hue', agent ? String(agent.identity.hue ?? hueOf(agent.identity.seed)) : '')
@@ -378,6 +422,11 @@ export function createAskCarousel(): AskCarousel {
     h.replaceChildren(box)
     if (!h.isConnected) document.body.append(h)
     paintClock()
+    if (caret && typingIn === v.item.id) {
+      const again = box.querySelector<HTMLTextAreaElement>('.ask-reply textarea')
+      again?.focus()
+      again?.setSelectionRange(caret[0], caret[1])
+    }
     if (hadFocus && !h.contains(document.activeElement)) setFocus(false)
   }
 
