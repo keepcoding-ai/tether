@@ -955,6 +955,12 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-group { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .bc-kind.on, .bc-mode.on { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); font-weight: 600; }
 .bc-mode svg.ph { width: 12px; height: 12px; margin-right: 3px; }
+.bc-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px; border-radius: 6px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--fg-dim) 12%, transparent); }
+.bc-warn svg.ph { width: 14px; height: 14px; }
+.bc-warn.amber { background: color-mix(in srgb, var(--warn) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
+.bc-warn.amber > svg.ph { color: var(--warn); }
+.bc-warn-b { padding: 1px 8px; border: 1px solid var(--fg-dim); border-radius: 5px; background: none; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
+.bc-warn-b:hover { background: var(--bg-hover); }
 .bc-hint { font-size: 11.5px; color: var(--fg-dim); border-left: 2px solid var(--accent); padding: 2px 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 0 5px 5px 0; }
 .bc-seal { display: inline-flex; align-items: center; height: 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--bg-2)); color: var(--fg); overflow: hidden; }
 .bc-seal.pack { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: color-mix(in srgb, var(--ok) 11%, var(--bg-2)); }

@@ -4,7 +4,7 @@
 // to the owner's row. No daemon: the pane gives the data and the gestures; every builder makes a fresh element, painted in place.
 import { glyph, type GlyphName } from './glyphs.ts'
 import {
-  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_SEAL, STATE_WORDS, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type QuickRow, type Reach, type TallyRow,
+  BROADCAST_TEXT, DOT_TEXT, PACK_TEXT, packKey, packOn, roundLabel, STATE_SEAL, STATE_WORDS, warningsOf, WAVES, type IdentityDot, type OwnerView, type Pack, type Packs, type PackWarning, type QuickRow, type Reach, type TallyRow,
 } from './broadcast-rules.ts'
 
 export type BroadcastKind = 'question' | 'quick' | 'poll'
@@ -51,6 +51,8 @@ export interface TargetRowActs {
   /** Opens the box, on a pack when given. */
   box(pack?: Pack): void
   toggle(pack: Pack): void
+  /** The gesture of a warning line. */
+  warned(act: NonNullable<PackWarning['action']>['act']): void
   giveBack(): void
   dropPlus(): void
   kind(k: BroadcastKind): void
@@ -92,6 +94,18 @@ function chipEl(o: { key: string; label: string; className?: string; off: string
   return chip
 }
 
+/** The lines under the packs: nobody receives, the hibernated that will be woken, the ones left out; each with its gesture. */
+export function warningEls(reach: Reach, run: TargetRowActs['warned']): HTMLElement[] {
+  return warningsOf(reach).map(w => {
+    const line = el('div', `bc-warn${w.kind === 'leftOut' ? '' : ' amber'}`)
+    line.dataset.w = w.kind
+    line.append(glyph(w.kind === 'nobody' ? 'warning' : 'bc-moon'), el('span', '', w.text))
+    const action = w.action
+    if (action) line.append(actButton(action.act, 'bc-warn-b', action.label, () => run(action.act)))
+    return line
+  })
+}
+
 /** The target row over the box: "para" [states] | [groups] [menos N] [mais N] [N vão receber], then the type and the mode, then what they mean. */
 export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   const root = el('div', 'bc-target')
@@ -120,6 +134,7 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   sum.title = PACK_TEXT.sumTitle
   row.append(sum)
   root.append(row)
+  if (s.reach) root.append(...warningEls(s.reach, on.warned))
 
   const kinds = el('div', 'bc-kinds')
   const kindGroup = el('span', 'bc-group')

@@ -26,7 +26,7 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  agentsCount, channelLabel, dropPlus, freshPacks, giveBack as giveBackAll, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
+  agentsCount, channelLabel, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
   tallyRows, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundPack, type TallyRow,
 } from './broadcast-rules.ts'
 import { ownerExtrasEl, quickListEl, refocusTarget, targetFocus, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
@@ -3655,6 +3655,7 @@ export function createChannelViews(host: ChannelHost) {
       const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
         box: pack => void this.openTargetBox(undefined, pack?.kind === 'round' ? packKey(pack) : undefined),
         toggle: pack => this.setPacks(togglePack(this.bcPacks, pack)),
+        warned: act => { if (reach) this.setPacks(act === 'dropAsleep' ? dropAsleep(this.bcPacks, reach) : includeAsleep(this.bcPacks)) },
         giveBack: () => this.setPacks(giveBackAll(this.bcPacks)),
         dropPlus: () => this.setPacks(dropPlus(this.bcPacks)),
         kind: k => {
