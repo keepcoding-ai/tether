@@ -14,6 +14,8 @@ export interface LinkOrigin {
   baseDir?: string
   /** Open a file or a note beside the reference pane instead of in it ("Abrir ao lado"). */
   side?: boolean
+  /** The menu row followed names this desk ("Abrir em guia" under "Nesta mesa"): the default desk does not take it. */
+  thisDesk?: boolean
   /** Older form of `how: 'peek'`, kept for the surfaces that still pass it. */
   peek?: boolean
   /**

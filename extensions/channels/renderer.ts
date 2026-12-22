@@ -41,7 +41,7 @@ export function activate(ui: TetherUi): Disposable[] {
       // New with a desk (an agent's link): born there, behind.
       const exists = ui.panes.find(channelPaneId(c.id)) !== undefined
       if (exists && opts?.quiet) return 'revealed'
-      if (!exists && opts?.deskId) return panes.openOn(c.id, opts.deskId, c.name) ? 'born' : 'none'
+      if (!exists && opts?.deskId) return panes.openOn(c.id, opts.deskId, c.name, opts.front) ? 'born' : 'none'
       panes.open(c.id, c.name)
       return exists ? 'revealed' : 'born'
     },

@@ -16,6 +16,8 @@ export interface OpenFileOptions {
   reference?: string
   /** Born in this desk, behind (an agent's link): the visible desk and the keyboard stay. The editor of an open file ignores it. */
   deskId?: string
+  /** With `deskId`: born as that desk's tab in front (the person's link to the default desk). */
+  front?: boolean
   /** An agent's quiet open: the tab is born without taking the keyboard (in a pad, where there is no desk to be born behind in). An open one is left alone. */
   quiet?: boolean
   /** A web page opens as its source in the editor instead of its preview ("Ver código"). */
