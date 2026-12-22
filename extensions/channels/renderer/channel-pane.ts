@@ -76,7 +76,7 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
@@ -439,6 +439,7 @@ export function createChannelViews(host: ChannelHost) {
       card: () => host.pair?.card(this.channelId),
       answer: async (choice, id) => host.pair?.answer(this.channelId, choice, id),
       keys: () => host.pair?.keys?.(this.channelId),
+      reply: () => host.pair?.reply?.(this.channelId),
       alert: text => this.composer.alert(text),
     })
     /** The conversation was last drawn degraded (host.pair). */
@@ -1290,7 +1291,7 @@ export function createChannelViews(host: ChannelHost) {
       if (pin) { this.heardPin(pin.seq, pin.type === 'pin'); return }
       // Her own speech always takes her to the end and clears the count.
       if ((ev.line.kind === 'message' || ev.line.kind === 'poll') && isMine(ev.line) && !this.find.isFiltering()) { this.stick = true; this.unread = 0; this.farUp = false; this.gliding = false }
-      if (!this.stick) this.unread++
+      if (!this.stick && !(ev.line as ViewLine).covered) this.unread++
       // Reading the end past the bound: the oldest go, and the list is drawn whole (once per HOLD_STEP lines).
       const trimmed = this.stick && !this.find.isFiltering() && this.trimHead()
       if (trimmed || !this.appendNewest()) this.paintMsgs()
@@ -1318,13 +1319,15 @@ export function createChannelViews(host: ChannelHost) {
 
     /** A held line came again with other content (it grew): only its row is built again, in place. */
     private heardGrown(line: Line): void {
+      // A line that was covered has no row to build again: the list is drawn with it in its place.
+      const uncovered = (this.timeline.lines.find(l => l.seq === line.seq) as ViewLine | undefined)?.covered === true
       const next = replaceLine(this.timeline, line)
       if (next === this.timeline) return
       this.timeline = next
       const seq = String(line.seq)
       const old = [...this.msgs.querySelectorAll<HTMLElement>('[data-seq]')].find(e => e.dataset.seq === seq && !e.classList.contains('ch-day'))
       const row = old ? this.rows().find(r => (r.kind === 'say' || r.kind === 'notice') && r.seq === line.seq) : undefined
-      if (!old || !row || this.find.isFiltering()) { if (!old) return; this.paintMsgs() } else {
+      if (!old || !row || this.find.isFiltering()) { if (!old && !uncovered) return; this.paintMsgs() } else {
         const fresh = this.rowEl(row)
         old.replaceWith(fresh)
         this.contentRo?.observe(fresh)

@@ -4,8 +4,9 @@
 //   - The focus is never taken. It stays on its key while a screen is walked with keys; a question that takes the place of
 //     another never gets it on an option, and for a moment takes no click either: the click was for the one before.
 //   - The parts are kept and only what changed is drawn again, so a text being written in the field is not lost.
-// Its sheet is pair-card.css.
-import type { PairCard, PairKeys } from './pair.ts'
+// Its sheet is pair-card.css. The agent's questions that came as data (`ask`) are a form instead (pair-ask.ts).
+import { createAskForm, type AskForm } from './pair-ask.ts'
+import type { PairAnswer, PairCard, PairKeys } from './pair.ts'
 import { PAIR_CARD_TEXT as T } from './texts.ts'
 
 /** A question that took the place of another takes no click for this long. */
@@ -22,6 +23,8 @@ export interface PairCardDeps {
   answer(choice: string, id: string): Promise<string | undefined>
   /** Types a key or a text; undefined: the screen is only shown here. */
   keys(): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
+  /** Sends every answer of `card.ask`; undefined (or absent): the questions are drawn as the screen has them. */
+  reply?(): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
   /** The words of a refusal whose question is gone (the box's error line). */
   alert(text: string): void
   now?(): number
@@ -105,9 +108,16 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   let buttons = new Map<string, HTMLButtonElement>()
   let sending = false
   let swappedAt = Number.NEGATIVE_INFINITY
+  /** What is drawn now: the screen's question by its id, or the form by the id of its questions. */
+  let drawnKey: string | undefined
+  /** The last form made, with its drafts: kept while off screen, for the same questions coming back. */
+  let form: AskForm | undefined
   /** The refusal's words and the question that was there then: they go with it. */
   let refusal: { words: string; id: string } | undefined
   let disposed = false
+
+  const askOf = (card: PairCard): PairCard['ask'] => (card.ask && deps.reply?.() ? card.ask : undefined)
+  const keyOf = (card: PairCard): string => { const ask = askOf(card); return ask ? `ask:${ask.id}` : card.id }
 
   const act = async (send: (id: string) => Promise<string | undefined>, done?: () => void): Promise<void> => {
     const card = drawn
@@ -122,7 +132,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     element.classList.remove('busy')
     if (disposed) return
     const there = deps.card()
-    refusal = words && there ? { words, id: there.id } : undefined
+    refusal = words && there ? { words, id: keyOf(there) } : undefined
     if (words && !there) deps.alert(words)
     if (!words) done?.()
     paint()
@@ -134,6 +144,11 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   const press = (input: PairKeys, done?: () => void): void => {
     const keys = deps.keys()
     if (keys) void act(q => keys(input, q), done)
+  }
+  const reply = (answers: PairAnswer[]): void => {
+    const ask = drawn && askOf(drawn)
+    const send = deps.reply?.()
+    if (ask && send) void act(() => send(answers, ask.id))
   }
   const writeField = (): void => {
     const value = field.value
@@ -156,28 +171,63 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     return b
   }
 
+  const paintHead = (kind: string, title: string): void => {
+    const headSig = `${kind}\n${title}`
+    if (head.dataset.sig === headSig) return
+    head.dataset.sig = headSig
+    head.replaceChildren(...(title === kind ? [] : [el('div', 'ch-pcard-kind', kind)]), el('div', 'ch-pcard-title', title))
+    element.setAttribute('aria-label', kind)
+  }
+  /** Takes the form off screen; a focus that was in it goes to the card, never to another answer. */
+  const dropForm = (): void => {
+    if (!form?.element.parentElement) return
+    const had = form.element.contains(document.activeElement)
+    form.element.remove()
+    if (had) element.focus({ preventScroll: true })
+  }
+  const paintAsk = (ask: NonNullable<PairCard['ask']>): void => {
+    const active = document.activeElement
+    const had = element.contains(active)
+    paintHead(T.asks, T.asks)
+    body.hidden = opts.hidden = type.hidden = true
+    element.classList.remove('screen')
+    opts.replaceChildren()
+    buttons = new Map()
+    sig = optsSig = ''
+    rowsSig = undefined
+    if (form?.id !== ask.id) {
+      dropForm()
+      form = createAskForm(ask, { send: reply, held: () => now() - swappedAt < SWAPPED_MS })
+    }
+    element.insertBefore(form.element, note)
+    if (had && !form.element.contains(active)) element.focus({ preventScroll: true })
+  }
+
   const paint = (): void => {
     if (disposed) return
     const card = deps.card()
     const before = drawn
     drawn = card
     element.hidden = card === undefined
-    if (!card) { refusal = undefined; sig = optsSig = ''; rowsSig = undefined; buttons = new Map(); opts.replaceChildren(); return }
-    if (refusal && refusal.id !== card.id) refusal = undefined
+    if (!card) { refusal = undefined; drawnKey = undefined; sig = optsSig = ''; rowsSig = undefined; buttons = new Map(); opts.replaceChildren(); dropForm(); return }
+    const key = keyOf(card)
+    if (refusal && refusal.id !== key) refusal = undefined
     note.textContent = refusal?.words ?? ''
     note.hidden = !refusal
-    const next = JSON.stringify([card, deps.keys() !== undefined])
-    if (next === sig) return
+    const ask = askOf(card)
+    // The same questions under another screen id: nothing is drawn again, and no click is held back.
+    if (ask && key === drawnKey) return
+    const next = ask ? '' : JSON.stringify([card, deps.keys() !== undefined])
+    if (!ask && next === sig) return
+    // Keys walking one screen are the same question; anything else in another's place is not.
+    const walked = !ask && drawnKey === before?.id && before?.view !== undefined && card.view !== undefined
+    if (before && drawnKey !== key && !walked) swappedAt = now()
+    drawnKey = key
+    if (ask) return paintAsk(ask)
     sig = next
-    if (before && before.id !== card.id && !(before.view && card.view)) swappedAt = now()
+    dropForm()
 
-    const title = card.title || card.kind
-    const headSig = `${card.kind}\n${title}`
-    if (head.dataset.sig !== headSig) {
-      head.dataset.sig = headSig
-      head.replaceChildren(...(title === card.kind ? [] : [el('div', 'ch-pcard-kind', card.kind)]), el('div', 'ch-pcard-title', title))
-      element.setAttribute('aria-label', card.kind)
-    }
+    paintHead(card.kind, card.title || card.kind)
     const keys = card.view && deps.keys() ? keysOf(card.view) : undefined
     const words = card.options.length === 0 && !keys ? [bodyOf(card), T.there].filter(Boolean).join('\n\n') : bodyOf(card)
     text.textContent = words

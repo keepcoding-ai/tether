@@ -11,7 +11,7 @@ import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import type { Line } from '../rules.ts'
 import type { ChannelHost, ChannelHostPair, ChatShape, HostDisposable } from './host.ts'
 import type { PairLine, PairPage, PairSource } from './pair.ts'
-import { DEFAULT_MODERATOR_NAME, type HistoryPage, type MembersAnswer } from './view-model.ts'
+import { DEFAULT_MODERATOR_NAME, type HistoryPage, type MembersAnswer, type ViewLine } from './view-model.ts'
 
 /** What a conversation of two has not, and the most lines its screen holds while it reads the end. */
 export const PAIR_SHAPE: Readonly<ChatShape> = {
@@ -40,13 +40,13 @@ export function quotedText(text: string, quote: string | undefined): string {
 }
 
 /** A line of the conversation as the channel's view draws it. */
-export function lineOfPair(l: PairLine, other: { id: string; name: string }, moderator: string): Line {
+export function lineOfPair(l: PairLine, other: { id: string; name: string }, moderator: string): ViewLine {
   const at = l.at ?? ''
   if (l.who === 'activity') {
     return { seq: l.pos, at, kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: l.text, event: { type: 'activity' }, ...(l.detail ? { detail: l.detail } : {}) }
   }
   if (l.who === 'me') return { seq: l.pos, at, kind: 'message', from: { id: 'user', name: moderator, role: 'moderator' }, body: l.text }
-  return { seq: l.pos, at, kind: 'message', from: { id: other.id, name: other.name, role: 'member' }, body: l.text, ...(l.ask ? { to: [moderator] } : {}) }
+  return { seq: l.pos, at, kind: 'message', from: { id: other.id, name: other.name, role: 'member' }, body: l.text, ...(l.ask ? { to: [moderator] } : {}), ...(l.covered ? { covered: true as const } : {}) }
 }
 
 interface Held { source: PairSource; degraded: boolean; opened: Promise<void> | undefined; subs: HostDisposable[] }
@@ -102,6 +102,10 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     keys: channelId => {
       const card = held.get(channelId)?.source.card
       return card?.keys ? (input, id) => card.keys!(input, id) : undefined
+    },
+    reply: channelId => {
+      const card = held.get(channelId)?.source.card
+      return card?.reply ? (answers, askId) => card.reply!(answers, askId) : undefined
     },
     back: channelId => held.get(channelId)?.source.back,
     degraded: channelId => { const h = held.get(channelId); return h?.degraded ? h.source.degradedText ?? DEGRADED : undefined },

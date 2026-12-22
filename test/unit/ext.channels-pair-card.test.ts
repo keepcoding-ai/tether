@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { before, beforeEach, describe, test } from 'node:test'
 import type * as Card from '../../extensions/channels/renderer/pair-card.ts'
-import type { PairCard, PairKeys, PairSource } from '../../extensions/channels/renderer/pair.ts'
+import type { PairCard, PairKeys, PairLine, PairSource } from '../../extensions/channels/renderer/pair.ts'
 import type { PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
 import { FakeElement, loadView, page } from './support/channel-dom.ts'
 
@@ -209,6 +209,121 @@ describe('a question answered with keys', () => {
   })
 })
 
+describe('the agent\'s questions as a form', () => {
+  const color = { question: 'Qual cor?', header: 'Cor', multiSelect: false, options: [{ label: 'Verde', description: 'como a folha' }, { label: 'Azul' }] }
+  const sizes = { question: 'Quais tamanhos?', header: 'Tamanho', multiSelect: true, options: [{ label: 'P' }, { label: 'M' }] }
+  const asked = (id: string, ask = 'a1', questions = [color, sizes]): PairCard => ({ ...screen(id), ask: { id: ask, questions } })
+
+  function form(first: PairCard, o: { reply?: boolean } = {}) {
+    const state = { card: first as PairCard | undefined, refuse: undefined as string | undefined, hold: undefined as Promise<void> | undefined, now: 1000 }
+    const sent: Array<[unknown, string]> = []
+    const card = M.createPairCard({
+      card: () => state.card,
+      answer: async () => undefined,
+      keys: () => async () => undefined,
+      reply: () => (o.reply === false ? undefined : async (answers, id) => { sent.push([answers, id]); await state.hold; return state.refuse }),
+      alert: () => {},
+      now: () => state.now,
+    })
+    const root = card.element as unknown as FakeElement
+    page.body.append(root)
+    card.paint()
+    const all = (s: string): FakeElement[] => root.querySelectorAll(s)
+    const option = (label: string): FakeElement => all('.ch-pask-opt').find(b => b.querySelector('.ch-pask-label')!.textContent === label)!
+    const write = (i: number, value: string): void => { const f = all('.ch-pask-other')[i]!; f.value = value; f.fire('input') }
+    return {
+      card, root, state, sent, all, option, write,
+      send: () => root.querySelector('.ch-pask-send') as unknown as FakeElement,
+      checked: () => all('.ch-pask-opt').filter(b => b.getAttribute('aria-checked') === 'true').map(b => b.querySelector('.ch-pask-label')!.textContent),
+      show(next: PairCard | undefined) { state.card = next; card.paint() },
+    }
+  }
+
+  test('every question stacked in order, in place of the screen; without reply the card is the screen\'s', () => {
+    const r = form(asked('q-1'))
+    assert.deepEqual(r.all('.ch-pask-question').map(e => e.textContent), ['Qual cor?', 'Quais tamanhos?'])
+    assert.deepEqual(r.all('.ch-pask-chip').map(e => e.textContent), ['Cor', 'Tamanho'])
+    assert.deepEqual(r.all('.ch-pask-opt').map(e => e.getAttribute('role')), ['radio', 'radio', 'checkbox', 'checkbox'])
+    assert.equal(r.all('.ch-pask-desc')[0]!.textContent, 'como a folha')
+    assert.equal(r.all('.ch-pask-hint').length, 1)
+    assert.equal(r.root.querySelector('.ch-pcard-body')!.hidden, true)
+    assert.equal(r.root.querySelector('.ch-pcard-type')!.hidden, true)
+    assert.equal(r.all('.ch-pcard-key').length, 0)
+    const plain = form(asked('q-1'), { reply: false })
+    assert.equal(plain.all('.ch-pask').length, 0)
+    assert.equal(plain.root.querySelector('.ch-pcard-title')!.textContent, 'Select model')
+    assert.ok(plain.all('.ch-pcard-key').length > 0)
+  })
+
+  test('"Responder" waits for every answer; a single choice holds one thing, several add up', async () => {
+    const r = form(asked('q-1'))
+    r.option('Verde').click()
+    assert.equal(r.send().disabled, true)
+    r.write(0, 'roxo')
+    assert.deepEqual(r.checked(), [])
+    r.option('Azul').click()
+    assert.equal(r.all('.ch-pask-other')[0]!.value, '')
+    r.option('M').click(); r.option('P').click()
+    r.write(1, '  GG\t ')
+    assert.equal(r.send().disabled, false)
+    r.send().click()
+    await tick()
+    assert.deepEqual(r.sent, [[[{ choices: [1] }, { choices: [0, 1], text: 'GG' }], 'a1']])
+  })
+
+  test('one question of one choice is answered by the click; its own text by Enter, not while composing', async () => {
+    const r = form(asked('q-1', 'a1', [color]))
+    r.option('Azul').click()
+    await tick()
+    assert.deepEqual(r.sent, [[[{ choices: [1] }], 'a1']])
+    r.write(0, 'roxo')
+    const f = r.all('.ch-pask-other')[0]!
+    f.fire('keydown', { key: 'Enter', isComposing: true })
+    assert.equal(r.sent.length, 1)
+    f.fire('keydown', { key: 'Enter' })
+    await tick()
+    assert.deepEqual(r.sent[1], [[{ choices: [], text: 'roxo' }], 'a1'])
+  })
+
+  test('the same questions under another screen id: nothing drawn again, drafts and focus kept, no wait; others start empty and wait', async () => {
+    const r = form(asked('q-1'))
+    r.option('Verde').click(); r.write(1, 'GG')
+    const field = r.all('.ch-pask-other')[1]!
+    field.focus()
+    r.show(asked('q-2'))
+    assert.equal(r.all('.ch-pask-other')[1], field)
+    assert.equal(page.activeElement, field)
+    r.send().click()
+    await tick()
+    assert.equal(r.sent.length, 1, 'no wait')
+    r.show(asked('q-3', 'a2', [color]))
+    assert.deepEqual(r.checked(), [])
+    assert.equal(page.activeElement, r.root)
+    r.option('Verde').click()
+    assert.equal(r.sent.length, 1, 'that click was for the one before')
+    r.state.now += M.SWAPPED_MS
+    r.option('Verde').click()
+    assert.equal(r.sent.length, 2)
+  })
+
+  test('one send at a time; a refusal shows under the form; the form goes with the card and comes back with its drafts', async () => {
+    const r = form(asked('q-1'))
+    r.option('Verde').click(); r.option('P').click()
+    let go = (): void => {}
+    r.state.hold = new Promise(res => { go = res })
+    r.state.refuse = 'Responda no terminal.'
+    r.send().click(); r.send().click()
+    assert.equal(r.root.getAttribute('aria-busy'), 'true')
+    go(); await tick()
+    assert.equal(r.sent.length, 1)
+    assert.equal(r.root.querySelector('.ch-pcard-note')!.textContent, 'Responda no terminal.')
+    r.show(undefined)
+    assert.equal(r.all('.ch-pask').length, 0)
+    r.show(asked('q-4'))
+    assert.deepEqual(r.checked(), ['Verde', 'P'])
+  })
+})
+
 describe('its place in the view', () => {
   interface Mounted { element: FakeElement; dispose(): void }
   let createPairMount: (p: PairPlace) => { mount(where: FakeElement, s: PairSource): Mounted; dispose(): void }
@@ -251,6 +366,28 @@ describe('its place in the view', () => {
       view.dispose()
     })
   }
+
+  test('a covered line has no row; told again without the cover it takes its place among the later ones', async () => {
+    const where = new FakeElement('div')
+    page.body.append(where)
+    let tell: (l: PairLine[]) => void = () => {}
+    const covered: PairLine = { pos: 2, id: 'q', who: 'them', text: 'Qual cor?', ask: true, covered: true }
+    const src: PairSource = {
+      ...source(false),
+      newest: async () => ({ lines: [{ pos: 1, id: 'a', who: 'them', text: 'antes' }, covered, { pos: 3, id: 'b', who: 'them', text: 'depois' }], more: false }),
+      onLines: l => { tell = l; return nothing },
+    }
+    const view = createPairMount(place).mount(where, src)
+    await tick(); await tick()
+    const seqs = (): string[] => view.element.querySelectorAll('.ch-msg[data-seq]').map(e => e.dataset.seq!)
+    assert.deepEqual(seqs(), ['1', '3'])
+    const { covered: _, ...shown } = covered
+    tell([shown])
+    assert.deepEqual(seqs(), ['1', '2', '3'])
+    tell([covered])
+    assert.deepEqual(seqs(), ['1', '3'])
+    view.dispose()
+  })
 
   test('the sheet: in the flow, it shrinks and scrolls in itself, the conversation keeps some room; the app and the phone carry it', () => {
     const read = (p: string): string => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')

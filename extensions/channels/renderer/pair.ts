@@ -20,6 +20,8 @@ export interface PairLine {
   detail?: string
   /** The other one asks the person something (the transcript's `ask`): the line is "para você". */
   ask?: true
+  /** Not shown for now: the card draws the same thing (pair-card.ts). The same `pos` comes again without it when it does not. */
+  covered?: true
 }
 
 export interface PairPage {
@@ -35,7 +37,12 @@ export interface PairPage {
  * closed list. `view`: it is answered with keys, seeing the rows of the other one's screen as they are (a picker, a form, a screen
  * nobody knows); `keys` are the ones that screen names, with what it says they do.
  */
-export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean }
+export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean; /** The agent's questions as data, to be answered all at once with `reply`; where `reply` exists they take the screen's place. */ ask?: PairAsk }
+export interface PairQuestion { question: string; header: string; options: Array<{ label: string; description?: string }>; multiSelect: boolean }
+/** `id` names the whole set of questions: it holds while the screen's `id` changes (the person moving between its tabs). */
+export interface PairAsk { id: string; questions: PairQuestion[] }
+/** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
+export interface PairAnswer { choices: number[]; text?: string }
 export interface PairView { rows: string[]; keys: Array<{ key: string; does: string }> }
 /** A key by name (`up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`, `backspace`, or a digit), or a short text of one line. */
 export type PairKeys = { key: string } | { text: string }
@@ -100,6 +107,8 @@ export interface PairSource {
     onDidChange(listener: () => void): PairDisposable
     answer(choice: string, id: string): Promise<string | undefined>
     keys?(input: PairKeys, id: string): Promise<string | undefined>
+    /** Answers every question of `ask` at once (one entry each), with its `id`; absent: the card is drawn as the screen has it. */
+    reply?(answers: PairAnswer[], askId: string): Promise<string | undefined>
   }
   /** A way out of the conversation ("Ver terminal"). */
   readonly back?: { label: string; run(): void }

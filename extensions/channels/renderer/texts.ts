@@ -843,6 +843,11 @@ export const PAIR_CARD_TEXT = {
   field: 'Escrever na tela do agente',
   write: 'Escrever',
   there: 'Responda no terminal do agente, no computador.',
+  /** The form of the agent's questions (pair-ask.ts). */
+  asks: 'O agente pergunta',
+  other: 'Outra resposta',
+  many: 'pode marcar mais de uma',
+  reply: 'Responder',
   keys: [
     ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
     ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],

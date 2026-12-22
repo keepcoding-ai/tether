@@ -18,7 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
-import type { PairCard, PairControls, PairKeys } from './pair.ts'
+import type { PairAnswer, PairCard, PairControls, PairKeys } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
@@ -134,6 +134,8 @@ export interface ChannelHostPair {
   answer(channelId: string, choice: string, id: string): Promise<string | undefined>
   /** Types a key or a short text for the card `id` (one with a `view`). Absent, or undefined for it: the view is only shown. */
   keys?(channelId: string): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
+  /** Answers every question of the card's `ask` at once; undefined: the card is drawn as the screen has it. */
+  reply?(channelId: string): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
   /** A way out of the conversation (a button of the header, and of the degraded state). */
   back(channelId: string): { label: string; run(): void } | undefined
   /** The words of a conversation that cannot be read here (the box is off), or undefined. */
