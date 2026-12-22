@@ -3,6 +3,7 @@ import { commanded, GUIA_PROP, mustBeSlot, ok, optFlag, paneName, touch, wantStr
 
 export const restartVerb: VerbDef = {
   name: 'restart',
+  needsProof: true,
   description: 'Restart the agent in one of your panes, resuming its session. `fresh: true` starts a new session instead. Refuses to restart your own pane.',
   help: 'Reinicia o agente de uma guia (fresh: sessão nova).',
   input: { type: 'object', properties: { guia: GUIA_PROP, fresh: { type: 'boolean' } }, required: ['guia'] },
