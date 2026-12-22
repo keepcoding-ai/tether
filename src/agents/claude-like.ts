@@ -80,11 +80,12 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
   const hook = (event: 'SessionStart' | 'SessionEnd' | 'Stop' | 'Notification' | 'UserPromptSubmit' | 'SubagentStart' | 'SubagentStop') => [
     { hooks: [{ type: 'command', command: `node "${script}" ${event}` }] },
   ]
-  // PostToolUse fires per tool call: a shell guard keeps Node from spawning unless a polite-pause request or a notice is pending for this slot.
+  // PostToolUse fires per tool call: a shell guard keeps Node from spawning unless a polite-pause request, a notice or a wait of
+  // the chat (a plan or questions, claude-hook.mjs) is pending for this slot.
   const postToolUse = [
     {
       matcher: '*',
-      hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl"; } && node "${script}" PostToolUse || true` }],
+      hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl" || { set -- "$TETHER_HOME/slots/$TETHER_SLOT_ID".ask.*.json; test -e "$1"; }; } && node "${script}" PostToolUse || true` }],
     },
     // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep).
     { matcher: 'TaskStop', hooks: [{ type: 'command', command: `node "${script}" SubagentKill` }] },

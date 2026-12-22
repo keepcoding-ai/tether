@@ -171,7 +171,7 @@ describe('claudeAdapter.plan', () => {
     }
   })
 
-  test('settings file: PostToolUse is guarded by a shell test so Node only spawns when a pause request or a notice exists', async () => {
+  test('settings file: PostToolUse is guarded by a shell test so Node only spawns when a pause request, a notice or a wait of the chat exists', async () => {
     const home = homes.make()
     await claudeAdapter.plan({ slot, home, extraArgs: [] })
     const settings = JSON.parse(readFileSync(join(home, 'claude-settings.json'), 'utf8')) as {
@@ -180,7 +180,7 @@ describe('claudeAdapter.plan', () => {
     const group = settings.hooks.PostToolUse!.find((g) => g.matcher === '*')!
     assert.equal(group.matcher, '*')
     const command = group.hooks[0]!.command
-    assert.match(command, /^\{ test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.pause-request\.json" \|\| test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.notices\.jsonl"; \} && node ".*claude-hook\.mjs" PostToolUse \|\| true$/)
+    assert.match(command, /^\{ test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.pause-request\.json" \|\| test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.notices\.jsonl" \|\| \{ set -- "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID"\.ask\.\*\.json; test -e "\$1"; \}; \} && node ".*claude-hook\.mjs" PostToolUse \|\| true$/)
     assert.ok(!command.includes('\\'))
   })
 

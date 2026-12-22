@@ -387,6 +387,9 @@ function record(stdin) {
     }
     // A new turn, a finished one or another session: no question of before is open (an Esc in the dialog fires no hook).
     if (hookName === 'UserPromptSubmit' || hookName === 'SessionStart' || hookName === 'SessionEnd' || (hookName === 'Stop' && !str(payload.agent_id))) endAsks(home, slotId)
+    // A plan's dialog holds the main turn, so a tool it finished means that dialog is closed (Esc and words typed in the
+    // terminal fire no hook of their own), and the plan is written again before it is asked again.
+    if (hookName === 'PostToolUse' && !str(payload.agent_id)) endAsks(home, slotId, isPlanFile)
     if (hookName === 'PermissionRequest') {
       const denial = permissionStep(payload)
       if (denial) {

@@ -450,6 +450,19 @@ describe('claude-hook: the plan of ExitPlanMode', () => {
     assert.deepEqual(asks(home), [])
   })
 
+  test('a tool the main agent finished ends the plan wait and leaves a question\'s; a subagent\'s ends neither', async () => {
+    const home = tmpHome()
+    const hook = waiting(home, payload('p'))
+    const name = await asked(home)
+    writeFileSync(join(home, 'slots', 's1.ask.other.json'), JSON.stringify({ questions: [{ question: 'Other?' }] }))
+    const done = (extra: Record<string, unknown>) => runHook(['PostToolUse'], JSON.stringify({ session_id: 'sid', tool_name: 'Write', ...extra }), env(home))
+    done({ agent_id: 'a1' })
+    assert.deepEqual(asks(home).sort(), [name, 's1.ask.other.json'].sort())
+    assert.equal(done({}).stdout, '')
+    assert.deepEqual(await hook.done, { code: 0, out: '' })
+    assert.deepEqual(asks(home), ['s1.ask.other.json'])
+  })
+
   test('no plan, or another agent: exits at once with nothing; an answer of the other shape too', async () => {
     const home = tmpHome()
     for (const [stdin, more] of [[payload(''), {}], [payload('p', { tool_input: {} }), {}], [payload('p'), { TETHER_AGENT: 'claude-soul' }]] as const) {
