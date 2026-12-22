@@ -3690,7 +3690,7 @@ export function createChannelViews(host: ChannelHost) {
         },
         mode: m => { this.bcMode = m; this.paintTarget() },
       })
-      this.composer.setTarget(row)
+      this.composer.setTarget(row, reach?.ids.length === 0)
       restoreTargetPlace(row, place)
     }
 
@@ -3703,6 +3703,9 @@ export function createChannelViews(host: ChannelHost) {
       const b = host.broadcast
       if (!b || !this.answer) return
       const agents = this.targetAgents()
+      const reach = this.reachOf(agents)
+      // A group not read yet: what is marked could not be told from what the packs bring.
+      if (!reach) return
       const chips: BoxPack[] = []
       const offer = (round: RoundPack): void => {
         const key = packKey({ kind: 'round', round })
@@ -3715,10 +3718,9 @@ export function createChannelViews(host: ChannelHost) {
         chips.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · ${PACK_TEXT.wholeTarget}`, ids: from.target.ids })
         for (const g of this.groupsOf(from)) offer(g)
       }
-      const reach = this.reachOf(agents)
-      const before = reach?.ids ?? []
+      const before = reach.ids
       const chosen = await b.pickTarget({ title: BROADCAST_TEXT.boxTitle(this.answer.channel.name), agents, marked: before, packs: chips, ...(tagOn !== undefined && chips.some(p => p.key === tagOn) ? { packOn: tagOn } : {}) })
-      if (!chosen || !reach || this.disposed) return
+      if (!chosen || this.disposed) return
       const now = new Set(chosen), had = new Set(before)
       const flips = [...before.filter(id => !now.has(id)), ...chosen.filter(id => !had.has(id))]
       if (flips.length) this.setPacks(flips.reduce((p, id) => toggleAgent(p, reach, id), this.bcPacks))

@@ -112,6 +112,7 @@ const REFUSALS: Record<string, string> = {
   limit: 'Já há enquetes abertas demais neste canal (no máximo 3, e uma por autor). Espere uma fechar ou encerre uma.',
   'slow-down': 'Você abriu enquetes demais na última hora (no máximo 5 por canal). Tente mais tarde.',
   'nobody-called': 'Ninguém foi chamado para votar: marque ao menos um agente do canal.',
+  'nobody-targeted': 'Ninguém vai receber: confira quem está marcado em "para".',
   closed: 'O canal está encerrado.',
   'too-long': 'A pergunta, uma opção ou o motivo passa do limite de caracteres.',
   'bad-request': 'Confira a pergunta, as opções (2 a 6, sem repetir) e o prazo (1 min a 24 h).',
