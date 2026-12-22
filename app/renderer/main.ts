@@ -32,6 +32,7 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
+import { editSetting } from './palette-settings.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
@@ -7047,7 +7048,15 @@ function setupUi(): void {
     toggleTarget: () => folderOf(projectFolders, paneCwdOf(currentDesk().activePanel?.id), CASE_INSENSITIVE) ?? projectFolders.find(f => f.path === currentProject),
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))
-  palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode)
+  palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode, {
+    list: async () => (await window.tether.settingsList()).entries,
+    edit: entry => editSetting(entry, {
+      pick: spec => door.pickList(spec),
+      set: (key, value) => window.tether.settingsSet(key, value),
+      reset: key => window.tether.settingsReset(key),
+      fail: message => showToast({ text: message, ms: 8000 }),
+    }),
+  })
   setupMenu()
   setupBuilder()
   setupTopBar()
