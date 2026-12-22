@@ -45,12 +45,17 @@ export interface TargetRowState {
   mode: BroadcastMode
   /** The poll form is open (the type says Enquete). */
   pollOpen: boolean
+  /** The row "+ mesas" opens is open, with these desks. */
+  adding: boolean
+  desks: ReadonlyArray<{ id: string; name: string }>
 }
 
 export interface TargetRowActs {
   /** Opens the box, on a pack when given. */
   box(pack?: Pack): void
   toggle(pack: Pack): void
+  /** Opens or closes the row of the desks. */
+  addDesks(): void
   /** The gesture of a warning line. */
   warned(act: NonNullable<PackWarning['action']>['act']): void
   giveBack(): void
@@ -67,17 +72,23 @@ function actButton(act: string, className: string, text: string | undefined, run
   return b
 }
 
-/** The `data-act` that has the keyboard inside the row, when it does. */
-export const targetFocus = (row: Element | null): string | undefined => {
+/** What a redraw of the row must not lose: the control with the keyboard (its `data-act`) and how far the desks are scrolled. */
+export interface TargetPlace { act?: string; scroll: number }
+
+export function targetPlace(row: Element | null): TargetPlace {
   const at = document.activeElement
-  return at instanceof HTMLElement && row?.contains(at) ? at.dataset.act : undefined
+  const act = at instanceof HTMLElement && row?.contains(at) ? at.dataset.act : undefined
+  return { ...(act !== undefined ? { act } : {}), scroll: row?.querySelector('.bc-seal-row')?.scrollTop ?? 0 }
 }
 
-/** Gives the keyboard back to the control it was on, or to the total when that control is gone. */
-export function refocusTarget(row: HTMLElement, act: string | undefined): void {
-  if (act === undefined) return
-  const all = [...row.querySelectorAll<HTMLElement>('[data-act]')]
-  ;(all.find(b => b.dataset.act === act) ?? all.find(b => b.dataset.act === 'sum'))?.focus({ preventScroll: true })
+/** Puts it back in the new row; a control that is gone gives the keyboard to the total. */
+export function restoreTargetPlace(row: HTMLElement, place: TargetPlace): void {
+  if (place.act !== undefined) {
+    const all = [...row.querySelectorAll<HTMLElement>('[data-act]')]
+    ;(all.find(b => b.dataset.act === place.act) ?? all.find(b => b.dataset.act === 'sum'))?.focus({ preventScroll: true })
+  }
+  const desks = row.querySelector('.bc-seal-row')
+  if (desks) desks.scrollTop = place.scroll
 }
 
 /** A chip with its way out: the label opens the box, the x takes it off. */
@@ -94,6 +105,21 @@ function chipEl(o: { key: string; label: string; className?: string; off: string
   return chip
 }
 
+/** The row "+ mesas" opens: a toggle per desk with how many of it receive; none pressed, every desk is in. */
+function deskRowEl(s: TargetRowState, toggle: TargetRowActs['toggle']): HTMLElement {
+  const row = el('div', 'bc-seal-row')
+  row.append(el('span', 'bc-lb', PACK_TEXT.box.desks(s.packs.desks.length)))
+  for (const d of s.desks) {
+    const pack: Pack = { kind: 'desk', id: d.id, name: d.name }
+    const b = actButton(packKey(pack), 'bc-fchip', undefined, () => toggle(pack))
+    b.setAttribute('aria-pressed', String(packOn(s.packs, pack)))
+    const c = s.reach?.desks.get(d.id)
+    b.append(`${d.name} `, el('b', '', c ? `${c.n} de ${c.of}` : '…'))
+    row.append(b)
+  }
+  return row
+}
+
 /** The lines under the packs: nobody receives, the hibernated that will be woken, the ones left out; each with its gesture. */
 export function warningEls(reach: Reach, run: TargetRowActs['warned']): HTMLElement[] {
   return warningsOf(reach).map(w => {
@@ -106,7 +132,7 @@ export function warningEls(reach: Reach, run: TargetRowActs['warned']): HTMLElem
   })
 }
 
-/** The target row over the box: "para" [states] | [groups] [menos N] [mais N] [N vão receber], then the type and the mode, then what they mean. */
+/** The target row over the box: "para" [states] | [desks] [groups] [menos N] [mais N] [+ mesas] [N vão receber], then the type and the mode, then what they mean. */
 export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   const root = el('div', 'bc-target')
   const row = el('div', 'bc-seals')
@@ -122,6 +148,10 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
     row.append(b)
   }
   row.append(el('span', 'bc-rule'))
+  for (const d of s.packs.desks) {
+    const pack: Pack = { kind: 'desk', ...d }
+    row.append(chipEl({ key: packKey(pack), label: BROADCAST_TEXT.desk(d.name), off: PACK_TEXT.dropDesk(d.name) }, () => on.box(pack), () => on.toggle(pack)))
+  }
   for (const round of s.packs.rounds) {
     const pack: Pack = { kind: 'round', round }
     row.append(chipEl({ key: packKey(pack), label: roundLabel(round), className: 'pack', off: PACK_TEXT.dropRound(round) }, () => on.box(pack), () => on.toggle(pack)))
@@ -129,11 +159,17 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   const minus = s.reach?.minus.length ?? 0, plus = s.reach?.plus.length ?? 0
   if (minus) row.append(chipEl({ key: 'minus', label: PACK_TEXT.minus(minus), className: 'ex', off: PACK_TEXT.giveBack(minus) }, () => on.box(), () => on.giveBack()))
   if (plus) row.append(chipEl({ key: 'plus', label: PACK_TEXT.plus(plus), className: 'ex', off: PACK_TEXT.dropPlus }, () => on.box(), () => on.dropPlus()))
+  const add = actButton('desks', 'bc-add', undefined, () => on.addDesks())
+  add.title = PACK_TEXT.addDesksTitle
+  add.setAttribute('aria-expanded', String(s.adding))
+  add.append(glyph('plus'), PACK_TEXT.addDesks)
+  row.append(add)
   const n = s.reach?.ids.length
   const sum = actButton('sum', `bc-sum${n === 0 ? ' none' : ''}`, PACK_TEXT.sum(n), () => on.box())
   sum.title = PACK_TEXT.sumTitle
   row.append(sum)
   root.append(row)
+  if (s.adding) root.append(deskRowEl(s, on.toggle))
   if (s.reach) root.append(...warningEls(s.reach, on.warned))
 
   const kinds = el('div', 'bc-kinds')

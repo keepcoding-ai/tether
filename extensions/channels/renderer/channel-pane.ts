@@ -26,10 +26,10 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  agentsCount, channelLabel, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
+  agentsCount, channelLabel, desksOf, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
   tallyRows, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundPack, type TallyRow,
 } from './broadcast-rules.ts'
-import { ownerExtrasEl, quickListEl, refocusTarget, targetFocus, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
+import { ownerExtrasEl, quickListEl, restoreTargetPlace, targetPlace, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
@@ -415,6 +415,8 @@ export function createChannelViews(host: ChannelHost) {
     private wasVisible = false
     // ---------- the broadcast (P8b): the next message's target, and the rounds of the owner's messages ----------
     private bcPacks: Packs = freshPacks()
+    /** The row of the desks ("+ mesas") is open under the target. */
+    private bcAdding = false
     /** What the target row was last drawn with, to redraw it only when a change of the agents moves something in it. */
     private bcDrawn = ''
     private bcFrame = 0
@@ -3653,7 +3655,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** What the row shows of a reach: its numbers. */
     private drawnOf(r: Reach | undefined): string {
-      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states]) : ''
+      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states, ...(this.bcAdding ? [[...r.desks]] : [])]) : ''
     }
 
     /** The agents changed: at most one look per frame, and the row is redrawn (never under a press) only when a number moved. */
@@ -3668,10 +3670,12 @@ export function createChannelViews(host: ChannelHost) {
     /** The target row over the box: drawn again on every change of the packs, the type, the mode or a pack's round. */
     private paintTarget(): void {
       if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
-      const reach = this.reachOf(this.targetAgents())
+      const agents = this.targetAgents()
+      const reach = this.reachOf(agents)
       this.bcDrawn = this.drawnOf(reach)
-      const focus = targetFocus(this.composer.element.querySelector('.bc-target'))
-      const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
+      const place = targetPlace(this.composer.element.querySelector('.bc-target'))
+      const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen(), adding: this.bcAdding, desks: this.bcAdding ? desksOf(agents).sort(compareNamed) : [] }, {
+        addDesks: () => { this.bcAdding = !this.bcAdding; this.paintTarget() },
         box: pack => void this.openTargetBox(undefined, pack?.kind === 'round' ? packKey(pack) : undefined),
         toggle: pack => this.setPacks(togglePack(this.bcPacks, pack)),
         warned: act => { if (reach) this.setPacks(act === 'dropAsleep' ? dropAsleep(this.bcPacks, reach) : includeAsleep(this.bcPacks)) },
@@ -3685,7 +3689,7 @@ export function createChannelViews(host: ChannelHost) {
         mode: m => { this.bcMode = m; this.paintTarget() },
       })
       this.composer.setTarget(row)
-      refocusTarget(row, focus)
+      restoreTargetPlace(row, place)
     }
 
     /**
