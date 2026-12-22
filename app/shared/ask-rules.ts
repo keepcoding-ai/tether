@@ -63,7 +63,7 @@ export interface AskItem {
   /** The option chosen at first; absent, the first one. */
   defaultOption?: string
   actions?: AskAction[]
-  /** Present (with details or options): the card offers "Ampliar". */
+  /** What only the expanded box shows. A notice offers "Ampliar" when it has this; a question always does. */
   advanced?: AskAdvanced
   /** A notice's life: absent → {@link DEFAULT_NOTICE_MS}; null → never expires. A question ignores it (never expires). */
   ttlMs?: number | null
@@ -223,6 +223,9 @@ export function changedValues(item: AskItem, values: AskValues): AskValues | und
   }
   return Object.keys(out).length ? out : undefined
 }
+
+/** Whether the card offers "Ampliar": every question (the person's own text is written there), and a notice with something more to show. */
+export const canExpand = (item: AskItem): boolean => item.kind === 'question' || item.advanced !== undefined
 
 /** A question with options and no buttons: a click on an option is the answer (as ask_user does). */
 export const optionAnswers = (item: AskItem): boolean => item.kind === 'question' && !!item.options?.length && !item.actions?.length

@@ -32,6 +32,17 @@ test('the line is only in the expanded card, after "Recusar", and the box is nev
   assert.equal(part('.ask-reply'), null)
 })
 
+test('a plain question (no advanced) expands and takes the text too; a notice without advanced does not expand', () => {
+  carousel.add({ id: 'p1', kind: 'question', title: 'Qual branch?', options: [{ id: 'a', label: 'A' }] })
+  assert.equal(part('.ask-say'), null)
+  openBox()
+  write('nenhuma das duas').fire('keydown', { key: 'Enter' })
+  assert.deepEqual(outcomes, [{ id: 'p1', outcome: 'replied', text: 'nenhuma das duas' }])
+  carousel.add({ id: 'n1', kind: 'notice', title: 'Pronto', ttlMs: null })
+  assert.ok(part('.ask-card'), 'the box did not stay open for the notice')
+  assert.equal(part('.ask-more'), null)
+})
+
 test('a click turns the line into the focused box; Enter sends the text and closes the request', () => {
   carousel.add(q('q1'))
   openBox()

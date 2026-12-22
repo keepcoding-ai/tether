@@ -10,7 +10,7 @@ import { hueOf } from './agent-hue.ts'
 import { icon } from './icons.ts'
 import { createSelect } from './select-button.ts'
 import {
-  addItem, ASK_REPLY_MAX, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, replyTextOf, spentFraction,
+  addItem, ASK_REPLY_MAX, canExpand, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, replyTextOf, spentFraction,
   stepCarousel, tick, visibleEntry, visibleIndex,
   type AskAnswer, type AskEntry, type AskField, type AskItem, type AskOutcomeKind, type AskState, type AskValues,
 } from '../shared/ask-rules.ts'
@@ -88,6 +88,9 @@ export function createAskCarousel(): AskCarousel {
 
   const forget = (id: string): void => { picks.delete(id); arrived.delete(id) }
 
+  /** The box closes when what came into view has nothing to expand. */
+  const keepExpanded = (): void => { const v = visibleEntry(state); if (!v || !canExpand(v.item)) expanded = false }
+
   /** Banks the time that ran since the last mark; a notice that ran out leaves with `expired`. */
   const advance = (): void => {
     if (runningSince === undefined) return
@@ -96,7 +99,7 @@ export function createAskCarousel(): AskCarousel {
     runningSince = undefined
     state = r.state
     for (const id of r.expired) { forget(id); emit({ id, outcome: 'expired' }) }
-    if (r.expired.length && !visibleEntry(state)?.item.advanced) expanded = false
+    if (r.expired.length) keepExpanded()
   }
 
   /** Starts the clock again for what is in view now, and the one timer that repaints and expires it. */
@@ -126,7 +129,7 @@ export function createAskCarousel(): AskCarousel {
   const change = (fn: () => void): void => {
     advance()
     fn()
-    if (!visibleEntry(state)?.item.advanced) expanded = false
+    keepExpanded()
     render()
     arm()
   }
@@ -361,7 +364,7 @@ export function createAskCarousel(): AskCarousel {
       no.addEventListener('click', () => finish(item, 'declined'))
       bar.append(no)
     }
-    if (item.advanced) {
+    if (canExpand(item)) {
       const more = button('ask-more', 'Ampliar')
       more.addEventListener('click', () => change(() => { expanded = true; pickOf(item).writing = false }))
       bar.append(more)

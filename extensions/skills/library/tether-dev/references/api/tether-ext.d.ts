@@ -5207,7 +5207,7 @@ export interface AskItem {
   /** The option chosen at first; absent, the first one. */
   defaultOption?: string
   actions?: AskAction[]
-  /** Present (with details or options): the card offers "Ampliar". */
+  /** What only the expanded box shows. A notice offers "Ampliar" when it has this; a question always does. */
   advanced?: AskAdvanced
   /** A notice's life: absent → {@link DEFAULT_NOTICE_MS}; null → never expires. A question ignores it (never expires). */
   ttlMs?: number | null

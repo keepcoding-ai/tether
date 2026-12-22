@@ -126,13 +126,13 @@ setInterval(() => {}, 1000)
     await line.waitFor()
     assert.equal(await box.count(), 0, 'the box is not open by itself')
 
-    const shoot = async (name: string): Promise<void> => {
+    const shoot = async (name: string, what = dlg): Promise<void> => {
       for (const scheme of ['dark', 'light'] as const) {
         await page.evaluate(sc => window.tether.setTheme(sc), scheme)
         await page.waitForFunction(sc => document.documentElement.dataset.theme === sc, scheme)
         await page.mouse.move(5, 5)
         await sleep(400)
-        await dlg.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
+        await what.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
       }
     }
     await shoot('line')
@@ -152,6 +152,20 @@ setInterval(() => {}, 1000)
     assert.equal(await dlg.count(), 1, 'Esc keeps the card expanded')
     await line.click()
     assert.equal(await box.inputValue(), 'Não usa o mouse.\nTira o print pela janela.', 'the draft is kept')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelector('.ask-dlg, .ask-card') === null)
+
+    // ---- a plain question, with nothing advanced: it expands and takes the text as well ----
+    await agent('person', 'ask', { title: 'Em qual branch eu entrego?', options: [{ id: 'develop', label: 'develop' }, { id: 'main', label: 'main' }] })
+    const small = page.locator('.ask-card')
+    await small.waitFor()
+    assert.equal(await page.locator('.ask-say').count(), 0, 'the corner card has no line')
+    await shoot('plain-small', small)
+    await page.click('.ask-more')
+    await line.waitFor()
+    await shoot('plain-expanded')
+    await line.click()
+    await page.keyboard.type('Em nenhuma por enquanto.')
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelector('.ask-dlg, .ask-card') === null)
 
