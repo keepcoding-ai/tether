@@ -45,7 +45,7 @@ function channelHost(c: ReturnType<typeof channelOf>, said: readonly unknown[] =
     channels: () => [c],
     agent: () => undefined, personEmblem: () => undefined, onDidChangeEmblems: () => ({ dispose() {} }), moderatorName: () => undefined,
     copyLink() {}, emblemMenu() {}, movePane() {}, closePane() {}, tabMenu() {},
-    ...(c.kind === 'broadcast' ? { broadcast: { agents: () => [], pickTarget: async () => undefined } } : {}),
+    ...(c.kind === 'broadcast' ? { broadcast: { agents: () => [], onDidChange: () => ({ dispose() {} }) } } : {}),
     ...services,
   }
 }
