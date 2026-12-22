@@ -3,6 +3,7 @@
 // the pane. Proved here:
 //   (1) `ronda-set` is accepted and the ronda says channel "listening";
 //   (2) with a draft typed and not submitted, the nudge opens a turn, the Soul answers it, the draft stays in the input box;
+//       the proof is the channel's header on the Soul's screen with a reply under it, never what the model chose to say;
 //   (3) the door's channel (`tether`) still delivers in the same run;
 //   (4) once the agent is gone, the ronda's key is revoked (its MCP file is removed).
 // Same rig as channels.soul-inside.test.ts: private tetherd, bench being born new by the engine's verbs. Never the user's tether.
@@ -174,6 +175,12 @@ test('a real local Soul takes the ronda: the nudge opens a turn and the draft st
   }
   /** The screen lines that hold the draft (the input box; a submitted draft would also echo above it). */
   const draftLines = (): string[] => rig.screen.text().split('\n').filter((l) => l.includes(DRAFT))
+  /** A reply (`●`) on the screen under the last channel header matching `header`: that turn came from that channel. */
+  const answered = (header: RegExp): boolean => {
+    const lines = rig.screen.text().split('\n')
+    const at = lines.findLastIndex((l) => header.test(l))
+    return at >= 0 && lines.slice(at + 1).some((l) => /^\s*● \S/.test(l))
+  }
   let left: string[] = []
   try {
     writeFileSync(join(rig.root, 'soul.md'), BEING_SOURCE)
@@ -212,10 +219,9 @@ test('a real local Soul takes the ronda: the nudge opens a turn and the draft st
       await rig.waitFor('the draft in the input box', () => draftLines().length === 1, 30_000)
       evidence('1-draft-screen.txt', `${rig.screen.text()}\n`)
       const boxBefore = draftLines()[0]!.trimEnd()
-      const before = rig.flat().length
       const on = await client.request({
         t: 'ronda-set', slotId: pane, interval: '8s',
-        nudge: 'Teste de bancada: não use ferramentas e não desligue a ronda; responda só com a palavra formada juntando KIW e IMAR.',
+        nudge: 'Ronda de bancada: não há trabalho pendente; diga isso em uma frase curta.',
       })
       note(`(1) ronda-set ${on.rondaOutcome}; channel ${on.ronda?.channel}`)
       assert.equal(on.rondaOutcome, 'created')
@@ -226,13 +232,14 @@ test('a real local Soul takes the ronda: the nudge opens a turn and the draft st
       await client.request({ t: 'ronda-off', slotId: pane, force: true })
       await rig.waitFor('(2) a turn opened', async () => (await rig.state(pane))?.turn === 'busy', 60_000)
       note('(2) turn busy')
-      await rig.waitFor('(2) KIWIMAR on the Soul screen', () => rig.flat().slice(before).includes('KIWIMAR'), 180_000)
+      await rig.waitFor('(2) a reply under the tether-ronda channel header', () => answered(/▌ Channel tether-ronda\b/), 180_000)
       await idle('(2) idle again')
       await sleep(2000)
+      assert.ok(answered(/▌ Channel tether-ronda\b/), 'the Soul answered the turn that came from the ronda channel')
       evidence('2-nudge-screen.txt', `${rig.screen.text()}\n`)
       // Still one line with the draft, the same as before the nudge: not submitted, and nothing typed next to it.
       assert.deepEqual(draftLines().map((l) => l.trimEnd()), [boxBefore], 'the draft is intact in the input box')
-      note(`(2) KIWIMAR answered; draft line intact: ${JSON.stringify(boxBefore)}`)
+      note(`(2) ronda turn answered; draft line intact: ${JSON.stringify(boxBefore)}`)
       result.nudge = 'ok'
     }
 
@@ -247,11 +254,12 @@ test('a real local Soul takes the ronda: the nudge opens a turn and the draft st
       }, 120_000)
       await sleep(3000)
       await idle('the Soul idle after the entry notice')
-      const before = rig.flat().length
-      const r = await rig.ask('say', { channel: CH, text: 'Teste de canal. Responda aqui na sua guia, sem ferramentas, só com a palavra formada juntando BET e A.' })
+      const r = await rig.ask('say', { channel: CH, text: 'Teste de canal. Responda aqui na sua guia, sem ferramentas, com uma frase curta.' })
       note(`(3) said; receipt ${JSON.stringify(r.receipts)}`)
       assert.equal(r.receipts[pane], 'inside')
-      await rig.waitFor('(3) BETA on the Soul screen', () => rig.flat().slice(before).includes('BETA'), 180_000)
+      // The entry notice is `from tether`; the line said here has another author.
+      const said = /▌ Channel tether · room bancada · from (?!tether\b)/
+      await rig.waitFor('(3) a reply under the door channel header', () => answered(said), 180_000)
       await idle('(3) idle again')
       await sleep(2000)
       evidence('3-door-screen.txt', `${rig.screen.text()}\n`)
