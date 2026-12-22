@@ -108,6 +108,30 @@ describe('broadcast: the waves wake the sleeping targets and put each one back',
     return v.page.items.find((i) => i.id === id)!
   }
 
+  test('a target that names nobody starts no hibernated agent: `{}` starts none at all, an earlier message only the suspended', async () => {
+    add('L', 'running'); add('U', 'exited', 'suspended'); add('A', 'exited', 'asleep')
+    const all = await ch.say('O', bc, { body: 'aviso', target: {} })
+    assert.ok(all.ok)
+    await settle()
+    assert.deepEqual(all.line.target?.ids, ['L'])
+    assert.deepEqual(starts, [])
+    const whole = await ch.say('O', bc, { body: 'todos', target: { names: ['L', 'U', 'A'] } })
+    assert.ok(whole.ok)
+    await settle()
+    for (const id of ['U', 'A']) { await runs(id); await turn(id) }
+    assert.ok((await ch.round('O', bc, { seq: whole.line.seq, close: true })).ok)
+    await settle()
+    starts.length = 0
+    const again = await ch.say('O', bc, { body: 'de novo', target: { from: { seq: whole.line.seq } } })
+    assert.ok(again.ok)
+    await settle()
+    assert.deepEqual(again.line.target?.ids, ['L', 'U'])
+    assert.deepEqual(starts, ['U'])
+    await runs('U'); await turn('U')
+    for (const seq of [all.line.seq, again.line.seq]) assert.ok((await ch.round('O', bc, { seq, close: true })).ok)
+    await settle()
+  })
+
   test('a live, a suspended and a hibernated target: each gets the line and ends in the state it had', async () => {
     add('L', 'running'); add('U', 'exited', 'suspended'); add('A', 'exited', 'asleep')
     const r = await ch.say('O', bc, { body: 'quem usa fable?', target: { names: ['L', 'U', 'A'] } })
