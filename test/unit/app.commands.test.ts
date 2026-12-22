@@ -1,5 +1,6 @@
 // The command registry (app/renderer/commands.ts) and the app's command list (app/renderer/app-commands.ts):
 // stable ids, one command per chord, availability rules, recents, and the ≡ menu naming only commands that exist.
+import { rankCommands } from '../../app/renderer/palette-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -131,6 +132,11 @@ describe('the app commands', () => {
     calls.length = 0
     void byId.get('theme.pick')!.run('key')
     assert.deepEqual(calls, ['editSetting "theme"'])
+  })
+
+  test('the theme commands stay out of the palette list (setting rows cover them)', () => {
+    assert.deepEqual([...byId.values()].filter(c => c.hideFromPalette).map(c => c.id).sort(), ['terminal.theme', 'theme.pick'])
+    assert.deepEqual(rankCommands([byId.get('theme.pick')!, byId.get('terminal.theme')!], 'tema', ['theme.pick']), [])
   })
 
   test('the key commands exist with the ids the CLI and the palette will use', () => {

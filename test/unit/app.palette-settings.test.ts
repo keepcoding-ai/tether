@@ -32,6 +32,12 @@ describe('rankSettings', () => {
     }
   })
 
+  test('a group that only repeats the title is not shown', () => {
+    const row = rankSettings([entry({ type: 'string', default: '', title: 'Tema', section: 'TEMA' })].map(e => ({ ...e, node: 'core' })), 'tema', 'commands')[0]!
+    assert.equal(row.group, '')
+    assert.deepEqual(row.groupRanges, [])
+  })
+
   test('every declared setting is found by its title and by its key', () => {
     for (const e of entries()) {
       assert.ok(keys(e.schema.title).includes(e.key), e.schema.title)

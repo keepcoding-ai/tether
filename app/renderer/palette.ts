@@ -236,7 +236,8 @@ export class CommandPalette {
       li.dataset.setting = r.entry.key
       const ic = document.createElement('span'); ic.className = 'pal-icon'; ic.append(iconEl('gear-six'))
       const text = document.createElement('span'); text.className = 'pal-text'
-      text.append(marked('pal-title', r.entry.schema.title, r.titleRanges), marked('pal-group', r.group, r.groupRanges))
+      text.append(marked('pal-title', r.entry.schema.title, r.titleRanges))
+      if (r.group) text.append(marked('pal-group', r.group, r.groupRanges))
       const value = document.createElement('span'); value.className = 'pal-value'; value.textContent = r.value; value.title = r.value
       li.append(ic, text, value)
       this.list.append(li)

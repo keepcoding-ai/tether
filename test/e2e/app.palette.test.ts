@@ -125,7 +125,7 @@ test('app palette: Ctrl+Shift+P / Ctrl+P, word filter (no letters apart), Enter 
     assert.equal(st.input, '>')
     const all = await page.evaluate(() => window.__tether.commands())
     const available = all.filter(c => c.available).map(c => c.id)
-    assert.deepEqual([...st.shown].sort(), [...available].sort(), 'every available command (no recents yet)')
+    assert.deepEqual([...st.shown].sort(), [...available].filter(id => id !== 'theme.pick' && id !== 'terminal.theme').sort(), 'every available command but the ones a setting row covers (no recents yet)')
     const titles = all.filter(c => st.shown.includes(c.id)).sort((a, b) => st.shown.indexOf(a.id) - st.shown.indexOf(b.id)).map(c => c.title)
     assert.deepEqual(titles, [...titles].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })), 'by title')
     assert.ok(available.includes('pane.close') && available.includes('desk.new') && !available.includes('desk.close'), `availability with one pane and one desk: ${available.join(' ')}`)

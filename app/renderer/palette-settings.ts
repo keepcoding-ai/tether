@@ -71,9 +71,11 @@ export function rankSettings(entries: readonly SettingEntry[], query: string, mo
     const texts = mode === 'default' ? [title, grouped] : [title, named, all]
     const place = texts.findIndex(text => words.every(w => text.includes(w)))
     if (place < 0) continue
+    // A group that only repeats the title ("Tema Tema") is not shown.
+    const shown = fold(group) === title ? '' : group
     found.push({
       place,
-      row: { entry, group, value: valueLabel(entry.schema, entry.value), titleRanges: rangesOf(words, entry.schema.title), groupRanges: rangesOf(words, group) },
+      row: { entry, group: shown, value: valueLabel(entry.schema, entry.value), titleRanges: rangesOf(words, entry.schema.title), groupRanges: rangesOf(words, shown) },
     })
   }
   const rows = found.sort((a, b) => a.place - b.place).map(f => f.row)
