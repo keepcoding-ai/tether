@@ -126,12 +126,8 @@ describe('tether-dev without the clone', () => {
       }
     })
 
-    test(`${name}: code paths in references carry the "só com o clone" notice at the top`, () => {
-      for (const file of filesUnder(join(dir, 'references')).filter(f => f.endsWith('.md'))) {
-        const text = readFileSync(file, 'utf8')
-        if (!/(?:^|[\s`(])(?:app|src|extensions|test|docs)\//m.test(text)) continue
-        assert.match(text.split(/\r?\n/).slice(0, 5).join('\n'), /só com o clone/, relative(dir, file))
-      }
+    test(`${name}: it speaks to who has only the installed tether, with no other case`, () => {
+      for (const file of filesUnder(dir)) assert.doesNotMatch(readFileSync(file, 'utf8'), /\bclone\b|com o clone/i, relative(dir, file))
     })
   }
 

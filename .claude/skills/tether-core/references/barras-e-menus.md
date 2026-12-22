@@ -1,8 +1,13 @@
 # Barras, menu ⋯, alfinete e estrela
 
-> Os caminhos de código citados aqui (`app/`, `src/`, `extensions/`, `test/`, `docs/`) são do repositório do tether: só com o clone. Sem ele, use a API e as regras, e não procure os arquivos.
+Este doc mostra **como** uma barra de guia e o seu ⋯ ficam de acordo no código do tether. O conceito, e quando usar barra ou menu, está em [menu-e-barra-conceito.md](../../../../extensions/skills/library/tether-dev/references/menu-e-barra-conceito.md): leia-o primeiro. A regra é uma só, para todo tipo de guia: **a barra desenha os alfinetes contra a mesma lista que o ⋯ mostra**. Quando a barra e o ⋯ leem listas diferentes, um item fixado acende o alfinete e nunca vira botão.
 
-Este doc mostra **como** uma barra de guia e o seu ⋯ ficam de acordo no código do tether. O conceito, e quando usar barra ou menu, está em [menu-e-barra-conceito.md](./menu-e-barra-conceito.md): leia-o primeiro. A regra é uma só, para todo tipo de guia: **a barra desenha os alfinetes contra a mesma lista que o ⋯ mostra**. Quando a barra e o ⋯ leem listas diferentes, um item fixado acende o alfinete e nunca vira botão.
+## Onde mora
+
+- A base pura (esquema, marcas, ordem de recolher): `app/shared/actions/`.
+- O estado vivo: `app/renderer/menu-state.ts`. A árvore: `app/renderer/menu-tree.ts`.
+- A barra: `app/renderer/action-bar.ts`. O menu do fixado: `app/renderer/pin-menu.ts`. As linhas com controle: `app/renderer/menu-control.ts`. O que uma extensão de fora recebe: `app/renderer/ext-kit.ts`.
+- O editor "Ações rápidas…": `extensions/quick-actions/`.
 
 ## A barra
 
