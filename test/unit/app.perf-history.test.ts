@@ -36,7 +36,7 @@ describe('perf history rules', () => {
 
   test('stalls carry duration and culprit, or say there is none', () => {
     const r = parseHistoryLine('tetherd', mem(10, 1, [
-      { t: 1, kind: 'loop-lag', data: { maxMs: 300, label: 'slots:save', cpuMs: 5, machinePct: -1 } },
+      { t: 1, kind: 'loop-lag', data: { maxMs: 300, label: 'slots:save', labelMs: 150, cpuMs: 5, machinePct: -1 } },
       { t: 2, kind: 'loop-lag', data: { maxMs: 150 } },
       { t: 3, kind: 'slow', data: { label: 'boot', ms: 90, wall: true } },
       { t: 4, kind: 'slow-io', data: { op: 'readFile', ms: 800 } },
@@ -51,6 +51,13 @@ describe('perf history rules', () => {
     assert.equal(r?.stalls?.[0]?.machinePct, undefined)
     assert.equal(r?.stalls?.[2]?.wall, true)
     assert.equal(r?.stalls?.[4]?.slotId, 's1')
+  })
+
+  test('a loop-lag label is the culprit only when it covers at least half of the delay', () => {
+    const lag = (labelMs?: number): string | null | undefined =>
+      parseHistoryLine('tetherd', mem(10, 1, [{ t: 1, kind: 'loop-lag', data: { maxMs: 300, label: 'slots:save', labelMs } }]))?.stalls?.[0]?.culprit
+    assert.deepEqual([lag(300), lag(150)], ['slots:save', 'slots:save'])
+    assert.deepEqual([lag(149), lag(1), lag(0), lag()], [null, null, null, null])
   })
 
   test('the series is bounded, keeps the peak and leaves holes where there is no data', () => {

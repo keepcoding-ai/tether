@@ -24,7 +24,7 @@ export interface HistoryStall {
   durationMs: number
   /** Process that recorded it (only the daemon's incidents reach the disk). */
   where: 'tetherd'
-  /** Label, section or disk operation carried by the incident; null when it carries none. */
+  /** Label, section or disk operation carried by the incident; null when it carries none (or, in 'loop-lag', one too short to explain it). */
   culprit: string | null
   /** 'slow' of an async step: the time includes waiting, the loop was not necessarily blocked. */
   wall?: boolean
@@ -84,7 +84,10 @@ function stallOf(raw: unknown): HistoryStall | undefined {
     case 'loop-lag': {
       const durationMs = num(d.maxMs)
       if (durationMs === undefined) return undefined
-      const s: HistoryStall = { ...base, kind: 'loop-lag', durationMs, culprit: str(d.label) ?? null }
+      // The label is the longest timed section of that second: it is the culprit only when it covers much of the delay.
+      const labelMs = num(d.labelMs)
+      const culprit = labelMs !== undefined && labelMs >= durationMs / 2 ? str(d.label) ?? null : null
+      const s: HistoryStall = { ...base, kind: 'loop-lag', durationMs, culprit }
       const cpuMs = num(d.cpuMs)
       const machinePct = num(d.machinePct)
       if (cpuMs !== undefined) s.cpuMs = cpuMs
