@@ -2,7 +2,8 @@
 // what the facts of the app change, and the card's size for each gesture.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { linkPreviewOf, previewSizeOf, type LinkPreviewFacts } from '../../app/renderer/link-preview-rules.ts'
+import { linkPreviewOf, opensInQuickViewFirst, previewSizeOf, type LinkPreviewFacts, type PlainFollow } from '../../app/renderer/link-preview-rules.ts'
+import type { LinkTarget } from '../../app/shared/links.ts'
 
 const all: LinkPreviewFacts = { paneLive: id => id === 'abc123', channels: true, tetherBrowser: true }
 const none: LinkPreviewFacts = { paneLive: () => false, channels: false, tetherBrowser: false }
@@ -36,6 +37,32 @@ describe('link preview', () => {
     assert.equal(linkPreviewOf({ kind: 'anchor', id: 'x' }, all), undefined)
     assert.equal(linkPreviewOf({ kind: 'ignore' }, all), undefined)
     assert.equal(linkPreviewOf({ kind: 'tether', url: 'tether://nowhere' }, all), undefined)
+  })
+})
+
+describe('a followed link: the quick view first', () => {
+  const first = (target: LinkTarget, follow: Partial<PlainFollow> = {}, hasTab = false, ended = false): boolean =>
+    opensInQuickViewFirst(target, { how: 'open', ...follow }, linkPreviewOf(target, all), { hasTab, ended })
+  const url: LinkTarget = { kind: 'external', url: 'https://a.b/c' }
+  const file: LinkTarget = { kind: 'file', path: 'C:/a/b.ts' }
+  test('the plain open gesture on a target with a preview and no tab', () => {
+    for (const t of [url, file, { kind: 'channel', id: 'c1' }, { kind: 'speech', channel: 'c1', seq: 3 }, { kind: 'agent', id: 'abc123' }, { kind: 'tether', url: 'tether://note?path=C%3A%2Fa%2Fb.md' }] as LinkTarget[]) assert.equal(first(t), true, JSON.stringify(t))
+  })
+  test('a target with no preview opens directly', () => {
+    for (const t of [{ kind: 'file', path: 'C:/a', isDirectory: true }, { kind: 'issue', id: '12' }, { kind: 'board', id: 'b1' }, { kind: 'workflow', id: 'w1' }, { kind: 'tether', url: 'tether://nowhere' }] as LinkTarget[]) assert.equal(first(t), false, JSON.stringify(t))
+  })
+  test('a tab that already exists is revealed; a pane with nothing to show is left to the usual way', () => {
+    assert.equal(first(file, {}, true), false)
+    assert.equal(first({ kind: 'agent', id: 'abc123' }, {}, false, true), false)
+  })
+  test("another gesture, the app's own navigation, a row that names a place and her own star keep their way", () => {
+    for (const follow of [{ how: 'peek' }, { how: 'view' }, { how: 'external' }, { navigation: true }, { side: true }, { thisDesk: true }, { asTab: true }, { starredFollow: true }] as Partial<PlainFollow>[]) {
+      assert.equal(first(url, follow), false, JSON.stringify(follow))
+    }
+  })
+  test("an agent's link (it names who asked, or a pad) keeps its own placement", () => {
+    assert.equal(first({ kind: 'tether', url: 'tether://note?path=C%3A%2Fa%2Fb.md&slot=abc123' }), false)
+    assert.equal(first({ kind: 'tether', url: 'tether://channel/c1?slot=abc123' }), false)
   })
 })
 

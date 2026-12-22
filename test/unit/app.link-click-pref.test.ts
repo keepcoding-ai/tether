@@ -12,7 +12,8 @@ function fakeApi(initial: Record<string, unknown> = {}) {
   let listener: ((keys: string[]) => void) | undefined
   return {
     store,
-    settingsList: async () => ({ entries: [...store].map(([key, value]) => ({ key, value })) }),
+    // The app lists every setting; one not in the file carries its default and is not `configured`.
+    settingsList: async () => ({ entries: [...store].map(([key, value]) => ({ key, value, configured: true })) }),
     settingsSet: async (key: string, value: unknown) => { store.set(key, value); listener?.([key]); return { ok: true } },
     onSettingsChanged: (fn: (keys: string[]) => void) => { listener = fn; return () => { listener = undefined } },
     change: (key: string, value: unknown) => { store.set(key, value); listener?.([key]) },
@@ -46,6 +47,18 @@ describe('the plain click setting', () => {
     await pref.refresh()
     assert.equal(pref.get(), 'external', 'an edit of the file reaches the cache')
     pref.dispose(); again.dispose()
+  })
+  test('only a star she set is hers: the default alone is no choice', async () => {
+    const untouched = createPlainClickPref({ ...fakeApi(), settingsList: async () => ({ entries: [{ key: PLAIN_CLICK_KEY, value: PLAIN_CLICK_DEFAULT, configured: false }] }) } as never)
+    await untouched.refresh()
+    assert.equal(untouched.get(), 'follow')
+    assert.equal(untouched.chosen(), undefined)
+    const starred = createPlainClickPref(fakeApi({ [PLAIN_CLICK_KEY]: 'follow' }) as never)
+    await starred.refresh()
+    assert.equal(starred.chosen(), 'follow')
+    untouched.set('follow')
+    assert.equal(untouched.chosen(), 'follow', 'starring the default makes it hers')
+    untouched.dispose(); starred.dispose()
   })
   test('a setting already saved is read at start; junk is the default', async () => {
     const saved = createPlainClickPref(fakeApi({ [PLAIN_CLICK_KEY]: 'view' }) as never)

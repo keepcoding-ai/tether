@@ -45,13 +45,18 @@ export function personBirth(act: PersonAct): PersonBirth | undefined {
  */
 export interface LinkAct { side?: boolean | undefined; thisDesk?: boolean | undefined; navigation?: boolean | undefined; pad?: boolean; asker?: string | undefined; onScreen: string; fromPad?: boolean }
 
+/** The desk marked as the default one (never an agent's). */
+export function defaultDesk<D extends { id: string; default?: boolean; agent?: boolean }>(desks: readonly D[]): D | undefined {
+  return desks.find(d => d.default && !d.agent)
+}
+
 /**
  * The default desk, when what this link opens is to be born there; undefined: placement as always. A default desk that is
  * already on the screen needs no redirect, unless the link comes from a pad (which would otherwise keep the tab).
  */
 export function linkDesk(act: LinkAct, desks: readonly { id: string; default?: boolean; agent?: boolean }[]): string | undefined {
   if (act.side || act.thisDesk || act.pad || act.navigation || act.asker !== undefined) return undefined
-  const home = desks.find(d => d.default && !d.agent)?.id
+  const home = defaultDesk(desks)?.id
   return home === act.onScreen && !act.fromPad ? undefined : home
 }
 

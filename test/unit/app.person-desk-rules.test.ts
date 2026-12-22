@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { DeskInfo } from '../../src/core/desk-affinity.ts'
-import { linkDesk, personBirth, rememberedDesk } from '../../app/renderer/person-desk-rules.ts'
+import { defaultDesk, linkDesk, personBirth, rememberedDesk } from '../../app/renderer/person-desk-rules.ts'
 
 const desks: DeskInfo[] = [
   { id: 'q1', kind: 'queue' },
@@ -118,5 +118,12 @@ describe('the desk a closed pane remembers', () => {
     assert.equal(rememberedDesk('sys.browser', desks), undefined)
     assert.equal(rememberedDesk('gone', desks), undefined)
     assert.equal(rememberedDesk(undefined, desks), undefined)
+  })
+})
+
+describe('the default desk, named', () => {
+  test("the marked desk, never an agent's; none marked, none", () => {
+    assert.equal(defaultDesk([{ id: 'a' }, { id: 'b', default: true }])?.id, 'b')
+    assert.equal(defaultDesk([{ id: 'a', default: true, agent: true }, { id: 'b' }]), undefined)
   })
 })
