@@ -118,7 +118,7 @@ describe('the Direto from afar: arguments and projectors', () => {
     const card = { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }, { id: '<x>', label: 'no' }] } }
     assert.deepEqual(json(resultBody('direct.card', { answer: card })), { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }] } })
     const said = { title: 'Trocar o modelo?', text: 'A conversa está em cache.', options: [{ id: '1', label: 'Sim, trocar', secret: 1 }, { id: '<x>', label: 'no' }] }
-    assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'dialog', id: '0a1b2c3d-4', card: { title: 'Switch model?', text: '', options: [{ id: '1', label: 'Yes' }], said, busy: true, view: { rows: ['x'], keys: [] } } } })),
+    assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'dialog', id: '0a1b2c3d-4', card: { title: 'Switch model?', text: '', options: [{ id: '1', label: 'Yes' }], said, busy: true, view: { rows: ['x'], keys: [] }, ask: { id: 'abc', questions: [{ question: 'segredo?' }] } } } })),
       { state: 'dialog', id: '0a1b2c3d-4', card: { title: 'Switch model?', text: '', options: [{ id: '1', label: 'Yes' }], said: { ...said, options: [{ id: '1', label: 'Sim, trocar' }] } } }, 'the name and the words go; the rows of the screen do not')
     assert.equal('id' in (json(resultBody('direct.card', { answer: { ...card, id: 'C:\\x' } })) as object), false, 'a name of another shape does not go')
     assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'unknown', id: '0a1b2c3d-5', view: { rows: ['segredo'], keys: [] } } })), { state: 'unknown' })

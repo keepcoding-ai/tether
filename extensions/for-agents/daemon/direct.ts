@@ -18,6 +18,9 @@
 //                                               `no-id` without one, `busy` while the last answer is still on its way
 //   direct.keys   { slot, id, key | text }   -> { ok: true } | { ok: false, reason }   the app only: one key (VIEW_KEYS or a digit) or
 //                                               a short text of one line for a question answered with keys; same refusals
+//   direct.reply  { slot, ask, answers }     -> { ok: true } | { ok: false, reason }   the app only: every question of `card.ask`
+//                                               answered at once (`{ choices, text? }` each); nothing is typed, so her typing in the
+//                                               pane does not refuse it. `changed`, `bad-request`, `unsent` or `busy`
 //   direct.interrupt { slot }                -> PersonInterrupted (interrupt-act.ts)  the app only: the agent's turn stops (Esc),
 //                                               never over her typing in the pane (`refused`, reason `with-user`)
 //   direct.controls { slot }                 -> { controls }                       what the agent lets her change (conductor
@@ -46,7 +49,7 @@ import type { TranscriptRef } from '../../../src/agents/types.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
-import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlOutcome, type ControlReading, type Detected, type ScreenText, type ScreenView } from '../conductor-api.ts'
+import { conductorRegistry, type AgentControl, type ConductorContext, type ConductorTarget, type ControlOutcome, type ControlReading, type AskedAnswer, type Detected, type ScreenText, type ScreenView } from '../conductor-api.ts'
 import { createScreenReaders, MAX_READERS, type ScreenReaders } from '../screen/index.ts'
 import { AskIdentity, contentOf, keyInput, OutputPace, realClock, UnknownWatch, viewOfUnknown, type DirectClock } from './direct-screen.ts'
 import { interruptAsPerson, type PersonInterrupted } from './interrupt-act.ts'
@@ -62,12 +65,26 @@ export { DIRECT_REQUEST, DIRECT_EVENT }
 export const DIRECT_MAX_LIMIT = 200
 const SLOT_ID_RE = /^[\w.:-]{1,64}$/
 const NAMED_CHOICES = ['yes', 'session', 'always', 'no']
+const ASK_ID_RE = /^[a-z0-9]{1,64}$/
+
+/** The shape of `answers` (the conductor checks each against its question); undefined when it is not one. */
+function answersOf(v: unknown): AskedAnswer[] | undefined {
+  if (!Array.isArray(v) || v.length === 0 || v.length > 16) return undefined
+  const out: AskedAnswer[] = []
+  for (const a of v as unknown[]) {
+    const { choices, text } = (a && typeof a === 'object' ? a : {}) as { choices?: unknown; text?: unknown }
+    if (!Array.isArray(choices) || choices.length > 64 || !choices.every((n) => typeof n === 'number') || (text !== undefined && typeof text !== 'string')) return undefined
+    out.push({ choices: choices as number[], ...(text !== undefined ? { text } : {}) })
+  }
+  return out
+}
 
 export type DirectApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'agents' | 'profiles' | 'io' | 'home' | 'log'>
 
 export type DirectSend = { ok: true; proven: boolean } | { ok: false; reason: string; file?: string }
 export type DirectAnswer = { ok: true; card: string; proven: boolean } | { ok: false; reason: string }
 export type DirectKeys = { ok: true } | { ok: false; reason: string }
+export type DirectReply = DirectKeys
 /** What the screen asks, as the chat gets it: `id` names the question (always there with one); `view`: a screen nobody knows, as it is. */
 export type DirectCard = { id?: string; view?: ScreenView } & (Exclude<Detected, { state: 'unknown' }> | { state: 'unknown' })
 /** A control of the pane's agent with its value now (`display`: the agent's own name for it, "Opus 5.5"). */
@@ -342,6 +359,34 @@ export class DirectService {
       if (!seen.card.view) this.held(slotId)
       return { ok: true }
     })
+  }
+
+  /**
+   * The answers to all of the agent's questions (`card.ask`), handed to its hook: nothing is typed, so the person typing in
+   * the pane does not refuse it. What she answered is never logged.
+   */
+  async reply(slotId: string, ask: unknown, answers: unknown): Promise<DirectReply> {
+    this.slot(slotId)
+    const list = answersOf(answers)
+    if (typeof ask !== 'string' || !ASK_ID_RE.test(ask)) throw new DoorError('bad-request', 'ask: o id das perguntas')
+    if (!list) throw new DoorError('bad-request', 'answers: uma resposta { choices, text? } por pergunta')
+    if (this.acting.has(slotId)) return { ok: false, reason: 'busy' }
+    this.acting.add(slotId)
+    try {
+      const target = targetFor(this.api, slotId)
+      const conductor = conductorRegistry.pick(target, 'reply')
+      if (!conductor) return { ok: false, reason: 'unsupported' }
+      await conductor.reply!(this.context(target), ask, list)
+      this.screenOf(slotId).identity.answered(this.clock.now())
+      this.held(slotId)
+      return { ok: true }
+    } catch (e) {
+      const r = this.refusal(slotId, 'reply', e)
+      if (r.reason === 'changed') { const now = await this.detect(slotId); if (now) this.tell(slotId, now.card) }
+      return r
+    } finally {
+      this.acting.delete(slotId)
+    }
   }
 
   /** An act on the question `id`: never over the person, one at a time, and only with that question on the screen as read now. */
@@ -740,6 +785,11 @@ export function registerDirect(api: DirectApi & Pick<TetherDaemon, 'requests' | 
       if (ctx.client !== 'app') throw new DoorError('app-only', 'teclas pelo Direto só no app')
       const x = argsOf(a)
       return service.keys(slotArg(x), typeof x.id === 'string' ? x.id : undefined, x.key, x.text)
+    }),
+    api.requests.handle(DIRECT_REQUEST.reply, (a, ctx) => {
+      if (ctx.client !== 'app') throw new DoorError('app-only', 'responder as perguntas pelo Direto só no app')
+      const x = argsOf(a)
+      return service.reply(slotArg(x), x.ask, x.answers)
     }),
     // The app only: the device's Direto has no such gesture yet (no pair in src/remoted/reach.ts).
     api.requests.handle(DIRECT_REQUEST.interrupt, (a, ctx) => {

@@ -11,6 +11,8 @@ export const DIRECT_REQUEST = {
   interrupt: 'direct.interrupt',
   /** The app only (no line from afar yet): a key or a short text for a question that is answered with keys. */
   keys: 'direct.keys',
+  /** The app only (no line from afar yet): the answers to all the agent's questions at once (`card.ask`). */
+  reply: 'direct.reply',
   /** The app only (no line from afar yet): the agent's controls (model, effort, mode...) and changing one. */
   controls: 'direct.controls', control: 'direct.control',
 } as const

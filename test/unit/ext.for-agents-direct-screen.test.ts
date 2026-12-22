@@ -458,6 +458,71 @@ describe('the Direto and the questions of the screen', () => {
     assert.deepEqual(cards().at(-1), { state: 'unknown' })
   })
 
+  test('after what the person submitted, a screen nobody knows waits START_MS: send, answer, a control, keys on a known panel', async () => {
+    registered.dispose()
+    registered = conductorRegistry.register({
+      ...conductor,
+      send: async () => ({ value: undefined, proven: true }),
+    })
+    const unknown: Detected = { state: 'unknown', region: ['Uma tela', '❯ algo'] }
+    const panel = question('Painel', { options: [], view: { rows: ['um'], keys: [] } })
+    const acts: [string, () => Promise<unknown>][] = [
+      ['send', () => service.send(SLOT, 'oi')],
+      ['answer', async () => { await drew(question('Q?')); return service.answer(SLOT, '1', cards().at(-1)!.id) }],
+      ['control', () => service.control(SLOT, 'model', 'b')],
+      ['keys', async () => { await drew(panel); return service.keys(SLOT, cards().at(-1)!.id, 'enter', undefined) }],
+    ]
+    await service.openFor(SLOT, 1); await settle()
+    for (const [name, act] of acts) {
+      clock.advance(60_000); await settle()
+      await drew({ state: 'idle' })
+      assert.equal((await act() as { ok?: boolean }).ok ?? true, true, name)
+      await drew(unknown)
+      clock.advance(START_MS - SETTLE_MS - 1); await settle()
+      assert.equal(cards().at(-1)!.view, undefined, `${name}: not before`)
+      clock.advance(SETTLE_MS + 1); await settle()
+      assert.ok(cards().at(-1)!.view, `${name}: shown after`)
+    }
+  })
+
+  test('keys on a screen nobody knows do not start that wait', async () => {
+    await service.openFor(SLOT, 1)
+    await drew({ state: 'unknown' })
+    clock.advance(UNKNOWN_MS); await settle()
+    assert.deepEqual(await service.keys(SLOT, cards().at(-1)!.id, 'down', undefined), { ok: true })
+    screen = rowsOf(['Outra tela', '❯ algo'])
+    await drew()
+    assert.deepEqual(cards().at(-1)!.view?.rows, ['Outra tela', '❯ algo'], 'at once')
+  })
+
+  test('reply: all the answers go to the conductor, even while she types; one act at a time; refusals by code', async () => {
+    const got: unknown[] = []
+    let fail: ConductError | undefined
+    registered.dispose()
+    registered = conductorRegistry.register({
+      ...conductor,
+      reply: async (_ctx, askId, answers) => {
+        if (fail) throw fail
+        got.push([askId, answers])
+        return { value: undefined, proven: true }
+      },
+    })
+    free = false
+    const answers = [{ choices: [0] }, { choices: [], text: 'segredo-y' }]
+    const both = await Promise.all([service.reply(SLOT, 'abc', answers), service.reply(SLOT, 'abc', answers)])
+    assert.deepEqual(both, [{ ok: true }, { ok: false, reason: 'busy' }])
+    assert.deepEqual(got, [['abc', answers]])
+    for (const code of ['changed', 'bad-request', 'unsent']) {
+      fail = new ConductError(code, 'recusado')
+      assert.deepEqual(await service.reply(SLOT, 'abc', answers), { ok: false, reason: code })
+    }
+    for (const [ask, list] of [['', answers], ['a/b', answers], ['abc', []], ['abc', [{ choices: ['0'] }]], ['abc', [{ choices: [0], text: 3 }]], ['abc', 'x']]) {
+      await assert.rejects(service.reply(SLOT, ask, list), (e: { code?: string }) => e.code === 'bad-request')
+    }
+    assert.equal(logs.join('\n').includes('segredo-y'), false)
+    assert.deepEqual(typed, [])
+  })
+
   test('a change that waits on a question: the chat hears how it ended', async () => {
     await service.openFor(SLOT, 1); await settle()
     let end: ControlOutcome | undefined
