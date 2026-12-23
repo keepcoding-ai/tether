@@ -29,9 +29,9 @@ describe('the plain click setting', () => {
     assert.equal(p.enumLabels?.length, PLAIN_CLICK_CHOICES.length)
   })
   test('the default reads as what an unstarred click does: the quick view', () => {
-    const p = CORE_SETTINGS.properties[PLAIN_CLICK_KEY]!
-    assert.equal(p.enumLabels?.[p.enum!.indexOf(p.default as string)], 'Abrir na visão rápida')
-    assert.equal(p.enumLabels?.[p.enum!.indexOf('follow')], 'Abrir em guia, nesta mesa')
+    const p = CORE_SETTINGS.properties[PLAIN_CLICK_KEY] as unknown as { default: string; enum: string[]; enumLabels: string[] }
+    assert.equal(p.enumLabels[p.enum.indexOf(p.default)], 'Abrir na visão rápida')
+    assert.equal(p.enumLabels[p.enum.indexOf('follow')], 'Abrir em guia, nesta mesa')
   })
   test('picking the quick view in the settings page is no star', async () => {
     const pref = createPlainClickPref(fakeApi({ [PLAIN_CLICK_KEY]: 'quick' }) as never)

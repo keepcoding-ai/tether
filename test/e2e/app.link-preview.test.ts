@@ -223,6 +223,12 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     await page.evaluate(d => window.__tether.switchDesk(d), desk)
     await page.locator(`.seg[data-desk="${chosen}"]:visible`).click({ button: 'right' })
     await page.locator('#ctx-menu li', { hasText: 'Mesa padrão' }).click()
+    // The mark on the desk and the checked row, in one photo.
+    await page.locator(`.seg[data-desk="${chosen}"]:visible`).click({ button: 'right' })
+    await page.locator('#ctx-menu li', { hasText: 'Mesa padrão' }).waitFor()
+    await page.screenshot({ path: join(SHOTS, 'menu-mesa-padrao.png') })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
     await pane.waitFor({ state: 'visible' })
 
     const moved = await shown()
@@ -239,6 +245,8 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     await opened()
     await page.waitForFunction(SHOWS_FILE)
     assert.match((await button.innerText()).trim(), /^Abrir em /)
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: join(SHOTS, 'abrir-em-mesa-arquivo.png') })
     await button.click()
     await shut()
     await page.waitForFunction(() => window.__tether.notes().length === 1)
