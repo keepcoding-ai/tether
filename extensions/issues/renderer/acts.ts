@@ -977,7 +977,7 @@ export class Acts implements RowActs {
       ...(own.identity ?? []),
       ...this.talkRows(),
       ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', hint: 'volta a andar', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
-      { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
+      { id: 'issues.tags', icon: 'tag', label: 'Etiquetas da issue…', run: () => { void this.tags() } },
       ...(own.set ?? []),
       ...submenu('issues.people', 'users', 'Pessoas', [
         { id: 'issues.owner', icon: 'user-plus', label: 'Dono…', run: () => { void this.choose('owner') } },

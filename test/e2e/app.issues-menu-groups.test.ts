@@ -5,7 +5,7 @@
 //   menu of the issue's row in the pad), issue-item (a deliverable's menu), issue-closed, issue-channel, workflow-more (the pad's detail).
 // What it asserts, by row id (never by a word), and prints to the log:
 //   1. the ⋯, the header's right click and the tab's right click start with the heading "Dono: … · para …" and then read the same rows:
-//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow (a group of one row is drawn as that row) |
+//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas da issue…, Pessoas ›, Canal ›, Mesa ›, Workflow (a group of one row is drawn as that row) |
 //      Novo ›, Dormir ›, Pasta e link › | Ações rápidas… | Fechar a issue, Fechar; the close is last, no separator leads, trails or doubles;
 //   2. a shared workflow's ⋯ in the pad's detail (a link opens it there, never as a tab): Editar, Aplicar numa issue, Discutir | Pasta e link › | Apagar;
 //   3. the pad's row: its own rows on top, then the same groups, and no Mover…; "Ações rápidas…" before "Fechar a issue", the last row; the closed issue has Reabrir and no Fechar a issue.
