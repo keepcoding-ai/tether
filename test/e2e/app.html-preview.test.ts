@@ -150,6 +150,13 @@ async function ctrlClick(page: Page, p: { x: number; y: number }): Promise<void>
   await page.mouse.move(5, 5)
 }
 
+/** A followed link to what has no tab yet is seen in the quick view first: "Abrir nesta mesa" makes it the tab, as the link did. */
+async function keep(page: Page): Promise<void> {
+  await page.waitForSelector('#peek[data-open="true"]')
+  await page.locator('#peek button.peek-open:visible').click()
+  await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' })
+}
+
 async function shot(app: ElectronApplication, name: string): Promise<void> {
   const b64 = await app.evaluate(async ({ BrowserWindow }) => {
     const img = await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()
@@ -277,6 +284,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     const half = Math.floor(demo.length / 2)
     const printed = await print(page, shell!, demo.slice(0, half), demo.slice(half))
     await ctrlClick(page, await pointOf(page, shell!, printed, 3))
+    await keep(page)
     await page.waitForFunction(() => window.__tether.htmlPreviews().length === 1)
     const [first] = await htmls()
     const demoId = first!.id

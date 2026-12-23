@@ -91,7 +91,7 @@ export function activate(ui: TetherUi): Disposable[] {
     nameOf: (slot) => ui.agents.nameOf(slot),
     agentLinks: agentLinkDeps(ui),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
-    follow: (issue) => { ui.links.follow({ kind: 'issue', id: issue }) },
+    follow: (issue) => { ui.links.follow({ kind: 'issue', id: issue }, { navigation: true }) },
     close: (paneId) => { ui.panes.close(paneId) },
     move: (paneId) => { ui.panes.move(paneId) },
     now: () => Date.now(),

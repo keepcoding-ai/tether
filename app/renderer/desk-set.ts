@@ -14,7 +14,7 @@
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
-import { closeDesk, commonDesks, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, isCommonDesk, moveCommonDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAgent, setDeskAsleep, touchMru } from './desks.ts'
+import { closeDesk, commonDesks, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, isCommonDesk, moveCommonDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAgent, setDeskAsleep, setDeskDefault, touchMru } from './desks.ts'
 import { deskContent, emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
 import { popupClose, type PopupClose } from './popup-head.ts'
 import { layerState, opensAsPopup, popupHeadText, underAfterSwitch } from './special-desk-rules.ts'
@@ -372,6 +372,8 @@ export class DeskSet {
   rename(id: string, name: string): void { if (!this.inQueue(id)) return; this.row = renameDesk(this.row, id, name); this.syncMeta(); this.host.onDesksChange() }
   recolor(id: string, color: DeskHue): void { if (!this.inQueue(id)) return; this.row = recolorDesk(this.row, id, color); this.syncMeta(); this.host.onDesksChange() }
   setAsleep(id: string, asleep: boolean): void { if (!this.inQueue(id)) return; this.row = setDeskAsleep(this.row, id, asleep); this.syncMeta(); this.host.onDesksChange() }
+  /** The default desk (desks.ts setDeskDefault): at most one in the queue, never an agent's. */
+  setDefault(id: string, on: boolean): void { if (!this.inQueue(id) || this.isAgent(id)) return; this.row = setDeskDefault(this.row, id, on); this.syncMeta(); this.host.onDesksChange() }
   /** Moves common desk `id` to position `to` among the common desks (the capsule's order); an agent desk has no position. */
   move(id: string, to: number): void { if (!this.inQueue(id) || this.isAgent(id)) return; this.row = moveCommonDesk(this.row, id, to); this.host.onDesksChange() }
   private inQueue(id: string): boolean { return this.row.some(d => d.id === id) }
@@ -538,10 +540,12 @@ export class DeskSet {
     this.saved = { ...systemDesks, ...layout.drawers }
     const file = { desks: layout.desks, activeDesk: layout.activeDesk, systemDesks }
     const seen = new Set<string>()
+    let marked = false // one default desk: the first that may take it
     for (const d of queueDesks(file)) {
       if (seen.has(d.id)) continue // a duplicated id would make two desks share one name: keep the first
       seen.add(d.id)
       const info: DeskInfo = { id: d.id, name: d.name || d.id, color: readDeskColor(d.color), ...(d.asleep === true ? { asleep: true } : {}), ...(d.agent === true ? { agent: true } : {}) }
+      if (d.default === true && !marked && isCommonDesk(info)) { info.default = true; marked = true }
       this.row.push(info)
       this.mount(info).desk.fromJSON(d)
     }

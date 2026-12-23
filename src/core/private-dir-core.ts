@@ -21,18 +21,39 @@ export const system32 = (exe: string): string => join(process.env.SystemRoot ?? 
 
 export interface DaclCheck { protected: boolean; others: string[] }
 
-/** Whether the DACL is protected and which SIDs other than `owner` it allows anything to. Pure. */
+interface Ace { type: string; who: string }
+
+/** Access control entries that take access away; every other kind of a DACL may grant it. */
+const DENY_ACES = new Set(['D', 'OD'])
+/** Conditional entries: their expression is free text, which Windows prints as it is, quotes and parentheses included. */
+const CONDITIONAL_ACES = new Set(['XA', 'XD', 'ZA'])
+/** Who holds access when the DACL is absent or is not understood: everyone. */
+const EVERYONE = 'WD'
+/** `D:`, the flags, and entries of exactly six fields without a quote or a parenthesis inside; then the SACL or the end. */
+const PLAIN_DACL = /^D:((?:P|AR|AI)*)((?:\([^()";]*(?:;[^()";]*){5}\))*)(?:S:.*|\s*)$/
+
+/**
+ * The flags and the entries of an SDDL DACL (`D:PAI(...)(...)`); undefined for anything but a plain list of entries: an absent
+ * (NULL) DACL, which Windows writes `D:NO_ACCESS_CONTROL` and which grants everyone everything, a volume without ACLs, a cut text,
+ * and any conditional entry or quote. The text of a condition is not escaped, so an entry between two of them can pass for part of
+ * a string: nothing of such a DACL is believed. Pure.
+ */
+function parseDacl(sddl: string): { flags: string; aces: Ace[] } | undefined {
+  const m = sddl.includes('"') ? null : PLAIN_DACL.exec(sddl)
+  if (!m) return undefined
+  const aces = [...m[2]!.matchAll(/\(([^)]*)\)/g)].map((a) => { const f = a[1]!.split(';'); return { type: f[0]!, who: f[5]! } })
+  return aces.some((a) => CONDITIONAL_ACES.has(a.type)) ? undefined : { flags: m[1]!, aces }
+}
+
+/**
+ * Whether the DACL is protected and which SIDs other than `owner` it allows anything to. Every entry that is not a deny counts as
+ * an allow. An absent DACL, or one that is not a plain list of entries (parseDacl), is open to everyone. Pure.
+ */
 export function checkDacl(sddl: string, owner: string): DaclCheck {
-  const flags = /^D:([A-Z]*)\(/.exec(sddl)?.[1] ?? /^D:([A-Z]*)$/.exec(sddl)?.[1] ?? ''
-  const others = new Set<string>()
-  for (const m of sddl.matchAll(/\(([^)]*)\)/g)) {
-    const parts = m[1]!.split(';')
-    const type = parts[0]
-    const who = parts[5] ?? ''
-    if (type !== 'A' && type !== 'OA') continue // deny and audit entries take nothing away from the owner
-    if (who !== owner) others.add(who)
-  }
-  return { protected: flags.includes('P'), others: [...others] }
+  const dacl = parseDacl(sddl)
+  if (!dacl) return { protected: false, others: [EVERYONE] }
+  const others = new Set(dacl.aces.filter((a) => !DENY_ACES.has(a.type) && a.who !== owner).map((a) => a.who))
+  return { protected: dacl.flags.includes('P'), others: [...others] }
 }
 
 /** Besides the user, who may hold access to a pipe's key file: SYSTEM and Administrators (the custom of a private folder). */
@@ -53,13 +74,9 @@ export function keyDaclProblem(sddl: string, owner: string): string | undefined 
   return undefined
 }
 
-/** Whether the DACL has an allow entry for `sid`. Pure. */
+/** Whether the DACL has an unconditional allow entry for `sid`. Pure. */
 function hasAllowFor(sddl: string, sid: string): boolean {
-  for (const m of sddl.matchAll(/\(([^)]*)\)/g)) {
-    const parts = m[1]!.split(';')
-    if ((parts[0] === 'A' || parts[0] === 'OA') && parts[5] === sid) return true
-  }
-  return false
+  return parseDacl(sddl)?.aces.some((a) => (a.type === 'A' || a.type === 'OA') && a.who === sid) ?? false
 }
 
 // ---- warm-up: the same check, without blocking the loop ----

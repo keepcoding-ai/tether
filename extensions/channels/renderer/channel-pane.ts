@@ -68,6 +68,7 @@ import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
+import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
@@ -97,7 +98,7 @@ const MEMBERS_REFRESH_MS = 1000
 const TOP_SLACK_PX = 40
 /** Under this width the pane takes the narrow composition. */
 const NARROW_PX = 560
-/** Under this width the members' box goes on top of the conversation, with a height limit, and starts closed (its rows need ~390px). */
+/** Under this width the members' box goes on top of the conversation, with a height limit, and a pane first opened there starts with it closed (its rows need ~390px). */
 const MEMBERS_TOP_PX = 720
 /** Over this many members the box gets its own search. */
 const MANY_MEMBERS = 12
@@ -406,6 +407,8 @@ export function createChannelViews(host: ChannelHost) {
     private dividerAt: number | undefined
     private membersOpen = true
     private membersTouched = false
+    private membersSeen = false
+    private membersFrame: number | undefined
     private loadingOlder = false
     /** A speech to bring into view as soon as the pane can (revealSeq asked before the first page or while hidden). */
     private wantSeq: number | undefined
@@ -660,7 +663,7 @@ export function createChannelViews(host: ChannelHost) {
       items: () => [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')]
         .map(b => ({ path: b.dataset.path ?? '', name: b.dataset.name ?? '', label: b.dataset.label ?? '' })).filter(i => i.path !== ''),
       load: path => host.files.view(path),
-      open: path => host.follow({ kind: 'file', path }),
+      open: path => host.follow({ kind: 'file', path }, { navigation: true }),
       menu: (x, y, path) => { host.linkMenu(x, y, { kind: 'file', path }) },
       restore: path => { [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')].find(b => b.dataset.path === path)?.focus() },
       ...(host.files.viewer ? { texts: host.files.viewer } : {}),
@@ -898,7 +901,7 @@ export function createChannelViews(host: ChannelHost) {
       // Its own width, not the pane's: the members' box beside the conversation takes room from it too.
       this.thinkRo = new ResizeObserver(() => this.fitThinking())
       this.thinkRo.observe(this.thinkEl)
-      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
+      this.widthOfMembers()
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
       document.addEventListener('visibilitychange', this.onWatch)
@@ -1009,6 +1012,7 @@ export function createChannelViews(host: ChannelHost) {
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
+      if (this.membersFrame !== undefined) cancelAnimationFrame(this.membersFrame)
       if (this.dropTimer) clearTimeout(this.dropTimer)
       this.viewer.close(false)
       this.stopPollTimer()
@@ -2396,6 +2400,30 @@ export function createChannelViews(host: ChannelHost) {
       if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder()
     }
 
+    /** Opens the members' box or keeps it as the pane's width says (members-rules.ts). */
+    private widthOfMembers(rule = membersOnWidth): void {
+      const next = rule({ open: this.membersOpen, touched: this.membersTouched, seen: this.membersSeen }, this.element.clientWidth, MEMBERS_TOP_PX)
+      this.membersOpen = next.open
+      this.membersSeen = next.seen
+    }
+
+    /**
+     * Marks the pane as seen once it was painted with a size that fits the window (a hidden window draws no frames). A stale one
+     * is left unseen: the dock's relayout resizes the pane and asks again.
+     */
+    private seeMembers(): void {
+      if (this.membersSeen || this.membersFrame !== undefined || this.element.clientWidth <= 0) return
+      this.membersFrame = requestAnimationFrame(() => {
+        this.membersFrame = requestAnimationFrame(() => {
+          this.membersFrame = undefined
+          const was = this.membersOpen
+          const right = (this.element.closest('.dv-dockview') ?? this.element).getBoundingClientRect().right
+          this.widthOfMembers((s, width, topPx) => membersOnPaint(s, width, topPx, right, window.innerWidth))
+          if (this.membersOpen !== was) this.paintSide()
+        })
+      })
+    }
+
     private onResize(): void {
       const narrow = this.element.clientWidth > 0 && this.element.clientWidth < NARROW_PX
       this.element.classList.toggle('narrow', narrow)
@@ -2404,7 +2432,8 @@ export function createChannelViews(host: ChannelHost) {
       this.paintBar()
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
-      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
+      this.widthOfMembers()
+      this.seeMembers()
       this.paintSide()
       const vis = this.visible()
       const shown = vis && !this.wasVisible
@@ -3374,7 +3403,7 @@ export function createChannelViews(host: ChannelHost) {
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
-        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
+        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }, { navigation: true }) }, rowOf(e)] : [rowOf(e)]
       })
     }
 
@@ -5643,7 +5672,7 @@ export function createChannelViews(host: ChannelHost) {
     if (!c) return false
     for (const v of live) if (v.channelId === c.id) v.flushDraft()
     wantedQuote = { channelId: c.id, quote }
-    host.follow({ kind: 'channel', id: c.id })
+    host.follow({ kind: 'channel', id: c.id }, { navigation: true })
     const born = wantedQuote === undefined
     wantedQuote = undefined
     const there = paneOf(c.id)
@@ -5672,7 +5701,7 @@ export function createChannelViews(host: ChannelHost) {
       const c = channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
       if (!c) return false
       wanted = { channelId: c.id, seq }
-      host.follow({ kind: 'channel', id: c.id })
+      host.follow({ kind: 'channel', id: c.id }, { navigation: true })
       const there = paneOf(c.id)
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
