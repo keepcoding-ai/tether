@@ -41,7 +41,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-signs-p .ab-act[aria-haspopup="menu"] > svg.pin-caret { width: 9px; height: 9px; margin: 0; }
 .is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { opacity: 0; }
 .is-pane .is-title:is(:hover, :focus-within) .is-signs-p .ab-act[aria-haspopup="menu"], .is-pane .is-signs-p .ab-act[aria-haspopup="menu"][aria-expanded="true"] { opacity: 1; }
-@media (hover: none) { .is-pane .is-ia > .is-ot, .is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { opacity: 1; } }
+@media (hover: none) { .is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { opacity: 1; } }
 .is-nl { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .is-nl > .is-line, .is-nl > .is-pb { flex: 1 1 0; }
 .is-right { display: flex; align-items: center; gap: 2px; flex: none; max-width: 70%; margin: -2px 0 -2px auto; }
@@ -224,6 +224,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* The caret is out of sight at rest (its room stays): it shows with the pointer or the focus on the row, while its menu is open, and
    always where nothing hovers. */
 .is-pane :is(.is-it, .is-at, .pa-r):is(:hover, :focus-within) > .is-ia > .is-ot, .is-pane .is-ia > .is-ot:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+@media (hover: none) { .is-pane .is-ia > .is-ot { opacity: 1; } }
 .is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] > .is-ia { top: 7px; }
 .is-it:focus { outline: none; }
 .is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -249,7 +250,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 @container sec (max-width: 199px) {
   .is-sb { --is-sw: 0px; }
   .is-sb .is-ia { display: none; }
-  .is-pane .is-it.has-blk, .pa-r.has-blk { padding-right: 6px; }
+  .is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]))), .pa-r.has-blk { padding-right: 6px; }
   .is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }
 }
 @container sec (max-width: 259px) { .pa-st { display: none; } }
@@ -554,7 +555,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-bs:hover { background: var(--bg-hover); }
 .is-bs[aria-expanded="true"] { color: var(--accent); }
 .is-bs:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.is-pane .is-it.has-blk { padding-right: calc(var(--is-sw, 58px) + 28px); }
+/* Not the waiting cards: theirs is on the title alone (above). `:where` keeps the specificity. */
+.is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]))) { padding-right: calc(var(--is-sw, 58px) + 28px); }
 .pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
 .is-blk { grid-column: 1 / -1; min-width: 0; margin: 4px 0 6px 2px; padding: 4px 8px 6px 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; cursor: text; }
 .pa-t > .is-blk { margin-left: calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); }

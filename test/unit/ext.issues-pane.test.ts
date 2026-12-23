@@ -728,6 +728,13 @@ describe('the room of the signs and the state word (issues.css)', () => {
     has('.is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }')
   })
 
+  test('a block adds no room to the whole row of a waiting card; every other row with a block keeps it', () => {
+    const row = '.is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"])))'
+    has(`\n${row} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
+    has(`  ${row}, .pa-r.has-blk { padding-right: 6px; }`)
+    assert.doesNotMatch(css, /\.is-it\.has-blk \{/)
+  })
+
   test('the state word is at the right of the title at every width; only a section under 260px puts it below', () => {
     has('.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto;')
     has('.is-it[data-w] > .is-w { grid-area: 1 / 2; }')
@@ -781,6 +788,9 @@ describe('the caret beside the balloon (issues.css)', () => {
     assert.match(css, /^\.is-pane \.is-ia > \.is-ot \{ width: 14px; opacity: 0; \}/m)
     assert.match(css, /:is\(\.is-it, \.is-at, \.pa-r\):is\(:hover, :focus-within\) > \.is-ia > \.is-ot, [^{]*:focus-visible[^{]*\{ opacity: 1; \}/)
     assert.match(css, /\.is-title:is\(:hover, :focus-within\) \.is-signs-p \.ab-act\[aria-haspopup="menu"\][^{]*\{ opacity: 1; \}/)
-    assert.match(css, /@media \(hover: none\) \{ \.is-pane \.is-ia > \.is-ot, [^{]*\{ opacity: 1; \} \}/)
+    assert.match(css, /@media \(hover: none\) \{ \.is-pane \.is-signs-p \.ab-act\[aria-haspopup="menu"\] \{ opacity: 1; \} \}/)
+    // Same specificity as the rule that hides it: only coming later shows it.
+    const shown = css.indexOf('@media (hover: none) { .is-pane .is-ia > .is-ot { opacity: 1; } }')
+    assert.ok(shown > css.indexOf('.is-pane .is-ia > .is-ot { width: 14px; opacity: 0; }'), 'the touch rule of the row comes after')
   })
 })
