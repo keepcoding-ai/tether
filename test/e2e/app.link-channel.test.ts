@@ -162,6 +162,13 @@ async function notePoint(page: Page, noteId: string, needle: string): Promise<{ 
   return p
 }
 
+/** A followed link to what has no tab yet is seen in the quick view first: "Abrir nesta mesa" makes it the tab, as the link did. */
+async function keep(page: Page): Promise<void> {
+  await page.waitForSelector('#peek[data-open="true"]')
+  await page.locator('#peek button.peek-open:visible').click()
+  await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' })
+}
+
 test('canal como link: #nome de canal existente no terminal e na nota, tether://channel/<id>, menu de link', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
@@ -232,12 +239,14 @@ test('canal como link: #nome de canal existente no terminal e na nota, tether://
 
     await over(page, await pointOf(page, host, ref, 1))
     await ctrlClick(page)
+    await keep(page)
     await pane(obra.channel.id).waitFor({ state: 'visible' })
     await page.screenshot({ path: join(SHOTS, 'canal-aberto-do-terminal.png') })
 
     await focusHost()
     await over(page, await pointOf(page, host, old, 1))
     await ctrlClick(page)
+    await keep(page)
     await pane(velho.channel.id).waitFor({ state: 'visible' })
 
     // ---- 4. the channel's tab menu ----
@@ -281,11 +290,13 @@ test('canal como link: #nome de canal existente no terminal e na nota, tether://
       await page.keyboard.up('Control')
     }
     await follow(`channel/${outra.channel.id.slice(0, 6)}`)
+    await keep(page)
     await pane(outra.channel.id).waitFor({ state: 'visible' })
     await page.evaluate(id => window.__tether.activate(id), noteId)
     await page.locator(`.note-panel[data-note-id="${noteId}"] .monaco-editor`).click()
     await sleep(800)
     await follow('#conferencia')
+    await keep(page)
     await pane(conf.channel.id).waitFor({ state: 'visible' })
     await page.screenshot({ path: join(SHOTS, 'canal-aberto-da-nota.png') })
   } finally {
