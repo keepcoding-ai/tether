@@ -167,7 +167,7 @@ export async function plusTab(page: Page): Promise<{ sel: string; id: string }> 
 }
 
 /** The cut every board had at birth before "desta mesa": the seeded issues are in no desk, so a board born in a desk would be empty for them. */
-export const OPEN_CUT = ['planning', 'doing', 'presenting'] as const
+export const OPEN_CUT = ['planning', 'impeded', 'doing', 'presenting'] as const
 
 /**
  * Creates a board the way a person does: the `+`, the `*` prefix, a name, Enter. Returns the board's id once its tab is open.
