@@ -98,6 +98,8 @@ export class DaemonExtensionHost implements IDisposable {
   private readonly slotListeners = new Set<SlotListener>()
   private readonly startListeners = new Set<() => void>()
   private started = false
+  /** The agents adopted by the boot (`emitStarted`). */
+  private adopted: readonly string[] = []
   readonly checks: Array<() => Promise<DaemonCheck>> = []
   readonly traceSources: TraceSource[] = []
   readonly activated: string[] = []
@@ -192,9 +194,10 @@ export class DaemonExtensionHost implements IDisposable {
   }
 
   /** tetherd owns its pipe and pid file (src/daemon/main.ts): the extensions' `onStarted` listeners run, once. Never called by the satellites. */
-  readonly emitStarted = (): void => {
+  readonly emitStarted = (adopted: readonly string[] = []): void => {
     if (this.started) return
     this.started = true
+    this.adopted = [...adopted]
     void this.names.load()
     for (const l of [...this.startListeners]) {
       try { l() } catch (e) { this.opts.log(`onStarted listener failed: ${(e as Error).message}`) }
@@ -261,6 +264,7 @@ export class DaemonExtensionHost implements IDisposable {
       io,
       log: (msg) => log(`[${id}] ${msg}`),
       context: this.opts.context ?? INERT_CONTEXT,
+      mcpSwap: { adopted: () => this.adopted, lost: (slotId, server, lost) => this.door.mcpLost(slotId, server, lost) },
       onSlot: (l) => {
         const timed: SlotListener = perf.wrap(`ext:${id}:slot`, l)
         this.slotListeners.add(timed)

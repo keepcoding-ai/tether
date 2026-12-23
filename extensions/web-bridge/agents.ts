@@ -19,6 +19,8 @@
 //     host runs the slot's MCP shell INSIDE the daemon (the vendored bundle as a library, with the env of the stdio file and
 //     the slot's identity) for as long as the agent's run lives: no process for the bridge, in the agent or in the daemon.
 //     The upload authorizations are kept with the slot (grant-store.ts), not in the shell's memory.
+//     An agent adopted from the previous tetherd gets its shell back (restoreBridge): the stdio file's env is read again, the
+//     identity is made again from the slot, and only BRIDGE_ENV of its launch env is kept on disk; the rest never is.
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { folderNameOf, slotTitle } from '../../app/shared/agent-info.ts'
@@ -27,7 +29,8 @@ import type { AgentContribution } from '../../src/agents/registry.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
-import type { McpBackend, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
+import type { McpBackend, McpBackendSpec, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
+import { pickEnv } from '../../src/daemon/mcp-state.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
@@ -37,6 +40,14 @@ export const ENV_CLIENT_ID = 'ATRIUM_BRIDGE_CLIENT_ID'
 export const ENV_CLIENT_NAME = 'ATRIUM_BRIDGE_CLIENT_NAME'
 /** The env var of the agent's CLI that carries the slot's bearer for the bridge over HTTP. */
 export const ENV_BRIDGE_MCP_KEY = 'TETHER_BRIDGE_MCP_KEY'
+/**
+ * What the vendored shell reads of the agent's launch env, besides what the tether itself sets (the stdio file's
+ * ATRIUM_BRIDGE_HOME, _PORT and _SERVER_NAME; the identity's _CLIENT_ID and _CLIENT_NAME): folders and the PATH of a key file,
+ * no secret. A new one there must be added here (test/unit/ext.web-bridge-http.test.ts holds the list).
+ */
+export const BRIDGE_ENV = ['ATRIUM_BRIDGE_UPLOAD_DIRS', 'ATRIUM_BRIDGE_UPLOAD_DIRS_TRUSTED', 'ATRIUM_BRIDGE_KEY_FILE'] as const // secret-guard:allow (variable names)
+/** The one variable it reads that IS a secret: an API key given by value, used only without a key file. It never goes to disk. */
+export const ENV_BRIDGE_API_KEY = 'ATRIUM_BRIDGE_KEY'
 /** What a slot's bridge shell inside the daemon is made of (the vendored bundle's `createBridgeMcp`). */
 export interface BridgeBackendInput {
   slotId: string
@@ -147,6 +158,8 @@ export interface InjectDeps {
   log(msg: string): void
   /** The daemon's HTTP host, for agents with `mcp.http`; with it, `httpConfigFile` and `node`. */
   http?: McpSlotRoutes
+  /** Resolves once the host has tried to listen (a launch may race the daemon's start). */
+  ready?(): Promise<unknown>
   /** <TETHER_HOME>/mcp/tether-bridge/<slotId>.json (paths.ts httpMcpConfigPathOf). */
   httpConfigFile?(slotId: string): string
   /** The node that starts the bridge daemon (an absolute path), or undefined: then the stdio path. */
@@ -194,6 +207,7 @@ export function createLaunchMiddleware(deps: InjectDeps): (plan: LaunchPlan, slo
 
 /** The HTTP injection, or undefined when it does not apply (no host listening, no node, an unreadable stdio file, a failed write). */
 async function injectHttp(deps: InjectDeps, agent: AgentContribution, plan: LaunchPlan, slot: SlotMeta, identity: Record<string, string>, identities: BridgeIdentities): Promise<LaunchPlan | undefined> {
+  await deps.ready?.().catch(() => undefined)
   const url = deps.http?.urlOf(slot.slotId)
   const backend = deps.backend
   if (!url || !deps.http || !backend || !deps.httpConfigFile || !SLOT_ID_RE.test(slot.slotId)) return undefined
@@ -214,8 +228,26 @@ async function injectHttp(deps: InjectDeps, agent: AgentContribution, plan: Laun
   const { [ENV_BRIDGE_MCP_KEY]: _, ...env } = { ...out.env, ...entry.env, ...identity }
   // The one object every shell of this run gets: a renamed tab writes the new name into it (BridgeIdentities.follow).
   identities.attach(slot.slotId, env)
-  deps.http.grant(slot.slotId, key, { create: () => backend({ slotId: slot.slotId, env, node }) })
+  // An agent launched with its own API key by value cannot be served again after a swap of tetherd: the key is not kept.
+  const ownKey = !!env[ENV_BRIDGE_API_KEY]?.trim() && !env.ATRIUM_BRIDGE_KEY_FILE
+  deps.http.grant(slot.slotId, key, { create: () => backend({ slotId: slot.slotId, env, node }), data: ownKey ? { ownKey } : { env: pickEnv(env, BRIDGE_ENV) } })
   return { ...out, env: { ...out.env, ...identity, [ENV_BRIDGE_MCP_KEY]: key } }
+}
+
+/** The shell of an agent adopted from the previous tetherd (McpPersist.restore); undefined when its launch env held what is not kept. */
+export function restoreBridge(deps: Pick<InjectDeps, 'configFile' | 'io' | 'node'> & { backend: NonNullable<InjectDeps['backend']>; identities: BridgeIdentities }, slot: SlotState | undefined, data: Record<string, unknown>): McpBackendSpec | undefined {
+  if (!slot || data.ownKey === true) return undefined
+  const { slotId } = slot
+  const env: Record<string, string> = { ...pickEnv(data.env, BRIDGE_ENV), [ENV_CLIENT_ID]: clientIdOf(slotId), [ENV_CLIENT_NAME]: deps.identities.nameFor(slotId, clientNameOf(slot)) }
+  deps.identities.attach(slotId, env)
+  return {
+    create: async () => {
+      const [node, entry] = await Promise.all([deps.node?.(), readStdioEntry(deps.configFile, deps.io)])
+      if (!node || !entry) throw new Error(node ? `${deps.configFile} ilegível` : 'node não encontrado')
+      Object.assign(env, entry.env)
+      return deps.backend({ slotId, env, node })
+    },
+  }
 }
 
 export interface ReleaseDeps {

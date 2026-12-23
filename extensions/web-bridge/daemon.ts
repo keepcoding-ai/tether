@@ -13,7 +13,7 @@ import type { DaemonCheck, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { bridgeTraceSource } from './trace-source.ts'
 import { bridgeDebugStatusCheck, bridgeInFlightCheck } from './status-poll.ts'
 import { McpHttpHost, type McpBackend, type McpTransport } from '../../src/daemon/mcp-http.ts'
-import { type BridgeBackendInput, BridgeIdentities, clientIdOf, createLaunchMiddleware, releaseClient, releaseHttp } from './agents.ts'
+import { type BridgeBackendInput, BridgeIdentities, clientIdOf, createLaunchMiddleware, releaseClient, releaseHttp, restoreBridge } from './agents.ts'
 import { dropGrants, type GrantStore, grantStoreOf } from './grant-store.ts'
 import { auditVendor, VENDOR_BUNDLE } from './vendor-rules.ts'
 import { createBridgeHost } from './bridge-home.ts'
@@ -91,7 +91,16 @@ export function activate(api: TetherDaemon): IDisposable[] {
     warm: warmupAllowed(),
   })
   // The bridge over HTTP for agents with `mcp.http` (agents.ts); it listens only in the tetherd that owns the pipe (onStarted).
-  const http = new McpHttpHost({ name: MCP_SERVER_NAME, log: msg => api.log(msg) })
+  const http: McpHttpHost = new McpHttpHost({
+    name: MCP_SERVER_NAME, log: msg => api.log(msg),
+    persist: {
+      home: () => api.home,
+      restore: (slotId, data) => restoreBridge({ configFile: mcpConfigPathOf(api.home), io: api.io, node: nodeOf, backend, identities }, api.slots.get(slotId), data),
+      onDiscard: slotId => { void releaseHttp(httpDeps, slotId) },
+      onLost: (slotId, lost) => api.mcpSwap.lost(slotId, MCP_SERVER_NAME, lost),
+    },
+  })
+  let listening: Promise<number> | undefined
   const backend = createBridgeBackends({ vendorDir: resolve(import.meta.dirname ?? '.', 'vendor'), grants: slotId => grantStoreOf(api.home, slotId, msg => api.log(msg), api.io) })
   const httpDeps = { http, httpConfigFile: (slotId: string) => httpMcpConfigPathOf(api.home, slotId), io: api.io }
   // The agents' names at the bridge: given at launch, followed when the pane's tab changes, freed when the agent ends.
@@ -104,13 +113,16 @@ export function activate(api: TetherDaemon): IDisposable[] {
     exists: p => api.io.exists(p),
     log: msg => api.log(msg),
     ...httpDeps,
+    ready: () => listening ?? Promise.resolve(),
     backend,
     node: nodeOf,
   })
   return [
     api.onStarted(() => {
+      // First, the adopted agents' way back: they try to reconnect for about 30 s.
+      listening = http.start(api.mcpSwap.adopted())
       void host.setup().catch(e => api.log(`preparação do bridge falhou: ${e instanceof Error ? e.message : String(e)}`))
-      http.listen().then(
+      listening.then(
         p => api.log(`bridge servido aos agentes por HTTP em 127.0.0.1:${p}`),
         e => api.log(`servidor HTTP do bridge não subiu (${e instanceof Error ? e.message : String(e)}); agentes recebem o bridge por stdio`),
       )

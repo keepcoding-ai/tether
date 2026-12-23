@@ -5,7 +5,13 @@
 // the server sends on its own (a request to the client, a notification) reaching the client's GET stream.
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpTransport } from '../../src/daemon/mcp-http.ts'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { dirname } from 'node:path'
+import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpPersist, type McpTransport } from '../../src/daemon/mcp-http.ts'
+import { mcpStateFileOf, parseSavedHost } from '../../src/daemon/mcp-state.ts'
+import { removeHome, tempHome } from './daemon.basics.ts'
 import { McpRewriter, NAVIGATE_NEW } from '../../extensions/browser/mcp-texts.ts'
 
 const KEY_A = 'a'.repeat(32)
@@ -288,5 +294,160 @@ describe('McpHttpHost', () => {
     fail = false
     await open(url, KEY_A)
     assert.equal(h.running(), 1)
+  })
+})
+
+describe('mcp over http: a swap of tetherd', () => {
+  const homes: string[] = []
+  const made: McpHttpHost[] = []
+  after(async () => { for (const h of made) await h.close(); for (const h of homes) await removeHome(h) })
+  const newHome = (): string => { const h = tempHome(); homes.push(h); return h }
+  const fileOf = (home: string): string => mcpStateFileOf(home, 'swap')
+  const sha = (key: string): string => createHash('sha256').update(key).digest('hex')
+
+  function make(home: string, over: Partial<McpPersist> = {}) {
+    const logs: string[] = []
+    const lost: [string, boolean][] = []
+    const discarded: string[] = []
+    const asked: [string, unknown][] = []
+    const h = new McpHttpHost({
+      name: 'swap', log: m => logs.push(m),
+      persist: { home: () => home, restore: (id, data) => { asked.push([id, data]); return spec(id) }, onLost: (id, l) => lost.push([id, l]), onDiscard: id => { discarded.push(id) }, ...over },
+    })
+    made.push(h)
+    return { h, logs, lost, discarded, asked }
+  }
+  /** A tetherd that served `slots` (each with a client unless it is in `idle`) and died without stopping them. */
+  async function died(home: string, slots: Record<string, string>, idle: string[] = []): Promise<number> {
+    const { h, logs } = make(home)
+    const port = await h.start()
+    for (const [id, key] of Object.entries(slots)) {
+      h.grant(id, key, { ...spec(id), data: { of: id } })
+      if (!idle.includes(id)) await open(h.urlOf(id)!, key)
+    }
+    await h.close({ keep: true })
+    assert.ok(Object.values(slots).every(k => !logs.join().includes(k)), 'no key in the log')
+    return port
+  }
+  async function squat(port: number) {
+    const s = createServer((_q, r) => { r.writeHead(500).end() })
+    await new Promise<void>((ok, ko) => { s.once('error', ko); s.listen(port, '127.0.0.1', ok) })
+    return { close: () => new Promise<void>(r => { s.closeAllConnections(); s.close(() => r()) }) }
+  }
+
+  test('the adopted slot answers on the same port with the same key; a wrong key and a slot not adopted are 401; the file holds digests only', async () => {
+    const home = newHome()
+    const port = await died(home, { a: KEY_A, b: KEY_B })
+    const text = readFileSync(fileOf(home), 'utf8')
+    assert.ok(!text.includes(KEY_A) && !text.includes(KEY_B), 'never the key')
+    assert.deepEqual(JSON.parse(text), { v: 1, port, slots: { a: { sha256: sha(KEY_A), seen: true, data: { of: 'a' } }, b: { sha256: sha(KEY_B), seen: true, data: { of: 'b' } } } })
+
+    const t = make(home)
+    assert.equal(await t.h.start(['a']), port)
+    assert.deepEqual(t.asked, [['a', { of: 'a' }]], 'only the adopted slot is made again, from its data')
+    const url = t.h.urlOf('a')!
+    assert.equal((await post(url, KEY_B, INIT)).status, 401)
+    assert.equal((await post(url, undefined, INIT)).status, 401)
+    assert.equal((await post(url, KEY_A, INIT, undefined, { origin: 'http://x' })).status, 403)
+    assert.equal((await post(t.h.urlOf('b')!, KEY_B, INIT)).status, 401)
+    await open(url, KEY_A)
+    await t.h.close({ keep: true })
+    assert.deepEqual([...parseSavedHost(readFileSync(fileOf(home), 'utf8')).slots.keys()], ['a'], 'the entry not taken back is gone')
+    // A second swap: the restored grant was kept with its data.
+    const again = make(home)
+    assert.equal(await again.h.start(['a']), port)
+    assert.deepEqual(again.asked, [['a', { of: 'a' }]])
+    await open(again.h.urlOf('a')!, KEY_A)
+  })
+
+  test('a revoke takes the entry away, the last write winning; a normal close leaves no file', async () => {
+    const home = newHome()
+    const { h } = make(home)
+    await h.start()
+    h.grant('a', KEY_A, spec('a'))
+    h.grant('b', KEY_B, spec('b'))
+    h.revoke('a') // while the write of both is still under way
+    await until(() => existsSync(fileOf(home)) && !readFileSync(fileOf(home), 'utf8').includes(sha(KEY_A)), 'the revoked digest to be gone')
+    assert.ok(readFileSync(fileOf(home), 'utf8').includes(sha(KEY_B)))
+    await h.close()
+    assert.equal(existsSync(fileOf(home)), false)
+  })
+
+  test('nothing adopted: the old entries go, and no old key works', async () => {
+    const home = newHome()
+    await died(home, { a: KEY_A })
+    const t = make(home)
+    await t.h.start([])
+    assert.equal((await post(t.h.urlOf('a')!, KEY_A, INIT)).status, 401)
+    await until(() => !existsSync(fileOf(home)), 'the old file to go')
+    assert.deepEqual([t.lost, t.discarded], [[], []])
+  })
+
+  test('the saved port busy for a moment is waited for; a slot revoked meanwhile does not come back', async () => {
+    const home = newHome()
+    const port = await died(home, { a: KEY_A, b: KEY_B })
+    const other = await squat(port)
+    const t = make(home, { portWaitMs: 5000 })
+    const starting = t.h.start(['a', 'b'])
+    await until(() => t.asked.length === 2, 'the grants to be read')
+    t.h.revoke('b')
+    await other.close()
+    assert.equal(await starting, port)
+    await open(t.h.urlOf('a')!, KEY_A)
+    assert.equal((await post(t.h.urlOf('b')!, KEY_B, INIT)).status, 401)
+  })
+
+  test('the saved port taken for good: another port, the old keys refused, who lost the tools is told', async () => {
+    const home = newHome()
+    const port = await died(home, { a: KEY_A, idle: KEY_B }, ['idle'])
+    const other = await squat(port)
+    try {
+      const t = make(home, { portWaitMs: 200 })
+      const now = await t.h.start(['a', 'idle'])
+      assert.notEqual(now, port)
+      assert.equal((await post(t.h.urlOf('a')!, KEY_A, INIT)).status, 401)
+      assert.deepEqual(t.discarded, ['a', 'idle'])
+      assert.deepEqual(t.lost, [['a', true]], 'a server that never had a client is not missed')
+      assert.equal(t.logs.filter(l => /slot a: .*swap/.test(l)).length, 1)
+      assert.ok(!t.logs.join().includes(KEY_A))
+      await until(() => !existsSync(fileOf(home)), 'the discarded digests to leave the disk')
+    } finally { await other.close() }
+  })
+
+  test('a restored slot whose client does not come back is lost, once, and found again when it does', async () => {
+    const home = newHome()
+    await died(home, { a: KEY_A, b: KEY_B, idle: 'c'.repeat(32) }, ['idle'])
+    const t = make(home, { lostAfterMs: 400 })
+    await t.h.start(['a', 'b', 'idle'])
+    await open(t.h.urlOf('b')!, KEY_B)
+    await until(() => t.lost.length > 0, 'the report')
+    assert.deepEqual(t.lost, [['a', true]])
+    await open(t.h.urlOf('a')!, KEY_A)
+    assert.deepEqual(t.lost, [['a', true], ['a', false]])
+  })
+
+  test('a slot its owner cannot make again is not restored, and is told', async () => {
+    const home = newHome()
+    await died(home, { a: KEY_A })
+    const t = make(home, { restore: () => undefined })
+    await t.h.start(['a'])
+    assert.equal((await post(t.h.urlOf('a')!, KEY_A, INIT)).status, 401)
+    assert.deepEqual([t.lost, t.discarded], [[['a', true]], ['a']])
+  })
+
+  test('a file that is not whole counts as absent, and is said in the log', async () => {
+    const good = { v: 1, port: 5000, slots: { a: { sha256: sha(KEY_A) } } }
+    assert.equal(parseSavedHost(JSON.stringify(good)).slots.size, 1)
+    const slotOf = (s: unknown) => ({ ...good, slots: { a: s } })
+    const bad = [{ ...good, v: 2 }, { ...good, port: 0 }, { ...good, port: '5000' }, { ...good, slots: [] }, { ...good, slots: { '../x': good.slots.a } },
+      slotOf({ sha256: 'abc' }), slotOf({ ...good.slots.a, seen: 1 }), slotOf({ ...good.slots.a, data: 'x' }), []].map(x => JSON.stringify(x))
+    for (const text of ['{', ...bad]) assert.throws(() => parseSavedHost(text), text)
+    const home = newHome()
+    mkdirSync(dirname(fileOf(home)), { recursive: true })
+    writeFileSync(fileOf(home), bad[5]!)
+    const t = make(home)
+    await t.h.start(['a'])
+    assert.equal((await post(t.h.urlOf('a')!, KEY_A, INIT)).status, 401)
+    assert.match(t.logs.join('\n'), /estado do servidor MCP ignorado/)
   })
 })

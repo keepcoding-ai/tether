@@ -17,8 +17,10 @@
 // `Bearer ${TETHER_RONDA_MCP_KEY}`), revoked when the agent exits. The MCP file holds no secret.
 //
 // Disk: the MCP file goes through the slot store (executor, io lane). `prepare` waits for it (the CLI reads it as it starts),
-// `revoke` removes it behind any write of the same path.
+// `revoke` removes it behind any write of the same path. The port and the key's digest are kept by the host (mcp-state.ts), so
+// an agent adopted from the tetherd before this one reconnects by itself.
 import { randomBytes } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SlotStore } from '../core/slot-store.ts'
 import { createExecutor } from '../exec/executor.ts'
@@ -26,7 +28,7 @@ import { httpMcpConfigOf } from '../agents/mcp.ts'
 import type { AgentContribution, ChannelConfirm } from '../agents/registry.ts'
 import { withLeadingArgs } from '../agents/skills.ts'
 import type { LaunchPlan } from '../agents/types.ts'
-import { McpHttpHost, type McpBackend, type McpTransport } from './mcp-http.ts'
+import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpTransport } from './mcp-http.ts'
 
 /** The MCP server's name: the channel's `source` the agent sees (`<channel source="tether-ronda">`). */
 export const RONDA_MCP_SERVER = 'tether-ronda'
@@ -120,6 +122,8 @@ export interface RondaChannelOptions {
   log(msg: string): void
   /** The slot's channel connected or dropped (the client's GET stream). */
   onChange(slotId: string): void
+  /** An adopted agent was left without the channel (`true`), or its client came back (`false`). */
+  onLost?(slotId: string, lost: boolean): void
   /** Where the MCP files are written (tetherd's store). Default: a store of its own on an inline executor. */
   store?: SlotStore
 }
@@ -134,26 +138,51 @@ export class RondaChannel {
   private readonly runs = new Map<string, number>()
   private readonly opts: RondaChannelOptions
   private readonly store: SlotStore
+  /** `listen` under way or done: a launch meanwhile waits for it. */
+  private listening: Promise<number> | undefined
 
   constructor(opts: RondaChannelOptions) {
     this.opts = opts
     this.store = opts.store ?? new SlotStore(createExecutor({ mode: 'inline', log: opts.log }), { log: opts.log })
-    this.host = new McpHttpHost({ name: RONDA_MCP_SERVER, log: opts.log, onStream: slotId => opts.onChange(slotId) })
+    this.host = new McpHttpHost({
+      name: RONDA_MCP_SERVER, log: opts.log, onStream: slotId => opts.onChange(slotId),
+      persist: { home: () => opts.home, restore: slotId => this.specOf(slotId), onDiscard: slotId => this.revoke(slotId), onLost: (slotId, lost) => opts.onLost?.(slotId, lost) },
+    })
   }
 
   private get dir(): string { return join(this.opts.home, 'ronda', 'mcp') }
   private fileOf(slotId: string): string { return join(this.dir, `${slotId}.json`) }
 
-  /** Starts serving (only the tetherd that owns the pipe). Files of a previous tetherd are dropped: their keys died with it. */
-  async listen(): Promise<number> {
-    this.store.remove(this.dir)
-    await this.store.flush(this.dir)
-    return this.host.listen()
+  private specOf(slotId: string): McpBackendSpec {
+    return { create: () => { const b = new RondaBackend(slotId, this.opts.log); this.backends.set(slotId, b); return b } }
   }
 
-  async close(): Promise<void> {
-    for (const id of [...this.backends.keys()]) this.revoke(id)
-    await this.host.close()
+  /**
+   * Starts serving (only the tetherd that owns the pipe). The `adopted` slots (agents of the previous tetherd, still alive) get
+   * their keys back; the files of the others are dropped: their keys died with it.
+   */
+  listen(adopted: readonly string[] = []): Promise<number> {
+    this.listening = this.open(adopted)
+    return this.listening
+  }
+
+  private async open(adopted: readonly string[]): Promise<number> {
+    if (adopted.length === 0) {
+      this.store.remove(this.dir)
+      await this.store.flush(this.dir)
+      return this.host.start()
+    }
+    // The port does not wait for the cleaning: the adopted agents are trying to reconnect.
+    const keep = new Set(adopted.map(id => `${id}.json`))
+    const clean = readdir(this.dir).catch(() => [] as string[]).then(names => { for (const n of names) if (!keep.has(n)) this.store.remove(join(this.dir, n)) })
+    const [port] = await Promise.all([this.host.start(adopted), clean])
+    return port
+  }
+
+  /** `keep` (tests: a hard death): nothing is revoked, as a kill leaves it. */
+  async close(o: { keep?: boolean } = {}): Promise<void> {
+    if (!o.keep) for (const id of [...this.backends.keys()]) this.revoke(id)
+    await this.host.close(o)
   }
 
   get port(): number | undefined { return this.host.port }
@@ -167,8 +196,10 @@ export class RondaChannel {
   async prepare(plan: LaunchPlan, slotId: string, agent: RondaChannelAgent | undefined): Promise<RondaOffer> {
     this.revoke(slotId)
     const run = this.runs.get(slotId)!
+    if (!agent) return { plan, offered: false }
+    await this.listening?.catch(() => undefined)
     const url = this.host.urlOf(slotId)
-    if (!agent || !url || agent.refusal?.(plan.args) !== undefined) return { plan, offered: false }
+    if (!url || this.runs.get(slotId) !== run || agent.refusal?.(plan.args) !== undefined) return { plan, offered: false }
     try {
       const file = this.fileOf(slotId)
       const text = JSON.stringify(httpMcpConfigOf(RONDA_MCP_SERVER, url, ENV_RONDA_MCP_KEY), null, 2) + '\n'
@@ -183,7 +214,7 @@ export class RondaChannel {
       const channeled = agent.plan ? agent.plan(next, [RONDA_MCP_SERVER]) : withLeadingArgs(next, agent.args)
       if (!channeled) throw new Error('o agente não recebe o canal nesta linha de comando')
       next = channeled
-      this.host.grant(slotId, key, { create: () => { const b = new RondaBackend(slotId, this.opts.log); this.backends.set(slotId, b); return b } })
+      this.host.grant(slotId, key, this.specOf(slotId))
       return { plan: next, offered: true, run }
     } catch (e) {
       this.opts.log(`slot ${slotId}: ronda channel not offered (${e instanceof Error ? e.message : String(e)})`)
