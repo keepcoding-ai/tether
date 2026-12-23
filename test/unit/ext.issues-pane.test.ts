@@ -735,6 +735,22 @@ describe('the room of the signs and the state word (issues.css)', () => {
     assert.doesNotMatch(css, /\.is-it\.has-blk \{/)
   })
 
+  test('below 200px a row with the block sign drops the room: the rule comes after the ones it ties with', () => {
+    const narrow = css.indexOf('@container sec (max-width: 199px) {\n  .is-pane .is-it.has-blk')
+    assert.ok(narrow > css.indexOf('\n.is-pane .is-it.has-blk:not('), 'after the row')
+    assert.ok(narrow > css.indexOf('\n.pa-r.has-blk {'), 'after the plan row')
+  })
+
+  test('below 300px a milestone with the block sign puts count and state under the title; no other row changes', () => {
+    const at = css.indexOf('@container sec (max-width: 299px) {')
+    assert.ok(at > 0)
+    const rules = css.slice(at, css.indexOf('\n}', at)).split('\n').slice(1)
+    assert.equal(rules.length, 3)
+    for (const r of rules) assert.ok(r.startsWith('  .pa-m > .pa-r.has-blk > .pa-hd'), r)
+    has('.pa-m > .pa-r.has-blk > .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }')
+    has('.pa-m > .pa-r.has-blk > .pa-hd > :is(.pa-pr, .pa-st) { grid-column: 3;')
+  })
+
   test('no rule of the open block draws a line at its side', () => {
     const rules = [...css.matchAll(/^[^\n{]*\.is-blk(?![-\w])[^\n{]*\{[^}]*\}/gm)].map((m) => m[0])
     assert.ok(rules.length >= 5)
