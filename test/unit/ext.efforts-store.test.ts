@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { openEffortsStore, type ChangeEvent, type EffortsStore } from '../../extensions/efforts/daemon/store.ts'
-import { EffortError, type Author } from '../../extensions/efforts/rules.ts'
+import { EffortError, effortDoneAt, type Author } from '../../extensions/efforts/rules.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -442,5 +442,43 @@ describe('onChange', () => {
     assert.equal(seen.length, 2)
     s.onChange(() => { throw new Error('listener bug') })
     await s.note(e.id, 'y', ANA)
+  })
+})
+
+describe('closedAt', () => {
+  test('set when done, untouched by other edits, cleared on reopen, set anew on the next close', async () => {
+    const s = open(await newHome())
+    const { id } = await create(s)
+    const closed = (await s.update(id, { status: 'done' }, GUGA)).effort
+    assert.ok(closed.closedAt)
+    const edited = (await s.update(id, { status: 'done', title: 'Outro' }, GUGA)).effort
+    assert.equal(edited.closedAt, closed.closedAt)
+    await s.writeBody(id, 'nota', GUGA)
+    const got = (await s.get(id))!.effort
+    assert.equal(got.closedAt, closed.closedAt)
+    assert.notEqual(got.updated, closed.updated)
+    const sum = (await s.list()).efforts[0]!
+    assert.equal(sum.closedAt, closed.closedAt)
+    assert.equal(effortDoneAt(sum), closed.closedAt)
+
+    const reopened = (await s.update(id, { status: 'doing' }, GUGA)).effort
+    assert.equal(reopened.closedAt, undefined)
+    assert.equal((await s.get(id))!.effort.closedAt, undefined)
+    assert.equal((await s.list()).efforts[0]!.closedAt, undefined)
+    const again = (await s.update(id, { status: 'done' }, GUGA)).effort
+    assert.ok(again.closedAt! > closed.closedAt!)
+  })
+
+  test('a done file without it stays valid and falls back to `updated`; a file not done drops it', async () => {
+    const home = await newHome()
+    const s = open(home)
+    const { id } = await create(s)
+    const path = join(home, 'efforts', id, 'EFFORT.md')
+    await writeFile(path, `---\nid: ${id}\ntitle: Velho\nstatus: done\nupdated: 2026-01-02T00:00:00.000Z\n---\n`)
+    const old = (await s.get(id))!.effort
+    assert.equal(old.closedAt, undefined)
+    assert.equal(effortDoneAt(old), '2026-01-02T00:00:00.000Z')
+    await writeFile(path, `---\nid: ${id}\ntitle: Velho\nstatus: doing\nclosed_at: 2026-01-02T00:00:00.000Z\n---\n`)
+    assert.equal((await s.get(id))!.effort.closedAt, undefined)
   })
 })

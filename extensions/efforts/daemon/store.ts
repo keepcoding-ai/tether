@@ -360,7 +360,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
         }
         if (patch.status !== undefined) {
           if (!isStatus(patch.status)) throw new EffortError('bad-status')
-          if (patch.status !== next.status) { record('status', next.status, patch.status); next.status = patch.status }
+          if (patch.status !== next.status) { record('status', next.status, patch.status); next.status = patch.status; if (patch.status === 'done') next.closedAt = stamp(); else delete next.closedAt }
         }
         for (const f of ['owner', 'ownerName', 'desk', 'now', 'next', 'link', 'channel', 'requestFrom'] as const) if (patch[f] !== undefined) text(f, patch[f]!)
         if (patch.request !== undefined) {

@@ -1459,7 +1459,7 @@ export interface EffortSummaryBody {
   id: string; title: string; status: (typeof EFFORT_STATUS_NAMES)[number]; owner?: string; ownerName?: string; desk?: string; deskName?: string
   labels: string[]; now?: string; next?: string; link?: string; channel?: string; openDecisions: number
   question?: { id: string; text: string; askedByName?: string }; attachments: number
-  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string
+  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string; closedAt?: string
 }
 
 const checkCount = (v: unknown): EffortSummaryBody['checklist'] | undefined => {
@@ -1479,7 +1479,7 @@ function effortSummary(v: unknown, home: string | undefined): EffortSummaryBody 
     owner: itemId(e.owner), ownerName: tline(e.ownerName, NAME_MAX, home), desk: itemId(e.desk), deskName: tline(e.deskName, NAME_MAX, home),
     now: tline(e.now, ITEM_TITLE_MAX, home), next: tline(e.next, ITEM_TITLE_MAX, home), link: tline(e.link, ITEM_TITLE_MAX, home), channel: itemId(e.channel),
     question: qid ? optx({ id: qid, text: label(q.text, ITEM_TITLE_MAX, home) }, { askedByName: tline(q.askedByName, NAME_MAX, home) }) : undefined,
-    checklist: checkCount(e.checklist), updated: when(e.updated),
+    checklist: checkCount(e.checklist), updated: when(e.updated), closedAt: when(e.closedAt),
   })
 }
 
@@ -1542,7 +1542,7 @@ function effortRead(s: ItemsAnswerSource): Record<string, unknown> {
 }
 /** The effort's own fields a summary reads (never `code`, `extra`, or the rest of the record). */
 const pickEffort = (e: Record<string, unknown>): Record<string, unknown> =>
-  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated })
+  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated, closedAt: e.closedAt })
 
 const effortActivity = (s: ItemsAnswerSource): { entries: EffortActivityBody[] } => ({ entries: effortEntries(s.answer, s.home) })
 /** `efforts.answer`: the decision as it is now. */

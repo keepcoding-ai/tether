@@ -1,10 +1,10 @@
 // The Workbench's pure rules (extensions/efforts/renderer/workbench-rules.ts): the filter (owner, status, several labels = any,
-// the person's decisions), the counts "filtered/total", Done of today, the list's order, the relative time and the saved state.
+// the person's decisions), the counts "filtered/total", the done ones, the list's order, the relative time and the saved state.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/efforts/rules.ts'
 import {
-  barOn, boardColumns, checklistSigns, columnCount, decisionCount, deskChoices, emptyFilter, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
+  barOn, boardColumns, checklistSigns, columnCount, decisionCount, deskChoices, doneView, emptyFilter, foldDone, inDesk, isToday, nextSort, NO_DESK, ownerOptions, ownerState, passes,
   readState, relativeTime, soloLabel, sortList, stateParams, toggleLabel, visible, type Sort,
 } from '../../extensions/efforts/renderer/workbench-rules.ts'
 
@@ -71,16 +71,33 @@ describe('workbench rules', () => {
     assert.deepEqual(plain[1]!.cards.map(c => c.title), ['banco', 'Carta'], 'newest first')
   })
 
-  test('board: Done lists only what was touched today, "Ver todos" lists every one', () => {
-    const today = boardColumns(ALL, { desk: '', filter: emptyFilter(), allDone: false }, NOW)[4]!
-    assert.deepEqual(today.cards.map(c => c.title), ['Zeta'])
-    assert.equal(today.hidden, 1)
-    assert.equal(today.filtered, 2)
-    const all = boardColumns(ALL, { desk: '', filter: emptyFilter(), allDone: true }, NOW)[4]!
-    assert.deepEqual(all.cards.map(c => c.title), ['Zeta', 'Ypsilon'])
-    assert.equal(all.hidden, 0)
-    const asked = boardColumns(ALL, { desk: '', filter: { ...emptyFilter(), status: 'done' }, allDone: false }, NOW)[4]!
-    assert.equal(asked.cards.length, 2, 'filtering by Done asks for all of them')
+  test('board: Done draws the latest five as cards; open, none, and the view holds every one', () => {
+    const ago = (days: number, title: string): Summary => eff({ title, status: 'done', closedAt: at(days), updated: at(0) })
+    const done = [ago(1, 'r1'), ago(2, 'r2'), ago(3, 'r3'), ago(4, 'r4'), ago(5, 'r5'), ago(6, 'r6'), ...Array.from({ length: 23 }, (_, i) => ago(8 + i, `old${i}`))]
+    const col = (allDone: boolean, limit?: number) => boardColumns(done, { desk: '', filter: emptyFilter(), allDone }, NOW, limit)[4]!
+    const shut = col(false)
+    assert.deepEqual(shut.cards.map(c => c.title), ['r1', 'r2', 'r3', 'r4', 'r5'], 'by the day of completion, not of the last touch')
+    assert.deepEqual([shut.filtered, shut.done!.total, shut.done!.link, shut.done!.open, shut.done!.noneRecent], [29, 29, true, false, false])
+    const open = col(true)
+    assert.deepEqual([open.cards.length, open.done!.recent.length, open.done!.older.length, open.done!.archivedTotal], [0, 6, 20, 23])
+    assert.equal(col(true, 40).done!.older.length, 23)
+  })
+
+  test('done: nothing recent but an archive; few and recent have no link', () => {
+    const old = eff({ title: 'old', status: 'done', closedAt: at(9) })
+    const none = doneView([old], NOW, false)
+    assert.deepEqual([none.shown.length, none.noneRecent, none.link, none.total], [0, true, true, 1])
+    const few = doneView([eff({ title: 'new', status: 'done', closedAt: at(1) })], NOW, true)
+    assert.deepEqual([few.link, few.open, few.noneRecent], [false, false, false], '"open" with nothing more is the plain screen')
+  })
+
+  test('done in a list that mixes the statuses: the latest five stay; open, they all leave it', () => {
+    const done = Array.from({ length: 7 }, (_, i) => eff({ title: `d${i}`, status: 'done', closedAt: at(i) }))
+    assert.deepEqual(foldDone([A, ...done], NOW, false).rest.map(e => e.title), ['Carta', 'd0', 'd1', 'd2', 'd3', 'd4'])
+    assert.deepEqual(foldDone([A, ...done], NOW, true).rest, [A])
+  })
+
+  test('the same day, in the clock\'s zone', () => {
     assert.equal(isToday(at(0, 1), NOW), true)
     assert.equal(isToday(at(1, 23), NOW), false)
   })
