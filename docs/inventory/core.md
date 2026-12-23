@@ -1,3 +1,3 @@
 # O que o núcleo do tether oferece
 
-Este texto mudou de lugar: agora mora na skill `tether-dev`, em [extensions/skills/library/tether-dev/references/core.md](../../extensions/skills/library/tether-dev/references/core.md), para chegar também a quem tem só o tether compilado. Leia e edite lá.
+Este texto mudou de lugar. O conceito e a API, que também vão com o app para quem cria extensões: [core.md](../../extensions/skills/library/tether-dev/references/core.md). O que só o repositório tem: [mapa-do-nucleo.md](../../.claude/skills/tether-core/references/mapa-do-nucleo.md). Leia e edite lá.

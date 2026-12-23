@@ -28,4 +28,5 @@ Valem os acordos do Guga em `d:\atrium\mind\atlas\self\AGREEMENTS.md` (a cláusu
 - Node 24 roda `.ts` direto: imports com extensão `.ts`, só sintaxe apagável. Zero dependências de runtime.
 - `npm run check` (typecheck + unitários); `npm run test:e2e` (Claude real, `--model haiku`).
 - Ao lançar `claude` de dentro de outra sessão do Claude, remover todas as variáveis `CLAUDE*` (senão o transcript não é gravado).
-- Antes de criar ou mudar um tipo de guia (painel), leia [docs/como-fazer-uma-guia.md](./docs/como-fazer-uma-guia.md): o núcleo desenha toda aba, e o `arch.pane-tab` barra o resto.
+- Antes de programar o tether (núcleo, extensão do repositório, teste, lentidão), leia a skill do repositório [tether-core](./.claude/skills/tether-core/SKILL.md): onde mora cada peça, como se faz e como se prova. A skill `tether-dev`, em `extensions/skills/library/`, vai com o app para quem cria extensões sem o código: nenhuma skill dessa pasta cita arquivo do repositório.
+- Antes de criar ou mudar um tipo de guia (painel), leia [guia.md](./.claude/skills/tether-core/references/guia.md): o núcleo desenha toda aba, e o `arch.pane-tab` barra o resto.
