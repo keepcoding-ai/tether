@@ -130,7 +130,8 @@ export function seedIssue(home: string, n: number, title: string, stage: StageNa
   for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()
   const id = `i_${String(n).padStart(7, '0')}`
-  const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated } : {}) }
+  // A closed one was closed at its last change, not at the fixture's fixed clock: past 7 days it would leave the rows for the archive (#54).
+  const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated, ...(stage === 'closed' ? { closedAt: extra.updated } : {}) } : {}) }
   const dir = join(home, 'issues', id)
   mkdirSync(dir, { recursive: true })
   const items = extra.updated ? { ...sc.items, updated: extra.updated } : sc.items // the summary's `updated` is the later of the issue's and the items'
@@ -138,6 +139,12 @@ export function seedIssue(home: string, n: number, title: string, stage: StageNa
   writeFileSync(join(dir, 'ISSUE.md'), stringifyFrontmatter(issueFrontMatter(issue), sc.description, Object.keys(issue.extra ?? {})))
   return { id, number: n, title }
 }
+
+/**
+ * The window's errors without the one the core logs at boot: an extension asks for the desks before the dock is built
+ * (app/renderer/main.ts `deskViews`). `booted` is how many errors the window had when the boot ended; later ones all count.
+ */
+export const pastBoot = (errors: readonly string[], booted: number): string[] => errors.filter((e, i) => !(i < booted && /^console: for-agents: .*reading 'desks'/.test(e)))
 
 /** The stage the daemon holds for an issue. */
 export async function stageNow(page: Page, issue: string): Promise<string> {

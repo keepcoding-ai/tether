@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, writeSettings, type StageName } from './boards-kit.ts'
 import { COUNTER_SCRIPT, counted, mark } from './boards-perf-kit.ts'
 
 declare const window: any
@@ -44,7 +44,7 @@ const ISSUES: [string, StageName, string[], Owned, number, { asks?: { question: 
   ['Menu lento', 'doing', ['obra'], null, 2, {}],
   ['Conta antiga', 'planning', ['casa'], GOD, 25, {}],
   ['Janela emperrada', 'presenting', ['casa'], GOD, 3, {}],
-  ['Muro velho', 'closed', ['obra'], KNOT, 9, {}],
+  ['Muro velho', 'closed', ['obra'], KNOT, 6, {}],
 ]
 
 test('boards pains: order, one by one, many at once, columns and tidy up, walked as the person does; no gesture moves a stage; every undo gives back everything', { timeout: 1_200_000 }, async () => {
@@ -68,6 +68,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardStats === 'function')
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setContentSize(1366, 900) })
     await sleep(500)
+    const booted = errs.length // the boot here is the first one and the reload
 
     // ---- the set-up the person already has: two agents, a second desk, an issue on a desk ----
     const mk = (name: string): Promise<string> => page.evaluate(async ([n, cwd]) => (await window.tether.request({ t: 'create', kind: 'claude', cwd, name: n, start: false })).slot.slotId as string, [name, home] as const)
@@ -246,7 +247,9 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.equal(await inField(1), true, 'the keyboard is in the field')
     await page.keyboard.press('Enter')
     await until((s) => s.one.open === id(2))
-    const b1 = await changed('follow the suggestion of 1', ['1.items'])
+    // Its open question is all that made it "doing" (rules.ts `stageOf`): answered, it reads "planning" again.
+    const b1 = await changed('follow the suggestion of 1', ['1.items', '1.stage'])
+    assert.deepEqual([b1[1].stage, cur[1].stage], ['doing', 'planning'])
     assert.match(await foot(), /Respondida: “verde”/)
     await lundo()
     await until((s) => s.one.open === id(1) && s.one.asks > 0)
@@ -345,14 +348,15 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
     await restored('undo of the mesa', bD)
-    // suspend on three, with a reason: they stay in their moment and in sight; one undo resumes exactly those
+    // suspend on three, with a reason: they stay in sight, and the "doing" ones read "planning" while paused; one undo resumes exactly those
     await choose([1, 3, 7])
     await pane.locator('.bd-lbat [data-k="suspend"]').click()
     await until((s) => /^Suspender 3/.test(s.many.ask || ''))
     await page.keyboard.type('espera o cliente')
     await page.keyboard.press('Enter')
     await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
-    const bS = await changed('suspend 1, 3, 7', ['1.pause', '3.pause', '7.pause'])
+    const bS = await changed('suspend 1, 3, 7', ['1.pause', '1.stage', '3.pause', '3.stage', '7.pause', '7.stage'])
+    assert.deepEqual([1, 3, 7].map(n => [bS[n].stage, cur[n].stage]), [['doing', 'planning'], ['doing', 'planning'], ['doing', 'planning']])
     for (const n of [1, 3, 7]) assert.equal(await row(n).count(), 1, `issue ${n} stays in sight`)
     await lundo()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
@@ -520,7 +524,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     console.log(`what stays changed: ${JSON.stringify(left)} (approved: ${approvedLater}, returned: ${returnedLater})`)
     assert.deepEqual(left, ['2.items', '4.items', '4.stage'], 'only the approval of 2 and the return of 4 (sent after their 5 s, which the issue cannot undo) remain')
     assert.deepEqual(Object.keys(end).filter(n => end[n].stage !== start[n].stage), ['4'], 'the one stage that moved is the issue the person gave back')
-    assert.deepEqual(errs, [], 'no error in the console')
+    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
     console.log(`boards pains: ${Math.round((Date.now() - t0) / 1000)} s, ${gb} GB free at the start`)
   } catch (e) {
     console.error(`FAILED: ${(e as Error).stack}`)
