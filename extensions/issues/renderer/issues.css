@@ -385,14 +385,13 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-ve > :is(.is-ve-r, .is-ve-n, .is-ve-go) { grid-column: 1 / -1; }
   .is-pane .is-ve .is-ve-f { min-height: 84px; font-size: 18px; }
 }
-/* Narrow (and in the pad): the title in one line, the count alone, the doer's mark without the name, the flip without its words. */
+/* Narrow (and in the pad): the title in one line, the summaries cut short, the doer's mark without the name, the flip without its words. */
 @container pane (max-width: 470px) {
   .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .is-wide { display: none; }
   .is-short { display: inline; }
   .is-tight .aid-name { display: none; }
-  .is-sum, .is-as { display: none; }
-  .is-sec.vision .is-sum { display: inline-flex; }
+  .is-sh > .is-sum { max-width: 62%; }
   .is-sv { flex-direction: column; flex-wrap: nowrap; }
   .is-w { position: static; display: block; max-width: none; }
   .is-secs.light .is-w { display: inline; margin-left: 6px; }
