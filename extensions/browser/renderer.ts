@@ -2230,7 +2230,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The chooser's Navegador (@): a blank tab or an address, as a tab of the chooser's place; her open tabs, brought forward.
     ui.chooser.source('web', {
       items: () => [
-        { id: 'blank', name: 'Nova guia em branco', hint: 'navegador do tether, sem endereço ainda', icon: 'globe-simple', section: { label: 'Abrir', icon: 'globe-simple' }, primary: true, keywords: ['navegador', 'browser', 'site', 'web', 'internet', 'guia'], button: { verb: 'open', name: 'guia' } },
+        { id: 'blank', name: 'Nova guia em branco', hint: 'navegador do tether, sem endereço ainda', icon: 'globe-simple', section: { label: 'Abrir', icon: 'globe-simple' }, primary: true, keywords: ['navegador', 'browser', 'site', 'web', 'internet', 'guia'], button: { verb: 'create', name: 'guia' } },
         ...padTabs().filter(t => isPersonOwned(t.ownerSlotId)).map(t => ({
           id: `tab:${t.tabId}`, name: t.title || t.url || 'Guia', hint: t.url, icon: 'globe-simple',
           section: { label: 'Suas guias abertas', icon: 'clock-counter-clockwise' }, keywords: [t.url], button: { verb: 'open' as const, name: t.title || 'guia' },
