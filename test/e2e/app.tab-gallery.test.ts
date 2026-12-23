@@ -3,7 +3,8 @@
 // host, fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM) and a page served here; the real app (built with
 // TETHER_TEST_EXTENSIONS=1, for the door probe's emblems) on the same pipe, hidden window at twice the scale.
 //   1. on one desk, in one strip: terminal, empty, extensions, note, markdown, HTML and image previews, browser (the person's,
-//      one still loading, an agent's), channel, effort, process (on, stopped, in trouble), settings, shortcuts;
+//      one still loading, an agent's), channel, effort, process (on, stopped, in trouble), settings, shortcuts,
+//      performance;
 //      the replace preview, which is born in a group of its own, has a desk of its own, beside a terminal;
 //   2. each of them active and inactive, at 1366x768, 1920x1080 and 800x600, dark and light: the same height, shape, font,
 //      colours, icon and × as the terminal's in the same state;
@@ -76,6 +77,7 @@ type Hooks = {
   openPreview(side: boolean): string | undefined
   openSettings(): unknown
   openKeybindings(): unknown
+  openPerf(): unknown
   runCommand(id: string): Promise<string>
   togglePad(id: string): void
   processesOpenPad(): void
@@ -488,6 +490,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     await page.evaluate(() => window.__tether.togglePad('processes.list'))
     await openScreen('configurações', 'settings', () => page.evaluate(() => { window.__tether.openSettings() }))
     await openScreen('atalhos', 'keybindings', () => page.evaluate(() => { window.__tether.openKeybindings() }))
+    await openScreen('desempenho', 'perf', () => page.evaluate(() => { window.__tether.openPerf() }))
     const all = [...panes.values()]
     console.log(`panes: ${[...panes].map(([what, id]) => `${what}=${id}`).join(', ')}`)
 
@@ -825,7 +828,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
       await g.resize(800, 600)
       const once = ['canal', 'frente', 'processo servidor'].map(pane)
       for (const id of once) await g.activate(id)
-      for (const what of ['configurações', 'atalhos', 'nota', 'nota md', 'prévia md', 'vazia']) await g.activate(pane(what))
+      for (const what of ['configurações', 'atalhos', 'desempenho', 'nota', 'nota md', 'prévia md', 'vazia']) await g.activate(pane(what))
       await g.activate(ref)
       const visible = new Set((await readTabs(page)).map(t => t.id))
       await page.locator('.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more[data-action="more"]').filter({ visible: true }).first().click()
