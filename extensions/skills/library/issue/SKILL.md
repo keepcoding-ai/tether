@@ -42,7 +42,7 @@ Só se nenhuma cobre, e a pessoa pediu:
 ```
 issues_create {
   "title": "Achar o cliente na hora do pedido",
-  "vision": "Como Ana eu quero atender o telefone já sabendo quem é o cliente:\n- v1: achar o cliente pelo nome ou pelo telefone\n- v2: ver o que ele pediu da última vez",
+  "vision": "Ana atende o telefone já sabendo quem é o cliente.\n\n- v1: Busca. O cliente aparece pelo nome ou pelo telefone.\n- v2: Histórico. O último pedido dele está à vista.",
   "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Busca\n  Por nome\n  Por telefone\nÚltimo pedido na ficha",
   "deliverables": [{"text": "Busca de clientes", "description": "O campo no balcão que abre a ficha do cliente com o último pedido", "passlist": ["parte do nome já encontra o cliente", "o telefone encontra o cliente com ou sem traço", "a ficha mostra o último pedido"], "topics": ["v1", "v2"]}]
@@ -51,10 +51,10 @@ issues_create {
 
 O dono é você (`owner`) e a issue é para a pessoa (`to`), a menos que você diga outra coisa. Título curto, do que será entregue.
 
-**A visão** é de quem está em `to`, nas palavras dessa pessoa: uma frase e os tópicos (`v1`, `v2`…). `issues_read` a traz inteira e diz qual tópico ainda está sem entrega e qual entrega está fora dela.
+**A visão** é de quem está em `to`, nas palavras dessa pessoa: uma frase que diz o todo e os tópicos (`v1`, `v2`…), cada um um fato afirmado no presente. O molde e as regras estão na skill `vision`. `issues_read` a traz inteira e diz qual tópico ainda está sem entrega e qual entrega está fora dela.
 
 ```
-issues_set  {"issue": 12, "vision": "Como Ana eu quero …:\n- v1: …\n- v2: …\n- …", "why": "ela pediu no canal para ver também por vendedor"}
+issues_set  {"issue": 12, "vision": "<a frase que diz o todo>\n\n- v1: <Rótulo>. …\n- v2: <Rótulo>. …", "why": "ela pediu no canal para ver também por vendedor"}
 issues_item {"issue": 12, "ids": ["d2"], "topics": ["v1", "v2"]}      # a que a entrega serve; [] desliga
 issues_read {"issue": 12, "item": "v1"}                                # um tópico e as entregas dele
 ```
