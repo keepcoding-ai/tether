@@ -134,11 +134,16 @@ const PERSON = 'user'
 
 /**
  * Whose turn it is in an issue of the moment `impeded`, and why, from the summary alone; undefined in any other moment. In this order:
- * the impediment the summary carries, an open question, a deliverable waiting to be checked, the pause, nothing registered (the owner's
- * turn). Once the deadline of the impediment passes (`now`) the turn is the owner's, who must review it, unless the person still has to answer.
+ * the pause (nothing else moves the issue until it is resumed), the impediment the summary carries, an open question, a deliverable
+ * waiting to be checked, nothing registered (the owner's turn). Once the deadline of the impediment passes (`now`) the turn is the
+ * owner's, who must review it, unless the person still has to answer.
  */
 export function impededBy(s: Summary, now: number): Impeded | undefined {
   if (s.stage !== 'impeded') return undefined
+  if (s.pause) {
+    const { kind, by, byName, reason } = s.pause
+    return { turn: 'paused', from: 'pause', words: `${PAUSE_NAME[kind]} por ${by === PERSON ? 'você' : byName || by}`, ...(by === PERSON ? {} : { who: by }), reason: reason ?? NO_REASON_SHORT }
+  }
   const agent = (id: string | undefined, name: string | undefined, none: string): Pick<Impeded, 'words' | 'who'> =>
     (id === PERSON ? { words: 'espera você' } : id === undefined ? { words: `espera ${none}` } : { words: `espera ${name || id}`, who: id })
   const turnWords = (turn: Exclude<SummaryHold['turn'], 'issue'>): Pick<Impeded, 'words' | 'who'> => {
@@ -158,10 +163,6 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
   }
   if (s.questions > 0) return { turn: whoFor, from: 'question', ...turnWords(whoFor), reason: s.question ?? 'uma pergunta em aberto' }
   if (s.delivered > 0) return { turn: whoFor, from: 'delivery', ...turnWords(whoFor), reason: toCheckCount(s.delivered) }
-  if (s.pause) {
-    const { kind, by, byName, reason } = s.pause
-    return { turn: 'paused', from: 'pause', words: `${PAUSE_NAME[kind]} por ${by === PERSON ? 'você' : byName || by}`, ...(by === PERSON ? {} : { who: by }), reason: reason ?? NO_REASON_SHORT }
-  }
   return { turn: 'owner', from: 'nothing', ...turnWords('owner'), reason: NO_REASON_SHORT }
 }
 

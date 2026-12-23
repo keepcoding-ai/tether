@@ -338,7 +338,7 @@ describe('why the issue is impeded', () => {
     assert.deepEqual(held({ wait: { date: true }, review: '1d' }), { turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason: 'falta algo' })
     assert.deepEqual(held({ wait: { question: 'q2' } }), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
     assert.deepEqual(held({ wait: { question: 'q2' } }, make({}, BIA)), { turn: 'to', from: 'hold', words: 'espera bia', who: 'b1', reason: 'falta algo' })
-    assert.equal(held({ wait: { date: true }, review: '1d' }, make(paused(GUGA, 'férias')))!.from, 'hold', 'before the pause')
+    assert.deepEqual(held({ wait: { date: true }, review: '1d' }, make(paused(GUGA, 'férias'))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'férias' }, 'the pause speaks before it')
   })
 
   test('the deadline passed: the owner\'s turn, with the hour, and the day when it was not today; a question the person still owes stays hers', () => {
@@ -362,16 +362,16 @@ describe('why the issue is impeded', () => {
     assert.deepEqual([says(2026, 11, 20, 12, 0), says(2026, 11, 19, 12, 0), says(2026, 11, 9, 12, 0)].map((d) => [d.text, d.late]), [['venceu às 12:00', true], ['venceu ontem', true], ['venceu em 9 dez', true]])
   })
 
-  test('then an open question, then what was delivered, then the pause, then nothing on the record', () => {
+  test('then an open question, then what was delivered, then nothing on the record; the pause comes before them all', () => {
     const asked = askQuestion(planned('a'), { question: 'Qual cor?' }, ANA).doc
     assert.deepEqual(why(asked), { turn: 'you', from: 'question', words: 'espera você', reason: 'Qual cor?' })
     assert.deepEqual(why(asked, make({}, BIA)), { turn: 'to', from: 'question', words: 'espera bia', who: 'b1', reason: 'Qual cor?' })
-    assert.equal(why(asked, make(paused(GUGA)))!.from, 'question')
+    assert.equal(why(asked, make(paused(GUGA)))!.from, 'pause')
     const s = summaryOf(make(), planned('a'), derivePlan(planned('a').plan))
     assert.deepEqual(impededBy({ ...s, delivered: 1 }, NOW), { turn: 'you', from: 'delivery', words: 'espera você', reason: '1 entrega para conferir' })
     assert.deepEqual(impededBy({ ...s, delivered: 2, to: 'b1', toName: 'bia' }, NOW), { turn: 'to', from: 'delivery', words: 'espera bia', who: 'b1', reason: '2 entregas para conferir' })
     assert.equal(impededBy({ ...s, delivered: 1, questions: 1 }, NOW)!.from, 'question')
-    assert.equal(impededBy({ ...s, delivered: 1, ...paused(GUGA) }, NOW)!.from, 'delivery')
+    assert.equal(impededBy({ ...s, delivered: 1, ...paused(GUGA) }, NOW)!.from, 'pause')
     assert.deepEqual(why(planned('a'), make(paused(GUGA))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'Sem motivo' })
     assert.deepEqual(why(planned('a'), make(paused(ANA, 'urgência'))), { turn: 'paused', from: 'pause', words: 'suspensa por ana', who: 'a1', reason: 'urgência' })
     assert.deepEqual(why(planned('a')), { turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason: 'Sem motivo' })
