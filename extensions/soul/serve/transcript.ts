@@ -44,6 +44,7 @@ interface Said { text: string; at: string; accepted: string }
 interface Block { text: string; line?: SoulLine; done: boolean }
 
 export class SoulTranscript {
+  private readonly name: string
   private top = FIRST_POS
   private low = FIRST_POS
   private reads = 0
@@ -73,6 +74,9 @@ export class SoulTranscript {
   /** The end of this turn was already said. */
   private ended = false
 
+  /** `name`: goes into every epoch, for those of two transcripts of one conversation to differ. */
+  constructor(name = '') { this.name = name }
+
   get needsHistory(): boolean { return this.waiting !== undefined }
   get cursor(): string | null { return this.cursorNow }
   get card(): SoulCard { return this.cardNow }
@@ -86,6 +90,9 @@ export class SoulTranscript {
     const snapshot = isRecord(a.snapshot) ? a.snapshot : {}
     return this.change(() => this.setStatus(snapshot.status))
   }
+
+  /** The page will be read again (the view was lost): from here until `history`, the events wait. */
+  reread(): void { this.waiting ??= [] }
 
   /** `page`: the result of `session/messages`; undefined when it could not be read (the conversation goes on from here). */
   history(page: unknown): SoulPage {
@@ -116,17 +123,17 @@ export class SoulTranscript {
     }
     this.dropStoredBlocks(read.lines)
     this.cursorNow = cursorOf(page)
-    return { events: this.flush(), cursor: this.cursorNow, degraded: items === undefined, epoch: this.epoch() }
+    return { events: this.flush(), cursor: this.cursorNow, degraded: items === undefined, epoch: this.epoch }
   }
 
   older(page: unknown): SoulPage {
     const items = itemsOf(page)
-    if (items === undefined) return { events: [], cursor: this.cursorNow, degraded: true, epoch: this.epoch() }
+    if (items === undefined) return { events: [], cursor: this.cursorNow, degraded: true, epoch: this.epoch }
     const read = storedLines(items, this.orphans, 'middle')
     for (const [id, answer] of read.orphans) this.orphans.set(id, answer)
     this.low -= read.lines.length
     this.cursorNow = cursorOf(page)
-    return { events: read.lines.map((l, i) => ({ ...l, pos: this.low + i })), cursor: this.cursorNow, degraded: false, epoch: this.epoch() }
+    return { events: read.lines.map((l, i) => ({ ...l, pos: this.low + i })), cursor: this.cursorNow, degraded: false, epoch: this.epoch }
   }
 
   /** `receivedAt` (ISO): the time of what comes with none, as the agent's words and its calls. */
@@ -331,7 +338,8 @@ export class SoulTranscript {
     return { lines: this.flush(), ...(JSON.stringify(this.cardNow) !== before ? { card: this.cardNow } : {}) }
   }
 
-  private epoch(): string { return `${this.session}:${this.reads}` }
+  /** Changes each time the newest page is read. */
+  get epoch(): string { return `${this.name}${this.session}:${this.reads}` }
 }
 
 const itemsOf = (page: unknown): unknown[] | undefined => (isRecord(page) && Array.isArray(page.items) ? page.items : undefined)

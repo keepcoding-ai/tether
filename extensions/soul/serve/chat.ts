@@ -38,7 +38,7 @@ export type { ServeSpec } from './servers.ts'
 /** The server's code for a `resumeFrom` older than what it keeps. */
 const RESYNC_REQUIRED = 4100
 /** The name the lent folder has for the agent. */
-const WORKSPACE = 'project'
+export const WORKSPACE = 'project'
 /** The sessions' programs report to a terminal slot through these; a chat has none, so an inherited one must not reach them. */
 const SLOT_REPORT = ['SOUL_SESSION_REPORT', 'HANDS_SESSION_EVENTS', 'HANDS_SLOT_ID', HANDS_CONFIG_DIR_ENV]
 
@@ -62,6 +62,8 @@ export interface SoulAttached {
   snapshot: unknown
   /** Events may have been lost since the last one delivered: read the history again. */
   missed: boolean
+  /** The model and the mode the hands said it opened the session with. */
+  opening?: { model?: string; permissionMode?: string }
 }
 
 export interface SoulChatSink {
@@ -74,6 +76,8 @@ export interface SoulChatSink {
 
 export type PermissionDecision = { behavior: 'allow' } | { behavior: 'deny'; message?: string }
 export interface PromptReceipt { accepted: string; interactionId?: string; queueDepth?: number }
+/** A page of a list of the server; `nextCursor` null = no more. */
+export interface SoulListPage { items: unknown[]; nextCursor: string | null }
 
 export interface SoulChatTimings {
   /** `soul serve` until its address. */
@@ -113,6 +117,8 @@ export class SoulChat {
   private readonly abort = new AbortController()
   private current: SoulChatState = 'starting'
   private id: string | undefined
+  /** The id the engine stores it by, once it is not the session's; a new run of the server knows only this one. */
+  private storedId: string | undefined
   /** The session is ours and nothing was said in it yet. */
   private blank: boolean
   private lease: ServeLease | undefined
@@ -122,6 +128,7 @@ export class SoulChat {
   private closing: Promise<void> | undefined
   private epoch: string | undefined
   private lastSeq: number | undefined
+  private opening: SoulAttached['opening']
   private readonly settings: { model?: string; effort?: string; permissionMode?: string }
   private tries = 0
   private readyAt = 0
@@ -138,6 +145,9 @@ export class SoulChat {
   get state(): SoulChatState { return this.current }
   get sessionId(): string | undefined { return this.id }
 
+  /** After a `/clear` the engine goes on under another id (the `result` of the turn says it); the events keep the session's. */
+  storedAs(id: string): void { this.storedId = id }
+
   /** Called once, by SoulChats.open. */
   async start(): Promise<void> {
     this.tell(() => this.sink.state('starting'))
@@ -152,8 +162,9 @@ export class SoulChat {
 
   // ---- what the person does ----
 
-  async prompt(text: string): Promise<PromptReceipt> {
-    const sent = this.verb('session/prompt', { text })
+  /** `accepted` runs as the receipt is read, before any event that follows it. */
+  async prompt(text: string, accepted?: (r: PromptReceipt) => void): Promise<PromptReceipt> {
+    const sent = this.verb('session/prompt', { text }, accepted && ((r) => this.tell(() => accepted(r as PromptReceipt))))
     if (this.current === 'ready') this.blank = false
     return await sent as PromptReceipt
   }
@@ -182,6 +193,34 @@ export class SoulChat {
     throw new SoulChatError('refused', `o soul serve recusou a interrupção (${status})`, status)
   }
 
+  /** The newest page of a conversation's stored messages, or the one before `cursor`. `id`: when the engine's id is no longer the session's (after `/clear`). */
+  messages(o: { cursor?: string; limit?: number; id?: string } = {}): Promise<SoulListPage> {
+    return this.ask('session/messages', { id: o.id ?? this.id, ...(o.cursor ? { cursor: o.cursor } : {}), ...(o.limit ? { limit: o.limit } : {}) })
+  }
+  /** The agent's stored conversations (of the profile served), newest first. */
+  conversations(o: { cursor?: string; limit?: number } = {}): Promise<SoulListPage> {
+    return this.ask('session/list', { ...(o.cursor ? { cursor: o.cursor } : {}), ...(o.limit ? { limit: o.limit } : {}) })
+  }
+
+  /** The stored side of the server answers over HTTP, not on the channel. */
+  private async ask(method: string, params: Record<string, unknown>): Promise<SoulListPage> {
+    const server = this.lease?.server
+    if (!server || !this.id) throw this.notReady()
+    let body: { result?: { items?: unknown; nextCursor?: unknown }; error?: { code?: number; message?: string } }
+    try {
+      const r = await fetch(`${server.origin}/api/v1/agentic/sessions`, {
+        method: 'POST', headers: { ...server.authorization(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(this.s.timings.requestMs),
+      })
+      body = await r.json() as typeof body
+    } catch (e) {
+      if (e instanceof Error && e.name === 'TimeoutError') throw new SoulChatError('timeout', `o soul serve não respondeu a ${method}`)
+      throw new SoulChatError('channel', 'sem conexão com o soul serve')
+    }
+    if (!Array.isArray(body?.result?.items)) throw new SoulChatError('refused', body?.error?.message ?? `${method} recusado`, body?.error?.code)
+    return { items: body.result.items, nextCursor: typeof body.result.nextCursor === 'string' ? body.result.nextCursor : null }
+  }
+
   /** Ends the tab: its hands stops, and the server too when this was its last tab. The conversation stays on disk. */
   close(): Promise<void> {
     this.closing ??= this.closeNow()
@@ -199,7 +238,10 @@ export class SoulChat {
   // ---- building ----
 
   private async build(): Promise<void> {
-    if (this.lease && !this.lease.server.alive) await this.letGo()
+    if (this.lease && !this.lease.server.alive) {
+      await this.letGo()
+      if (this.storedId) this.id = this.storedId
+    }
     if (!this.lease) {
       this.lease = await this.s.servers.acquire(this.o)
       this.checkOpen()
@@ -241,9 +283,10 @@ export class SoulChat {
       cwd, env: { ...this.s.env(), [HANDS_NO_UPDATE_ENV]: '1' }, stdin: 'open', graceMs: this.s.timings.graceMs,
       onLine: (line) => {
         if (!line.includes('"init"')) return // the feed of the session also passes here; only the init matters
-        let m: { type?: unknown; subtype?: unknown; session_id?: unknown }
+        let m: { type?: unknown; subtype?: unknown; session_id?: unknown; model?: unknown; permissionMode?: unknown }
         try { m = JSON.parse(line) } catch { return }
         if (m?.type !== 'system' || m.subtype !== 'init' || typeof m.session_id !== 'string') return
+        this.opening = { ...(typeof m.model === 'string' ? { model: m.model } : {}), ...(typeof m.permissionMode === 'string' ? { permissionMode: m.permissionMode } : {}) }
         if (opened) return this.reattach(link)
         opened = true
         init(m.session_id)
@@ -282,7 +325,7 @@ export class SoulChat {
       const seq = Number(r?.seq) || 0
       this.epoch = channel.bootEpoch
       this.lastSeq = same && !missed ? Math.max(this.lastSeq!, seq) : seq
-      this.tell(() => this.sink.attached({ sessionId: this.id!, seq: this.lastSeq!, snapshot: r?.snapshot, missed }))
+      this.tell(() => this.sink.attached({ sessionId: this.id!, seq: this.lastSeq!, snapshot: r?.snapshot, missed, ...(this.opening ? { opening: this.opening } : {}) }))
     }
     if (same) {
       try {
@@ -368,10 +411,10 @@ export class SoulChat {
 
   // ---- small things ----
 
-  private verb(method: string, params: Record<string, unknown>): Promise<unknown> {
+  private verb(method: string, params: Record<string, unknown>, onResult?: (result: unknown) => void): Promise<unknown> {
     const channel = this.link?.channel
     if (this.current !== 'ready' || !channel) return Promise.reject(this.notReady())
-    return channel.call(method, { sessionId: this.id, ...params })
+    return channel.call(method, { sessionId: this.id, ...params }, onResult)
   }
 
   private notReady(): SoulChatError {
@@ -426,8 +469,8 @@ export class SoulChats {
     process.once('exit', this.onExit)
   }
 
-  /** Opens a tab; resolves when it is ready to talk, rejects (with nothing left running for it) when it could not. */
-  async open(o: SoulChatOptions, sink: SoulChatSink): Promise<SoulChat> {
+  /** Opens a tab; resolves when it is ready to talk, rejects (with nothing left running for it) when it could not. `signal`: gives up the opening. */
+  async open(o: SoulChatOptions, sink: SoulChatSink, signal?: AbortSignal): Promise<SoulChat> {
     if (this.disposed) throw new SoulChatError('closed', 'o tether está encerrando')
     // One watcher per session: a second tab on it would leave the first one mute.
     if (o.sessionId && [...this.chats].some((c) => c.sessionId === o.sessionId)) throw new SoulChatError('in-use', 'esta conversa já está aberta em outra guia')
@@ -441,7 +484,9 @@ export class SoulChats {
     }
     const chat: SoulChat = new SoulChat(this.s, o, forget)
     this.chats.add(chat)
-    await chat.start()
+    const giveUp = (): void => { void chat.close() }
+    signal?.addEventListener('abort', giveUp, { once: true })
+    try { await chat.start() } finally { signal?.removeEventListener('abort', giveUp) }
     return chat
   }
 
