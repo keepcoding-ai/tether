@@ -302,7 +302,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     await until(() => inView(pane.locator('[data-wf="head"]').first()), 5_000, 'the workflow section to come into view')
     await top()
     await row('channel').locator('.is-pv-menu').click()
-    assert.deepEqual(await menuIds(), ['issues.channel-go', 'issues.channel-swap', 'issues.channel-unlink'], 'the channel\'s menu')
+    assert.deepEqual(await menuIds(), ['issues.channel-go', 'issues.channel-beside', 'issues.channel-swap', 'issues.channel-unlink'], 'the channel\'s menu')
     await closeMenu()
     await row('channel').locator('.is-chan').click({ button: 'right' })
     assert.equal((await menuIds())[0], 'issues.channel-go', 'the right button opens the same menu')
