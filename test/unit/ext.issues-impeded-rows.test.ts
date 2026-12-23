@@ -39,7 +39,7 @@ test('a question that holds a step: the block is hers, its text is the question,
   assert.deepEqual([line(v, 'step')!.label, line(v, 'step')!.text, line(v, 'step')!.id], ['Segura o passo', 'Aviso que não rouba o foco', 'p2'])
   assert.equal(line(v, 'who')!.you, 'com a resposta acima')
   assert.equal(line(v, 'until')!.before, 'você responder')
-  assert.deepEqual([line(v, 'due')!.text, line(v, 'due')!.late, line(v, 'due')!.note], ['hoje, 18:00', false, 'Se nada mudar até lá, é a vez de ana rever.'])
+  assert.deepEqual([line(v, 'due')!.text, line(v, 'due')!.late, line(v, 'due')!.note], ['hoje, 18:00', false, 'Se nada mudar até lá, o tether acorda ana para rever.'])
   assert.deepEqual(v.marks.get('p2'), { text: 'espera a sua resposta' })
   assert.equal(v.next, at(23, 18))
 })

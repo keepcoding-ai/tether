@@ -38,7 +38,7 @@ const SEEDS: Seed[] = [
   { number: 57, title: 'Avisar quando um agente termina um trabalho longo', owner: 'Compasso', ask: QUESTION, outline: 'x Saber quando o trabalho acabou\nx Juntar avisos iguais\nAviso que não rouba o foco\nUsar por um dia', hold: { text: 'Aviso que não rouba o foco', reason: QUESTION, plan: 'Com a sua resposta eu termino o aviso.', review: 4 * HOUR, ago: 1.5 * HOUR } },
   { number: 61, title: 'Instalador não abre em máquina sem internet', owner: 'Faísca', outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', plan: 'Quando ele ficar pronto, ponho no pacote e sigo.', wait: { issue: '#64' }, review: 20 * HOUR, ago: HOUR } },
   { number: 62, title: 'Instalador com o prazo vencido', owner: 'Faísca', outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', plan: 'Quando ele ficar pronto, ponho no pacote e sigo.', wait: { issue: '#64' }, review: -0.5 * HOUR, ago: 3 * HOUR } },
-  { number: 73, title: 'Abrir cem guias sem perder velocidade', owner: 'Nilo', outline: 'x Medir com dez guias\nMedir com cem guias\nEscrever o que mudou', hold: { text: 'Medir com cem guias', reason: 'Falta memória para abrir as cem guias', plan: 'Fecho as guias que abri e meço de novo.', wait: { resource: 'memory', free: 6 }, review: 2 * HOUR, ago: HOUR } },
+  { number: 73, title: 'Abrir cem guias sem perder velocidade', owner: 'Nilo', outline: 'x Medir com dez guias\nMedir com cem guias\nEscrever o que mudou', hold: { text: 'Medir com cem guias', reason: 'Falta memória para abrir as cem guias', plan: 'Fecho as guias que abri e meço de novo.', wait: { resource: 'memory', free: 9000 }, review: 2 * HOUR, ago: HOUR } },
   { number: 66, title: 'Exportar uma conversa em PDF', owner: 'Compasso', outline: 'x Escolher o formato da página\nMontar as páginas\nConferir impresso' },
   { number: 64, title: 'Trocar o ícone da bandeja no tema claro', owner: 'Nilo', outline: 'x Desenhar o ícone escuro\nx Trocar junto com o tema\n> Conferir em tela de alta definição' },
 ]
@@ -194,7 +194,7 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
     await scene('1 kinds', async () => {
       for (const [n, turn, until, mark] of [
         [57, 'espera você', 'você responder', 'espera a sua resposta'], [61, 'espera a #64', 'a #64 fechar', 'espera a #64'],
-        [73, 'espera a máquina', 'houver 6 GB livres', 'espera a máquina'], [66, 'espera Compasso', 'Compasso responder ao tether', 'sem motivo escrito'],
+        [73, 'espera a máquina', 'houver 9000 GB livres', 'espera a máquina'], [66, 'espera Compasso', 'Compasso responder ao tether', 'sem motivo escrito'],
       ] as const) {
         const pane = await open(n)
         same(await pane.locator('.is-imp').innerText(), 'impedida', `#${n}: the state`)

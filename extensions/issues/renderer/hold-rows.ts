@@ -216,7 +216,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
         ...(said === undefined ? [{ key: 'until' as const, label: IMPEDE.until, ...untilOf(hold.wait, mine ? 'você' : nameOf(s.to, s.toName)), ...(untilNote ? { note: untilNote } : {}) }] : []),
         {
           key: 'due', label: IMPEDE.due, review: hold.review, late: due <= now, text: due <= now ? `venceu ${on(hold.review, now)}` : dueWords(hold.review, now).text,
-          ...(due <= now || said !== undefined ? {} : { note: `Se nada mudar até lá, é a vez de ${who} rever.` }),
+          ...(due <= now || said !== undefined ? {} : { note: called ? `Se nada mudar até lá, o tether acorda ${who} para rever.` : `Se nada mudar até lá, é a vez de ${who} rever.` }),
         },
       ],
     }

@@ -199,7 +199,7 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
   /** The owner, an agent, let this many calls pass: undefined while it is still its turn. */
   const silence = (calls = 0): Impeded | undefined => {
     if (calls < SILENT_AT || name === undefined) return undefined
-    return { turn: whoFor, from: 'silence', ...turnWords(whoFor), reason: `${name} foi chamado ${calls} vezes e não respondeu`, short: `${name} não respondeu` }
+    return { turn: whoFor, from: 'silence', ...turnWords(whoFor), reason: `${name} não respondeu a ${calls} chamadas`, short: `${name} não respondeu` }
   }
   if (s.hold) {
     const { turn, issue, number, resource, review } = s.hold

@@ -100,8 +100,8 @@ describe('an impeded issue in the list and in the panel', () => {
     view.paint(panelOf([silent, other, { ...silent, id: 'i_63', questions: 1, withYou: 1 }], ['impeded'], NOW), ['impeded'], {}, NOW)
     assert.deepEqual([view.rowsOf()['s-me'], view.rowsOf()['s-imp'], view.numbers().me], [['i_62', 'i_63'], ['i_61'], 2])
     const words = (id: string): string[] => (view.element as unknown as FakeElement).querySelector(`[data-open="${id}"]`)!.querySelector('.bd-pr-x')!.children.map((x) => x.textContent)
-    assert.deepEqual(words('i_62'), ['espera vocêFaísca foi chamado 2 vezes e não respondeu', 'venceu às 12:00'])
-    assert.deepEqual(words('i_63'), ['espera vocêFaísca foi chamado 2 vezes e não respondeu', '+1', 'venceu às 12:00'], 'her question is counted beside it')
+    assert.deepEqual(words('i_62'), ['espera vocêFaísca não respondeu a 2 chamadas', 'venceu às 12:00'])
+    assert.deepEqual(words('i_63'), ['espera vocêFaísca não respondeu a 2 chamadas', '+1', 'venceu às 12:00'], 'her question is counted beside it')
   })
 
   test('the list has the column of the deadline only while a row has one', () => {

@@ -53,7 +53,7 @@ describe('the top of the issue', () => {
     s.items = { ...s.items, plan: s.items.plan.map((p) => (p.id === 'p2' ? { ...p, hold: { ...p.hold!, woke: { why: 'due', at: iso(NOW), n: 2 } } } : p)) }
     const r = await setup(s)
     const mine = one(r.el, '[data-mine]')
-    assert.deepEqual([mine.textContent, mine.title.split('\n')[0]], ['espera você', 'ana foi chamado 2 vezes e não respondeu'])
+    assert.deepEqual([mine.textContent, mine.title.split('\n')[0]], ['espera você', 'ana não respondeu a 2 chamadas'])
     mine.fire('click')
     assert.equal(r.el.querySelectorAll('.is-sec')[0]!.scrolled.length, 1)
   })

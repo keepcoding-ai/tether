@@ -396,11 +396,11 @@ describe('why the issue is impeded', () => {
     })
 
     test('from the second one on: whom the issue is for, by whatever the calls were', () => {
-      const says = { from: 'silence', reason: 'Nilo foi chamado 2 vezes e não respondeu', short: 'Nilo não respondeu' }
+      const says = { from: 'silence', reason: 'Nilo não respondeu a 2 chamadas', short: 'Nilo não respondeu' }
       assert.deepEqual(why(called({ issue: 64 }, 2, 'due'), make(), LATE_AT), { turn: 'you', words: 'espera você', ...says })
       assert.deepEqual(why(called({ resource: 'memory', free: 4 }, 2, 'resource', 7)), { turn: 'you', words: 'espera você', ...says })
       assert.deepEqual(why(called({ issue: 64 }, 2, 'due'), make({}, BIA), LATE_AT), { turn: 'to', words: 'espera bia', who: 'b1', ...says })
-      assert.equal(why(called({ issue: 64 }, 5, 'due'))!.reason, 'Nilo foi chamado 5 vezes e não respondeu')
+      assert.equal(why(called({ issue: 64 }, 5, 'due'))!.reason, 'Nilo não respondeu a 5 chamadas')
     })
 
     test('paused, the pause; what the person still has to answer, the question; with no agent for owner, nobody was silent', () => {
@@ -412,7 +412,7 @@ describe('why the issue is impeded', () => {
     test('an issue that stopped, and an old step: the same rule', () => {
       const stopped = (n: number): ItemsDoc => ({ ...planned('a'), stopped: { why: 'due', at: AT, n } })
       assert.equal(why(stopped(1))!.from, 'nothing')
-      assert.deepEqual(why(stopped(2)), { turn: 'you', from: 'silence', words: 'espera você', reason: 'Nilo foi chamado 2 vezes e não respondeu', short: 'Nilo não respondeu' })
+      assert.deepEqual(why(stopped(2)), { turn: 'you', from: 'silence', words: 'espera você', reason: 'Nilo não respondeu a 2 chamadas', short: 'Nilo não respondeu' })
       const old = stopped(2)
       assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.from, 'silence')
     })
