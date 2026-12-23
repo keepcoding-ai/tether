@@ -88,6 +88,11 @@ const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 /** The browser's own shared scripts and styles, which the viewer's document uses. */
 const PDF_VIEWER_SHARED = 'chrome://resources/'
 
+/** Whether the document the preview `id` last loaded (`PdfViewerRequest.page`) is a PDF of its own folder. */
+export function isPdfPage(page: string, id: string): boolean {
+  return isOwn(page, id) && isPdfPath(page.split(/[?#]/, 1)[0]!)
+}
+
 /** One request as the PDF rule reads it. */
 export interface PdfViewerRequest {
   url: string
@@ -104,7 +109,7 @@ export interface PdfViewerRequest {
 
 /** Whether a request refused by `decideRequest` is the PDF viewer at work in the preview `id`, whose page is itself a PDF. */
 export function decidePdfViewer(r: PdfViewerRequest, id: string): boolean {
-  if (!isOwn(r.page, id) || !isPdfPath(r.page.split(/[?#]/, 1)[0]!)) return false
+  if (!isPdfPage(r.page, id)) return false
   if (r.resourceType === 'mainFrame') return false
   if (r.resourceType === 'subFrame') return r.url === `${PDF_VIEWER}index.html`
   return r.frame !== undefined && r.frame.startsWith(PDF_VIEWER) && (r.url.startsWith(PDF_VIEWER) || r.url.startsWith(PDF_VIEWER_SHARED))

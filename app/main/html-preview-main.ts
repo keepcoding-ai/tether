@@ -27,7 +27,7 @@ import { openLocalRoot, type LocalFileDeps, type LocalRoot } from './local-page/
 import { createLocalPageHandler, type LocalPageHandler } from './local-page/handler.ts'
 import { nameRefusal, realNamesUnder } from './local-page/path-rules.ts'
 import { REFUSAL_TEXT, Refused, type Refusal } from './local-page/refusal.ts'
-import { consoleBlock, decideNavigation, decidePdfViewer, decideRequest, type ExternalGate, folderProblem, isBlock, isGestureInput, isPreviewPartition, newExternalGate, pageProblem, passExternalGate, shownAddress } from './html-preview-policy.ts'
+import { consoleBlock, decideNavigation, decidePdfViewer, decideRequest, type ExternalGate, folderProblem, isBlock, isGestureInput, isPdfPage, isPreviewPartition, newExternalGate, pageProblem, passExternalGate, shownAddress } from './html-preview-policy.ts'
 import { PreviewEgress, type PreviewProxy, type PreviewTestNet } from './preview-egress.ts'
 
 import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewReport } from '../shared/api.ts'
@@ -369,6 +369,13 @@ export class HtmlPreviews {
     guest.on('input-event', (_event, input) => {
       if (isGestureInput(input.type)) p.gate.lastGesture = Date.now()
     })
+    // `input-event` sees only the page's own frame, and a PDF is drawn in frames inside it. These two see every frame, from the
+    // browser's side too; they count for a PDF only, so a press in a web page's foreign frame still lets nothing leave.
+    const pressedInPdf = (type: string): void => {
+      if (isGestureInput(type) && isPdfPage(p.page, root.id)) p.gate.lastGesture = Date.now()
+    }
+    guest.on('before-mouse-event', (_event, mouse) => pressedInPdf(mouse.type))
+    guest.on('before-input-event', (_event, input) => pressedInPdf(input.type))
     const navigate = (event: { preventDefault(): void }, url: string): void => {
       const d = decideNavigation(url, root.id)
       if (d.kind === 'allow') return
