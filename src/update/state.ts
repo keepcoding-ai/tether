@@ -1,5 +1,6 @@
-// What the last check of the update channel found: <TETHER_HOME>/update/state.json. Written by the checker in the Electron
-// main (checker.ts, the only writer); `tether update status` and `tether doctor` only read it.
+// What the last check of the update channel found, and how far staging got: <TETHER_HOME>/update/state.json. Written by the
+// checker (checker.ts) and by staging (stage.ts), each keeping the other's fields; `tether update status` and `tether doctor`
+// only read it. Fields are only added: the previous version must read what this one writes.
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { errorCode, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
@@ -24,6 +25,14 @@ export interface UpdateError {
   security?: true
 }
 
+export interface UpdateStaging {
+  version: string
+  step: 'downloading' | 'unpacking' | 'verifying' | 'ready' | 'failed'
+  at: string
+  /** With `failed`. */
+  error?: { code: string; message: string }
+}
+
 export interface UpdateState {
   v: 1
   channel: string
@@ -37,6 +46,7 @@ export interface UpdateState {
   lastError?: UpdateError
   /** No check is made, and why. */
   disabled?: UpdateDisabled
+  staging?: UpdateStaging
 }
 
 export function updateStatePath(home: string): string {
@@ -60,4 +70,20 @@ export async function readUpdateState(path: string): Promise<UpdateState | undef
 export async function writeUpdateState(path: string, state: UpdateState): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   await writeAtomic(`${path}.${process.pid}.tmp`, path, JSON.stringify(state, null, 2) + '\n')
+}
+
+const queues = new Map<string, Promise<unknown>>()
+
+/**
+ * Reads, changes and writes the state, one change of a path at a time in this process. `change` returning undefined writes
+ * nothing. Resolves to what `change` returned.
+ */
+export function updateUpdateState<T extends UpdateState | undefined>(path: string, change: (before: UpdateState | undefined) => T): Promise<T> {
+  const next = (queues.get(path) ?? Promise.resolve()).then(async () => {
+    const state = change(await readUpdateState(path))
+    if (state) await writeUpdateState(path, state)
+    return state
+  })
+  queues.set(path, next.catch(() => {}))
+  return next
 }

@@ -34,7 +34,7 @@ const SHA256 = /^[0-9a-f]{64}$/i
 const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const isVersion = (v: unknown): v is string => typeof v === 'string' && VERSION.test(v)
+export const isVersion = (v: unknown): v is string => typeof v === 'string' && VERSION.test(v)
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 const isCount = (v: unknown, min: number): v is number => Number.isSafeInteger(v) && (v as number) >= min
 
