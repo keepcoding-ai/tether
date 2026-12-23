@@ -592,6 +592,9 @@ describe('the second column', () => {
     assert.ok(lf.includes('  .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }'))
     assert.match(css, /^\.is-secs\.fs-first:not\(\.light\) > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
     assert.match(css, /^\.is-secs\.no-side > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
+    // One column, no gap before the workflow or the attachments: the list's last line of text is followed by their line at once.
+    assert.doesNotMatch(css, /\.is-secs[^{\n]*> \.is-side > \.is-fs[^{\n]*\{ margin-top: (22px|0); \}/)
+    assert.match(css, /^\.is-secs\.light > \.is-side > \.is-fs:not\(\[hidden\]\)[^{\n]*\{ margin-top: 20px; \}/m)
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })

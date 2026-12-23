@@ -131,10 +131,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-side { display: contents; }
 .is-secs.no-side > .is-sec:nth-last-child(2) { border-bottom: 0; }
 .is-side > .is-sec.yours { border-bottom: 0; }
-/* Narrow, the space at the foot of the list stays between the list and the side sections, and the line is theirs. */
+/* Narrow, with no "Suas tarefas", the line between the list and the workflow or the attachments is theirs (their top border). */
 .is-secs.fs-first:not(.light) > .is-sec:nth-last-child(2) { border-bottom: 0; }
 .is-secs.with-fs:not(.light) { padding-bottom: 0; }
-.is-secs:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 22px; }
 .is-shd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-pane .is-sh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-sh:hover { background: var(--bg-hover); }
@@ -403,7 +402,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }
   .is-secs.two > .is-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; grid-column: 2; grid-row: 1 / span 4; border-left: 1px solid var(--border); padding: 2px 0 22px; }
   .is-secs.two > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ *) { border-top: 0; }
-  .is-secs.two:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 0; }
   /* Each section at the left keeps its own height; what the side column or the tab has beyond them goes to a last row. */
   .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }
   /* The vision takes one more row, the first. */
