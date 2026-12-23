@@ -2,12 +2,12 @@
 name: issue
 extension: issues
 description: >-
-  Como manter uma issue do tether: o assunto que você e a pessoa tocam juntos, com dono, perguntas para ela, o seu plano, o que é dela fazer e entregáveis que ela confere. Use quando a pessoa pedir para abrir uma issue ou falar em 'issue', 'abre uma issue', 'anota na issue'; quando já houver uma issue aberta para o trabalho que você faz (veja com `issues_list`); a cada avanço dele; quando precisar que a pessoa decida algo; quando receber um aviso do tether sobre uma issue; e ao entregar. Não abra issue por conta própria para uma resposta rápida nem para tarefa de um passo só.
+  Como manter uma issue do tether: o assunto que você e a pessoa tocam juntos, com dono, perguntas para ela, o seu plano, o que é dela fazer e os entregáveis, que ela aprova ou devolve. Use quando a pessoa pedir para abrir uma issue ou falar em 'issue', 'abre uma issue', 'anota na issue'; quando já houver uma issue aberta para o trabalho que você faz (veja com `issues_list`); a cada avanço dele; quando precisar que a pessoa decida algo; quando receber um aviso do tether sobre uma issue; e ao entregar. Não abra issue por conta própria para uma resposta rápida nem para tarefa de um passo só.
 ---
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis, que ela aprova ou devolve (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
 
 - Apresentando: todos os entregáveis estão prontos e nada está pendente.
 - Fazendo: há um passo em `doing`, uma entrega devolvida ou uma pergunta aberta.
@@ -35,7 +35,7 @@ issues_read {"issue": 12}                      # leitura curta; veja o passo 2
 issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
 ```
 
-**Recebeu uma issue?** Leia-a. Se a visão não está escrita, descubra-a antes de escrever entregáveis: na conversa de onde a issue veio, ou perguntando com `issues_ask`. Com a visão, escreva os entregáveis que a realizam e depois o plano com `issues_plan`: é por ele que a pessoa vê o que você entendeu. Pergunte o que trava e toque o resto, marcando cada passo.
+**Recebeu uma issue?** Leia-a. Se a visão não está escrita, descubra-a antes de escrever entregáveis: na conversa de onde a issue veio, ou perguntando com `issues_ask`. Com a visão, escreva os entregáveis que a tornam material e depois, com `issues_plan`, o plano que os constrói: é por ele que a pessoa vê o que você entendeu. Pergunte o que trava e toque o resto, marcando cada passo.
 
 Só se nenhuma cobre, e a pessoa pediu:
 
@@ -45,7 +45,7 @@ issues_create {
   "vision": "Como Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda",
   "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
-  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "topics": ["v1"]}]
+  "deliverables": [{"text": "Relatório de novembro: o PDF com o total do mês, as vendas por região e o resumo no topo", "how": "o total do mês é a soma das regiões\no resumo se entende sem abrir as tabelas", "topics": ["v1", "v2"]}]
 }
 ```
 
@@ -60,6 +60,17 @@ issues_read {"issue": 12, "item": "v1"}                                # um tóp
 ```
 
 Mande sempre a visão inteira: o tópico que fica de fora sai, o que muda de texto mantém o `v1:`, e o novo vai sem rótulo. Ao mudar a visão de outro, `why` é obrigatório; ela vale na hora e fica marcada para o dono, que pode voltar como estava. Trocar a `description` mantém a visão.
+
+**O entregável** é o que torna material a visão da issue. É a peça que o trabalho deixa existindo e que faz a visão acontecer. Ele tem a forma que a visão pedir: um programa, um texto, uma resposta, uma decisão. Cada entregável tem:
+
+- um nome, que diz qual é a peça;
+- uma descrição, que diz o que ela é;
+- os pontos da visão a que serve. Todo ponto da visão tem ao menos um entregável, e todo entregável serve a ao menos um ponto;
+- uma passlist curta, de um ou poucos itens, que o agente testa antes de entregar, para garantir que o que construiu é o que foi planejado.
+
+O plano é o caminho que o agente percorre para construir os entregáveis.
+
+Nos campos: `text` leva o nome e a descrição, numa linha só (`Nome: descrição`); `topics` leva os pontos; `how` leva a passlist, um item por linha.
 
 ## 2. Ler sem gastar
 
@@ -106,16 +117,16 @@ issues_ask {"issue": 12, "question": "Incluo as vendas canceladas no total?", "o
 
 Enquanto espera, siga no que não depende da resposta. Quando ela responde, você recebe um aviso do tether: aplique a resposta (vira item, fecha um, ou muda o plano), anote a decisão em uma linha na descrição ou no plano e diga o que fez com ela. Para responder você mesmo uma pergunta que coube a você: `issues_resolve {"issue": 12, "item": "q1", "answer": "…"}`.
 
-**Entregar e ser conferido.** Entregue à medida que fica pronto, sempre dizendo como conferir:
+**Entregar e receber o aval.** Teste cada item da passlist e, com todos passando, entregue. Faça isso à medida que cada entregável fica pronto:
 
 ```
-issues_deliver {"issue": 12, "item": "d1", "how": "Abra relatorio.pdf; o total de novembro está na primeira página"}
-issues_deliver {"issue": 12, "text": "Planilha de apoio", "how": "Aba Regiões", "milestone": "p2"}   # um entregável novo, já entregue
+issues_deliver {"issue": 12, "item": "d1"}                                # a passlist já está no item; `how` a troca
+issues_deliver {"issue": 12, "text": "Planilha de apoio: as vendas de novembro, loja por loja", "how": "a soma das lojas dá o total de cada região", "milestone": "p2", "topics": ["v1"]}   # um entregável novo, já entregue
 ```
 
-Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "how": "O total de novembro está na primeira página", "file": "relatorio.pdf"}`.
+Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "file": "relatorio.pdf"}`.
 
-Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
+A passlist é do agente, antes de entregar. Depois da entrega, quem aprova ou devolve é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
 
@@ -171,7 +182,7 @@ O workflow é o "jeito de fazer" da issue: regras curtas (`r1`, `r2`…) que o d
 - **Perguntar no chat e travar.** A pessoa acompanha pela issue; o que ela precisa decidir vai em `issues_ask`.
 - **Pôr em pergunta o que não trava você**, ou deixar tarefa dela só na conversa.
 - **Plano parado.** Item `doing` sem ter sido tocado há muito parece abandonado: marque o que é verdade.
-- **Entregar sem `how`.** Quem confere precisa saber como.
+- **Entregar sem testar a passlist** (`how`): é ela que garante que o que você construiu é o que foi planejado.
 - **Aprovar o que você mesmo entregou.**
 - **Deixar aberta uma issue toda aprovada e com o plano cumprido.**
 - **Pausar sem motivo**, ou esquecer uma issue suspensa que já pode voltar: `issues_list` com `canReturn: true` mostra as que podem.
