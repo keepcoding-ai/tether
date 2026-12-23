@@ -116,8 +116,11 @@ export interface PairPlaces {
 export interface PairSource {
   /** The view's channel id (`direct:<slot>`): its kept place, its draft and its sent history go by it. */
   readonly id: string
-  /** The other one: the id its colour, name and "pensando" go by. */
-  readonly other: { id: string; name(): string }
+  /**
+   * The other one: the id its colour, name and "pensando" go by. `apart`: it is no agent of a pane, so its name leads nowhere and its
+   * engine's icon is its whole mark.
+   */
+  readonly other: { id: string; name(): string; apart?: true }
   /** Opens the conversation (the reader at the other end); `degraded`: it cannot be read here. */
   open(): Promise<{ degraded?: boolean }>
   newest(limit: number): Promise<PairPage>

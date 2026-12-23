@@ -139,3 +139,10 @@ test('the day of a conversation', () => {
   assert.deepEqual([new Date(2026, 11, 22, 1), new Date(2026, 11, 21, 23), new Date(2026, 11, 18), new Date(2025, 0, 2)].map(d => M.dayText(d.toISOString(), now)), ['hoje', 'ontem', '18/12', '02/01/2025'])
   assert.equal(M.dayText(undefined), '')
 })
+
+test('a tab joined after it failed says so over the lines its page brings', async () => {
+  const k = rig({ first: viewOf({ state: 'failed', reason: 'caiu' }) })
+  k.hold([{ pos: 1, id: 'a', kind: 'agent', text: 'oi' }])
+  await tick()
+  assert.match(k.one('.sc-notice')!.textContent, /^Caiu\./)
+})

@@ -4065,7 +4065,7 @@ export function createChannelViews(host: ChannelHost) {
     private authorLead(r: { mine: boolean; crown: boolean; authorId: string; name: string }): HTMLElement[] {
       if (r.mine) { const me = el('span', 'ch-em me'); me.append(glyph('user')); return [me] }
       const ident = identityOfAgent(r.authorId, r.name)
-      return [engineCell(ident, r.crown), markCell(ident)]
+      return host.pair?.apart?.(r.authorId) ? [engineCell(ident, false)] : [engineCell(ident, r.crown), markCell(ident)]
     }
 
     /** A poll's row: the author's header like a speech's (no "para"), then the card. It takes no reaction (only a speech does). */
@@ -4897,7 +4897,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private agentName(id: string | undefined, cls: string, text: string, rowMenu = false): HTMLElement {
       const url = agentLinkOf(id)
-      if (id === undefined || url === undefined) return el('span', cls, text)
+      if (id === undefined || url === undefined || host.pair?.apart?.(id)) return el('span', cls, text)
       const b = el('button', `${cls} ch-agent`, text)
       b.type = 'button'
       // A view that only reads (or only converses) has no tab to go to and no menu: the click is the host's quick look at the agent.

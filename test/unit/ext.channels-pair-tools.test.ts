@@ -25,12 +25,12 @@ const tick = async (): Promise<void> => { for (let i = 0; i < 4; i++) await new 
 const DIFF: PairDiff = { path: 'src/frete.ts', rows: [{ op: ' ', text: 'a' }, { op: '-', text: 'b' }, { op: '+', text: 'c' }], added: 1, removed: 1 }
 const ME: PairLine = { pos: 1, id: 'm', who: 'me', text: 'oi', at: AT }
 
-async function open(lines: PairLine[], o: { places?: PairPlaces; commands?: Array<{ name: string; hint: string }> } = {}) {
+async function open(lines: PairLine[], o: { places?: PairPlaces; commands?: Array<{ name: string; hint: string }>; apart?: true } = {}) {
   const on = { lines: new Set<(l: PairLine[]) => void>(), card: new Set<() => void>(), busy: new Set<() => void>() }
   const listen = <T>(s: Set<T>, l: T) => { s.add(l); return { dispose: () => { s.delete(l) } } }
   const state = { card: undefined as PairCard | undefined, busy: false, words: undefined as string | undefined, said: [] as string[], did: [] as unknown[] }
   const source: PairSource = {
-    id: 'soul:1', other: { id: 'soul:1', name: () => 'loja' },
+    id: 'soul:1', other: { id: 'soul:1', name: () => 'loja', ...(o.apart ? { apart: true as const } : {}) },
     open: async () => ({}), newest: async () => ({ lines, more: false, epoch: 'e' }), before: async () => ({ lines: [], more: false }),
     say: async text => { state.said.push(text) }, onLines: l => listen(on.lines, l), onReset: () => ({ dispose() {} }), close() {},
     interrupt: async () => ({ state: 'sent' }),
@@ -154,4 +154,11 @@ test('"/" lists the commands of the other one; picking writes the name, and Ente
   field.fire('keydown', { key: 'Enter' })
   await tick()
   assert.deepEqual(k.state.said, ['/context'])
+})
+
+test('the name of one with no pane leads nowhere, and its engine is its whole mark', async () => {
+  const k = await open([ME, { pos: 2, id: 't', who: 'them', text: 'oi', at: AT }], { apart: true })
+  const who = k.pane.querySelectorAll('.ch-msg')[1]!.querySelector('.ch-who')!
+  assert.equal(who.querySelector('button'), null)
+  assert.deepEqual([who.querySelectorAll('.ch-em').length, who.querySelector('.aid-letter'), who.querySelector('.ch-author')!.textContent], [1, null, 'loja'])
 })

@@ -113,6 +113,7 @@ export function pairHost(place: PairPlace, opts: PairHostOptions = {}): PairHost
     },
     commands: channelId => held.get(channelId)?.source.commands?.() ?? [],
     places: channelId => held.get(channelId)?.source.places,
+    apart: id => byOther(id)?.other.apart === true,
     back: channelId => held.get(channelId)?.source.back,
     degraded: channelId => { const h = held.get(channelId); return h?.degraded ? h.source.degradedText ?? DEGRADED : undefined },
     onDidChange: listener => { pairListeners.add(listener); return { dispose: () => { pairListeners.delete(listener) } } },

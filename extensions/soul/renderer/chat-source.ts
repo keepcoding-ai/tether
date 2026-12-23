@@ -80,7 +80,7 @@ export function pairCardOf(view: SoulChatView | undefined, line?: SoulLine): Pai
 export interface ChatSourceDeps {
   /** A request of the chat to tetherd; it rejects with an error whose `code` is the refusal's. */
   request<T>(name: string, args: Record<string, unknown>): Promise<T>
-  /** The view of the tab changed (its state, the turn, the context, the tasks…). */
+  /** The view of the tab changed (its state, the turn, the context, the tasks…), or its page was read. */
   onView(): void
   places?: PairSource['places']
 }
@@ -181,6 +181,7 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
     take(p.events)
     covered = undefined
     settle()
+    deps.onView()
     return { lines: p.events.map(drawn), more: p.cursor !== null, epoch: p.epoch }
   }
   const before = async (pos: number, limit: number): Promise<PairPage> => {
@@ -215,7 +216,7 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
 
   return {
     id: chat,
-    other: { id: chat, name: () => folderName(kept.folder) },
+    other: { id: chat, name: () => folderName(kept.folder), apart: true },
     degradedText: T.degraded,
     words: { loading: T.loading, start: T.start, empty: T.empty, failed: T.failed, when: T.when },
     ...(deps.places ? { places: deps.places } : {}),

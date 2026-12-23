@@ -144,6 +144,8 @@ export interface ChannelHostPair {
   commands?(channelId: string): ReadonlyArray<{ name: string; hint: string }>
   /** What the owner of the conversation draws around it. */
   places?(channelId: string): PairPlaces | undefined
+  /** Whether the agent `id` is the other one of a conversation and has no pane (PairSource.other `apart`). */
+  apart?(id: string): boolean
   /** A way out of the conversation (a button of the header, and of the degraded state). */
   back(channelId: string): { label: string; run(): void } | undefined
   /** The words of a conversation that cannot be read here (the box is off), or undefined. */
