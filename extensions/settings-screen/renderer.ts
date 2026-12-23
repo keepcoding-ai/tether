@@ -31,6 +31,14 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The file opens in a tab behind the card: the card's screen closes so the person sees it.
     openFile: () => { const peeked = ui.panes.peekedScreen(); if (peeked && panels.has(peeked)) ui.panes.close(peeked); void ui.configuration.openFile() },
     runCommand: id => { void ui.commands.run(id) },
+    // A window without the preload (the unit tests' DOM) has no channel to show.
+    ...(window.tether?.updateGet ? {
+      update: {
+        status: () => window.tether.updateGet(),
+        check: () => window.tether.updateCheck(),
+        onDidChange: listener => window.tether.onUpdate(listener),
+      },
+    } : {}),
   }
 
   /**
