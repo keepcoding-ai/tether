@@ -3,7 +3,7 @@
 // the new version and watches its health (launcher.ts). Each step goes to state.json, so the next start resumes it. No
 // Electron: what stops, hands over and relaunches comes from outside.
 import type { SlotState } from '../daemon/protocol.ts'
-import { pickAsset } from './asset.ts'
+import { pickAsset, pickLayer } from './asset.ts'
 import { clearHandoff } from './handoff.ts'
 import { isDir, readCurrent, switchCurrent, versionDir, writeCurrent, type Current } from './layout.ts'
 import { acquireUpdateLock, stageUpdate, type StageOptions } from './stage.ts'
@@ -164,7 +164,8 @@ export class Updater {
     if (installed.bad.includes(version)) throw new ApplyError('bad', `a versão ${version} já falhou nesta máquina`)
     const asset = pickAsset(result.assets ?? [], { node: nodeAsset })
     if (!asset) throw new ApplyError('no-asset', `o canal não traz o pacote da ${version} para esta instalação`)
-    return { root, from: current, version, asset, mode, step: 'staging', at: this.stamp() }
+    const layer = pickLayer(result.layers?.app ?? [], { node: nodeAsset })
+    return { root, from: current, version, asset, ...(layer ? { layer } : {}), mode, step: 'staging', at: this.stamp() }
   }
 
   private async planBack(mode: ApplyMode): Promise<UpdateApply> {
@@ -193,12 +194,13 @@ export class Updater {
 
   private async run(record: UpdateApply): Promise<UpdateApply> {
     const { root, fetch, log, stage = stageUpdate } = this.deps
-    const { version, asset } = record
+    const { version, asset, layer, from } = record
     let at = record
     try {
       if (asset) {
         at = await this.write(at, 'staging')
-        await stage({ root, version, asset, statePath: this.path, ...(fetch ? { fetch } : {}), ...(log ? { log } : {}) })
+        const over = layer ? { layer: { asset: layer, base: versionDir(root, from) } } : {}
+        await stage({ root, version, asset, ...over, statePath: this.path, ...(fetch ? { fetch } : {}), ...(log ? { log } : {}) })
       }
       for (;;) {
         // Downloading disturbs no one; the wait comes right before the baton, when the agents' state matters.

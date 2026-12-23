@@ -7,7 +7,10 @@ declare const __TETHER_UPDATE_PUBKEY__: string | undefined
 
 export interface Asset { name: string; url: string; size: number; sha256: string }
 
-/** The channel's fields this version reads. Unknown fields (and `layers`, `hostProtocol`, for now) are dropped. */
+/** A zip with only resources/ of a version: it goes over a copy of a runtime of the same Electron (stage.ts). */
+export interface AppLayer extends Asset { electron: string }
+
+/** The channel's fields this version reads. Unknown fields (and layers other than `app`, and `hostProtocol`, for now) are dropped. */
 export interface Manifest {
   sequence: number
   version: string
@@ -15,6 +18,8 @@ export interface Manifest {
   blocked?: string[]
   notes?: string[]
   assets?: Asset[]
+  /** Smaller downloads of the same version, one per system and variant (asset.ts). */
+  layers?: { app: AppLayer[] }
   /** The share of the machines, 0 to 100, offered this version (rollout.ts). Absent: all. */
   rollout?: number
 }
@@ -52,12 +57,14 @@ function list<T>(value: unknown, field: string, item: (v: unknown) => v is T): T
 const isAsset = (v: unknown): v is Asset =>
   isObject(v) && isText(v.name) && isText(v.url) && isCount(v.size, 0) && typeof v.sha256 === 'string' && SHA256.test(v.sha256)
 
+const isAppLayer = (v: unknown): v is AppLayer => isAsset(v) && isText((v as { electron?: unknown }).electron)
+
 /** The format check alone, with no signature: for the signer, and for `verifyChannel` after the signature holds. */
 export function parseManifest(bytes: Buffer): Manifest {
   let raw: unknown
   try { raw = JSON.parse(bytes.toString('utf8')) } catch { invalid('o conteúdo não é um JSON') }
   if (!isObject(raw)) invalid('o conteúdo não é um objeto')
-  const { sequence, version, minVersion, blocked, notes, assets, rollout } = raw
+  const { sequence, version, minVersion, blocked, notes, assets, layers, rollout } = raw
   if (!isCount(sequence, 1)) invalid('"sequence" deve ser um inteiro a partir de 1')
   if (!isVersion(version)) invalid('"version" deve estar no formato x.y.z')
   const manifest: Manifest = { sequence, version }
@@ -68,6 +75,9 @@ export function parseManifest(bytes: Buffer): Manifest {
   if (blocked !== undefined) manifest.blocked = list(blocked, 'blocked', isVersion)
   if (notes !== undefined) manifest.notes = list(notes, 'notes', (v): v is string => typeof v === 'string')
   if (assets !== undefined) manifest.assets = list(assets, 'assets', isAsset).map(({ name, url, size, sha256 }) => ({ name, url, size, sha256 }))
+  if (isObject(layers) && layers.app !== undefined) {
+    manifest.layers = { app: list(layers.app, 'layers.app', isAppLayer).map(({ name, url, size, sha256, electron }) => ({ name, url, size, sha256, electron })) }
+  }
   if (rollout !== undefined) {
     if (typeof rollout !== 'number' || !(rollout >= 0 && rollout <= 100)) invalid('"rollout" deve ser um número de 0 a 100')
     manifest.rollout = rollout
