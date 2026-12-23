@@ -129,6 +129,24 @@ describe('Claude transcript: the plan', () => {
     assert.equal(use('Write', { file_path: '/p/plans/a.md', content: 'x' }).text, 'Escreveu /p/plans/a.md')
   })
 
+  test('editing the plan\'s file says so; another file keeps its path', () => {
+    for (const name of ['Edit', 'MultiEdit']) {
+      assert.equal(use(name, { file_path: 'C:\\Users\\x\\.claude\\plans\\a.md' }).text, 'Editou o plano')
+      assert.equal(use(name, { file_path: '/p/plans/a.md' }).text, 'Editou /p/plans/a.md')
+    }
+  })
+
+  test('the change asked from the chat is told as what she asked, any other error as a failure', () => {
+    const result = (content: unknown, is_error = true) => claudeLine(JSON.stringify({ type: 'user', uuid: 'u', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', is_error, content }] } }), { offset: 0 })
+    const asked = 'The user wants changes to the plan before approving it: use ola\ne só'
+    for (const content of [asked, [{ type: 'text', text: asked }]]) {
+      const [e] = result(content)
+      assert.deepEqual([e!.kind, e!.text, e!.detail], ['activity', 'Mudança pedida no plano: use ola e só', 'use ola\ne só'])
+    }
+    assert.match(result(`Erro: ${asked}`)[0]!.text, /^Falhou: Erro: The user wants/)
+    assert.deepEqual(result(asked, false), [])
+  })
+
   test('ExitPlanMode says the plan only when its input names no plan file', () => {
     assert.equal(use('ExitPlanMode', { plan: 'p' }).detail, 'p')
     const e = use('ExitPlanMode', { plan: 'old', planFilePath: '/x/.claude/plans/a.md' })

@@ -36,6 +36,8 @@ input.ch-pcard-changes-field[type="text"] { flex: 1 1 auto; min-width: 0; height
 .ch-pask { flex: 0 1 auto; min-height: 7em; display: flex; flex-direction: column; gap: 6px; }
 .ch-pask-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px; }
 .ch-pask-q { display: flex; flex-direction: column; gap: 4px; }
+/* The list scrolls: a question and what is in it keep their height (a shrunk text field loses its own). */
+.ch-pask-list > *, .ch-pask-q > * { flex: none; }
 .ch-pask-chip { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--border); font-size: 11px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .ch-pask-question { font-weight: 600; overflow-wrap: anywhere; }
 .ch-pask-hint { font-size: 11px; color: var(--fg-dim); }

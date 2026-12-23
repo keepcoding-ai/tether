@@ -61,6 +61,9 @@ export function claudeLine(line: string, ref: LineRef): ParsedLineEvent[] {
   return []
 }
 
+/** How the refusal of ExitPlanMode that asks for changes starts (src/report/claude-hook.mjs). */
+const PLAN_CHANGES = 'The user wants changes to the plan before approving it: '
+
 const plural = (n: number, one: string, many: string): string => (n === 1 ? `[${one}]` : `[${n} ${many}]`)
 
 function userEvents(content: unknown, origin?: Origin): Ev[] {
@@ -77,6 +80,12 @@ function userEvents(content: unknown, origin?: Origin): Ev[] {
     else if (b.type === 'document') files++
     else if (b.type === 'tool_result' && b.is_error === true) {
       const t = resultText(b.content)
+      // The chat's own request for changes to a plan reaches Claude as a refusal of the tool: it is not a failure.
+      if (t.startsWith(PLAN_CHANGES)) {
+        const asked = t.slice(PLAN_CHANGES.length).trim()
+        out.push({ kind: 'activity', text: `Mudança pedida no plano: ${oneLine(asked, 120)}`, detail: asked })
+        continue
+      }
       out.push({ kind: 'activity', text: `Falhou: ${oneLine(t || 'erro da ferramenta', 120)}`, ...(t ? { detail: t } : {}) })
     }
   }
@@ -170,7 +179,9 @@ export function toolUse(name: string, input: Record<string, unknown>): Ev {
       if (path && PLAN_FILE.test(path)) { const content = str(input.content); return { kind: 'activity', text: 'Escreveu o plano', ...(content ? { detail: content } : {}) } }
       return { kind: 'activity', text: `Escreveu ${oneLine(path ?? '?', 120)}` }
     }
-    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { kind: 'activity', text: `Editou ${oneLine(path ?? '?', 120)}` }
+    case 'Edit': case 'MultiEdit':
+      return { kind: 'activity', text: path && PLAN_FILE.test(path) ? 'Editou o plano' : `Editou ${oneLine(path ?? '?', 120)}` }
+    case 'NotebookEdit': return { kind: 'activity', text: `Editou ${oneLine(path ?? '?', 120)}` }
     case 'Bash': case 'PowerShell': {
       const cmd = str(input.command) ?? ''
       const desc = str(input.description)
