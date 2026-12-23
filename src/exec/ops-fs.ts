@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 
 import { writeAtomicSync } from './atomic-write.ts'
+import { readPrivateFileOp } from './read-private-file.ts'
 
 let tmpSeq = 0
 
@@ -27,4 +28,6 @@ export const fsOps = {
   exists: (path: string): boolean => existsSync(path),
   /** sha256 hex of a file: the long kind of operation, lane `work`. */
   hashFile: (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex'),
+  /** A file that holds a secret, read only when nobody but the user can reach it. */
+  readPrivateFile: readPrivateFileOp,
 }

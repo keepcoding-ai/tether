@@ -657,7 +657,7 @@ class DaemonImpl implements Daemon {
       const keyHome = servedHome(pipe) ?? ptydKeyHome(opts.home)
       return launch
         ? HostClient.ensure({ home: opts.home, keyHome, pipe, node: process.env.TETHER_NODE?.trim() || process.execPath, env: process.env, log: this.log }, PANEL_HOST_ENSURE_MS, PTYD_TARGET)
-        : HostClient.tryOpen(pipe, 5_000, { home: keyHome })
+        : HostClient.tryOpen(pipe, 5_000, { home: keyHome, log: this.log })
     })
     this.server = createServer((socket) => this.onConnection(socket))
     this.afarCaps = opts.afarCaps ?? new AfarCaps()

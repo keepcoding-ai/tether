@@ -7,7 +7,7 @@ import { encode, LineParser, type ParsedLine } from '../daemon/ndjson.ts'
 import { spawnDetachedNode } from '../daemon/client.ts'
 import { refusalWatch } from '../daemon/start-refusal.ts'
 import { HandshakeReader } from '../daemon/handshake.ts'
-import { clientProof, daemonProof, hostKeyPath, isNonce, newNonce, readKeyFile, sameProof, servedHome } from '../daemon/pipe-key.ts'
+import { clientProof, daemonProof, hostKeyPath, isNonce, KeyRefusedError, newNonce, readKeyFile, sameProof, servedHome } from '../daemon/pipe-key.ts'
 import { tetherHome } from '../core/paths.ts'
 import type { ExeName } from '../core/exe.ts'
 import {
@@ -71,6 +71,8 @@ export interface HostOpenOptions {
   home?: string
   /** Accept a host before protocol 2 (it checks nobody): only to ping it or ask it to leave. */
   legacy?: boolean
+  /** Told why tryOpen gave up on a host that answers but whose key does not serve. */
+  log?: (msg: string) => void
 }
 
 export interface LaunchHostOptions {
@@ -134,7 +136,9 @@ export class HostClient extends EventEmitter<Events> {
         const theirs = auth.auth
         if (!theirs || !isNonce(theirs.nonce) || typeof theirs.proof !== 'string') throw new Error('resposta de identificação inválida do anfitrião')
         const keyPath = hostKeyPath(home, pipe)
-        const key = await readKeyFile(keyPath)
+        const key = await readKeyFile(keyPath).catch((e: unknown) => {
+          throw e instanceof KeyRefusedError ? new HostRequestError('auth-failed', e.message) : e
+        })
         if (!key) throw new HostRequestError('auth-failed', `não encontrei a chave do anfitrião em ${keyPath}: este cliente e o anfitrião usam a mesma pasta do tether (TETHER_HOME)?`)
         // A HostRequestError: `ensure` must not launch a host over it (that one could not listen anyway); the caller is told.
         if (!sameProof(theirs.proof, daemonProof(key, nonce, theirs.nonce, 'tether-host'))) throw new HostRequestError('auth-failed', `quem responde em ${pipe} não provou ter a chave de ${keyPath}`)
@@ -157,11 +161,12 @@ export class HostClient extends EventEmitter<Events> {
     }
   }
 
-  /** Like `open`, but never throws: undefined when no host answers on the pipe (or it speaks another protocol version). */
+  /** Like `open`, but never throws: undefined when no host answers on the pipe (or it speaks another protocol version). A host that answers and cannot be trusted goes to `how.log`. */
   static async tryOpen(pipe: string, timeoutMs = 5_000, how: HostOpenOptions = {}): Promise<HostClient | undefined> {
     try {
       return await HostClient.open(pipe, timeoutMs, how)
-    } catch {
+    } catch (e) {
+      if (e instanceof HostRequestError && e.code === 'auth-failed') how.log?.(e.message)
       return undefined
     }
   }

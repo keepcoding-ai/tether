@@ -15,7 +15,7 @@ import { tetherHome, withoutRemoteBench } from '../core/paths.ts'
 import { HandshakeReader } from './handshake.ts'
 import { encode, LineParser, type ParsedLine } from './ndjson.ts'
 import { refusalWatch } from './start-refusal.ts'
-import { clientProof, daemonProof, isNonce, newNonce, pipeKeyPath, readPipeKey, sameProof, servedHome } from './pipe-key.ts'
+import { clientProof, daemonProof, isNonce, KeyRefusedError, newNonce, pipeKeyPath, readPipeKey, sameProof, servedHome } from './pipe-key.ts'
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
 /** `legacy`: a tetherd before protocol 2 (no proof either way), reached only by an `open` that allows it (see OpenOptions). */
@@ -178,7 +178,11 @@ export class DaemonClient extends EventEmitter<Events> {
       } else {
         const theirs = auth.auth
         if (!theirs || !isNonce(theirs.nonce) || typeof theirs.proof !== 'string') throw new NotTetherError('resposta de identificação inválida')
-        const key = await readPipeKey(home)
+        // A DaemonError: a tetherd is there, so `connect` must not spawn another over it; the caller is told.
+        const key = await readPipeKey(home).catch((e: unknown) => {
+          if (!(e instanceof KeyRefusedError)) throw e
+          throw new DaemonError('auth-failed', `${e.message}. Encerre o processo tetherd e abra o tether de novo: ele cria uma chave nova`)
+        })
         if (!key) throw new DaemonError('auth-failed', `não encontrei a chave do tetherd em ${pipeKeyPath(home)}: este cliente e o tetherd usam a mesma pasta do tether (TETHER_HOME)?`)
         if (!sameProof(theirs.proof, daemonProof(key, nonce, theirs.nonce))) throw new NotTetherError(`quem responde não provou ter a chave de ${pipeKeyPath(home)}`)
         const proof = clientProof(key, nonce, theirs.nonce)
