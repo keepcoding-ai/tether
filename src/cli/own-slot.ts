@@ -1,5 +1,5 @@
 // The CLI's own check for what it does without tetherd (the store on disk, `open --here`, the pause's report file): run inside
-// an agent's pane, it acts on that pane only. Who commands whom is known to tetherd alone, so here there is no commanded pane.
+// an agent's pane, it acts on that pane only; a shell an agent created is that agent's. Who commands whom is known to tetherd alone, so here there is no commanded pane.
 import { readSlot } from '../core/store-sync.ts'
 import { askerFrom } from '../daemon/asker.ts'
 
@@ -9,7 +9,8 @@ export function onlyOwnSlot(home: string, env: NodeJS.ProcessEnv, slotId: string
   if (own === undefined || own === slotId) return
   let meta
   try { meta = readSlot(home, own) } catch { return } // not an id of this tether
-  if (!meta || meta.agent === 'shell') return // a pane of another home, or the person's own terminal
+  if (!meta) return // a pane of another home
+  if (meta.agent === 'shell' && meta.creator?.kind !== 'agent') return // the person's own terminal
   throw new Error(`recusado: este terminal é do agente do slot ${own.slice(0, 8)}, e aqui ele só age na própria guia; nada foi feito no slot ${slotId}.\n`
     + '  Para agir numa guia que você comanda, use o comando com o tetherd rodando e sem --here; para as outras, peça à pessoa.')
 }

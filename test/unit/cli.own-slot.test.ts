@@ -14,7 +14,7 @@ import { writePauseFile } from '../../src/daemon/pause-sync.ts'
 import { removeHome, tempHome, uniquePipe } from './daemon.basics.ts'
 
 const BIN = resolve(import.meta.dirname, '../../bin/tether.mjs')
-const [ME, OTHER, SHELL] = ['aa000001', 'bb000002', 'cc000003'] as const
+const [ME, OTHER, SHELL, MY_SHELL] = ['aa000001', 'bb000002', 'cc000003', 'ee000005'] as const
 
 describe('the CLI without tetherd, inside a pane', () => {
   let home: string
@@ -46,6 +46,15 @@ describe('the CLI without tetherd, inside a pane', () => {
       assert.match(r.err, /recusado.*própria guia; nada foi feito/, args.join(' '))
     }
     assert.equal(readFileSync(slotMetaPath(home, OTHER), 'utf8'), before)
+  })
+
+  test('a shell the agent created is the agent, not the person', () => {
+    createSlot(home, { ...metaOf(MY_SHELL, 'shell'), creator: { kind: 'agent', ext: 'cli', slotId: ME } })
+    for (const args of [['stop', OTHER], ['rename', OTHER, 'x'], ['open', OTHER, '--here', '--new'], ['pause', 'ack', 'x', '--slot', OTHER]]) {
+      const r = tether(MY_SHELL, ...args)
+      assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}${r.err}`)
+      assert.match(r.err, /recusado/, args.join(' '))
+    }
   })
 
   test('its own slot works, and so do the person\'s terminal, a shell pane and a pane of another home', () => {

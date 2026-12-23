@@ -67,7 +67,13 @@ class Rig {
   fa!: ReturnType<typeof wire>['forAgents']
   clients: DaemonClient[] = []
 
+  private envBefore: Record<string, string | undefined> = {}
+
   async up(): Promise<void> {
+    // Panes and processes inherit this process' environment: with these they reach the test's tetherd, never another one.
+    const mine = { TETHER_HOME: this.home, TETHER_PIPE: uniquePipe(this.home) }
+    for (const k of ['TETHER_SLOT_ID', 'TETHER_SLOT_KEY', ...Object.keys(mine)]) { this.envBefore[k] = process.env[k]; delete process.env[k] }
+    Object.assign(process.env, mine)
     writeFileSync(join(this.home, 'echo.cjs'), ECHO)
     const log = (m: string): void => { this.logs.push(m) }
     const entry: ExtensionEntry<TetherDaemon> = { manifest, activate: (api) => { const w = wire(api); this.fa = w.forAgents; return w.disposables } }
@@ -75,7 +81,7 @@ class Rig {
     const host = new DaemonExtensionHost({ home: this.home, log, door: this.door, extensions: [entry], profileStore: { profiles: () => [] } })
     host.activate()
     this.daemon = await startDaemon({
-      home: this.home, pipe: uniquePipe(this.home), memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
+      home: this.home, pipe: mine.TETHER_PIPE, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
       adapters: { soul: fakeAdapter(this.home) }, door: this.door, onSlot: host.emitSlot, log,
     })
     host.emitStarted()
@@ -87,6 +93,7 @@ class Rig {
     this.rec?.close()
     await this.daemon?.close().catch(() => {})
     await this.door?.mcp.close()
+    for (const [k, v] of Object.entries(this.envBefore)) if (v === undefined) delete process.env[k]; else process.env[k] = v
     await removeHome(this.home)
   }
 
@@ -100,6 +107,26 @@ class Rig {
 
   async shell(): Promise<string> {
     return (await this.rec.client.request({ t: 'create', kind: 'shell', cwd: this.home })).slot!.slotId
+  }
+
+  /** The pane a `tether new` reported, by its name. */
+  async named(name: string): Promise<SlotState> {
+    let found: SlotState | undefined
+    await waitFor(async () => (found = (await this.rec.client.request({ t: 'list' })).slots!.find((s) => s.name === name)) !== undefined, 15_000, `the pane ${name}`)
+    return found!
+  }
+
+  /**
+   * `tether new shell -- node tether <args>` run by `asker`: the shell's program is the command itself, with the environment
+   * tetherd gives that pane. Resolves with what it printed, once it ended.
+   */
+  async newShellRunning(asker: Asker | undefined, name: string, ...args: string[]): Promise<{ slotId: string; text: string }> {
+    assert.equal(process.env.TETHER_PIPE, this.daemon.pipe)
+    const r = await this.cli(asker, 'new', 'shell', '--name', name, '--', process.execPath, BIN, ...args)
+    assert.equal(r.code, 0, r.err)
+    const { slotId } = await this.named(name)
+    await waitFor(async () => !['starting', 'queued', 'running'].includes((await this.state(slotId))!.status), 60_000, `${name} ended`)
+    return { slotId, text: (await this.rec.client.request({ t: 'read-screen', slotId })).screen?.data ?? '' }
   }
 
   /** The pane's identity, with a key issued now (the launch's own stays in the fake agent). */
@@ -316,10 +343,10 @@ describe('the pipe, guarded', () => {
     assert.equal(bare.actOn(A, C, 'use'), 'not-commanded')
   })
 
-  test('no asker, a pane of another tether, a shell pane and the app: as before', async () => {
+  test("no asker, a pane of another tether, the person's shell pane and the app: as before", async () => {
     const T = await rig.agent('T')
     const connections: [string, DaemonClient][] = [
-      ['no asker', await rig.as()], ['unknown slot', await rig.as({ slotId: 'deadbeef', key: 'x' })], ['shell pane', await rig.as(rig.identity(S))], ['app', await rig.as(undefined, 'app')],
+      ['no asker', await rig.as()], ['unknown slot', await rig.as({ slotId: 'deadbeef', key: 'x' })], ["the person's shell", await rig.as(rig.identity(S))], ['app', await rig.as(undefined, 'app')],
     ]
     for (const [who, c] of connections) {
       assert.equal(await answer(c, { t: 'rename-slot', slotId: T, name: who }), 'ok', who)
@@ -331,7 +358,51 @@ describe('the pipe, guarded', () => {
     }
     assert.ok((JSON.parse(metaOf(T)) as { lastPersonInputAt?: string }).lastPersonInputAt, 'noted as the person')
     const wrong = await rig.as({ slotId: S, key: 'errada' })
-    assert.equal(await answer(wrong, { t: 'rename-slot', slotId: T, name: 'x' }), denied, 'a shell pane has to prove itself too')
+    const why = await wrong.request({ t: 'rename-slot', slotId: T, name: 'x' }).then(() => '', (e: Error) => e.message)
+    assert.match(why, /a sessão deste terminal acabou.*Abra um terminal novo/, 'a shell pane has to prove itself too')
+  })
+
+  test("an agent's shell pane acts as the agent, and so does a shell made from it; the person is told where to go", async () => {
+    const made = (await a.request({ t: 'create', kind: 'shell', cwd: rig.home, name: 'da-A' })).slot!
+    assert.deepEqual([made.creator?.kind, made.creator?.slotId], ['agent', A], 'the creator comes from the connection, not from the message')
+    const shell = await rig.as(rig.identity(made.slotId))
+    const inner = (await shell.request({ t: 'create', kind: 'shell', cwd: rig.home, slotId: S })).slot!
+    assert.deepEqual([inner.creator?.kind, inner.creator?.slotId], ['agent', A])
+    for (const c of [shell, await rig.as(rig.identity(inner.slotId))]) {
+      for (const r of [{ t: 'rename-slot', slotId: B, name: 'x' }, { t: 'stop', slotId: S }, { t: 'shutdown' }] as RequestBody[]) assert.equal(await answer(c, r), denied, r.t)
+    }
+    assert.equal(await answer(shell, { t: 'rename-slot', slotId: made.slotId, name: 'eu' }), 'ok', 'its own pane')
+    assert.equal(await answer(shell, { t: 'rename-slot', slotId: A, name: 'A' }), 'ok', "its agent's pane")
+    const message = await shell.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message)
+    assert.match(message, /não é a sua.*se você é a pessoa, use um terminal aberto por você/)
+  })
+
+  test('a shell whose agent is gone is nobody; an unproven connection creates nothing', async () => {
+    const X = await rig.agent('X')
+    const x = await rig.as(rig.identity(X))
+    const orphan = (await x.request({ t: 'create', kind: 'shell', cwd: rig.home })).slot!.slotId
+    const o = await rig.as(rig.identity(orphan))
+    assert.equal(await answer(o, { t: 'rename-slot', slotId: orphan, name: 'vivo' }), 'ok')
+    await rig.rec.client.request({ t: 'forget', slotId: X })
+    const count = (await rig.rec.client.request({ t: 'list' })).slots!.length
+    for (const c of [o, x, await rig.as({ slotId: A, key: 'errada' }), await rig.as({ slotId: S })]) {
+      for (const r of [{ t: 'create', kind: 'shell', cwd: rig.home }, { t: 'rename-slot', slotId: B, name: 'x' }] as RequestBody[]) assert.equal(await answer(c, r), denied, r.t)
+    }
+    assert.equal((await rig.rec.client.request({ t: 'list' })).slots!.length, count)
+    assert.match(await o.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message), /agente que não existe mais/)
+  })
+
+  test('`tether new shell -- tether stop B` and `-- tether daemon stop --force` from an agent: B and tetherd stand; the person\'s do it', async () => {
+    const stop = await rig.newShellRunning(me, 'f1-stop', 'stop', B)
+    assert.match(stop.text, /não é a sua/)
+    const down = await rig.newShellRunning(me, 'f1-down', 'daemon', 'stop', '--force')
+    assert.match(down.text, /só a pessoa/)
+    assert.equal((await rig.state(B))!.status, 'running')
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+
+    const D = await rig.agent('D')
+    await rig.newShellRunning(undefined, 'f1-person', 'stop', D)
+    await waitFor(async () => (await rig.state(D))!.status !== 'running', 15_000, "the person's shell stopped D")
   })
 
   test('a pane forgotten after the hello becomes unproven, never the person', async () => {

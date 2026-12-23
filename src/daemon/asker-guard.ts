@@ -7,11 +7,12 @@
 import type { ClientMessage } from './protocol.ts'
 
 /**
- * free: reads, the handshake, and what has a check of its own (create, verb, ext-request) or signs its author (proc-*).
+ * free: reads, the handshake, and what has a check of its own (verb, ext-request) or signs its author (proc-*).
+ * proven: anyone who proves who it is; the new pane is signed with that identity.
  * pane: acts on the pane `slotId`. pane-open-close: the same, and needs the `open-close` capability on a pane one commands.
  * person: never an agent.
  */
-export type AskerClass = 'free' | 'pane' | 'pane-open-close' | 'person'
+export type AskerClass = 'free' | 'proven' | 'pane' | 'pane-open-close' | 'person'
 type Rule = AskerClass | ((msg: Record<string, unknown>) => AskerClass)
 
 /** Every message type of the pipe, classified. Total: a new type of protocol.ts does not compile until it has its line here. */
@@ -19,7 +20,7 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'auth': 'free', 'hello': 'free',
   'list': 'free', 'sessions-summary': 'free', 'sessions-query': 'free', 'context': 'free', 'perf': 'free', 'agent-names': 'free',
   'read-screen': 'free', 'detach': 'free', 'object-get': 'free', 'habits': 'free', 'place-for-agent': 'free', 'pause-get': 'free', 'ronda-get': 'free',
-  'create': 'free', 'verb': 'free', 'verb-list': 'free', 'ext-request': 'free',
+  'create': 'proven', 'verb': 'free', 'verb-list': 'free', 'ext-request': 'free',
   'profiles-list': 'free', 'profile-save': 'free', 'profile-delete': 'free', 'agents-reload': 'free',
 
   'attach': 'pane', 'resize': 'pane', 'input': 'pane', 'typed': 'pane',
@@ -49,14 +50,18 @@ export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefin
   return typeof rule === 'function' ? rule(msg) : rule
 }
 
-/** Who the connection is right now: asked again at every message, since a key can be revoked in between. */
-export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string } | { who: 'unproven' }
+/**
+ * Who the connection is right now: asked again at every message, since a key can be revoked and a pane given in between.
+ * `shell`: the shell pane the agent acts through (it created the shell). `why`: what an unproven one lacks, for its message.
+ */
+export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
+export type UnprovenWhy = 'shell-ended' | 'agent-gone'
 
 /** Whether an agent may act on a pane that is not its own: `ok`, or why not. */
 export type PaneAct = 'use' | 'open-close'
 export type PaneVerdict = 'ok' | 'not-commanded' | 'with-user' | 'off'
 
-export type AskerRefusal = 'unknown-type' | 'unproven' | 'person-only' | Exclude<PaneVerdict, 'ok'>
+export type AskerRefusal = 'unknown-type' | 'unproven' | UnprovenWhy | 'person-only' | Exclude<PaneVerdict, 'ok'>
 
 /** Why this identity may not send this message; undefined when it may. */
 export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, actOn: (slotId: string, paneId: string, act: PaneAct) => PaneVerdict): AskerRefusal | undefined {
@@ -64,11 +69,12 @@ export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, ac
   const cls = askerClassOf(msg)
   if (cls === undefined) return 'unknown-type'
   if (cls === 'free') return undefined
-  if (id.who === 'unproven') return 'unproven'
+  if (id.who === 'unproven') return id.why ?? 'unproven'
+  if (cls === 'proven') return undefined
   if (cls === 'person') return 'person-only'
   const pane = msg.slotId
   if (typeof pane !== 'string' || !pane) return 'not-commanded'
-  if (pane === id.slotId) return undefined
+  if (pane === id.slotId || pane === id.shell) return undefined
   const verdict = actOn(id.slotId, pane, cls === 'pane-open-close' ? 'open-close' : 'use')
   return verdict === 'ok' ? undefined : verdict
 }
@@ -76,10 +82,15 @@ export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, ac
 const MESSAGES: Record<AskerRefusal, string> = {
   'unknown-type': 'este tetherd não conhece este pedido: nada foi feito. Se o tether foi atualizado, peça à pessoa que reinicie o tetherd',
   'unproven': 'este painel não provou quem é (a chave dele falta ou não confere): nada foi feito. Peça à pessoa que reinicie esta guia e tente de novo',
+  'shell-ended': 'a sessão deste terminal acabou: nada foi feito. Abra um terminal novo e repita o comando',
+  'agent-gone': 'este terminal foi aberto por um agente que não existe mais: nada foi feito. Se você é a pessoa, use um terminal aberto por você',
   'person-only': 'só a pessoa faz isto, porque mexe com o que é de todos: nada foi feito. Peça a ela',
   'not-commanded': 'esta guia não é a sua nem uma que você comanda: nada foi feito. Peça à pessoa que dê a guia a você, ou fale com o agente dela',
   'with-user': 'a guia está com a pessoa agora: nada foi feito. Espere ela devolver a guia a você',
   'off': 'abrir e fechar guias está desligado para você nesta mesa: nada foi feito. Peça à pessoa que ligue',
 }
 
-export function askerRefusalMessage(why: AskerRefusal): string { return MESSAGES[why] }
+/** The refusal in words. In a shell pane that acts as an agent the person may be the one reading: it says where to go. */
+export function askerRefusalMessage(why: AskerRefusal, id: AskerIdentity): string {
+  return MESSAGES[why] + (id.who === 'agent' && id.shell ? '. Este terminal age como um agente; se você é a pessoa, use um terminal aberto por você' : '')
+}

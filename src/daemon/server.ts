@@ -2593,8 +2593,21 @@ class DaemonImpl implements Daemon {
    */
   private identityOf(asker: Asker): AskerIdentity {
     const slot = this.slotMap.get(asker.slotId)
-    if (!slot || this.door.proves?.(asker.slotId, asker.key) !== true) return { who: 'unproven' }
-    return slot.meta.agent === 'shell' ? { who: 'person' } : { who: 'agent', slotId: asker.slotId }
+    if (!slot || this.door.proves?.(asker.slotId, asker.key) !== true) return { who: 'unproven', ...(slot?.meta.agent === 'shell' ? { why: 'shell-ended' as const } : {}) }
+    return this.actorOf(slot)
+  }
+
+  /**
+   * Whose acts are those of a pane that proved itself: an agent's pane is that agent; a shell is the person, unless an agent
+   * created it (whoever types there): then it is that agent, or nobody once its pane is gone.
+   */
+  private actorOf(slot: Slot, depth = 0): AskerIdentity {
+    const { slotId, agent, creator } = slot.meta
+    if (agent !== 'shell') return { who: 'agent', slotId }
+    if (creator?.kind !== 'agent') return { who: 'person' }
+    const parent = creator.slotId && depth < 8 ? this.slotMap.get(creator.slotId) : undefined
+    const by = parent ? this.actorOf(parent, depth + 1) : undefined
+    return by?.who === 'agent' ? { who: 'agent', slotId: by.slotId, shell: slotId } : { who: 'unproven', why: 'agent-gone' }
   }
 
   /** The one guard of what a pane asks through the pipe: a refusal answers `door-denied` to a request and drops a keystroke. Logs the type and the slot alone. */
@@ -2604,7 +2617,7 @@ class DaemonImpl implements Daemon {
     const id = (msg as { id?: unknown }).id
     const answered = typeof id === 'number'
     if (answered || !client.dropLogged) this.log(`slot ${asker.slotId}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
-    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why) })
+    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why, who) })
     else client.dropLogged = true
     return false
   }
@@ -2730,13 +2743,15 @@ class DaemonImpl implements Daemon {
       case 'create': {
         // `desk` (optional): the pane is asked into that desk. The CLI (`tether new`) without it lets the affinity rule choose
         // (the desk of the agent that asks, or the person's screen); any other client without it is exactly as before.
+        // A connection that said its pane creates as who it is; the message's own `slotId` counts only for one that did not.
+        const who = client.asker ? this.identityOf(client.asker) : undefined
         const auto = req.desk === undefined && client.kind === 'cli'
-        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req)) }
+        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req, undefined, who)) }
         if (req.desk !== undefined && (typeof req.desk !== 'string' || !req.desk)) throw new RequestError('bad-request', 'desk inválido')
         if (req.slotId !== undefined && (typeof req.slotId !== 'string' || !req.slotId || (req.key !== undefined && typeof req.key !== 'string'))) throw new RequestError('bad-request', 'identidade inválida')
-        const asker = req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined
-        const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
-        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined)
+        const asker = client.asker ?? (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
+        const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto, who?.who === 'agent' ? who.slotId : undefined) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
+        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who)
         placed?.opened?.()
         if (placed) this.door.noteHabit?.(placed.paneRequest.deskId, { folder: req.cwd, ...(req.profileId ? { profileId: req.profileId } : {}) })
         return { t: 'ok', id, slot: this.stateOf(slot) }
@@ -3053,8 +3068,8 @@ class DaemonImpl implements Daemon {
 
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
-  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
+  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). `who`: the asker's identity, when the connection has one. */
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -3070,7 +3085,7 @@ class DaemonImpl implements Daemon {
       cwd,
       args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : [],
       createdAt: new Date().toISOString(),
-      creator: this.creatorOf(req.slotId, door),
+      creator: this.creatorOf(req.slotId, door, who),
       hadConversation: false,
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name
@@ -3101,16 +3116,18 @@ class DaemonImpl implements Daemon {
 
   /**
    * Who is creating a slot. The agent door (`door.createdBy`) is an agent: its extension, the slot it acted for and that slot's
-   * name. A pipe request is the person (app, portal, CLI) unless it names, as `slotId`, a live agent slot of ours (the CLI run
-   * from an agent's shell): then that agent.
+   * name. A pipe request is who its connection is (`who`); one that did not say is the person (app, portal, an older CLI) unless it
+   * names, as `slotId`, a live agent slot of ours: then that agent.
    */
-  private creatorOf(askerId: unknown, door: SlotCreateInput['meta']): SlotCreator {
+  private creatorOf(askerId: unknown, door: SlotCreateInput['meta'], who?: AskerIdentity): SlotCreator {
     const acting = door?.createdBy
     const id = acting ? acting.slotId : typeof askerId === 'string' ? askerId : undefined
     const asker = id ? this.slotMap.get(id) : undefined
     if (acting) return { kind: 'agent', ext: acting.ext, ...(id ? { slotId: id } : {}), ...(asker?.meta.name ? { name: asker.meta.name } : {}) }
-    if (asker && asker.meta.agent !== 'shell') return { kind: 'agent', ext: 'cli', slotId: asker.meta.slotId, ...(asker.meta.name ? { name: asker.meta.name } : {}) }
-    return { kind: 'person' }
+    const by = who ?? (asker ? this.actorOf(asker) : undefined)
+    if (!by || by.who === 'person') return { kind: 'person' }
+    const agent = by.who === 'agent' ? this.slotMap.get(by.slotId) : undefined
+    return { kind: 'agent', ext: 'cli', ...(agent ? { slotId: agent.meta.slotId, ...(agent.meta.name ? { name: agent.meta.name } : {}) } : {}) }
   }
 
   /** A stop asked by a client or the door: the intent `why` leaves is on disk before the kill (a crash meanwhile keeps it). */

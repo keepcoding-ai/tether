@@ -160,11 +160,12 @@ export class DoorHost implements DoorSeams {
    * Where a pane born through the pipe's `create` goes: `ref` is the desk pointed at; without it, `auto` lets the affinity rule
    * decide (the agent's own, or the person's screen). `asker`: the slot's identity the request came with; it must prove itself
    * (its key). A shell pane is the person's own terminal inside the tether (it carries the same environment): she counts as the person.
+   * `agent`: the agent the asker acts as, when the core already resolved it (a shell an agent created).
    * `opened` runs once the pane is born.
    */
-  deskRequest(ref: string | undefined, asker?: { slotId: string; key?: string }, auto = false): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
+  deskRequest(ref: string | undefined, asker?: { slotId: string; key?: string }, auto = false, agent?: string): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
     if (asker && !this.slotKeys.verify(asker.slotId, asker.key)) throw new DoorError('door-denied', 'a identidade do painel não confere')
-    const agentSlot = asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined
+    const agentSlot = agent ?? (asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined)
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
 

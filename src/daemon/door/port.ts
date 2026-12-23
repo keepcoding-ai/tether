@@ -152,7 +152,7 @@ export interface DoorSeams {
    */
   /** A pane was born in `deskId` (the desk it was asked into): its folder and profile are remembered as that desk's habit and the overall one. */
   noteHabit?(deskId: string, what: { folder?: string; profileId?: string }): void
-  deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
+  deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean, agent?: string): { paneRequest: { deskId: string }; opened?: () => void } | undefined
   /** Resolves once the keys of the panes a previous tetherd launched were read, so `proves` answers for them. */
   keysReady?(): Promise<void>
   /** The key is the one of the slot's current run. Absent: nobody proves anything. */
