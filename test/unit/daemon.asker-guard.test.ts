@@ -533,6 +533,21 @@ describe('the pipe, guarded', () => {
     for (const asker of [{ slotId: '' }, { slotId: 5 }, 'x', { slotId: A, key: 1 }]) await assert.rejects(rig.as(asker as never), (e: unknown) => e instanceof DaemonError && e.code === 'bad-request')
   })
 
+  test('sync now, connect and passphrase from an agent, its shell or its process: refused before anything is written; the person passes', async () => {
+    const mine = (await a.request({ t: 'create', kind: 'shell', cwd: rig.home })).slot!.slotId
+    const config = join(rig.home, 'sync.json')
+    for (const who of [me, rig.identity(mine), { slotId: A }]) {
+      for (const args of [['now'], ['now', '--from-app'], ['connect', 'https://localhost/nada.git'], ['passphrase', 'set', '--stdin']]) {
+        const r = await rig.cli(who, 'sync', ...args)
+        assert.equal(r.code, 1, r.out)
+        assert.match(r.err, /só ela a faz: nada foi feito/, args.join(' '))
+      }
+    }
+    assert.equal(existsSync(config), false)
+    assert.equal((await rig.cli(me, 'sync', 'status')).err.includes('só ela'), false, 'reading it is free')
+    for (const who of [undefined, rig.identity(S)]) assert.match((await rig.cli(who, 'sync', 'now')).err, /não está configurada/)
+  })
+
   test('the CLI in a pane: refused on another, works on its own', async () => {
     for (const args of [['stop', B], ['rm', B, '--yes'], ['rename', B, 'x'], ['open', B], ['profile', 'set', B, '--none', '--now'], ['patrol', '--off', '--force', '--slot', B]]) {
       const r = await rig.cli(me, ...args)

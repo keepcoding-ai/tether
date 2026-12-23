@@ -4,7 +4,9 @@
 //
 // Accepted limit: this separates the agents from each other. It is no fence against a hostile process of the same OS user,
 // which can clear its environment and connect as the person's terminal does. A shell the person created is hers again once she
-// takes the hand (or the agent is paused), with whatever the agent left running in it.
+// takes the hand (or the agent is paused), with whatever the agent left running in it. A program left behind by a pane already
+// forgotten names a slot unknown here when it connects, as a pane of another tether does, and counts as the person's client.
+// An agent run in the person's own terminal by `open --here` was given no key: its slot is unproven, and it only reads.
 import type { ClientMessage } from './protocol.ts'
 
 /**
