@@ -74,6 +74,28 @@ export function keyDaclProblem(sddl: string, owner: string): string | undefined 
   return undefined
 }
 
+/** The groups a file is most often open to, by the name a person knows. */
+const GROUP_NAMES: Record<string, string> = { WD: 'Todos', AU: 'Usuários autenticados', BU: 'Usuários' }
+
+/**
+ * Why a private file cannot be trusted by `user` (a SID), from its owner and DACL (`O:...D:...`), or undefined when it can. The
+ * owner may always rewrite the DACL, so it must be the user, or Administrators: what an elevated process creates belongs to them, as
+ * the first keys did, and only an administrator can give a file to them. No allow entry for anyone but the user, SYSTEM and
+ * Administrators; inherited entries are fine, since what counts here is who reaches the file now. Pure.
+ */
+export function privateFileProblem(sddl: string, user: string): string | undefined {
+  if (!/^S-1-\d+(-\d+)+$/.test(user)) return 'sem o SID do usuário não dá para conferir o arquivo'
+  const m = /^O:(S-1-[\d-]+|[A-Z]{2})(D:.*)$/s.exec(sddl)
+  if (!m) return 'não consegui ler o dono e as permissões do arquivo'
+  // SDDL writes the built-in Administrator (RID 500) as LA, never as its SID.
+  const isUser = (who: string): boolean => who === user || (who === 'LA' && user.endsWith('-500'))
+  const owner = m[1]!
+  if (!isUser(owner) && owner !== 'BA' && owner !== WELL_KNOWN.BA) return `o dono do arquivo é outra conta (${owner})`
+  const others = checkDacl(m[2]!, user).others.filter((who) => !isUser(who) && !KEY_FILE_TRUSTED.has(who))
+  if (others.length > 0) return `o arquivo está aberto a outras contas (${others.map((who) => GROUP_NAMES[who] ?? who).join(', ')})`
+  return undefined
+}
+
 /** Whether the DACL has an unconditional allow entry for `sid`. Pure. */
 function hasAllowFor(sddl: string, sid: string): boolean {
   return parseDacl(sddl)?.aces.some((a) => (a.type === 'A' || a.type === 'OA') && a.who === sid) ?? false
