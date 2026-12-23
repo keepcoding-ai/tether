@@ -93,6 +93,8 @@ export interface IssueHost {
   showAgent?(id: string): void
   /** A passing notice. */
   say(text: string): void
+  /** The pane is never shown (the one held for a menu with no tab): what it would say in its header goes out as a passing notice. */
+  unseen?: boolean
   /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
   workflows?: { open(id: string): void; openAll(): void }
   mountPlan(options: PlanViewOptions): PlanLike
@@ -1404,6 +1406,7 @@ export class IssuePane {
   /** The header's line for what the issue's own acts said (a refusal); undefined takes it away. */
   private paintHeadNote(text: string | undefined): void {
     if (this.disposed) return
+    if (this.host.unseen) { if (text) this.host.say(text); return }
     if (text === undefined) { this.anote.hidden = true; this.anote.replaceChildren(); return }
     const x = make('button', 'is-ne-x', '×')
     x.type = 'button'

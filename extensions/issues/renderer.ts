@@ -49,7 +49,7 @@ import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './r
 import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
-import { cardMenu, issueActs } from './renderer/issue-acts-feed.ts'
+import { cardMenu, issueActs, runInPane } from './renderer/issue-acts-feed.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
 import { ChannelStrips } from './renderer/channel-strip.ts'
 import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
@@ -454,7 +454,7 @@ export function activate(ui: TetherUi): Disposable[] {
   let held: IssuePane | undefined
   const hold = (id: string): IssuePane => {
     held?.dispose()
-    held = new IssuePane(padIssueHost, id)
+    held = new IssuePane({ ...padIssueHost, unseen: true }, id)
     held.init(paneInit(id, false, paneTitle(titledOf(id))))
     return held
   }
@@ -482,16 +482,32 @@ export function activate(ui: TetherUi): Disposable[] {
   /** The issue's own rows with no tab around them: of its tab's pane when there is one, else of the held one. */
   const ownRows = async (id: string): Promise<ActMenuEntry[]> => live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
   const peekIssue = (id: string): string | undefined => { const s = spec(id); return ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params }) }
+  const discussIssue = (id: string, at?: HTMLElement): void => {
+    void onceRead(id, (read) => {
+      if (!read) { host.say('Não consegui ler a issue.'); return }
+      void (live.get(issuePaneId(id)) ?? padPanes.get(id) ?? hold(id)).discuss(undefined, at)
+    })
+  }
+  /** A card's row that draws inside the issue's pane: the pane is brought to her sight, then the row of that pane runs. */
+  const runShown = (id: string, rowId: string): void => {
+    const paneId = issuePaneId(id)
+    void onceRead(id, (read) => runInPane({
+      inFront: () => { const p = ui.panes.find(paneId); return p !== undefined && ui.panes.deskOf(paneId) === ui.desks.activeId() && p.api.isVisible !== false },
+      show: () => { if (!peekIssue(id)) openIssue(id) },
+      // A turn of the loop: the pane just made or lent draws the document before its row runs.
+      read: async () => { await new Promise((resolve) => { setTimeout(resolve, 0) }); return read },
+      pane: () => live.get(paneId),
+      say: (text) => { host.say(text) },
+    }, rowId))
+  }
   /** The acts on one issue for another extension (the boards' card): nothing is read before one of them is asked. */
   const acts = issueActs.publish({
     // Read first: a tab's pane that is still loading has no rows yet.
-    menu: (id) => onceRead(id, async () => cardMenu(await ownRows(id) as ContextMenuRow[], { open: () => { openIssue(id) }, peek: () => { peekIssue(id) }, copy: () => { copy(id, undefined) } })),
-    discuss: (id, at) => {
-      void onceRead(id, (read) => {
-        if (!read) { ui.toast.show({ text: 'Não consegui ler a issue.', ms: 4000 }); return }
-        void (live.get(issuePaneId(id)) ?? padPanes.get(id) ?? hold(id)).discuss(undefined, at)
-      })
-    },
+    menu: (id, at) => onceRead(id, async () => cardMenu(await ownRows(id) as ContextMenuRow[], {
+      title: titledOf(id), open: () => { openIssue(id) }, peek: () => { peekIssue(id) }, copy: () => { copy(id, undefined) },
+      discuss: () => { discussIssue(id, at) }, inPane: (rowId) => { runShown(id, rowId) },
+    })),
+    discuss: discussIssue,
     peek: (id) => { peekIssue(id) },
     copyLink: (id) => { copy(id, undefined) },
   })
