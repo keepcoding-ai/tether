@@ -296,7 +296,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.ok(note!.scrollTop > 0, `scrolled (${note!.scrollTop})`)
     const before = { viewport: note!.viewport, cursor: note!.cursor, selections: note!.selections, scrollTop: note!.scrollTop, text: note!.text, path: note!.path, frame: await page.evaluate(id => window.__tether.frameOf(id), noteId) }
     assert.ok(JSON.stringify(await page.evaluate(() => window.__tether.layout())).includes('"cursorState"'), 'the layout carries the view state')
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await sleep(400)
     await shot(app, 'note-dark')
     await killElectron(app, root)
@@ -318,7 +318,7 @@ test('app note: Monaco tab, autosave, column selection and multi-cursor, palette
     assert.equal(await page.locator('.tether-tab[data-pane-type="note"] .text').innerText(), 'ideias.txt')
 
     // 8. Light screenshot.
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await page.evaluate(id => window.__tether.activate(id), noteId)
     await sleep(400)

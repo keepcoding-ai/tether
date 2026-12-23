@@ -5,11 +5,14 @@
 // matched ranges are highlighted, the key hint sits at the right of each row; the order is VS Code's: the
 // recently used first, then the others by title, under two separators. A modal <dialog>, so the terminals get no key while it is up; the backdrop is
 // clear (the box is a tool over the work, the way VS Code shows it), and the look is the app's dialog language.
+// Both modes also find the settings (palette-settings.ts): under the commands, above the files; choosing one opens its box.
 import type { CommandRegistry } from './commands.ts'
 import { iconByName } from './icons.ts'
 import { FilesFlow, initialInput, MORE_POLL_MS, parsePaletteInput, rankCommands, selectionAfterRedraw, type PaletteMode, type RankedCommand } from './palette-rules.ts'
+import { rankSettings } from './palette-settings.ts'
 import { shortcutOf } from './shortcuts.ts'
-import { rangeRuns } from './word-filter.ts'
+import type { SettingEntry } from '../shared/api.ts'
+import { rangeRuns, type Range } from './word-filter.ts'
 
 const PAGE = 8
 
@@ -65,6 +68,22 @@ export interface PaletteModeProvider {
   open(path: string, side: boolean): Promise<void>
 }
 
+/** Every declared setting, read at each opening, and the box that changes one. */
+export interface PaletteSettings {
+  list(): Promise<SettingEntry[]>
+  edit(entry: SettingEntry): Promise<void>
+}
+
+/** A span with the matched runs in bold. */
+function marked(className: string, text: string, ranges: readonly Range[]): HTMLSpanElement {
+  const span = document.createElement('span'); span.className = className
+  for (const run of rangeRuns(text, ranges)) {
+    if (run.hit) { const b = document.createElement('b'); b.textContent = run.text; span.append(b) }
+    else span.append(document.createTextNode(run.text))
+  }
+  return span
+}
+
 export class CommandPalette {
   private readonly input: HTMLInputElement
   private readonly list: HTMLUListElement
@@ -81,8 +100,12 @@ export class CommandPalette {
   /** The person moved the selection by key since the text last changed. */
   private moved = false
   private readonly files: FilesFlow<PaletteSearch>
+  private readonly settings: PaletteSettings
+  private entries: SettingEntry[] = []
+  private settingsSeq = 0
 
-  constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined = () => undefined) {
+  constructor(dialog: HTMLDialogElement, registry: CommandRegistry, provider: () => PaletteModeProvider | undefined, settings: PaletteSettings) {
+    this.settings = settings
     this.dialog = dialog
     this.registry = registry
     this.provider = provider
@@ -116,6 +139,8 @@ export class CommandPalette {
     this.list.addEventListener('click', ev => {
       const file = (ev.target as HTMLElement).closest<HTMLElement>('li[data-file]')
       if (file) { void this.openFile(file.dataset.file!, ev.ctrlKey || ev.metaKey); return }
+      const setting = (ev.target as HTMLElement).closest<HTMLElement>('li[data-setting]')
+      if (setting) { void this.editSetting(setting.dataset.setting!); return }
       const li = (ev.target as HTMLElement).closest<HTMLElement>('li[data-command]')
       if (li) void this.runId(li.dataset.command!)
     })
@@ -130,23 +155,35 @@ export class CommandPalette {
     return this.dialog.open ? parsePaletteInput(this.input.value).mode : undefined
   }
 
-  /** Opens the box in a mode (or switches the mode of an open box); `query` pre-fills the search ("Tema" for Ctrl+K Ctrl+T). */
-  show(mode: PaletteMode, query = ''): void {
-    this.input.value = initialInput(mode) + query
+  /** Opens the box in a mode (or switches the mode of an open box). */
+  show(mode: PaletteMode): void {
+    this.input.value = initialInput(mode)
     if (!this.dialog.open) this.dialog.showModal()
     if (mode === 'default') { this.provider()?.begin(); delete this.dialog.dataset.mode } // a fresh list, not the last query's
     this.input.focus()
     this.input.setSelectionRange(this.input.value.length, this.input.value.length)
     this.render()
+    void this.loadSettings()
+  }
+
+  /** The settings with their values of now; a query already typed is drawn again with them. */
+  private async loadSettings(): Promise<void> {
+    const seq = ++this.settingsSeq
+    try {
+      const entries = await this.settings.list()
+      if (seq !== this.settingsSeq) return
+      this.entries = entries
+      if (this.dialog.open && parsePaletteInput(this.input.value).query.trim() !== '') this.render()
+    } catch (err) { console.error('palette: the settings could not be read', err) }
   }
 
   hide(): void {
     if (this.dialog.open) this.dialog.close()
   }
 
-  /** The ids on screen, in order (tests): command ids, or file paths in Quick Open. */
+  /** The ids on screen, in order (tests): command ids, file paths in Quick Open, setting keys. */
   shown(): string[] {
-    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.file ?? '')
+    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.file ?? li.dataset.setting ?? '')
   }
 
   private onKey(ev: KeyboardEvent): void {
@@ -167,6 +204,7 @@ export class CommandPalette {
       case 'Enter': ev.preventDefault(); {
         const li = this.list.querySelectorAll<HTMLElement>('li.pal-item')[this.selected]
         if (li?.dataset.file) void this.openFile(li.dataset.file, ev.ctrlKey || ev.metaKey) // Ctrl+Enter: beside
+        else if (li?.dataset.setting) void this.editSetting(li.dataset.setting)
         else if (li?.dataset.command) void this.runId(li.dataset.command)
       } break
       case 'Escape': ev.preventDefault(); ev.stopPropagation(); this.hide(); break
@@ -179,6 +217,32 @@ export class CommandPalette {
     // Closed first: the command may open a dialog of its own, and the focus goes back to where it was.
     this.hide()
     await this.registry.run(id, 'palette')
+  }
+
+  private async editSetting(key: string): Promise<void> {
+    const entry = this.entries.find(e => e.key === key)
+    this.hide()
+    if (entry) await this.settings.edit(entry)
+  }
+
+  /** Appends the settings the query finds, under their separator; returns how many. */
+  private appendSettings(query: string, mode: PaletteMode, idBase: string): number {
+    const rows = rankSettings(this.entries, query, mode)
+    if (rows.length === 0) return 0
+    const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = 'configurações'
+    this.list.append(sep)
+    rows.forEach((r, i) => {
+      const li = document.createElement('li'); li.id = `${idBase}-s${i}`; li.className = 'pal-item'; li.setAttribute('role', 'option')
+      li.dataset.setting = r.entry.key
+      const ic = document.createElement('span'); ic.className = 'pal-icon'; ic.append(iconEl('gear-six'))
+      const text = document.createElement('span'); text.className = 'pal-text'
+      text.append(marked('pal-title', r.entry.schema.title, r.titleRanges))
+      if (r.group) text.append(marked('pal-group', r.group, r.groupRanges))
+      const value = document.createElement('span'); value.className = 'pal-value'; value.textContent = r.value; value.title = r.value
+      li.append(ic, text, value)
+      this.list.append(li)
+    })
+    return rows.length
   }
 
   private async openFile(path: string, side: boolean): Promise<void> {
@@ -194,13 +258,15 @@ export class CommandPalette {
   /** Draws one answer. The same text keeps the person's row (by file) and the scroll; a new text starts at the first row. */
   private drawFiles(s: PaletteSearch, sameText: boolean, part: 'first' | 'more'): void {
     const rows = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')]
-    const prevFile = rows[this.selected]?.dataset.file
+    const idOf = (li: HTMLElement | undefined): string | undefined => li?.dataset.file ?? li?.dataset.setting
+    const prevFile = idOf(rows[this.selected])
     const prevIndex = this.selected
     const scrollTop = this.list.scrollTop
     if (!sameText) this.moved = false
     this.list.replaceChildren()
     this.ranked = []
-    const n = s.render(this.list, `pal-opt-${++this.seq}`)
+    const idBase = `pal-opt-${++this.seq}`
+    const n = this.appendSettings(this.input.value, 'default', idBase) + s.render(this.list, idBase)
     this.dialog.dataset.pending = String(s.pending)
     if (n === 0) {
       this.empty.textContent = s.emptyText()
@@ -209,7 +275,7 @@ export class CommandPalette {
       return
     }
     this.empty.hidden = true
-    const files = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.file ?? '')
+    const files = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => idOf(li) ?? '')
     if (sameText) this.list.scrollTop = scrollTop
     // A selection the person never moved by key must stay visible after the redraw.
     this.select(selectionAfterRedraw({ files, sameText, moved: this.moved, part, prevFile, prevIndex }), !this.moved)
@@ -238,14 +304,19 @@ export class CommandPalette {
     this.list.replaceChildren()
     this.ranked = mode === 'commands' ? rankCommands(this.registry.available(), query, this.registry.recents()) : []
     this.dialog.dataset.mode = mode
-    if (this.ranked.length === 0) {
+    const base = ++this.seq
+    this.appendCommands(base)
+    if (this.ranked.length + this.appendSettings(query, mode, `pal-opt-${base}`) === 0) {
       this.empty.textContent = mode === 'commands' ? `Nenhum comando para “${query}”.` : COMMANDS_HINT
       this.empty.hidden = false
       this.input.removeAttribute('aria-activedescendant')
       return
     }
     this.empty.hidden = true
-    const base = ++this.seq
+    this.select(0, false)
+  }
+
+  private appendCommands(base: number): void {
     const sepBefore = new Map<number, string>()
     const firstRecent = this.ranked.findIndex(r => r.section === 'recent')
     const firstOther = this.ranked.findIndex(r => r.section === 'other')
@@ -266,26 +337,13 @@ export class CommandPalette {
       const ic = document.createElement('span'); ic.className = 'pal-icon'
       if (r.command.icon) ic.append(iconEl(r.command.icon))
       const text = document.createElement('span'); text.className = 'pal-text'
-      const title = document.createElement('span'); title.className = 'pal-title'
-      for (const run of rangeRuns(r.command.title, r.title)) {
-        if (run.hit) { const b = document.createElement('b'); b.textContent = run.text; title.append(b) }
-        else title.append(document.createTextNode(run.text))
-      }
-      text.append(title)
-      if (r.command.group) {
-        const g = document.createElement('span'); g.className = 'pal-group'
-        for (const run of rangeRuns(r.command.group, r.group)) {
-          if (run.hit) { const b = document.createElement('b'); b.textContent = run.text; g.append(b) }
-          else g.append(document.createTextNode(run.text))
-        }
-        text.append(g)
-      }
+      text.append(marked('pal-title', r.command.title, r.title))
+      if (r.command.group) text.append(marked('pal-group', r.command.group, r.group))
       li.append(ic, text)
       const hint = this.registry.hint(r.command)
       if (hint) { const kbd = document.createElement('kbd'); kbd.textContent = hint; li.append(kbd) }
       this.list.append(li)
     })
-    this.select(0, false)
   }
 
   private select(i: number, scroll = true): void {
