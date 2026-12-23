@@ -171,7 +171,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     scene.deliverables({ text: 'planta' })
     scene.ask('Qual?')
     assert.deepEqual(keys(scene.document()), ['needs', 'deliv', 'plan', 'yours'])
-    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregas', 'Plano', 'Suas tarefas'])
+    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
   })
 
   test('the light form brings the same sections without counts, summaries or asides', () => {
