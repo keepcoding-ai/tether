@@ -459,7 +459,7 @@ export function activate(ui: TetherUi): Disposable[] {
     return held
   }
   /** `then`, once the issue was read (`read` is false when it could not be); its document is kept until `then` is through. */
-  const onceRead = async <T>(id: string, then: (read: boolean) => T): Promise<T> => {
+  const onceRead = async <T>(id: string, then: (read: boolean) => T | Promise<T>): Promise<T> => {
     const ref = client.open(id)
     try {
       const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'

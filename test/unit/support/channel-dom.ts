@@ -54,6 +54,7 @@ export class FakeElement extends FakeNode {
   readonly classList
   readonly content = { firstElementChild: undefined as FakeElement | undefined }
   id = ''
+  title = ''
   hidden = false
   disabled = false
   selectionStart = 0
