@@ -4,7 +4,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { errorCode, retryBusy, writeAtomicPatient } from '../exec/atomic-write-async.ts'
-import type { Asset } from './manifest.ts'
+import type { AppLayer, Asset } from './manifest.ts'
 
 export type UpdateResultKind = 'unknown' | 'none' | 'available' | 'required' | 'blocked-current'
 export type UpdateErrorCode = 'network' | 'http' | 'timeout' | 'signature' | 'format' | 'rollback-refused'
@@ -18,6 +18,8 @@ export interface UpdateResult {
   minVersion?: string
   /** The files of `version` the signed manifest lists: apply (apply.ts) picks its zip here. */
   assets?: Asset[]
+  /** The manifest's smaller downloads of `version`. */
+  layers?: { app: AppLayer[] }
 }
 
 export interface UpdateError {
@@ -47,6 +49,8 @@ export interface UpdateApply {
   version: string
   /** Absent in a rollback: its version is already on disk. */
   asset?: Asset
+  /** The app layer of `version` for this install, tried before `asset` (stage.ts). */
+  layer?: AppLayer
   /** The person asked to go back to the previous version. Absent: an update. */
   kind?: 'rollback'
   /** With `waiting`: the names of who is holding it. */

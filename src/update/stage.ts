@@ -1,7 +1,8 @@
 // Turns a manifest's zip asset into <root>/versions/<v>/: free disk, download, unpack into staging/<v>.tmp, check the tree
-// against the zip's own listing, rename. One update at a time (update.lock). Whatever is interrupted is resumed (the .part) or
-// set aside (the .tmp) by the next call; the disk says where things stand, state.json only reports it. current.json is not
-// touched: switching to the version is the apply step.
+// against the zip's own listing, rename. An app layer holds only resources/: the rest of the tree is copied from the version
+// that runs, when its Electron is the one the layer needs; else, or when the layer does not serve, the full zip. One update at
+// a time (update.lock). Whatever is interrupted is resumed (the .part) or set aside (the .tmp) by the next call; the disk
+// says where things stand, state.json only reports it. current.json is not touched: switching to the version is the apply step.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as nodeFs from 'node:fs'
@@ -12,8 +13,10 @@ import { join, parse, relative } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { system32 } from '../core/private-dir-core.ts'
 import { BUSY_CODES, errorCode, removeBusy, writeAtomic } from '../exec/atomic-write-async.ts'
-import { downloadAsset, sizeOf, type DownloadOptions } from './download.ts'
+import { downloadAsset, DownloadError, sizeOf, type DownloadOptions } from './download.ts'
+import { appExe } from './launch-command.ts'
 import { isDir, lockPath, moveAside, partPath, readCurrent, stagingDir, trashDir, unpackDir, versionDir, versionsDir } from './layout.ts'
+import type { AppLayer } from './manifest.ts'
 import { updateUpdateState, type UpdateStaging } from './state.ts'
 
 /** Unpacked bytes per packed byte, rounded up, for the check made before the zip can be read (measured: 2.6). */
@@ -46,6 +49,8 @@ export interface StageOptions extends DownloadOptions {
   extract?: (zip: string, into: string) => Promise<void>
   now?: () => Date
   log?: (message: string) => void
+  /** The smaller download, and the folder of the version whose runtime it goes over. */
+  layer?: { asset: AppLayer; base: string }
 }
 
 // ---- the lock ---------------------------------------------------------------------------------------------------------
@@ -239,7 +244,57 @@ async function record(options: StageOptions, step: UpdateStaging['step'], failur
   }
 }
 
-async function build(options: StageOptions, target: string): Promise<void> {
+// ---- the app layer ----------------------------------------------------------------------------------------------------
+
+/** The Electron of a version folder, from the `version` file its distribution carries; undefined when it cannot be told. */
+export async function runtimeElectron(folder: string): Promise<string | undefined> {
+  try { return (await readFile(join(folder, 'version'), 'utf8')).trim().replace(/^v/, '') || undefined } catch (e) {
+    if (errorCode(e) === 'ENOENT') return undefined
+    throw e
+  }
+}
+
+const RESOURCES = 'resources'
+const isResources = (name: string): boolean => (process.platform === 'win32' ? name.toLowerCase() : name) === RESOURCES
+
+/** What is in `base` apart from resources/, and its bytes. */
+async function runtimeOf(base: string): Promise<{ names: string[]; bytes: number }> {
+  const fs = diskFs()
+  const size = async (path: string): Promise<number> => {
+    const s = await fs.promises.stat(path)
+    if (!s.isDirectory()) return s.size
+    let total = 0
+    for (const name of await fs.promises.readdir(path)) total += await size(join(path, name))
+    return total
+  }
+  const names = (await fs.promises.readdir(base)).filter(name => !isResources(name))
+  let bytes = 0
+  for (const name of names) bytes += await size(join(base, name))
+  return { names, bytes }
+}
+
+/** A layer brings resources/ and nothing else, so it never replaces a file of the runtime it goes over. */
+function checkLayer(entries: ZipEntry[]): void {
+  const stray = entries.find(e => !e.name.startsWith(`${RESOURCES}/`))
+  if (stray) throw unpackFailed(`o pacote do app traz um arquivo fora de resources: ${stray.name}`)
+  if (!entries.some(e => e.name === `${RESOURCES}/app.asar`)) throw unpackFailed('o pacote do app não traz resources/app.asar')
+}
+
+/** The files of `base` around the unpacked resources/. */
+async function addRuntime(base: string, names: string[], into: string): Promise<void> {
+  const fs = diskFs()
+  try {
+    for (const name of names) await fs.promises.cp(join(base, name), join(into, name), { recursive: true })
+    await fs.promises.access(join(into, appExe()))
+  } catch (e) {
+    throw unpackFailed(`não consegui copiar o programa da versão atual: ${(e as Error).message}`)
+  }
+}
+
+// ---- building a version -----------------------------------------------------------------------------------------------
+
+/** versions/<v>/ from `options.asset`: the whole tree, or, with `base`, its resources/ over the runtime of `base`. */
+async function build(options: StageOptions, target: string, base?: string): Promise<void> {
   const { root, version, asset, extract = extractZip, log = () => {} } = options
   const missing = Math.max(0, asset.size - (await sizeOf(partPath(root, version)) ?? 0))
   await needSpace(options, missing + asset.size * UNPACK_FACTOR + DISK_MARGIN)
@@ -247,7 +302,9 @@ async function build(options: StageOptions, target: string): Promise<void> {
   const zip = await downloadAsset(options)
   await record(options, 'unpacking')
   const entries = await zipEntries(zip)
-  await needSpace(options, entries.reduce((sum, e) => sum + e.size, 0) + DISK_MARGIN)
+  if (base !== undefined) checkLayer(entries)
+  const runtime = base === undefined ? undefined : await runtimeOf(base)
+  await needSpace(options, entries.reduce((sum, e) => sum + e.size, 0) + (runtime?.bytes ?? 0) + DISK_MARGIN)
   const tmp = unpackDir(root, version)
   try { await mkdir(tmp) } catch (e) {
     if (errorCode(e) === 'EEXIST') throw unpackFailed('uma descompactação anterior ainda segura a pasta; tente de novo em instantes')
@@ -257,11 +314,34 @@ async function build(options: StageOptions, target: string): Promise<void> {
     await extract(zip, tmp)
     await record(options, 'verifying')
     await verifyTree(tmp, entries)
+    if (base !== undefined && runtime) await addRuntime(base, runtime.names, tmp)
     await mkdir(versionsDir(root), { recursive: true })
     await renameFolder(tmp, target)
   } catch (e) {
     await moveAside(root, tmp).catch(aside => log(`atualizações: não consegui separar ${tmp}: ${(aside as Error).message}`))
     throw e instanceof StageError ? e : unpackFailed((e as Error).message)
+  }
+}
+
+/** True when the version was built from the app layer. False: the full zip is the way. */
+async function buildFromLayer(options: StageOptions, target: string): Promise<boolean> {
+  const { root, version, layer, log = () => {} } = options
+  if (!layer) return false
+  const electron = await runtimeElectron(layer.base)
+  if (electron !== layer.asset.electron) {
+    log(`atualizações: a ${version} pede o Electron ${layer.asset.electron} e aqui roda o ${electron ?? 'desconhecido'}: baixando o pacote inteiro`)
+    return false
+  }
+  try {
+    await build({ ...options, asset: layer.asset }, target, layer.base)
+    return true
+  } catch (e) {
+    // What is wrong with the layer itself; the network, the disk space and the lock would stop the full zip too.
+    const bad = (e instanceof DownloadError && (e.code === 'hash' || e.code === 'http')) || (e instanceof StageError && e.code === 'unpack')
+    if (!bad) throw e
+    log(`atualizações: o pacote do app da ${version} não serviu (${(e as Error).message}): baixando o pacote inteiro`)
+    await moveAside(root, partPath(root, version))
+    return false
   }
 }
 
@@ -276,7 +356,7 @@ export async function stageUpdate(options: StageOptions): Promise<string> {
   try {
     await sweep(root, version, log)
     if ((await readCurrent(root))?.bad.includes(version)) throw new StageError('bad', `a versão ${version} já falhou nesta máquina`)
-    if (!(await isDir(target))) await build(options, target)
+    if (!(await isDir(target)) && !(await buildFromLayer(options, target))) await build(options, target)
     await record(options, 'ready')
     return target
   } catch (e) {
