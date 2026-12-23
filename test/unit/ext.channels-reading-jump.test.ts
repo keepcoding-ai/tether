@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isMine, jumpBehavior, unreadBadge } from '../../extensions/channels/renderer/reading-rules.ts'
-import { BOTTOM_SLACK_PX, isNearBottom } from '../../extensions/channels/renderer/view-model.ts'
+import { BOTTOM_SLACK_PX, isNearBottom, stickAfterScroll } from '../../extensions/channels/renderer/view-model.ts'
 
 test('the number on the jump button is the count up to 99 and "99+" from a hundred', () => {
   assert.equal(unreadBadge(1), '1')
@@ -30,4 +30,12 @@ test('a speech of the person or the moderator is hers', () => {
   assert.equal(isMine({ from: { ...at, id: 'user' } } as never), true)
   assert.equal(isMine({ from: { ...at, role: 'moderator' } } as never), true)
   assert.equal(isMine({ from: { ...at, role: 'member' } } as never), false)
+})
+
+test('a scroll seen before the resize was handled does not turn stick off; a scroll by the person does', () => {
+  assert.equal(stickAfterScroll(true, 500, 500, 200, 1000), true, 'a card took 300px: not a scroll')
+  assert.equal(stickAfterScroll(false, 500, 100, 200, 1000), false, 'reading above stays reading above')
+  assert.equal(stickAfterScroll(true, 200, 500, 200, 1000), false, 'same height, 300px from the end: she scrolled')
+  assert.equal(stickAfterScroll(false, 500, 500, 500, 1000), true, 'back at the end')
+  assert.equal(stickAfterScroll(true, undefined, 100, 500, 1000), false, 'no height seen yet: the position decides')
 })
