@@ -14,7 +14,7 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { buildPlan, buildWho, cardView, titleButton, type CardView } from './card.ts'
+import { buildPlan, buildWho, cardView, openTip, titleButton, type CardView } from './card.ts'
 import { createDoneBox } from './done-box.ts'
 import type { ClosedView } from '../closed-rules.ts'
 import type { OwnerLinks } from './agent-piece.ts'
@@ -34,8 +34,8 @@ export interface RowView extends CardView {
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>): RowView {
-  return { ...cardView(s, now, links), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): RowView {
+  return { ...cardView(s, now, links, peeks), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
@@ -68,6 +68,8 @@ export interface ListInput {
   empty: string
   /** The name of a desk, by id (the app's; the id itself when the desk is gone). */
   deskName: (id: string) => string
+  /** Alt+click peeks a row (the issues' acts are on). */
+  peeks?: boolean
 }
 
 /** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
@@ -84,14 +86,8 @@ export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   const grip = el('span', 'bd-gr')
   grip.dataset.act = 'grip'
   grip.title = 'Arrastar (ou Alt+↑ e Alt+↓)'
-  const rm = el('button', 'bd-rm')
-  rm.type = 'button'
-  rm.dataset.act = 'rmenu'
-  rm.title = 'Mais ações (M)'
-  rm.setAttribute('aria-label', 'Mais ações da issue')
-  rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
-  const b = titleButton('bd-lt', v)
+  const b = titleButton('bd-lt', v, openTip(v.peeks))
   t.append(b)
   const m = el('span', 'bd-l-m')
   m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
@@ -158,7 +154,7 @@ export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   ck.title = 'Escolher (Espaço). Shift: do último até aqui'
   ck.setAttribute('aria-label', 'Escolher esta issue')
   ck.append(icon('check'))
-  row.append(grip, ck, t, m, p, y, o, g, d, w, rm)
+  row.append(grip, ck, t, m, p, y, o, g, d, w)
   return row
 }
 
@@ -410,7 +406,7 @@ export class ListView {
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const gap = gapOf(g.key, inp.grouping)
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks))
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks, inp.peeks))
       const made = reconcile(ge.rows, views, (v) => v.id, rowSig, (v) => buildRow(v, inp.agentLinks))
       this.built += made.length
       if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)

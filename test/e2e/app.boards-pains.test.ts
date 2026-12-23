@@ -172,11 +172,11 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await changed('Alt+arrows and their undo', [])
     // the row menu: put first, put last
     await pane.locator(`.bd-lr[data-key="${own0[6]}"]`).hover()
-    await pane.locator(`.bd-lr[data-key="${own0[6]}"] .bd-rm`).click()
+    await pane.locator(`.bd-lr[data-key="${own0[6]}"] .bd-qa [data-qa="more"]`).click()
     await page.locator('#ctx-menu li[data-row-id="boards.put-last"]').click()
     await waitOrder(move(own0, 6, 11))
     await pane.locator(`.bd-lr[data-key="${own0[8]}"]`).hover()
-    await pane.locator(`.bd-lr[data-key="${own0[8]}"] .bd-rm`).click()
+    await pane.locator(`.bd-lr[data-key="${own0[8]}"] .bd-qa [data-qa="more"]`).click()
     await page.locator('#ctx-menu li[data-row-id="boards.put-first"]').click()
     const afterLast = move(own0, 6, 11)
     await waitOrder(move(afterLast, afterLast.indexOf(own0[8]!), 0))

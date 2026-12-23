@@ -215,7 +215,11 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lh svg.ph { width: 10px; height: 10px; }
 .bd-lbody { scrollbar-gutter: stable; padding: 0; }
 .bd-lr { position: relative; min-height: 34px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); cursor: pointer; }
-.bd-lr:hover, .bd-lr:focus-within { background: var(--bg-2); }
+.bd-lr:hover, .bd-lr:focus-within, .bd-lr.lit { background: var(--bg-2); }
+/* the card's strip (card-acts.ts), over the hour at the row's end; z 1 keeps it under the sticky head of a group */
+.bd-lr, .bd-pr { --qa-bg: var(--bg-2); }
+.bd-lr .bd-qa.float { top: 50%; margin-top: -11px; right: 4px; z-index: 1; }
+.bd-pr .bd-qa.float { top: 4px; right: 6px; }
 .bd-lr > *, .bd-lh > * { min-width: 0; }
 .bd-lr .bd-lt, .bd-pr .bd-lt { position: static; display: block; max-width: 100%; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bd-lr .bd-lt::after, .bd-pr .bd-lt::after { content: ""; position: absolute; inset: 0; }
@@ -243,6 +247,8 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
   .bd-lr { --lc: auto auto minmax(0, 1fr) auto; grid-template-areas: "t t t y" "m o p w"; min-height: 48px; padding: 7px 12px; gap: 3px 12px; }
   .bd-lr > .bd-l-t { grid-area: t; } .bd-lr > .bd-l-m { grid-area: m; } .bd-lr > .bd-l-o { grid-area: o; } .bd-lr > .bd-l-w { grid-area: w; } .bd-lr > .bd-l-y { grid-area: y; justify-self: end; } .bd-lr > .bd-l-p { grid-area: p; }
   .bd-l-y .bd-cn { display: none; }
+  .bd-lr .bd-qa.float { top: auto; bottom: 4px; margin: 0; }
+  .bd-lr.bd-asked .bd-qa.float { top: 4px; bottom: auto; }
 }
 .bd-panel { overflow-y: auto; padding: 0 0 22px; }
 .bd-pns { display: flex; border-bottom: 1px solid var(--border); }
@@ -262,7 +268,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-ps h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; padding: 0 8px; font-size: 13px; font-weight: 650; }
 .bd-ps .bd-kz { padding: 4px 8px; }
 .bd-pr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
-.bd-pr:hover, .bd-pr:focus-within { background: var(--bg-2); }
+.bd-pr:hover, .bd-pr:focus-within, .bd-pr.lit { background: var(--bg-2); }
 .bd-pr-t { display: flex; align-items: center; min-width: 0; }
 .bd-pr time { font-size: 11.5px; color: var(--fg-dim); line-height: 19px; }
 .bd-pr-x { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-dim); }
@@ -275,17 +281,14 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 @container bd (max-width: 560px) { .bd-pns { flex-wrap: wrap; } .bd-pn { flex: 1 1 33%; padding: 9px 12px 8px; } .bd-pn b { font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .bd-gb > svg.ph { transition: none; } }
 
-/* The board's own order (slice Q5): grip and row menu show on hover and focus only; the drop line and the quiet line. */
+/* The board's own order (slice Q5): the grip shows on hover and focus only; the drop line and the quiet line. */
 .bd-lbody { position: relative; }
 .bd-lr .bd-gr { position: absolute; left: 3px; top: 50%; z-index: 1; width: 10px; height: 18px; margin-top: -9px; border-radius: 3px; cursor: grab; opacity: 0; touch-action: none;
   background: radial-gradient(circle, var(--fg-dim) 1.1px, transparent 1.4px) 0 0 / 5px 6px; }
-.bd-lr .bd-rm { position: absolute; right: 1px; top: 50%; z-index: 1; display: grid; place-items: center; width: 16px; height: 22px; margin-top: -11px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; opacity: 0; }
-.bd-rm svg.ph { width: 12px; height: 12px; }
-.bd-lr:hover .bd-gr, .bd-lr:focus-within .bd-gr, .bd-lr:hover .bd-rm, .bd-lr:focus-within .bd-rm { opacity: 1; }
-.bd-lr .bd-rm:hover { background: var(--bg-hover); color: var(--fg); }
+.bd-lr:hover .bd-gr, .bd-lr:focus-within .bd-gr { opacity: 1; }
 .bd-sorted .bd-gr { display: none; }
 .bd-dragging, .bd-dragging * { cursor: grabbing; user-select: none; }
-.bd-dragging .bd-lr:hover .bd-rm { opacity: 0; }
+.bd-dragging .bd-qa.float { display: none; }
 .bd-nodrop, .bd-nodrop * { cursor: not-allowed; }
 .bd-lr.held { opacity: .45; }
 .bd-dl { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--accent); pointer-events: none; z-index: 2; }
@@ -299,7 +302,8 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-lq .bd-lnk:hover, .bd-pane .bd-ln .bd-lnk:hover { text-decoration: underline; }
 /* One by one: the panel under the row being answered. It lives inside its row, on a line of its own. */
 .bd-lr.bd-asked, .bd-lr.bd-asked:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); cursor: default; }
-.bd-lr.bd-asked .bd-gr, .bd-lr.bd-asked .bd-rm { top: 17px; }
+/* an open answer makes the row tall: grip and strip stay on its first line */
+.bd-lr.bd-asked .bd-gr, .bd-lr.bd-asked .bd-qa.float { top: 17px; }
 .bd-ra { grid-column: 1 / -1; grid-area: auto; position: relative; z-index: 2; display: grid; gap: 6px; padding: 2px 0 10px 22px; font-size: 12.5px; line-height: 1.45; cursor: default; }
 .bd-ra > * { max-width: 640px; min-width: 0; }
 .bd-ra p { margin: 0; overflow-wrap: anywhere; }

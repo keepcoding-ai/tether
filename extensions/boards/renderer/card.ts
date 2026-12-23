@@ -87,6 +87,7 @@ export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get'
 const OPEN_TIP = 'Clique: abrir a issue'
 /** The card peeks too (card-acts.ts), while the issues' acts are on. */
 const PEEK_TIP = `${OPEN_TIP}\nAlt+clique: espiar`
+export const openTip = (peeks: boolean): string => (peeks ? PEEK_TIP : OPEN_TIP)
 
 /**
  * The button that opens an issue: the number first (grey, never cut), a space, the title. One inline run, so the clamp and the
@@ -138,7 +139,7 @@ export function buildCard(v: CardView, links?: OwnerLinks): HTMLElement {
   const card = el('article', 'bd-card')
   card.dataset.open = v.id
   const h = el('h4')
-  const t = titleButton('bd-t', v, v.peeks ? PEEK_TIP : OPEN_TIP)
+  const t = titleButton('bd-t', v, openTip(v.peeks))
   h.append(t)
   card.append(h)
   if (v.waits) {

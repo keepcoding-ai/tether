@@ -15,7 +15,7 @@ import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
-import { CardActs } from './card-acts.ts'
+import { CardActs, type OwnRows } from './card-acts.ts'
 import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, LookKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
@@ -41,7 +41,7 @@ import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
 import { grouped } from './menu-groups.ts'
-import { rowMenuRows } from './menu-rows.ts'
+import { ownRows, rowMenuRows, type RowMenuActs, type RowMenuView } from './menu-rows.ts'
 import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
@@ -295,6 +295,7 @@ export class BoardPane {
       root: this.body, acts: host.issueActs, menu: (x, y, rows, opener) => { host.menu(x, y, rows, opener) },
       open: (id) => { host.follow(id) }, copy: (id) => { host.copyIssue(id) }, say: (t) => { host.say(t) },
       visible: () => !this.disposed && this.feed.visible, busy: () => this.pick !== undefined || this.sure !== undefined || this.renaming !== undefined,
+      own: (id, row) => this.rowOwn(id, row),
     })
     const bar = host.bar({
       // The bar's ⋯ reads the tab's menu (tabRows) for these same rows, already in the core's groups: the own rows would come first and
@@ -771,6 +772,11 @@ export class BoardPane {
   private items(): Summary[] { return this.feed.data.shownAll(this.word, this.host.now()) }
 
   private paintList(): void {
+    this.cardActs.keep(() => { this.drawList() })
+    this.takeAltFocus() // after: a focus taken during the repaint would not bring the strip along
+  }
+
+  private drawList(): void {
     if (!this.listV) {
       this.listV = new ListView()
       this.listV.onDrop = (id, group, to) => { const lv = this.listV; this.moveRows(lv ? togetherOf(lv.scopeOf(group), this.chosen, id) : [id], to, group, undefined, id) }
@@ -789,6 +795,7 @@ export class BoardPane {
       items, closed, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
       ...(this.links ? { agentLinks: this.links } : {}),
+      peeks: this.host.issueActs?.active === true,
       empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -798,7 +805,6 @@ export class BoardPane {
     this.paintLine()
     this.paintFoot()
     this.paintAsk()
-    this.takeAltFocus()
     this.drawnLay = this.layKey()
   }
 
@@ -1152,26 +1158,34 @@ export class BoardPane {
     lv.scrollToRow(id, at.group)
   }
 
-  private openRowMenu(row: HTMLElement, a: HTMLElement, e: MouseEvent | undefined): void {
+  /**
+   * What a row of the list adds to the issue's menu (card-acts.ts). `whole`: today's menu instead, with several chosen (it acts
+   * on all of them, the issue's on one) or with the issues' acts off. A card and a line of the panel add nothing.
+   */
+  private rowOwn(id: string, row: HTMLElement): OwnRows | undefined {
     const lv = this.listV
-    const id = row.dataset.key
-    if (!lv || !id) return
+    if (!lv || !row.classList.contains('bd-lr')) return undefined
+    // The menu takes over from the chooser, which would else count as the board being busy.
+    if (this.pick) this.closePick(false)
     const gk = lv.groupOfRow(row)
     const scope = lv.scopeOf(gk)
     const waits = this.shownById.get(id)
     const batch = this.chosen.has(id)
     const together = batch ? [...this.chosen] : [id]
-    const rows = rowMenuRows({
+    const view: RowMenuView = {
       ...(waits && waitsForYou(waits) ? { waits: { questions: waits.questions } } : {}),
       sorted: !!lv.sorted(), canTop: !!stepOf(scope, id, 'top'), canEnd: !!stepOf(scope, id, 'end'),
       batch, n: batch ? this.chosen.size : 1, canSuspend: this.summariesOf(together).some(canSuspend),
-    }, {
+    }
+    const acts: RowMenuActs = {
       answer: () => { this.flow.openSingle(id) }, keepSort: () => { this.keepSort() }, backOwn: () => { lv.setSort(undefined); this.paintList() },
       putFirst: () => { this.moveRows([id], { top: true }, gk) }, putLast: () => { this.moveRows([id], { end: true }, gk) },
-      choose: () => { this.chooseRow(id, false) }, pick: (kind) => { this.openPickFor(kind, id, a) }, suspend: () => { this.askSuspend(together) },
-    })
-    const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
-    this.host.menu(at.x, at.y, rows, a)
+      choose: () => { this.chooseRow(id, false) }, suspend: () => { this.askSuspend(together) },
+      // The chooser hangs from the title: always on screen, which the narrow list's tags and desk cells are not.
+      pick: (kind) => { const r = lv.rowEl(id, gk) ?? row; this.openPickFor(kind, id, r.querySelector<HTMLElement>('.bd-lt') ?? r) },
+    }
+    const whole = !this.host.issueActs?.active || view.n > 1
+    return { whole, rows: whole ? rowMenuRows(view, acts) : ownRows(view, acts) }
   }
 
   private openLineMore(a: HTMLElement, e: MouseEvent): void {
@@ -1205,7 +1219,8 @@ export class BoardPane {
     }
     const row = typing ? null : t.closest<HTMLElement>('.bd-lr')
     if (!row || !lv.element.contains(row) || !row.dataset.key) return false
-    if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !(t.closest('.bd-ra'))) {
+    // On a button of the strip (or of the open answer) Space presses the button.
+    if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !t.closest('.bd-qa, .bd-ra')) {
       e.preventDefault(); e.stopPropagation()
       this.chooseRow(row.dataset.key, e.shiftKey)
       return true
@@ -1231,11 +1246,6 @@ export class BoardPane {
       if (!s || !waitsForYou(s)) return false
       e.preventDefault()
       this.flow.openSingle(row.dataset.key)
-      return true
-    }
-    if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      e.preventDefault()
-      this.openRowMenu(row, row.querySelector<HTMLElement>('.bd-rm') ?? row, undefined)
       return true
     }
     return false
@@ -1568,12 +1578,14 @@ export class BoardPane {
 
   private panelNow(): ReturnType<typeof panelOf> { return panelOf(this.items(), this.feed.data.stages, this.host.now()) }
 
-  private paintPanel(): void {
+  private paintPanel(): void { this.cardActs.keep(() => { this.drawPanel() }) }
+
+  private drawPanel(): void {
     if (!this.panelV) { this.panelV = new PanelView(); this.body.append(this.panelV.element) }
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.links)
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.links, this.host.issueActs?.active === true)
     this.drawnLay = this.layKey()
   }
 
@@ -1940,7 +1952,6 @@ export class BoardPane {
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
       case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
       case 'grip': break
-      case 'rmenu': { const row = a.closest<HTMLElement>('.bd-lr'); if (row) this.openRowMenu(row, a, e); break }
       case 'lback': if (this.listV) { this.listV.setSort(undefined); this.paintList() } break
       case 'lnew': this.goNew(); break
       case 'lqmore': this.openLineMore(a, e); break

@@ -9,7 +9,7 @@ import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
-import { buildPlan, buildWho, cardPlan, titleButton, whenWord, type CardPlan } from './card.ts'
+import { buildPlan, buildWho, cardPlan, openTip, titleButton, whenWord, type CardPlan } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -22,7 +22,7 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; plan: CardPlan }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; plan: CardPlan; peeks: boolean }
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -36,10 +36,10 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
   return out
 }
 
-function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
+function lineOf(sec: SectionKey, s: Summary, now: number, peeks: boolean): LineView {
   const w = whenWord(s.updated, now)
   const plan = cardPlan(s)
-  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title, plan }
+  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title, plan, peeks }
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
@@ -58,7 +58,7 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
 const buildLine = (v: LineView): HTMLElement => {
   const row = el('div', 'bd-pr')
   row.dataset.open = v.id
-  const t = titleButton('bd-lt', v)
+  const t = titleButton('bd-lt', v, openTip(v.peeks))
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   const x = el('span', 'bd-pr-x')
@@ -129,7 +129,7 @@ export class PanelView {
 
   more(section: string): void { this.caps.set(section, (this.caps.get(section) ?? PANEL_FIRST) + MORE_STEP) }
 
-  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number, links?: OwnerLinks): void {
+  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number, links?: OwnerLinks, peeks = false): void {
     const nums = numbersOf(p, stages, totals)
     this.built += reconcile(this.nums, nums, (n) => n.key, (n) => `${n.n}|${n.label}`, (n) => {
       const b = el('button', `bd-pn ${n.cls}`)
@@ -154,7 +154,7 @@ export class PanelView {
       const ui = this.secs.get(s.key)!
       const all = lists[s.key]
       const cap = this.caps.get(s.key) ?? PANEL_FIRST
-      const views = all.slice(0, cap).map((x) => lineOf(s.key, x, now))
+      const views = all.slice(0, cap).map((x) => lineOf(s.key, x, now, peeks))
       this.built += reconcile(ui.rows, views, (v) => v.id, (v) => JSON.stringify(v), buildLine).length
       const c = all.length > 0 ? String(all.length) : ''
       if (ui.count.textContent !== c) ui.count.textContent = c

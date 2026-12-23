@@ -310,11 +310,18 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await page.keyboard.press('o')
     await until((s) => s.many.pick?.kind === 'owner')
     await page.keyboard.press('Escape')
+    // With several chosen the row's menu is the batch one; with one, the issue's (its tags are the issue's own).
+    await title(7).focus()
+    await page.keyboard.press(' ')
+    await title(8).focus()
+    await page.keyboard.press(' ')
     await row(7).hover()
-    await row(7).locator('.bd-rm').click()
+    await row(7).locator('.bd-qa [data-qa="more"]').click()
     await page.locator('#ctx-menu li[data-row-id="boards.tags"]').click()
     await until((s) => s.many.pick?.kind === 'tag')
     await page.keyboard.press('Escape')
+    await until((s) => s.many.pick === undefined)
+    await page.keyboard.press('Escape') // lets the choice go
     assert.equal((await stats()).acts, acts7, 'opening and closing the chooser sends nothing')
 
     // ---- 8. tidy up ----

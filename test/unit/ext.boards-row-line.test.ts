@@ -29,7 +29,7 @@ const planOf = (node: FakeElement): string => {
 describe('the plan on a row', () => {
   test('its own column, with no order of its own, between the moment and "agora"', () => {
     assert.equal(COLUMNS.map((c) => c.label).join(), 'issue,momento,plano,agora,dono,etiquetas,mesa,mexida')
-    assert.equal(row(sum(1)).querySelector('.bd-l-m')!.parentElement!.children.map((c) => c.className.split(' ')[0]).join(), 'bd-gr,bd-ck,bd-l-t,bd-l-m,bd-l-p,bd-l-y,bd-l-o,bd-l-g,bd-l-d,bd-l-w,bd-rm')
+    assert.equal(row(sum(1)).querySelector('.bd-l-m')!.parentElement!.children.map((c) => c.className.split(' ')[0]).join(), 'bd-gr,bd-ck,bd-l-t,bd-l-m,bd-l-p,bd-l-y,bd-l-o,bd-l-g,bd-l-d,bd-l-w')
   })
   test('milestones get the bar, tasks only the number, no plan leaves the cell empty', () => {
     assert.equal(planOf(row(sum(1, { milestones }))), '3 de 7 marcos feitos, 2 travados|3/7|1')
