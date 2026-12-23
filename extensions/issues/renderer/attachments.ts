@@ -236,7 +236,7 @@ export class AttachSection {
 
   /** One row: the icon of its kind, the name (the button of the gestures), its short mark, who put it and when, and the strip. */
   private row(l: ReturnType<typeof attachLine>, a: IssueAttachment): { el: HTMLElement; strip: HTMLElement } {
-    const el = make('div', 'is-at')
+    const el = make('div', l.mark ? 'is-at has-m' : 'is-at')
     el.dataset.name = l.name
     const ico = icon(fileIcon(l.name) as IconName, 'is-at-i')
     const name = make('button', 'is-at-n', l.name)

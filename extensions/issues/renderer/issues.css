@@ -635,6 +635,15 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-pane .is-at-n { flex: 1 1 0; padding: 2px 0; line-height: 18px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
   .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 22px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
+/* A row with a mark has one more thing on its line: it wraps the same way from 459px down, so the name is whole. */
+@container attach (max-width: 459px) {
+  .is-at.has-m { flex-wrap: wrap; row-gap: 0; align-items: flex-start; }
+  .is-at.has-m > svg.is-at-i { margin-top: 4px; }
+  .is-at.has-m > .is-ring { margin-top: 7px; }
+  .is-at.has-m > .is-at-by { min-height: 22px; }
+  .is-at.has-m > .is-at-n { flex: 1 1 0; padding: 2px 0; line-height: 18px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .is-at.has-m > .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 22px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+}
 @container attach (max-width: 299px) { .is-at-t { display: none; } }
 /* Fixed widths: icon 14, gaps 8, name 8ch (~58), padding 18, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
    Icon + name = 98; + avatar = 128; + strip = 216. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */

@@ -61,6 +61,17 @@ describe('attachment row on a narrow section', () => {
     assert.ok(time > 280, 'at 280 px the time is hidden')
   })
 
+  test('a row with a mark sends it to the line below from 459px down, the name whole; a row without one does not change there', () => {
+    const block = /@container attach \(max-width: 459px\) \{\r?\n([\s\S]*?)\r?\n\}/.exec(css)
+    assert.ok(block, 'the block at 459px')
+    const body = block[1]!
+    for (const line of body.split(/\r?\n/)) assert.match(line, /^\s*\.is-at\.has-m\b/, line)
+    assert.match(body, /\.is-at\.has-m \{ flex-wrap: wrap;/)
+    assert.match(body, /\.is-at\.has-m > \.is-at-n \{[^}]*white-space: normal; overflow-wrap: anywhere;/)
+    assert.match(body, /\.is-at\.has-m > \.is-at-m \{ order: 1; flex: 0 0 100%;/)
+    assert.doesNotMatch(body, /display: none/)
+  })
+
   test('the name is in the text colour, underlined only on hover', () => {
     const n = rule('.is-pane .is-at-n')
     assert.equal(decl(n, 'color'), 'var(--fg)')

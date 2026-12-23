@@ -346,6 +346,8 @@ describe('the mark and the block of an attachment on its row', () => {
     const row = (n: string): FNode => t.el.querySelectorAll('.is-at').find((r) => r.dataset.name === n)!
     assert.deepEqual(row('a.md').children.slice(1, 3).map((c) => c.className), ['is-at-n', 'is-at-m'])
     assert.equal(row('a.md').querySelector('.is-at-m')!.textContent, 'pronto')
+    // The row says it carries a mark: issues.css wraps it earlier than the others.
+    assert.deepEqual(['a.md', 'c.md'].map((n) => row(n).classList.contains('has-m')), [true, false])
     assert.equal(row('b.md').querySelector('.is-at-m')!.textContent, '<b>x</b>')
     assert.equal(row('b.md').querySelector('.is-at-m')!.children.length, 0)
     assert.equal(row('c.md').querySelectorAll('.is-at-m').length, 0)
