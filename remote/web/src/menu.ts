@@ -6,6 +6,7 @@
 // Every text goes in as a text node.
 import type { ContextMenuEntry, ContextMenuHeading, ContextMenuItem } from '../../../app/renderer/ext-api.ts'
 import { icon, ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
+import type { HueName } from '../../../app/shared/palette.ts'
 import { el, emblemBadge } from './ui-lite.ts'
 
 /** What only the web's rows draw: the colours a pane wears, and a label's own chip. */
@@ -75,7 +76,7 @@ export function createMenu(deps: WebMenuDeps): WebMenu {
       if (r.checked) mark.append(icon('check'))
       else if ((ICON_NAMES as readonly string[]).includes(r.icon)) mark.append(icon(r.icon as IconName))
       b.append(mark)
-      if (r.tag) b.append(emblemBadge(r.tag))
+      if (r.tag) b.append(emblemBadge({ ...r.tag, color: r.tag.color as HueName }))
       b.append(el('span', 'rr-mi-l', r.label))
       if (r.dots?.length) {
         const dots = el('span', 'rr-mi-dots')

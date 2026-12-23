@@ -452,6 +452,8 @@ button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset
 .rr-ask-icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
 .rr-ask-icon { display: grid; place-items: center; min-height: 44px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
 .rr-ask-icon[aria-checked="true"] { border-color: var(--accent); background: var(--bg-hover); }
+.rr-ask-icon .emb-chip { width: 26px; height: 26px; box-shadow: none; }
+.rr-ask-icon .emb-chip svg { width: 20px; height: 20px; }
 .rr-menu .rr-mi-k { flex: none; font-size: .85em; color: color-mix(in srgb, var(--fg) 65%, transparent); }
 .rr-menu .rr-mh { padding: 6px 10px 2px; font-size: .82em; font-weight: 600; color: color-mix(in srgb, var(--fg) 70%, transparent); }
 .rr-menu .rr-msep { height: 1px; margin: 4px 6px; background: var(--border); }
