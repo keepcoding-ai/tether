@@ -97,7 +97,8 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
       if (state?.confirmed === at.version) {
         if (!said) deps.changed?.()
         said = true
-        if (await cleanUp(at.root, at.version)) return
+        // At a normal start the version is confirmed before tetherd answers: with no list of panes, nothing would be removed.
+        if (await deps.slots().then(() => true, () => false) && await cleanUp(at.root, at.version)) return
       }
       await new Promise<void>(done => { setTimeout(done, deps.confirmPollMs ?? 1_000).unref() })
     }
