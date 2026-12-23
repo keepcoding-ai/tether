@@ -8,7 +8,7 @@ import { baseAgentOf } from '../../src/agents/registry.ts'
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type AskedAnswer, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { askedOf, askedPlanOf, replyToAsk } from './asked.ts'
+import { askedOf, askedPlanOf, mayStillCome, replyToAsk } from './asked.ts'
 import { claudeControls, currentModel } from './controls.ts'
 import { changesOption, isPlan, isSwitchModel, planSaid, saidOf } from './said.ts'
 import { displayWidth, echoGap, hasAll, panelOf, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, TRUST_YES_SELECTED, type ParsedOption, type Seen } from './screen.ts'
@@ -391,11 +391,12 @@ const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
     const seen = await seeScreen(ctx)
     const asked = await askedOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
     const plan = await askedPlanOf(ctx, hasCard(seen) ? asDetected(seen) : undefined)
+    const pending = mayStillCome(ctx, hasCard(seen) ? asDetected(seen) : undefined, asked !== undefined || plan !== undefined)
     if (hasCard(seen)) {
       const changes = plan && changesOption(seen.card)
       const ask = asked ?? (plan && changes ? { id: plan.id, questions: [], changes } : undefined)
       const said = isPlan(seen.card) ? planSaid(seen.card, plan?.plan) : isSwitchModel(seen.card) ? saidOf(seen.card, await currentModel(ctx)) : undefined
-      return { state: seen.kind, card: said || ask ? { ...seen.card, ...(said ? { said } : {}), ...(ask ? { ask } : {}) } : seen.card }
+      return { state: seen.kind, card: said || ask || pending ? { ...seen.card, ...(said ? { said } : {}), ...(ask ? { ask } : {}), ...(pending ? { pending: true as const } : {}) } : seen.card }
     }
     // An interrupted agent is stopped: for the owner that is idle.
     if (seen.kind === 'interrupted') return { state: 'idle' }

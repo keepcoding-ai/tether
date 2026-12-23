@@ -59,6 +59,11 @@ export interface DetectedCard {
   view?: ScreenView
   /** The agent's questions as its hook reported them, to be answered all at once with `reply`. The id and the options above stay the screen's. */
   ask?: AskedForm
+  /**
+   * A form or a plan whose data the conductor still waits for: `ask` may come with the screen unchanged, so read it again soon.
+   * A conductor sets it for a bounded time only. It is for the reader and is no part of the request: the chat never gets it.
+   */
+  pending?: true
 }
 
 export interface AskedQuestion { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }

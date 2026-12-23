@@ -27,7 +27,7 @@ let home: string
 let pane = 0
 let id: string
 const saved = { ...ASK_TIMING }
-beforeEach(() => { home = homes.make(); mkdirSync(slotsDir(home)); id = `p${++pane}`; Object.assign(ASK_TIMING, { waitMs: 300, pollMs: 20, takenMs: 300 }) })
+beforeEach(() => { home = homes.make(); mkdirSync(slotsDir(home)); id = `p${++pane}`; Object.assign(ASK_TIMING, { waitMs: 300, pollMs: 20, takenMs: 300, pendingMs: 30_000 }) })
 afterEach(() => { Object.assign(ASK_TIMING, saved) })
 
 const leave = (askId: string, questions: unknown, pid = process.pid, ts = '2026-12-22T10:00:00.000Z'): void =>
@@ -102,6 +102,42 @@ describe('the questions on the card', () => {
     from = Date.now()
     assert.equal(await askOn('s12-ask-texto-livre'), undefined)
     assert.ok(Date.now() - from < 2000, 'the later readings are not slow')
+  })
+})
+
+describe('the data that may still come', () => {
+  const pending = async (screen: string, kind?: string): Promise<true | undefined> => {
+    const seen = await claudeConductor.detect!(context(screen, kind))
+    return 'card' in seen ? seen.card.pending : undefined
+  }
+
+  test('on a form or a plan with no file, off with it', async () => {
+    ASK_TIMING.waitMs = 40
+    for (const screen of ['s12-ask-texto-livre', 's26-plano']) {
+      id = `p${++pane}`
+      assert.equal(await pending(screen), true, screen)
+    }
+    id = `p${++pane}`
+    leave('abc', FRUIT)
+    assert.equal(await pending('s12-ask-texto-livre'), undefined)
+    id = `p${++pane}`
+    writeFileSync(slotAskPath(home, id, 'new'), JSON.stringify({ id: 'new', ts: 't', pid: process.pid, plan: '# Plano' }))
+    assert.equal(await pending('s26-plano'), undefined)
+  })
+
+  test('off after the window, counted from the first time the card showed', async () => {
+    Object.assign(ASK_TIMING, { waitMs: 20, pendingMs: 300 })
+    assert.equal(await pending('s12-ask-texto-livre'), true)
+    await new Promise((r) => setTimeout(r, 320))
+    assert.equal(await pending('s12-ask-texto-livre'), undefined)
+    assert.equal(await pending('s12-ask-texto-livre'), undefined)
+    assert.equal(await pending('s26-plano'), true, 'another card starts its own')
+  })
+
+  test('never for another agent nor on a permission', async () => {
+    ASK_TIMING.waitMs = 20
+    for (const screen of ['s12-ask-texto-livre', 's26-plano']) assert.equal(await pending(screen, 'openclaude'), undefined, screen)
+    assert.equal(await pending('s02-bash-permissao'), undefined)
   })
 })
 

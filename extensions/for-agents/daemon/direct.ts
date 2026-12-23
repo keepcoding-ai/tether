@@ -63,6 +63,8 @@ import { nodeDisk, parseSources, storeFiles } from '../../channels/daemon/files.
 export { DIRECT_REQUEST, DIRECT_EVENT }
 
 export const DIRECT_MAX_LIMIT = 200
+/** How often a card whose data may still come (`DetectedCard.pending`) is read again. */
+export const PENDING_MS = 1000
 const SLOT_ID_RE = /^[\w.:-]{1,64}$/
 const NAMED_CHOICES = ['yes', 'session', 'always', 'no']
 const ASK_ID_RE = /^[a-z0-9]{1,64}$/
@@ -131,7 +133,7 @@ interface Screen {
 interface Reading {
   card: DirectCard
   content?: string
-  /** The screen is unknown and may be shown in this many ms, if it stays so. */
+  /** Look again in this many ms: an unknown screen that may be shown if it stays so, or a card whose data may still come. */
   waitMs?: number
 }
 
@@ -160,7 +162,7 @@ interface Direto {
   /** The slot's output, heard while someone reads. */
   output?: IDisposable
   pace?: OutputPace
-  /** The second look at a screen nobody knows. */
+  /** The next look with no output (`Reading.waitMs`). */
   again?: unknown
   waiting?: Waiting
   /** The last slot facts the card was checked against. */
@@ -269,11 +271,18 @@ export class DirectService {
       const view = verdict === 'show' && shown ? viewOfUnknown(seen.state === 'unknown' ? seen.region : undefined, shown) : undefined
       const content = contentOf(seen, view)
       const id = screen.identity.see(content, now)
-      const base: DirectCard = seen.state === 'unknown' ? { state: 'unknown' } : seen
+      let base: DirectCard = seen.state === 'unknown' ? { state: 'unknown' } : seen
+      let waitMs = typeof verdict === 'object' ? verdict.waitMs : undefined
+      // `pending` is for this reader: it asks for another look and never reaches the chat.
+      if ('card' in seen && seen.card.pending) {
+        const { pending: _, ...card } = seen.card
+        base = { state: seen.state, card }
+        waitMs = Math.min(waitMs ?? PENDING_MS, PENDING_MS)
+      }
       return {
         card: { ...base, ...(id !== undefined ? { id } : {}), ...(view ? { view } : {}) },
         ...(content !== undefined ? { content } : {}),
-        ...(typeof verdict === 'object' ? { waitMs: verdict.waitMs } : {}),
+        ...(waitMs !== undefined ? { waitMs } : {}),
       }
     })
     screen.tail = run.catch(() => undefined)
@@ -715,7 +724,7 @@ export class DirectService {
     })().finally(() => { d.detecting = undefined })
   }
 
-  /** One more look at a screen nobody knows, for it may say nothing more: the only timer with no output, and only one. */
+  /** One more look at a screen that may say nothing more (`Reading.waitMs`): the only timer with no output, and only one. */
   private lookAgain(d: Direto, waitMs: number | undefined): void {
     if (d.again !== undefined) this.clock.clear(d.again)
     d.again = waitMs === undefined ? undefined : this.clock.set(() => { d.again = undefined; this.scheduleDetect(d) }, waitMs)

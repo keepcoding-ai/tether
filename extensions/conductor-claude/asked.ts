@@ -8,8 +8,8 @@ import { slotAskAnswerPath, slotAskPath, slotsDir } from '../../src/core/paths.t
 import { changesOption, isPlan } from './said.ts'
 import { ConductError, type AskedAnswer, type AskedForm, type AskedQuestion, type ConductorContext, type Detected } from '../for-agents/conductor-api.ts'
 
-/** `waitMs`: how long the file may lag behind the screen; `takenMs`: how long the hook has to take an answer. */
-export const ASK_TIMING = { waitMs: 800, pollMs: 100, takenMs: 5000 }
+/** `waitMs`: how long a reading waits for the file; `pendingMs`: how long after that it may still come; `takenMs`: how long the hook has to take an answer. */
+export const ASK_TIMING = { waitMs: 800, pollMs: 100, takenMs: 5000, pendingMs: 30_000 }
 export const ASK_TEXT_MAX = 2000
 const CONTROLS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/
 
@@ -128,6 +128,25 @@ export async function askedOf(ctx: ConductorContext, seen: Detected | undefined)
     found = await tryLiveAsk(ctx, tabs)
   }
   return found
+}
+
+/** The form or plan each pane shows with no data, and since when. */
+const unmet = new Map<string, { key: string; since: number }>()
+
+/**
+ * Whether the hook's data may still come for the card on the screen (`DetectedCard.pending`): a `claude` form or plan with none
+ * (`found` false), and only within `pendingMs` of the pane first showing it, as a hook that never ran is not waited for forever.
+ */
+export function mayStillCome(ctx: ConductorContext, seen: Detected | undefined, found: boolean): boolean {
+  const pane = ctx.target.paneId
+  const tabs = askTabs(seen)
+  const key = ctx.target.slot?.kind !== 'claude' ? undefined
+    : tabs ? `ask\n${tabs.join('\n')}`
+    : seen && 'card' in seen && isPlan(seen.card) ? `plan\n${seen.card.text.replace(/^(\s*)[❯›>](?=\s)/gm, '$1 ')}` : undefined
+  if (key === undefined) { unmet.delete(pane); return false }
+  let shown = unmet.get(pane)
+  if (shown?.key !== key) unmet.set(pane, shown = { key, since: Date.now() })
+  return !found && Date.now() - shown.since < ASK_TIMING.pendingMs
 }
 
 /** The hook's `answers`: each question's words to the label, the labels and text joined by ', ', or the text. */

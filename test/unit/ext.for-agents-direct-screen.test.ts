@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { ConductError, conductorRegistry, type Conductor, type ControlOutcome, type Detected, type DetectedCard, type ScreenText } from '../../extensions/for-agents/conductor-api.ts'
-import { DIRECT_EVENT, DirectService, type DirectApi, type DirectCard } from '../../extensions/for-agents/daemon/direct.ts'
+import { DIRECT_EVENT, DirectService, PENDING_MS, type DirectApi, type DirectCard } from '../../extensions/for-agents/daemon/direct.ts'
 import {
   ANSWERED_MS, AskIdentity, contentOf, FLOW_MS, KEYS_TEXT_MAX, keyInput, OutputPace, REBUILD_MS, SETTLE_MS, START_MS, steadyRow,
   UNKNOWN_MS, UnknownWatch, viewOfUnknown, type DirectClock,
@@ -493,6 +493,45 @@ describe('the Direto and the questions of the screen', () => {
     screen = rowsOf(['Outra tela', '❯ algo'])
     await drew()
     assert.deepEqual(cards().at(-1)!.view?.rows, ['Outra tela', '❯ algo'], 'at once')
+  })
+
+  test('a card whose data may still come is read again with the screen unchanged; the data keeps its name', async () => {
+    const ask = { id: 'abc', questions: [] }
+    await service.openFor(SLOT, 1)
+    await drew(question('Q?', { pending: true }))
+    const poor = cards().at(-1)!
+    assert.equal('pending' in (poor as { card: DetectedCard }).card, false)
+    assert.equal(clock.timers, 1)
+    const sent = cards().length
+    detects = 0
+    clock.advance(PENDING_MS - 1); await settle()
+    assert.equal(detects, 0)
+    clock.advance(1); await settle()
+    assert.deepEqual([detects, cards().length, clock.timers], [1, sent, 1], 'the same card is not sent again')
+    seen = question('Q?', { ask })
+    clock.advance(PENDING_MS); await settle()
+    const full = cards().at(-1)! as { id?: string; card: DetectedCard }
+    assert.deepEqual([cards().length, full.card.ask, full.id, clock.timers], [sent + 1, ask, poor.id, 0])
+  })
+
+  test('that timer ends with the window and with the Direto, and leaves the net\'s wait working', async () => {
+    await service.openFor(SLOT, 1)
+    await drew(question('Q?', { pending: true }))
+    seen = question('Q?')
+    clock.advance(PENDING_MS); await settle()
+    assert.equal(clock.timers, 0, 'the conductor stopped waiting')
+    await drew(question('R?', { pending: true }))
+    assert.equal(clock.timers, 1)
+    await drew({ state: 'unknown', region: ['Uma tela', '❯ algo'] })
+    clock.advance(UNKNOWN_MS); await settle()
+    assert.ok(cards().at(-1)!.view)
+    assert.equal(clock.timers, 0)
+    await drew(question('S?', { pending: true }))
+    service.closeFor(SLOT, 1)
+    assert.equal(clock.timers, 0)
+    detects = 0
+    await service.card(SLOT)
+    assert.deepEqual([detects, clock.timers], [1, 0], 'no timer with the Direto closed')
   })
 
   test('reply: all the answers go to the conductor, even while she types; one act at a time; refusals by code', async () => {
