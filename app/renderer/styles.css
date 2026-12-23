@@ -2424,3 +2424,30 @@ dialog.ask.emb-dlg { width: min(860px, 96vw); max-width: 96vw; height: min(600px
 .name-field label { font-size: 12px; color: var(--fg-dim); }
 .name-field input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 8px; outline: none; }
 .name-field .hint { font-size: 11px; color: var(--fg-dim); }
+
+/* Pane labels (label-menu.ts): the chip, the tab menu's dots and checkboxes, the popover. --f: the hue; --t: its text. */
+.lbl-chip { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 8px 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--t); background: color-mix(in srgb, var(--f) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--f) 38%, transparent); }
+.menu li .lbl-chip svg, .lbl-chip svg { width: 12px; height: 12px; flex: none; fill: currentColor; }
+.lbl-dots { display: inline-flex; gap: 3px; margin-left: auto; }
+.lbl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--f); }
+.lbl-check { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.lbl-box { width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--fg-dim); display: grid; place-items: center; flex: none; }
+.menu li .lbl-box .ph { width: 11px; height: 11px; visibility: hidden; color: var(--on-accent); }
+.menu li[aria-checked="true"] .lbl-box { background: var(--accent); box-shadow: none; }
+:is(#ctx-menu, #app-menu, .menu) li[aria-checked="true"] .lbl-box .ph { visibility: visible; color: var(--on-accent); }
+dialog.lbl-pop { position: fixed; margin: 0; padding: 0; width: 330px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; border: 0; border-radius: 14px; background: var(--bg-2); color: var(--fg); font-size: 13px; box-shadow: inset 0 0 0 1px var(--border), 0 6px 20px rgba(0,0,0,.45); }
+dialog.lbl-pop::backdrop { background: transparent; }
+.lbl-form { display: grid; gap: 12px; padding: 14px; }
+.lbl-h { display: flex; align-items: center; gap: 8px; }
+.lbl-h h3 { margin: 0; font-size: 13px; }
+.lbl-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 96px; overflow: auto; }
+.lbl-list[hidden] { display: none; }
+.lbl-pick { border: 0; background: none; padding: 2px; border-radius: 999px; cursor: pointer; }
+.lbl-pick[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.lbl-form .emb-inp { flex: none; width: 100%; box-sizing: border-box; }
+.lbl-form .emb-sw { flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
+.lbl-form .emb-s { width: 20px; height: 20px; }
+.lbl-icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; max-height: 148px; overflow: auto; color: var(--fg-dim); }
+.lbl-icons .emb-c { width: 100%; }
+.lbl-msg:empty { display: none; }
+.lbl-ft .emb-bt:disabled { opacity: .5; cursor: default; }

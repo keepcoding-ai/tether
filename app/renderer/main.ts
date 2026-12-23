@@ -187,6 +187,7 @@ import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMen
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { labelIdsOf, PANE_LABELS_MAX, readLabels, relabel, type Relabel, shownLabels } from '../shared/label-rules.ts'
 import { EMBLEM_ICONS } from './emblem-icons.ts'
+import { bindLabels, labelsMenuRow } from './label-menu.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
@@ -3862,6 +3863,26 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
   })
 }
 
+/** What the label menu and editor (label-menu.ts) need: the catalog in layout.json, the ids in the slot or in the pane's param. */
+bindLabels({
+  catalog: () => layoutFile.labels,
+  saveCatalog: labels => { layoutFile = { ...layoutFile, labels }; scheduleSave() },
+  paneIds: () => [...slots.keys(), ...allPanels().filter(p => !slots.has(p.id)).map(p => p.id)],
+  idsOf: id => labelIdsOf(slots.get(id), findPanel(id)?.params),
+  setIds: (id, labels) => {
+    const s = slots.get(id)
+    if (!s) { findPanel(id)?.api.updateParameters({ labels }); scheduleSave(); return }
+    // As with the emblem: the pick shows before the daemon's reply, and an error brings back what it has.
+    applyState({ ...s, labels })
+    void window.tether.request({ t: 'set-slot-labels', slotId: id, labels }).then(reply => {
+      if (reply.t !== 'error') { if (reply.slot) applyState(reply.slot); return }
+      console.error(`não foi possível gravar as etiquetas de ${id}: ${reply.message}`)
+      const now = slots.get(id)
+      if (now) applyState({ ...now, labels: s.labels ?? [] })
+    })
+  },
+})
+
 /** `agents label` (for-agents): the catalog and the pane's ids, both on disk before it answers, so the daemon reads them. */
 async function relabelPane(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'> {
   if (!layoutRestored) return 'cannot'
@@ -4915,7 +4936,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { control?: MenuControl; aside?: string; switchNote?: { on: string; off: string }; id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { control?: MenuControl; aside?: string; switchNote?: { on: string; off: string }; id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[]; checkable?: { on(): boolean; flip(): void } }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -5048,7 +5069,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     // The identity block (identity-menu-rules.ts): emblem and colour right after the menu's own rename row (the tab's field,
     // or a pane type's own rename), else heading the identity rows (before the peek), else a group of their own before the
     // menu's last one.
-    const block = identityRows(id, { at: () => ({ x, y }), only: ['emblem', 'hue'] })
+    const block = identityRows(id, { at: () => ({ x, y }), only: ['emblem', 'labels', 'hue'] })
     items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
   }
   // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
@@ -5157,6 +5178,16 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       controls.set(li, view)
       li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), text, view.element)
       if (m) li.append(slotOf(item, m))
+      return li
+    }
+    // A checkbox row that flips in place (a label of the pane): the menu stays open for the next one.
+    if (item.checkable) {
+      const box = item.checkable
+      li.setAttribute('role', 'menuitemcheckbox')
+      li.setAttribute('aria-checked', String(box.on()))
+      li.setAttribute('aria-label', item.label)
+      li.append(...(item.lead ? [item.lead] : []))
+      li.addEventListener('click', ev => { ev.stopPropagation(); box.flip(); li.setAttribute('aria-checked', String(box.on())) })
       return li
     }
     if (item.checked !== undefined) li.setAttribute('aria-checked', String(item.checked))
@@ -5393,22 +5424,26 @@ function identityRows(id: string, opts: { rename?: () => void; at?: () => { x: n
   const live = !!findPanel(id)
   const isSlot = slots.has(id)
   const at = opts.at ?? focusedPoint
-  const run: Record<IdentityKind, () => void> = {
+  const run: Record<Exclude<IdentityKind, 'labels'>, () => void> = {
     rename: opts.rename ?? (() => renamePaneGesture(id)),
     emblem: () => { const p = at(); openEmblemMenu(id, p.x, p.y) },
     hue: () => { const p = at(); openHueMenu(id, p.x, p.y) },
   }
   return identityKinds({ canRename: live || isSlot, hasEmblem: live || isSlot, isSlot })
     .filter(k => !opts.only || opts.only.includes(k))
-    .map((k): MenuItem => ({ id: IDENTITY_IDS[k], icon: IDENTITY_ICONS[k], label: IDENTITY_LABELS[k], run: run[k] }))
+    .map((k): MenuItem => {
+      const row = { id: IDENTITY_IDS[k], icon: IDENTITY_ICONS[k], label: IDENTITY_LABELS[k] }
+      return k === 'labels' ? labelsMenuRow(id, row, at) : { ...row, run: run[k] }
+    })
 }
 
-/** The manager's `goLast` emblem and colour rows, from the identity block. */
-function identityParts(id: string, at: () => { x: number; y: number }): { emblem?: MenuEntry; hue?: MenuEntry } {
-  const rows = identityRows(id, { at, only: ['emblem', 'hue'] })
+/** The manager's `goLast` emblem, labels and colour rows, from the identity block. */
+function identityParts(id: string, at: () => { x: number; y: number }): { emblem?: MenuEntry; labels?: MenuEntry; hue?: MenuEntry } {
+  const rows = identityRows(id, { at, only: ['emblem', 'labels', 'hue'] })
   const emblem = rows.find(r => r.id === IDENTITY_IDS.emblem)
   const hue = rows.find(r => r.id === IDENTITY_IDS.hue)
-  return { ...(emblem ? { emblem } : {}), ...(hue ? { hue } : {}) }
+  const labels = rows.find(r => r.id === IDENTITY_IDS.labels)
+  return { ...(emblem ? { emblem } : {}), ...(labels ? { labels } : {}), ...(hue ? { hue } : {}) }
 }
 
 /** Which row of the identity block a menu entry is, by id (or `sameAs`) or, for a row without one, its label. */
@@ -5444,7 +5479,7 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
     go: { ...focus, id: 'tab.go', label: GO_PANE_LABEL },
     close: { id: TAB_CLOSE_ID, icon: 'x' as const, label: CLOSE_GUIDE_LABEL, run: () => closeGuide(id) },
     ...(asleepPanes.has(id) && slots.has(id) ? { wake: { id: 'tab.wake', icon: 'sun' as const, label: WAKE_PANE_LABEL, run: () => { void startSlot(id).then(a => opts.onWake?.(a)) } } } : {}),
-    // The identity block's emblem and colour (identity-menu-rules.ts); its rename is the menu's own row (renameRow).
+    // The identity block's emblem, labels and colour (identity-menu-rules.ts); its rename is the menu's own row (renameRow).
     ...identityParts(id, at),
   } : undefined
   if (full && opts.groups) {
@@ -5539,7 +5574,7 @@ function itemOfEntry(e: MenuEntry): MenuItem | undefined {
 function tabMenuData(id: string, opts?: TabMenuOptions): MenuEntry[] {
   const rows = paneMenuEntries(id, opts)
   if (opts?.from === 'manager' || rows.length === 0) return rows
-  return withIdentityBlock<MenuEntry>(rows, identityRows(id, { only: ['emblem', 'hue'] }), SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
+  return withIdentityBlock<MenuEntry>(rows, identityRows(id, { only: ['emblem', 'labels', 'hue'] }), SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
 }
 
 /** `tabMenuData` as an extension's rows (headings left out): what `ui.panes.tabMenuEntries` gives, and a guide's bar reads. */

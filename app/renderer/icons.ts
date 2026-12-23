@@ -97,6 +97,7 @@ import swap from '@phosphor-icons/core/assets/regular/swap.svg'
 import copy from '@phosphor-icons/core/assets/regular/copy.svg'
 import pencilSimple from '@phosphor-icons/core/assets/regular/pencil-simple.svg'
 import shieldWarning from '@phosphor-icons/core/assets/regular/shield-warning.svg'
+import bookmarksSimple from '@phosphor-icons/core/assets/regular/bookmarks-simple.svg'
 import slidersHorizontal from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg'
 import star from '@phosphor-icons/core/assets/regular/star.svg'
 import starFill from '@phosphor-icons/core/assets/fill/star-fill.svg'
@@ -288,6 +289,7 @@ const SVG = {
   'pencil-simple': pencilSimple,
   'shield-warning': shieldWarning,
   'sliders-horizontal': slidersHorizontal,
+  'bookmarks-simple': bookmarksSimple,
   star,
   'star-fill': starFill,
   tabs,

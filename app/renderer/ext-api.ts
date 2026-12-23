@@ -1026,7 +1026,7 @@ export interface TetherUi {
     emblemMenu(paneId: string, x: number, y: number): void
     /**
      * The "Identidade" block of a pane or an agent, to put in a menu of the extension's: "Renomear…", "Emblema…" and, for an
-     * agent, "Cor…" (ids 'pane.rename', 'tab.emblem', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
+     * agent, "Cor…", with "Etiquetas ›" (the pane's labels) before the colour (ids 'pane.rename', 'tab.emblem', 'tab.labels', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
      * emblem and the colour of an agent live in its slot, so an agent with no pane has them too. `rename`: what "Renomear…"
      * does instead of the tab's field (a field in the extension's own row). `at`: where the popovers open (page coordinates,
      * or a function read when the row runs); absent, by the focused element. Empty for an unknown id.
