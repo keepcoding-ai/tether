@@ -62,7 +62,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 export interface IssueHost {
   /** Puts an issue in an own pad ("Pôr na prancheta ▸"): `can` says whether there is a focused panel / active desk to put it in. */
   ownPads?: { can(kind: 'panel' | 'desk'): boolean; put(kind: 'panel' | 'desk', issue: string): void }
-  client: Pick<IssuesClient, 'setReview' | 'summary' | 'readNumber' | 'onSeen' | 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
+  client: Pick<IssuesClient, 'setReview' | 'summary' | 'readNumber' | 'readOnce' | 'onSeen' | 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** Opens another issue's tab (or brings it forward); absent, an awaited issue is plain text. */
   openIssue?(issue: string): void
   /** The app's `ui.links.linkify`. */

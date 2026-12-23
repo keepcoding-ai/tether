@@ -96,7 +96,7 @@ test('the machine: what must be free, how often it is looked at and what the las
 
 test('the internet: the last check says whether there was any; paused, nothing is looked at', () => {
   const s = new Scene('x Um\nBaixar')
-  hold(s, 'p2')
+  hold(s, 'p2', { wait: { resource: 'internet' } })
   const note = (up: boolean) => line(viewOf({ ...s.document(), checks: [{ resource: 'internet', at: iso(at(23, 14, 28)), up }] })!, 'until')!.note
   assert.deepEqual([note(false), note(true)], [`${EVERY} A última vez foi às 14:28, sem internet.`, `${EVERY} A última vez foi às 14:28, com internet.`])
   s.issue = { ...s.issue, pause: { kind: 'suspended', by: 'user', byName: 'Guga', at: iso(NOW) } } as never
