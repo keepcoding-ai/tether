@@ -168,6 +168,8 @@ export interface HiddenMarks { unread: number; toMe: boolean }
 
 /** An effort's line, in "Frentes" or in "Favoritos". */
 export interface EffortRow {
+  /** A done one: when it was concluded (ISO). */
+  doneAt?: string
   target: Target
   title: string
   status: Status
@@ -535,6 +537,7 @@ function effortRow(input: RegencyInput, links: Links, e: EffortInput): EffortRow
     ...(ch ? { channel: ch.id } : e.channelSoon ? { channelSoon: true as const } : {}),
     ...(ch?.starred === true ? { starred: true as const } : {}),
     ...(ch && elsewhereOf(input, links, ch) ? { marks: { ...(input.channelMarks[ch.id] ?? NO_MARKS) } } : {}),
+    ...(e.status === 'done' ? { doneAt: effortDoneAt(e) } : {}),
   }
 }
 

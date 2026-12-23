@@ -919,7 +919,7 @@ export class RegencyPane implements PaneWork {
     }
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
-    const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
+    const minute = model.closed.rows.length > 0 || this.doneBlocks.size > 0 ? Math.floor(Date.now() / 60_000) : 0
     const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${GROUP_IDS.filter(g => ctx.groupClosed(g)).join()}|${ctx.canStar}|${ctx.canOpenEffort}|${ctx.clickedEffort ?? ''}|${[...this.doneBlocks].join()}|${ctx.convsOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig

@@ -73,7 +73,7 @@ export function createDoneBox(acts: DoneActs): DoneBox {
       // Collapsed, the words stand where the recent cards would be; open, where the recent rows would be.
       none.hidden = !v.noneRecent
       toggle.hidden = !v.link
-      toggle.replaceChildren(document.createTextNode(v.open ? 'Mostrar só 5' : `Ver todos (${v.total})`), glyph('caret-down'))
+      toggle.replaceChildren(document.createTextNode(v.open ? 'Mostrar só 5' : `Ver todos (${v.total})`), glyph(v.open ? 'caret-up' : 'caret-down'))
       recentHead.hidden = !v.open || v.recent.length === 0
       head(recentHead, 'Últimos 7 dias', String(v.recent.length))
       oldHead.hidden = !v.open || v.archivedTotal === 0

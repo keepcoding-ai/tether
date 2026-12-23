@@ -18,6 +18,7 @@ import {
 import { STATUS_LABEL, type Summary } from '../../efforts/rules.ts'
 import { lastOfDesk } from '../../efforts/renderer/desk-rules.ts'
 import { effortEmbeds } from '../../efforts/renderer/embed.ts'
+import { relativeTime } from '../../efforts/renderer/workbench-rules.ts'
 import { waitingSectionOf } from './layout-rules.ts'
 import { CLOSED_HEAD_KEY, closedRowKey, deskRowKey, groupRowKey, paneRowKey } from './tree-keys.ts'
 
@@ -400,7 +401,8 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false, reopen = 
   // The owner is drawn by the shared identity (its letter in the hue the person chose, or its emblem), no engine: an effort only knows its slot.
   const own = markOf(identityOf({ kind: '', name: e.ownerName || '?', seed: e.owner }))
   own.title = e.ownerName ? `dono: ${e.ownerName}` : 'sem dono'
-  r.append(own, el('span', 'rg-t', e.title))
+  // In the opened done list the title carries "owner, age" under it, as the efforts' own done rows do.
+  r.append(own, reopen && e.doneAt !== undefined ? titleWithAge(e.title, e.ownerName, e.doneAt, ctx) : el('span', 'rg-t', e.title))
   if (e.decisions > 0) {
     const q = el('span', 'rg-qm', '?')
     q.title = e.decisions === 1 ? '1 decisão sua' : `${e.decisions} decisões suas`
@@ -494,8 +496,16 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel, ctx: Column
   host.replaceChildren(...out)
 }
 
-function doneButton(action: string, text: string): HTMLButtonElement {
+/** A done row's title with "owner, age" under it. */
+function titleWithAge(title: string, owner: string, doneAt: string, ctx: ColumnsContext): HTMLElement {
+  const box = el('span', 'rg-t rg-t2')
+  box.append(el('span', 'rg-t', title), el('small', 'rg-t', `${owner || 'sem dono'}, ${relativeTime(doneAt, new Date(ctx.now ?? Date.now()))}`))
+  return box
+}
+
+function doneButton(action: string, text: string, caret: 'caret-down' | 'caret-up' = 'caret-down'): HTMLButtonElement {
   const b = el('button', 'rg-tg rg-done-more', text)
+  b.append(icon(caret))
   b.type = 'button'
   b.dataset.action = action
   return b
@@ -526,7 +536,7 @@ function doneLines<T>(key: DoneKey, rows: readonly T[], recent: number, ctx: Col
   const v = doneViewOf(rows.length, recent, blocks)
   const open = blocks > 0
   const out: HTMLElement[] = []
-  if (open) out.push(doneButton(`done-less:${key}`, 'Mostrar só 5'))
+  if (open) out.push(doneButton(`done-less:${key}`, 'Mostrar só 5', 'caret-up'))
   if (recent === 0 && rows.length > 0) out.push(el('p', 'rg-empty', 'Nada nos últimos 7 dias'))
   else if (open) out.push(doneSep('Últimos 7 dias', recent))
   out.push(...rows.slice(0, v.recent).map(r => draw(r, open)))
@@ -540,6 +550,7 @@ function doneLines<T>(key: DoneKey, rows: readonly T[], recent: number, ctx: Col
 function convLine(c: ConvRow, group: GroupId, ctx: ColumnsContext, reopen = false): HTMLElement {
   const r = convRow(c, ctx)
   r.dataset.group = group
+  if (reopen && c.doneAt !== undefined) r.querySelector(':scope > .rg-t')?.replaceWith(titleWithAge(c.name, c.owner, c.doneAt, ctx))
   const re = reopen && ctx.canOpenEffort && c.effort?.status === 'done' ? reopenButton(c.effort.id, c.name) : undefined
   return line(r, c.target.id, [re, starOf(c.starred === true, { put: STAR_TEXT.putNamed(c.name), take: STAR_TEXT.takeNamed(c.name) }, ctx)])
 }

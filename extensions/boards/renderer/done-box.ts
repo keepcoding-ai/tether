@@ -53,7 +53,7 @@ export function createDoneBox(): DoneBox {
       const open = v.open
       setHidden(none, !v.noneRecent)
       setHidden(toggle, !v.link)
-      toggle.replaceChildren(icon('caret-down'), el('span', '', open ? 'Mostrar só 5' : v.total === undefined ? 'Ver todos' : `Ver todos (${v.total})`))
+      toggle.replaceChildren(icon(open ? 'caret-up' : 'caret-down'), el('span', '', open ? 'Mostrar só 5' : v.total === undefined ? 'Ver todos' : `Ver todos (${v.total})`))
       setHidden(recentHead, !open || v.recent.length === 0)
       head(recentHead, 'Últimos 7 dias', v.recentComplete ? String(v.recent.length) : '')
       setHidden(oldHead, !open || !(v.older.length > 0 || v.hasOlder))
