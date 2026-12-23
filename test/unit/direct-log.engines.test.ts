@@ -118,6 +118,42 @@ describe('Claude transcript: turns, pieces, origins', () => {
   })
 })
 
+describe('Claude transcript: the plan', () => {
+  const use = (name: string, input: Record<string, unknown>) => claudeLine(JSON.stringify({ type: 'assistant', uuid: 'a', message: { id: 'm', role: 'assistant', content: [{ type: 'tool_use', name, input }] } }), { offset: 0 })[0]!
+
+  test('writing the plan\'s file says so, with the plan as detail; another file keeps its path', () => {
+    for (const path of ['C:\\Users\\x\\.claude\\plans\\a.md', '/home/x/.claude/plans/a.md']) {
+      const e = use('Write', { file_path: path, content: '# Plano' })
+      assert.deepEqual([e.text, e.detail], ['Escreveu o plano', '# Plano'])
+    }
+    assert.equal(use('Write', { file_path: '/p/plans/a.md', content: 'x' }).text, 'Escreveu /p/plans/a.md')
+  })
+
+  test('editing the plan\'s file says so; another file keeps its path', () => {
+    for (const name of ['Edit', 'MultiEdit']) {
+      assert.equal(use(name, { file_path: 'C:\\Users\\x\\.claude\\plans\\a.md' }).text, 'Editou o plano')
+      assert.equal(use(name, { file_path: '/p/plans/a.md' }).text, 'Editou /p/plans/a.md')
+    }
+  })
+
+  test('the change asked from the chat is told as what she asked, any other error as a failure', () => {
+    const result = (content: unknown, is_error = true) => claudeLine(JSON.stringify({ type: 'user', uuid: 'u', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', is_error, content }] } }), { offset: 0 })
+    const asked = 'The user wants changes to the plan before approving it: use ola\ne só'
+    for (const content of [asked, [{ type: 'text', text: asked }]]) {
+      const [e] = result(content)
+      assert.deepEqual([e!.kind, e!.text, e!.detail], ['activity', 'Mudança pedida no plano: use ola e só', 'use ola\ne só'])
+    }
+    assert.match(result(`Erro: ${asked}`)[0]!.text, /^Falhou: Erro: The user wants/)
+    assert.deepEqual(result(asked, false), [])
+  })
+
+  test('ExitPlanMode says the plan only when its input names no plan file', () => {
+    assert.equal(use('ExitPlanMode', { plan: 'p' }).detail, 'p')
+    const e = use('ExitPlanMode', { plan: 'old', planFilePath: '/x/.claude/plans/a.md' })
+    assert.deepEqual([e.text, e.detail], ['O plano está pronto: aprova?', undefined])
+  })
+})
+
 describe('the tail of a message written in pieces', () => {
   const lines = (): string[] => readFileSync(TURNS, 'utf8').split('\n').filter(Boolean)
   const upTo = (id: string): number => lines().findIndex((l) => l.includes(`"uuid":"${id}"`))

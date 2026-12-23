@@ -2002,6 +2002,7 @@ class DaemonImpl implements Daemon {
     slot.scrollback.clear()
     slot.attention.reset()
     this.clearBackground(meta.slotId)
+    this.clearAsks(meta.slotId)
     slot.error = undefined
     slot.memoryMB = undefined
     // A launch that happens means the slot is meant to run (whoever asked: a client, the door, the boot).
@@ -2109,6 +2110,7 @@ class DaemonImpl implements Daemon {
     if (slot.attention.output(data, Date.now())) this.broadcastState(slot)
     this.scheduleAttention(slot)
     const slotId = slot.meta.slotId
+    this.door.output?.(slotId)
     for (const set of [slot.attached, slot.observers]) {
       for (const c of set) {
         if (hosted && c.direct) continue
@@ -2133,6 +2135,7 @@ class DaemonImpl implements Daemon {
     slot.memoryMB = undefined
     slot.attention.reset()
     this.clearBackground(meta.slotId)
+    this.clearAsks(meta.slotId)
     if (slot.wakeTimer) { clearTimeout(slot.wakeTimer); slot.wakeTimer = undefined }
     this.markEnded(slot)
     if (slot.attentionTimer) clearTimeout(slot.attentionTimer)
@@ -3553,6 +3556,17 @@ class DaemonImpl implements Daemon {
     }
     const mtimes = await Promise.all(found.map((f) => this.markerMtime(f.name)))
     found.forEach((f, i) => { const mtime = mtimes[i]; if (mtime !== undefined) f.markers.set(f.name, mtime) })
+  }
+
+  /** Removes the slot's question files (`<slot>.ask.*`, claude-hook.mjs): a hook still waiting on one ends. */
+  private clearAsks(slotId: string): void {
+    const dir = slotsDir(this.home)
+    const prefix = `${slotId}.ask.`
+    void this.executor.run('readdir', [dir]).then((entries) => {
+      for (const e of entries) {
+        if (e.name.startsWith(prefix)) this.executor.run('rm', [join(dir, e.name)]).catch((err: Error) => this.log(`slot ${slotId}: cannot remove question file ${e.name}: ${err.message}`))
+      }
+    }, () => undefined) // no folder yet
   }
 
   /** Removes the slot's subagent markers (a launch or exit: whatever ran belonged to the old process). */

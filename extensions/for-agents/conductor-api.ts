@@ -39,10 +39,43 @@ export interface ScreenText {
   rowGhost?: boolean[]
 }
 
-export interface DetectedCard { title: string; text: string; options: { id: string; label: string }[] }
+/** The keys a view takes by name; besides them, the single characters its screen asks for. */
+export const VIEW_KEYS = ['up', 'down', 'left', 'right', 'enter', 'esc', 'tab', 'space', 'backspace'] as const
+/** A key a request names for itself (`key`: one of VIEW_KEYS or a single character) and what it says the key does, in its words. */
+export interface ViewKey { key: string; does: string }
+/** A part of the screen as it is drawn, one string per row, for the person to answer with keys. */
+export interface ScreenView { rows: string[]; keys: ViewKey[] }
+
+/** A request on the screen. `options` is its closed list; empty when it takes keys instead (a picker, a form, a notice): see `view`. */
+export interface DetectedCard {
+  title: string
+  text: string
+  options: { id: string; label: string }[]
+  /** The same request in the person's language, when the conductor knows it; the option ids are the card's. */
+  said?: { title: string; text?: string; options: { id: string; label: string }[] }
+  /** A turn goes on under the request: answering it does not end the turn. */
+  busy?: true
+  /** The request has no closed list: the person answers it with keys, seeing it as it is. */
+  view?: ScreenView
+  /** The agent's questions as its hook reported them, to be answered all at once with `reply`. The id and the options above stay the screen's. */
+  ask?: AskedForm
+  /**
+   * A form or a plan whose data the conductor still waits for: `ask` may come with the screen unchanged, so read it again soon.
+   * A conductor sets it for a bounded time only. It is for the reader and is no part of the request: the chat never gets it.
+   */
+  pending?: true
+}
+
+export interface AskedQuestion { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }
+/** `changes`: a plan and no questions; the id of the card's option that asks for changes, answered with one `text` (no choices). */
+export interface AskedForm { id: string; questions: AskedQuestion[]; changes?: string }
+/** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
+export interface AskedAnswer { choices: number[]; text?: string }
 
 export type Detected =
-  | { state: 'busy' | 'idle' | 'unknown' }
+  | { state: 'busy' | 'idle' }
+  /** Neither the conversation nor a request known here. `region`: the rows that differ, when the conductor can tell them. */
+  | { state: 'unknown'; region?: string[] }
   | { state: 'permission' | 'question' | 'dialog'; card: DetectedCard }
 
 /** An act's result and whether a probe proved that act on this engine (an unproven act still runs, marked). */
@@ -111,13 +144,29 @@ export interface LastAnswer { text: string; at: string; source: string; turn?: s
  * An option's `tone` says how much it weighs, and the chat colors it: `strong` (a heavier model, a higher effort) or `max`
  * (the heaviest). A toggle's `mark` is the short sign the chat's summary shows while it is on ("⚡"); without one, its label.
  */
-export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly ControlOption[]; mark?: string }
+export interface AgentControl { id: string; label: string; kind: 'choice' | 'toggle'; options?: readonly ControlOption[]; mark?: string; icon?: string }
 
-/** One value of a choice: what goes to the agent (`value`), how it reads (`label`) and, when it weighs, its `tone`. */
-export interface ControlOption { value: string; label: string; tone?: 'strong' | 'max' }
+/**
+ * One value of a choice: what goes to the agent (`value`), how it reads (`label`) and, when it weighs, its `tone` (`warn`: an
+ * alert). Optional, for the card: the line under the label, an icon of the app (app/renderer/icons.ts) and the intensity
+ * (1..n, drawn as dots).
+ */
+export interface ControlOption { value: string; label: string; tone?: 'strong' | 'max' | 'warn'; description?: string; icon?: string; level?: number }
 
 /** A control as read now: `value` (an option's value, or a boolean for a toggle) and, when the agent names it better, `display` ("Opus 5.5"). */
 export interface ControlReading { value?: string | boolean; display?: string }
+
+/**
+ * What became of a change. `applied` only with proof read from the agent (its status, its own words); `asks`: the agent opened a
+ * question the change waits on, left open for the person; `kept`: the agent said it stays as it was; `unconfirmed`: typed, and
+ * nothing said what came of it. Absent: `proven` says it (`applied`, else `unconfirmed`). `reason` is in Portuguese.
+ */
+export interface ControlOutcome extends Proven<void> {
+  state?: 'applied' | 'asks' | 'kept' | 'unconfirmed'
+  reason?: string
+  /** With `asks`: undefined while that question is on the screen; once it left, what came of the change. Types nothing. */
+  follow?(ctx: ConductorContext): Promise<ControlOutcome | undefined>
+}
 
 export interface AgentControls {
   list: readonly AgentControl[]
@@ -125,10 +174,10 @@ export interface AgentControls {
   read(ctx: ConductorContext): Promise<Record<string, ControlReading | undefined>>
   /**
    * Sets one control to `value` (already checked against `list` by the caller). Throws `ConductError`: `unavailable` when the
-   * agent does not offer that value here, `busy` with a card on the screen, the gate's `with-user`. A typed command that did
-   * not go answers `unsent` (as `send`).
+   * agent does not offer that value here (or says why it cannot), `busy` with a card on the screen, the gate's `with-user`. A
+   * typed command that did not go answers `unsent` (as `send`). A question the agent asks is never answered here.
    */
-  apply(ctx: ConductorContext, id: string, value: string | boolean): Promise<Proven<void>>
+  apply(ctx: ConductorContext, id: string, value: string | boolean): Promise<ControlOutcome>
 }
 
 export interface Conductor {
@@ -150,19 +199,33 @@ export interface Conductor {
    * because the engine's own report does not come after an interrupt). `stopped: false` = sent, not confirmed.
    */
   interrupt?(ctx: ConductorContext): Promise<Proven<{ stopped: boolean }>>
-  answer?(ctx: ConductorContext, choice: string): Promise<Proven<void>>
+  /**
+   * Answers the request on the screen with one of its options. `still`: the request the person saw; a conductor that takes it calls
+   * it on every reading it is about to type on and, when it says no, types nothing and throws `changed`.
+   */
+  answer?(ctx: ConductorContext, choice: string, still?: (seen: Detected) => boolean): Promise<Proven<void>>
   command?(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>>
+  /**
+   * Answers every question of `card.ask` at once (one entry per question), typing nothing in the terminal. Throws `ConductError`:
+   * `changed` when that question is not the live one, `bad-request`, `unsent` when the agent did not take the answer.
+   */
+  reply?(ctx: ConductorContext, askId: string, answers: readonly AskedAnswer[]): Promise<Proven<void>>
   detect?(ctx: ConductorContext): Promise<Detected>
   lastAnswer?(ctx: ConductorContext): Promise<Proven<LastAnswer> | undefined>
   read?(ctx: ConductorContext, opts: { part?: string; lines?: number; since?: number }): Promise<{ text: string; meta?: Record<string, unknown> }>
   verbs?: readonly ConductedVerb[]
+  /**
+   * Its `unknown` is worth showing: it means a screen the conductor read and does not know, so the chat may put that screen in front
+   * of the person, with keys. Without it `unknown` stays silent.
+   */
+  showsUnknown?: true
   /** The agent's settings the person changes from the chat. Not an act (an object): the first of the chain that has it serves. */
   controls?: AgentControls
 }
 
 /** The acts a conductor may have (each optional member that is a function). */
-export type ConductorAct = 'launchArgs' | 'boot' | 'send' | 'interrupt' | 'answer' | 'command' | 'detect' | 'lastAnswer' | 'read'
-export const CONDUCTOR_ACTS: readonly ConductorAct[] = ['launchArgs', 'boot', 'send', 'interrupt', 'answer', 'command', 'detect', 'lastAnswer', 'read']
+export type ConductorAct = 'launchArgs' | 'boot' | 'send' | 'interrupt' | 'answer' | 'command' | 'detect' | 'lastAnswer' | 'read' | 'reply'
+export const CONDUCTOR_ACTS: readonly ConductorAct[] = ['launchArgs', 'boot', 'send', 'interrupt', 'answer', 'command', 'detect', 'lastAnswer', 'read', 'reply']
 
 const CONDUCTOR_ID_RE = /^[a-z][a-z0-9-]*$/
 

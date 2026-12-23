@@ -84,6 +84,11 @@ export interface DoorSlots {
   /** When (ms epoch) the slot's screen last received output bytes, always tracked; 0 if it never painted, undefined if the slot does not exist. */
   paintedAt(slotId: string): number | undefined
   /**
+   * Output reached the screen of this one slot (every chunk, with no data: read the screen when it matters). Called in the middle of
+   * the slot's output, so the listener only takes note and leaves. Costs nothing while nobody listens; ends with the slot too.
+   */
+  onOutput(slotId: string, listener: () => void): IDisposable
+  /**
    * Before an act on the slot: when the app suspended its pane (an idle agent stopped to save resources), it is resumed and
    * this resolves once the agent is up ('running'), or the start settles without it, or a long timeout passes; then with the
    * slot's state. A slot that is not suspended resolves at once (a starting one once it runs). `why` goes to the log.

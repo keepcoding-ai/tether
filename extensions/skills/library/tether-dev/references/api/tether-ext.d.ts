@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.13 (manifest.json: "engines": { "tether": "^1.13" }), surface 50369862f24d9d19.
+// Extension API 1.14 (manifest.json: "engines": { "tether": "^1.14" }), surface 4f381b0540cb3881.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -4199,6 +4199,11 @@ export interface DoorSlots {
   /** When (ms epoch) the slot's screen last received output bytes, always tracked; 0 if it never painted, undefined if the slot does not exist. */
   paintedAt(slotId: string): number | undefined
   /**
+   * Output reached the screen of this one slot (every chunk, with no data: read the screen when it matters). Called in the middle of
+   * the slot's output, so the listener only takes note and leaves. Costs nothing while nobody listens; ends with the slot too.
+   */
+  onOutput(slotId: string, listener: () => void): IDisposable
+  /**
    * Before an act on the slot: when the app suspended its pane (an idle agent stopped to save resources), it is resumed and
    * this resolves once the agent is up ('running'), or the start settles without it, or a long timeout passes; then with the
    * slot's state. A slot that is not suspended resolves at once (a starting one once it runs). `why` goes to the log.
@@ -5117,6 +5122,8 @@ export interface ChooserSourceItem {
   button?: { verb: 'create' | 'open'; name: string }
   /** A file: the core opens it with its viewer (the source has nothing to do). */
   path?: string
+  /** A row that does something (a picker) instead of naming a thing that exists: listed above the existing ones. */
+  action?: boolean
 }
 
 /** What a source answers: its rows now, or later (a request to the daemon). */

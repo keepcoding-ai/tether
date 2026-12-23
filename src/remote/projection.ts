@@ -17,6 +17,7 @@ import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
 import { NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { DIRECT_ASK_RE } from './direct.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -1138,7 +1139,14 @@ export interface DirectEventBody {
   pos?: number
 }
 /** The card on the screen (extensions/for-agents/conductor-api.ts Detected). */
-export interface DirectCardBody { state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'; card?: { title: string; text: string; options: { id: string; label: string }[] } }
+export interface DirectCardBody {
+  state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'
+  /** The question's name: what `direct.answer` gives back. */
+  id?: string
+  /** `said`: the same question in the person's language. The rows of a question answered with keys do not go (the app only). */
+  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] } }
+}
+export interface DirectOptionBody { id: string; label: string }
 export interface DirectAnswerSource { answer: unknown; home?: string }
 
 /** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
@@ -1182,8 +1190,11 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
   if (state !== 'permission' && state !== 'question' && state !== 'dialog') return { state: state === 'busy' || state === 'idle' ? state : 'unknown' }
   const c = rec(d.card)
-  const options = arr(c.options, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
-  return { state, card: { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options } }
+  const optionsOf = (v: unknown): DirectOptionBody[] => arr(v, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
+  const s = c.said === undefined ? undefined : rec(c.said)
+  const said = s && { title: label(s.title, 200, home), ...(s.text !== undefined ? { text: convText(s.text, DIRECT_DETAIL_MAX, home).text } : {}), options: optionsOf(s.options) }
+  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}) }
+  return { state, ...(typeof d.id === 'string' && DIRECT_ASK_RE.test(d.id) ? { id: d.id } : {}), card }
 }
 
 const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>

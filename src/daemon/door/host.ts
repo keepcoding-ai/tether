@@ -198,6 +198,8 @@ export class DoorHost implements DoorSeams {
 
   stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
 
+  output(slotId: string): void { this.slotsService.output(slotId) }
+
   userFree(slotId: string): boolean { return this.delivery.presence.isFree(slotId, Date.now(), 'user') }
 
   resumeSuspended(slotId: string, why: string): boolean { return this.suspend.resume(slotId, why) }

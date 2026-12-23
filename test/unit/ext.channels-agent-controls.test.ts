@@ -420,6 +420,14 @@ describe('channels: the agent\'s settings in one pill', () => {
     assert.equal(r.reads, n)
   })
 
+  test('Claude declares the tones and the mark: opus strong, fable max, bypass an alert, no tone in effort, fast by ⚡', () => {
+    const tones = Object.fromEntries(CLAUDE_CONTROLS.filter(c => c.options).map(c => [c.id, Object.fromEntries(c.options!.filter(o => o.tone).map(o => [o.value, o.tone]))]))
+    assert.deepEqual(tones, { model: { opus: 'strong', fable: 'max' }, effort: {}, mode: { bypassPermissions: 'warn' } })
+    assert.equal(CLAUDE_CONTROLS.find(c => c.id === 'fast')!.mark, '⚡')
+    for (const c of CLAUDE_CONTROLS) for (const o of c.options ?? []) assert.ok(o.description, `${c.id} ${o.value}`)
+    assert.deepEqual(CLAUDE_CONTROLS.find(c => c.id === 'effort')!.options!.map(o => o.level), [1, 2, 3, 4, 5])
+  })
+
   test('the alert tone stays out of the pill', () => {
     assert.deepEqual(M.pillParts([{ ...CLAUDE_CONTROLS[2]!, value: 'bypassPermissions' } as PairControl]), [{ id: 'mode', text: 'Sem permissões' }])
   })

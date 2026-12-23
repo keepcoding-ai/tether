@@ -61,6 +61,9 @@ export function claudeLine(line: string, ref: LineRef): ParsedLineEvent[] {
   return []
 }
 
+/** How the refusal of ExitPlanMode that asks for changes starts (src/report/claude-hook.mjs). */
+const PLAN_CHANGES = 'The user wants changes to the plan before approving it: '
+
 const plural = (n: number, one: string, many: string): string => (n === 1 ? `[${one}]` : `[${n} ${many}]`)
 
 function userEvents(content: unknown, origin?: Origin): Ev[] {
@@ -77,6 +80,12 @@ function userEvents(content: unknown, origin?: Origin): Ev[] {
     else if (b.type === 'document') files++
     else if (b.type === 'tool_result' && b.is_error === true) {
       const t = resultText(b.content)
+      // The chat's own request for changes to a plan reaches Claude as a refusal of the tool: it is not a failure.
+      if (t.startsWith(PLAN_CHANGES)) {
+        const asked = t.slice(PLAN_CHANGES.length).trim()
+        out.push({ kind: 'activity', text: `Mudança pedida no plano: ${oneLine(asked, 120)}`, detail: asked })
+        continue
+      }
       out.push({ kind: 'activity', text: `Falhou: ${oneLine(t || 'erro da ferramenta', 120)}`, ...(t ? { detail: t } : {}) })
     }
   }
@@ -157,13 +166,22 @@ function assistantEvents(content: unknown): Ev[] {
 
 const first = (s: string | undefined): string => (s ?? '').split(/\r?\n/).find((l) => l.trim())?.trim() ?? ''
 
+/** A file of Claude's plan mode, whichever the slash. */
+const PLAN_FILE = /(?:^|[\\/])\.claude[\\/]plans[\\/]/
+
 /** One tool use told in one short line. */
 export function toolUse(name: string, input: Record<string, unknown>): Ev {
   const path = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path)
   switch (name) {
     case 'Read': return { kind: 'activity', text: `Leu ${oneLine(path ?? '?', 120)}` }
-    case 'Write': return { kind: 'activity', text: `Escreveu ${oneLine(path ?? '?', 120)}` }
-    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { kind: 'activity', text: `Editou ${oneLine(path ?? '?', 120)}` }
+    case 'Write': {
+      // The plan's file: what matters is the plan, not where it is kept.
+      if (path && PLAN_FILE.test(path)) { const content = str(input.content); return { kind: 'activity', text: 'Escreveu o plano', ...(content ? { detail: content } : {}) } }
+      return { kind: 'activity', text: `Escreveu ${oneLine(path ?? '?', 120)}` }
+    }
+    case 'Edit': case 'MultiEdit':
+      return { kind: 'activity', text: path && PLAN_FILE.test(path) ? 'Editou o plano' : `Editou ${oneLine(path ?? '?', 120)}` }
+    case 'NotebookEdit': return { kind: 'activity', text: `Editou ${oneLine(path ?? '?', 120)}` }
     case 'Bash': case 'PowerShell': {
       const cmd = str(input.command) ?? ''
       const desc = str(input.description)
@@ -183,7 +201,9 @@ export function toolUse(name: string, input: Record<string, unknown>): Ev {
       return { kind: 'ask', text, ...(detail ? { detail } : {}) }
     }
     case 'ExitPlanMode': {
-      const plan = str(input.plan)
+      // With `planFilePath` the input's plan may be the version before the one asked about (Claude writes the file and asks in
+      // the same message); only an older Claude, with no such file, says the plan here.
+      const plan = input.planFilePath === undefined ? str(input.plan) : undefined
       return { kind: 'ask', text: 'O plano está pronto: aprova?', ...(plan ? { detail: plan } : {}) }
     }
   }

@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { POS_PER_LINE as DAEMON_POS } from '../../src/agents/direct-log-parse.ts'
 import { directSource, pairLineOf, POS_PER_LINE, sendRefusal } from '../../extensions/for-agents/renderer/direct-source.ts'
 import { DIRECT_TEXT as T } from '../../extensions/for-agents/renderer/texts.ts'
-import { PLAN_TITLE } from '../../extensions/soul/serve/chat-card.ts'
+import { PLAN_TITLE } from '../../extensions/conductor-claude/said.ts'
 import { toolUse } from '../../src/agents/direct-log-claude.ts'
 
 function fake(answers: Record<string, (args: Record<string, unknown>) => unknown>) {

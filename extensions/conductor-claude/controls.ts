@@ -6,41 +6,45 @@
 //     until the footer shows it, never more than one full turn of the cycle;
 //   - fast: read from the transcript's last assistant message (`message.usage.speed`); changed by `/fast`, a toggle, typed
 //     only when the wanted state differs from the current one.
-// A typed command may open a panel in place of the box instead of doing its work (`/fast` without usage credits): the panel
-// is closed with esc and the change refused as `unavailable`, with what the panel said (`guardPanel`).
+// A typed command is watched until something says what came of it (`watch`): the value in the status line's file, Claude's own
+// line ("Set model to …", "Kept model as …": under the command in the conversation, or for a moment in the footer while a turn
+// runs), a question it opened ("Switch model?": left open, the person answers it and `follow` reads the end), or a notice with no
+// choice (`/fast` without usage credits: closed with esc, the change refused with what it said; a notice not known here is left to
+// the person like a question). Silence is `unconfirmed`.
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ConductError, type AgentControl, type AgentControls, type ConductorContext, type ControlReading, type Proven } from '../for-agents/conductor-api.ts'
-import { modeOfFooter, panelOf, readClaudeText, type ClaudeMode, type ClaudePanel } from './screen.ts'
+import { ConductError, type AgentControl, type AgentControls, type ConductorContext, type ControlOption, type ControlOutcome, type ControlReading, type Proven, type ScreenText } from '../for-agents/conductor-api.ts'
+import { footerRows, modeOfFooter, panelOf, readClaudeText, type ClaudeMode, type ClaudePanel, type Seen } from './screen.ts'
 
 export const MODEL_OPTIONS = [
-  { value: 'opus', label: 'Opus', tone: 'strong' },
-  { value: 'sonnet', label: 'Sonnet' },
-  { value: 'haiku', label: 'Haiku' },
-  { value: 'fable', label: 'Fable', tone: 'max' },
+  { value: 'opus', label: 'Opus', tone: 'strong', description: 'Para trabalho complexo e o do dia a dia' },
+  { value: 'sonnet', label: 'Sonnet', description: 'O mais eficiente para tarefas simples' },
+  { value: 'haiku', label: 'Haiku', description: 'O mais rápido, para respostas curtas' },
+  { value: 'fable', label: 'Fable', tone: 'max', description: 'Para os desafios mais difíceis' },
 ] as const
 
+// No tone: color is for alerts, and effort is only how much the model thinks.
 export const EFFORT_OPTIONS = [
-  { value: 'low', label: 'Baixo' },
-  { value: 'medium', label: 'Médio' },
-  { value: 'high', label: 'Alto', tone: 'strong' },
-  { value: 'xhigh', label: 'Muito alto', tone: 'strong' },
-  { value: 'max', label: 'Máximo', tone: 'max' },
+  { value: 'low', label: 'Baixo', level: 1, description: 'Responde logo, pensa pouco' },
+  { value: 'medium', label: 'Médio', level: 2, description: 'O equilíbrio de sempre' },
+  { value: 'high', label: 'Alto', level: 3, description: 'Pensa mais antes de agir' },
+  { value: 'xhigh', label: 'Muito alto', level: 4, description: 'Para problemas difíceis' },
+  { value: 'max', label: 'Máximo', level: 5, description: 'Tudo o que ele tem; mais lento e caro' },
 ] as const
 
-export const MODE_OPTIONS: readonly { value: ClaudeMode; label: string }[] = [
-  { value: 'default', label: 'Perguntar' },
-  { value: 'acceptEdits', label: 'Aceitar edições' },
-  { value: 'plan', label: 'Planejar' },
-  { value: 'auto', label: 'Automático' },
-  { value: 'bypassPermissions', label: 'Sem permissões' },
+export const MODE_OPTIONS: readonly (ControlOption & { value: ClaudeMode })[] = [
+  { value: 'default', label: 'Perguntar', icon: 'shield-warning', description: 'Pede licença antes de mexer em arquivos ou rodar comandos' },
+  { value: 'acceptEdits', label: 'Aceitar edições', icon: 'pencil-simple', description: 'Edita arquivos sem perguntar; comandos ainda pedem licença' },
+  { value: 'plan', label: 'Planejar', icon: 'clipboard-text', description: 'Só lê e planeja; não muda nada até você aprovar' },
+  { value: 'auto', label: 'Automático', icon: 'arrows-clockwise', description: 'Decide sozinho o que é seguro e pergunta só o arriscado' },
+  { value: 'bypassPermissions', label: 'Sem permissões', icon: 'warning', tone: 'warn', description: 'Faz tudo sem perguntar' },
 ]
 
 export const CLAUDE_CONTROLS: readonly AgentControl[] = [
   { id: 'model', label: 'Modelo', kind: 'choice', options: MODEL_OPTIONS },
   { id: 'effort', label: 'Esforço', kind: 'choice', options: EFFORT_OPTIONS },
   { id: 'mode', label: 'Modo', kind: 'choice', options: MODE_OPTIONS },
-  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡' },
+  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', icon: 'lightning' },
 ]
 
 /** The model alias whose name the model's id or display name contains (case-insensitive); undefined when none does. */
@@ -101,6 +105,11 @@ async function readStatus(ctx: ConductorContext): Promise<StatusFile | undefined
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 
+/** The name of the model in use, as the status line last wrote it ("Opus 5.5"). */
+export async function currentModel(ctx: ConductorContext): Promise<string | undefined> {
+  return str((await readStatus(ctx))?.model?.display_name)
+}
+
 export interface ModeTiming {
   /** How long one shift+tab has to change the footer. */
   stepMs: number
@@ -112,19 +121,25 @@ export interface ModeTiming {
 
 export const MODE_TIMING: ModeTiming = { stepMs: 1500, pollMs: 100, presses: 6, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
 
-export interface PanelTiming {
-  /** How long the screen is watched after a typed command for a panel it may open. */
+export interface ChangeTiming {
+  /** How long a typed command (or an answered question) has to show what came of it. */
   settleMs: number
-  /** How long one esc has to close the panel and bring the box back. */
+  /** How long one esc has to close a notice. */
   closeMs: number
+  /** After a question closed: how long a "Kept …" waits for proof that the change took before it counts. */
+  keptMs: number
   pollMs: number
   sleep: (ms: number) => Promise<void>
 }
 
-export const PANEL_TIMING: PanelTiming = { settleMs: 700, closeMs: 1500, pollMs: 100, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
+export const CHANGE_TIMING: ChangeTiming = { settleMs: 3000, closeMs: 1500, keptMs: 1500, pollMs: 100, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }
 
 /** The screen one line per row (Claude pads its rows to the last column: joined, its rules stick to the rows under them). */
 const rowsOf = (s: { screen: string[]; rowText?: string[] }): string[] => s.rowText ?? s.screen
+
+/** The notices this module may close with esc: what a command of its own opens, by the control. */
+const KNOWN_NOTICE: Readonly<Record<string, RegExp>> = { fast: /\bfast mode\b/i }
+const isKnownNotice = (id: string, panel: ClaudePanel): boolean => !panel.choice && KNOWN_NOTICE[id]?.test(panel.lines[0] ?? '') === true
 
 /** The refusal of a change a panel stood in for, in Portuguese: what Claude said, in its words when it is not known here. */
 export function panelReason(id: string, panel: ClaudePanel): string {
@@ -135,35 +150,98 @@ export function panelReason(id: string, panel: ClaudePanel): string {
 }
 
 /**
- * After a typed command: watches the screen for `settleMs`; a panel in place of the box is closed with esc (a second esc only
- * while the panel still shows) and the change refused as `unavailable` with what the panel said. No panel: returns.
+ * Closes a notice with esc and refuses the change as `unavailable` with what it said. The notice is read again right before every
+ * esc: with it gone, an esc would interrupt a running turn (or, twice on an empty box, open the rewind). Above a running turn
+ * one esc is all: a frozen screen could hide that the first one already closed it.
  */
-export async function guardPanel(ctx: ConductorContext, id: string, t: PanelTiming = PANEL_TIMING): Promise<void> {
-  let panel: ClaudePanel | undefined
-  const end = Date.now() + t.settleMs
-  for (;;) {
-    panel = panelOf(rowsOf(await ctx.screen()))
-    if (panel || Date.now() >= end) break
-    await t.sleep(t.pollMs)
+export async function closeNotice(ctx: ConductorContext, id: string, panel: ClaudePanel, t: ChangeTiming = CHANGE_TIMING): Promise<never> {
+  const shown = async (): Promise<ClaudePanel | undefined> => {
+    const p = panelOf(rowsOf(await ctx.screen()))
+    return p && !p.choice && p.lines[0] === panel.lines[0] ? p : undefined
   }
-  if (!panel) return
-  let back = false
-  let gone = false
-  for (let esc = 0; esc < 2 && !back && !gone; esc++) {
+  let presses = 0
+  let open = await shown()
+  while (open && presses < (open.over ? 1 : 2)) {
     await ctx.keys(['esc'])
+    presses++
     const until = Date.now() + t.closeMs
-    for (;;) {
-      const s = await ctx.screen()
-      gone = panelOf(rowsOf(s)) === undefined
-      if (gone && readClaudeText(s).kind === 'idle') { back = true; break }
-      if (Date.now() >= until) break
-      await t.sleep(t.pollMs)
-    }
+    while ((open = await shown()) && Date.now() < until) await t.sleep(t.pollMs)
   }
-  ctx.log(`controle ${id}: o Claude abriu um painel ("${panel.says.slice(0, 80)}"); esc ${back ? 'fechou, caixa de volta' : gone ? 'fechou, caixa ilegível' : 'não fechou'}`)
+  ctx.log(`controle ${id}: o Claude abriu um painel ("${panel.says.slice(0, 80)}"); ${presses} esc, ${open ? 'não fechou' : 'fechado'}`)
   const reason = panelReason(id, panel)
-  throw new ConductError('unavailable', back ? reason : `${reason}; o painel pode ter ficado aberto no terminal`)
+  throw new ConductError('unavailable', open ? `${reason}; o painel pode ter ficado aberto no terminal` : reason)
 }
+
+// ---- what came of a change ------------------------------------------------------------------------------------------------------
+
+type TypedControl = 'model' | 'effort' | 'fast'
+/** One line of Claude's about a setting: the value it names (undefined when cut or not known here), and whether it was kept. */
+interface Told { id: TypedControl; value: string | boolean | undefined; kept: boolean; text: string }
+
+const RESULT = /(Set|Kept) model (?:to|as) ([^\n]{1,40})|Set effort level to (\w+)|Fast mode (ON|OFF)\b/g
+
+/** The last such line in a text. */
+function toldIn(text: string): Told | undefined {
+  const m = [...text.matchAll(RESULT)].at(-1)
+  if (!m) return undefined
+  const line = m[0].trim()
+  if (m[1]) return { id: 'model', value: modelAlias(undefined, m[2]!.split(/\s/)[0]) ?? modelAlias(undefined, m[2]), kept: m[1] === 'Kept', text: line }
+  if (m[3]) return { id: 'effort', value: m[3].toLowerCase(), kept: false, text: line }
+  return { id: 'fast', value: m[4] === 'ON', kept: false, text: line }
+}
+
+const COMMAND_ROW = /^❯[ \u00a0]\/(?:model|effort|fast)\b/
+
+interface Look {
+  seen: Seen
+  panel: ClaudePanel | undefined
+  /** What each of these commands in the conversation answered (`❯ /model x` and its `⎿` row), oldest first. */
+  told: Told[]
+  /** The last of them with nothing said by the agent after it: newer than the status line and the transcript. */
+  latest: Told | undefined
+  /** What the footer says for a moment while a turn runs. */
+  flash: Told | undefined
+  /** The footer could be read (a missing `flash` then means it left). */
+  foot: boolean
+}
+
+function lookOf(s: ScreenText): Look {
+  const rows = rowsOf(s)
+  const told: Told[] = []
+  let latest: Told | undefined
+  const all = [...s.history, ...rows]
+  all.forEach((row, i) => {
+    if (row.startsWith('●')) { latest = undefined; return }
+    if (!COMMAND_ROW.test(row)) return
+    // Claude pads the command's row to the last column, so the history may have the answer joined to it.
+    const said = row.includes('⎿') ? row.slice(row.indexOf('⎿')) : /^\s*⎿/.test(all[i + 1] ?? '') ? all[i + 1]! : ''
+    const hit = toldIn(said)
+    if (hit) { told.push(hit); latest = hit }
+  })
+  const foot = footerRows(rows)
+  return { seen: readClaudeText(s), panel: panelOf(rows), told, latest, flash: foot ? toldIn(foot.map((r) => r.trim()).join(' ')) : undefined, foot: foot !== undefined }
+}
+
+/** What was there before the change: only what is new after it is proof. */
+interface Before { told: number; flash: string | undefined; status: string | undefined; running: boolean }
+
+/**
+ * The request on the screen that a change opened, by a key that outlives its redraws (a picker's rows change under the cursor; its
+ * title does not). In the middle of a turn a request in place of the box is the agent's own; a command's is drawn above the box.
+ */
+function questionOf(l: Look, before: Before): string | undefined {
+  if (!('card' in l.seen) || (before.running && l.panel?.over !== true)) return undefined
+  return [l.seen.card.title, ...l.seen.card.options.map((o) => o.label)].join('\n').replace(/[^\S\n]+/g, '')
+}
+
+/** Claude's "Kept model as Haiku 5.5", in Portuguese; undefined when the name is cut or not there. */
+function keptReason(l: Look): string | undefined {
+  const told = l.flash?.kept ? l.flash : l.told.at(-1)
+  const name = told?.kept ? /^Kept model as (\S+(?: [\d.]+)?)/.exec(told.text)?.[1] : undefined
+  return name && !name.includes('…') ? `Continuou no ${name}` : undefined
+}
+
+const DONE: ControlOutcome = { value: undefined, proven: true }
 
 export interface ClaudeControlsDeps {
   /** The conductor's `command` act (`/model opus`). */
@@ -172,7 +250,7 @@ export interface ClaudeControlsDeps {
   refuseOverCard(ctx: ConductorContext, what: string): Promise<void>
   readTail?: (file: string) => Promise<string | undefined>
   modeTiming?: ModeTiming
-  panelTiming?: PanelTiming
+  changeTiming?: ChangeTiming
 }
 
 const modeLabel = (m: string): string => MODE_OPTIONS.find((o) => o.value === m)?.label ?? m
@@ -208,11 +286,93 @@ export async function cycleToMode(ctx: ConductorContext, want: ClaudeMode, t: Mo
 
 export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
   const readTail = deps.readTail ?? ((f: string) => readFileTail(f))
-  /** A typed command's answer, once no panel stands in place of the box (`guardPanel`). */
-  const guarded = async (ctx: ConductorContext, id: string, r: Proven<void>): Promise<Proven<void>> => {
-    await guardPanel(ctx, id, deps.panelTiming)
-    return r
+  const t = deps.changeTiming ?? CHANGE_TIMING
+
+  const statusValue = async (ctx: ConductorContext, id: TypedControl): Promise<string | undefined> => {
+    if (id === 'fast') return undefined
+    const status = await readStatus(ctx)
+    return id === 'model' ? modelAlias(str(status?.model?.id), str(status?.model?.display_name)) : str(status?.effort?.level)
   }
+
+  /** What says now that the change took (`applied`) or not (`kept`); undefined: nothing yet. */
+  const verdict = async (ctx: ConductorContext, id: TypedControl, want: string | boolean, before: Before, l: Look): Promise<'applied' | 'kept' | undefined> => {
+    const fresh = l.told.slice(before.told)
+    // A flash with the words it had before the command cannot be told new (an old flash that left and came back): the status file decides.
+    if (l.flash && l.flash.text !== before.flash) fresh.push(l.flash)
+    const last = fresh.filter((x) => x.id === id).at(-1)
+    if (last && !last.kept && last.value === want) return 'applied'
+    if (before.status !== want && (await statusValue(ctx, id)) === want) return 'applied'
+    // Only a candidate: a "Kept …" may be the leftover of an earlier change; the callers say when it counts.
+    return last?.kept || (l.flash?.id === id && l.flash.kept) ? 'kept' : undefined
+  }
+
+  const unconfirmed = (id: TypedControl, want: string | boolean, l: Look): ControlOutcome => {
+    const told = l.flash ?? l.latest
+    const other = id === 'fast' && told?.id === 'fast' && told.value === !want
+    return { value: undefined, proven: false, state: 'unconfirmed', ...(other ? { reason: `o modo rápido ficou ${want ? 'desligado' : 'ligado'}` } : {}) }
+  }
+
+  const settled = (state: 'applied' | 'kept', l: Look): ControlOutcome => {
+    const reason = state === 'kept' ? keptReason(l) : undefined
+    return { value: undefined, proven: true, state, ...(reason ? { reason } : {}) }
+  }
+
+  /** The end of a question the change opened: undefined while it is still there. */
+  const follow = async (ctx: ConductorContext, id: TypedControl, want: string | boolean, before: Before, key: string): Promise<ControlOutcome | undefined> => {
+    const start = Date.now()
+    for (;;) {
+      const l = lookOf(await ctx.screen())
+      const state = await verdict(ctx, id, want, before, l)
+      const asked = questionOf(l, before)
+      if (asked === key) return undefined
+      if (state === 'applied') return settled(state, l)
+      // The answer led to another question of the same command (a picker that then confirms).
+      if (asked !== undefined) return { value: undefined, proven: true, state: 'asks', follow: (c) => follow(c, id, want, before, asked) }
+      const past = Date.now() - start
+      // "Kept …" counts only after it had `keptMs` to be outdone by proof that the change took (a stale one must not win).
+      if (state === 'kept' && past >= t.keptMs) return settled('kept', l)
+      if (past >= t.settleMs) return unconfirmed(id, want, l)
+      await t.sleep(t.pollMs)
+    }
+  }
+
+  /** After the command was typed: the first thing that says what came of it, within `settleMs`. */
+  const watch = async (ctx: ConductorContext, id: TypedControl, want: string | boolean, before: Before): Promise<ControlOutcome> => {
+    const end = Date.now() + t.settleMs
+    for (;;) {
+      const l = lookOf(await ctx.screen())
+      const state = await verdict(ctx, id, want, before, l)
+      // "Kept …" is said only after a question or picker closed: before any question it is never the verdict.
+      if (state === 'applied') return settled(state, l)
+      const asked = questionOf(l, before)
+      if (asked !== undefined && l.panel && isKnownNotice(id, l.panel)) return closeNotice(ctx, id, l.panel, t)
+      if (asked !== undefined) return { value: undefined, proven: true, state: 'asks', follow: (c) => follow(c, id, want, before, asked) }
+      if (Date.now() >= end) return unconfirmed(id, want, l)
+      await t.sleep(t.pollMs)
+    }
+  }
+
+  /** Types `/name args` when the value is not already the wanted one, and watches what comes of it. */
+  const change = async (ctx: ConductorContext, id: TypedControl, want: string | boolean, args?: string): Promise<ControlOutcome> => {
+    await deps.refuseOverCard(ctx, `mudar ${id === 'model' ? 'o modelo' : id === 'effort' ? 'o esforço' : 'o modo rápido'}`)
+    const l = lookOf(await ctx.screen())
+    if (l.panel) throw new ConductError('busy', `há um painel aberto na tela desta guia (${l.panel.lines[0] ?? ''}): feche-o no terminal antes`)
+    const status = await statusValue(ctx, id)
+    const told = [l.flash, l.latest].find((x) => x?.id === id && x.value !== undefined)?.value
+    if ((told ?? status ?? (id === 'fast' ? await fastNow(ctx) : undefined)) === want) return DONE
+    const before: Before = { told: l.told.length, flash: l.flash?.text, status, running: l.seen.kind === 'busy' }
+    const r = await deps.command(ctx, id, args)
+    // A panel that took the box's place may read as a command that did not go.
+    if (r.unsent && !panelOf(rowsOf(await ctx.screen()))) return r
+    return watch(ctx, id, want, before)
+  }
+
+  const fastNow = async (ctx: ConductorContext): Promise<boolean | undefined> => {
+    const transcript = str((await readStatus(ctx))?.transcript_path)
+    const tail = transcript ? await readTail(transcript).catch(() => undefined) : undefined
+    return tail === undefined ? undefined : fastOfTranscriptTail(tail)
+  }
+
   const controls: AgentControls = {
     list: CLAUDE_CONTROLS,
 
@@ -233,36 +393,28 @@ export function claudeControls(deps: ClaudeControlsDeps): AgentControls {
         const mode = await footerMode(ctx)
         if (mode) out.mode = { value: mode }
       } catch { /* the screen could not be read: the mode is unknown */ }
-      const transcript = str(status?.transcript_path)
-      if (transcript) {
-        try {
-          const tail = await readTail(transcript)
-          const fast = tail === undefined ? undefined : fastOfTranscriptTail(tail)
-          if (fast !== undefined) out.fast = { value: fast }
-        } catch { /* unknown */ }
-      }
+      try {
+        const fast = await fastNow(ctx)
+        if (fast !== undefined) out.fast = { value: fast }
+      } catch { /* unknown */ }
       return out
     },
 
-    async apply(ctx, id, value): Promise<Proven<void>> {
+    async apply(ctx, id, value): Promise<ControlOutcome> {
       switch (id) {
         case 'model':
         case 'effort':
           if (typeof value !== 'string') throw new ConductError('bad-request', `${id}: um valor da lista`)
-          return guarded(ctx, id, await deps.command(ctx, id, value))
+          return change(ctx, id, value, value)
         case 'mode': {
           if (typeof value !== 'string' || !MODE_OPTIONS.some((o) => o.value === value)) throw new ConductError('bad-request', 'mode: um modo da lista')
           await deps.refuseOverCard(ctx, 'mudar o modo')
           return cycleToMode(ctx, value as ClaudeMode, deps.modeTiming)
         }
-        case 'fast': {
+        case 'fast':
           if (typeof value !== 'boolean') throw new ConductError('bad-request', 'fast: ligado ou desligado')
-          const now = (await controls.read(ctx)).fast?.value
-          if (now === value) return { value: undefined, proven: true }
-          const r = await guarded(ctx, id, await deps.command(ctx, 'fast'))
-          // Unknown before: /fast toggles, so the result is not known to be the wanted one.
-          return now === undefined ? { ...r, proven: false } : r
-        }
+          // A toggle: typed only when the state known is not the wanted one.
+          return change(ctx, id, value)
         default:
           throw new ConductError('bad-request', `não há o controle ${id}`)
       }

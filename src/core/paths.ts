@@ -120,6 +120,16 @@ export function slotAttentionPath(home: string, slotId: string): string {
   return join(slotsDir(home), `${slotId}.attention`)
 }
 
+/** A question of the agent's left by its hook (src/report/claude-hook.mjs, which spells the name itself; a test holds both to it). */
+export function slotAskPath(home: string, slotId: string, askId: string): string {
+  return join(slotsDir(home), `${slotId}.ask.${askId}.json`)
+}
+
+/** Where the answer to that question is written for the hook to take. */
+export function slotAskAnswerPath(home: string, slotId: string, askId: string): string {
+  return join(slotsDir(home), `${slotId}.ask.${askId}.answer.json`)
+}
+
 /** The last answer of the slot's agent (Claude Stop / Codex notify), written by the reporters: `{ ts, sessionId?, text, from }`, replaced each turn.
  * The reporters (`src/report/*.mjs`) cannot import this file and spell the name `<slot>.answer.json` themselves; a test holds both to it. */
 export function slotAnswerPath(home: string, slotId: string): string {

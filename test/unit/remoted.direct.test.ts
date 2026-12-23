@@ -64,8 +64,10 @@ describe('the Direto from afar: arguments and projectors', () => {
       assert.equal(directArgs('direct.read', { slotId: 's1', ...bad }), 'bad-request', JSON.stringify(bad))
     assert.deepEqual(directArgs('direct.send', { slotId: 's1', text: 'oi' }), { slot: 's1', text: 'oi' })
     for (const text of ['', '   ', 'x'.repeat(DIRECT_TEXT_MAX + 1), 7]) assert.equal(directArgs('direct.send', { slotId: 's1', text }), 'bad-request')
-    for (const choice of ['yes', 'session', 'always', 'no', '1', '12']) assert.deepEqual(directArgs('direct.answer', { slotId: 's1', choice }), { slot: 's1', choice })
-    for (const choice of ['0', '123', 'sim', 1, '']) assert.equal(directArgs('direct.answer', { slotId: 's1', choice }), 'bad-request')
+    const id = '0a1b2c3d-4'
+    for (const choice of ['yes', 'session', 'always', 'no', '1', '12']) assert.deepEqual(directArgs('direct.answer', { slotId: 's1', choice, id }), { slot: 's1', choice, id })
+    for (const choice of ['0', '123', 'sim', 1, '']) assert.equal(directArgs('direct.answer', { slotId: 's1', choice, id }), 'bad-request')
+    for (const bad of [undefined, '', 7, 'x', '0a1b2c3d', '0a1b2c3d-', '0A1B2C3D-4', '0a1b2c3d-1234567890']) assert.equal(directArgs('direct.answer', { slotId: 's1', choice: 'yes', id: bad }), 'bad-request', 'an answer names its question')
     assert.equal(DIRECT_TEXT_MAX, LINE_BODY_MAX, 'a text from afar is as long as a speech')
   })
 
@@ -115,6 +117,11 @@ describe('the Direto from afar: arguments and projectors', () => {
   test('the card; the refusals of send and answer pass as they came', () => {
     const card = { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }, { id: '<x>', label: 'no' }] } }
     assert.deepEqual(json(resultBody('direct.card', { answer: card })), { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }] } })
+    const said = { title: 'Trocar o modelo?', text: 'A conversa está em cache.', options: [{ id: '1', label: 'Sim, trocar', secret: 1 }, { id: '<x>', label: 'no' }] }
+    assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'dialog', id: '0a1b2c3d-4', card: { title: 'Switch model?', text: '', options: [{ id: '1', label: 'Yes' }], said, busy: true, view: { rows: ['x'], keys: [] }, ask: { id: 'abc', questions: [{ question: 'segredo?' }] } } } })),
+      { state: 'dialog', id: '0a1b2c3d-4', card: { title: 'Switch model?', text: '', options: [{ id: '1', label: 'Yes' }], said: { ...said, options: [{ id: '1', label: 'Sim, trocar' }] } } }, 'the name and the words go; the rows of the screen do not')
+    assert.equal('id' in (json(resultBody('direct.card', { answer: { ...card, id: 'C:\\x' } })) as object), false, 'a name of another shape does not go')
+    assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'unknown', id: '0a1b2c3d-5', view: { rows: ['segredo'], keys: [] } } })), { state: 'unknown' })
     assert.deepEqual(json(resultBody('direct.card', { answer: { state: 'idle', card: { title: 'x' } } })), { state: 'idle' })
     assert.deepEqual(json(eventBody('direct.card', { payload: { slot: 's1', card: { state: 'weird' } } })), { slot: 's1', card: { state: 'unknown' } })
     for (const reason of ['with-user', 'busy', 'unsent', 'unsupported', 'conductor-failed'])
@@ -219,10 +226,10 @@ describe('the Direto through a real House', () => {
     assert.deepEqual(await s.request(OP('direct.card'), { slotId: 's1' }), { status: RES_STATUS.ok, body: { state: 'idle' } })
     assert.deepEqual(await s.request(OP('direct.send'), { slotId: 's1', text: 'olá' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: true, proven: true } })
     assert.deepEqual(await s.request(OP('direct.send'), { slotId: 's1', text: 'ocupado' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'with-user' } })
-    assert.deepEqual(await s.request(OP('direct.answer'), { slotId: 's1', choice: 'yes' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'no-request' } })
+    assert.deepEqual(await s.request(OP('direct.answer'), { slotId: 's1', choice: 'yes', id: '0a1b2c3d-4' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'no-request' } })
     assert.deepEqual(t.calls.map((c) => [c.name, c.args]), [
       ['direct.open', { slot: 's1' }], ['direct.read', { slot: 's1', limit: 3 }], ['direct.card', { slot: 's1' }],
-      ['direct.send', { slot: 's1', text: 'olá' }], ['direct.send', { slot: 's1', text: 'ocupado' }], ['direct.answer', { slot: 's1', choice: 'yes' }],
+      ['direct.send', { slot: 's1', text: 'olá' }], ['direct.send', { slot: 's1', text: 'ocupado' }], ['direct.answer', { slot: 's1', choice: 'yes', id: '0a1b2c3d-4' }],
     ], 'the slot as `slot`, nothing else of the body')
     assert.deepEqual((await s.request(OP('direct.open'), { slotId: 'missing' })).status, RES_STATUS.notFound)
     assert.equal((await s.request(OP('direct.read'), { slotId: 's1', extra: 1 })).status, RES_STATUS.badRequest)
@@ -253,7 +260,7 @@ describe('the Direto through a real House', () => {
   test('without direct every line is 0x03 and nothing is fed; without direct:write only the writes are', async () => {
     scopes(allScopes.filter((x) => x !== 'direct:write'))
     assert.equal((await s.request(OP('direct.send'), { slotId: 's1', text: 'x' }, { actId: actId() })).status, RES_STATUS.noScope)
-    assert.equal((await s.request(OP('direct.answer'), { slotId: 's1', choice: '1' }, { actId: actId() })).status, RES_STATUS.noScope)
+    assert.equal((await s.request(OP('direct.answer'), { slotId: 's1', choice: '1', id: '0a1b2c3d-4' }, { actId: actId() })).status, RES_STATUS.noScope)
     assert.equal((await s.request(OP('direct.read'), { slotId: 's1' })).status, RES_STATUS.ok)
     scopes(allScopes.filter((x) => x !== 'direct' && x !== 'direct:write'))
     await until(() => bench.house.directLoad().held === 0 || undefined, 2_000, 'the scope gone lets the reader go')
