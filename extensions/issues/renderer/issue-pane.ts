@@ -30,6 +30,7 @@ import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-r
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { newsRing } from './marks.ts'
+import type { CardView } from './quote-rules.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
@@ -59,8 +60,8 @@ export interface IssueHost {
   client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
-  /** Copies the link of the issue (or of one item) and says so. */
-  copyLink(issue: string, item: string | undefined): void
+  /** Copies the link of the issue (or of one item) and says whether it did; resolves true only when the text was copied. */
+  copyLink(issue: string, item: string | undefined): Promise<boolean>
   /** The app's context menu: built when it opens. */
   menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The pins of the items' menu, which are the signs of every row; absent, the app's two. */
@@ -92,6 +93,8 @@ export interface IssueHost {
   agents(): readonly { id: string; name: string; kind: string; alive?: boolean }[]
   /** Brings an agent's tab (or its quick view) to the front. */
   showAgent?(id: string): void
+  /** The box to write to an agent about this issue, at the foot of its tab; false or absent: the app's pick box. */
+  askAgent?(issue: string, agent: { id: string; name: string }, item: string | undefined, card: CardView): boolean
   /** A passing notice. */
   say(text: string): void
   /** The pane is never shown (the one held for a menu with no tab): what it would say in its header goes out as a passing notice. */
@@ -406,7 +409,10 @@ export class IssuePane {
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
       showAgent: (id) => { this.host.showAgent?.(id) },
-      copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
+      askAgent: (agent, item, card) => this.host.askAgent?.(this.issueId, agent, item, card) ?? false,
+      copyLink: (item) => {
+        void this.host.copyLink(this.issueId, item).then((copied) => { if (copied && item === undefined && !this.disposed) this.markCopied() })
+      },
       goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
       besideChannel: () => {
         const room = this.flipRoom, from = this.api?.id
@@ -433,7 +439,7 @@ export class IssuePane {
     this.strips = new ItemStrips({
       root: this.element, visible: () => this.visible, ...(this.host.itemPins ? { pins: this.host.itemPins } : {}),
       template: () => acts.itemTemplate(), rows: (id) => acts.itemRows(id),
-      discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => { this.host.copyLink(this.issueId, id) },
+      discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => this.host.copyLink(this.issueId, id),
     })
     this.makeBlocks()
     this.acts = acts

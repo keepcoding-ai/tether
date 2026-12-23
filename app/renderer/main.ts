@@ -96,6 +96,7 @@ import { UPDATE_CHANNEL_KEY } from '../shared/update-settings.ts'
 import { showToast, toastSnapshot } from './toast.ts'
 import { askCarousel } from './ask-card.ts'
 import { PaneRequests } from './pane-requests.ts'
+import { PaneFeet } from './pane-feet.ts'
 import type { AskIdentityInput } from '../shared/ask-rules.ts'
 import { ASK_OWNER, wireAgentAsks } from './ask-agents.ts'
 import { slotTitle } from '../shared/agent-info.ts'
@@ -611,6 +612,10 @@ const host: PanelHost = {
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
   faceOf: faceId => paneFaces.get(faceId)?.face,
+  footOf: id => paneFeet.of(id),
+  isCurrentPane: id => currentDesk().activePanel?.id === id,
+  // Deferred: a pane that moves to another desk is disposed and born again in one go, and keeps its foot.
+  onGone: id => { if (paneFeet.of(id)) queueMicrotask(() => { if (!findPanel(id)) paneFeet.forget(id) }) },
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
   getStartError: id => startErrors.get(id),
   isStartPending: id => pendingStarts.has(id),
@@ -4178,6 +4183,11 @@ function paneFaceOf(paneId: string): string | undefined {
   const f = (findPanel(paneId)?.params as Record<string, unknown> | undefined)?.face
   return typeof f === 'string' ? f : undefined
 }
+/** The extensions' feet of terminal panes (`TetherUi.panes.setFoot`). */
+const paneFeet = new PaneFeet({
+  hasTerminal: id => panels.has(id) && findPanel(id) !== undefined,
+  changed: id => panels.get(id)?.syncFoot(),
+})
 const appStart = Date.now()
 let suspendSettings: SuspendSettings = DEFAULT_SUSPEND
 let suspendTimer: ReturnType<typeof setInterval> | undefined
@@ -8181,7 +8191,7 @@ function activateRendererExtensions(): void {
     // what is live; disposing the store still disposes every remaining one, each exactly once.
     const add = <T extends IDisposable>(d: T): T => addSelfRemoving(own, d)
     // What the extension put on the UI goes with it.
-    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); paneRequests.removeOwner(id); paneRequests.removeOwner(bannerOwner(id)) }))
+    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); paneRequests.removeOwner(id); paneRequests.removeOwner(bannerOwner(id)); paneFeet.removeOwner(id) }))
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
@@ -8256,6 +8266,7 @@ function activateRendererExtensions(): void {
         registerFace: (faceId, face) => add(registerPaneFace(id, faceId, face)),
         setFace: (paneId, faceId) => setPaneFace(paneId, faceId),
         faceOf: paneId => paneFaceOf(paneId),
+        setFoot: (paneId, foot) => paneFeet.set(id, paneId, foot),
         onDidUse: listener => { paneUseListeners.add(listener); return add(toDisposable(() => { paneUseListeners.delete(listener) })) },
         emblems: paneId => door.emblemsOf(paneId),
         tabLine: paneId => door.tabLineOf(paneId),

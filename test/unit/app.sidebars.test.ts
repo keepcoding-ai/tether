@@ -248,3 +248,9 @@ describe('pads that follow their owner (ui.padsFollowFocus)', () => {
     assert.equal(readSideBars({}).following, undefined)
   })
 })
+
+test('a pad\'s counter that waits for the person wears the "com você" colour, halo included', () => {
+  const css = readFileSync(join(import.meta.dirname, '../../app/renderer/styles.css'), 'utf8')
+  assert.match(css, /^\.sb-badge\.waiting \{ background: var\(--x-alert\); color: var\(--x-alert-foreground\); \}/m)
+  assert.match(css, /^\.sb-badge\.pip \{[^}]*box-shadow: 0 0 0 2px color-mix\(in srgb, var\(--x-alert\) 30%, transparent\); \}/m)
+})
