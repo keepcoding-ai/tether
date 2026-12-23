@@ -40,10 +40,11 @@ import { ManyFlow, type RunHook } from './many-flow.ts'
 import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
+import { DeadlineTimer } from './deadline.ts'
 import { ViewWatcher } from './visibility.ts'
 import { grouped } from './menu-groups.ts'
 import { ownRows, rowMenuRows, type RowMenuActs, type RowMenuView } from './menu-rows.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, nextReview, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
 /** What the pane needs of the app. */
@@ -281,6 +282,9 @@ export class BoardPane {
   private shownById = new Map<string, Summary>()
   private waitIds: string[] = []
 
+  /** The nearest deadline of an impeded issue: when it passes, its card says another turn. */
+  private readonly deadline = new DeadlineTimer(() => { this.paintStages({ stages: new Set(['impeded']), ids: new Set() }) })
+
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
@@ -375,6 +379,7 @@ export class BoardPane {
     this.subs.push({ dispose: () => { ro.disconnect() } })
     this.subs.push(new ViewWatcher(this.element, (v) => {
       this.feed.setVisible(v)
+      if (!v) this.deadline.dispose() // back in sight, the reading draws and aims again
       if (v && this.kanban && this.view() === 'kanban') this.applyFit() // a change of the way made while it was out of sight is drawn now (classes, and only if it differs)
       // The desk changed while the board was out of sight: it was only marked old, and pays now.
       if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
@@ -400,6 +405,7 @@ export class BoardPane {
     this.chosen = new Set()
     this.tellChoice()
     for (const s of this.subs) s.dispose()
+    this.deadline.dispose()
     this.cardActs.dispose()
     this.flow.dispose()
     this.many.dispose()
@@ -734,7 +740,13 @@ export class BoardPane {
   }
 
   /** The body after a reading: the kanban, or the words that say why there is none. */
-  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }) }
+  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }); this.aimDeadline() }
+
+  /** Called after each drawing of what the daemon says: the next deadline is the one of what is loaded now. Out of sight nothing waits. */
+  private aimDeadline(): void {
+    const now = this.host.now()
+    this.deadline.aim(this.feed.visible && !this.disposed ? nextReview(this.feed.data.stage('impeded')?.issues ?? [], now) : undefined, now)
+  }
 
   private drawBody(): void {
     const d = this.feed.data
@@ -1752,7 +1764,7 @@ export class BoardPane {
   }
 
   /** A card that changes column leaves one stage and enters another: the strip is moved once, after all of them. */
-  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }) }
+  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }); this.aimDeadline() }
 
   private drawStages(t: Touched): void {
     // The board may turn into the empty words, or come back from them: then the body is redone, once.
