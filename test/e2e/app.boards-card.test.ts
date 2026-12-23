@@ -672,6 +672,10 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
         const who = card(42).locator('.bd-who.ag')
         await setTheme(theme)
         await size(1500, 900)
+        // The pad beside the desk floats over the pane in a narrow window: every open one is closed for the photos.
+        const open = await page.evaluate(() => (window.__tether.padFrames() as { pad: string; shown: boolean }[]).filter(p => p.shown).map(p => p.pad))
+        console.log(`pads open at the photos: ${open.join(' ') || 'none'}`)
+        for (const p of open) await page.evaluate(x => window.__tether.togglePad(x), p)
         await show('kanban', 'compact')
         await fit(columns[1]!, wide.column ?? 300, 1 / 3)
         await away()
