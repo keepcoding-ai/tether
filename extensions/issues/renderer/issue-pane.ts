@@ -30,6 +30,7 @@ import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-r
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { newsRing } from './marks.ts'
+import type { CardView } from './quote-rules.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
@@ -92,6 +93,8 @@ export interface IssueHost {
   agents(): readonly { id: string; name: string; kind: string; alive?: boolean }[]
   /** Brings an agent's tab (or its quick view) to the front. */
   showAgent?(id: string): void
+  /** The box to write to an agent about this issue, at the foot of its tab; false or absent: the app's pick box. */
+  askAgent?(issue: string, agent: { id: string; name: string }, item: string | undefined, card: CardView): boolean
   /** A passing notice. */
   say(text: string): void
   /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
@@ -404,6 +407,7 @@ export class IssuePane {
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
       showAgent: (id) => { this.host.showAgent?.(id) },
+      askAgent: (agent, item, card) => this.host.askAgent?.(this.issueId, agent, item, card) ?? false,
       copyLink: (item) => {
         void this.host.copyLink(this.issueId, item).then((copied) => { if (copied && item === undefined && !this.disposed) this.markCopied() })
       },

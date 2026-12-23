@@ -736,3 +736,26 @@ dialog.is-nw.is-fo { width: 440px; }
   .is-pane.is-flipped > .is-hov > .is-hov-b { overflow-x: hidden; }
 }
 .aid-letter[data-letter]::before { content: attr(data-letter); }
+
+/* "Discutir" with an agent: the box at the foot of its tab (agent-ask.ts), outside `.is-pane`. `:where` keeps these under the card's own rules. */
+.is-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 8px 12px 10px; border-top: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 13px/1.45 var(--ui); }
+.is-ask :where(svg.ph) { width: 1em; height: 1em; flex: none; fill: currentColor; }
+:where(.is-ask) button { font: inherit; color: inherit; cursor: pointer; }
+.is-ask-to { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg-dim); font-size: 12px; }
+.is-ask-to > .aid-view { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--fg); font-weight: 500; white-space: nowrap; }
+.is-ask-to .aid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.is-ask-box { position: relative; min-width: 0; padding: 3px 40px 3px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.is-ask-box:focus-within { border-color: var(--accent); }
+.is-ask-cite { display: flex; align-items: flex-start; margin: 6px 6px 2px; }
+.is-ask-cite > :first-child { min-width: 0; margin: 0; }
+.is-ask-cite > .is-cit { flex: 1 1 auto; }
+.is-ask-x { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); }
+.is-ask-x:hover { background: var(--bg-hover); color: var(--fg); }
+.is-ask-x > svg.ph { font-size: 15px; }
+.is-ask-in { display: block; box-sizing: border-box; width: 100%; height: 34px; max-height: 140px; padding: 6px 8px; border: 0; background: none; outline: none; resize: none; overflow-y: auto; color: var(--fg); font: inherit; }
+.is-ask-go { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+.is-ask-go:hover { background: var(--accent-hover); color: var(--on-accent); }
+.is-ask-go:disabled { opacity: .55; cursor: default; }
+.is-ask-x:focus-visible, .is-ask-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-ask-ne { margin: 0; color: var(--warn); font-size: 12px; overflow-wrap: anywhere; }
+.is-ask-ne[hidden] { display: none; }

@@ -53,6 +53,7 @@ import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
 import { ChannelStrips } from './renderer/channel-strip.ts'
 import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
+import { AgentAsk } from './renderer/agent-ask.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -194,6 +195,18 @@ export function activate(ui: TetherUi): Disposable[] {
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   /** What an agent's name needs to lead to its tab. */
   const agentLinks: AgentLinkDeps = agentLinkDeps(ui)
+  /** The press on a citation's card: it alone turns a tab shown on its channel back to the issue; then the app's own link. */
+  const openCited = (issue: string, item: string | undefined): void => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) }
+  // "Discutir" with an agent: the box at the foot of its tab (renderer/agent-ask.ts).
+  const asks = new AgentAsk({
+    setFoot: (agent, foot) => ui.panes.setFoot(agent, foot),
+    hasTab: (agent) => { const a = ui.agents.get(agent); return !!a && a.alive && a.placed !== false && agentLinks.sleepingDesk?.(agent) === undefined },
+    showAgent: (agent) => { ui.agents.focus(agent) },
+    send: (issue, agent, item, text) => client.discuss(issue, agent, item, text),
+    open: openCited,
+    identity: (agent, name) => ownerChip(agent, name, false).build() ?? document.createElement('span'),
+    say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+  })
   const host: IssueHost = {
     client,
     linkify,
@@ -268,6 +281,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind, alive: a.alive })),
     showAgent: (id) => { ui.agents.focus(id) },
+    askAgent: (issue, agent, item, card) => asks.ask(agent, { issue, item, card }),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
@@ -364,7 +378,10 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const heard = client.onSeen((id, summary) => { seals.seen(id, summary) })
   const presence = watch.onPresence((id) => { seals.tab(id) })
-  const placed = ui.agents.onDidChange((pane) => { seals.placed(pane.slotId) })
+  const placed = ui.agents.onDidChange((pane) => {
+    seals.placed(pane.slotId)
+    if (!ui.agents.get(pane.slotId)) asks.forget(pane.slotId)
+  })
   // The number on the rail's icon: the seals and the badge ask the same first page, so the start-up reading is one request, shared.
   const railBadge = new RailBadge((badge) => { ui.pads.setBadge(PAD_ID, badge) })
   const railHeard = client.onSeen((id, summary) => { railBadge.seen(id, summary) })
@@ -392,7 +409,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // is the person's own press: it alone turns a tab shown on its channel back to the issue (`pressedCard`); then the app's own link, where
   // the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
   const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), activity: (issue) => client.activity(issue, { limit: 200 }), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
-    open: (issue, item) => { live.get(issuePaneId(issue))?.pressedCard(); ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
+    open: openCited,
     draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
     say: (text) => { ui.toast.show({ text, ms: 6000 }) },
   })
@@ -668,6 +685,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
+    { dispose: () => { asks.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
