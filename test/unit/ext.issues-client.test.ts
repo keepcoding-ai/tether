@@ -223,8 +223,8 @@ describe('events', () => {
     await tick()
     const held = gate<IssueDocument>()
     fake.handlers.set('read', () => held.promise)
-    scene.item({ ids: ['p2'], state: 'done' })
     scene.block('p2')
+    scene.item({ ids: ['p2'], state: 'done' })
     fake.emit(scene.item({ ids: ['p3'], state: 'doing' })) // gap: reading 1
     const stale = clone(scene.document()) // reading 1 answers... then a newer write happens
     const newer = scene.item({ ids: ['p3'], state: 'done' })
