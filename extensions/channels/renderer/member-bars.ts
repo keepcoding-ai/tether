@@ -91,7 +91,7 @@ export class MemberBars {
     } else if (!rec.m || !rec.holder.contains(document.activeElement)) this.drop(rec)
   }
 
-  /** The place the bar asks of its row (channels.css .ch-mbar): the row gives up to a share of itself, and the bar folds. */
+  /** The place the bar asks of its row (channels.css .ch-mbar): a short row takes it back before it cuts the name, and the bar folds. */
   private ask(rec: Rec): void { rec.holder.style.setProperty('--bar-w', `${rowBarWidth(barButtons(rec.bar!.element))}px`) }
 
   private drop(rec: Rec): void {
