@@ -15,6 +15,7 @@ import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { loadLayoutFile } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
+import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
@@ -152,6 +153,7 @@ const appLog = createAppLog(join(home, 'tether-app.log'), mainExec, {
   emergency: (path, text) => (require(join(__dirname, 'exec-table.cjs')) as { table: OpTable }).table.appendText(path, text),
 })
 installStdioGuard(appLog)
+const faults = installMainFaults(home)
 process.on('exit', () => appLog.emergencySync())
 appLog(`executor: ${mainExec.mode}`)
 appLog(`start: ppid ${process.ppid}, exec ${process.execPath}, cwd ${process.cwd()}, args ${JSON.stringify(process.argv.slice(1))}${replacedPid ? `, replaces pid ${replacedPid} (Reiniciar o app)` : ''}`)
@@ -239,7 +241,7 @@ async function readJsonAsync<T>(path: string, fallback: T): Promise<T> {
 
 /** Waits (at most ms) for the log, the settings file and every executor request in flight: before the process leaves. */
 async function drainDisk(ms = 2000): Promise<void> {
-  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain()])
+  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain(), faults.settle(ms)])
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */

@@ -10,12 +10,13 @@
 //   hand / pause .......... the hand is with the person (taken / paused)
 //   struck letter ......... the pane's owner was forgotten, the pane went back to the person
 //   line under the tab .... the pane is commanded by its desk (inherited), quiet otherwise
-//   status bar line ....... who commands and the last thing it did
+//   header line ........... who commands and the last thing it did (status bar); while she took the pane, the seal "Com você · Atrium",
+//                           pinned to the tab strip so it never goes out of sight
 // Nothing here is orange: the hue is always `hueOf(owner)` (the one chosen, else the automatic), or none. The owner's icon is its
 // engine's (`engineOf`), never a generic robot.
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { engineOf } from '../../../app/renderer/agent-ui.ts'
-import { effective, type DeskFacts, type Hand, type LastAct, type OwnerId, type Ownership, type PaneFacts } from '../rules.ts'
+import { effective, type DeskFacts, type Effective, type Hand, type LastAct, type OwnerId, type Ownership, type PaneFacts } from '../rules.ts'
 
 /** The most emblems one pane's tab takes (the app's MAX_TAB_EMBLEMS); the cases below never exceed it. */
 export const MAX_EMBLEMS = 3
@@ -63,11 +64,18 @@ export interface EmblemMark {
   variant?: 'struck'
 }
 
+/** A pane the person took by her own hand on it: what the seal's menu acts on. */
+export interface HeldMark { owner: OwnerId; since: string; keep: boolean }
+
 export interface HeadMark {
   icon: string
   hue?: number
   text: string
   tooltip: string
+  /** Stays in sight with the status bar folded (PaneHeadItem.pinned). */
+  pinned?: true
+  /** The seal opens the menu of the hold; absent, the tab's menu. */
+  held?: HeldMark
 }
 
 export interface PaneMarks {
@@ -175,19 +183,23 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
 
     const marks: PaneMarks = { emblems }
     if (commander !== undefined && eff.via === 'desk' && eff.hand === 'owner') marks.line = hueOf(commander)
-    if (commander !== undefined && p.type === 'terminal') marks.head = headOf(commander, eff.via!, eff.hand, eff.handWhy, input.paneLast.get(p.id), name(commander), clock, engine(commander))
+    if (commander !== undefined && p.type === 'terminal') marks.head = headOf(commander, eff, facts.hand, input.paneLast.get(p.id), name(commander), clock, engine(commander))
     if (emblems.length > 0 || marks.line !== undefined || marks.head) panes.set(p.id, marks)
   }
   return { seals, panes }
 }
 
-function headOf(commander: OwnerId, via: 'pane' | 'desk' | 'self', hand: 'owner' | 'user', why: 'taken' | 'paused' | undefined,
+function headOf(commander: OwnerId, { via, hand, handWhy }: Effective, own: Hand | undefined,
   last: LastAct | undefined, name: string, clock: (iso: string) => string, engineIcon: string): HeadMark {
   const tooltip = 'Quem comanda e a última coisa que fez'
   if (hand === 'user') {
-    return why === 'paused'
-      ? { icon: 'pause', text: 'pausada por você', tooltip: `${name} está pausada aqui: não age até você retomar` }
-      : { icon: 'hand-grabbing', text: 'com você', tooltip: `Com você: ${name} só volta a comandar quando você devolver` }
+    if (handWhy === 'paused') return { icon: 'pause', text: 'pausada por você', tooltip: `${name} está pausada aqui: não age até você retomar` }
+    const keep = own?.keep === true
+    return {
+      icon: keep ? 'lock-simple' : 'hand-grabbing', text: `Com você · ${name}`, pinned: true,
+      tooltip: keep ? `Com você até devolver: ${name} não pede` : `Com você: ${name} só volta a comandar quando você devolver`,
+      ...(own && via !== 'self' ? { held: { owner: commander, since: own.since, keep } } : {}),
+    }
   }
   const who = via === 'desk' ? `${name} pela mesa` : via === 'self' ? `${name} · de si` : name
   const did = last && last.by === commander ? `${LAST_VERBS[last.verb] ?? last.verb} ${clock(last.at)}`.trim() : ''

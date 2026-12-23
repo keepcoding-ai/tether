@@ -36,6 +36,8 @@ export interface CommandContext {
   unread?: boolean
   /** The active pane is an agent slot: whether the person marked it "Não suspender". Absent for a shell or any other pane. */
   noSuspend?: boolean
+  /** The active pane has an open request (pane-requests.ts). */
+  request?: boolean
   /** How many pads the side bars have. */
   pads?: number
   /** The current pad: the open one most recently opened or focused. */
