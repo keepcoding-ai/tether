@@ -19,8 +19,12 @@ export function membersOnWidth(s: MembersBoxState, width: number, topPx: number)
   return { open, touched: s.touched, seen: s.seen }
 }
 
-/** A frame was painted with the pane at this width: the box it shows now is the one the person has seen. */
-export function membersOnPaint(s: MembersBoxState, width: number, topPx: number): MembersBoxState {
-  if (width <= 0) return s
-  return { ...membersOnWidth(s, width, topPx), seen: true }
+/**
+ * A frame was painted with the pane at this width: the box it shows now is the one the person has seen. Not so while the layout
+ * reaching to `right` overflows the window: the window already narrowed and the dock has yet to follow (measured 120 to 340 ms
+ * later), so the width is the old one.
+ */
+export function membersOnPaint(s: MembersBoxState, width: number, topPx: number, right: number, windowWidth: number): MembersBoxState {
+  const next = membersOnWidth(s, width, topPx)
+  return width <= 0 || right > windowWidth + 1 ? next : { ...next, seen: true }
 }

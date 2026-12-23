@@ -2404,8 +2404,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * Marks the pane as seen after it was painted with a size. Asked from the resize observer, so the dock's own frame (its layout
-     * after the window changed) is queued ahead of this one; two frames, so one was painted in between. A hidden window draws none.
+     * Marks the pane as seen once it was painted with a size that fits the window (a hidden window draws no frames). A stale one
+     * is left unseen: the dock's relayout resizes the pane and asks again.
      */
     private seeMembers(): void {
       if (this.membersSeen || this.membersFrame !== undefined || this.element.clientWidth <= 0) return
@@ -2413,7 +2413,8 @@ export function createChannelViews(host: ChannelHost) {
         this.membersFrame = requestAnimationFrame(() => {
           this.membersFrame = undefined
           const was = this.membersOpen
-          this.widthOfMembers(membersOnPaint)
+          const right = (this.element.closest('.dv-dockview') ?? this.element).getBoundingClientRect().right
+          this.widthOfMembers((s, width, topPx) => membersOnPaint(s, width, topPx, right, window.innerWidth))
           if (this.membersOpen !== was) this.paintSide()
         })
       })

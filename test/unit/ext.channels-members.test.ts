@@ -6,7 +6,7 @@ import { membersOnPaint, membersOnWidth, type MembersBoxState } from '../../exte
 const TOP = 720
 const BUILT: MembersBoxState = { open: true, touched: false, seen: false }
 /** The pane as built, then each width in turn, a frame painted after each one. */
-const after = (...widths: number[]): MembersBoxState => widths.reduce((s, w) => membersOnPaint(s, w, TOP), BUILT)
+const after = (...widths: number[]): MembersBoxState => widths.reduce((s, w) => membersOnPaint(s, w, TOP, w, w), BUILT)
 
 describe('members box on width', () => {
   test('a pane first seen with room starts open, one first seen narrow starts closed', () => {
@@ -17,9 +17,10 @@ describe('members box on width', () => {
   })
 
   test('a stale width measured before the first frame does not stick', () => {
-    const stale = membersOnWidth(BUILT, 1312, TOP)
+    const stale = membersOnPaint(BUILT, 1312, TOP, 1360, 521)
     assert.equal(stale.open, true)
-    assert.equal(membersOnPaint(membersOnWidth(stale, 431, TOP), 431, TOP).open, false)
+    assert.equal(stale.seen, false, 'a pane past the window edge is not yet seen')
+    assert.equal(membersOnPaint(stale, 431, TOP, 479, 521).open, false)
   })
 
   test('a box seen open stays open through narrowing, hiding and widening', () => {
