@@ -21,6 +21,11 @@ const at = (installed: Partial<Current> = {}): LocalUpdate => ({ root: 'R', inst
 const notices = (apply: UpdateApply, local = at()) => updateNotices(updateView(state(apply), '0.1.0', local))
 
 describe('states', () => {
+  test('a version that failed here after the check that found it is no longer offered', () => {
+    const view = updateView(state(), '0.1.0', at({ bad: ['0.2.0'] }))
+    assert.deepEqual([view.kind, view.version], ['none', undefined])
+  })
+
   test('ready: "quando pararem" is the default; outside a versioned install there is no button', () => {
     const view = updateView(state(), '0.1.0', at())
     assert.deepEqual(panelActions(view).map(a => [a.label, !!a.primary]), [['Quando pararem', true], ['Atualizar agora', false]])

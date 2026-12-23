@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { CHECK_EVERY_MS, CHECK_JITTER_MS, FETCH_TIMEOUT_MS, FIRST_CHECK_MAX_MS, FIRST_CHECK_MIN_MS, SIGNATURE_RETRY_MS, UpdateChecker, type UpdateCheckerDeps, type UpdateFetch } from '../../src/update/checker.ts'
+import { machineIdPath, rolloutBucket } from '../../src/update/rollout.ts'
+import { normalizeUpdateChannel, updateChannelUrl } from '../../app/shared/update-settings.ts'
 import { updateStatePath, type UpdateState } from '../../src/update/state.ts'
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -239,5 +241,58 @@ describe('update checker', () => {
     await t.checker.checkNow()
     assert.deepEqual(readdirSync(dirname(updateStatePath(t.home))), ['state.json'])
     assert.equal(t.stored().v, 1)
+  })
+})
+
+describe('update checker: channels, rollout and bad versions', () => {
+  const served = (t: ReturnType<typeof setup>, manifest: object): void => { Object.assign(t.served, channel(manifest)) }
+
+  test('the manifest of the chosen channel is the one fetched', async () => {
+    let chosen = 'stable'
+    const t = setup({ channel: () => chosen, url: () => updateChannelUrl('https://example.invalid/<channel>.json', normalizeUpdateChannel(chosen)) })
+    await t.checker.checkNow()
+    chosen = 'beta'
+    served(t, { sequence: 2, version: '0.3.0' })
+    t.requests.length = 0
+    await t.checker.checkNow()
+    assert.deepEqual(t.requests, ['https://example.invalid/beta.json', 'https://example.invalid/beta.json.sig'])
+    // Each channel counts its own sequence.
+    assert.deepEqual([t.stored().channel, t.stored().result.version, t.stored().lastSequence], ['beta', '0.3.0', 2])
+  })
+
+  test('outside the rollout the version is not offered; the machine id is made once', async () => {
+    const t = setup()
+    served(t, { sequence: 6, version: '0.2.0', rollout: 0 })
+    await t.checker.checkNow()
+    assert.deepEqual(t.stored().result, { kind: 'none' })
+    assert.equal(t.stored().lastSequence, 6)
+    const id = readFileSync(machineIdPath(t.home), 'utf8')
+    const bucket = rolloutBucket(id)
+    served(t, { sequence: 7, version: '0.2.0', rollout: bucket })
+    await t.checker.checkNow()
+    assert.equal(t.stored().result.kind, 'none')
+    served(t, { sequence: 8, version: '0.2.0', rollout: bucket + 1 })
+    await t.checker.checkNow()
+    assert.equal(t.stored().result.kind, 'available')
+    assert.equal(readFileSync(machineIdPath(t.home), 'utf8'), id)
+  })
+
+  test('a blocked or too old running version is offered the way out whatever the rollout', async () => {
+    const t = setup()
+    served(t, { sequence: 6, version: '0.2.0', blocked: ['0.1.0'], rollout: 0 })
+    await t.checker.checkNow()
+    assert.equal(t.stored().result.kind, 'blocked-current')
+    served(t, { sequence: 7, version: '0.2.0', minVersion: '0.1.5', rollout: 0 })
+    await t.checker.checkNow()
+    assert.equal(t.stored().result.kind, 'required')
+  })
+
+  test('a version that failed on this machine is never offered', async () => {
+    for (const extra of [{}, { blocked: ['0.1.0'] }, { minVersion: '0.1.5' }]) {
+      const t = setup({ bad: async () => ['0.2.0'] })
+      served(t, { sequence: 6, version: '0.2.0', ...extra })
+      await t.checker.checkNow()
+      assert.deepEqual(t.stored().result, { kind: 'none' })
+    }
   })
 })

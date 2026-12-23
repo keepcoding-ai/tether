@@ -186,7 +186,7 @@ function extractZip(zip: string, into: string): Promise<void> {
 }
 
 // Electron's fs reads *.asar as a folder; original-fs, which exists only inside Electron, reads the file.
-const diskFs = (): typeof nodeFs => process.versions.electron
+export const diskFs = (): typeof nodeFs => process.versions.electron
   ? createRequire(typeof __filename === 'string' ? __filename : import.meta.url)('original-fs') as typeof nodeFs
   : nodeFs
 

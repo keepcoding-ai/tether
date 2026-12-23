@@ -1,7 +1,8 @@
 // The checker of the signed update channel: downloads <url> and <url>.sig, verifies them (manifest.ts) and records what they
 // mean for the running version (state.ts). It only tells: applying an update is still the install line. Lives in the Electron
 // main (the only bundle with the public key); fetch, clock, timers, randomness and the state's place come from outside.
-import { assess, ManifestError, verifyChannel, type Manifest } from './manifest.ts'
+import { assess, ManifestError, verifyChannel, type Assessment, type Manifest } from './manifest.ts'
+import { inRollout } from './rollout.ts'
 import { readUpdateState, updateStatePath, updateUpdateState, type UpdateDisabled, type UpdateErrorCode, type UpdateResult, type UpdateState } from './state.ts'
 
 export const FETCH_TIMEOUT_MS = 15_000
@@ -29,6 +30,8 @@ export interface UpdateCheckerDeps {
   /** Read at each check, so a change of the settings holds from the next one. */
   channel: () => string
   url: () => string
+  /** The versions that failed on this machine (layout.ts `bad`): never offered. */
+  bad?: () => Promise<readonly string[]>
   publicKeys: string[]
   /** The app runs from a clone of the source (app/shared/unpacked-path.ts runsFromSource). */
   fromSource: boolean
@@ -170,11 +173,27 @@ export class UpdateChecker {
       return this.refuse(state, 'rollback-refused', `o canal entregou um manifesto antigo (sequência ${assessment.sequence}, já vista a ${assessment.lastSequence}); ele foi ignorado`, at)
     }
     this.failures = 0
+    if (await this.withheld(manifest, assessment)) return this.record({ ...state, lastSequence: assessment.sequence, result: { kind: 'none' } })
     const result: UpdateResult = { kind: assessment.kind, version: assessment.version }
     if (assessment.notes) result.notes = assessment.notes
     if (manifest.minVersion !== undefined) result.minVersion = manifest.minVersion
     if (manifest.assets) result.assets = manifest.assets
     return this.record({ ...state, lastSequence: assessment.sequence, result })
+  }
+
+  /**
+   * Whether the newer version is not for this machine: it failed here before, or the rollout has not reached it. The rollout
+   * holds back only an optional update: a blocked or too old running version is offered the way out at once.
+   */
+  private async withheld(manifest: Manifest, { kind, version }: Extract<Assessment, { version: string }>): Promise<boolean> {
+    if (kind === 'none') return false
+    try {
+      if ((await this.deps.bad?.())?.includes(version)) return true
+      return kind === 'available' && !await inRollout(this.deps.home, manifest.rollout)
+    } catch (e) {
+      this.deps.log?.(`atualizações: a ${version} não foi oferecida: ${(e as Error).message}`)
+      return true
+    }
   }
 
   /** A bad signature is only reported when a second fetch of both files, a little later, fails too. */
