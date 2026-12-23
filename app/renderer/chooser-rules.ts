@@ -260,11 +260,13 @@ const ACTION_HEADING = { label: 'Abrir', icon: 'folder-open' }
  * The rows of one chosen type: the row the text names exactly, then the rows that create (verb 'create', all of them,
  * whatever was typed), then the other actions, then the things that already exist under `existing`. The last two are
  * filtered and ranked by the text. The first row is the default highlight, so Enter creates unless the text names a row.
+ * The type's `prefix` may have been taken by the type itself ("#" picks Canais), so a row is also named by prefix + text.
  */
-export function typeRows(items: readonly ChooserItem[], query: string, existing: { label: string; icon: IconName }): ChooserRow[] {
+export function typeRows(items: readonly ChooserItem[], query: string, existing: { label: string; icon: IconName }, prefix = ''): ChooserRow[] {
   const searched = foldQuery(query).length > 0
   const asked = fold(query.trim())
-  const exact = searched ? items.filter(it => it.exact?.includes(asked)) : []
+  const whole = asked.startsWith(prefix) ? asked : prefix + asked
+  const exact = searched ? items.filter(it => it.exact?.includes(asked) || it.exact?.includes(whole)) : []
   const rest = items.filter(it => !exact.includes(it))
   const creates = (it: ChooserItem): boolean => it.button?.verb === 'create'
   const exists = (it: ChooserItem): boolean => !creates(it) && !it.action && it.kind.startsWith(SOURCE_PREFIX)

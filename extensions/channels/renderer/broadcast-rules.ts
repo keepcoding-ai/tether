@@ -110,6 +110,9 @@ export function broadcastCreateRow(query: string): PickItem<string> | undefined 
 /** The name a channel shows: `!nome` for a broadcast, `#nome` for the rest. */
 export const channelLabel = (c: { name: string; kind?: 'broadcast' }): string => `${c.kind === 'broadcast' ? '!' : '#'}${c.name}`
 
+/** The texts that name a channel and no other in the chooser: its `#name` or `!name` typed whole puts it first. */
+export const channelExact = (c: { name: string; kind?: 'broadcast' }): string[] => [channelLabel(c)]
+
 // ---------- the seals ----------
 
 export const sealKey = (s: Seal): string =>

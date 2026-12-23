@@ -12,7 +12,7 @@ import { createMenus } from './renderer/menus.ts'
 import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
-import { NEW_BROADCAST_ROW, BROADCAST_TEXT, channelLabel } from './renderer/broadcast-rules.ts'
+import { NEW_BROADCAST_ROW, BROADCAST_TEXT, channelExact, channelLabel } from './renderer/broadcast-rules.ts'
 
 import { channelPaneId, CMD } from './manifest.ts'
 
@@ -92,7 +92,7 @@ export function activate(ui: TetherUi): Disposable[] {
         const unread = marks.of(c.id).unread
         const owner = c.owner.kind === 'user' ? 'você' : c.owner.name
         return {
-          id: c.id, name: channelLabel(c), icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
+          id: c.id, name: channelLabel(c), exact: channelExact(c), icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
           ...(c.kind === 'broadcast' ? { tag: BROADCAST_TEXT.seal } : {}),
           hint: unread ? `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : c.kind === 'broadcast' ? `dono: ${owner} · sem membros fixos` : `dono: ${owner} · ${c.members} ${c.members === 1 ? 'membro' : 'membros'}`,
           ...(unread ? { badge: String(unread) } : {}), keywords: ['canal', 'channel', 'sala', c.name, c.title, ...(c.kind === 'broadcast' ? ['broadcast'] : [])].filter(Boolean),

@@ -5,6 +5,7 @@
 import { before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chooserOf, loadEmpty, press, search, settle } from './support/empty-dom.ts'
+import { channelExact, channelLabel } from '../../extensions/channels/renderer/broadcast-rules.ts'
 import { CHOOSER_TYPES, BOARD_TYPE, ISSUE_TYPE, type ChooserSourceItem } from '../../app/renderer/chooser-types.ts'
 
 before(loadEmpty)
@@ -68,6 +69,16 @@ describe('a type with things that exist', () => {
     await settle()
     assert.deepEqual(opened, ['obra'])
     view.dispose()
+  })
+
+  test('a channel named with its # or ! comes first; part of a name still creates', async () => {
+    const channel = (name: string, kind?: 'broadcast') => { const c = { name, ...(kind ? { kind } : {}) }; return existing(name, { name: channelLabel(c), exact: channelExact(c) }) }
+    for (const [typed, first] of [['#geral', 'src:channel:geral'], ['geral', 'src:channel:geral'], ['!todos', 'src:channel:todos'], ['ger', 'src:channel:new']]) {
+      const { view } = box(() => [channel('geral'), channel('todos', 'broadcast'), create('new', 'Criar canal…')])
+      search(view, typed!)
+      assert.equal(listOf(view).find(l => l.endsWith(' *')), `${first} *`, typed)
+      view.dispose()
+    }
   })
 
   test('Enter before a source asked by request has answered opens what the typed text gives, not the old row', async () => {

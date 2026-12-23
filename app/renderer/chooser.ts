@@ -661,7 +661,7 @@ export class Chooser {
     this.paintDetected(detected)
     // A type with things that already exist puts creating first and them last; "Tudo" and Perfis keep their own groups.
     const type = typeOf(scope)
-    const listed = type?.existing ? typeRows(all, query, { label: type.existing, icon: type.icon }) : chooserRows(all, query, recentIds)
+    const listed = type?.existing ? typeRows(all, query, { label: type.existing, icon: type.icon }, type.prefix) : chooserRows(all, query, recentIds)
     const rows = withDetectedRow(listed, soon ? undefined : detectedItem(detected, scope))
     this.rows = digitsAreText(scope) ? withoutDigits(rows) : rows
     this.items = rowItems(this.rows)
