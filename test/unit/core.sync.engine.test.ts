@@ -886,3 +886,19 @@ describe('sync engine: choices of extensions from outside', () => {
     }
   })
 })
+
+test('no exported file carries a session title; the given name travels', async () => {
+  const remote = newRemote()
+  const a = machine('a', (d) => fakeProvider(d, remote))
+  seedA(a)
+  const panels = (a.work.layout.desks as any[])[0].frames.views.f1.panels
+  const [first] = Object.keys(panels)
+  panels[first!].title = 'SESSION-TITLE-SECRET'
+  panels['900'] = { ...terminal('900', panels[first!].params.hint.cwd), title: 'Nome dado' }
+  ;(a.work.layout.desks as any[])[0].frames.views.f1.grid.root.data.views.push('900')
+  a.work.slots.push(slot('900', panels[first!].params.hint.cwd, 'Nome dado'))
+  await a.engine.sync()
+  const files = [...scan(a.dir).values()].join('\n')
+  assert.doesNotMatch(files, /SESSION-TITLE-SECRET/)
+  assert.match(files, /"title": ?"Nome dado"/)
+})

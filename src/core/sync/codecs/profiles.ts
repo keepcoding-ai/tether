@@ -47,6 +47,50 @@ function isAbsoluteFor(path: string, opts?: PlaceOpts): boolean {
   return win ? /^([a-zA-Z]:[\\/]|\\\\)/.test(path) : path.startsWith('/')
 }
 
+/** A profile shown under another name on this machine only: `from` is the shared name, `to` the local one. */
+export interface LocalName { from: string; to: string }
+export type LocalNames = Record<string, LocalName>
+
+const nameKey = (name: string): string => name.trim().toLowerCase()
+
+/**
+ * Unique names for the profiles of the folder (case-insensitive, as upsertProfile compares). The one that already has the
+ * name here keeps it; any other gets "(2)", or the next free number, never one that is another profile's shared name. A
+ * number already given here stays. Changes `profiles` in place and returns what differs from the shared names.
+ */
+function uniqueNames(profiles: Profile[], local: ReadonlyMap<string, Profile>): LocalNames {
+  const shared = new Set(profiles.map((p) => nameKey(p.name)))
+  const taken = new Set<string>()
+  const clashing = new Set(profiles)
+  const take = (p: Profile): void => {
+    if (taken.has(nameKey(p.name))) return
+    taken.add(nameKey(p.name))
+    clashing.delete(p)
+  }
+  for (const p of profiles) { const mine = local.get(p.id); if (mine && nameKey(mine.name) === nameKey(p.name)) take(p) }
+  for (const p of profiles) if (clashing.has(p)) take(p)
+
+  const out: LocalNames = {}
+  const free = (name: string): boolean => !taken.has(nameKey(name)) && !shared.has(nameKey(name))
+  const rename = (p: Profile, to: string): void => {
+    out[p.id] = { from: p.name, to }
+    p.name = to
+    taken.add(nameKey(to))
+    clashing.delete(p)
+  }
+  const stem = (p: Profile): string => p.name.trim().replace(/ \(\d{1,2}\)$/, '')
+  for (const p of [...clashing]) {
+    const had = local.get(p.id)?.name
+    if (had?.startsWith(`${stem(p)} (`) && /^\d+\)$/.test(had.slice(stem(p).length + 2)) && free(had)) rename(p, had)
+  }
+  for (const p of [...clashing]) {
+    let n = 2
+    while (!free(`${stem(p)} (${n})`)) n++
+    rename(p, `${stem(p)} (${n})`)
+  }
+  return out
+}
+
 function clone<T>(x: T): T {
   return structuredClone(x)
 }
@@ -98,7 +142,7 @@ export function importProfiles(
   current: Profile[],
   map: PlaceMap,
   opts?: PlaceOpts,
-): { profiles: Profile[]; missingEnv: Record<string, string[]>; unmappedPlaces: string[]; skipped: string[] } {
+): { profiles: Profile[]; missingEnv: Record<string, string[]>; unmappedPlaces: string[]; skipped: string[]; localNames: LocalNames } {
   const raw = entities[COLLECTION] ?? {}
   const valid = new Map<string, SyncedProfile>()
   const skipped: string[] = []
@@ -160,5 +204,6 @@ export function importProfiles(
     profiles.push(p)
   }
 
-  return { profiles, missingEnv, unmappedPlaces: [...unmapped].sort(), skipped }
+  const localNames = uniqueNames(profiles, local)
+  return { localNames, profiles, missingEnv, unmappedPlaces: [...unmapped].sort(), skipped }
 }
