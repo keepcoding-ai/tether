@@ -238,6 +238,8 @@ export class Sections implements SectionsPort {
   private yoursEl: HTMLElement | undefined
   private disposed = false
   private steadying = false
+  /** The part of a pixel the last held drawing could not give back, and the scroll it was left at: the next one pays it, unless the page scrolled. */
+  private left = { at: -1, by: 0 }
   private readonly handlers: [string, (e: Event) => void][]
 
   constructor(options: SectionsOptions) {
@@ -305,12 +307,18 @@ export class Sections implements SectionsPort {
     // for what grows later by itself (a block that loads).
     scroller.style.overflowAnchor = 'none'
     const anchors = hold ? [{ el: hold, top: hold.getBoundingClientRect().top, st: hold.dataset.st }] : this.inSight(dirty)
+    const owed = scroller.scrollTop === this.left.at ? this.left.by : 0
     this.steadying = true
     try {
       draw()
       const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
-      const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
+      // The scroll lands on whole pixels and the rows are not whole: what is left over is owed, or many drawings in a row would add it up.
+      const moved = kept ? kept.el.getBoundingClientRect().top - kept.top + owed : 0
+      const from = scroller.scrollTop
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
+      const at = scroller.scrollTop, by = moved - (at - from)
+      // A pixel or more is the end of the page, not a rounding.
+      this.left = { at, by: Math.abs(by) < 1 ? by : 0 }
     } finally {
       this.steadying = false
       scroller.style.overflowAnchor = ''
