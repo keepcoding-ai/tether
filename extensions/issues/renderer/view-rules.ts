@@ -126,13 +126,19 @@ export function openPartsOf(s: Summary): OpenPart[] {
   return parts
 }
 
+/** Who closed it and with whose approval: the issue's header and the channel strip both say this, after `closedLead`. No `who`: the issue had no owner. */
+export function closedPartOf(s: Summary): Extract<HeaderPart, { kind: 'closed' }> {
+  return { kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` }
+}
+export const closedLead = (who: string | undefined): string => (who === undefined ? 'Encerrada' : 'Encerrada por')
+
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
 export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
   const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
     head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
-    if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
+    if (!light) head.parts.push(closedPartOf(s))
     return head
   }
   const pause = s.pause
@@ -202,14 +208,15 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
 
 /**
  * How many of the folded bar's values fit, whole, in `room` px: they leave from the last to the first, and while any is left out the
- * "+N" (`more` px wide) takes its place at the end. The first value always stays (it is the one that may be cut). `gap` is the bar's.
+ * "+N" (`more` px wide) takes its place at the end. The first `keep` values always stay (the last of them is the one that may be cut).
+ * `gap` is the bar's.
  */
-export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number): number {
+export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number, keep = 1): number {
   const total = (n: number): number => widths.slice(0, n).reduce((a, w) => a + w, 0) + Math.max(0, n - 1) * gap
   if (total(widths.length) <= room) return widths.length
   let n = widths.length - 1
-  while (n > 1 && total(n) + gap + more > room) n--
-  return Math.max(1, n)
+  while (n > keep && total(n) + gap + more > room) n--
+  return Math.min(widths.length, Math.max(keep, n))
 }
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -318,7 +325,7 @@ export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text:
 // ---- sections --------------------------------------------------------------------------------
 
 /** A run of rows in a section. `folded` ones show only `label` (and `peek`) until the person opens them. */
-export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string }
+export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string; /** What closes the peek, in the text's own colour: the answer. */ answer?: string }
 
 export interface SectionView {
   key: SectionKey
@@ -330,7 +337,7 @@ export interface SectionView {
   /** The plan's head: the milestones as a bar (done, doing, blocked, of all). */
   bar?: { done: number; doing: number; blocked: number; all: number }
   /** "2 com Rita": deliveries that wait for somebody else. */
-  aside?: string
+  aside?: { text: string; id: string; name: string }
 }
 
 export interface LayoutView {
@@ -355,7 +362,7 @@ function questionGroups(questions: readonly Question[], held: ReadonlyMap<string
   if (open.length > 0) groups.push({ kind: 'open', ids: open.map((q) => q.id) })
   if (answered.length > 0) {
     const last = answered[answered.length - 1]!
-    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text} ${last.answer || 'resolvida'}` })
+    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text}`, answer: last.answer || 'resolvida' })
   }
   return groups
 }
@@ -403,7 +410,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !quiet ? waiting.length : 0,
       summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
-      ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
+      ...(!mine && waiting.length > 0 ? { aside: { text: `${waiting.length} com`, id: s.to, name: nameOf(s.to, s.toName) } } : {}),
     })
   }
 
@@ -411,8 +418,11 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     const bar: SectionView['bar'] = milestoneCounts(walk)
     let summary: string
     if (bar) {
-      const { done, blocked, all } = bar
-      summary = `${done} de ${milestoneCount(all)} ${done === 1 && all === 1 ? 'feito' : 'feitos'}${blocked > 0 ? `, ${planStateCount('blocked', blocked)}` : ''}`
+      const { done, all } = bar
+      // The words count what is really stuck (the deepest blocked items, a milestone with none inside being one); the bar counts milestones.
+      const holds = new Set(walk.nodes.filter((n) => n.state === 'blocked').map((n) => n.item.parent))
+      const stuck = walk.nodes.filter((n) => n.state === 'blocked' && !holds.has(n.item.id)).length
+      summary = `${done} de ${milestoneCount(all)} ${done === 1 && all === 1 ? 'feito' : 'feitos'}${stuck > 0 ? `, ${planStateCount('blocked', stuck)}` : ''}`
     } else {
       const c = walk.counts
       const live = c.planned + c.doing + c.blocked + c.done

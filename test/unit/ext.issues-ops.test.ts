@@ -294,6 +294,22 @@ describe('the issue and the channel', () => {
     assert.equal(fc.said.at(-1)!.id, 'c_mesa')
   })
 
+  test('the tie time: written at birth in a channel, on a tie and on a move, gone on untie; the list carries it, closed ones too', async () => {
+    const fc = fakeChannels(ROOMS)
+    const { ctx } = await bench(fc.port)
+    const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', channel: 'obra' })
+    const file = async (): Promise<string | undefined> => (await ctx.store.get(born.summary.id)).issue.channelAt
+    assert.equal(born.summary.channelAt, born.summary.created)
+    assert.equal(await file(), born.summary.created)
+    const moved = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'mesa-x' })
+    assert.ok(moved.summary.channelAt! >= born.summary.created)
+    assert.equal(await file(), moved.summary.channelAt, 'read back from the file')
+    await ops.close(ctx, GUGA, { issue: 1 })
+    assert.equal((await ops.listIssues(ctx, { channel: 'mesa-x', stage: ['closed'] })).issues[0]!.channelAt, moved.summary.channelAt)
+    const untied = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: '' })
+    assert.deepEqual([untied.summary.channelAt, await file()], [undefined, undefined])
+  })
+
   test('a join the rules refuse leaves the link standing, with a note of the tether in the activity and no delivery', async () => {
     const fc = fakeChannels(ROOMS)
     fc.refuse.join = 'removed'

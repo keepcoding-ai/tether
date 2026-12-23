@@ -176,7 +176,7 @@ export function openIssue(
     id: o.id, number: o.number, title: wantLine(o.title, 'title', LIMITS.title),
     ...(owner ? { owner: owner.id, ownerName: owner.name } : {}),
     to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
-    ...(o.channel ? { channel: o.channel } : {}),
+    ...(o.channel ? { channel: o.channel, channelAt: stamp.at } : {}),
     ...(o.desk ? { desk: o.desk } : {}),
     created: stamp.at, ...touched(stamp),
   }
@@ -214,12 +214,13 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
 
 /**
  * Ties the issue to the channel `channel` (an id), moves it, or unties it (`undefined`). `names` says the room of a channel in the
- * words of the activity. What is already so counts as nothing: the same issue comes back, no entries.
+ * words of the activity. What is already so counts as nothing: the same issue comes back, no entries. A tie or a move dates
+ * `channelAt`; untying takes it out.
  */
 export function setChannel(issue: Issue, channel: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
   if (channel === issue.channel) return { issue, entries: [] }
-  const { channel: _was, ...rest } = issue
-  const next: Issue = { ...rest, ...(channel ? { channel } : {}), ...touched(stamp) }
+  const { channel: _was, channelAt: _tied, ...rest } = issue
+  const next: Issue = { ...rest, ...(channel ? { channel, channelAt: stamp.at } : {}), ...touched(stamp) }
   const to = channel ? `#${names(channel)}` : ''
   const from = issue.channel ? `#${names(issue.channel)}` : ''
   const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
@@ -413,7 +414,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.pause ? { rest: issue.pause.kind, pause: issue.pause } : {}),
     ...(issue.owner ? { owner: issue.owner, ownerName: issue.ownerName ?? '' } : {}),
     to: issue.to, toName: issue.toName, openedBy: issue.openedBy, openedByName: issue.openedByName, tags: [...issue.tags],
-    ...(issue.channel ? { channel: issue.channel } : {}),
+    ...(issue.channel ? { channel: issue.channel, ...(issue.channelAt ? { channelAt: issue.channelAt } : {}) } : {}),
     ...(issue.desk ? { desk: issue.desk } : {}),
     created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
     ...(last ? { updatedBy: last.id, ...(last.name ? { updatedByName: last.name } : {}) } : {}),

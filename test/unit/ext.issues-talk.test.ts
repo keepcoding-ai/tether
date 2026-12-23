@@ -324,6 +324,25 @@ describe('the flip between the issue and its channel', () => {
   const box = (r: Talk): FNode => r.el.querySelector('.is-hov-b')!
   const desc = (r: Talk): FNode => r.el.querySelector('.is-desc')!
 
+  test('the flip marks only the end she is not on: a dot for what waits or speaks to her, a ring for new speeches', async () => {
+    const marks = { unread: 0, toMe: 0 }
+    let heard = (): void => {}
+    const channelMarks = { marksOf: () => marks, onDidChange: (cb: () => void) => { heard = cb; return { dispose() {} } } }
+    const r = await open(sceneOf([q]), { host: { ...embedded().host, channelMarks: channelMarks as never } })
+    const end = (v: 'issue' | 'channel'): FNode => r.el.all().find((e) => e.dataset.flip === v)!
+    const seen = (v: 'issue' | 'channel'): unknown[] => [end(v).querySelector('.is-flip-d') ? 'dot' : end(v).querySelector('.is-ring') ? 'ring' : '', end(v).getAttribute('aria-label') ?? '']
+    assert.deepEqual([seen('issue'), seen('channel')], [['', ''], ['', '']])
+    marks.unread = 3
+    heard()
+    assert.deepEqual(seen('channel'), ['ring', 'canal, falas novas'])
+    marks.toMe = 1
+    heard()
+    assert.deepEqual(seen('channel'), ['dot', 'canal, fala para você'])
+    flipTo(r, 'channel')
+    assert.deepEqual([seen('issue'), seen('channel')], [['dot', 'issue, com você'], ['', '']])
+    r.pane.dispose()
+  })
+
   test('over the channel the description opens on top of the speeches, with its own choice per view; Esc closes it and the table', async () => {
     const scene = sceneOf([q])
     scene.description = 'o corpo'

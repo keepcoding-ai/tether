@@ -204,6 +204,7 @@ export function activate(ui: TetherUi): Disposable[] {
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.
     chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
     chipKey: (id, name) => ownerChip(id, name, false, true).key,
+    identity: (id, name) => ownerChip(id, name, false).build() ?? document.createElement('span'),
     agentLinks,
     agentChanged: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }),
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },

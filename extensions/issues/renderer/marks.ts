@@ -33,6 +33,30 @@ export const STATE_ICON: Record<PlanState, () => SVGSVGElement> = {
   planned: () => own(circleDashed), doing: () => icon('circle-half'), blocked: () => own(warningCircle), done: () => own(checkCircle), parked: () => own(pauseCircle),
 }
 
+/**
+ * The ring of something new (hollow and neutral; the filled dot is only for what waits for the person or speaks to her). It goes inline
+ * before the text of its row and is named, so the row's accessible name says it too.
+ */
+export function newsRing(title = 'novidade'): HTMLElement {
+  const ring = document.createElement('span')
+  ring.className = 'is-ring'
+  ring.title = title
+  ring.setAttribute('role', 'img')
+  ring.setAttribute('aria-label', title)
+  return ring
+}
+
+/** A folded section's news, in its head: the ring and "N novidades" (the words say it, so the ring is mute). */
+export function newsBadge(words: string): HTMLElement {
+  const ring = document.createElement('span')
+  ring.className = 'is-ring'
+  ring.setAttribute('aria-hidden', 'true')
+  const badge = document.createElement('span')
+  badge.className = 'is-news'
+  badge.append(ring, words)
+  return badge
+}
+
 /** A delivery (the light form's mark). */
 export const packageMark = (): SVGSVGElement => own(packageIcon)
 

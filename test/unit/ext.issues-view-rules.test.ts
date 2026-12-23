@@ -198,7 +198,8 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.deepEqual(needs.groups.map((g) => [g.kind, g.ids]), [['open', ['q5']], ['answered', ['q3', 'q4']]])
     assert.equal(needs.groups[1]!.folded, true)
     assert.equal(needs.groups[1]!.label, '2 respondidas')
-    assert.equal(needs.groups[1]!.peek, 'a última: Qual prazo? resolvida')
+    assert.equal(needs.groups[1]!.peek, 'a última: Qual prazo?')
+    assert.equal(needs.groups[1]!.answer, 'resolvida')
     assert.equal(needs.count, 1)
     assert.equal(needs.summary, '')
     scene.resolve('q5', 'azul')
@@ -286,7 +287,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(deliv.groups[3]!.label, '1 aprovada')
     assert.equal(deliv.groups[3]!.peek, 'A')
     assert.equal(deliv.summary, '1 de 4 aprovadas')
-    assert.equal(deliv.aside, '1 com Rita')
+    assert.deepEqual(deliv.aside, { text: '1 com', id: RITA.id, name: 'Rita' })
     assert.equal(deliv.count, 0, 'it is Rita who checks, not the person')
   })
 
@@ -310,6 +311,15 @@ describe('layoutOf: sections, order, emptiness', () => {
     const scene = new Scene('A\n  x a\n  x b\nB\n  ! c\nC\n  . d\nD\n  - e')
     assert.equal(layoutOf(scene.document()).sections[0]!.summary, '1 de 3 marcos feitos, 1 travado')
     assert.equal(layoutOf(new Scene('A\n  x a').document()).sections[0]!.summary, '1 de 1 marco feito')
+  })
+
+  test('the blocked number counts the deepest blocked items; the bar counts milestones', () => {
+    const plan = layoutOf(new Scene('A\n  ! a\n  ! b\n  ! e\nB\n  G\n    ! c\n  . d\n! E\n- F\n  ! f').document()).sections[0]!
+    // a, b, e, c and the childless milestone E: not the group G over c, nothing under the parked F.
+    assert.equal(plan.summary, '0 de 3 marcos feitos, 5 travados')
+    assert.deepEqual(plan.bar, { done: 0, doing: 0, blocked: 3, all: 3 })
+    // A blocked milestone with nothing blocked inside is itself what is stuck.
+    assert.equal(layoutOf(new Scene('A\n  x a\n! B').document()).sections[0]!.summary, '1 de 2 marcos feitos, 1 travado')
   })
 
   test('the summary carries the same milestone count as the plan section', () => {
@@ -512,6 +522,14 @@ describe('propsOf and the words', () => {
     assert.equal(valuesThatFit(w, 269, 13, 20), 3, '236, a gap and the +N')
     assert.equal(valuesThatFit(w, 268, 13, 20), 2)
     assert.equal(valuesThatFit(w, 10, 13, 20), 1)
+  })
+
+  test('valuesThatFit: the first `keep` values stay whatever the room (the state and the owner)', () => {
+    const w = [90, 160, 60, 90]
+    assert.equal(valuesThatFit(w, 340, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w, 150, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w.slice(0, 2), 150, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w, 999, 13, 20, 2), 4)
   })
 
   test('the stage words are Portuguese (words.ts)', () => {
