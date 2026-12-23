@@ -248,12 +248,14 @@ export class TerminalThemeDialog {
     this.host.apply(next)
   }
 
-  show(): void {
+  /** Opens on the colour presets, or on the font family. */
+  show(focus: 'presets' | 'font' = 'presets'): void {
     this.current = this.host.appearance()
     this.render()
     if (!this.dlg.open) this.dlg.showModal()
     this.openSample()
-    this.presets.querySelector<HTMLInputElement>('input:checked')?.focus()
+    if (focus === 'font') this.font.focus()
+    else this.presets.querySelector<HTMLInputElement>('input:checked')?.focus()
   }
 
   /** The host's appearance or scheme changed (the dialog's own change echoed by main, or the theme switched). */
