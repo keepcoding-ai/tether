@@ -151,6 +151,8 @@ export type NoteRenamed = { ok: true } | { ok: false; message: string }
 export interface TetherApi {
   /** Hands an error of this page to main's fault registry. */
   reportFault(fault: import('./fault-page.ts').PageFault): void
+  /** The recorded faults of every process, the most recently seen first; already redacted. */
+  listFaults(): Promise<import('../../src/core/faults.ts').Fault[]>
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */

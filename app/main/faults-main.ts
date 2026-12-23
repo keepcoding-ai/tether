@@ -7,6 +7,7 @@ import { faultFromPage, PAGE_FAULT_CHANNEL, pageLimiter } from '../shared/fault-
 import { extensionCatalog } from '../shared/ext-catalog.ts'
 import { EXTERNAL_EXT_SCHEME } from '../shared/external-ext.ts'
 import { faultsDir, installFaultCapture, profileSecrets, type FaultCapture } from '../../src/core/faults-capture.ts'
+import { createFaultStore } from '../../src/core/faults-store.ts'
 import { readProfiles } from '../../src/core/profile-sync.ts'
 
 /** How long the profiles' values are reused: a burst of errors reads the file once. */
@@ -22,7 +23,9 @@ export function installMainFaults(home: string): FaultCapture {
     }
     return cached.values
   }
-  const capture = installFaultCapture({ dir: faultsDir(home), secrets })
+  const options = { dir: faultsDir(home), secrets }
+  const store = createFaultStore(options)
+  const capture = installFaultCapture(options, store)
   watchProcessErrors(process, 'main')
   const allow = pageLimiter()
   ipcMain.on(PAGE_FAULT_CHANNEL, (_e, payload: unknown) => {
@@ -31,5 +34,7 @@ export function installMainFaults(home: string): FaultCapture {
     const input = faultFromPage(payload, known, known.map(id => ({ id, at: `${EXTERNAL_EXT_SCHEME}://${id}/` })))
     if (input) captureFault(input)
   })
+  // The whole folder is read on each call: what tetherd recorded is listed next to main's.
+  ipcMain.handle('faults:list', () => store.list())
   return capture
 }

@@ -27,6 +27,7 @@ ipcRenderer.on('perf:ping', (_e, seq: number) => ipcRenderer.send('perf:pong', s
 
 const api: TetherApi = {
   reportFault: fault => ipcRenderer.send('faults:record', fault),
+  listFaults: () => ipcRenderer.invoke('faults:list'),
   request: body => ipcRenderer.invoke('tether:request', body),
   notice: (notice: Notice) => ipcRenderer.send('tether:notice', notice),
   onEvent: listener => on<DaemonEvent>('tether:event', listener),
