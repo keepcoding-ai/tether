@@ -114,11 +114,18 @@ async function writeDurable(path: string, text: string): Promise<void> {
   } finally { await file.close() }
 }
 
+/**
+ * Pauses between further tries of writing current.json, ~6 s in all. Windows refuses the rename while anyone has the file
+ * open (an antivirus on a loaded machine, another reader), and a launcher that gives up here leaves no app open.
+ */
+const CURRENT_PAUSES_MS: readonly number[] = [200, 400, 800, 1600, 3200]
+
 export async function writeCurrent(root: string, value: Current): Promise<void> {
   asCurrent(value)
   await mkdir(root, { recursive: true })
   const path = currentPath(root)
-  await writeAtomic(`${path}.${process.pid}.tmp`, path, JSON.stringify(value, null, 2) + '\n', { ...realAsyncAtomicFs, write: writeDurable })
+  const text = JSON.stringify(value, null, 2) + '\n'
+  await retryBusy(() => writeAtomic(`${path}.${process.pid}.tmp`, path, text, { ...realAsyncAtomicFs, write: writeDurable }), realAsyncAtomicFs.sleep, CURRENT_PAUSES_MS)
 }
 
 /**

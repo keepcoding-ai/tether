@@ -28,12 +28,12 @@ export const realAsyncAtomicFs: AsyncAtomicFs = {
 }
 
 /** Runs `op`, tried again after each pause while it fails with a busy code; any other error and the last failure are thrown. */
-export async function retryBusy<T>(op: () => Promise<T>, sleep: (ms: number) => Promise<void> = realAsyncAtomicFs.sleep): Promise<T> {
+export async function retryBusy<T>(op: () => Promise<T>, sleep: (ms: number) => Promise<void> = realAsyncAtomicFs.sleep, pauses: readonly number[] = BUSY_PAUSES_MS): Promise<T> {
   for (let tried = 0; ; tried++) {
     try { return await op() } catch (e) {
       const code = errorCode(e)
-      if (tried >= BUSY_PAUSES_MS.length || code === undefined || !BUSY_CODES.has(code)) throw e
-      await sleep(BUSY_PAUSES_MS[tried]!)
+      if (tried >= pauses.length || code === undefined || !BUSY_CODES.has(code)) throw e
+      await sleep(pauses[tried]!)
     }
   }
 }
