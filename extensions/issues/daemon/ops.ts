@@ -16,7 +16,7 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched,USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
@@ -392,7 +392,7 @@ export async function linkChannel(ctx: IssuesCtx, by: Who, a: ArgsOf<'channel'>)
 /** The issue's own properties. `owner: ""` leaves it with nobody; `to: ""` makes it for the person. `notes`: what became of the vision. */
 export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): Promise<ActOutcome & { notes: string[] }> {
   const { issue: ref, title, tags } = a
-  if ([title, a.vision, a.description, a.why, tags, a.owner, a.to].every((v) => v === undefined)) throw new IssueError('bad-arg', 'set: não diz o que mudar; use title, vision, description, owner, to ou tags')
+  if ([title, a.vision, a.description, a.why, tags, a.owner, a.to, a.started].every((v) => v === undefined)) throw new IssueError('bad-arg', 'set: não diz o que mudar; use title, vision, description, owner, to, tags ou started')
   const { id } = await resolveIssue(ctx, ref)
   const owner = a.owner === undefined ? undefined : a.owner === '' ? null : resolveAgent(ctx, a.owner)
   const to = a.to === undefined ? undefined : await resolveTo(ctx, a.to)
@@ -402,7 +402,8 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
     notes = body.notes
     const change = visionChangeAfter(cur.issue, cur.description, body.description, a.why, stamp)
     const r = setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp)
-    return { issue: withVisionChange(r.issue, change), entries: r.entries, description: body.description }
+    const back = a.started === false ? takeBackToPlanning(r.issue, cur.doc, stamp) : { issue: r.issue, entries: [] }
+    return { issue: withVisionChange(back.issue, change), entries: [...r.entries, ...back.entries], description: body.description }
   })
   // A new owner of an issue tied to a channel joins it (the old one stays).
   if (r.summary.channel && r.entries.some((e) => e.act === 'owner')) {

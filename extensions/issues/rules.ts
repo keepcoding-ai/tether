@@ -391,6 +391,18 @@ export function markStarted(issue: Issue, before: ItemsDoc, after: ItemsDoc, at:
   return started ? { ...issue, started } : issue
 }
 
+/** The explicit gesture that takes a started issue back to planning, refused while a step is being done. Not started: nothing to take back. */
+export function takeBackToPlanning(issue: Issue, doc: ItemsDoc, stamp: Stamp): IssueResult {
+  const view = derivePlan(doc.plan)
+  const doing = view.nodes.filter((n) => n.kids === 0 && n.state === 'doing')
+  if (doing.length > 0) {
+    const named = doing.slice(0, OPEN_LISTED).map((n) => `${n.item.id} ${quoted(n.item.text)}`).join(', ')
+    throw new IssueError('bad-state', `há passo fazendo: ${named}${doing.length > OPEN_LISTED ? ` e mais ${doing.length - OPEN_LISTED}` : ''}; marque como done, blocked ou planned antes de voltar a issue a planejar`)
+  }
+  if (startedOf(issue, doc, view) === false) return { issue, entries: [] }
+  return { issue: { ...issue, started: false, ...touched(stamp) }, entries: [entryOf(stamp, 'set', 'voltou a issue a planejar')] }
+}
+
 /** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
 export const pauseWaits = (pause: Pick<Pause, 'by' | 'seen'> | undefined): boolean => pause !== undefined && pause.by !== USER && pause.seen !== true
 

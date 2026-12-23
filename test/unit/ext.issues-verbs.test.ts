@@ -82,6 +82,21 @@ describe('the input schemas come from ARGS', () => {
     assert.throws(() => jsonSchemaOf(z.date()), /ZodDate/)
   })
 
+  test('set takes a started issue back to planning with started: false, refused while a step is doing; true is not accepted', async () => {
+    assert.deepEqual(jsonSchemaOf(ARGS.set.shape.started), { type: 'boolean', enum: [false] })
+    const { call } = await bench()
+    await call('create', { title: 'A', plan: '> um' })
+    assert.equal(data(await call('set', { issue: 1, started: true })).error, 'bad-arg')
+    const refused = await call('set', { issue: 1, started: false })
+    assert.equal(data(refused).error, 'bad-state')
+    assert.match(refused.text, /há passo fazendo: p1 "um"/)
+    await call('item', { issue: 1, ids: ['p1'], state: 'done' })
+    assert.equal(data(await call('read', { issue: 1 })).summary.started, true)
+    await call('set', { issue: 1, started: false })
+    assert.equal(data(await call('read', { issue: 1 })).summary.started, false)
+    assert.match((await call('read', { issue: 1, activity: true })).text, /voltou a issue a planejar/)
+  })
+
   test('the plan verb carries the outline format, and the door instructions are a few short lines that do not push', () => {
     const plan = ISSUE_VERBS.find((v) => v.name === 'plan')!
     assert.ok(plan.description.includes(OUTLINE_HELP))

@@ -213,12 +213,13 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'set',
     needsProof: true,
-    description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables. Changing a vision that is not yours needs `why`: its owner sees who changed it and may put it back.',
-    help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags).',
+    description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables. Changing a vision that is not yours needs `why`: its owner sees who changed it and may put it back. An issue that started stays started; only `started: false` takes it back to planning.',
+    help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags; voltar a planejar: --json \'{"started":false}\').',
     docs: {
       issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
       description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it. Required when the issue is not for you and already had a vision.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
+      started: 'Only false: take a started issue back to planning (refused while a step is doing). An issue starts by its work. On the command line: --json \'{"started":false}\'.',
     },
     positional: ['issue'],
     async run(ctx, by, a) {
