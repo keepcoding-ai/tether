@@ -24,6 +24,7 @@ import type { ContextMenuEntry, ContextMenuRow, PaneBanner, PaneFace, PaneFaceVi
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
+import { elsewhereNotice } from './elsewhere-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { hintParam, loadingStage, type PaneHint } from './loading.ts'
@@ -193,22 +194,24 @@ function unconfirmedOverlay(s: SlotState): OverlaySpec {
 
 function exitedOverlay(s: SlotState): OverlaySpec {
   const shell = s.kind === 'shell'
+  const away = elsewhereNotice(s)
   return {
-    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: 'info',
-    text: shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.',
+    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: away ? 'warn' : 'info',
+    text: away?.exited ?? (shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.'),
     choices: [
-      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.', tone: 'safe' },
+      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: away?.start ?? (shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.'), tone: 'safe' },
       CLOSE,
     ],
   }
 }
 
 function asleepOverlay(s: SlotState): OverlaySpec {
+  const away = elsewhereNotice(s)
   return {
-    icon: 'eye-closed', title: 'Guia hibernada', tone: 'info',
-    text: s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`,
+    icon: 'eye-closed', title: 'Guia hibernada', tone: away ? 'warn' : 'info',
+    text: away?.asleep ?? (s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`),
     choices: [
-      { id: 'start', icon: 'sun', label: 'Despertar', consequence: s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.', tone: 'safe' },
+      { id: 'start', icon: 'sun', label: 'Despertar', consequence: away?.start ?? (s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.'), tone: 'safe' },
       CLOSE,
     ],
   }
@@ -395,6 +398,8 @@ export class TerminalPanel implements IContentRenderer {
   private readonly overlay: HTMLElement
   /** The discreet "Suspensa" sign over a suspended pane's last screen. */
   private readonly suspendedSign: HTMLElement
+  /** The strip that says the conversation stayed on the other machine, while no card says it. */
+  private readonly elsewhereSign: HTMLElement
   private readonly loading: { root: HTMLElement; icon: HTMLElement; text: HTMLElement }
   /** The xterm is open in the DOM (after the font loaded). */
   private opened = false
@@ -511,7 +516,10 @@ export class TerminalPanel implements IContentRenderer {
     const signText = document.createElement('span'); signText.textContent = SUSPENDED_LABEL
     sign.append(icon('leaf'), signText)
     this.suspendedSign = sign
-    body.append(this.termHost, loading, sign, this.overlay)
+    const away = document.createElement('div'); away.className = 'panel-elsewhere'; away.hidden = true
+    away.setAttribute('role', 'status')
+    this.elsewhereSign = away
+    body.append(this.termHost, loading, sign, away, this.overlay)
     this.body = body
     for (const type of ['pointerdown', 'wheel'] as const) {
       body.addEventListener(type, ev => {
@@ -895,6 +903,9 @@ export class TerminalPanel implements IContentRenderer {
     else if (status === 'exited' && suspended) this.overlay.hidden = true // the last screen stays in view; any use resumes
     else if (status === 'exited') this.showOverlay(this.host.isAsleep?.(this.slotId) ? asleepOverlay(s) : exitedOverlay(s))
     else this.overlay.hidden = true
+    const away = this.overlay.hidden ? elsewhereNotice(s)?.running : undefined
+    this.elsewhereSign.hidden = !away
+    if (away && this.elsewhereSign.textContent !== away) this.elsewhereSign.textContent = away
     const sign = suspended && (status === 'exited' || status === 'starting')
     if (this.suspendedSign.hidden !== !sign) this.suspendedSign.hidden = !sign
     const resuming = sign && status === 'starting'

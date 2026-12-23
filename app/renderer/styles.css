@@ -1131,6 +1131,10 @@ html.standalone dialog.ask header { -webkit-app-region: drag; }
 .panel-banner .pb-btn:hover { background: var(--bg-hover); }
 .panel-banner .pb-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .panel-banner .pb-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Clicks go through to the terminal; an extension's banner, appended after it, sits below. */
+.panel-elsewhere { position: absolute; top: 8px; right: 12px; z-index: 4; max-width: calc(100% - 24px); padding: 5px 10px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--warn) 14%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 7px; box-shadow: var(--shadow); pointer-events: none; }
+.panel-elsewhere[hidden] { display: none; }
+.panel-elsewhere:not([hidden]) ~ .panel-banner { top: 44px; }
 .panel-suspended .ph { width: 12px; height: 12px; }
 .panel-suspended.resuming { color: var(--warn); }
 .panel-overlay .card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; width: 460px; max-width: 100%; box-shadow: var(--shadow); }
