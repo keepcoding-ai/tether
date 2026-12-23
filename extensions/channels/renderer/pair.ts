@@ -20,9 +20,16 @@ export interface PairLine {
   detail?: string
   /** The other one asks the person something (the transcript's `ask`): the line is "para você". */
   ask?: true
+  /** An activity that is a tool's call worth opening (a change to a file, a command): drawn as a block (pair-tools.ts), not as a row. */
+  tool?: PairTool
   /** Not shown for now: the card draws the same thing (pair-card.ts). The same `pos` comes again without it when it does not. */
   covered?: true
 }
+
+/** A change to a file, as rows; `everywhere`: made wherever the passage is, `cut`: rows were left out. */
+export interface PairDiff { path: string; rows: ReadonlyArray<{ op: ' ' | '-' | '+'; text: string }>; added: number; removed: number; everywhere?: true; cut?: true }
+/** `icon`: a name of the app's icons. `refused`: the person said no; `stopped`: the turn ended before it answered. */
+export interface PairTool { icon: string; state: 'running' | 'done' | 'failed' | 'refused' | 'stopped'; result?: string; diff?: PairDiff }
 
 export interface PairPage {
   lines: PairLine[]
@@ -37,14 +44,15 @@ export interface PairPage {
  * closed list. `view`: it is answered with keys, seeing the rows of the other one's screen as they are (a picker, a form, a screen
  * nobody knows); `keys` are the ones that screen names, with what it says they do.
  */
-export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean; /** The agent's questions as data, to be answered all at once with `reply`; where `reply` exists they take the screen's place. */ ask?: PairAsk; /** `text` is markdown (a plan): drawn as a speech is, in the interface's font. */ markdown?: true }
+export interface PairCard { id: string; kind: string; title: string; text?: string; options: Array<{ id: string; label: string }>; view?: PairView; /** The `view` is a screen nobody knows (the safety net), not a known panel. */ net?: boolean; /** The agent's questions as data, to be answered all at once with `reply`; where `reply` exists they take the screen's place. */ ask?: PairAsk; /** `text` is markdown (a plan): drawn as a speech is, in the interface's font. */ markdown?: true; /** The change it asks to make, drawn in the text's place. */ diff?: PairDiff }
 export interface PairQuestion { question: string; header: string; options: Array<{ label: string; description?: string }>; multiSelect: boolean }
 /** `id` names the whole set of questions: it holds while the screen's `id` changes (the person moving between its tabs). */
 /**
  * `changes`: no questions but a plan to approve; the id of the option that asks for changes, whose place the card gives to a
- * field: `reply` takes one answer of no choices and that `text`.
+ * field: `reply` takes one answer of no choices and that `text`. `refuse`: no questions either, and the options stay: the field
+ * comes after them, for a refusal in the person's words (answered the same way).
  */
-export interface PairAsk { id: string; questions: PairQuestion[]; changes?: string }
+export interface PairAsk { id: string; questions: PairQuestion[]; changes?: string; refuse?: true }
 /** The answer to one question: indexes of its options and, or instead, a text of the person's own. */
 export interface PairAnswer { choices: number[]; text?: string }
 export interface PairView { rows: string[]; keys: Array<{ key: string; does: string }> }
@@ -87,6 +95,24 @@ export interface PairControls {
   onChange?(listener: (change: PairControlChange) => void): PairDisposable
 }
 
+/**
+ * The places the view leaves for the owner of the conversation. The elements are the owner's: it makes them once and changes what
+ * is in them; `sub` and `blank` are read again when it says `onDidChange`.
+ */
+export interface PairPlaces {
+  /** After the name in the header. */
+  sub?(): string | undefined
+  /** Buttons of the header, before the search. */
+  readonly actions?: HTMLElement
+  /** The conversation while it has no line (nothing said yet, opening, failed); undefined: the view's own words. */
+  blank?(): HTMLElement | undefined
+  /** Over the strip of who is at work. */
+  readonly above?: HTMLElement
+  /** The right end of the line under the box, whose left is the settings' (`controls`). */
+  readonly facts?: HTMLElement
+  onDidChange(listener: () => void): PairDisposable
+}
+
 export interface PairSource {
   /** The view's channel id (`direct:<slot>`): its kept place, its draft and its sent history go by it. */
   readonly id: string
@@ -116,11 +142,17 @@ export interface PairSource {
     keys?(input: PairKeys, id: string): Promise<string | undefined>
     /** Answers every question of `ask` at once (one entry each), with its `id`; absent: the card is drawn as the screen has it. */
     reply?(answers: PairAnswer[], askId: string): Promise<string | undefined>
+    /** The person would rather talk about the questions of `ask` than answer them; absent: the form does not offer it. */
+    talk?(askId: string): Promise<string | undefined>
   }
   /** A way out of the conversation ("Ver terminal"). */
   readonly back?: { label: string; run(): void }
   /** Whether the other one works now, when the source knows it (the phone); absent: the host's own busy state (the PC). */
-  readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable }
+  readonly thinking?: { is(): boolean; onDidChange(listener: () => void): PairDisposable; /** What it does now ("rodando um comando"); absent or undefined: "está pensando". */ words?(): string | undefined }
+  /** The commands the other one takes as `/name` in a speech, with what each does: the "/" list completes them. Absent or empty: no list. */
+  commands?(): ReadonlyArray<{ name: string; hint: string }>
+  /** What the owner of the conversation draws around it. Absent: the view alone. */
+  readonly places?: PairPlaces
   /**
    * Stops the other one's turn (the engine's interrupt, as the person asked): what happened, `stopped`/`sent`, or `not-busy` or
    * `refused` with the `reason`. Absent: the conversation offers no "Interromper" (the phone).

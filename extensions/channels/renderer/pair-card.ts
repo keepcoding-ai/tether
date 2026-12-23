@@ -8,6 +8,7 @@
 // approve (`ask.changes`) is the list with a field in the place of the option that asks for changes.
 import { createAskForm, type AskForm } from './pair-ask.ts'
 import { ASK_TEXT_MAX } from './pair-ask.ts'
+import { diffEl } from './pair-tools.ts'
 import type { PairAnswer, PairCard, PairKeys } from './pair.ts'
 import { PAIR_CARD_TEXT as T } from './texts.ts'
 
@@ -27,6 +28,8 @@ export interface PairCardDeps {
   keys(): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
   /** Sends every answer of `card.ask`; undefined (or absent): the questions are drawn as the screen has them. */
   reply?(): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
+  /** Leaves the questions of `card.ask` for a talk about them; undefined (or absent): the form does not offer it. */
+  talk?(): ((askId: string) => Promise<string | undefined>) | undefined
   /** A markdown text as a speech is drawn; absent: a card's markdown shows as it is. */
   markdown?(text: string): HTMLElement
   /** The words of a refusal whose question is gone (the box's error line). */
@@ -89,7 +92,10 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   const text = el('div', 'ch-pcard-text')
   const rows = el('pre', 'ch-pcard-rows')
   rows.setAttribute('aria-label', T.rows)
-  body.append(text, rows)
+  /** The change a permission asks to make. */
+  const change = el('div', 'ch-pcard-diff')
+  change.hidden = true
+  body.append(text, change, rows)
   const opts = el('div', 'ch-pcard-opts')
   const type = el('div', 'ch-pcard-type')
   const field = el('input', 'ch-pcard-field')
@@ -114,6 +120,8 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
   let changes: { id: string; element: HTMLElement; field: HTMLInputElement } | undefined
   /** The markdown drawn now. */
   let marked: string | undefined
+  /** The card whose change is drawn now. */
+  let changeOf: string | undefined
   let sending = false
   let swappedAt = Number.NEGATIVE_INFINITY
   /** What is drawn now: the screen's question by its id, or the form by the id of its questions. */
@@ -126,8 +134,8 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
 
   /** The questions drawn as a form. */
   const askOf = (card: PairCard): PairCard['ask'] => (card.ask && card.ask.questions.length > 0 && deps.reply?.() ? card.ask : undefined)
-  /** The plan's request, when a change of it can be written here. */
-  const planOf = (card: PairCard): PairCard['ask'] => (card.ask?.changes !== undefined && deps.reply?.() ? card.ask : undefined)
+  /** The request of a plan, or of a permission, that takes the person's words here. */
+  const planOf = (card: PairCard): PairCard['ask'] => ((card.ask?.changes !== undefined || card.ask?.refuse) && deps.reply?.() ? card.ask : undefined)
   const keyOf = (card: PairCard): string => {
     const ask = askOf(card)
     const plan = planOf(card)
@@ -165,15 +173,19 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const send = deps.reply?.()
     if (ask && send) void act(() => send(answers, ask.id), done)
   }
-  const changesRow = (id: string): NonNullable<typeof changes> => {
+  const talkOf = (askId: string): (() => void) | undefined => {
+    const talk = deps.talk?.()
+    return talk ? () => { void act(() => talk(askId)) } : undefined
+  }
+  const changesRow = (id: string, words: string): NonNullable<typeof changes> => {
     if (changes?.id === id) return changes
     const row = el('div', 'ch-pcard-changes')
     const input = el('input', 'ch-pcard-changes-field')
     input.type = 'text'
     input.maxLength = ASK_TEXT_MAX
     input.autocomplete = 'off'
-    input.placeholder = T.changes
-    input.setAttribute('aria-label', T.changes)
+    input.placeholder = words
+    input.setAttribute('aria-label', words)
     const submit = (): void => {
       const value = input.value
       // A tab is a control character, which the daemon refuses.
@@ -241,7 +253,8 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     rowsSig = marked = undefined
     if (form?.id !== ask.id) {
       dropForm()
-      form = createAskForm(ask, { send: reply, held: () => now() - swappedAt < SWAPPED_MS })
+      const talk = talkOf(ask.id)
+      form = createAskForm(ask, { send: reply, held: () => now() - swappedAt < SWAPPED_MS, ...(talk ? { talk } : {}) })
     }
     element.insertBefore(form.element, note)
     if (had && !form.element.contains(active)) element.focus({ preventScroll: true })
@@ -274,6 +287,9 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
 
     paintHead(card.kind, card.title || card.kind)
     const keys = card.view && deps.keys() ? keysOf(card.view) : undefined
+    change.hidden = card.diff === undefined
+    if (card.diff && changeOf !== card.id) change.replaceChildren(diffEl(card.diff))
+    changeOf = card.diff ? card.id : undefined
     const words = card.options.length === 0 && !keys ? [bodyOf(card), T.there].filter(Boolean).join('\n\n') : bodyOf(card)
     // A plan is drawn whole, as markdown: its rows are its own, whatever the buttons say.
     const md = card.markdown && deps.markdown ? card.text ?? '' : undefined
@@ -287,7 +303,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     const shownRows = card.view?.rows.join('\n')
     rows.textContent = shownRows ?? ''
     rows.hidden = !card.view
-    body.hidden = text.hidden && rows.hidden
+    body.hidden = text.hidden && rows.hidden && change.hidden
     // The body opens at its top, so a tall screen would cut its last row (the one that names the keys): when the rows are new or
     // changed, the net goes to its end and a known panel to the row marked with ❯ (the end if none). Equal rows leave a hand-scrolled body alone.
     // Decided here, done as the last step: the keys, the field and the class change the height left for the body.
@@ -304,7 +320,7 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
     element.classList.toggle('screen', card.view !== undefined)
 
     // A list is drawn again for every question; the keys of a screen only when they change, so the one in focus keeps it.
-    const listSig = JSON.stringify(keys ? ['keys', keys] : [card.id, card.options, plan?.id, plan?.changes])
+    const listSig = JSON.stringify(keys ? ['keys', keys] : [card.id, card.options, plan?.id, plan?.changes, plan?.refuse])
     if (listSig !== optsSig) {
       optsSig = listSig
       const active = document.activeElement
@@ -313,11 +329,12 @@ export function createPairCard(deps: PairCardDeps): PairCardEl {
       const made: Array<readonly [string, HTMLElement]> = keys
         ? keys.map(k => [JSON.stringify(k.input), button('ch-pcard-key', k.label, k.tip, () => press(k.input))] as const)
         : card.options.map(o => {
-          if (plan && o.id === plan.changes) return [o.id, changesRow(plan.id).element] as const
+          if (plan && o.id === plan.changes) return [o.id, changesRow(plan.id, T.changes).element] as const
           const b = button('ch-pcard-opt', o.label, undefined, () => choose(o.id))
           b.dataset.choice = o.id
           return [o.id, b] as const
         })
+      if (!keys && plan?.refuse) made.push(['', changesRow(plan.id, T.refuse).element])
       buttons = new Map(made)
       opts.classList.toggle('keys', keys !== undefined)
       opts.hidden = made.length === 0

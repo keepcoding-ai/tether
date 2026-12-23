@@ -18,7 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BoxPack, BroadcastAgent } from './broadcast-rules.ts'
-import type { PairAnswer, PairCard, PairControls, PairKeys } from './pair.ts'
+import type { PairAnswer, PairCard, PairControls, PairKeys, PairPlaces } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
@@ -138,6 +138,12 @@ export interface ChannelHostPair {
   keys?(channelId: string): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
   /** Answers every question of the card's `ask` at once; undefined: the card is drawn as the screen has it. */
   reply?(channelId: string): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
+  /** The person would rather talk about the questions than answer them. Absent, or undefined: not offered. */
+  talk?(channelId: string): ((askId: string) => Promise<string | undefined>) | undefined
+  /** The other one's own commands, for the "/" list. Absent, or none: no list. */
+  commands?(channelId: string): ReadonlyArray<{ name: string; hint: string }>
+  /** What the owner of the conversation draws around it. */
+  places?(channelId: string): PairPlaces | undefined
   /** A way out of the conversation (a button of the header, and of the degraded state). */
   back(channelId: string): { label: string; run(): void } | undefined
   /** The words of a conversation that cannot be read here (the box is off), or undefined. */
@@ -217,7 +223,7 @@ export interface ChannelHost {
    * Whether the agent's pane is mid-turn (the tether's own state: the agent sends nothing), and a change of that for any agent,
    * told once per burst. Optional: a host that cannot know (the remote) has no "pensando" line.
    */
-  readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
+  readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable; /** What it does, when the host knows it. */ words?(id: string): string | undefined }
   /**
    * The view may stop the turns of the members at work in this channel (the stops of the "pensando" strip, Esc with the
    * box empty, a member's "Interromper"), by `request('interrupt', { channel, agent? })`. Absent or false: none of the three.

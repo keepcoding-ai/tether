@@ -45,6 +45,8 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
 import { createPairCard, type PairCardEl } from './pair-card.ts'
+import type { PairTool } from './pair.ts'
+import { tickTools, toolBlock } from './pair-tools.ts'
 import { fitChips, INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, THINKING_WORDS, thinkingMembers, type ChipWidths, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
@@ -443,9 +445,14 @@ export function createChannelViews(host: ChannelHost) {
       answer: async (choice, id) => host.pair?.answer(this.channelId, choice, id),
       keys: () => host.pair?.keys?.(this.channelId),
       reply: () => host.pair?.reply?.(this.channelId),
+      talk: () => host.pair?.talk?.(this.channelId),
       markdown: text => this.speech(text),
       alert: text => this.composer.alert(text),
     })
+    /** The tool blocks the person opened or closed by hand, by their line (a block built again stays as she left it). */
+    private readonly toolOpen = new Map<number, boolean>()
+    /** Writes how long the calls still running take, while there are any drawn. */
+    private toolClock: ReturnType<typeof setInterval> | undefined
     /** The conversation was last drawn degraded (host.pair). */
     private drewDegraded = false
     /** The other one's settings by the box (host.pair `controls`), made with the box of a conversation that has them. */
@@ -652,6 +659,7 @@ export function createChannelViews(host: ChannelHost) {
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
+      ...(host.pair ? { commands: () => host.pair!.commands?.(this.channelId) ?? [] } : {}),
       work: this.work,
       interrupt: { can: () => this.thinkOffer && this.mayStop(), run: () => { void this.interrupt() } },
     })
@@ -769,6 +777,9 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkAll.append(glyph('stop-fill'))
       this.thinkAll.addEventListener('click', () => { void this.interrupt() })
       this.foot.append(this.thinkEl, this.composerSlot)
+      const places = host.pair?.places?.(channelId)
+      if (places?.above) this.foot.prepend(places.above)
+      if (places?.facts) this.composer.setFacts(places.facts)
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
@@ -1021,6 +1032,7 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkRo?.disconnect()
       this.ctlStrip?.dispose()
       this.pairCard?.dispose()
+      clearInterval(this.toolClock)
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
@@ -1051,7 +1063,7 @@ export function createChannelViews(host: ChannelHost) {
         // The end is seen only as far as nothing of the tether covers it (the docked quick view, a modal): view-model.ts seenUpTo.
         const seen = marks.of(this.channelId).seen
         const rows: { seq: number; shown: boolean }[] = []
-        for (const row of this.msgs.querySelectorAll<HTMLElement>('.ch-msg[data-seq], .ch-gone[data-seq], .ch-sys[data-seq]')) {
+        for (const row of this.msgs.querySelectorAll<HTMLElement>('.ch-msg[data-seq], .ch-gone[data-seq], .ch-sys[data-seq], .ch-tool[data-seq]')) {
           const seq = Number(row.dataset.seq)
           if (!(seq > seen)) continue
           const shown = this.rowShownAt(row)
@@ -1334,7 +1346,7 @@ export function createChannelViews(host: ChannelHost) {
     private appendNewest(): boolean {
       if (!sparse || this.find.isFiltering() || this.error || this.isBroadcast()) return false
       const m = this.msgs
-      const drawn = [...m.querySelectorAll<HTMLElement>(':scope > .ch-msg[data-seq], :scope > .ch-sys[data-seq], :scope > .ch-gone[data-seq]')].at(-1)
+      const drawn = [...m.querySelectorAll<HTMLElement>(':scope > .ch-msg[data-seq], :scope > .ch-sys[data-seq], :scope > .ch-gone[data-seq], :scope > .ch-tool[data-seq]')].at(-1)
       if (!drawn || m.querySelector(':scope > .ch-empty')) return false
       const rows = this.rows()
       const at = rows.findIndex(r => (r.kind === 'say' || r.kind === 'notice' || r.kind === 'poll') && String(r.seq) === drawn.dataset.seq)
@@ -1355,6 +1367,7 @@ export function createChannelViews(host: ChannelHost) {
       if (this.disposed) return
       kept.delete(this.channelId)
       this.timeline = emptyTimeline()
+      this.toolOpen.clear()
       this.epoch = undefined
       this.early = []
       this.loaded = false
@@ -1369,11 +1382,55 @@ export function createChannelViews(host: ChannelHost) {
     onPair(): void {
       if (this.disposed) return
       this.paintFoot()
+      this.composer.commandsChanged(!this.isNarrow())
+      this.settleTools()
+      // What the owner says after the name, and the conversation while it has no line (PairPlaces).
+      const places = host.pair?.places?.(this.channelId)
+      if (places?.sub && (places.sub() ?? '') !== (this.titleBox.querySelector('.ch-sub')?.textContent ?? '')) this.paintHead()
+      const blank = places?.blank !== undefined && this.timeline.lines.length === 0
       // Only the degraded state changes the conversation itself (a card is the foot's alone).
       const degraded = host.pair?.degraded(this.channelId) !== undefined
-      if (degraded === this.drewDegraded) return
-      this.paintHead()
+      if (degraded === this.drewDegraded && !blank) return
+      if (degraded !== this.drewDegraded) this.paintHead()
       this.paintMsgs()
+    }
+
+    // ---------- the tools of a conversation of two (pair-tools.ts) ----------
+
+    /** A block of the turn in course stays open, so what is being done is seen; the person's own choice wins. */
+    private toolIsOpen(seq: number, running: boolean): boolean {
+      const chosen = this.toolOpen.get(seq)
+      if (chosen !== undefined) return chosen
+      if (running) return true
+      const other = this.answer?.members[0]?.id
+      const working = other !== undefined && (host.busy?.is(other) === true || host.pair?.card(this.channelId) !== undefined)
+      if (!working) return false
+      for (let i = this.timeline.lines.length - 1; i >= 0; i--) {
+        const l = this.timeline.lines[i]!
+        if (l.kind === 'message' && isMine(l)) return seq > l.seq
+      }
+      return true
+    }
+
+    /** The turn went on or ended: the blocks the person did not touch follow it, in place. */
+    private settleTools(): void {
+      if (!host.pair) return
+      for (const e of this.msgs.querySelectorAll<HTMLDetailsElement>('.ch-tool')) {
+        const open = this.toolIsOpen(Number(e.dataset.seq), e.dataset.state === 'running')
+        if (e.open !== open) e.open = open
+      }
+    }
+
+    private toolEl(r: Extract<Row, { kind: 'notice' }>, tool: PairTool): HTMLElement {
+      const running = tool.state === 'running'
+      if (running) {
+        this.toolClock ??= setInterval(() => {
+          if (tickTools(this.msgs) > 0) return
+          clearInterval(this.toolClock)
+          this.toolClock = undefined
+        }, 1000)
+      }
+      return toolBlock({ seq: r.seq, text: r.text, at: r.at, tool, open: this.toolIsOpen(r.seq, running) }, open => { this.toolOpen.set(r.seq, open) })
     }
 
     /** The pill of the other one's settings by the box, once, when the conversation has them (the Direto). */
@@ -2370,7 +2427,7 @@ export function createChannelViews(host: ChannelHost) {
       const narrow = this.element.clientWidth > 0 && this.element.clientWidth < NARROW_PX
       this.element.classList.toggle('narrow', narrow)
       // The pills fold behind "+N" sooner in the narrow composition: the speeches are drawn again when it flips (the focus is kept).
-      if (narrow !== this.rxNarrow) { this.rxNarrow = narrow; if (this.loaded) this.paintMsgs() }
+      if (narrow !== this.rxNarrow) { this.rxNarrow = narrow; if (host.pair) this.composer.commandsChanged(!narrow); if (this.loaded) this.paintMsgs() }
       this.paintBar()
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
@@ -2635,6 +2692,8 @@ export function createChannelViews(host: ChannelHost) {
       // Fixed places, left to right: the dynamic one (pins) first, then the lock, the add (join and reopen share one place: never both
       // drawn), the members, the others, the menu. The bar is right-anchored: what appears or goes at the left never moves what is right of it.
       // The members' toggle only where the view keeps a column.
+      const own = host.pair?.places?.(this.channelId)?.actions
+      if (own) this.bar.append(own)
       this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, ...(this.columned() ? [members] : []), end, find, more)
       this.paintBar()
     }
@@ -2892,6 +2951,8 @@ export function createChannelViews(host: ChannelHost) {
       if (!has('members')) {
         // A conversation of two: the other one's name, and the way out when there is one (no count, no owner).
         this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', has('channelMark') ? h.title : this.answer.channel.name))
+        const after = host.pair?.places?.(this.channelId)?.sub?.()
+        if (after) { const s = el('span', 'ch-sub', after); s.title = after; this.titleBox.append(s) }
         const back = this.backBtn('ch-btn ch-pair-back')
         if (back) this.titleBox.append(back)
         return
@@ -3076,6 +3137,7 @@ export function createChannelViews(host: ChannelHost) {
       if (this.disposed) return
       if (this.spoke.size > 0) this.spoke = stillSpoke(this.spoke, id => host.busy?.is(id) === true)
       this.paintThinking()
+      this.settleTools()
     }
 
     private paintThinking(): void {
@@ -3084,14 +3146,15 @@ export function createChannelViews(host: ChannelHost) {
         ? thinkingMembers(this.answer.members, id => busy.is(id), this.spoke)
         : []
       const offer = interruptOffered(working.length, this.canInterrupt())
-      const key = JSON.stringify([offer, ...working.map(m => [m.id, m.name])])
+      const doing = (id: string): string => { const w = busy?.words?.(id); return w === undefined ? THINKING_WORDS : ` ${w}` }
+      const key = JSON.stringify([offer, ...working.map(m => [m.id, m.name, doing(m.id)])])
       if (key === this.thinkKey) return
       this.thinkKey = key
       this.thinkOffer = offer
       this.thinkEl.classList.toggle('on', working.length > 0)
       const ids = new Set(working.map(m => m.id))
       for (const [id, c] of this.chips) if (!ids.has(id)) { c.element.remove(); this.chips.delete(id) }
-      const want: HTMLElement[] = working.map(m => this.chipOf(m.id, m.name, offer))
+      const want: HTMLElement[] = working.map(m => this.chipOf(m.id, m.name, offer, doing(m.id)))
       if (working.length > 1) want.push(this.thinkMore)
       else this.thinkMore.remove()
       if (offer && working.length > 1) want.push(this.thinkAll)
@@ -3103,8 +3166,14 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The chip of an agent at work: its name in its hue, the words, and its own stop in a view that may interrupt. */
-    private chipOf(id: string, name: string, offer: boolean): HTMLElement {
+    private chipOf(id: string, name: string, offer: boolean, doing: string): HTMLElement {
       const had = this.chips.get(id)
+      if (had && had.name === name && had.element.dataset.doing !== doing) {
+        // Only the words change: the stop under the pointer stays the same button.
+        had.element.dataset.doing = doing
+        had.element.querySelector('.ch-work-words')?.replaceChildren(doing, el('span', 'ch-thinking-dots', '…'))
+        had.widths = undefined
+      }
       if (had && had.name === name && (had.stop !== undefined) === offer) return had.element
       had?.element.remove()
       const chip = el('span', 'ch-work')
@@ -3114,7 +3183,8 @@ export function createChannelViews(host: ChannelHost) {
       label.setAttribute('aria-hidden', 'true')
       const who = el('span', 'ch-oname', name)
       hueStyle(who, hueOf(id))
-      const words = el('span', 'ch-work-words', THINKING_WORDS)
+      chip.dataset.doing = doing
+      const words = el('span', 'ch-work-words', doing)
       words.append(el('span', 'ch-thinking-dots', '…'))
       label.append(who, words)
       chip.append(label)
@@ -3433,6 +3503,13 @@ export function createChannelViews(host: ChannelHost) {
     private fillMsgs(m: HTMLElement): void {
       const degraded = host.pair?.degraded(this.channelId)
       this.drewDegraded = degraded !== undefined
+      const blank = degraded === undefined && this.timeline.lines.length === 0 ? host.pair?.places?.(this.channelId)?.blank?.() : undefined
+      if (blank) {
+        const box = el('div', 'ch-empty ch-blank')
+        box.append(blank)
+        m.append(box)
+        return
+      }
       if (degraded !== undefined) {
         const box = el('div', 'ch-empty ch-degraded')
         box.append(el('p', 't', degraded))
@@ -3856,6 +3933,7 @@ export function createChannelViews(host: ChannelHost) {
         return e
       }
       if (r.kind === 'notice') {
+        if (r.tool) return this.toolEl(r, r.tool)
         const e = el('div', 'ch-sys')
         e.dataset.seq = String(r.seq)
         e.dataset.glyph = r.glyph

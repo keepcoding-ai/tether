@@ -51,7 +51,7 @@ input.ch-pcard-changes-field[type="text"] { flex: 1 1 auto; min-width: 0; height
 .ch-pask-desc { font-size: 11px; color: var(--fg-dim); }
 /* Over the app's `input[type="text"]` (monospace): the person writes in the interface's font. */
 input.ch-pask-other[type="text"] { width: 100%; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; }
-.ch-pask-foot { flex: none; display: flex; justify-content: flex-end; }
+.ch-pask-foot { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
 .ch-btn.ch-pask-send { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .ch-btn.ch-pask-send:disabled { opacity: .5; cursor: default; }
 .ch-pcard.busy .ch-pask-opt { opacity: .6; cursor: default; }

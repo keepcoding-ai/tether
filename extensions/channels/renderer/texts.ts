@@ -848,6 +848,10 @@ export const PAIR_CARD_TEXT = {
   other: 'Outra resposta',
   many: 'pode marcar mais de uma',
   reply: 'Responder',
+  /** Beside "Responder": the questions are not answered, the agent asks what to clear up. */
+  talk: 'Conversar sobre isto',
+  /** The field of a permission's card: a refusal that says what to do instead. */
+  refuse: 'Não, e dizer o que mudar',
   /** The field of a plan's card, in place of the option that asks for changes. */
   changes: 'Dizer o que mudar',
   changesSend: 'Enviar',
@@ -855,6 +859,17 @@ export const PAIR_CARD_TEXT = {
     ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
     ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],
   ] as ReadonlyArray<readonly [key: string, label: string, name: string]>,
+} as const
+
+/** What a tool of the other one did, as a block (pair-tools.ts). */
+export const PAIR_TOOL_TEXT = {
+  diff: (path: string): string => `Mudança em ${path}`,
+  everywhere: 'Em todos os lugares do arquivo onde este trecho aparece.',
+  cut: 'O resto da mudança não coube aqui.',
+  since: (seconds: number): string => `há ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`}`,
+  state: { done: 'terminou', failed: 'falhou', refused: 'recusado por você', stopped: 'não terminou' },
+  noOutput: 'Sem saída.',
+  noOutputYet: 'A saída aparece quando o comando terminar.',
 } as const
 
 /** The agent's settings by the box (agent-controls.ts): the pill, its card and what a change that did not hold says. */
