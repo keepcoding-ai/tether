@@ -67,7 +67,7 @@ import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
-import { membersOnWidth } from './members-rules.ts'
+import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
@@ -404,7 +404,8 @@ export function createChannelViews(host: ChannelHost) {
     private dividerAt: number | undefined
     private membersOpen = true
     private membersTouched = false
-    private membersMeasured = false
+    private membersSeen = false
+    private membersFrame: number | undefined
     private loadingOlder = false
     /** A speech to bring into view as soon as the pane can (revealSeq asked before the first page or while hidden). */
     private wantSeq: number | undefined
@@ -1007,6 +1008,7 @@ export function createChannelViews(host: ChannelHost) {
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
+      if (this.membersFrame !== undefined) cancelAnimationFrame(this.membersFrame)
       if (this.dropTimer) clearTimeout(this.dropTimer)
       this.viewer.close(false)
       this.stopPollTimer()
@@ -2395,10 +2397,26 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** Opens the members' box or keeps it as the pane's width says (members-rules.ts). */
-    private widthOfMembers(): void {
-      const next = membersOnWidth({ open: this.membersOpen, touched: this.membersTouched, measured: this.membersMeasured }, this.element.clientWidth, MEMBERS_TOP_PX)
+    private widthOfMembers(rule = membersOnWidth): void {
+      const next = rule({ open: this.membersOpen, touched: this.membersTouched, seen: this.membersSeen }, this.element.clientWidth, MEMBERS_TOP_PX)
       this.membersOpen = next.open
-      this.membersMeasured = next.measured
+      this.membersSeen = next.seen
+    }
+
+    /**
+     * Marks the pane as seen after it was painted with a size. Asked from the resize observer, so the dock's own frame (its layout
+     * after the window changed) is queued ahead of this one; two frames, so one was painted in between. A hidden window draws none.
+     */
+    private seeMembers(): void {
+      if (this.membersSeen || this.membersFrame !== undefined || this.element.clientWidth <= 0) return
+      this.membersFrame = requestAnimationFrame(() => {
+        this.membersFrame = requestAnimationFrame(() => {
+          this.membersFrame = undefined
+          const was = this.membersOpen
+          this.widthOfMembers(membersOnPaint)
+          if (this.membersOpen !== was) this.paintSide()
+        })
+      })
     }
 
     private onResize(): void {
@@ -2410,6 +2428,7 @@ export function createChannelViews(host: ChannelHost) {
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
       this.widthOfMembers()
+      this.seeMembers()
       this.paintSide()
       const vis = this.visible()
       const shown = vis && !this.wasVisible

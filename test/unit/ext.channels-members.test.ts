@@ -1,23 +1,31 @@
-// The members' box as the pane changes width (members-rules.ts): narrowing never closes an open box.
+// The members' box as the pane changes width (members-rules.ts): once seen, narrowing never closes an open box.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { membersOnWidth, type MembersBoxState } from '../../extensions/channels/renderer/members-rules.ts'
+import { membersOnPaint, membersOnWidth, type MembersBoxState } from '../../extensions/channels/renderer/members-rules.ts'
 
 const TOP = 720
-/** The pane as built (not measured), then each width in turn. */
-const after = (...widths: number[]): MembersBoxState =>
-  widths.reduce((s, w) => membersOnWidth(s, w, TOP), { open: true, touched: false, measured: false } as MembersBoxState)
+const BUILT: MembersBoxState = { open: true, touched: false, seen: false }
+/** The pane as built, then each width in turn, a frame painted after each one. */
+const after = (...widths: number[]): MembersBoxState => widths.reduce((s, w) => membersOnPaint(s, w, TOP), BUILT)
 
 describe('members box on width', () => {
-  test('a pane first opened with room starts open, one first opened narrow starts closed', () => {
+  test('a pane first seen with room starts open, one first seen narrow starts closed', () => {
     assert.equal(after(900).open, true)
     assert.equal(after(500).open, false)
     assert.equal(after(0, 500).open, false, 'a hidden pane decides at its first size')
+    assert.equal(after(0).seen, false, 'a hidden pane is not seen')
   })
 
-  test('an open box stays open through narrowing, hiding and widening', () => {
+  test('a stale width measured before the first frame does not stick', () => {
+    const stale = membersOnWidth(BUILT, 1312, TOP)
+    assert.equal(stale.open, true)
+    assert.equal(membersOnPaint(membersOnWidth(stale, 431, TOP), 431, TOP).open, false)
+  })
+
+  test('a box seen open stays open through narrowing, hiding and widening', () => {
     assert.equal(after(900, 500).open, true)
     assert.equal(after(900, 0, 500, 900, 400).open, true)
+    assert.equal(membersOnWidth(after(900), 500, TOP).open, true)
   })
 
   test('a box closed by the width opens with room and then stays', () => {
@@ -27,7 +35,7 @@ describe('members box on width', () => {
   })
 
   test('the person\'s own choice wins over the width', () => {
-    const closed = { open: false, touched: true, measured: true }
+    const closed = { open: false, touched: true, seen: true }
     assert.equal(membersOnWidth(closed, 900, TOP).open, false)
     assert.equal(membersOnWidth({ ...closed, open: true }, 500, TOP).open, true)
   })

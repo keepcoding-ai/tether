@@ -141,12 +141,9 @@ test('channel pane: the members in the rich box over the conversation, in pages;
 
     // ---- 1. narrow pane: the members' box starts closed, no strip; the palette's command opens the rich box over the conversation, which does not move ----
     console.log('step 1')
-    // The window narrows before the pane opens: a box already open would stay open.
+    // The pane opens right after the window narrows, the dock may still be at the old width: it starts closed all the same.
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(520, 760) })
     await page.waitForFunction(() => window.innerWidth <= 560)
-    // The dock lays out a little after the window: a pane opened before that is measured once at the old, wide width.
-    await page.waitForFunction(() => [...document.querySelectorAll('.dv-dockview')].every(d => d.clientWidth <= 560))
-    await page.waitForTimeout(500)
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
     await pane.locator('.ch-msgs .ch-msg').first().waitFor()
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow') === true, id)
