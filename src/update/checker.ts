@@ -2,7 +2,7 @@
 // mean for the running version (state.ts). It only tells: applying an update is still the install line. Lives in the Electron
 // main (the only bundle with the public key); fetch, clock, timers, randomness and the state's place come from outside.
 import { assess, ManifestError, verifyChannel, type Manifest } from './manifest.ts'
-import { readUpdateState, updateStatePath, writeUpdateState, type UpdateDisabled, type UpdateErrorCode, type UpdateResult, type UpdateState } from './state.ts'
+import { readUpdateState, updateStatePath, updateUpdateState, type UpdateDisabled, type UpdateErrorCode, type UpdateResult, type UpdateState } from './state.ts'
 
 export const FETCH_TIMEOUT_MS = 15_000
 export const FIRST_CHECK_MIN_MS = 10_000
@@ -215,10 +215,13 @@ export class UpdateChecker {
   }
 
   private async record(state: UpdateState): Promise<UpdateState> {
-    try { await writeUpdateState(this.path, state) } catch (e) {
+    try {
+      // `staging` belongs to stage.ts: what is on disk at the time of writing stays.
+      return await updateUpdateState(this.path, before => before?.staging ? { ...state, staging: before.staging } : state)
+    } catch (e) {
       this.deps.log?.(`atualizações: o estado não foi gravado: ${(e as Error).message}`)
+      return state
     }
-    return state
   }
 
   private stamp(): string {
