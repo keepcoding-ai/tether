@@ -41,6 +41,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   let reads = 0
   const alerts: Array<string | undefined> = []
   const changes = new Set<(c: PairControlChange) => void>()
+  const others = new Set<() => void>()
   const timers = new Map<number, { fn: () => void; at: number }>()
   const docListeners = new Set<(ev: Event) => void>()
   const keyListeners = new Set<(ev: Event) => void>()
@@ -51,6 +52,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
     read: async () => { reads++; return structuredClone(list) },
     set: async (id, value) => { sets.push([id, value]); return state.answer },
     onChange: l => { changes.add(l); return { dispose: () => { changes.delete(l) } } },
+    onDidChange: l => { others.add(l); return { dispose: () => { others.delete(l) } } },
   }
   const strip = M.createControlsStrip({
     controls,
@@ -64,7 +66,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   page.body.append(root)
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, alerts, changes, change: (c: PairControlChange) => { for (const l of changes) l(c) }, state, timers, docListeners, keyListeners, root,
+    strip, sets, alerts, changes, others, change: (c: PairControlChange) => { for (const l of changes) l(c) }, state, timers, docListeners, keyListeners, root,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -99,6 +101,18 @@ describe('channels: the agent\'s settings in one pill', () => {
     await r.strip.read()
     assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · baixo · automático · ⚡')
     assert.equal(r.pill().querySelectorAll('.ch-ctl-w')[1]!.className, 'ch-ctl-w', 'a value without tone stays dim')
+  })
+
+  test('its owner says the settings are others: they are read again, even out of sight, and the pill comes with the first ones', async () => {
+    const r = rig({ controls: [], visible: false })
+    await r.strip.read()
+    assert.equal(r.strip.snapshot().hidden, true)
+    r.declare(CLAUDE)
+    for (const l of r.others) l()
+    await r.settle()
+    assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · máximo · automático')
+    r.strip.dispose()
+    assert.equal(r.others.size, 0)
   })
 
   test('a value not known reads as the name with a dash, without a tone', async () => {

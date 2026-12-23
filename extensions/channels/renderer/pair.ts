@@ -93,6 +93,8 @@ export interface PairControls {
   set(id: string, value: string | boolean): Promise<PairControlResult>
   /** After a `set` that answered `asks`: the end of it. Absent: the owner does not tell. */
   onChange?(listener: (change: PairControlChange) => void): PairDisposable
+  /** What `read` gives is another thing now (the agent, or its owner, changed it): it is read again. Absent: only the lines say so. */
+  onDidChange?(listener: () => void): PairDisposable
 }
 
 /**

@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PairLine } from '../../extensions/channels/renderer/pair.ts'
-import type { SoulCard, SoulChatView, SoulLine, SoulPage } from '../../extensions/soul/chat-protocol.ts'
-import { chatParamsOf, folderName, pairCardOf, pairLineOf, soulChatSource, workWords, type ChatParams } from '../../extensions/soul/renderer/chat-source.ts'
+import { EFFORT_OPTIONS, type SoulCard, type SoulChatView, type SoulLine, type SoulPage } from '../../extensions/soul/chat-protocol.ts'
+import { chatParamsOf, controlResultOf, folderName, pairCardOf, pairLineOf, soulChatSource, workWords, type ChatParams } from '../../extensions/soul/renderer/chat-source.ts'
 import { CHAT_TEXT as T } from '../../extensions/soul/renderer/texts.ts'
 
 const line = (pos: number, more: Partial<SoulLine> = {}): SoulLine => ({ pos, id: `l${pos}`, kind: 'agent', text: `fala ${pos}`, ...more })
@@ -149,4 +149,26 @@ test('the params of a layout are read with care', () => {
   assert.equal(chatParamsOf({ sessionId: 's' }), undefined)
   assert.deepEqual(chatParamsOf({ folder: 'D:\\a', sessionId: 3, model: 'coding', x: 1 }), { folder: 'D:\\a', model: 'coding' })
   assert.deepEqual([folderName('D:\\work\\loja\\'), folderName('/home/ana/obra'), folderName('D:\\')], ['loja', 'obra', 'D:'])
+})
+
+test('the settings: read from the tab, said again when they change, none while it is not up, and what came of a change', async () => {
+  const k = rig()
+  const effort = (value?: string) => viewOf({ controls: [{ id: 'effort', label: 'Esforço', kind: 'choice', options: EFFORT_OPTIONS, ...(value ? { value } : {}) }] })
+  let told = 0
+  k.source.controls!.onDidChange!(() => { told++ })
+  k.on('chat.open', () => ({ ...effort(), state: 'starting' }))
+  await k.source.open()
+  assert.deepEqual([await k.source.controls!.read(), told], [[], 0])
+  k.source.viewEvent(effort())
+  assert.deepEqual([(await k.source.controls!.read())[0]!.value, told], [undefined, 1], 'the effort in use is not known until it is set')
+  k.source.viewEvent(effort())
+  assert.equal(told, 1)
+  k.on('chat.control', () => ({ ok: true }))
+  assert.deepEqual(await k.source.controls!.set('effort', 'high'), { state: 'applied' })
+  assert.deepEqual(k.asked.at(-1), ['chat.control', { chat: 't', id: 'effort', value: 'high' }])
+  k.source.viewEvent(effort('high'))
+  assert.equal(k.source.params().effort, 'high')
+  assert.deepEqual(controlResultOf({ ok: false, reason: 'not-ready', message: 'm' }), { state: 'unavailable', reason: 'm' })
+  assert.deepEqual(controlResultOf({ ok: false, reason: 'timeout', message: 'm' }), { state: 'failed', reason: T.unproven })
+  assert.deepEqual(controlResultOf({ ok: false, reason: 'bad-value', message: 'm' }), { state: 'refused', reason: 'm' })
 })

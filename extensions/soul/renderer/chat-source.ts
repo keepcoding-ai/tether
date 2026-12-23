@@ -3,7 +3,7 @@
 //
 // The view asks an older page by the place of its first line, tetherd by the cursor of the last page read, and the view lets go of
 // old lines while it follows the end. So the lines read stay here until the page is read anew, and tetherd is asked only past them.
-import type { PairAnswer, PairCard, PairDisposable, PairLine, PairPage, PairSource, PairTool } from '../../channels/renderer/pair.ts'
+import type { PairAnswer, PairCard, PairControlResult, PairDisposable, PairLine, PairPage, PairSource, PairTool } from '../../channels/renderer/pair.ts'
 import {
   CHAT_REQUEST as REQ, type ChatResult, type ChatSent, type ChatSettings, type Conversation, type ConversationsPage, type SoulChatView, type SoulLine, type SoulPage,
 } from '../chat-protocol.ts'
@@ -64,6 +64,13 @@ export function pairLineOf(l: SoulLine, covered = false): PairLine {
   }
 }
 
+/** What came of a change to a setting. There is no terminal to look at: what is not known is said in its reason. */
+export function controlResultOf(r: ChatResult): PairControlResult {
+  if (r.ok) return { state: 'applied' }
+  if (r.reason === 'not-ready') return { state: 'unavailable', reason: r.message }
+  return r.reason === 'channel' || r.reason === 'timeout' ? { state: 'failed', reason: T.unproven } : { state: 'refused', reason: r.message }
+}
+
 /** The card of the view; `line`: the one of the call that waits, whose change the card shows. */
 export function pairCardOf(view: SoulChatView | undefined, line?: SoulLine): PairCard | undefined {
   const c = view?.card
@@ -119,7 +126,7 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
   let askedAnew = false
   let covered: number | undefined
   let cardDrawn = 'null'
-  const on = { lines: new Set<(l: PairLine[]) => void>(), reset: new Set<(d: boolean) => void>(), card: new Set<() => void>(), work: new Set<() => void>() }
+  const on = { lines: new Set<(l: PairLine[]) => void>(), reset: new Set<(d: boolean) => void>(), card: new Set<() => void>(), work: new Set<() => void>(), controls: new Set<() => void>() }
   const listen = <F>(set: Set<F>, l: F): PairDisposable => { set.add(l); return { dispose: () => { set.delete(l) } } }
   const tellReset = (degraded: boolean): void => { for (const l of [...on.reset]) l(degraded) }
 
@@ -144,8 +151,12 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
   }
   const tellLines = (lines: PairLine[]): void => { if (lines.length > 0) for (const l of [...on.lines]) l(lines) }
 
+  /** Nothing to set while it opens (the values are not known yet) or after it failed. */
+  const controlsNow = (): SoulChatView['controls'] => (view?.state === 'ready' || view?.state === 'recovering' ? view.controls : [])
+
   const setView = (next: SoulChatView): void => {
     const before = view
+    const controls = JSON.stringify(controlsNow())
     view = next
     const { sessionId: _old, ...rest } = kept
     const settings: ChatSettings = {}
@@ -155,6 +166,7 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
     kept = { ...rest, ...settings, ...(sessionId ? { sessionId } : {}) }
     tellLines(settle())
     if (before?.state !== next.state || before?.turn?.tool !== next.turn?.tool || !!before?.turn !== !!next.turn || before?.card.state !== next.card.state) for (const l of [...on.work]) l()
+    if (JSON.stringify(controlsNow()) !== controls) for (const l of [...on.controls]) l()
     deps.onView()
   }
 
@@ -243,6 +255,11 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
       is: () => view?.state === 'ready' && (view.turn !== undefined || view.card.state === 'busy'),
       words: () => workWords(view?.turn?.tool),
       onDidChange: l => listen(on.work, l),
+    },
+    controls: {
+      read: async () => controlsNow().map(c => ({ ...c, options: [...c.options] })),
+      set: async (id, value) => controlResultOf((await call<ChatResult>(REQ.control, { id, value }, true))!),
+      onDidChange: l => listen(on.controls, l),
     },
     commands: () => (view?.commands ?? []).map(name => ({ name, hint: COMMAND_HINTS[name] ?? '' })),
     interrupt: async () => (await call<{ state: string; reason?: string }>(REQ.interrupt, {}, false)) ?? { state: 'not-busy' },

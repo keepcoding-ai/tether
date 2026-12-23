@@ -47,6 +47,8 @@ export const CHAT_TEXT = {
   wasGone: 'A conversa tinha caído e está sendo reaberta. O texto fica aqui; envie de novo em instantes.',
   unsent: 'Não chegou ao soul.',
   unanswered: 'A resposta não chegou ao soul.',
+  /** After "Modelo: não foi possível mudar", in parentheses. */
+  unproven: 'o soul não confirmou; veja o que vale abaixo da caixa',
   card: { permission: 'O agente pede permissão', question: 'O agente pergunta', plan: 'O agente espera uma escolha' },
   work: { command: 'rodando um comando', read: 'lendo', edit: 'editando', search: 'procurando' },
   /** A call while it runs, in the place of the finished words its line has. */
