@@ -90,6 +90,8 @@ export interface SlotState {
   binding?: Binding
   /** Session title (binding.title) or undefined. */
   title?: string
+  /** An agent adopted from the previous tetherd that did not get these MCP servers back (their names): restarting it does. Present only then. */
+  lostMcp?: string[]
   error?: { code: ErrorCode; message: string }
   /** The slot's launch profile (SlotMeta.profileId); `profileName` is its current name, absent when the profile is gone. */
   profileId?: string

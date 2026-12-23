@@ -24,7 +24,7 @@ import { ObjectService } from './objects.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 
@@ -63,6 +63,9 @@ export class DoorHost implements DoorSeams {
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
   private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
 
+  /** Per adopted agent, the MCP servers it was left without (SlotState.lostMcp). Emptied when its run ends. */
+  private readonly lostMcp = new Map<string, Set<string>>()
+
   /** The core's notices and questions to the person (`person notify`, `person ask`); only in tetherd's own door. */
   readonly ask: AskQueue | undefined
   /** What the core itself registers (the ask queue's verbs, requests and delivery). */
@@ -92,7 +95,7 @@ export class DoorHost implements DoorSeams {
     this.decisions = new DecisionHolds({ log: (msg) => this.log(msg), ...(opts.decisionSettleMs !== undefined ? { settleMs: opts.decisionSettleMs } : {}) })
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
-    this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef })
+    this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
     if (opts.ask) this.coreFaultHand()
@@ -177,7 +180,18 @@ export class DoorHost implements DoorSeams {
     return this.handlers.get(t)
   }
 
-  decorate(meta: SlotMeta, state: SlotState): void { this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
+  adopted(slotIds: readonly string[]): Promise<void> { return this.mcp.restore(slotIds) }
+
+  mcpLost(slotId: string, server: string, lost: boolean): void {
+    const of = this.lostMcp.get(slotId) ?? new Set<string>()
+    if (lost) of.add(server)
+    else of.delete(server)
+    if (of.size > 0) this.lostMcp.set(slotId, of)
+    else this.lostMcp.delete(slotId)
+    this.portRef?.broadcastState(slotId)
+  }
+
+  decorate(meta: SlotMeta, state: SlotState): void { const lost = this.lostMcp.get(meta.slotId); if (lost) state.lostMcp = [...lost]; this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
 
   /** What a slot born now records as its origin (see DeskService.originFor). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
@@ -237,9 +251,9 @@ export class DoorHost implements DoorSeams {
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
   connClosed(conn: number): void { this.decisions.connClosed(conn); this.extRequests.connClosed(conn) }
-  exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
+  exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
-  forgotten(slotId: string): Promise<void> { this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
+  forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
 
   /**
    * The start, after the extensions activated: a hold whose extension is not active (turned off, failed, gone) is a hold

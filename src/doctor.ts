@@ -17,7 +17,8 @@ import { processStartTime, type StartTimeMethod } from './core/liveness.ts'
 import { parseEventLine } from './core/store-model.ts'
 import { tetherHome } from './core/paths.ts'
 import { DaemonClient, pingDaemon, type Hello } from './daemon/client.ts'
-import { pipePath } from './daemon/protocol.ts'
+import { pipePath, type SlotState } from './daemon/protocol.ts'
+import { slotTitle } from '../app/shared/agent-info.ts'
 import { procdPipePath } from './procd/protocol.ts'
 
 export type Level = 'OK' | 'AVISO' | 'ERRO'
@@ -139,6 +140,26 @@ async function probeProcHost(pipe: string, home: string, daemonUp: boolean): Pro
     } catch { /* an older tetherd, or it went away */ }
   }
   return facts
+}
+
+/** The adopted agents that did not get their MCP servers back after a swap of tetherd (SlotState.lostMcp). */
+export function checkAgentTools(slots: readonly Pick<SlotState, 'slotId' | 'name' | 'title' | 'cwd' | 'lostMcp'>[]): CheckResult {
+  const name = 'ferramentas dos agentes'
+  const lost = slots.filter((s) => s.lostMcp?.length)
+  if (lost.length === 0) return { level: 'OK', name, detail: 'nenhum agente perdeu as ferramentas do tether' }
+  return {
+    level: 'AVISO', name,
+    detail: `sem ferramentas depois da troca do tetherd: ${lost.map((s) => `${slotTitle(s)} (${s.slotId}): ${s.lostMcp!.join(', ')}`).join('; ')}`,
+    hint: 'reinicie esses agentes (a conversa é retomada)',
+  }
+}
+
+/** Asks the running tetherd; undefined when it does not answer. */
+async function probeAgentTools(pipe: string, home: string): Promise<CheckResult | undefined> {
+  try {
+    const d = await DaemonClient.open(pipe, 'cli', { home })
+    try { return checkAgentTools((await d.request({ t: 'list' })).slots ?? []) } finally { d.close() }
+  } catch { return undefined }
 }
 
 export interface SoulProbe {
@@ -417,6 +438,8 @@ export async function runDoctor(): Promise<CheckResult[]> {
   const hello = await pingDaemon(pipe, home)
   results.push(checkDaemon(pipe, hello))
   results.push(checkProcHost(await probeProcHost(pipe, home, hello !== undefined)))
+  const tools = hello ? await probeAgentTools(pipe, home) : undefined
+  if (tools) results.push(tools)
 
   let soulIsNode = false
   try { soulIsNode = isNodeExecutable((await resolveSoulCommand()).command) } catch { /* reported by probeSoul */ }

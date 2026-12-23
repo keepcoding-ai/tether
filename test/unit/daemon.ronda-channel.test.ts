@@ -3,7 +3,8 @@
 // revision), the era trap (`server/discover` must never get a result: Claude Code drops channels in the modern era), the
 // GET stream's edges (connected / not), a sent ronda reaching the stream, the revoke, and the start dialog recognizer.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
@@ -124,6 +125,36 @@ describe('ronda channel', () => {
     assert.ok(!existsSync(file))
     assert.equal((await post(url, key, initialize('2025-11-25'))).status, 401, 'the key died with the run')
     ac.abort()
+  })
+
+  test('a swap of tetherd: the adopted agent reaches its channel again with the same route and key, its file spared', async () => {
+    const { home, ch } = await make()
+    const { url, key, file } = await launch(ch)
+    await post(url, key, initialize('2025-11-25'))
+    await ch.close({ keep: true })
+    assert.ok(existsSync(file))
+    const stale = join(dirname(file), 'other.json')
+    writeFileSync(stale, '{}')
+
+    const next = new RondaChannel({ home, log: () => {}, onChange: () => {} })
+    channels.push(next)
+    const listening = next.listen([SLOT])
+    const other = await next.prepare(basePlan(), 'slot-b', agent)
+    assert.ok(other.offered, 'a launch meanwhile waits for the port')
+    await listening
+    const init = await post(url, key, initialize('2025-11-25'))
+    assert.equal(init.status, 200)
+    const ac = new AbortController()
+    await fetch(url, { headers: { accept: 'text/event-stream', authorization: `Bearer ${key}`, 'mcp-session-id': init.session! }, signal: ac.signal })
+    await waitUntil(() => next.connected(SLOT), 5_000, 'connected')
+    assert.equal(next.send(SLOT, 'oi'), true)
+    ac.abort()
+    await next.flush()
+    assert.ok(existsSync(file) && !existsSync(stale))
+    next.revoke(SLOT)
+    await next.flush()
+    assert.ok(!existsSync(file))
+    assert.equal((await post(url, key, initialize('2025-11-25'))).status, 401)
   })
 
   test('the start dialog: Claude\'s exact screen matches; "Exit" selected, a half-drawn screen or plain output do not', () => {

@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   // A hold left by an extension that is not active now (turned off, failed) has no keeper: it goes before anyone reads it.
   await door.releaseInactive(extHost.activated)
   // Only the owner of the pipe gets here: the extensions' startup side effects (files, helper processes) run now.
-  extHost.emitStarted()
+  extHost.emitStarted(daemon.adopted())
   external.alive()
   perfLog.start()
 
