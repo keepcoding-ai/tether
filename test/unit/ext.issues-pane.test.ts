@@ -887,7 +887,24 @@ describe('the header in a narrow tab (issues.css)', () => {
     assert.match(css, /^\.is-closed > \.is-tx \{ flex: none; \}/m)
     assert.match(css, /^\.is-part\.is-closed > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
   })
+
+  test('the short words and the flip without words begin at 540px; the rest of the narrow block stays at 470px', () => {
+    const lf = css.replace(/\r\n/g, '\n')
+    const block = (width: number): string => [...lf.matchAll(new RegExp(`@container pane \\(max-width: ${width}px\\) \\{\\n[\\s\\S]*?\\n\\}`, 'g'))].map((m) => m[0]).join('\n')
+    for (const rule of ['.is-wide { display: none; }', '.is-short { display: inline; }', '.is-tight .aid-name { display: none; }']) {
+      assert.ok(block(540).includes(rule), rule)
+      assert.ok(!block(470).includes(rule), rule)
+    }
+    assert.ok(lf.includes('@container pane (max-width: 540px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }'))
+    assert.match(block(470), /\.is-t \{ font-size: 15px;/)
+  })
+
+  test('the name of the doer or checker is never cut without an ellipsis: the words give way first, then the name', () => {
+    assert.match(css, /^\.is-part:is\(\.is-doing, \.is-checking\) > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
+    assert.match(css, /^\.is-part:is\(\.is-doing, \.is-checking\) > \.is-tx \{ flex-shrink: 9999; \}/m)
+  })
 })
+
 
 describe('the caret beside the balloon (issues.css)', () => {
   const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')

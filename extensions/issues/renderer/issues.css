@@ -55,6 +55,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-closed > .is-tx { flex: none; }
 .is-part.is-closed > .aid-view { flex: 0 1 auto; min-width: 0; }
 .is-closed > .is-wide { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Doing and checking: the words give way first, then the name, with its "…". */
+.is-part:is(.is-doing, .is-checking) > .aid-view { flex: 0 1 auto; min-width: 0; }
+.is-part:is(.is-doing, .is-checking) > .is-tx { flex-shrink: 9999; }
 .is-you.aid-view > svg.ph { flex: none; width: 16px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-3); color: var(--fg); }
 .is-pane .is-wy { flex: none; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: var(--is-alert-text); font-weight: 600; cursor: pointer; }
 .is-wy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); flex: none; }
@@ -412,12 +415,15 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-ve > :is(.is-ve-r, .is-ve-n, .is-ve-go) { grid-column: 1 / -1; }
   .is-pane .is-ve .is-ve-f { min-height: 84px; font-size: 18px; }
 }
-/* Narrow (and in the pad): the title in one line, the summaries cut short, the doer's mark without the name, the flip without its words. */
-@container pane (max-width: 470px) {
-  .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Where the long header stops fitting (and in the pad): the short words, the doer's mark without the name, the flip without its words. */
+@container pane (max-width: 540px) {
   .is-wide { display: none; }
   .is-short { display: inline; }
   .is-tight .aid-name { display: none; }
+}
+/* Narrow (and in the pad): the title in one line, the summaries cut short. */
+@container pane (max-width: 470px) {
+  .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .is-sh > .is-sum, .is-fh > .is-fh-n { max-width: 62%; }
   .is-sv { flex-direction: column; flex-wrap: nowrap; }
 }
@@ -484,7 +490,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-flip-b { position: relative; }
 .is-flip-d { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
 .is-flip-b > .is-ring { margin-right: 0; }
-@container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }
+@container pane (max-width: 540px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }
 .is-pane.is-flipped { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .is-pane.is-flipped > :is(.is-head, .is-strip) { flex: none; }
 /* Over the channel the table and the description open on top of the speeches, under the header, in one box that scrolls (the code
