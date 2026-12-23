@@ -153,7 +153,7 @@ describe('item rows on a narrow section', () => {
     const m = /@container sec \(max-width: \d+px\)\s*\{([^@]*?)\n\}/.exec(css)
     assert.ok(m)
     assert.match(m[1]!, /\.is-sb \{ --is-sw: 0px; \}/)
-    assert.match(m[1]!, /\.is-it\.has-blk, \.pa-r\.has-blk \{ padding-right: 6px; \}/)
+    assert.match(m[1]!, /\.is-sb \.is-it\.has-blk\[data-form="full"\] > \.is-ti \{ padding-right: 6px; \}/)
   })
 
   test('the plan state words go before the pins', () => {
