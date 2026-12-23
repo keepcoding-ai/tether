@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { coreMenuRegistry, menuItemOf } from '../../app/renderer/app-menu.ts'
-import { faultReport } from '../../app/shared/fault-report.ts'
+import { faultReport, faultSeen } from '../../app/shared/fault-report.ts'
 import type { FaultHandResult } from '../../app/shared/fault-hand.ts'
 import { MenuId, flatItems } from '../../app/shared/vscode-menu-registry.ts'
 import { createHander, faultRow, maskedParts, whenLabel } from '../../extensions/faults-screen/faults-rules.ts'
@@ -37,9 +37,9 @@ function hander(result: FaultHandResult | Error, confirmed = true) {
   const sent: unknown[] = []
   const send = createHander({
     confirm: async () => confirmed,
-    hand: async (sig, target) => { sent.push([sig, target]); if (result instanceof Error) throw result; return result },
+    hand: async (sig, target, seen) => { sent.push([sig, target, seen]); if (result instanceof Error) throw result; return result },
   })
-  return { sent, send: () => send('s', { slotId: 'a' }, 'Nina') }
+  return { sent, send: () => send(fault, { slotId: 'a' }, 'Nina') }
 }
 
 test('a double click sends once, and a later request sends again', async () => {
@@ -48,6 +48,13 @@ test('a double click sends once, and a later request sends again', async () => {
   assert.deepEqual([first, second.kind, h.sent.length], [{ kind: 'delivered', slotId: 'a', notice: 'Relato enviado para Nina' }, 'ignored', 1])
   await h.send()
   assert.equal(h.sent.length, 2)
+})
+
+test('the window names the report it showed and sends none of its text', async () => {
+  const h = hander({ ok: true, slotId: 'a', state: 'sent' })
+  await h.send()
+  assert.deepEqual(h.sent, [['s', { slotId: 'a' }, await faultSeen(fault)]])
+  assert.deepEqual(Object.keys(await faultSeen(fault)).sort(), ['count', 'digest', 'first', 'last'])
 })
 
 test('nothing is sent without the confirmation', async () => {

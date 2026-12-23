@@ -2,6 +2,7 @@
 // Message and stack come from anywhere, so every line of them is quoted: no text inside can close the block and be read as
 // part of the report's own words.
 import type { Fault } from '../../src/core/faults.ts'
+import type { FaultSeen } from './fault-hand.ts'
 import { MASK } from '../../src/core/redact-args.ts'
 
 /** Opens every line of error data. */
@@ -63,4 +64,15 @@ export function faultReport(fault: Fault): string {
     '',
     'Investigue a causa e me diga o que encontrou antes de mudar qualquer coisa.',
   ].join('\n')
+}
+
+/** SHA-256, in hex, of the report of this fault. */
+export async function reportDigest(fault: Fault): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(faultReport(fault)))
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** What names the report the screen shows for this fault (see FaultSeen). */
+export async function faultSeen(fault: Fault): Promise<FaultSeen> {
+  return { digest: await reportDigest(fault), count: fault.count, first: fault.first, last: fault.last }
 }

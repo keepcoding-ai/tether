@@ -116,7 +116,7 @@ export class DoorHost implements DoorSeams {
   private coreFaultHand(): void {
     const own = this.coreOwn
     const hand = createFaultHand({
-      faults: async () => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).list() : [],
+      faultLines: async (sig) => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).lines(sig) : [],
       slots: this.slotsService.apiFor(ASK_OWNER, own),
       delivery: this.delivery.apiFor(ASK_OWNER, own),
       takesChannel: (kind) => { const a = agentRegistry.get(kind); return !!a?.mcp?.http && !!(a.channel || a.channelPlan) },

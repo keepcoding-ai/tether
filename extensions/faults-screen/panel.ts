@@ -69,11 +69,15 @@ export class FaultsPanel implements IContentRenderer {
   async refresh(): Promise<void> {
     let faults: Fault[]
     try { faults = await this.host.faults() } catch { return }
-    if (this.disposed) return
+    // While a hand-over is under way the text on screen stays the one being sent.
+    if (this.disposed || this.busy) return
     this.faults = faults
     if (!faults.some(f => f.sig === this.selected)) { this.selected = undefined; this.error = '' }
     this.paint()
   }
+
+  /** The fault as the screen has it painted. */
+  shown(sig: string): Fault | undefined { return this.faults.find(f => f.sig === sig) }
 
   /** While a hand-over is being confirmed or sent the button is off. */
   setBusy(busy: boolean): void {

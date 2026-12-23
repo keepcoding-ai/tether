@@ -25,6 +25,8 @@ export interface FaultStore {
   /** Writes what the storm guard is holding back (call before exiting). */
   flush(): Promise<void>
   list(): Promise<Fault[]>
+  /** The stored lines of one signature, oldest first: every text `list` may have shown for it that did not rotate out. */
+  lines(sig: string): Promise<FaultLine[]>
 }
 
 export function createFaultStore(opts: FaultStoreOptions): FaultStore {
@@ -50,6 +52,12 @@ export function createFaultStore(opts: FaultStoreOptions): FaultStore {
   /** Writes go one at a time; a failed one does not stop the next. */
   const write = (line: FaultLine): Promise<void> => (queue = queue.then(() => append(line)).catch(() => {}))
 
+  async function read(): Promise<FaultLine[]> {
+    await queue
+    const texts = await Promise.all([previous, current].map(file => readFile(file, 'utf8').catch(() => '')))
+    return parseFaultLines(texts.join('\n'))
+  }
+
   return {
     record(input) {
       try {
@@ -64,10 +72,7 @@ export function createFaultStore(opts: FaultStoreOptions): FaultStore {
       for (const line of guard.drain()) void write(line)
       return queue
     },
-    async list() {
-      await queue
-      const texts = await Promise.all([previous, current].map(file => readFile(file, 'utf8').catch(() => '')))
-      return foldFaults(parseFaultLines(texts.join('\n')))
-    },
+    list: async () => foldFaults(await read()),
+    lines: async sig => (await read()).filter(l => l.sig === sig),
   }
 }

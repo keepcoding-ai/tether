@@ -99,7 +99,7 @@ test('the registry records what is captured, redacted, and settle writes it befo
 
 test('settle gives up on a stuck disk', async () => {
   const never = new Promise<void>(() => {})
-  const capture = installFaultCapture({ dir: '' }, { record: () => never, flush: () => never, list: async () => [] })
+  const capture = installFaultCapture({ dir: '' }, { record: () => never, flush: () => never, list: async () => [], lines: async () => [] })
   const keep = setTimeout(() => {}, 5_000)
   await capture.settle(20)
   clearTimeout(keep)

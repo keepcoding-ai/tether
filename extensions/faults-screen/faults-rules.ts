@@ -1,6 +1,6 @@
 // What the faults screen shows and how a fault is handed over. Pure (no DOM): the panel draws what comes out of here.
-import { SHOWN_MASK, shownLines } from '../../app/shared/fault-report.ts'
-import type { FaultHandResult, FaultTarget } from '../../app/shared/fault-hand.ts'
+import { faultSeen, SHOWN_MASK, shownLines } from '../../app/shared/fault-report.ts'
+import type { FaultHandResult, FaultSeen, FaultTarget } from '../../app/shared/fault-hand.ts'
 import type { Fault } from '../../src/core/faults.ts'
 
 export interface FaultRow {
@@ -56,7 +56,7 @@ export function maskedParts(text: string): { text: string; masked: boolean }[] {
 
 export interface HandDeps {
   confirm(name: string): Promise<boolean>
-  hand(sig: string, target: FaultTarget): Promise<FaultHandResult>
+  hand(sig: string, target: FaultTarget, seen: FaultSeen): Promise<FaultHandResult>
 }
 
 export type HandOutcome =
@@ -64,16 +64,16 @@ export type HandOutcome =
   | { kind: 'delivered'; slotId: string; notice: string }
   | { kind: 'failed'; message: string }
 
-/** Hands faults over, one at a time: a second request while one is being confirmed or sent is ignored. */
-export function createHander(deps: HandDeps, onBusy: (busy: boolean) => void = () => {}): (sig: string, target: FaultTarget, name: string) => Promise<HandOutcome> {
+/** `fault` is the one the screen is showing: what goes is its report. Hands faults over, one at a time: a second request while one is being confirmed or sent is ignored. */
+export function createHander(deps: HandDeps, onBusy: (busy: boolean) => void = () => {}): (fault: Fault, target: FaultTarget, name: string) => Promise<HandOutcome> {
   let busy = false
-  return async (sig, target, name) => {
+  return async (fault, target, name) => {
     if (busy) return { kind: 'ignored' }
     busy = true
     onBusy(true)
     try {
       if (!await deps.confirm(name)) return { kind: 'ignored' }
-      const r = await deps.hand(sig, target)
+      const r = await deps.hand(fault.sig, target, await faultSeen(fault))
       if (!r.ok) return { kind: 'failed', message: r.message }
       const notice = r.state === 'sent' ? `Relato enviado para ${name}` : `Relato na fila de ${name}: chega quando o agente puder ler`
       return { kind: 'delivered', slotId: r.slotId, notice }

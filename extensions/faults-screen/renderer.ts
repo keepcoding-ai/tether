@@ -23,7 +23,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       choices: [{ id: 'send', icon: 'paper-plane-tilt', label: 'Mandar', consequence: 'O agente recebe o texto como está na tela.', tone: 'neutral', realEvent: true }],
       cancelLabel: 'Cancelar',
     })).choice === 'send',
-    hand: (sig, target) => window.tether.handFault(sig, target),
+    hand: (sig, target, seen) => window.tether.handFault(sig, target, seen),
   }, busy => { for (const p of panels.values()) p.setBusy(busy) })
 
   /** Goes to the agent's pane; a new one may take a moment to get it. */
@@ -36,8 +36,15 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   async function send(panel: FaultsPanel, sig: string, target: FaultTarget, name: string): Promise<void> {
-    const r = await hand(sig, target, name)
-    if (r.kind === 'failed') panel.fail(sig, r.message)
+    const fault = panel.shown(sig)
+    if (!fault) return
+    const r = await hand(fault, target, name)
+    if (r.kind === 'failed') {
+      panel.fail(sig, r.message)
+      await panel.refresh()
+      // The fault left the list with the refresh, and its error line with it.
+      if (!panel.shown(sig)) ui.toast.show({ text: r.message })
+    }
     if (r.kind !== 'delivered') return
     ui.toast.show({ text: r.notice })
     goTo(r.slotId)

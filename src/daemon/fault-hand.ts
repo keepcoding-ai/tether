@@ -2,9 +2,9 @@
 // agent door's delivery. An agent whose CLI takes channel messages gets it from inside (a new pane: once it is up); any
 // other one only through the delivery's terminal path, which exists for a pane held by an agent. With no such path the
 // request fails and nothing is queued.
-import { faultReport } from '../../app/shared/fault-report.ts'
-import type { FaultHandResult, FaultTarget } from '../../app/shared/fault-hand.ts'
-import type { Fault } from '../core/faults.ts'
+import { faultReport, reportDigest } from '../../app/shared/fault-report.ts'
+import type { FaultHandResult, FaultSeen, FaultTarget } from '../../app/shared/fault-hand.ts'
+import type { Fault, FaultLine } from '../core/faults.ts'
 import type { DeliveryMessage, DoorDelivery, DoorSlots } from './door/types.ts'
 import type { SlotState } from './protocol.ts'
 
@@ -15,7 +15,8 @@ export const RESUME_CHANNEL_MS = 30_000
 export const REPORT_TTL_MS = 10 * 60_000
 
 export interface FaultHandDeps {
-  faults(): Promise<Fault[]>
+  /** The registry's lines of one signature, oldest first. */
+  faultLines(sig: string): Promise<FaultLine[]>
   slots: Pick<DoorSlots, 'get' | 'awake' | 'create'>
   delivery: Pick<DoorDelivery, 'deliver' | 'cancel' | 'routeOf'>
   /** The CLI of this agent kind starts a turn from a channel message. */
@@ -38,6 +39,30 @@ function targetOf(raw: unknown): FaultTarget | undefined {
   const n = t?.new
   if (!n || !isText(n.kind) || !isText(n.cwd) || !isText(n.desk)) return undefined
   return { new: { kind: n.kind, cwd: n.cwd, desk: n.desk, ...(isText(n.profileId) ? { profileId: n.profileId } : {}) } }
+}
+
+const CHANGED = 'o texto que você viu não está mais no registro. Nada foi enviado. A lista foi atualizada: confira o texto e mande de novo.'
+
+/** The numbers go into the text: only a count and dates pass. */
+function seenOf(raw: unknown): FaultSeen | undefined {
+  const s = raw as Partial<FaultSeen> | null | undefined
+  const isDate = (v: unknown): v is string => isText(v) && Number.isFinite(Date.parse(v))
+  if (!s || !isText(s.digest) || !Number.isSafeInteger(s.count) || s.count! < 1 || !isDate(s.first) || !isDate(s.last)) return undefined
+  return { digest: s.digest, count: s.count!, first: s.first, last: s.last }
+}
+
+/** The stored occurrence whose report is the one seen, newest first; a repeating error writes many, with varying text. */
+async function shownFault(lines: readonly FaultLine[], { digest, count, first, last }: FaultSeen): Promise<Fault | undefined> {
+  const tried = new Set<string>()
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { sig, kind, source, message, stack } = lines[i]!
+    const key = JSON.stringify([source, message, stack])
+    if (tried.has(key)) continue
+    tried.add(key)
+    const fault: Fault = { sig, kind, source, message, stack, count, first, last }
+    if (await reportDigest(fault) === digest) return fault
+  }
+  return undefined
 }
 
 const expiry = (): string => new Date(Date.now() + REPORT_TTL_MS).toISOString()
@@ -80,12 +105,15 @@ export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise
   }
 
   return async args => {
-    const { sig, target: raw } = (args ?? {}) as { sig?: unknown; target?: unknown }
+    const { sig, target: raw, seen: rawSeen } = (args ?? {}) as { sig?: unknown; target?: unknown; seen?: unknown }
     const target = targetOf(raw)
-    if (!isText(sig) || !target) return fail('pedido de entrega inválido. Nada foi enviado.')
+    const seen = seenOf(rawSeen)
+    if (!isText(sig) || !target || !seen) return fail('pedido de entrega inválido. Nada foi enviado.')
     try {
-      const fault = (await deps.faults()).find(f => f.sig === sig)
-      if (!fault) return fail('esta falha não está mais no registro. Nada foi enviado.')
+      const lines = await deps.faultLines(sig)
+      if (!lines.length) return fail('esta falha não está mais no registro. Nada foi enviado.')
+      const fault = await shownFault(lines, seen)
+      if (!fault) return fail(CHANGED)
       return 'slotId' in target ? await toOpen(fault, target.slotId) : await toNew(fault, target.new)
     } catch (e) {
       return fail(`não foi possível entregar: ${(e as Error).message}`)
