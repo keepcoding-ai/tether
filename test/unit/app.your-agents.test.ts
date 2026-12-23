@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { handsProblem, type HandsAccountState } from '../../src/agents/hands-account.ts'
 import { chooserRows, openLabel, type ChooserItem } from '../../app/renderer/chooser-rules.ts'
 import { scopeItems } from '../../app/renderer/chooser-types.ts'
+import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
+import { claudeUi } from '../../extensions/claude/ui.ts'
 import { YourAgents, type AccountApi } from '../../app/renderer/your-agents.ts'
 import { accountChoice, accountPick, accountView, agentLaunch, turnOnText, withAccount } from '../../app/renderer/your-agents-rules.ts'
 
@@ -50,13 +52,28 @@ const profile = (id: string): ChooserItem => ({ id, kind: 'profile', group: id, 
 const note: ChooserItem = { ...profile('kind:note'), kind: 'note', group: 'note', name: 'Nova nota' }
 
 describe('the list', () => {
-  test('the group comes after the profiles and before the rest, and the numbers follow the screen', () => {
+  test('the group comes before the rest, and the numbers follow the screen', () => {
     const rows = withAccount(chooserRows([profile('a'), profile('b'), note], '', []), accountView(inside()))
     const names = rows.map(r => (r.kind === 'sep' ? `# ${r.label}` : `${r.n} ${r.item.name}`))
     const at = names.indexOf('# Seus agentes')
     assert.deepEqual(names.slice(at, at + 3), ['# Seus agentes', '3 Sara', '4 José do Suporte'])
     assert.ok(names.findIndex(n => n.endsWith(' b')) < at && names.findIndex(n => n.endsWith('Nova nota')) > at)
     assert.ok(names.some(n => n === '5 Nova nota'))
+  })
+  test('after the agents and before the shells; the shells in Recentes do not count', () => {
+    const off = registerAgentUi(claudeUi)
+    const claude = profile('claude')
+    const shell = { ...profile('ps'), group: 'shell' }
+    const bash = { ...profile('bash'), group: 'shell' }
+    const shown = (items: ChooserItem[], recent: string[] = []): string[] => withAccount(chooserRows(items, '', recent), accountView({ state: 'out' }))
+      .flatMap(r => (r.kind === 'sep' ? (['Seus agentes', 'Shell', 'Recentes'].includes(r.label) ? [`# ${r.label}`] : []) : [`${r.n} ${r.item.name}`]))
+    const me = ['# Seus agentes']
+    assert.deepEqual(shown([claude, shell, note]), ['1 claude', ...me, '2 Entrar na sua conta', '# Shell', '3 ps', '4 Nova nota'])
+    assert.deepEqual(shown([shell, note]), [...me, '1 Entrar na sua conta', '# Shell', '2 ps', '3 Nova nota'], 'no agent')
+    assert.deepEqual(shown([claude, note]), ['1 claude', ...me, '2 Entrar na sua conta', '3 Nova nota'], 'no shell')
+    assert.deepEqual(shown([claude, shell, bash], ['ps']), ['# Recentes', '1 ps', '2 claude', ...me, '3 Entrar na sua conta', '# Shell', '4 bash'])
+    assert.deepEqual(shown([claude, shell], ['ps']), ['# Recentes', '1 ps', '2 claude', ...me, '3 Entrar na sua conta'], 'the only shell is in Recentes')
+    off.dispose()
   })
   test('in Perfis too, found by the name without the accent, and opened by the verb', () => {
     const items = [profile('a'), note, ...accountView(inside()).items]

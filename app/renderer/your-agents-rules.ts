@@ -104,12 +104,14 @@ export function accountView(state: HandsAccountState | undefined, extra: Account
 }
 
 /**
- * The list without a query, with the group after the profiles (the agents and the shells) and before what the extensions offer,
- * numbered again as shown. With a query the group's rows are searched with the others instead, and this is not used.
+ * The list without a query, with the group after the agents and before the shells (with no shell group, where the profiles
+ * end; Recentes counts for neither), numbered again as shown. With a query the group's rows are searched with the others instead, and this is not used.
  */
 export function withAccount(rows: readonly ChooserRow[], view: AccountView): ChooserRow[] {
   if (!view.items.length && !view.notes.length && !view.foot) return [...rows]
-  const at = rows.findLastIndex(r => r.kind === 'item' && r.item.kind === 'profile') + 1
+  const shell = rows.findIndex(r => r.kind === 'item' && !r.recent && r.item.group === 'shell')
+  // The heading of the shells goes with them.
+  const at = shell > 0 ? shell - 1 : rows.findLastIndex(r => r.kind === 'item' && r.item.kind === 'profile') + 1
   const group: ChooserRow[] = [
     { kind: 'sep', id: ACCOUNT_KIND, ...ACCOUNT_SECTION, recent: false },
     ...view.items.map((item): ChooserRow => ({ kind: 'item', item, positions: [], recent: false, n: undefined })),
