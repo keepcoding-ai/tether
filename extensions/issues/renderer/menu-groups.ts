@@ -5,7 +5,7 @@
 //
 // What a group name means (the issue's ⋯, its right click and the issue's row in the pad):
 //  - 'identity': the issue's own name and place (Renomear…, Mover…: the core's rows, `sameAs`); 'talk': to discuss it; 'set': what
-//    the person sets on it (Etiquetas…, the description, the flip, and the submenus Pessoas ›, Canal ›, Mesa ›, Workflow ›);
+//    the person sets on it (Etiquetas da issue…, the description, the flip, and the submenus Pessoas ›, Canal ›, Mesa ›, Workflow ›);
 //    'last' stays last (danger: the close).
 //  - 'new', 'sleep', 'folder': the core's groups of a pane's menu (app/renderer/tab-menu-groups.ts TabMenuGroup); the row declares
 //    it as its `group`, and the core gathers them in "Novo ›", "Dormir ›" and "Pasta e link ›".

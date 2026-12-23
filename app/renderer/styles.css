@@ -614,6 +614,8 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad-who { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; height: 24px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; cursor: pointer; }
 .pad-who:hover { background: var(--bg-hover); color: var(--fg); }
 .pad-who:focus-visible { outline-offset: -2px; }
+/* The agent's name reads as in the approved drawing: the title's colour, medium weight; what surrounds it stays dim. */
+.pad-who .aid-name { color: var(--fg); font-weight: 500; }
 .pad-head .sp { flex: 1; }
 .pad-head .ib { width: 24px; height: 24px; }
 .pad-head .ib .ph { width: 15px; height: 15px; }

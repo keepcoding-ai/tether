@@ -238,16 +238,16 @@ describe('groupedPaneMenu with keepSeparators (PaneType.keepsMenuSeparators)', (
   const without = (rows: E[]): string[] => show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps))
 
   test('without the flag the rows with no group are one block, the separators between them gone (as before)', () => {
-    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas…'), item('Pessoas'))
-    assert.deepEqual(without(rows), ['Renomear…', 'Espiar', 'Mover…', 'Discutir', 'Etiquetas…', 'Pessoas', '—', 'Copiar link do painel', '—', 'Fechar'])
+    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas da issue…'), item('Pessoas'))
+    assert.deepEqual(without(rows), ['Renomear…', 'Espiar', 'Mover…', 'Discutir', 'Etiquetas da issue…', 'Pessoas', '—', 'Copiar link do painel', '—', 'Fechar'])
     // the flag says "false" the same: nothing changes
     assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [], keepSeparators: false }, paneOps)), without(rows))
   })
 
   test('with the flag the separators stay: blocks under the identity, the groups and the close after them, in the same order', () => {
-    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas…'), item('Pessoas'), SEP, item('Nova tarefa', 'new'), item('Anexar', 'new'), row('x.close', 'Fechar a issue', { danger: true }))
+    const rows = own(SEP, item('Discutir'), SEP, item('Etiquetas da issue…'), item('Pessoas'), SEP, item('Nova tarefa', 'new'), item('Anexar', 'new'), row('x.close', 'Fechar a issue', { danger: true }))
     assert.deepEqual(withFlag(rows), [
-      'Renomear…', 'Espiar', 'Mover…', '—', 'Discutir', '—', 'Etiquetas…', 'Pessoas', '—',
+      'Renomear…', 'Espiar', 'Mover…', '—', 'Discutir', '—', 'Etiquetas da issue…', 'Pessoas', '—',
       'Novo[Nova tarefa, Anexar]', 'Copiar link do painel', '—', 'Fechar a issue', 'Fechar',
     ])
   })
