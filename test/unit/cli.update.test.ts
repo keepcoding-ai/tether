@@ -56,7 +56,7 @@ describe('tether update status', () => {
   test('anything else is a usage error, and the help lists the command', async () => {
     const h = await home()
     await assert.rejects(run(h, []), /tether update status/)
-    await assert.rejects(run(h, ['apply']), /desconhecido/)
+    await assert.rejects(run(h, ['bogus']), /desconhecido/)
     assert.match(USAGE, /update status \[--json\]/)
   })
 })
