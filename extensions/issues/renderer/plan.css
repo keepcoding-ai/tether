@@ -100,7 +100,8 @@
   .pa .pa-r.hit { animation-timing-function: step-end; }
 }
 
-/* A narrow pane gives the room to the name: the count stays, the drawing of it leaves. */
+/* A narrow pane gives the room to the name: the count stays, the drawing of it leaves (the section's header loses its bar whole). */
+@container pane (max-width: 600px) { .is-sum > .pa-bar { display: none; } }
 @container pane (max-width: 600px) { .pa-hd .pa-bar { width: 40px; } .pa-hd .pa-st { min-width: 50px; padding-left: 6px; } .pa-pr { gap: 6px; } }
 @container pane (max-width: 440px) { .pa-hd .pa-bar { display: none; } .pa-hd .pa-st { min-width: 0; } .pa-pr .pa-n { min-width: 0; } }
 /* A very narrow pane: the title keeps the whole width and breaks by word; the count and the state go to their own lines under it (never letter by letter). */
