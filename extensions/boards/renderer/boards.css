@@ -163,16 +163,17 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pl .pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 @container bdkc (max-width: 240px) { .bd-pl .pa-bar { width: 24px; } }
 /* the card's actions: one strip for the pane, moved into the card in hand (card-acts.ts); over the card, so nothing grows */
-.bd-qa { display: inline-flex; flex: none; z-index: 2; }
-.bd-pane .bd-qa button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
-.bd-pane .bd-qa button:hover { background: var(--bg-hover-2, var(--bg-hover)); color: var(--fg); }
-.bd-pane .bd-qa button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.bd-pane .bd-qa button.ok { color: var(--ok); }
-.bd-pane .bd-qa svg.ph { width: 15px; height: 15px; }
+/* every rule asks .float: the open answer's buttons are a .bd-qa too */
+.bd-qa.float { display: inline-flex; flex: none; z-index: 2; }
+.bd-pane .bd-qa.float button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.bd-pane .bd-qa.float button:hover { background: var(--bg-hover-2, var(--bg-hover)); color: var(--fg); }
+.bd-pane .bd-qa.float button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bd-pane .bd-qa.float button.ok { color: var(--ok); }
+.bd-pane .bd-qa.float svg.ph { width: 15px; height: 15px; }
 .bd-qa.float { position: absolute; top: 5px; right: 5px; background: var(--qa-bg, var(--bg-3, var(--bg-hover))); border-radius: 5px; }
 .bd-qa.float::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--qa-bg, var(--bg-3, var(--bg-hover)))); pointer-events: none; }
 /* lit while its own menu is up, or the owner's (the app says so on the opener) */
-.bd-card.held, .bd-card:has(.bd-who[aria-expanded="true"]) { background: var(--bg-3, var(--bg-hover)); }
+.bd-card.lit, .bd-card:has(.bd-who[aria-expanded="true"]) { background: var(--bg-3, var(--bg-hover)); }
 @container bdkc (max-width: 220px) { .bd-card .bd-cf { gap: 6px; } .bd-pl .pa-bar { width: 16px; } }
 
 /* the compact view: the title in one line, and the plan's bar as a line on the card's bottom edge (anchored on the card, so .bd-pl

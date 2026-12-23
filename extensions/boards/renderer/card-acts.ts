@@ -2,14 +2,20 @@
 // pointer or with the keyboard's focus, and the card's menu (the issue's own, by right click, "⋯" and M). Alt+click peeks. One
 // listener of each kind on the pane's body, none on a card; the issue is read only when its menu is asked for. With the issues'
 // feed off what is left is Abrir and Copiar link. The pane gives the keys (`key`) and wraps what repaints cards (`keep`).
+// "Card" here is also a row of the list and a line of the panel; the same issue may be drawn twice, so it is the node in hand
+// that counts, and only when a repaint replaced it, the issue in the same group or section.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
 import { el } from './dom.ts'
 
-/** The kinds of card the strip and the menu serve: a row of the list or a line of the panel joins here. */
-export const CARDS = '.bd-card'
+/** The kinds of card the strip and the menu serve: a card, a row of the list, a line of the panel. */
+export const CARDS = '.bd-card, .bd-lr, .bd-pr'
+/** A group of the list or a section of the panel. */
+const SCOPES = '.bd-gg, .bd-ps'
+/** Lit while its menu is up. Not `held`: that is a row being dragged. */
+const LIT = 'lit'
 
 const COPIED_MS = 1800
 const COPY_TITLE = 'Copiar link'
@@ -28,6 +34,28 @@ export interface CardActsHost {
   visible(): boolean
   /** A dialog, a picker or a field of the board is open. */
   busy(): boolean
+  /** What this surface adds to the issue's menu, after its heading; `whole`: it is the menu, and the issue is not read. */
+  own?(issue: string, card: HTMLElement): OwnRows | undefined
+}
+
+export interface OwnRows { whole: boolean; rows: readonly ContextMenuRow[] }
+
+/** A card at one moment: what finds it again if a repaint replaces the node (a detached node has no group to tell). */
+interface Spot { node: HTMLElement; issue: string; scope: string | undefined }
+
+const scopeOf = (card: HTMLElement): string | undefined => {
+  const s = card.closest<HTMLElement>(SCOPES)
+  return s ? s.dataset.gk ?? s.dataset.sec : undefined
+}
+const spotOf = (node: HTMLElement | undefined): Spot | undefined => {
+  const issue = node?.dataset.open
+  return node && issue !== undefined ? { node, issue, scope: scopeOf(node) } : undefined
+}
+
+/** The issue's rows with the surface's own between its heading and the rest. */
+function led(rows: readonly ContextMenuRow[], own: readonly ContextMenuRow[]): ContextMenuRow[] {
+  const [first, ...rest] = rows
+  return first !== undefined && first !== 'sep' && 'heading' in first ? [first, ...own, 'sep', ...rest] : [...own, 'sep', ...rows]
 }
 
 export interface Strip { element: HTMLElement; talk: HTMLButtonElement; copy: HTMLButtonElement; more: HTMLButtonElement }
@@ -52,7 +80,7 @@ export function buildStrip(): Strip {
 }
 
 /** The menu that is open: its card (kept lit, with the strip) and the button that reads aria-expanded while it is up. */
-interface Held { issue: string; opener: HTMLElement; watch: MutationObserver }
+interface Held { spot: Spot; opener: HTMLElement; watch: MutationObserver }
 
 export class CardActs {
   private readonly host: CardActsHost
@@ -98,25 +126,27 @@ export class CardActs {
     return true
   }
 
-  /** Runs a repaint of cards: the strip (and the focus in it) goes to the new node of the same issue. */
+  /** Runs a repaint of cards: the strip (and the focus in it) stays on its node, or goes to the new node of the same issue. */
   keep(paint: () => void): void {
     if (this.moving > 0 || this.gone) { paint(); return }
     const strip = this.strip?.element
-    const issue = strip?.parentElement?.dataset.open
+    const at = spotOf(strip?.parentElement ?? undefined)
+    const point = spotOf(this.pointer)
     const focus = strip?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
     this.moving++
     try {
       paint()
-      if (strip && issue !== undefined) {
-        const card = this.cardFor(issue)
+      if (strip && at) {
+        const card = this.again(at)
         if (!card) this.lift()
         else {
           if (strip.parentElement !== card) card.append(strip)
           if (focus && document.activeElement !== focus) focus.focus({ preventScroll: true })
         }
       }
-      if (this.pointer && !this.host.root.contains(this.pointer)) this.pointer = this.cardFor(this.pointer.dataset.open)
-      if (this.held) this.cardFor(this.held.issue)?.classList.add('held')
+      if (point) this.pointer = this.again(point)
+      const held = this.held && this.again(this.held.spot)
+      if (held && this.held) { held.classList.add(LIT); this.held.spot = spotOf(held)! }
     } finally { this.moving-- }
   }
 
@@ -136,8 +166,11 @@ export class CardActs {
     return card && this.host.root.contains(card) ? card : undefined
   }
 
-  private cardFor(issue: string | undefined): HTMLElement | undefined {
-    return [...this.host.root.querySelectorAll<HTMLElement>(CARDS)].find((c) => c.dataset.open === issue)
+  /** The same node while it is on the page; else the same issue, in the same group or section when it is there. */
+  private again(at: Spot): HTMLElement | undefined {
+    if (this.host.root.contains(at.node)) return at.node
+    const same = [...this.host.root.querySelectorAll<HTMLElement>(CARDS)].filter((c) => c.dataset.open === at.issue)
+    return same.find((c) => scopeOf(c) === at.scope) ?? same[0]
   }
 
   /** The card the keyboard is in. */
@@ -204,6 +237,8 @@ export class CardActs {
     if (!card || issue === undefined) return
     const act = (e.target as HTMLElement).closest<HTMLElement>('[data-qa]')?.dataset.qa
     if (!act) {
+      // A row's own controls and its open answer keep what they do, Alt or not.
+      if ((e.target as HTMLElement).closest('[data-act], .bd-ra')) return
       // Taken from the pane's click (which would open) only when something peeked.
       if (isPeekModifier(e) && this.host.acts?.peek(issue)) e.preventDefault()
       return
@@ -221,7 +256,8 @@ export class CardActs {
 
   private context(e: MouseEvent): void {
     const card = this.cardOf(e.target)
-    if (!card || e.defaultPrevented) return
+    // Inside an open answer the click stays the text's.
+    if (!card || e.defaultPrevented || (e.target as HTMLElement).closest('.bd-ra')) return
     e.preventDefault()
     e.stopPropagation()
     const r = e.clientX || e.clientY ? undefined : card.getBoundingClientRect()
@@ -253,27 +289,32 @@ export class CardActs {
 
   /** The menu of a card. `byMore`: asked by the strip's "⋯", which then takes the focus back; else the card's title does. */
   private async ask(card: HTMLElement, x: number, y: number, byMore: boolean): Promise<void> {
-    const issue = card.dataset.open
-    if (issue === undefined) return
+    const spot = spotOf(card)
+    if (!spot) return
+    const { issue } = spot
     const mine = ++this.asked
+    const own = this.host.own?.(issue, card)
     const acts = this.host.acts
-    let rows: readonly ContextMenuRow[] = []
+    let rows: readonly ContextMenuRow[] = own?.whole ? own.rows : []
     try {
-      if (acts?.active) rows = await acts.menu(issue, byMore ? this.strip?.more : card)
+      if (!own?.whole && acts?.active) rows = await acts.menu(issue, byMore ? this.strip?.more : card)
     } catch {
       if (mine === this.asked && !this.gone) this.host.say('Não consegui ler a issue.')
       return
     }
     if (mine !== this.asked || this.gone || !this.host.visible() || this.host.busy()) return
-    const now = this.cardFor(issue)
+    const now = this.again(spot)
     if (!now) return
-    if (rows.length === 0) rows = this.plainRows(issue)
+    if (!own?.whole) {
+      if (rows.length === 0) rows = this.plainRows(issue)
+      if (own) rows = led(rows, own.rows)
+    }
     this.release()
     if (byMore) this.place(now)
-    const opener = byMore ? this.strip?.more : now.querySelector<HTMLElement>('.bd-t')
+    const opener = byMore ? this.strip?.more : now.querySelector<HTMLElement>('.bd-t, .bd-lt')
     if (!opener) return
     this.host.menu(x, y, rows, opener)
-    this.hold(issue, now, opener)
+    this.hold(now, opener)
   }
 
   private plainRows(issue: string): ContextMenuRow[] {
@@ -284,17 +325,17 @@ export class CardActs {
   }
 
   /** While the menu is up (the app says so on the opener, aria-expanded) the card stays lit and keeps the strip. */
-  private hold(issue: string, card: HTMLElement, opener: HTMLElement): void {
+  private hold(card: HTMLElement, opener: HTMLElement): void {
     if (opener.getAttribute('aria-expanded') !== 'true') return
     this.place(card)
-    card.classList.add('held')
+    card.classList.add(LIT)
     const watch = new MutationObserver(() => {
       if (opener.getAttribute('aria-expanded') === 'true') return
       this.release()
       if (this.host.visible()) this.settle(this.focused())
     })
     watch.observe(opener, { attributes: true, attributeFilter: ['aria-expanded'] })
-    this.held = { issue, opener, watch }
+    this.held = { spot: spotOf(card)!, opener, watch }
   }
 
   private release(): void {
@@ -303,6 +344,6 @@ export class CardActs {
     this.held = undefined
     h.watch.disconnect()
     h.opener.removeAttribute('aria-expanded')
-    this.cardFor(h.issue)?.classList.remove('held')
+    this.again(h.spot)?.classList.remove(LIT)
   }
 }

@@ -97,6 +97,7 @@ export class PanelView {
     this.owners.append(h, this.ownerRows, this.ownerNone)
     for (const s of SECTIONS) {
       const section = el('section', 'bd-ps')
+      section.dataset.sec = s.key
       const count = el('span', 'bd-kn')
       const head = el('h3', '', s.title)
       head.append(count)
