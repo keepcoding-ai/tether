@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.14 (manifest.json: "engines": { "tether": "^1.14" }), surface 4f381b0540cb3881.
+// Extension API 1.15 (manifest.json: "engines": { "tether": "^1.15" }), surface 570455831f2f524d.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -3496,6 +3496,8 @@ export interface SlotState {
   /** The live process runs in the terminal-pane host (tether-ptyd), not inside tetherd. Absent on older daemons and for in-process panes. */
   ptyHost?: true
   binding?: Binding
+  /** SlotMeta.bornVersion, mirrored while set: the cleanup of old versions keeps it while the pane lives. */
+  bornVersion?: string
   /** Session title (binding.title) or undefined. */
   title?: string
   error?: { code: ErrorCode; message: string }
@@ -3679,6 +3681,7 @@ export type ErrorCode =
   | 'already-open'      // the bound session is running in another slot
   | 'unconfirmed'       // start refused: binding not confirmed; resend with choice (set-profile: restart refused)
   | 'spawn-failed'
+  | 'handoff-refused'   // handoff refused: a pane runs inside tetherd and would die with it
   | 'bad-request'
   | 'unknown-profile'   // create/profile-delete named a profile that does not exist
   | 'invalid-profile'   // profile-save refused: the message lists every problem (Portuguese)
@@ -4689,6 +4692,11 @@ export interface SlotMeta {
    * (for a shell, the executable included); the profile's env and engine still apply. Never written to the profile.
    */
   launchArgs?: string[]
+  /**
+   * The installed version the current (or last) run was launched from, written by tetherd at launch: its folder stays
+   * while the pane lives. Absent: not a versioned install, or a run from before the field existed.
+   */
+  bornVersion?: string
   /** ISO time the last run ended (written by tetherd on exit, cleared on launch). */
   endedAt?: string
   /** Agent door: the extension that created the slot and the agent slot it acted for (mirrored in SlotState). */

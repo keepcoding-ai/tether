@@ -1,6 +1,7 @@
 // The name of an agent, wherever the issue draws it, leads to that agent's tab. One rule and one wiring, used by every badge.
 // The person is never a link; an agent that is not open any more says so instead of pretending to be one.
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
+import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { USER } from '../rules.ts'
 
 /** What the app tells about an agent's slot (a view of `ui.agents.get`). */
@@ -15,6 +16,10 @@ export interface AgentLinkDeps {
   sleepingDesk?(slot: string): string | undefined
   /** Wakes a desk (`ui.desks.wake`); resolves once it is awake. */
   wake?(deskId: string): Promise<unknown>
+  /** Looks at the agent without leaving (`ui.panes.peek`): Alt+click, and the plain click of an agent with no pane. */
+  peek?(slot: string): void
+  /** The menu of the agent's name, at the pointer; `opener` reads aria-expanded while it is up. */
+  menu?(slot: string, name: string, x: number, y: number, opener: HTMLElement): void
 }
 
 /** What `go` does: wakes a sleeping pane's desk, waits, and only then brings the tab forward. */
@@ -39,6 +44,7 @@ export const AGENT_GONE_TITLE = 'não está mais aberto'
 
 /** The slice of an element the wiring needs (a real element, or the tests' fake cast to one). */
 type LinkBox = Pick<HTMLElement, 'title' | 'classList' | 'setAttribute' | 'addEventListener'>
+  & { tagName?: string; getBoundingClientRect?(): { left: number; bottom: number } }
 
 /** Turns a badge into a link to the agent's tab, or marks it as gone; the person's badge is left as it is. Returns what was done. */
 export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentLinkDeps): AgentLinkKind {
@@ -47,11 +53,32 @@ export function linkAgent(box: LinkBox, slot: string, name: string, deps: AgentL
   if (kind === 'gone') { box.title = AGENT_GONE_TITLE; return kind }
   box.title = agentLinkTitle(name)
   box.classList.add('is-agent-link')
-  box.setAttribute('role', 'link')
-  box.setAttribute('tabindex', '0')
-  const go = (e: Event): void => { e.stopPropagation(); e.preventDefault(); void goToAgent(slot, deps) }
+  // A real button has its role, its tab stop and the click of Enter and Space by itself.
+  const native = box.tagName === 'BUTTON'
+  if (!native) { box.setAttribute('role', 'link'); box.setAttribute('tabindex', '0') }
+  const go = (e: Event): void => {
+    e.stopPropagation()
+    e.preventDefault()
+    // An agent with no pane has no tab to go to.
+    if (deps.peek && (isPeekModifier(e as MouseEvent) || deps.get(slot)?.placed === false)) deps.peek(slot)
+    else void goToAgent(slot, deps)
+  }
   box.addEventListener('click', go)
-  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e) })
+  box.addEventListener('keydown', (e) => {
+    const key = (e as KeyboardEvent).key
+    if (key !== 'Enter' && key !== ' ') return
+    // The button's own click follows; the key stays here, so a row around does not take Space too.
+    if (native) e.stopPropagation()
+    else go(e)
+  })
+  if (deps.menu) box.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const m = e as MouseEvent
+    // The keyboard's menu key gives no pointer: the menu opens under the badge.
+    const r = m.clientX || m.clientY ? undefined : box.getBoundingClientRect?.()
+    deps.menu!(slot, name, r ? r.left : m.clientX, r ? r.bottom : m.clientY, box as HTMLElement)
+  })
   return kind
 }
 

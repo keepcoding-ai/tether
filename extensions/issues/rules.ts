@@ -5,7 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import type { PlanView } from './plan-walk.ts'
+import { milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
@@ -180,7 +180,7 @@ export function openIssue(
     id: o.id, number: o.number, title: wantLine(o.title, 'title', LIMITS.title),
     ...(owner ? { owner: owner.id, ownerName: owner.name } : {}),
     to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
-    ...(o.channel ? { channel: o.channel } : {}),
+    ...(o.channel ? { channel: o.channel, channelAt: stamp.at } : {}),
     ...(o.desk ? { desk: o.desk } : {}),
     created: stamp.at, ...touched(stamp),
   }
@@ -218,12 +218,13 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
 
 /**
  * Ties the issue to the channel `channel` (an id), moves it, or unties it (`undefined`). `names` says the room of a channel in the
- * words of the activity. What is already so counts as nothing: the same issue comes back, no entries.
+ * words of the activity. What is already so counts as nothing: the same issue comes back, no entries. A tie or a move dates
+ * `channelAt`; untying takes it out.
  */
 export function setChannel(issue: Issue, channel: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
   if (channel === issue.channel) return { issue, entries: [] }
-  const { channel: _was, ...rest } = issue
-  const next: Issue = { ...rest, ...(channel ? { channel } : {}), ...touched(stamp) }
+  const { channel: _was, channelAt: _tied, ...rest } = issue
+  const next: Issue = { ...rest, ...(channel ? { channel, channelAt: stamp.at } : {}), ...touched(stamp) }
   const to = channel ? `#${names(channel)}` : ''
   const from = issue.channel ? `#${names(issue.channel)}` : ''
   const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
@@ -410,13 +411,14 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
+  const milestones = milestoneCounts(view)
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
     ...(issue.pause ? { rest: issue.pause.kind, pause: issue.pause } : {}),
     ...(issue.owner ? { owner: issue.owner, ownerName: issue.ownerName ?? '' } : {}),
     to: issue.to, toName: issue.toName, openedBy: issue.openedBy, openedByName: issue.openedByName, tags: [...issue.tags],
-    ...(issue.channel ? { channel: issue.channel } : {}),
+    ...(issue.channel ? { channel: issue.channel, ...(issue.channelAt ? { channelAt: issue.channelAt } : {}) } : {}),
     ...(issue.desk ? { desk: issue.desk } : {}),
     created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
     ...(last ? { updatedBy: last.id, ...(last.name ? { updatedByName: last.name } : {}) } : {}),
@@ -424,6 +426,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     withYou: withYouOf(issue, doc), questions: open.length,
     delivered: count('delivered'), approved: count('approved'), deliverables: doc.deliverables.length - count('parked'),
     counts: { ...view.counts },
+    ...(milestones ? { milestones } : {}),
     ...(view.now ? { now: view.now.text } : {}),
     ...(open[0] ? { question: open[0].text } : {}),
     ...(delivery ? { delivery } : {}),

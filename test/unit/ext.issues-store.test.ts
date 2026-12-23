@@ -266,7 +266,37 @@ describe('after a restart', () => {
     assert.equal(back.summary.stage, 'doing', 'resumed')
     await a.s.dispose()
   })
-  test('an index of shape 2 reads its open issues again once, with the right stage, and keeps nextNumber; a closed entry of shape 2 is not read again', async () => {
+  test('an index of shape 4 reads open and closed issues again once, for the milestones, and stores them as shape 5', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um', { plan: 'M\n  x a\n  b' })
+    const two = await create(a.s, 'dois', { plan: 'M\n  x a' })
+    await a.s.actOnIssue(two.issue.id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.flush()
+    await a.s.dispose()
+    const files = ['index.json', 'closed.json'].map((f) => join(home, 'issues', f))
+    const entries = async (path: string): Promise<Array<Record<string, unknown>>> => (JSON.parse((await fsIo.tryReadText(path))!) as { issues: Array<Record<string, unknown>> }).issues
+    for (const path of files) {
+      const file = JSON.parse((await fsIo.tryReadText(path))!) as { issues: Array<Record<string, unknown>> }
+      for (const e of file.issues) { delete e.milestones; e.shape = 4 }
+      await fsIo.writeTextAtomic(path, JSON.stringify(file))
+    }
+    const expected = [[one.issue.id, { done: 0, doing: 1, blocked: 0, all: 1 }], [two.issue.id, { done: 1, doing: 0, blocked: 0, all: 1 }]].sort()
+    const found = async (s: IssuesStore): Promise<unknown[]> => (await sorted(s)).map((x) => [x.id, x.milestones]).sort()
+    const b = open(home)
+    assert.deepEqual(await found(b.s), expected)
+    assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
+    await b.s.flush()
+    await b.s.dispose()
+    for (const path of files) assert.deepEqual((await entries(path)).map((e) => e.shape), [5])
+    const c = open(home)
+    assert.deepEqual(await found(c.s), expected)
+    assert.deepEqual(await found(c.s), expected)
+    assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'once only')
+    await c.s.dispose()
+  })
+
+  test('an index of shape 2 reads its issues again once, open and closed, with the right stage, and keeps nextNumber', async () => {
     const home = await newHome()
     const a = open(home)
     const one = await create(a.s, 'um')
@@ -278,7 +308,7 @@ describe('after a restart', () => {
     const index = join(home, 'issues', 'index.json')
     const closedFile = join(home, 'issues', 'closed.json')
     const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
-    assert.ok(old.issues.every((e) => e.shape === 4), 'written as shape 4')
+    assert.ok(old.issues.every((e) => e.shape === 5), 'written as shape 5')
     for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
     await fsIo.writeTextAtomic(index, JSON.stringify(old))
     const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
@@ -287,11 +317,11 @@ describe('after a restart', () => {
     const b = open(home)
     const listed = await sorted(b.s)
     assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['doing'], 'the open issue has the stage of the new rule')
-    assert.equal(count(b.calls, 'tryReadText items.json'), 1, 'only the open one is read again')
+    assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[4, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[5, 'doing']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')

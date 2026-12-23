@@ -4,10 +4,11 @@
 // (test/unit/arch.boards-renderer-no-zod.test.ts). Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
-import { agentLinkDeps } from '../issues/renderer/agent-link.ts'
+import { issueActs } from '../issues/renderer/issue-acts-feed.ts'
 import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { boardUrl } from '../../app/shared/tether-url.ts'
+import { boardUrl, issueUrl } from '../../app/shared/tether-url.ts'
 import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest.ts'
+import { ownerLinks } from './renderer/agent-piece.ts'
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
 import { bornInDesk } from './desk-rules.ts'
 import { boardChooser } from './renderer/chooser.ts'
@@ -89,8 +90,17 @@ export function activate(ui: TetherUi): Disposable[] {
     pick: (spec) => ui.pick.list(spec),
     agents: () => ui.agents.list().filter((a) => a.kind !== 'shell').map((a) => ({ slot: a.slotId, name: a.name })),
     nameOf: (slot) => ui.agents.nameOf(slot),
-    agentLinks: agentLinkDeps(ui),
+    agentLinks: ownerLinks(ui),
+    onOwnerChange: (fn) => {
+      const a = ui.agents.onDidChange((p) => { fn(p.slotId) }), b = ui.panes.onDidChangeMarks(fn)
+      return { dispose: () => { a.dispose(); b.dispose() } }
+    },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+    issueActs,
+    copyIssue: (issue) => {
+      ui.shell.writeClipboard(issueUrl(issue))
+      ui.toast.show({ text: 'Link copiado', ms: 2500 })
+    },
     follow: (issue) => { ui.links.follow({ kind: 'issue', id: issue }, { navigation: true }) },
     close: (paneId) => { ui.panes.close(paneId) },
     move: (paneId) => { ui.panes.move(paneId) },

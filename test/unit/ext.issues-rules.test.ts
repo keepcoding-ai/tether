@@ -4,7 +4,7 @@ import { before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyItem, approve, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
-import { derivePlan } from '../../extensions/issues/plan-walk.ts'
+import { derivePlan, milestoneCounts } from '../../extensions/issues/plan-walk.ts'
 import {
   approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
@@ -43,6 +43,26 @@ describe('who made the last change', () => {
       assert.deepEqual(who(setDesk(issue(), 'd1', names, by).issue), mine)
       assert.deepEqual(who(setIssue(issue(), { title: 'Outro' }, by).issue), mine)
     }
+  })
+})
+
+describe('when the issue was tied to its channel', () => {
+  const names = (id: string): string => id
+  test('born in a channel, tied or moved: dated then; untied: gone; another act leaves it; the summary carries it', () => {
+    assert.equal(issue().channelAt, undefined)
+    const born = openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON, channel: 'c1' }, ANA).issue
+    assert.equal(born.channelAt, ANA.at)
+    const tied = setChannel(issue(), 'c1', names, BIA).issue
+    assert.equal(tied.channelAt, BIA.at)
+    const moved = setChannel(tied, 'c2', names, GUGA).issue
+    assert.equal(moved.channelAt, GUGA.at)
+    assert.equal(setIssue(moved, { title: 'Outro' }, BIA).issue.channelAt, GUGA.at)
+    assert.equal(reopenIssue(closeIssue(moved, undefined, BIA).issue, undefined, BIA).issue.channelAt, GUGA.at)
+    assert.equal('channelAt' in setChannel(moved, undefined, names, BIA).issue, false)
+    const doc = emptyItems(ANA)
+    assert.equal(summaryOf(moved, doc, derivePlan(doc.plan)).channelAt, GUGA.at)
+    const old = summaryOf(issue({ channel: 'c1' }), doc, derivePlan(doc.plan))
+    assert.equal('channelAt' in old, false, 'tied before the field: whoever reads counts from `created`')
   })
 })
 
@@ -240,6 +260,20 @@ describe('what is computed', () => {
     assert.deepEqual(s.counts, { planned: 0, doing: 2, blocked: 0, done: 1, parked: 1 })
     assert.deepEqual([s.withYou, s.questions, s.delivered, s.approved, s.deliverables, s.now, s.question, s.stage], [2, 1, 1, 0, 2, 'b', 'Quando?', 'doing'])
     assert.equal(s.updated, BIA.at, 'the later of the issue and its items')
+  })
+
+  test('milestones: the first level not parked, by state; absent when no first-level item has steps', () => {
+    const of = (outline: string) => {
+      const d = planned(outline)
+      const s = summaryOf(issue(), d, derivePlan(d.plan))
+      assert.deepEqual(Summary.strict().parse(s), s)
+      assert.deepEqual(milestoneCounts(derivePlan(d.plan)), s.milestones)
+      return s.milestones
+    }
+    assert.equal(of('x a\nb'), undefined)
+    assert.equal('milestones' in summaryOf(issue(), emptyItems(ANA), derivePlan([])), false)
+    assert.deepEqual(of('A\n  x a\n  b\nB\n  ! c\nC\n  . d\nD\n  - e\n- E\n  f'), { done: 0, doing: 1, blocked: 1, all: 3 }, 'parked milestones are left out')
+    assert.deepEqual(of('A\n  x a\nB\n  x b\nx c'), { done: 3, doing: 0, blocked: 0, all: 3 }, 'all done, a first-level leaf included')
   })
 
   test('summary updatedBy: the newer of the issue and its items file; unknown when old files lack it', () => {

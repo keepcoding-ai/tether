@@ -36,6 +36,7 @@ function world(root: string, behaviours: Record<string, Behaviour> = {}) {
   let time = 0
   const apps: Fake[] = []
   const logs: string[] = []
+  const told: string[] = []
   const tick = (): void => {
     for (const app of apps) {
       const { proves, exits, code = 1 } = behaviours[app.version] ?? {}
@@ -48,7 +49,8 @@ function world(root: string, behaviours: Record<string, Behaviour> = {}) {
     now: () => time,
     sleep: async ms => { time += ms; tick() },
     log: m => logs.push(m),
-    spawn: folder => {
+    spawn: (folder, unwritable) => {
+      if (unwritable) told.push(basename(folder))
       const version = basename(folder)
       assert.equal(folder, join(root, 'versions', version))
       if (behaviours[version]?.throws) throw new Error('spawn ENOENT')
@@ -59,7 +61,7 @@ function world(root: string, behaviours: Record<string, Behaviour> = {}) {
       return { exited, kill: () => { app.killed = true; end() }, release: () => { app.released = true } }
     },
   }
-  return { deps, apps, logs, spawned: () => apps.map(a => a.version), elapsed: () => time }
+  return { deps, apps, logs, told, spawned: () => apps.map(a => a.version), elapsed: () => time }
 }
 
 const state = async (root: string): Promise<Current> => (await readCurrent(root))!
@@ -240,6 +242,51 @@ describe('update launcher', () => {
     assert.deepEqual(await launch(world(root).deps), { version: '0.1.0', result: 'opened' })
     assert.equal(readFileSync(currentPath(root), 'utf8'), before)
     await release()
+  })
+
+  test('a current.json that cannot be written: the last confirmed version opens and is told so', async () => {
+    for (const over of [UPDATED, { current: '0.1.0', confirmed: '0.1.0', pending: '0.2.0' }]) {
+      const root = await setup(over)
+      const before = readFileSync(currentPath(root), 'utf8')
+      mkdirSync(`${currentPath(root)}.${process.pid}.tmp`) // the temp file of the write cannot be made
+      const w = world(root)
+      assert.deepEqual(await launch(w.deps), { version: '0.1.0', result: 'unwritable' })
+      assert.deepEqual([w.spawned(), w.told, w.apps[0]!.released], [['0.1.0'], ['0.1.0'], true])
+      assert.equal(readFileSync(currentPath(root), 'utf8'), before)
+      assert.equal(existsSync(lockPath(root)), false)
+    }
+  })
+
+  test('a lock that cannot be made opens the confirmed version too', async () => {
+    const root = await setup(UPDATED)
+    writeFileSync(join(root, 'staging'), 'a file where the folder goes')
+    const w = world(root)
+    assert.deepEqual(await launch(w.deps), { version: '0.1.0', result: 'unwritable' })
+    assert.deepEqual(w.told, ['0.1.0'])
+  })
+
+  test('a failed version that cannot be recorded is ended and the confirmed one opened', async () => {
+    const root = await setup(UPDATED)
+    const w = world(root)
+    const sleep = w.deps.sleep!
+    const result = await launch({ ...w.deps, sleep: async ms => {
+      mkdirSync(`${currentPath(root)}.${process.pid}.tmp`, { recursive: true })
+      await sleep(ms)
+    } })
+    assert.deepEqual(result, { version: '0.1.0', result: 'unwritable' })
+    assert.deepEqual([w.spawned(), w.told, w.apps[0]!.killed], [['0.2.0', '0.1.0'], ['0.1.0'], true])
+  })
+
+  test('a proven version that cannot be recorded stays open', async () => {
+    const root = await setup(UPDATED)
+    const w = world(root, { '0.2.0': { proves: 1000 } })
+    const sleep = w.deps.sleep!
+    const result = await launch({ ...w.deps, sleep: async ms => {
+      mkdirSync(`${currentPath(root)}.${process.pid}.tmp`, { recursive: true })
+      await sleep(ms)
+    } })
+    assert.deepEqual(result, { version: '0.2.0', result: 'confirmed' })
+    assert.deepEqual([w.spawned(), w.apps[0]!.released], [['0.2.0'], true])
   })
 
   test('with no current.json there is nothing to open, and the lock is left free', async () => {

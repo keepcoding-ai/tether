@@ -24,6 +24,9 @@ const TAB_GROUPS: ReadonlySet<string> = new Set<TabMenuGroup>(['agent', 'new', '
 
 /** Rows whose id is fixed, and the group each belongs to. */
 export const ROW_GROUPS: Readonly<Record<string, string>> = {
+  // The card's menu on a board (renderer/issue-acts-feed.ts): the two rows it adds over the issue's own
+  'issues.card-open': 'card',
+  'issues.card-peek': 'card',
   // The issue's ⋯, the tab's right click and the issue's row in the pad
   'issues.rename': 'identity',
   'issues.move': 'identity',

@@ -1,6 +1,6 @@
 // The plan's walk: the one function (`derivePlan`) that answers depth, branch, states and counts for the whole plan. The daemon's
 // rules and the renderer's screen both read it. It must not load zod: from the schema, types only.
-import type { PlanCounts, PlanItem, PlanState } from './schema.ts'
+import type { MilestoneCounts, PlanCounts, PlanItem, PlanState } from './schema.ts'
 
 // The words of the states are words.ts's; this name stays for the daemon's rules that read it.
 export { STATE_WORD as PLAN_STATE_NAME } from './words.ts'
@@ -85,4 +85,12 @@ export function derivePlan(plan: readonly PlanItem[]): PlanView {
     if (node.state === 'doing') now ??= node.item
   }
   return { nodes, at, counts, ...(now ? { now } : {}) }
+}
+
+/** The first level not parked, by state; undefined when no first-level item has steps inside (the plan has no milestones). */
+export function milestoneCounts(view: PlanView): MilestoneCounts | undefined {
+  if (!view.nodes.some((n) => n.depth === 1 && n.kids > 0)) return undefined
+  const top = view.nodes.filter((n) => n.depth === 1 && n.state !== 'parked')
+  const of = (s: PlanState): number => top.filter((n) => n.state === s).length
+  return { done: of('done'), doing: of('doing'), blocked: of('blocked'), all: top.length }
 }

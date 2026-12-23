@@ -14,6 +14,7 @@ import { ATTACH_MAX_BYTES } from '../../efforts/paste-rules.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
+import { newsBadge, newsRing } from './marks.ts'
 import { countNews, flashArrivals, newsWord, sameNews } from './news-rules.ts'
 import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, openAttachment, splitFiles, type PastedFile } from './block-rules.ts'
 import type { Blocks } from './blocks.ts'
@@ -127,9 +128,13 @@ export class AttachSection {
   }
 
   /** The news of the issue as it is now. True when what this section says changed (the caller draws again with `refold`). The first one only sets the baseline: nothing flashes. */
-  setNews(news: ReadonlySet<string>): boolean {
-    if (sameNews(news, this.news)) { this.newsKnown = true; return false }
-    if (this.newsKnown) flashArrivals(this.flash, this.news, news, (id) => id.startsWith(attachmentItem('')))
+  setNews(news: ReadonlySet<string>, again?: ReadonlySet<string>): boolean {
+    const mine = (id: string): boolean => id.startsWith(attachmentItem(''))
+    const changed = [...again ?? []].some(mine)
+    if (!changed && sameNews(news, this.news)) { this.newsKnown = true; return false }
+    if (this.newsKnown) flashArrivals(this.flash, this.news, news, mine, again)
+    // A change that leaves the line as it was still has to be drawn, for its flash.
+    if (changed) this.drawn = undefined
     this.news = news
     this.newsKnown = true
     return true
@@ -159,7 +164,7 @@ export class AttachSection {
     this.drawn = sig
     this.element.hidden = this.list.length === 0 && orphans.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)), ...(shut && countNews(ids, this.news) > 0 ? [make('span', 'is-nw', newsWord(countNews(ids, this.news)))] : []))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), ...(shut && countNews(ids, this.news) > 0 ? [newsBadge(newsWord(countNews(ids, this.news)))] : []), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
     const keep = new Set<string>()
     const nodes: HTMLElement[] = []
@@ -171,6 +176,9 @@ export class AttachSection {
       const rsig = `${l.sig}|${marks[i]}`
       if (!r || r.sig !== rsig) { r = { ...this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
       r.el.classList.toggle('news', nw[i]!)
+      const ring = r.el.querySelector('.is-ring')
+      if (nw[i] && !ring) r.el.insertBefore(newsRing(), r.el.querySelector('.is-at-n'))
+      else if (!nw[i]) ring?.remove()
       if (this.flash.has(attachmentItem(l.name))) r.el.classList.add('flash')
       nodes.push(r.el)
       if (open[i]) nodes.push(open[i])
@@ -228,7 +236,7 @@ export class AttachSection {
 
   /** One row: the icon of its kind, the name (the button of the gestures), its short mark, who put it and when, and the strip. */
   private row(l: ReturnType<typeof attachLine>, a: IssueAttachment): { el: HTMLElement; strip: HTMLElement } {
-    const el = make('div', 'is-at')
+    const el = make('div', l.mark ? 'is-at has-m' : 'is-at')
     el.dataset.name = l.name
     const ico = icon(fileIcon(l.name) as IconName, 'is-at-i')
     const name = make('button', 'is-at-n', l.name)

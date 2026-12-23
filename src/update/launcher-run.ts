@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path'
 import { tetherHome } from '../core/paths.ts'
 import { appExe } from './launch-command.ts'
 import { launch, type LaunchOutcome } from './launcher.ts'
-import { isInside, versionsDir } from './layout.ts'
+import { isInside, UNWRITABLE_ENV, versionsDir } from './layout.ts'
 import { handBackDaemon } from './rollback.ts'
 
 /**
@@ -23,6 +23,7 @@ export function cleanLaunchEnv(env: NodeJS.ProcessEnv, root: string): NodeJS.Pro
     else if ((name === 'TETHER_NODE' || name === 'TETHER_HANDS_BUNDLED') && isInside(versions, value)) delete out[key]
   }
   delete out.ELECTRON_RUN_AS_NODE
+  delete out[UNWRITABLE_ENV] // of the open that could not write, not of this one
   return out
 }
 
@@ -36,9 +37,9 @@ export async function runLauncher(root: string, args: readonly string[]): Promis
       root,
       log,
       handoff: (failed, to) => handBackDaemon({ home: tetherHome(), root, failed, to, log }),
-      spawn: folder => {
+      spawn: (folder, unwritable) => {
         const exe = join(folder, appExe())
-        const child = spawn(exe, [...args], { cwd: folder, env: cleanLaunchEnv(process.env, root), detached: true, stdio: 'ignore' })
+        const child = spawn(exe, [...args], { cwd: folder, env: { ...cleanLaunchEnv(process.env, root), ...(unwritable ? { [UNWRITABLE_ENV]: '1' } : {}) }, detached: true, stdio: 'ignore' })
         const exited = new Promise<number | null>(resolve => {
           child.once('exit', code => resolve(code))
           child.once('error', e => { log(`não consegui abrir ${exe}: ${e.message}`); resolve(null) })

@@ -346,6 +346,8 @@ describe('the mark and the block of an attachment on its row', () => {
     const row = (n: string): FNode => t.el.querySelectorAll('.is-at').find((r) => r.dataset.name === n)!
     assert.deepEqual(row('a.md').children.slice(1, 3).map((c) => c.className), ['is-at-n', 'is-at-m'])
     assert.equal(row('a.md').querySelector('.is-at-m')!.textContent, 'pronto')
+    // The row says it carries a mark: issues.css wraps it earlier than the others.
+    assert.deepEqual(['a.md', 'c.md'].map((n) => row(n).classList.contains('has-m')), [true, false])
     assert.equal(row('b.md').querySelector('.is-at-m')!.textContent, '<b>x</b>')
     assert.equal(row('b.md').querySelector('.is-at-m')!.children.length, 0)
     assert.equal(row('c.md').querySelectorAll('.is-at-m').length, 0)
@@ -661,16 +663,30 @@ describe('the attachments section: news', () => {
     assert.equal(row(t, 'b.md').classList.contains('news'), false)
   })
 
+  test('a ringed row that changed again flashes again, even when its line reads the same', () => {
+    const t = section()
+    t.sec.update([att('a.md', 12, 'ana')])
+    t.sec.setNews(ids('a.md'))
+    t.sec.refold()
+    assert.equal(t.sec.setNews(ids('a.md'), ids('a.md')), true)
+    t.sec.refold()
+    assert.ok(row(t, 'a.md').classList.contains('news') && row(t, 'a.md').classList.contains('flash'))
+    row(t, 'a.md').fire('animationend', { animationName: 'is-flash' })
+    assert.equal(t.sec.setNews(ids('a.md'), new Set()), false)
+    t.sec.refold()
+    assert.equal(row(t, 'a.md').classList.contains('flash'), false)
+  })
+
   test('folded, the head says the news; on show the ids are the rows drawn', () => {
     const t = section({ folded: true })
     t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
     t.sec.setNews(ids('a.md', 'b.md'))
     t.sec.refold()
-    assert.equal(t.el.querySelector('.is-nw')!.textContent, '2 novidades')
+    assert.equal(t.el.querySelector('.is-news')!.textContent, '2 novidades')
     assert.deepEqual(t.sec.shown(), [])
     t.state.folded = false
     t.sec.refold()
-    assert.equal(t.el.querySelector('.is-nw') ?? undefined, undefined)
+    assert.equal(t.el.querySelector('.is-news') ?? undefined, undefined)
     assert.deepEqual(t.sec.shown().sort(), ['file:a.md', 'file:b.md'])
   })
 })
