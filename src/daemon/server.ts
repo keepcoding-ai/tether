@@ -92,6 +92,8 @@ export const DAEMON_VERSION = '0.3.8'
 
 /** How long a claude/soul slot may stay 'starting' without its start event before it counts as running anyway. */
 const READY_FALLBACK_MS = 15_000
+/** Panes named in one line of the persisted ruler (about 3 KB a minute at the cap). */
+const SLOT_MEMORY_CAP = 64
 /** Period of the memory sample. One PowerShell process-table query for all slots costs ~0.9 s wall / ~0.9 s CPU on Windows (385 processes), so 60 s keeps it near 1.5 % of one core. */
 export const MEMORY_INTERVAL_MS = 60_000
 export { KILL_STALL_MS, KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS }
@@ -279,6 +281,8 @@ export interface Daemon {
   slots(): SlotState[]
   /** Cheap counts for the persisted ruler: slots with a live process, and slots known (no state is built). */
   slotCounts(): { live: number; total: number }
+  /** For the persisted ruler: MB of each live slot from the last memory sample (no new sample), the biggest SLOT_MEMORY_CAP. */
+  slotMemory(): Record<string, number>
   /** The server still accepts connections and is not closing (the state can be trusted). */
   listening(): boolean
   /** Settles when every slot known at boot has its events, binding, title and ronda loaded (a slot is also loaded on demand, ahead of this, when a request needs it). */
@@ -891,6 +895,12 @@ class DaemonImpl implements Daemon {
     let live = 0
     for (const s of this.slotMap.values()) if (isAlive(s)) live++
     return { live, total: this.slotMap.size }
+  }
+
+  slotMemory(): Record<string, number> {
+    const sampled: Array<[string, number]> = []
+    for (const s of this.slotMap.values()) if (isAlive(s) && s.memoryMB !== undefined) sampled.push([s.meta.slotId, s.memoryMB])
+    return Object.fromEntries(sampled.sort((a, b) => b[1] - a[1]).slice(0, SLOT_MEMORY_CAP))
   }
 
   slots(): SlotState[] {
