@@ -163,10 +163,11 @@ export class SoulChatService {
     const sessionId = o.sessionId ?? (old.stored ? old.id : undefined)
     clearTimeout(tab.flushTimer)
     tab.flushTimer = undefined
-    if (again) this.end(old) // one tab per conversation: it leaves before it comes back
-    this.start(tab, { ...old.settings, ...o, ...(sessionId ? { sessionId } : {}) })
+    // One tab per conversation: it leaves, wholly, before it comes back. A serve that was only its own stops with it, and the
+    // new one lends the folder anew: a serve that kept the session gives no hands to who reopens it.
+    this.start(tab, { ...old.settings, ...o, ...(sessionId ? { sessionId } : {}) }, again ? this.end(old) : undefined)
     // Another one: the old leaves after the new came, so the serve they share stays up.
-    if (!again) void tab.run.opened.then(() => this.end(old))
+    if (!again) void tab.run.opened.then(() => { void this.end(old) })
     this.reset(tab)
     this.touch(tab)
     return this.view(tab)
@@ -178,7 +179,7 @@ export class SoulChatService {
     this.tabs.delete(id)
     clearTimeout(tab.flushTimer)
     clearTimeout(tab.abandonTimer)
-    this.end(tab.run)
+    void this.end(tab.run)
     return { closed: true }
   }
 
@@ -208,14 +209,15 @@ export class SoulChatService {
 
   // ---- opening a conversation ---------------------------------------------------------------------
 
-  private start(tab: Tab, o: ChatSettings & { sessionId?: string }): void {
+  /** `after`: what has to be over before it opens. */
+  private start(tab: Tab, o: ChatSettings & { sessionId?: string }, after?: Promise<void>): void {
     const run: Run = {
       abort: new AbortController(), opened: Promise.resolve(), t: new SoulTranscript(`${randomUUID().slice(0, 8)}:`), state: 'starting', stored: o.sessionId !== undefined,
       settings: { ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}), ...(o.mode ? { mode: o.mode } : {}) },
       lines: new Map(), loadAgain: false, doubt: false, ...(o.sessionId ? { id: o.sessionId } : {}),
     }
     tab.run = run
-    run.opened = this.launch(tab, run, o.sessionId).catch((e: unknown) => {
+    run.opened = this.launch(tab, run, o.sessionId, after).catch((e: unknown) => {
       if (run.abort.signal.aborted) return
       run.state = 'failed'
       run.code = e instanceof SoulChatError || e instanceof Refused ? e.code : 'channel'
@@ -225,7 +227,8 @@ export class SoulChatService {
     })
   }
 
-  private async launch(tab: Tab, run: Run, sessionId: string | undefined): Promise<void> {
+  private async launch(tab: Tab, run: Run, sessionId: string | undefined, after?: Promise<void>): Promise<void> {
+    await after
     const spec = await this.specOf(tab)
     run.settings = { ...spec.settings, ...run.settings }
     if (run.abort.signal.aborted) return
@@ -265,9 +268,11 @@ export class SoulChatService {
     return undefined
   }
 
-  private end(run: Run): void {
+  /** Resolves when nothing of it runs any more; never rejects. */
+  private async end(run: Run): Promise<void> {
     run.abort.abort()
-    void run.chat?.close().catch((e: unknown) => this.api.log(`soul chat: closing failed: ${messageOf(e)}`))
+    await run.opened // an opening given up ends its own
+    await run.chat?.close().catch((e: unknown) => this.api.log(`soul chat: closing failed: ${messageOf(e)}`))
   }
 
   // ---- what the client delivers -------------------------------------------------------------------

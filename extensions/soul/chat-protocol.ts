@@ -68,7 +68,7 @@ export interface ChatHands {
   /**
    * `away`: no hands process now (starting, recovering, failed). `open`: it opened the conversation; whether the agent got the
    * folder is only known when a turn begins. `lent`: the last turn began with the folder's tools. `missing`: it began without
-   * them (the agent cannot touch the folder: `chat.resume` lends it again).
+   * them (the agent cannot touch the folder: `chat.resume` lends it again, when no other tab holds the agent's serve).
    */
   state: 'away' | 'open' | 'lent' | 'missing'
   /** The lent folder's name for the agent, and its path. */

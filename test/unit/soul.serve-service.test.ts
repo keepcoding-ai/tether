@@ -259,6 +259,21 @@ test('another conversation in the same tab keeps the serve, and the old hands le
   assert.equal(k.calls('serve').length, 1)
 })
 
+test('the same conversation again: the old one leaves wholly first, so the serve that was only its own starts anew', async () => {
+  const k = setup()
+  k.store('old', ['q1', 'a1'])
+  await k.ready({ sessionId: 'old' })
+  assert.equal((await k.ask<SoulChatView>('chat.resume')).state, 'starting')
+  await until('ready again', () => k.calls('serve').length === 2 && k.view().state === 'ready')
+  assert.equal(k.view().sessionId, 'old')
+  assert.equal(k.service.size.processes, 2)
+  // Asked again while it still opens: one conversation, one serve, one hands in the end.
+  await k.ask('chat.resume')
+  await k.ask('chat.resume')
+  await until('settled', () => k.view().state === 'ready' && k.service.size.processes === 2)
+  assert.equal(k.view().sessionId, 'old')
+})
+
 test('two tabs share the serve; closing one while it opens leaves nothing of it, and the last one stops it all', async () => {
   const k = setup()
   await k.ready()

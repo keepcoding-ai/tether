@@ -17,7 +17,7 @@ import { isRecord, str } from '../../../src/agents/direct-log-parse.ts'
 import type { SoulEventEnvelope } from './channel.ts'
 import type { SoulAttached } from './chat.ts'
 import { soulCardOf, type SoulCard } from './chat-card.ts'
-import { answeredOf, callLine, failureLine, saidLines, settled, storedLines, type Answered, type LooseLine, type SoulLine, type SoulToolState } from './chat-lines.ts'
+import { answeredOf, callLine, endOf, failureLine, saidLines, settled, storedLines, type Answered, type LooseLine, type SoulLine, type SoulToolState } from './chat-lines.ts'
 
 export interface SoulChange {
   lines: SoulLine[]
@@ -216,8 +216,8 @@ export class SoulTranscript {
   private user(m: Record<string, unknown>, id: string, at: string | undefined, blocks: Record<string, unknown>[]): void {
     for (const b of blocks) {
       if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
-      const { text, failed } = answeredOf(b.content, b.is_error === true, m.tool_use_result)
-      this.settle(b.tool_use_id, failed ? (this.refused.has(b.tool_use_id) ? 'refused' : 'failed') : 'done', text)
+      const answer = answeredOf(b.content, b.is_error === true, m.tool_use_result)
+      this.settle(b.tool_use_id, answer.failed && this.refused.has(b.tool_use_id) ? 'refused' : endOf(answer), answer.text)
       this.refused.delete(b.tool_use_id)
     }
     const text = blocks.flatMap((b) => (b.type === 'text' && typeof b.text === 'string' ? [b.text] : [])).join('\n\n').trim()

@@ -271,7 +271,7 @@ export class SoulChat {
 
   /** Resolves with the session's id at the first `init`; each later one only attaches again. */
   private async startHands(link: Link, server: SoulServer): Promise<string> {
-    const program = await this.s.hands()
+    const program = await this.s.hands().catch((e: unknown) => { throw new SoulChatError('hands-start', messageOf(e)) })
     const cwd = await canonicalDir(this.o.projectDir)
     this.checkOpen()
     let opened = false

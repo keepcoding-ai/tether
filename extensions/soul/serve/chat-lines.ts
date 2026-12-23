@@ -103,6 +103,10 @@ export function answeredOf(content: unknown, failed: boolean, rich: unknown): An
   return { failed, text: text.replace(/\r\n/g, '\n').trim() }
 }
 
+/** What the engine answers for the person when she refuses without words (soul-cli port/supervisor/fold.ts `REFUSAL_TEXT`): always the same, for a stored conversation to tell. A refusal with her own words is stored as any failure. */
+const REFUSAL_TEXT = 'denied by the user'
+export const endOf = ({ failed, text }: Answered): 'done' | 'failed' | 'refused' => (!failed ? 'done' : text === REFUSAL_TEXT ? 'refused' : 'failed')
+
 /** The line of a call once it is over. */
 export function settled<T extends LooseLine>(line: T, state: Exclude<SoulToolState, 'running'>, text = ''): T {
   const out: T = { ...line, tool: { ...line.tool!, state, ...(text ? { result: cap(text) } : {}) } }
@@ -175,7 +179,7 @@ export function storedLines(items: readonly unknown[], newer: Map<string, Answer
         const late = newer.get(b.id)
         newer.delete(b.id)
         if (!late) open.set(b.id, lines.length)
-        lines.push(late ? settled(line, late.failed ? 'failed' : 'done', late.text) : line)
+        lines.push(late ? settled(line, endOf(late), late.text) : line)
       })
     } else if (m.role === 'user') {
       for (const b of blocks) {
@@ -184,7 +188,7 @@ export function storedLines(items: readonly unknown[], newer: Map<string, Answer
         const i = open.get(b.toolUseId)
         open.delete(b.toolUseId)
         if (i === undefined) orphans.set(b.toolUseId, answer)
-        else lines[i] = settled(lines[i]!, answer.failed ? 'failed' : 'done', answer.text)
+        else lines[i] = settled(lines[i]!, endOf(answer), answer.text)
       }
       const said = saidLines(id, at, textOf(blocks), str(m.engineOrigin), Array.isArray(m.attachments) ? m.attachments.length : 0)
       if (said.some((l) => l.turn === 'end')) stopOpen()

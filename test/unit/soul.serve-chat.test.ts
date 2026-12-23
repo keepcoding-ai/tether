@@ -230,7 +230,9 @@ test('a serve or a hands that does not start rejects the opening, with no key in
   const no = j.project('a')
   writeFileSync(join(no, 'no-hands'), '')
   await assert.rejects(j.tab(no), code('hands-start'))
-  assert.equal(k.chats.running + j.chats.running, 0)
+  const missing = setup({ hands: async () => { throw new Error('no hands here') } })
+  await assert.rejects(missing.tab(missing.project('a')), (e) => { assert.equal((e as Error).message, 'no hands here'); return code('hands-start')(e) })
+  assert.equal(k.chats.running + j.chats.running + missing.chats.running, 0)
 })
 
 test('dispose during an opening ends it all, and no key reaches logs or arguments', async () => {

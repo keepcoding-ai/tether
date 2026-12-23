@@ -128,11 +128,27 @@ test('reopening: the stored conversation reads as the live one', () => {
     stored.put(stored.t.attached(attach()))
     assert.equal(stored.t.needsHistory, true)
     stored.page(historyOf(rows))
-    // What the store does not have: that a failure was the person's refusal, and the text cut by an interruption.
+    // What the store does not have: that a failure was the person's refusal, when she gave words of her own (as here), and the text cut by an interruption.
     const live = play(name).list().filter((l) => !l.text.startsWith('**The Keeper')).map(said)
     const same = (l: ReturnType<typeof said>) => (l.tool?.state === 'refused' ? { ...l, text: l.text.replace('recusado por você', 'falhou'), tool: { ...l.tool, state: 'failed' } } : l)
     assert.deepEqual(stored.list().map(said), live.map(same), name)
   }
+})
+
+test('reopening: a call refused without words is told as refused, also when its answer was in the newer page', () => {
+  const call = { id: 'a1', role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Write', input: { workspace: 'project', path: 'n.txt', content: 'x' } }] }
+  const answer = { id: 'u1', role: 'user', content: [{ type: 'tool_result', toolUseId: 'c1', content: 'denied by the user', isError: true }], toolUseResult: 'Error: denied by the user' }
+  const refused = [{ text: 'Escreveu n.txt (recusado por você)', state: 'refused' }]
+  const told = (c: ReturnType<typeof chat>) => c.list().map((l) => ({ text: l.text, state: l.tool?.state }))
+  const whole = chat()
+  whole.put(whole.t.attached(attach()))
+  whole.page({ items: [call, answer], nextCursor: null })
+  assert.deepEqual(told(whole), refused)
+  const split = chat()
+  split.put(split.t.attached(attach()))
+  split.page({ items: [answer], nextCursor: 'c' })
+  split.older({ items: [call], nextCursor: null })
+  assert.deepEqual(told(split), refused)
 })
 
 test('reopening in the middle of a turn: wherever the history was read, nothing is lost or told twice', () => {
