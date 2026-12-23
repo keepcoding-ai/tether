@@ -154,8 +154,8 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
   const whoFor = s.to === PERSON ? 'you' : 'to'
   if (s.hold) {
     const { turn, issue, number, resource, review } = s.hold
-    if (review !== undefined && turn !== 'you' && isPast(review, now)) {
-      return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: lateReason(review, now), short: LATE_SHORT, late: true }
+    if (isLate(s.hold, now)) {
+      return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: lateReason(review!, now), short: LATE_SHORT, late: true }
     }
     const reason = turn === 'machine' && resource ? LACKS[resource] : s.hold.reason === NO_REASON ? NO_REASON_SHORT : s.hold.reason
     if (turn !== 'issue') return { turn, from: 'hold', ...turnWords(turn), reason }
@@ -175,24 +175,26 @@ function turnOf(wait: Hold['wait'] | undefined, open: ReadonlySet<string>, toPer
   return wait?.resource !== undefined ? 'machine' : 'owner'
 }
 
-/** The impediment the issue shows first: by whose turn it is, then the nearest deadline (none comes last), then the plan's order. */
-export function firstHold(view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold | undefined {
-  if (view.counts.blocked === 0) return undefined
+/** Every impediment of the plan: by whose turn it is, then the nearest deadline (none comes last), then the plan's order. */
+export function holdsOf(view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold[] {
+  if (view.counts.blocked === 0) return []
   const open = new Set(questions.filter((q) => q.state === 'open').map((q) => q.id))
-  const before = (a: SummaryHold, b: SummaryHold): boolean => {
-    const turn = TURNS.indexOf(a.turn) - TURNS.indexOf(b.turn)
-    return turn !== 0 ? turn < 0 : (a.review ? Date.parse(a.review) : Infinity) < (b.review ? Date.parse(b.review) : Infinity)
-  }
-  let first: SummaryHold | undefined
+  const out: SummaryHold[] = []
   for (const { item, kids, state } of view.nodes) {
     const held = kids === 0 && state === 'blocked' ? holdOf(item) : undefined
     if (!held) continue
     const { issue, number, question, resource } = held.hold?.wait ?? {}
-    const it: SummaryHold = {
+    out.push({
       item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
       ...(issue && number ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
-    }
-    if (first === undefined || before(it, first)) first = it
+    })
   }
-  return first
+  const due = (h: SummaryHold): number => (h.review ? Date.parse(h.review) : Number.MAX_VALUE)
+  return out.sort((a, b) => TURNS.indexOf(a.turn) - TURNS.indexOf(b.turn) || due(a) - due(b))
 }
+
+/** The impediment the issue shows first. */
+export const firstHold = (view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold | undefined => holdsOf(view, questions, toPerson)[0]
+
+/** The deadline of an impediment passed and the turn is the owner's; what the person still owes stays hers. */
+export const isLate = (h: Pick<SummaryHold, 'turn' | 'review'>, now: number): boolean => h.review !== undefined && h.turn !== 'you' && isPast(h.review, now)
