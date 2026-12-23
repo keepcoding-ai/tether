@@ -1343,6 +1343,12 @@ function list<T>(v: unknown, f: (x: Record<string, unknown>) => T | undefined): 
   return arr(v, ITEMS_LIST_MAX).map((x) => f(rec(x))).filter((x): x is T => x !== undefined)
 }
 
+/** A check of a deliverable's passlist: its words and whether it passed; who passed it and when do not go. */
+function checkOf(v: Record<string, unknown>, home: string | undefined): { id: string; text: string; passed: boolean } | undefined {
+  const id = itemId(v.id)
+  return id ? { id, text: ttext(v.text, ITEMS_ITEM_TEXT_MAX, home).text, passed: typeof v.passed === 'object' && v.passed !== null } : undefined
+}
+
 export interface IssueDocBody {
   summary: IssueSummaryBody; description: string; cut?: true; rev: number
   questions: Record<string, unknown>[]; plan: Record<string, unknown>[]; yours: Record<string, unknown>[]; deliverables: Record<string, unknown>[]
@@ -1362,7 +1368,7 @@ function issueDoc(s: ItemsAnswerSource): IssueDocBody | Record<string, never> {
     questions: list(a.questions, (q) => { const b = itemBase(q, h); return b && optx({ ...b, state: oneOf(q.state, ['open', 'resolved'] as const) ?? 'open' }, { detail: tmulti(q.detail, ITEMS_ITEM_TEXT_MAX, h), suggestion: tmulti(q.suggestion, ITEMS_ITEM_TEXT_MAX, h), options: q.options === undefined ? undefined : arr(q.options, 32).map((o) => label(o, ITEM_TITLE_MAX, h)), answer: tmulti(q.answer, ITEMS_ITEM_TEXT_MAX, h), resolvedAt: when(q.resolvedAt), resolvedByName: tline(q.resolvedByName, NAME_MAX, h) }) }),
     plan: list(a.plan, (p) => { const b = itemBase(p, h); return b && optx({ ...b, state: oneOf(p.state, PLAN_STATE_NAMES) ?? 'planned' }, { parent: itemId(p.parent), redo: itemId(p.redo) }) }),
     yours: list(a.yours, (y) => { const b = itemBase(y, h); return b && { ...b, done: y.done === true } }),
-    deliverables: list(a.deliverables, (x) => { const b = itemBase(x, h); return b && optx({ ...b, state: oneOf(x.state, DELIVERABLE_STATE_NAMES) ?? 'planned', round: int(x.round, 1) ?? 1 }, { how: tmulti(x.how, ITEMS_ITEM_TEXT_MAX, h), milestone: itemId(x.milestone), note: tmulti(x.note, ITEMS_ITEM_TEXT_MAX, h), deliveredAt: when(x.deliveredAt), deliveredByName: tline(x.deliveredByName, NAME_MAX, h), decidedAt: when(x.decidedAt), decidedByName: tline(x.decidedByName, NAME_MAX, h) }) }),
+    deliverables: list(a.deliverables, (x) => { const b = itemBase(x, h); return b && optx({ ...b, state: oneOf(x.state, DELIVERABLE_STATE_NAMES) ?? 'planned', round: int(x.round, 1) ?? 1, passlist: list(x.passlist, (c) => checkOf(c, h)) }, { description: tmulti(x.description, ITEMS_ITEM_TEXT_MAX, h), milestone: itemId(x.milestone), note: tmulti(x.note, ITEMS_ITEM_TEXT_MAX, h), deliveredAt: when(x.deliveredAt), deliveredByName: tline(x.deliveredByName, NAME_MAX, h), decidedAt: when(x.decidedAt), decidedByName: tline(x.decidedByName, NAME_MAX, h) }) }),
   }
   if (d.cut) out.cut = true
   if (Array.isArray(a.workflow) && a.workflow.length > 0) out.workflow = list(a.workflow, (r) => itemBase(r, h))

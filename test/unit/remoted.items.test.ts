@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { OP_CODES, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { ITEMS_ACTIVITY_MAX, ITEMS_PAGE_MAX, itemsArgs, itemsChangedOf } from '../../src/remote/items.ts'
-import { ITEMS_DOC_MAX, resultBody } from '../../src/remote/projection.ts'
+import { ITEMS_DOC_MAX, ITEMS_ITEM_TEXT_MAX, resultBody } from '../../src/remote/projection.ts'
 import { EVT } from '../../src/remote/scopes.ts'
 import { ItemsFeed, ITEMS_NOTICE_GAP_MS } from '../../src/remoted/feeds.ts'
 import { pipeReads } from '../../src/remoted/reads.ts'
@@ -94,6 +94,19 @@ describe('issues, boards and efforts from afar: projectors', () => {
     assert.equal(doc.plan[0].path, undefined)
     assert.equal(doc.wf, undefined)
     assert.deepEqual(doc.questions[0].options, ['a', '~/b'])
+  })
+
+  test('a deliverable: its description and passlist, of each check only id, words and whether it passed; capped', () => {
+    const doc = json(resultBody('issues.read', { home: HOME, answer: { summary: SUMMARY, description: '', rev: 1, questions: [], plan: [], yours: [], deliverables: [
+      { id: 'd1', text: 'tela', description: `em ${HOME}\\obra`, how: 'velho', state: 'delivered', round: 1, passlist: [
+        { id: 'c1', text: `abre ${HOME}`, passed: { at: ISO, by: 'a1', byName: 'knot' } }, { id: 'c2', text: 'x'.repeat(ITEMS_ITEM_TEXT_MAX + 5), extra: 1 }, { text: 'sem id' }] },
+    ] } }))
+    const d = doc.deliverables[0]
+    assert.equal(JSON.stringify(doc).includes(LOGIN), false)
+    assert.equal(d.how, undefined)
+    assert.equal(d.description, 'em ~\\obra')
+    assert.deepEqual(d.passlist[0], { id: 'c1', text: 'abre ~', passed: true })
+    assert.deepEqual([d.passlist.length, d.passlist[1].passed, d.passlist[1].text.length, Object.keys(d.passlist[1])], [2, false, ITEMS_ITEM_TEXT_MAX, ['id', 'text', 'passed']])
   })
 
   test('a board: its filter field by field (the folders with the home out), never its deliveries; an effort never carries its repositories', () => {
