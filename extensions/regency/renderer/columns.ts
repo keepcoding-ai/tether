@@ -12,7 +12,7 @@ import { cardPeekLine } from '../../../app/shared/card-gesture.ts'
 import { GROUP_LABELS, groupHeadLabel, groupRows, type ChannelGroup, type GroupId } from '../../channels/renderer/channel-groups.ts'
 import { STAR_TEXT } from '../../channels/renderer/texts.ts'
 import {
-  CLOSED_ID, hiddenMarks, listedConversations, rowFacts, type AgentGroupRow, type AgentPaneRow, type ChannelMarksInput, type ClosedRow, type ConvRow, type EffortRow,
+  CLOSED_ID, doneList, doneViewOf, hiddenMarks, listedConversations, rowFacts, type AgentGroupRow, type AgentPaneRow, type ChannelMarksInput, type ClosedRow, type ConvRow, type EffortRow,
   type FavoriteRow, type HiddenMarks, type RegencyModel, type Target, type TreeDeskRow, type TreePaneRow, type WaitingItem,
 } from '../model.ts'
 import { STATUS_LABEL, type Summary } from '../../efforts/rules.ts'
@@ -53,7 +53,14 @@ export interface ColumnsContext {
   clickedEffort?: string | undefined
   /** The host opens an effort's tab: each effort's line has its button. */
   canOpenEffort?: boolean
+  /** A done list's view (doneViewOf's `blocks`): 0 the 5 latest, 1 and up "Ver todos". Absent: the 5 latest. */
+  doneBlocks?(key: DoneKey): number
+  /** Epoch ms the done lists of "Canais" are cut at (absent: now). */
+  now?: number
 }
+
+/** The done lists that open in place: "Concluído" of "Frentes" and the two done groups of "Canais". */
+export type DoneKey = 'efforts' | 'effort-done' | 'closed'
 
 /** What the tree is drawn by: the view, and whether a filter or a search narrows it (for the empty state). */
 export interface TreeContext extends ColumnsContext {
@@ -374,7 +381,7 @@ function waitRow(item: WaitingItem, ctx: ColumnsContext, paneIcon: (id: string) 
  * An effort's line, the same in "Frentes" and in "Favoritos" (which adds the status, `status`): the row carries
  * `data-target="effort:<id>"` (pane.ts has its gestures); the buttons open the effort's tab and put the star on its channel.
  */
-function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElement {
+function effortLine(e: EffortRow, ctx: ColumnsContext, status = false, reopen = false): HTMLElement {
   const marks = e.marks ? marksOf(e.marks) : []
   const label = STATUS_LABEL[e.status]
   const r = row('rg-ef', e.target, [
@@ -410,7 +417,7 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElem
   const star = e.channel === undefined
     ? undefined
     : starOf(e.starred === true, { put: `Pôr ${e.title} nos favoritos`, take: `Tirar ${e.title} dos favoritos` }, ctx)
-  return line(r, e.channel, [tab, star])
+  return line(r, e.channel, [reopen && ctx.canOpenEffort ? reopenButton(e.target.id, e.title) : undefined, tab, star])
 }
 
 const favoriteMarks = (f: FavoriteRow): { marks?: ChannelMarksInput } => f.effort ?? f.conv
@@ -479,19 +486,62 @@ export function paintEfforts(host: HTMLElement, model: RegencyModel, ctx: Column
       dot.setAttribute('aria-hidden', 'true')
       gt.append(glyph(g.collapsed ? 'caret-right' : 'caret-down', g.collapsed ? 'Mostrar' : 'Recolher'), dot, el('span', '', g.label), el('span', 'rg-ef-n', String(g.count)))
       if (g.collapsed) gt.append(...hiddenBox(hiddenMarksOf(g.marks)))
-      if (g.status === 'done') gt.title = 'Os concluídos hoje'
       out.push(gt)
-      for (const e of g.rows) out.push(effortLine(e, ctx))
+      if (g.status === 'done' && !g.collapsed) out.push(...doneLines('efforts', g.rows, g.recent ?? g.rows.length, ctx, (e, open) => effortLine(e, ctx, false, open)))
+      else for (const e of g.rows) out.push(effortLine(e, ctx))
     }
   }
   host.replaceChildren(...out)
 }
 
+function doneButton(action: string, text: string): HTMLButtonElement {
+  const b = el('button', 'rg-tg rg-done-more', text)
+  b.type = 'button'
+  b.dataset.action = action
+  return b
+}
+
+function doneSep(text: string, n: number): HTMLElement {
+  const s = el('div', 'rg-done-sep')
+  s.append(el('span', '', text), el('span', 'rg-cg-n', String(n)))
+  return s
+}
+
+/** "Reabrir" on the line of a done effort, beside its row. */
+function reopenButton(effortId: string, title: string): HTMLButtonElement {
+  const b = el('button', 'rg-re', 'Reabrir')
+  b.type = 'button'
+  b.dataset.part = 'reopen'
+  b.dataset.action = `done-reopen:${effortId}`
+  b.setAttribute('aria-label', `Reabrir ${title}`)
+  return b
+}
+
+/**
+ * A done list, its rows newest first: the 5 latest and "Ver todos (N)"; opened in place, "Mostrar só 5", the last 7 days and
+ * the archive in blocks. `draw` makes a row's line; `open` says the list is opened (the lines then offer "Reabrir").
+ */
+function doneLines<T>(key: DoneKey, rows: readonly T[], recent: number, ctx: ColumnsContext, draw: (row: T, open: boolean) => HTMLElement): HTMLElement[] {
+  const blocks = ctx.doneBlocks?.(key) ?? 0
+  const v = doneViewOf(rows.length, recent, blocks)
+  const open = blocks > 0
+  const out: HTMLElement[] = []
+  if (open) out.push(doneButton(`done-less:${key}`, 'Mostrar só 5'))
+  if (recent === 0 && rows.length > 0) out.push(el('p', 'rg-empty', 'Nada nos últimos 7 dias'))
+  else if (open) out.push(doneSep('Últimos 7 dias', recent))
+  out.push(...rows.slice(0, v.recent).map(r => draw(r, open)))
+  if (v.archive > 0) out.push(doneSep('Arquivo', rows.length - recent), ...rows.slice(recent, recent + v.archive).map(r => draw(r, open)))
+  if (v.older > 0) out.push(doneButton(`done-older:${key}`, `Ver mais antigos (${v.older})`))
+  if (v.all) out.push(doneButton(`done-all:${key}`, `Ver todos (${rows.length})`))
+  return out
+}
+
 /** A channel's line in `group` (one of "Canais", or "Favoritos"). */
-function convLine(c: ConvRow, group: GroupId, ctx: ColumnsContext): HTMLElement {
+function convLine(c: ConvRow, group: GroupId, ctx: ColumnsContext, reopen = false): HTMLElement {
   const r = convRow(c, ctx)
   r.dataset.group = group
-  return line(r, c.target.id, [starOf(c.starred === true, { put: STAR_TEXT.putNamed(c.name), take: STAR_TEXT.takeNamed(c.name) }, ctx)])
+  const re = reopen && ctx.canOpenEffort && c.effort?.status === 'done' ? reopenButton(c.effort.id, c.name) : undefined
+  return line(r, c.target.id, [re, starOf(c.starred === true, { put: STAR_TEXT.putNamed(c.name), take: STAR_TEXT.takeNamed(c.name) }, ctx)])
 }
 
 function convRow(c: ConvRow, ctx: ColumnsContext): HTMLElement {
@@ -534,7 +584,11 @@ export function paintConversations(host: HTMLElement, model: RegencyModel, ctx: 
   for (const g of groupRows([...open, ...closed], rowFacts)) {
     const folded = ctx.groupClosed(g.id)
     out.push(groupHead(g, folded))
-    if (!folded) for (const c of g.rows) out.push(convLine(c, g.id, ctx))
+    if (folded) continue
+    if (g.id === 'effort-done' || g.id === 'closed') {
+      const done = doneList(g.rows, c => c.doneAt, ctx.now ?? Date.now())
+      out.push(...doneLines(g.id, done.rows, done.recent, ctx, (c, open) => convLine(c, g.id, ctx, open)))
+    } else for (const c of g.rows) out.push(convLine(c, g.id, ctx))
   }
   host.replaceChildren(...out)
 }

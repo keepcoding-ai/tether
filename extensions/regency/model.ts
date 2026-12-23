@@ -7,7 +7,8 @@ import type { DeskTree } from '../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { compareFacts, convFacts, groupOf, type GroupFacts, type GroupId } from '../channels/renderer/channel-groups.ts'
 import { paneStateOf, type PaneMark, type PaneState } from '../../app/shared/pane-state.ts'
-import { STATUSES, STATUS_LABEL, type Status } from '../efforts/rules.ts'
+import { effortDoneAt, STATUSES, STATUS_LABEL, type Status } from '../efforts/rules.ts'
+import { DONE_SHOWN_MAX, splitDone, type DoneAt } from '../done-rules.ts'
 
 export type TargetKind = 'desk' | 'pane' | 'channel' | 'agent' | 'session' | 'effort'
 export interface Target { kind: TargetKind; id: string }
@@ -64,6 +65,8 @@ export interface RegencyInput {
   /** The owner boards, as plain data (by desk id and by pane id). */
   owners: { desk: Record<string, OwnerRef>; pane: Record<string, OwnerRef> }
   channels: ChannelSummary[]
+  /** Epoch ms the model is built at (absent: now): what is older than 7 days is archived. */
+  now?: number
   /** By channel id. A channel with no entry has no marks. */
   channelMarks: Record<string, ChannelMarksInput>
   agents: AgentRef[]
@@ -101,6 +104,8 @@ export interface EffortInput {
   channelSoon?: true
   /** ISO time of the last change. */
   updated: string
+  /** ISO time it was concluded (absent on one not done, or closed before the field existed). */
+  closedAt?: string
 }
 
 /** An open decision of an effort, asked of the person. */
@@ -121,7 +126,7 @@ export interface DecisionInput {
 export interface EffortsInput {
   efforts: EffortInput[]
   decisions: DecisionInput[]
-  /** Epoch ms of the person's local midnight today: "Concluído" shows the efforts done since then. */
+  /** Epoch ms of the person's local midnight today: a done effort's channel keeps its line in "Frentes" until then. */
   todayStart: number
   /**
    * The section's folds: `EFFORTS_FOLD` folds the whole section, a status folds its group. "Concluído" starts folded, so for it
@@ -181,10 +186,10 @@ export interface EffortRow {
 }
 
 /**
- * A status group of the section; "Concluído" holds only today's. `rows` is empty when folded; `count` and `marks` are always
- * of all its rows, folded or not.
+ * A status group of the section. `rows` is empty when folded; `count` and `marks` are always of all its rows, folded or not.
+ * In "Concluído" the rows go newest first and `recent` says how many of them (the first ones) are not archived.
  */
-export interface EffortGroup { status: Status; label: string; count: number; collapsed: boolean; rows: EffortRow[]; marks: HiddenMarks }
+export interface EffortGroup { status: Status; label: string; count: number; collapsed: boolean; rows: EffortRow[]; marks: HiddenMarks; recent?: number }
 
 /**
  * The "Efforts" section, without the efforts in "Favoritos": the count of the open ones (not done), the marks of all its
@@ -215,6 +220,37 @@ export interface ConvRow {
   elsewhere?: 'star' | 'effort'
   /** With efforts on: an open, starless channel of an effort that "Frentes" does not hold ("Efforts concluídos"). */
   effortDone?: true
+  /** When it was concluded (ISO): the channel's closing, else its done effort's date. */
+  doneAt?: string
+}
+
+/** A done list in its order (newest first): the first `recent` rows are of the last 7 days, the rest is the archive. */
+export function doneList<T>(items: readonly T[], doneAt: (item: T) => DoneAt, now: number): { rows: T[]; recent: number } {
+  const { shown, more, archived } = splitDone(items, now, doneAt)
+  return { rows: [...shown, ...more, ...archived], recent: shown.length + more.length }
+}
+
+/** The archive comes in blocks of this many. */
+export const ARCHIVE_BLOCK = 20
+
+export interface DoneView {
+  /** Rows of the last 7 days drawn (from the start of the list) and archived ones drawn (from the end of the recent). */
+  recent: number
+  archive: number
+  /** Archived rows not drawn yet ("Ver mais antigos"). */
+  older: number
+  /** "Ver todos (N)" stands: the list is folded to the short view and hides something. */
+  all: boolean
+}
+
+/** What a done list draws: `blocks` 0 is the short view (5 latest); 1 and up is "Ver todos" with that many archive blocks. */
+export function doneViewOf(total: number, recent: number, blocks: number): DoneView {
+  if (blocks <= 0) {
+    const short = Math.min(recent, DONE_SHOWN_MAX)
+    return { recent: short, archive: 0, older: 0, all: total > short }
+  }
+  const archive = Math.min(total - recent, blocks * ARCHIVE_BLOCK)
+  return { recent, archive, older: total - recent - archive, all: false }
 }
 
 export interface Identity { kind: string; name: string; emblem?: AgentRef['emblem'] }
@@ -502,7 +538,7 @@ function effortRow(input: RegencyInput, links: Links, e: EffortInput): EffortRow
   }
 }
 
-/** The "Efforts" section: the five status groups in order; "Concluído" only today's and folded unless opened. */
+/** The "Efforts" section: the five status groups in order; "Concluído" newest first and folded unless opened. */
 export function effortsOf(input: RegencyInput): EffortSection | undefined {
   const ef = input.efforts
   if (!ef) return undefined
@@ -513,11 +549,13 @@ export function effortsOf(input: RegencyInput): EffortSection | undefined {
     const ch = e.channel && links.effortOf.get(e.channel) === e ? links.channels.get(e.channel) : undefined
     return ch !== undefined && elsewhereOf(input, links, ch) === 'star'
   }
-  const here = ef.efforts.filter(e => inEfforts(ef, e) && !favorite(e)).map(e => effortRow(input, links, e))
+  const listed = ef.efforts.filter(e => !favorite(e))
+  const done = doneList(listed.filter(e => e.status === 'done'), effortDoneAt, input.now ?? Date.now())
+  const here = [...listed.filter(e => e.status !== 'done'), ...done.rows].map(e => effortRow(input, links, e))
   const groups: EffortGroup[] = STATUSES.map(status => {
     const all = here.filter(e => e.status === status)
     const folded = status === 'done' ? !folds.has(EFFORTS_DONE_OPEN) : folds.has(status)
-    return { status, label: STATUS_LABEL[status], count: all.length, collapsed: folded, rows: collapsed || folded ? [] : all, marks: hiddenMarks(all) }
+    return { status, label: STATUS_LABEL[status], count: all.length, collapsed: folded, rows: collapsed || folded ? [] : all, marks: hiddenMarks(all), ...(status === 'done' ? { recent: done.recent } : {}) }
   })
   return { open: here.filter(e => e.status !== 'done').length, collapsed, groups, marks: hiddenMarks(here) }
 }
@@ -570,6 +608,8 @@ export function conversationsOf(input: RegencyInput): { open: ConvRow[]; closed:
       ...(elsewhere ? { elsewhere } : {}),
       ...(input.efforts && linked && !elsewhere && !ch.closed && ch.desk === undefined ? { effortDone: true as const } : {}),
     }
+    const doneAt = ch.closed ? ch.closed.at : row.effortDone && e ? effortDoneAt(e) : undefined
+    if (doneAt !== undefined) row.doneAt = doneAt
     ;(ch.closed ? closed : open).push(row)
   }
   return { open, closed }

@@ -32,7 +32,7 @@ import {
 import { systemSummary } from '../system-rules.ts'
 import { paintSummary } from './summary-view.ts'
 import {
-  el, glyph, paintConversations, paintEfforts, paintFaces, paintFavorites, paintTree, paintWaiting, targetOf, type ColumnsContext,
+  el, glyph, paintConversations, paintEfforts, paintFaces, paintFavorites, paintTree, paintWaiting, targetOf, type ColumnsContext, type DoneKey,
 } from './columns.ts'
 import { entersPane, flatRows, paneRowKey, treeKeyStep, type FlatRow } from './tree-keys.ts'
 import { AnswerDrafts, CenterSeats, RegencyDraft, type AnswerField } from './regency-work.ts'
@@ -56,6 +56,8 @@ export interface RegencyEffortActs {
   /** Both settle once the house answered; false = refused, and the host says why. */
   answer(effortId: string, decisionId: string, a: { choice?: number; answer?: string; rev?: number }): Promise<boolean>
   accept(effortId: string): Promise<boolean>
+  /** "Reabrir" of a done effort: it goes back to "Andando", its channel reopened when closed. */
+  reopen(effortId: string): Promise<boolean>
 }
 
 /**
@@ -333,6 +335,8 @@ export class RegencyPane implements PaneWork {
   /** The groups of "Canais" folded or opened, here or on another screen. */
   private groupSub: { dispose(): void } | undefined
   /** "N guias paradas" open (a moment's look: not kept). */
+  /** The done lists opened by "Ver todos": archive blocks drawn. Not kept: each opening starts at the 5 latest. */
+  private readonly doneBlocks = new Map<DoneKey, number>()
   private stalledOpen = false
   /** The "Efforts" section, between "Esperam você" and "Canais" (hidden with efforts off). */
   private readonly efHost = el('div', 'rg-efforts')
@@ -916,7 +920,7 @@ export class RegencyPane implements PaneWork {
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
-    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${GROUP_IDS.filter(g => ctx.groupClosed(g)).join()}|${ctx.canStar}|${ctx.canOpenEffort}|${ctx.clickedEffort ?? ''}|${ctx.convsOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
+    const sig = `${modelSignature(model)}|${this.state.channelId ?? ''}|${GROUP_IDS.filter(g => ctx.groupClosed(g)).join()}|${ctx.canStar}|${ctx.canOpenEffort}|${ctx.clickedEffort ?? ''}|${[...this.doneBlocks].join()}|${ctx.convsOpen}|${this.stalledOpen}|${ctx.waitingFolded}|${ctx.channelsFolded}|${ctx.loading}|${view}|${minute}|${this.host.afarKey?.() ?? ''}`
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
@@ -1658,6 +1662,7 @@ export class RegencyPane implements PaneWork {
       canStar: this.host.star !== undefined,
       canOpenEffort: this.host.efforts !== undefined,
       clickedEffort: this.clicks.waiting,
+      doneBlocks: key => this.doneBlocks.get(key) ?? 0,
     }
   }
 
@@ -2086,6 +2091,25 @@ export class RegencyPane implements PaneWork {
 
   private act(action: string): void {
     if (action === 'stalled-fold') { this.stalledOpen = !this.stalledOpen; this.signature = ''; this.paint(); return }
+    if (action.startsWith('done-reopen:')) {
+      const id = action.slice('done-reopen:'.length)
+      const acts = this.host.efforts
+      if (acts) void this.work.run('reopen', 'frente sendo reaberta', () => acts.reopen(id)).catch(e => { console.error('regência: reabrir', e) })
+      return
+    }
+    const done = /^done-(all|older|less):(efforts|effort-done|closed)$/.exec(action)
+    if (done) {
+      const key = done[2] as DoneKey
+      if (done[1] === 'less') this.doneBlocks.delete(key)
+      else this.doneBlocks.set(key, (this.doneBlocks.get(key) ?? 0) + 1)
+      this.signature = ''
+      this.paint()
+      // The pressed button may be gone with the repaint: the keyboard goes to the list's own fold or link.
+      const next = done[1] === 'less' ? `done-all:${key}` : done[1] === 'all' ? `done-less:${key}` : action
+      const host = key === 'efforts' ? this.efHost : this.convHost
+      ;(host.querySelector<HTMLElement>(`[data-action="${next}"]`) ?? host.querySelector<HTMLElement>(`[data-action="done-less:${key}"]`))?.focus({ preventScroll: true })
+      return
+    }
     if (action.startsWith('efforts-fold:')) {
       this.setLayout(toggleEffortFold(this.state, action.slice('efforts-fold:'.length)))
       this.signature = ''
