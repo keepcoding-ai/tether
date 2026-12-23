@@ -1,6 +1,6 @@
 // The attachment row at a narrow width (extensions/issues/renderer/issues.css). The fake DOM has no layout, so the order in which the row
-// gives way is proved from the rules: the name keeps a readable part with "…", the mark shrinks then hides, then the time hides, and the
-// avatar and the row's buttons never shrink. Keyed to the section's width (container `attach`), not the window's.
+// gives way is proved from the rules: the name keeps a readable part, the mark shrinks; under 340px the name wraps and the mark goes to a
+// line below it; then the time hides, and the avatar and the row's buttons never shrink. Keyed to the section's width (container `attach`), not the window's.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -48,11 +48,24 @@ describe('attachment row on a narrow section', () => {
     assert.equal(decl(m, 'overflow'), 'hidden')
   })
 
-  test('the mark goes first, then the time, both by the section width', () => {
-    const mark = hiddenBelow('.is-at-m')
+  const wrapAt = /@container attach \(max-width: (\d+)px\) \{\r?\n  \.is-at \{([\s\S]*?)\r?\n\}/.exec(css)!
+
+  test('under the first width the name wraps and the mark goes below it; the time goes only later', () => {
+    const [, width, body] = wrapAt
     const time = hiddenBelow('.is-at-t')
-    assert.ok(time < mark, 'the time stays longer than the mark')
+    assert.ok(time < Number(width), 'the time stays when the mark goes down')
+    assert.match(body!, /flex-wrap: wrap/)
+    assert.match(body!, /\.is-pane \.is-at-n \{[^}]*white-space: normal; overflow-wrap: anywhere;/)
+    assert.match(body!, /\.is-at-m \{ order: 1; flex: 0 0 100%;/)
+    assert.doesNotMatch(body!, /display: none/)
     assert.ok(time > 280, 'at 280 px the time is hidden')
+  })
+
+  test('the name is in the text colour, underlined only on hover', () => {
+    const n = rule('.is-pane .is-at-n')
+    assert.equal(decl(n, 'color'), 'var(--fg)')
+    assert.equal(decl(n, 'text-decoration'), undefined)
+    assert.equal(decl(rule('.is-pane .is-at-n:hover'), 'text-decoration'), 'underline')
   })
 
   test('the avatar block and the row buttons never shrink', () => {
@@ -79,7 +92,7 @@ describe('attachment row on a narrow section', () => {
     const strip = hiddenBelow('.is-at > .is-ia')
     const who = hiddenBelow('.is-at > .is-at-by')
     const time = hiddenBelow('.is-at-t')
-    assert.ok(who < strip && strip < time, 'order: mark, time, strip, avatar')
+    assert.ok(who < strip && strip < time, 'order: time, strip, avatar')
     // widths read from the rules: strip = block sign 22 + talk 22 + caret 14 + link 22
     assert.match(css, /\.is-pane \.is-ia > button \{[^}]*width: 22px/)
     assert.match(css, /\.is-pane \.is-ia > \.is-ot \{ width: 14px/)

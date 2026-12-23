@@ -589,14 +589,23 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* The block sign is the strip's first button (22 wide); a row without a block keeps its slot empty, so every row's time ends in the same column. */
 .is-at:not(.has-blk) > .is-ia { padding-left: 22px; }
 .is-at > svg.is-at-i { color: var(--fg-dim); }
-.is-pane .is-at-n { flex: 0 1 auto; min-width: 8ch; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.is-pane .is-at-n { flex: 0 1 auto; min-width: 8ch; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.is-pane .is-at-n:hover { text-decoration: underline; }
 .is-at-m { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
 .is-at-by { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; font-size: 12px; color: var(--fg-dim); }
 :is(.is-at-by, .is-fo-d) .aid-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .is-at-t { min-width: 37px; text-align: right; font-variant-numeric: tabular-nums; }
-/* A narrow row gives way in this order: the mark shrinks (its own "…", flex-shrink 4 against the name's 1) and goes, then the time goes;
-   the name keeps 8ch and its "…", the avatar and the row's own buttons (flex: none) stay. Keyed to the section's width, not the window's. */
-@container attach (max-width: 339px) { .is-at-m { display: none; } }
+/* A narrow row gives way in this order: the mark shrinks (its own "…", flex-shrink 4 against the name's 1); under 340px the name wraps
+   instead of the "…" and the mark goes to a line below it (indented past the icon); then the time goes. The name keeps 8ch, the avatar and
+   the row's own buttons (flex: none) stay at the top. Keyed to the section's width, not the window's. */
+@container attach (max-width: 339px) {
+  .is-at { flex-wrap: wrap; row-gap: 0; align-items: flex-start; }
+  .is-at > svg.is-at-i { margin-top: 4px; }
+  .is-at > .is-ring { margin-top: 7px; }
+  .is-at > .is-at-by { min-height: 22px; }
+  .is-pane .is-at-n { flex: 1 1 0; padding: 2px 0; line-height: 18px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .is-at-m { order: 1; flex: 0 0 100%; box-sizing: border-box; padding-left: 22px; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+}
 @container attach (max-width: 299px) { .is-at-t { display: none; } }
 /* Fixed widths: icon 14, gaps 8, name 8ch (~58), padding 18, avatar 22, strip up to 80 (block sign 22 + talk 22 + caret 14 + link 22; they stay in the row's menu).
    Icon + name = 98; + avatar = 128; + strip = 216. Below 220 the strip goes, below 140 the avatar; the icon and the name never. display:none also drops the pins from the Tab order. */
