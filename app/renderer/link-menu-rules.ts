@@ -3,7 +3,7 @@
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
 import { boardUrl, channelUrl, issueUrl, parseTetherUrl, tabUrl, workflowUrl } from '../shared/tether-url.ts'
-import { PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
+import { normalizePlainClick } from '../shared/link-settings.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
 /**
@@ -143,7 +143,7 @@ export function browserPlacement(action: LinkMenuAction): { side: boolean; here:
 export function plainClickAction(rows: readonly LinkMenuLine[], saved: unknown): LinkMenuAction {
   const wanted = normalizePlainClick(saved)
   const offered = rows.some(l => typeof l === 'object' && 'action' in l && l.star !== undefined && l.action === wanted)
-  return offered ? wanted : PLAIN_CLICK_DEFAULT
+  return offered ? wanted as LinkMenuAction : 'follow'
 }
 
 const starOf = (long: string): { star: { on: boolean; long: string } } => ({ star: { on: false, long } })

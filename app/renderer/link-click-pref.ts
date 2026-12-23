@@ -18,6 +18,9 @@ export interface PlainClickPref {
   dispose(): void
 }
 
+/** A row of the menu as her choice; the default (the quick view) is no row. */
+const star = (choice: PlainClickChoice): PlainClickChoice | undefined => (choice === PLAIN_CLICK_DEFAULT ? undefined : choice)
+
 export function createPlainClickPref(api: Api): PlainClickPref {
   let value: PlainClickChoice = PLAIN_CLICK_DEFAULT
   let chosen: PlainClickChoice | undefined
@@ -25,7 +28,7 @@ export function createPlainClickPref(api: Api): PlainClickPref {
     try {
       const entry = (await api.settingsList()).entries.find(e => e.key === PLAIN_CLICK_KEY)
       value = normalizePlainClick(entry?.value)
-      chosen = entry?.configured && entry.value === value ? value : undefined
+      chosen = entry?.configured && entry.value === value ? star(value) : undefined
     } catch { /* unreadable: keeps the last */ }
   }
   const off = api.onSettingsChanged(keys => { if (keys.some(k => k === PLAIN_CLICK_KEY || k === 'links')) void refresh() })
@@ -33,7 +36,7 @@ export function createPlainClickPref(api: Api): PlainClickPref {
   return {
     get: () => value,
     chosen: () => chosen,
-    set: choice => { value = chosen = choice; void api.settingsSet(PLAIN_CLICK_KEY, choice) },
+    set: choice => { value = choice; chosen = star(choice); void api.settingsSet(PLAIN_CLICK_KEY, choice) },
     refresh,
     dispose: off,
   }
