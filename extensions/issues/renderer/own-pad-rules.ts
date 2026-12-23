@@ -1,5 +1,5 @@
 // The pure rule of the two own pads ("Issue da guia", "Issue da mesa"): which issue a view shows, what the person's pick keeps per view
-// (it goes in layout.json) and the label after the pad's title. No DOM, no ui, no zod: the caller hands in the summaries and the facts.
+// (it goes in layout.json). No DOM, no ui, no zod: the caller hands in the summaries and the facts.
 import type { Summary } from '../schema.ts'
 import { issueTitled, OWN_PAD } from '../words.ts'
 
@@ -84,8 +84,8 @@ export interface PutRow { id: string; icon: string; label: string; run(): void; 
  * the pad exists and why it does not answer now.
  */
 export function putRows(can: (kind: 'panel' | 'desk') => boolean, put: (kind: 'panel' | 'desk') => void): PutRow {
-  const child = (kind: 'panel' | 'desk', id: string, label: string): PutRow => ({ id, icon: 'flag', label, run: () => { put(kind) }, ...(can(kind) ? {} : { disabled: true }) })
-  return { id: PUT_ROW.menu, icon: 'flag', label: OWN_PAD.putIn, run: () => {}, children: [child('panel', PUT_ROW.tab, OWN_PAD.putTab), child('desk', PUT_ROW.desk, OWN_PAD.putDesk)] }
+  const child = (kind: 'panel' | 'desk', id: string, label: string): PutRow => ({ id, icon: 'clipboard-text', label, run: () => { put(kind) }, ...(can(kind) ? {} : { disabled: true }) })
+  return { id: PUT_ROW.menu, icon: 'clipboard-text', label: OWN_PAD.putIn, run: () => {}, children: [child('panel', PUT_ROW.tab, OWN_PAD.putTab), child('desk', PUT_ROW.desk, OWN_PAD.putDesk)] }
 }
 
 type PickIssue = PadIssue & Pick<Summary, 'title' | 'ownerName'>
@@ -96,6 +96,3 @@ export function ownPickItems(issues: readonly PickIssue[], hueOf: (slot: string)
     .sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || b.number - a.number)
     .map((s) => ({ value: s.id, label: issueTitled(s), letter: (s.ownerName ?? '').trim().charAt(0).toUpperCase() || '?', hue: s.owner ? hueOf(s.owner) : 0, icon: 'flag' }))
 }
-
-/** The text after the pad's title: the panel's agent name, or the desk's name. */
-export const padLabel = (name: string | undefined): string => name?.trim() ?? ''

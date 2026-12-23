@@ -59,8 +59,8 @@ export const manifest: ExtensionManifest = {
     // Below the Processos' pad (order 30) on the left bar.
     pads: [
       { id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 40 },
-      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'tabs', defaultSide: 'left', scope: 'panel' },
-      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'cards', defaultSide: 'right', scope: 'desk' },
+      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'clipboard-text', defaultSide: 'left', scope: 'panel' },
+      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk' },
     ],
   },
 }
