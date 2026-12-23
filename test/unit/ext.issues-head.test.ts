@@ -2,6 +2,7 @@
 // what stays the same element, what a press does and what is remembered. Widths, colors and the animation are proven in the app.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { PropBar, type PropBarHost } from '../../extensions/issues/renderer/prop-bar.ts'
 import { IssuePane } from '../../extensions/issues/renderer/issue-pane.ts'
@@ -110,6 +111,40 @@ describe('the properties', () => {
     assert.equal(table.nodes.length, 0)
     assert.equal(table.hidden, true)
     assert.deepEqual(calls, ['open', 'folded'])
+  })
+
+  test('narrow, the owner is never the one dropped: it stays, its name gives way, and the rest is counted', () => {
+    const live = globalThis as { ResizeObserver?: unknown }
+    const had = live.ResizeObserver
+    let resize = (_width: number): void => {}
+    live.ResizeObserver = class {
+      constructor(cb: (e: unknown[]) => void) { resize = (width) => { cb([{ contentRect: { width } }]) } }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    try {
+      const { bar, el } = rig()
+      const s = full()
+      s.issue.owner = 'r1'
+      bar.set(summary(s), undefined)
+      const cells = el.querySelectorAll('.is-pv')
+      assert.deepEqual(cells.map((c) => c.dataset.pr), ['state', 'owner', 'to', 'channel'])
+      cells.forEach((c, i) => { Object.assign(c, { offsetWidth: [90, 160, 60, 90][i] }) })
+      resize(230)
+      assert.deepEqual(cells.map((c) => c.hidden), [false, false, true, true])
+      assert.equal(one(el, '.is-pb-more').textContent, '+2')
+      assert.equal(one(el, '.is-pv-all').classList.contains('keeps'), true)
+      resize(900)
+      assert.deepEqual(cells.map((c) => c.hidden), [false, false, false, false])
+      assert.equal(one(el, '.is-pv-all').classList.contains('keeps'), false)
+    } finally { live.ResizeObserver = had }
+  })
+
+  test('the CSS: the kept owner shrinks, its name with an ellipsis and at least 6ch', () => {
+    const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+    assert.match(css, /^\.is-pv-all\.keeps > \.is-pv\[data-pr="owner"\] \{ flex: 0 1 auto; min-width: calc\(6ch \+ 24px\); \}/m)
+    assert.match(css, /^\.is-pv-all\.keeps > \.is-pv\[data-pr="owner"\] :is\(\.aid-view, \.aid-name\) \{ flex: 0 1 auto; min-width: 0; \}/m)
   })
 
   test('each live value does its own act, and none of them folds the bar', () => {

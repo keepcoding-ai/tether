@@ -76,6 +76,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pv-all { display: flex; align-items: center; flex: 0 1 auto; gap: 13px; min-width: 0; margin: -2px; padding: 2px; overflow: hidden; }
 .is-pv { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--fg); white-space: nowrap; cursor: default; }
 .is-pv-all.solo > .is-pv:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+/* Narrow, the state and the owner stay: the owner's name gives way with its "…", down to about 6ch (24px: its mark and the gap). */
+.is-pv-all.keeps > .is-pv[data-pr="owner"] { flex: 0 1 auto; min-width: calc(6ch + 24px); }
+.is-pv-all.keeps > .is-pv[data-pr="owner"] :is(.aid-view, .aid-name) { flex: 0 1 auto; min-width: 0; }
 .is-pv svg.is-pv-arrow { width: 12px; height: 12px; color: var(--fg-dim); }
 .is-pane .is-pv-b { display: inline-flex; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
 .is-pv-b:hover { text-decoration: underline; }

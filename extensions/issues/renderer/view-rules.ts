@@ -208,14 +208,15 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
 
 /**
  * How many of the folded bar's values fit, whole, in `room` px: they leave from the last to the first, and while any is left out the
- * "+N" (`more` px wide) takes its place at the end. The first value always stays (it is the one that may be cut). `gap` is the bar's.
+ * "+N" (`more` px wide) takes its place at the end. The first `keep` values always stay (the last of them is the one that may be cut).
+ * `gap` is the bar's.
  */
-export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number): number {
+export function valuesThatFit(widths: readonly number[], room: number, gap: number, more: number, keep = 1): number {
   const total = (n: number): number => widths.slice(0, n).reduce((a, w) => a + w, 0) + Math.max(0, n - 1) * gap
   if (total(widths.length) <= room) return widths.length
   let n = widths.length - 1
-  while (n > 1 && total(n) + gap + more > room) n--
-  return Math.max(1, n)
+  while (n > keep && total(n) + gap + more > room) n--
+  return Math.min(widths.length, Math.max(keep, n))
 }
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']

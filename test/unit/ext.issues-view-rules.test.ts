@@ -515,6 +515,14 @@ describe('propsOf and the words', () => {
     assert.equal(valuesThatFit(w, 10, 13, 20), 1)
   })
 
+  test('valuesThatFit: the first `keep` values stay whatever the room (the state and the owner)', () => {
+    const w = [90, 160, 60, 90]
+    assert.equal(valuesThatFit(w, 340, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w, 150, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w.slice(0, 2), 150, 13, 20, 2), 2)
+    assert.equal(valuesThatFit(w, 999, 13, 20, 2), 4)
+  })
+
   test('the stage words are Portuguese (words.ts)', () => {
     assert.deepEqual(STAGE_NAME, { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
   })
