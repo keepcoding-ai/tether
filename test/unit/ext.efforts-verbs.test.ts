@@ -94,6 +94,7 @@ describe('efforts verbs and requests (M1 T2)', () => {
   after(async () => {
     ch?.dispose()
     await door.delivery.flush().catch(() => {})
+    await door.slotKeys.flush()
     own.dispose()
     door.delivery.dispose()
     rec?.close()
@@ -113,9 +114,9 @@ describe('efforts verbs and requests (M1 T2)', () => {
     assert.ok(entry, `verb ${name} registered`)
     return door.verbs.run(entry, { slotId: caller, state: doorApi.slots.get(caller)!, via: 'mcp', proven: true }, args)
   }
-  /** The CLI exit: the pipe's `verb` request (no slot key: the identity is not proven). */
-  const cli = async (caller: string, name: string, args: Record<string, unknown> = {}): Promise<VerbResult> =>
-    ((await rec.client.request({ t: 'verb', ns: 'efforts', name, slotId: caller, args })) as unknown as { verb: VerbResult }).verb
+  /** The CLI exit: the pipe's `verb` request, with the slot's key unless `key` is false (the identity is then not proven). */
+  const cli = async (caller: string, name: string, args: Record<string, unknown> = {}, key = true): Promise<VerbResult> =>
+    ((await rec.client.request({ t: 'verb', ns: 'efforts', name, slotId: caller, args, ...(key ? { key: door.slotKeys.issue(caller) } : {}) })) as unknown as { verb: VerbResult }).verb
   /** The person's request, from the app. */
   const ask = (name: string, args: Record<string, unknown>, client = 'app'): Promise<any> => handlers.get(name)!(args, { client })
   const okd = (r: VerbResult): Record<string, any> => { assert.equal(r.isError, undefined, r.text); return data(r) }
@@ -172,8 +173,9 @@ describe('efforts verbs and requests (M1 T2)', () => {
     const q = okd(await call(A, 'ask', { effort: room, question: 'Telha ou laje?', options: ['telha', 'laje'] }))
     assert.equal(q.decision.id, 'd1')
     okd(await call(A, 'note', { effort: id, text: 'o vizinho pediu cuidado com o muro' }))
-    const v = okd(await cli(B, 'read', { effort: room }))
-    assert.equal(v.proven, false, 'the CLI runs unproven and is marked')
+    const v = okd(await cli(B, 'read', { effort: room }, false))
+    assert.equal(v.proven, false, 'a read without the key runs and is marked')
+    assert.equal(codeOf(await cli(B, 'note', { effort: id, text: 'sem chave' }, false)), 'not-proven', 'a write without the key is refused')
     assert.equal(v.effort.status, 'doing')
     assert.equal(v.effort.now, 'medindo')
     assert.equal(v.channel.name, room)

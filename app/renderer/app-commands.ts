@@ -3,12 +3,11 @@
 // the tests name them); titles are what the palette and the menu show. Add an action here first: the palette,
 // the menu and the chord follow.
 import type { Command } from './commands.ts'
+import { CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_TITLE } from './drawer-convert-rules.ts'
 import { DRAWER_NUMBERS } from '../shared/drawer-settings.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { DIRECTIONS, DUPLICATE_LABEL, EMPTY_SUFFIX, NEW_EMPTY_DESK_LABEL, NEW_EMPTY_FRAME_LABEL, NEW_FRAME_LABEL, NEW_PANEL_LABEL, NEW_TAB_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import type { FontSizeCommand } from '../shared/font.ts'
-import type { ThemeSetting } from '../shared/theme.ts'
-import type { DimLevel } from '../shared/ui-settings.ts'
 import type { Level } from './shortcuts.ts'
 import { ALLOW_SUSPEND_LABEL, NO_SUSPEND_LABEL } from './suspend.ts'
 import type { PaletteMode } from './palette-rules.ts'
@@ -52,6 +51,8 @@ export interface CommandHost {
   /** "Guias hibernadas…": the same list as the tab strip's moon, for the current desk; picking one wakes it. */
   asleepMenu(): void
   toggleDetails(id: string): void
+  /** The keyboard to the pane's request, unfolding it. */
+  openRequest(id: string): void
   /** "Copiar link do painel": a tether:// link to the pane (app/shared/tether-url.ts). */
   copyLink(id: string): void
   copyFolder(id: string): void
@@ -76,22 +77,16 @@ export interface CommandHost {
   /** Opens or closes drawer `n` (1…4), the same toggle as its ⚡. */
   toggleDrawerNumber(n: number): void
   quickShell(): void
+  /** "Converter gaveta em mesa": asks the new desk's name, then everything in the active drawer becomes that desk. */
+  convertDrawer(): void
   /** Closes the peek card (peek.ts); the session it shows keeps running. */
   closePeek(): void
   /** "Espiar guia…": a picker of every tab (and of the live agents with no tab); the pick opens in the card. */
   pickPeek(): void
-  setTheme(setting: ThemeSetting): void
-  toggleDeskLine(): void
-  toggleTabBorder(): void
-  toggleDimUnfocused(): void
-  /** The × on the tabs: shown or hidden (ui.tabClose). */
-  toggleTabClose(): void
   /** The window's zoom (ui.zoom): one step up (1), one down (-1) or back to 100%. */
   zoom(step: 1 | -1 | 'reset'): void
   /** The size of the channels' text (ui.chatTextScale): one step up (1), one down (-1) or back to 100%. */
   chatTextScale(step: 1 | -1 | 'reset'): void
-  /** Picks the strength of the dim and turns the dim on. */
-  setDimLevel(level: DimLevel): void
   openTerminalTheme(): void
   fontSize(command: FontSizeCommand): void
   openProfiles(): void
@@ -113,7 +108,9 @@ export interface CommandHost {
   relaunchApp(): void
   toggleDevTools(): void
   toggleFullscreen(): void
-  showPalette(mode: PaletteMode, query?: string): void
+  showPalette(mode: PaletteMode): void
+  /** The value box of one setting (the same one a row of Ctrl+P opens). */
+  editSetting(key: string): void
   /** Ctrl+Shift+T: the last pane closed comes back (a slot resumes; a pane type says what else reopens). */
   reopenClosed(): void
   /** The tabs of the active group: next / previous (wrapping), the N-th, the last. */
@@ -195,6 +192,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.mark-unread', title: UNREAD_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === false, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.mark-read', title: READ_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === true, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.details', title: 'Mostrar ou ocultar a barra de status do painel', group: GROUP.pane, icon: 'rows', ...pane, run: withPane(id => host.toggleDetails(id)) },
+    { id: 'pane.request', title: 'Ir ao pedido da guia', group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.request === true, run: withPane(id => host.openRequest(id)) },
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },
@@ -226,6 +224,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'drawer.toggle', title: 'Abrir ou fechar a gaveta padrão', group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawer() },
     ...DRAWER_NUMBERS.map((n): Command => ({ id: `drawer.toggle.${n}`, title: `Gaveta ${n}: abrir/fechar`, group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawerNumber(n) })),
     { id: 'drawer.quick-terminal', title: 'Terminal rápido na gaveta', group: GROUP.drawer, icon: 'terminal-window', run: () => host.quickShell() },
+    { id: CONVERT_DRAWER_COMMAND, title: CONVERT_DRAWER_TITLE, group: GROUP.drawer, icon: 'cards', when: ctx => ctx.drawerFull === true, run: () => host.convertDrawer() },
     // ----- peek card -----
     // (There is no "Espiar o agente desta guia": the active pane is in view, and a peek at a tab in view only moves the keyboard to it.)
     // (The id stays "peek.pick": it was "Espiar agente…" and lists every tab now.)
@@ -237,24 +236,14 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pad.move-to-other-side', title: 'Mover prancheta para a outra barra', group: GROUP.sidebars, icon: 'arrows-left-right', when: ctx => !!ctx.pad, run: () => host.moveCurrentPad() },
     { id: 'pad.reset-location', title: 'Restaurar posição padrão da prancheta', group: GROUP.sidebars, icon: 'arrow-counter-clockwise', when: ctx => !!ctx.pad && !!ctx.padMoved, run: () => host.restoreCurrentPad() },
     // ----- look -----
-    { id: 'theme.light', title: 'Tema: Claro', group: GROUP.look, icon: 'sun', run: () => host.setTheme('light') },
-    { id: 'theme.auto', title: 'Tema: Automático', group: GROUP.look, icon: 'circle-half', run: () => host.setTheme('auto') },
-    { id: 'theme.dark', title: 'Tema: Escuro', group: GROUP.look, icon: 'moon', run: () => host.setTheme('dark') },
-    { id: 'theme.pick', title: 'Tema… (a paleta filtrada)', group: GROUP.look, icon: 'palette', run: () => host.showPalette('commands', 'Tema') },
-    { id: 'ui.desk-line', title: 'Ligar ou desligar a linha da cor da mesa', group: GROUP.look, icon: 'minus', run: () => host.toggleDeskLine() },
-    { id: 'ui.tab-border', title: 'Ligar ou desligar a borda na guia do painel com foco', group: GROUP.look, icon: 'folder-open', run: () => host.toggleTabBorder() },
-    { id: 'ui.dim-unfocused', title: 'Ligar ou desligar o esmaecer dos quadros sem foco', group: GROUP.look, icon: 'square-half', run: () => host.toggleDimUnfocused() },
-    { id: 'ui.tab-close', title: 'Ligar ou desligar o × das guias', group: GROUP.look, icon: 'x', run: () => host.toggleTabClose() },
-    { id: 'ui.dim-weak', title: 'Esmaecer: fraco', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('weak') },
-    { id: 'ui.dim-medium', title: 'Esmaecer: médio', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('medium') },
-    { id: 'ui.dim-strong', title: 'Esmaecer: forte', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('strong') },
+    { id: 'theme.pick', title: 'Tema…', group: GROUP.look, icon: 'palette', hideFromPalette: true, run: () => host.editSetting('theme') },
     { id: 'ui.zoom-in', title: 'Aumentar o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-plus', run: () => host.zoom(1) },
     { id: 'ui.zoom-out', title: 'Diminuir o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-minus', run: () => host.zoom(-1) },
     { id: 'ui.zoom-reset', title: 'Zoom da interface em 100%', group: GROUP.look, icon: 'magnifying-glass', run: () => host.zoom('reset') },
     { id: 'chat.text-bigger', title: 'Aumentar o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(1) },
     { id: 'chat.text-smaller', title: 'Diminuir o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(-1) },
     { id: 'chat.text-reset', title: 'Texto do chat em 100%', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale('reset') },
-    { id: 'terminal.theme', title: 'Tema do Tether…', group: GROUP.look, icon: 'palette', run: () => host.openTerminalTheme() },
+    { id: 'terminal.theme', title: 'Tema do Tether…', group: GROUP.look, icon: 'palette', hideFromPalette: true, run: () => host.openTerminalTheme() },
     { id: 'font.increase', title: 'Aumentar a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('increase') },
     { id: 'font.decrease', title: 'Diminuir a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('decrease') },
     { id: 'font.reset', title: 'Fonte do terminal no tamanho padrão', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('reset') },

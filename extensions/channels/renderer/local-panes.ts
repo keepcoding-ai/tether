@@ -3,16 +3,15 @@
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
 import { delayMsOf, SEND_DELAY_DEFAULT, SEND_DELAY_KEY } from './send-delay.ts'
 import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
-import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, PickItem, TetherUi } from '../../../app/renderer/ext-api.ts'
-import { hueOf } from '../../../app/renderer/agent-hue.ts'
-import { paneStateOf, type PaneState } from '../../../app/shared/pane-state.ts'
+import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { paneStateOf } from '../../../app/shared/pane-state.ts'
 import type { TargetState } from '../rules.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
-import { BROADCAST_TEXT, channelLabel, packTagId, sealKey, STATE_WORDS, targetPage, targetTags, WAVES, type BroadcastAgent, type Seal } from './broadcast-rules.ts'
+import { channelLabel, type BroadcastAgent } from './broadcast-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
@@ -36,7 +35,7 @@ export interface ChannelPanes {
   /** The channel pane's options (the chooser puts it in an empty pane's place). */
   optionsOf(channelId: string, name?: string): AddPanelOptions
   /** Opens the channel as a tab on a desk out of view, without switching desks or taking the keyboard; false when refused (desk unknown, or the channel already has a tab). */
-  openOn(channelId: string, deskId: string, name?: string): boolean
+  openOn(channelId: string, deskId: string, name?: string, front?: boolean): boolean
   /** "Abrir o canal da mesa X": born in X (here when X is gone) and the person goes there; an open channel is brought forward. */
   openAtDesk(channelId: string, deskId: string, name?: string): void
   snapshot(channelId: string): PaneSnapshot | undefined
@@ -59,7 +58,7 @@ export interface ChannelPanes {
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
 
-/** The broadcast's part of the host: the tree read once per call, the core's rich box and list. */
+/** The broadcast's part of the host: the tree read once per call. */
 function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
   const agents = (): BroadcastAgent[] => {
     const at = new Map<string, { desk: { id: string; name: string }; state: TargetState | undefined }>()
@@ -75,26 +74,9 @@ function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
       return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : {}), ...(state ? { state } : {}) }
     })
   }
-  const PANE_OF: Record<TargetState, PaneState> = { live: 'idle', suspended: 'suspended', asleep: 'asleep' }
-  const itemOf = (a: BroadcastAgent): PickItem<string> => {
-    const emblem = ui.panes.personEmblem(a.id)
-    return {
-      value: a.id, label: `${a.name} · ${a.kind}`, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
-      detail: a.desk ? BROADCAST_TEXT.desk(a.desk.name) : BROADCAST_TEXT.noDesk, ...(a.state ? { state: PANE_OF[a.state] } : {}), ...(emblem ? { emblem } : {}),
-    }
-  }
   return {
     agents,
-    pickTarget: o => {
-      const byId = new Map(o.agents.map(a => [a.id, a] as const))
-      return ui.pick.many<string>({
-        title: o.title, placeholder: BROADCAST_TEXT.boxPlaceholder, emptyText: BROADCAST_TEXT.boxEmpty, items: [],
-        confirmLabel: BROADCAST_TEXT.boxUse, confirmHint: BROADCAST_TEXT.boxUseHint,
-        tags: targetTags(o.agents, o.packs), ...(o.packOn !== undefined ? { tagsOn: [packTagId(o.packOn)] } : {}),
-        marked: o.marked.flatMap(id => { const a = byId.get(id); return a ? [itemOf(a)] : [] }),
-        page: q => { const r = targetPage(o.agents, o.packs, q); return Promise.resolve({ items: r.items.map(itemOf), ...(r.next !== undefined ? { next: r.next } : {}) }) },
-      })
-    },
+    onDidChange: listener => ui.desks.onDidChangeTree(listener),
   }
 }
 
@@ -210,9 +192,9 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     if (ui.panes.find(id)) { ui.panes.reveal(id); return }
     ui.panes.open(paneOptions(channelId, name))
   }
-  const openOn = (channelId: string, deskId: string, name?: string): boolean => {
+  const openOn = (channelId: string, deskId: string, name?: string, front?: boolean): boolean => {
     if (ui.panes.find(channelPaneId(channelId))) return false
-    return ui.panes.openOnDesk(paneOptions(channelId, name), deskId) !== undefined
+    return ui.panes.openOnDesk(paneOptions(channelId, name), deskId, front ? { front: true } : undefined) !== undefined
   }
 
   const openAtDesk = (channelId: string, deskId: string, name?: string): void => {

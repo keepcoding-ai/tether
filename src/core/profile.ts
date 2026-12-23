@@ -42,7 +42,19 @@ export interface Profile {
 }
 
 /** What a client sends to create or edit a profile: the id is optional (absent = new profile, derived from the name). */
-export type ProfileInput = Omit<Profile, 'id'> & { id?: string }
+export type ProfileInput = Omit<Profile, 'id'> & {
+  id?: string
+  /**
+   * Set by the sync: the profile comes from another machine and is kept even when its agent is not registered here (its
+   * extension is off, or it is derived in an agents.json that did not travel), as a read of the file keeps it. Never stored.
+   */
+  keepUnknownAgent?: boolean
+  /**
+   * Set by the sync, whose list already has unique names: another profile still holds this name only until the rest of the
+   * list is saved (names that swapped, a holder about to be removed). Never stored.
+   */
+  allowSameName?: boolean
+}
 
 export interface ProfilesFile {
   v: 1
@@ -267,7 +279,8 @@ export function validateProfile(p: ProfileInput): Validation {
   const warnings: string[] = []
   if (typeof p.name !== 'string' || !p.name.trim()) errors.push('o perfil precisa de um nome')
   // Saving consults the registry (reading profiles.json does not: a profile of an agent whose extension is off is kept).
-  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
+  // The sync keeps such a profile too (keepUnknownAgent).
+  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !p.keepUnknownAgent && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
   if (p.id !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id)) errors.push(`id inválido: ${JSON.stringify(p.id)}`)
   if (!isStringArray(p.args)) errors.push('args precisa ser uma lista de textos')
   else if (p.agent !== 'shell' && isProfileAgent(p.agent)) {
@@ -343,7 +356,7 @@ export function upsertProfile(profiles: Profile[], input: ProfileInput): { profi
   const id = input.id ?? uniqueId(input.name, profiles.map((p) => p.id))
   const name = input.name.trim().toLowerCase()
   const clash = profiles.find((p) => p.id !== id && p.name.trim().toLowerCase() === name)
-  if (clash) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
+  if (clash && !input.allowSameName) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
   const profile = normalize(input, id)
   const idx = profiles.findIndex((p) => p.id === id)
   const next = profiles.map((p) => {

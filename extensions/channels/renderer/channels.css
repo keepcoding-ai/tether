@@ -212,10 +212,11 @@
 /* The keys of a held speech's hint (Esc / Enter), drawn as keys. */
 .ch-say-hint kbd { font: 10.5px var(--ui); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-2); }
 /* The line under the box: the agent's settings (agent-controls.ts) at its left; hidden while the conversation has none. */
-.ch-say-foot { display: flex; align-items: center; min-width: 0; }
+/* The settings' card hangs from the foot, not from the pill: its width is bounded by the box's, however narrow the pane. */
+.ch-say-foot { position: relative; display: flex; align-items: center; min-width: 0; }
 .ch-say-foot[hidden], .ch-ctls[hidden] { display: none; }
 /* The pill: one discreet line that informs and does not bother; the card opens upward from it, at its left edge. */
-.ch-ctls { position: relative; display: inline-flex; min-width: 0; }
+.ch-ctls { display: inline-flex; min-width: 0; }
 .ch-ctl-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; min-width: 0; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--fg-dim); font: 11.5px var(--ui); white-space: nowrap; overflow: hidden; cursor: pointer; }
 .ch-ctl-pill:hover, .ch-ctl-pill.open { background: var(--bg-hover); border-color: var(--border); }
 .ch-ctl-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -226,28 +227,49 @@
 .ch-ctl-w.tone-strong { color: var(--ok); }
 .ch-ctl-w.tone-max { color: var(--err); }
 /* The card: the app's menu look. */
-.ch-ctl-card { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; width: 300px; max-width: calc(100vw - 32px); padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); box-shadow: var(--shadow); color: var(--fg); font: 12.5px var(--ui); }
+.ch-ctl-card { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; box-sizing: border-box; width: min(380px, 100%); max-height: 70vh; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); overflow: hidden; color: var(--fg); font: 13px/1.4 var(--ui); }
 .ch-ctl-card[hidden] { display: none; }
-.ch-ctl-h { padding: 6px 8px 3px; font-size: 11px; color: var(--fg-dim); }
-.ch-ctl-line { height: 1px; margin: 5px 4px; background: var(--border); }
-.ch-ctl-seg { display: flex; margin: 2px 8px 4px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.ch-ctl-opt { flex: 1; min-width: 0; padding: 3px 0; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--fg-dim); font: 11.5px var(--ui); text-align: center; white-space: nowrap; cursor: pointer; }
-.ch-ctl-opt:first-child { border-left: 0; }
-.ch-ctl-opt:hover:not(:disabled) { background: var(--bg-hover); }
-.ch-ctl-opt.on { background: var(--bg-3); color: var(--fg); font-weight: 600; }
-.ch-ctl-opt.on.tone-strong { color: var(--ok); }
-.ch-ctl-opt.on.tone-max { color: var(--err); }
-.ch-ctl-opt:focus-visible, .ch-ctl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ch-ctl-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--fg); font: 12.5px var(--ui); text-align: left; cursor: pointer; }
+/* The tabs: each says its name over the value that holds; the open one is joined to the list under it (same background). */
+.ch-ctl-tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 8px 8px 0; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.ch-ctl-tab { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-bottom: -1px; padding: 8px 10px 11px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--fg); font: 13px var(--ui); text-align: left; cursor: pointer; }
+.ch-ctl-tab:hover { background: var(--bg-3); }
+.ch-ctl-tab-name { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-ctl-tab-now { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-ctl-tab[aria-selected="true"] { border-color: var(--border); background: var(--bg); }
+.ch-ctl-tab[aria-selected="true"] .ch-ctl-tab-name { color: var(--accent); }
+.ch-ctl-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+.ch-ctl-tab:focus-visible, .ch-ctl-row:focus-visible, .ch-ctl-tog:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The panels share one cell: the card has the height of the tallest, whichever is seen. */
+.ch-ctl-panels { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.ch-ctl-panel { grid-area: 1 / 1; min-height: 0; overflow-y: auto; }
+.ch-ctl-panel.off { visibility: hidden; }
+.ch-ctl-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+.ch-ctl-row { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg); font: 13px/1.4 var(--ui); text-align: left; cursor: pointer; }
 .ch-ctl-row:hover:not(:disabled) { background: var(--bg-hover); }
-.ch-ctl-lab { flex: 1; min-width: 0; }
-.ch-ctl-k { width: 14px; text-align: right; }
-.ch-ctl-seg.busy, .ch-ctl-list.busy, .ch-ctl-tog.busy { opacity: .55; cursor: progress; }
-.ch-ctl-sw { position: relative; flex: none; width: 30px; height: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); }
-.ch-ctl-sw::after { content: ""; position: absolute; top: 1px; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); }
-.ch-ctl-sw.on { background: var(--warn); }
-.ch-ctl-sw.on::after { left: 15px; background: var(--bg); }
-.ch-ctl-err { padding: 4px 8px; font-size: 11.5px; color: var(--err); }
+.ch-ctl-row.on { background: var(--bg-3); }
+.ch-ctl-lead { flex: none; display: flex; align-items: center; color: var(--fg-dim); }
+.lead-icon .ch-ctl-lead { justify-content: center; width: 26px; }
+.ch-ctl-lead svg.ph { width: 16px; height: 16px; }
+.ch-ctl-row.tone-warn .ch-ctl-lead { color: var(--warn); }
+.lead-meter .ch-ctl-lead { gap: 4px; }
+.ch-ctl-dot { box-sizing: border-box; width: 9px; height: 9px; border: 1px solid var(--border); border-radius: 50%; background: var(--bg-hover); }
+.ch-ctl-dot.on { border-color: var(--fg-dim); background: var(--fg-dim); }
+.ch-ctl-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.ch-ctl-row .ch-ctl-lab { font-weight: 600; }
+.ch-ctl-row.tone-strong .ch-ctl-lab { color: var(--ok); }
+.ch-ctl-row.tone-max .ch-ctl-lab { color: var(--err); }
+.ch-ctl-desc { font-size: 12px; color: var(--fg-dim); }
+.ch-ctl-k { flex: none; width: 14px; text-align: right; font-size: 14px; color: var(--accent); }
+.ch-ctl-foot { flex: none; border-top: 1px solid var(--border); background: var(--bg-2); }
+.ch-ctl-tog { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 10px 14px; border: 0; background: transparent; color: var(--fg); font: 13px var(--ui); text-align: left; cursor: pointer; }
+.ch-ctl-tog-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ch-ctl-tog-name svg.ph { width: 16px; height: 16px; color: var(--warn); }
+.ch-ctl-list.busy, .ch-ctl-tog.busy { opacity: .55; cursor: progress; }
+.ch-ctl-sw { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-hover); }
+.ch-ctl-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-dim); }
+.ch-ctl-sw.on { background: color-mix(in srgb, var(--warn) 40%, var(--bg-hover)); }
+.ch-ctl-sw.on::after { left: 18px; background: var(--warn); }
+.ch-ctl-err { flex: none; padding: 6px 14px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--err); }
 .ch-send { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 12px var(--ui); cursor: pointer; }
 .ch-send:disabled { opacity: .55; cursor: default; }
 .ch-closed { padding: 8px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
@@ -619,7 +641,7 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-fcard-nm { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .ch-fcard-nm b { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-fcard-nm small { color: var(--fg-dim); font-size: 11px; }
-.ch-fcard.gone { opacity: .7; cursor: default; }
+.ch-fcard.gone { opacity: .7; }
 .ch-fcard.gone .ch-fcard-fi { color: var(--fg-dim); }
 .ch-fcard.gone:hover { background: var(--bg-2); }
 .ch-shot:focus-visible, .ch-fcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -774,25 +796,28 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd .ch-em svg.ph { width: 9px; height: 9px; }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
 
-/* "Fulano está pensando…": a strip laid over the foot of the messages, just above the box. It has no height in the layout (the chat never moves),
-   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. It stacks above the
-   speeches' stuck foot (.ch-mfoot, z 2: else the foot, opaque, hides it) and below the "ir ao fim" arrow (.ch-newbar, z 4). */
-.ch-thinking { position: absolute; z-index: 3; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
-.ch-thinking.on { opacity: 1; }
-.ch-thinking.on.near { opacity: 0; }
-.ch-thinking:not(.on) .ch-thinking-dots { animation: none; }
-.ch-thinking-dots { display: inline-block; animation: ch-think 1.4s ease-in-out infinite; }
+/* The strip of who is at work, between the conversation and the box. Its height is always there, empty or not, so nothing moves when an
+   agent starts or stops and nothing covers the last speech. One line only: the pane (fitThinking) takes the words off (.bare), then hides
+   the last chips behind "+N". While it measures (.measure) every chip has its natural width. */
+.ch-thinking { box-sizing: border-box; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 14px; overflow: hidden; font-size: 12px; color: var(--fg-dim); background: var(--frame-bg); }
+.ch-work { box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 24px; min-width: 0; max-width: 340px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-2); }
+.ch-work:has(> .ch-stop) { padding-right: 3px; }
+.ch-work[hidden], .ch-work-more[hidden], .ch-thinking.bare .ch-work-words { display: none; }
+.ch-thinking.measure > .ch-work { flex: none; }
+.ch-work-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ch-work-more { flex: none; padding: 0 4px; cursor: default; }
+.ch-thinking-dots { animation: ch-think 1.4s ease-in-out infinite; }
 @keyframes ch-think { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } .ch-thinking { transition: none; } }
-/* "■ Interromper" at the right of the line, only while someone is named there; the line holds while the mouse comes to it (only its words fade). */
-.ch-thinking.can { display: flex; align-items: center; }
-.ch-thinking.can > .ch-thinking-text, .ch-thinking.can > .ch-thinking-dots { transition: opacity .25s; }
-.ch-thinking.on.near.can { opacity: 1; background: none; }
-.ch-thinking.on.near.can > :not(.ch-interrupt) { opacity: 0; }
-.ch-interrupt { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; font: inherit; font-size: 11.5px; color: var(--err); background: transparent; border: 1px solid var(--err); border-radius: 6px; cursor: pointer; }
-.ch-thinking.on .ch-interrupt { pointer-events: auto; }
-.ch-interrupt:hover:not(:disabled), .ch-interrupt:focus-visible { background: var(--err); color: var(--frame-bg); }
-.ch-interrupt:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } }
+.ch-stop { box-sizing: border-box; flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--err); border-radius: 50%; background: transparent; color: var(--err); cursor: pointer; }
+.ch-stop svg.ph { width: 9px; height: 9px; }
+.ch-stop.all { width: 24px; height: 24px; margin-left: auto; border-radius: 7px; }
+.ch-stop.all svg.ph { width: 12px; height: 12px; }
+.ch-stop:hover:not(:disabled), .ch-stop:focus-visible { background: var(--err); color: var(--frame-bg); }
+.ch-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ch-stop:disabled { opacity: .5; cursor: default; }
+/* The strip already parts the conversation from the box: no line nor extra air between the two. */
+.ch-foot > .ch-composer-slot > .ch-say { border-top: 0; padding-top: 4px; }
 
 /* The app's box (composer `compact`): one line that grows with its text, a "+" (files) at the left, the emoji and a round send button at the right, "Enquete" in a bar below. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }
@@ -801,11 +826,19 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-say-to.with-pins { flex-wrap: nowrap; }
 .ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
-.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+/* No line: the box is its background, lighter while the focus is inside. The border stays, transparent, so its size is the same and forced colors can draw it. */
+.ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid transparent; border-radius: 14px; background: var(--bg-2); transition: background-color .12s; }
+.ch-say-in:focus-within { background: var(--bg-hover); }
+/* The clip's hover is the tone the box has while focused: one step further there. */
+.ch-say-in:focus-within > .ch-act:hover:not(:disabled) { background: var(--bg-hover-2); }
+@media (prefers-reduced-motion: reduce) { .ch-say-in { transition: none; } }
+@media (forced-colors: active) {
+  .ch-say-in { border-color: ButtonBorder; }
+  .ch-say-in:focus-within { border-color: Highlight; outline: 1px solid Highlight; }
+}
 .ch-say-in.cited { flex-wrap: wrap; }
 /* The card takes the first line whole, with the rest of it empty past the card's own width. */
 .ch-say-in > .ch-reply.cite { box-sizing: border-box; flex: 0 1 520px; margin: 2px max(2px, calc(100% - 522px)) 0 2px; }
-.ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say.mn.off .ch-say-in { opacity: .6; }
 .ch-say.mn .ch-field { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 200px; overflow-y: hidden; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; line-height: 20px; }
 .ch-say.mn .ch-field:focus-visible { outline: none; }
@@ -819,9 +852,11 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-send.round:disabled { opacity: 1; background: var(--bg-3); color: var(--fg-dim); }
 
 /* The member's action bar (the app's, on the member surface; member-bars.ts) sits at the end of the row. Its place is what the pins ask
-   for (--bar-w, never what the bar shows), up to a share of the row: past it the bar folds and the "⋯" stays. The place is there before the
-   bar is (a row out of view has none), so nothing moves when it comes. */
-.ch-mbar { flex: none; display: flex; justify-content: flex-end; width: var(--bar-w, 78px); max-width: 45%; min-width: 26px; height: 24px; margin-left: auto; }
+   for (--bar-w, never what the bar shows). In a short row the name wins: the bar's shrink factor is so far above the name's (1) that the
+   bar gives up all it can, folding into the "⋯", before the name loses a pixel; only with the bar at its minimum is the name cut. The
+   layout does it, with nothing measured per row. The place is there before the bar is (a row out of view has none), so nothing moves
+   when it comes. */
+.ch-mbar { flex: 0 100000 auto; display: flex; justify-content: flex-end; width: var(--bar-w, 78px); min-width: 26px; height: 24px; margin-left: auto; }
 .ch-mbar .ch-mmore { margin-left: 0; }
 /* "calado": a warning chip in the theme's own warning colour, legible in both themes, and shown whether or not Calar is pinned. */
 .ch-role.ch-muted-chip { border-style: solid; border-color: color-mix(in srgb, var(--warn) 65%, var(--border)); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 600; }
@@ -935,19 +970,55 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-strip-more:hover, .ch-strip-more:focus-visible { color: var(--fg); }
 .ch-strip-hot { position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
+/* ---------- the box "Quem recebe" (broadcast-box.ts): two lists of the core's picker (picker.css) side by side ---------- */
+dialog.picker.bc-box { width: 860px; max-height: calc(100vh - 96px); font: 13px var(--ui); }
+dialog.picker.bc-box[open] { display: flex; flex-direction: column; }
+.bc-box > * { flex: none; }
+.bc-box > .bc-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: minmax(0, 1fr); flex: 0 1 440px; min-height: 0; }
+.bc-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bc-col + .bc-col { border-left: 1px solid var(--border); }
+.bc-col h3 { flex: none; margin: 0; padding: 8px 16px 6px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 650; }
+.bc-col h3 small { font-size: 12px; font-weight: 400; color: var(--fg-dim); }
+.bc-col.at h3 { box-shadow: inset 0 -2px 0 var(--accent); }
+/* Every row has the height broadcast-box.ts gives (--pk-row): it places the scroll itself, so the browser's own anchoring stays off. */
+.bc-col .pk-list { flex: 1; min-height: 0; max-height: none; padding: 0 6px 8px; overflow-anchor: none; }
+.bc-col .pk-list > li { height: var(--pk-row); box-sizing: border-box; padding-block: 0; content-visibility: auto; }
+.bc-col .pk-group { display: flex; align-items: flex-end; padding-bottom: 5px; }
+.bc-col:not(.at) .pk-item.selected { background: none; }
+.bc-col:not(.at) .pk-item.marked.selected { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.bc-col.at .pk-item.selected { box-shadow: inset 0 0 0 1px var(--accent); }
+.bc-col.at .pk-item.selected :is(.pk-detail, .bc-n) { color: var(--fg); }
+.bc-col .pk-item.act, .bc-col:not(.at) .pk-item.act.selected { position: sticky; top: 0; z-index: 1; font-weight: 600; color: var(--accent); background: var(--bg-2); }
+.bc-col .pk-item.act:hover { background: var(--bg-3); }
+.bc-col.at .pk-item.act.selected { background: color-mix(in srgb, var(--accent) 16%, var(--bg-3)); }
+.pk-item.act .pk-icon { color: inherit; }
+.bc-col .pk-item.out .pk-label { text-decoration: line-through; color: var(--fg-dim); }
+.bc-n { flex: none; margin-left: auto; color: var(--fg-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pk-item.marked .bc-n { color: var(--fg); }
+.bc-box .ch-em { border: 0; background: none; color: var(--fg-dim); }
+.bc-box .ch-em svg.ph, .bc-box .ch-em .aid-seal svg { width: 16px; height: 16px; }
+.bc-box-warn > .bc-warn { margin: 8px 12px; }
+.bc-box .pk-confirm { color: var(--on-accent); }
+
 /* ---------- the broadcast (`!`, P8b): the target row, the owner's message, the quick list ---------- */
 /* The identity's states: vivo = --ok, suspenso = --warn, hibernando = --float-accent (no orange: it is "para você", P1). */
-.ch-pane { --bc-vivo: var(--ok); --bc-susp: var(--warn); --bc-hib: var(--float-accent); }
+.ch-pane, .bc-box { --bc-vivo: var(--ok); --bc-susp: var(--warn); --bc-hib: var(--float-accent); }
 .bc-target { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fg-dim); }
 .bc-seals, .bc-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
 .bc-lb { margin-right: 2px; }
 .bc-group { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .bc-kind.on, .bc-mode.on { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); font-weight: 600; }
 .bc-mode svg.ph { width: 12px; height: 12px; margin-right: 3px; }
+.bc-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px; border-radius: 6px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--fg-dim) 12%, transparent); }
+.bc-warn svg.ph { width: 14px; height: 14px; }
+.bc-warn.amber { background: color-mix(in srgb, var(--warn) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
+.bc-warn.amber > svg.ph { color: var(--warn); }
+.bc-warn-b { padding: 1px 8px; border: 1px solid var(--fg-dim); border-radius: 5px; background: none; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
+.bc-warn-b:hover { background: var(--bg-hover); }
 .bc-hint { font-size: 11.5px; color: var(--fg-dim); border-left: 2px solid var(--accent); padding: 2px 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 0 5px 5px 0; }
 .bc-seal { display: inline-flex; align-items: center; height: 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--bg-2)); color: var(--fg); overflow: hidden; }
 .bc-seal.pack { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: color-mix(in srgb, var(--ok) 11%, var(--bg-2)); }
-.bc-seal[data-st] .bc-wdot { margin-left: 8px; }
+.bc-seal.ex { border-color: var(--fg-dim); border-style: dashed; background: none; }
 .bc-seal-b { height: 100%; padding: 0 4px 0 10px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .bc-seal-b:only-child { padding-right: 10px; }
 .bc-seal-b:hover { text-decoration: underline; }
@@ -955,15 +1026,18 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-seal-x:hover { color: var(--fg); background: var(--bg-hover); }
 .bc-seal-x svg.ph { width: 11px; height: 11px; }
 .bc-sum { height: 22px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bc-sum.none { background: var(--bg-3); color: var(--fg); }
 .bc-add { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--border); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
 .bc-add:hover { color: var(--fg); }
 .bc-add svg.ph { width: 12px; height: 12px; }
-/* The "+ selo" row under the seals (inline, opened by the button): "mesa" and a toggle chip per desk, "estado" and a chip per state with its dot. */
-.bc-seal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11.5px; color: var(--fg-dim); }
-.bc-seal-row > .bc-lb { margin-left: 6px; }
 .bc-fchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); font: 11.5px var(--ui); cursor: pointer; }
 .bc-fchip:hover { background: var(--bg-hover); color: var(--fg); }
 .bc-fchip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--fg); font-weight: 600; }
+.bc-seals .bc-fchip { font-size: 12px; color: var(--fg); }
+.bc-fchip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bc-on { display: inline-grid; place-items: center; width: 11px; height: 11px; }
+.bc-on svg.ph { width: 11px; height: 11px; color: var(--accent); }
+.bc-rule { width: 1px; height: 16px; margin: 0 3px; background: var(--border); }
 .bc-wdot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc, var(--fg-dim)); flex: none; }
 [data-st="live"] > .bc-wdot, .bc-wv[data-w="live"] { --wc: var(--bc-vivo); }
 [data-st="suspended"] > .bc-wdot, .bc-wv[data-w="suspended"] { --wc: var(--bc-susp); }
@@ -982,17 +1056,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-lbl { font-size: 13px; color: var(--fg); }
 .bc-read .bc-lbl { font-size: 12.5px; }
 .bc-brk { font-size: 11.5px; color: var(--fg-dim); }
-.bc-waves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bc-waves { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .bc-wv { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
-.bc-wv.idle { opacity: .5; }
 .bc-wh { display: flex; align-items: center; gap: 5px; }
 .bc-wh b { color: var(--fg); font-weight: 600; }
 .bc-wn { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--fg); }
 .bc-bar { height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
 .bc-bar i { display: block; height: 100%; background: var(--wc); }
 .bc-tally { display: flex; flex-direction: column; gap: 2px; }
-.bc-tl-h { font-size: 11px; color: var(--fg-dim); margin-bottom: 2px; }
-.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) 1fr 40px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
+.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) minmax(min(33%, 100% - 182px), 1fr) 58px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
 .bc-tl.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .bc-tl-pick { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 0; text-align: left; min-width: 0; }
 .bc-tl-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1002,7 +1074,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-tl-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
 .bc-tl-bar i { display: block; height: 100%; background: var(--accent); }
 .bc-tl.nr .bc-tl-bar i { background: var(--fg-dim); }
-.bc-tl-n { border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; text-align: right; text-decoration: underline dotted var(--fg-dim); }
+.bc-tl-n { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; border: 0; border-radius: 4px; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.bc-tl-n:hover { background: var(--bg-hover); }
+.bc-tl-n svg.ph { width: 11px; height: 11px; color: var(--fg-dim); }
+.bc-tl-n[aria-expanded="true"] svg.ph { transform: rotate(180deg); }
+.bc-names { display: flex; flex-wrap: wrap; gap: 3px 14px; max-height: 132px; overflow-y: auto; margin: 0 0 6px; padding: 6px 8px 6px 30px; list-style: none; font-size: 12px; }
+.bc-names li { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.bc-names small { color: var(--fg-dim); font-size: 11.5px; }
+.ch-btn.bc-chase { align-self: flex-start; height: 28px; padding: 0 12px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ch-btn.bc-chase:hover { background: var(--accent-hover); }
 .bc-closed { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
 .bc-closed svg.ph { width: 12px; height: 12px; }
 .bc-sp { flex: 1; }
@@ -1040,13 +1120,6 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-msgs > .ch-me { align-self: flex-end; max-width: min(78ch, 88%); border-left-width: 0; border-right: 3px solid var(--fg-dim); border-radius: 8px 3px 3px 8px; }
 .ch-msgs > .ch-pend.ch-me { border-right-style: dashed; }
 
-/* A conversation of two (pair-host.ts, the Direto): the card of a permission or a question over the box, the way out in the header. */
+/* A conversation of two (pair-host.ts, the Direto): the way out in the header (what it asks is drawn by pair-card.css). */
 .ch-pair-back { margin-left: auto; }
-.ch-pcard { margin: 0 12px 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--x-alert) 12%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); }
-.ch-pcard[hidden] { display: none; }
-.ch-pcard-kind { font-size: 11px; color: var(--fg-dim); }
-.ch-pcard-title { font-weight: 600; margin: 2px 0 4px; }
-.ch-pcard-text { max-height: 9em; overflow: auto; white-space: pre-wrap; font: 12px var(--mono); color: var(--fg-dim); }
-.ch-pcard-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.ch-pcard-note { margin-top: 4px; font-size: 12px; color: var(--x-alert); }
 .ch-sys[data-glyph="activity"] .ch-sys-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

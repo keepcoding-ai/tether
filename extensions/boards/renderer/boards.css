@@ -340,3 +340,20 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pkn { margin: 6px; }
 .bd-lh, .bd-lr { padding-left: 36px; }
 .bd-lr .bd-ck { left: 13px; }
+
+/* The closed issues past the latest five (done-box.ts). */
+.bd-done { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bd-done[hidden] { display: none; }
+.bd-done-sep { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 8px 6px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.bd-done-sep[hidden] { display: none; }
+.bd-done-sep small { font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.bd-dr { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 5px; min-width: 0; }
+.bd-dr:hover { background: var(--bg-hover); }
+.bd-dr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.bd-pane .bd-dr-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.bd-dr-main > span { overflow: hidden; text-overflow: ellipsis; }
+.bd-pane .bd-dr .bd-btn { flex: none; margin: 0; }
+/* The owner's name leads to the agent's tab (issues/renderer/agent-link.ts). */
+.bd-who.is-agent-link { cursor: pointer; border-radius: 4px; }
+.bd-who.is-agent-link:hover > span { text-decoration: underline; }
+.bd-who.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

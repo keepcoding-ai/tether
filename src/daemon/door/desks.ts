@@ -8,6 +8,7 @@ import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifec
 import type { SlotMeta } from '../../core/event.ts'
 import type { DeskMap, DeskMapDesk, DeskMapPane, SlotState } from '../protocol.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
+import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import type { DoorAgentDesks, DoorDesks } from './types.ts'
 import { HabitKeeper, type Habits } from './habits.ts'
 import { placeFor, type DeskInfo, type Origin, type Placement } from '../../core/desk-affinity.ts'
@@ -47,7 +48,7 @@ const paneOf = (p: DeskMapPane): DeskMapPane => {
  */
 const structureOf = (map: DeskMap): string => {
   const bare = (p: DeskMapPane): DeskMapPane => { const { title: _t, file: _f, ...rest } = p; return rest }
-  return JSON.stringify({ desks: map.desks.map((d) => ({ ...d, panes: d.panes.map(bare) })), drawer: map.drawer.map(bare) })
+  return JSON.stringify({ desks: map.desks.map((d) => ({ ...d, panes: d.panes.map(bare) })), drawer: map.drawer.map(bare), drawers: map.drawers?.map((d) => ({ id: d.id, panes: d.panes.map(bare) })) })
 }
 
 /** Validates and normalises what the app sent (or what the disk holds); undefined when it is not a desk map. */
@@ -64,7 +65,12 @@ export function parseDeskMap(raw: unknown): DeskMap | undefined {
     desks.push({ id: x.id, name: x.name, kind: x.kind, ...(x.asleep === true ? { asleep: true as const } : {}), ...(x.kind === 'queue' && x.agent === true ? { agent: true as const } : {}), panes: x.panes.map(paneOf) })
   }
   const onScreen = (r as { onScreen?: unknown }).onScreen
-  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
+  const rawDrawers = (r as { drawers?: unknown }).drawers
+  const drawers = Array.isArray(rawDrawers)
+    ? rawDrawers.filter((d): d is { id: string; panes: unknown[] } => typeof d === 'object' && d !== null && typeof (d as { id?: unknown }).id === 'string' && Array.isArray((d as { panes?: unknown }).panes) && (d as { panes: unknown[] }).panes.every(isPane))
+        .map((d) => ({ id: d.id, panes: (d.panes as DeskMapPane[]).map(paneOf) }))
+    : undefined
+  return { desks, drawer: (r.drawer as DeskMapPane[]).map(paneOf), ...(drawers ? { drawers } : {}), ...(typeof onScreen === 'string' && onScreen ? { onScreen } : {}) }
 }
 
 /** A desk named by the caller (id first, else a name): the desk, or why none (`ids`: the desks that share the name). */
@@ -92,6 +98,8 @@ export class DeskService implements DoorDesks {
   private shownSlots = new Set<string>()
   /** The terminal panes parked in the drawer. */
   private drawerSlots = new Set<string>()
+  /** The drawer (its id) each terminal pane parked in a drawer sits in, when the map names them. */
+  private drawerOfSlot = new Map<string, string>()
   /** The panes the app suspended to save resources (map `suspended`), in desks or in the drawer. */
   private suspendedPanes = new Set<string>()
   /** The last ordinary desk that was on the screen: where a result that would land on a system desk goes instead. */
@@ -249,6 +257,11 @@ export class DeskService implements DoorDesks {
   /** What the agent extension registered (`DoorDesks.useAgentDesks`). */
   private agents: DoorAgentDesks | undefined
 
+  /** Whether the agent may act on another's pane: the extension's answer; without one no agent commands anything. */
+  actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.agents?.actOn?.(slotId, paneId, act) ?? 'not-commanded' }
+
+  commanderOf(paneId: string): string | undefined { return this.agents?.commanderOf?.(paneId) }
+
   useAgentDesks(provider: DoorAgentDesks): IDisposable {
     if (this.agents) throw new Error('as mesas dos agentes já têm quem responda')
     this.agents = provider
@@ -317,14 +330,14 @@ export class DeskService implements DoorDesks {
   // ---- where a slot's pane is (SlotState.desk / noDesk / inDrawer / originDesk) -------------------
 
   /** What `decorate` reads, kept by reference: `adopt` builds new ones, so a snapshot stays as it was. */
-  private snapshot() { return { known: this.current !== undefined, byPane: this.byPane, shown: this.shownSlots, drawer: this.drawerSlots } }
+  private snapshot() { return { known: this.current !== undefined, byPane: this.byPane, shown: this.shownSlots, drawer: this.drawerSlots, drawerOf: this.drawerOfSlot } }
 
   /** The slot's place as one comparable string: a desk (id and name), the drawer, none, or unknown (no map yet). */
   private static place(s: ReturnType<DeskService['snapshot']>, slotId: string): string {
     if (!s.known) return '?'
     if (s.shown.has(slotId)) { const d = s.byPane.get(slotId); return d ? `d:${d.id}
 ${d.name}` : 'n' }
-    return s.drawer.has(slotId) ? 'drawer' : 'n'
+    return s.drawer.has(slotId) ? `w:${s.drawerOf.get(slotId) ?? ''}` : 'n'
   }
 
   /** Mirrors the slot's place and origin desk into its state; one set lookup, whatever the number of slots. */
@@ -333,7 +346,7 @@ ${d.name}` : 'n' }
     if (!this.current) return
     const desk = this.shownSlots.has(meta.slotId) ? this.byPane.get(meta.slotId) : undefined
     if (desk) state.desk = { id: desk.id, name: desk.name }
-    else if (this.drawerSlots.has(meta.slotId)) state.inDrawer = true
+    else if (this.drawerSlots.has(meta.slotId)) { state.inDrawer = true; const w = this.drawerOfSlot.get(meta.slotId); if (w) state.drawer = w }
     else if (!meta.paneRequest) state.noDesk = true
   }
 
@@ -397,9 +410,11 @@ ${d.name}` : 'n' }
     this.byPane = new Map()
     this.shownSlots = new Set()
     this.drawerSlots = new Set()
+    this.drawerOfSlot = new Map()
     this.suspendedPanes = new Set()
     for (const d of map.desks) for (const p of d.panes) { this.byPane.set(p.id, d); if (p.type === 'terminal') this.shownSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
     for (const p of map.drawer) { if (p.type === 'terminal') this.drawerSlots.add(p.id); if (p.suspended) this.suspendedPanes.add(p.id) }
+    for (const d of map.drawers ?? []) for (const p of d.panes) { if (p.type === 'terminal') { this.drawerSlots.add(p.id); this.drawerOfSlot.set(p.id, d.id) } if (p.suspended) this.suspendedPanes.add(p.id) }
     return 'changed'
   }
 

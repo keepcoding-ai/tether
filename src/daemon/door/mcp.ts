@@ -442,15 +442,18 @@ export class DoorMcp {
  * The door's channel in the plan. With the ronda offered: the plan starts with the ronda's channel args (ronda-channel.ts puts
  * them first); they are replaced by the args of both servers under one flag. Without it: the door's channel alone goes first,
  * only when the delivery is on (`delivery`: the channel exists to deliver; the tools alone take no channel nor its start
- * dialog). No agent channel, or a ronda plan that does not start with the ronda's args: the plan as it is, with no door channel.
+ * dialog). An agent whose ronda goes through `channelPlan` (soul) gets the door's channel through it too, after the ronda's.
+ * No agent channel, or a ronda plan that does not start with the ronda's args: the plan as it is, with no door channel.
  */
 export function withDoorChannel(plan: LaunchPlan, ctx: Pick<LaunchContext, 'agent' | 'channel' | 'rondaOffered'>, delivery = false): { plan: LaunchPlan; channel: boolean } {
   if (!ctx.agent) return { plan, channel: false }
   // "First" is after the command's own args (plan.lead), where the ronda put its channel too.
   const at = plan.lead ?? 0
   const head = plan.args.slice(0, at)
-  if (!ctx.rondaOffered) {
-    if (delivery && ctx.agent.channelPlan) {
+  // The ronda went in through `channelPlan` (RondaChannelAgent.plan): the door's server joins it the same way.
+  const byPlan = ctx.rondaOffered && ctx.channel?.plan !== undefined
+  if (!ctx.rondaOffered || byPlan) {
+    if ((delivery || byPlan) && ctx.agent.channelPlan) {
       const next = ctx.agent.channelPlan(plan, [DOOR_MCP_SERVER])
       return next ? { plan: next, channel: true } : { plan, channel: false }
     }

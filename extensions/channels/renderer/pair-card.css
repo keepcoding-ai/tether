@@ -1,0 +1,57 @@
+/* What the other one of a conversation of two asks (pair-card.ts). It has its own room in the column of the conversation, above the strip
+   of who is at work: it covers nothing, the strip and the box stay where they are, and the conversation gives the room. With little
+   height it shrinks and scrolls inside itself, and the conversation keeps a few lines of its end. */
+.ch-pcard { box-sizing: border-box; flex: 0 1 auto; min-height: 0; max-height: 70%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 2px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--x-alert) 12%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--x-alert) 55%, transparent); color: var(--fg); }
+.ch-pcard[hidden], .ch-pcard [hidden] { display: none; }
+.ch-pcard:focus { outline: none; }
+.ch-pcard:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.ch-msgs-wrap:has(~ .ch-pcard:not([hidden])) { min-height: min(72px, 25%); }
+/* The words give the room first: what is asked and the answers stay in sight while there is height for them. */
+.ch-pcard-body { flex: 0 1 auto; min-height: 1.5em; overflow: auto; }
+.ch-pcard.screen > .ch-pcard-body { min-height: 5em; }
+.ch-pcard-head, .ch-pcard-opts, .ch-pcard-type, .ch-pcard-note { flex: none; }
+.ch-pcard-kind { font-size: 11px; color: var(--fg-dim); }
+.ch-pcard-title { font-weight: 600; margin-top: 2px; overflow-wrap: anywhere; }
+.ch-pcard-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px var(--mono); color: var(--fg-dim); }
+/* A plan: markdown drawn as a speech, read in the interface's font; it scrolls in the body, over the buttons. */
+.ch-pcard-text.md { white-space: normal; font: inherit; font-size: 12px; color: var(--fg); }
+/* The list scrolls (it clips): a number of two digits or more needs room inside the text box. */
+.ch-pcard-text.md ol { padding-left: 2.4em; }
+.ch-pcard.plan > .ch-pcard-body { min-height: 5em; }
+.ch-pcard-changes { flex: 1 1 100%; display: flex; gap: 6px; }
+/* Over the app's `input[type="text"]` (monospace): the person writes in the interface's font. */
+input.ch-pcard-changes-field[type="text"] { flex: 1 1 auto; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; }
+.ch-pcard-changes-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* The rows of a screen keep their columns: a long one scrolls sideways, never folds. */
+.ch-pcard-rows { margin: 0; width: max-content; min-width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; background: var(--bg); color: var(--fg); font: 12px/1.35 var(--mono); white-space: pre; }
+.ch-pcard-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ch-pcard-opt { align-self: auto; max-width: 100%; height: auto; min-height: 24px; padding: 3px 9px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.ch-pcard-key { min-width: 30px; justify-content: center; }
+.ch-pcard.busy .ch-btn { opacity: .6; cursor: default; }
+.ch-pcard-type { display: flex; gap: 6px; }
+.ch-pcard-field { flex: 0 1 260px; min-width: 0; height: 24px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: 12px var(--mono); }
+.ch-pcard-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ch-pcard-note { font-size: 12px; color: var(--fg); font-weight: 600; }
+/* The form of the agent's questions (pair-ask.ts): the questions scroll in their own part and "Responder" stays under them. */
+.ch-pask { flex: 0 1 auto; min-height: 7em; display: flex; flex-direction: column; gap: 6px; }
+.ch-pask-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px; }
+.ch-pask-q { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.ch-pask-chip { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--border); font-size: 11px; color: var(--fg-dim); overflow-wrap: anywhere; }
+.ch-pask-question { font-weight: 600; overflow-wrap: anywhere; }
+.ch-pask-hint { font-size: 11px; color: var(--fg-dim); }
+.ch-pask-opts { display: flex; flex-direction: column; gap: 4px; }
+.ch-pask-opt { display: flex; align-items: flex-start; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 12px; text-align: left; cursor: pointer; }
+.ch-pask-opt[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.ch-pask-opt:focus-visible, .ch-pask-other:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.ch-pask-mark { flex: none; box-sizing: border-box; width: 13px; height: 13px; margin-top: 1px; border: 1px solid var(--fg-dim); border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.ch-pask-opt[role="checkbox"] .ch-pask-mark { border-radius: 3px; }
+.ch-pask-opt[aria-checked="true"] .ch-pask-mark { border-color: var(--accent); background: var(--accent); }
+.ch-pask-opt[aria-checked="true"] .ch-pask-mark::after { content: ''; width: 3px; height: 6px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ch-pask-words { min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.ch-pask-desc { font-size: 11px; color: var(--fg-dim); }
+/* Over the app's `input[type="text"]` (monospace): the person writes in the interface's font. */
+input.ch-pask-other[type="text"] { flex: none; width: 100%; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; }
+.ch-pask-foot { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
+.ch-btn.ch-pask-send { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ch-btn.ch-pask-send:disabled { opacity: .5; cursor: default; }
+.ch-pcard.busy .ch-pask-opt { opacity: .6; cursor: default; }

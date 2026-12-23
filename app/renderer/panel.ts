@@ -20,10 +20,11 @@ import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow, PaneBanner, PaneFace, PaneFaceView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PaneFace, PaneFaceView } from './ext-api.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
+import { elsewhereNotice } from './elsewhere-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { hintParam, loadingStage, type PaneHint } from './loading.ts'
@@ -193,22 +194,24 @@ function unconfirmedOverlay(s: SlotState): OverlaySpec {
 
 function exitedOverlay(s: SlotState): OverlaySpec {
   const shell = s.kind === 'shell'
+  const away = elsewhereNotice(s)
   return {
-    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: 'info',
-    text: shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.',
+    icon: 'stop-circle', title: shell ? 'O shell terminou' : `${KIND_LABEL[s.kind]} terminou`, tone: away ? 'warn' : 'info',
+    text: away?.exited ?? (shell ? 'Nenhum processo neste painel.' : 'Nenhum processo neste painel; a conversa está salva.'),
     choices: [
-      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.', tone: 'safe' },
+      { id: 'start', icon: 'play', label: 'Iniciar de novo', consequence: away?.start ?? (shell ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa deste slot.'), tone: 'safe' },
       CLOSE,
     ],
   }
 }
 
 function asleepOverlay(s: SlotState): OverlaySpec {
+  const away = elsewhereNotice(s)
   return {
-    icon: 'eye-closed', title: 'Guia hibernada', tone: 'info',
-    text: s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`,
+    icon: 'eye-closed', title: 'Guia hibernada', tone: away ? 'warn' : 'info',
+    text: away?.asleep ?? (s.kind === 'shell' ? 'O shell foi parado para poupar a máquina.' : `O ${KIND_LABEL[s.kind]} foi parado para poupar a máquina. A conversa está salva e volta de onde parou.`),
     choices: [
-      { id: 'start', icon: 'sun', label: 'Despertar', consequence: s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.', tone: 'safe' },
+      { id: 'start', icon: 'sun', label: 'Despertar', consequence: away?.start ?? (s.kind === 'shell' ? 'Abre um shell novo na mesma pasta.' : 'Retoma a conversa de onde parou.'), tone: 'safe' },
       CLOSE,
     ],
   }
@@ -233,10 +236,8 @@ export interface PanelHost {
   isSuspended?(slotId: string): boolean
   /** The person's input before it goes to the pane: true when the host holds it (a suspended pane resuming). */
   takeInput?(slotId: string, data: string): boolean
-  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). A click on an extension's banner is not use. */
+  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). */
   onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
-  /** The extensions' banner of the pane now (`TetherUi.panes.setBanner`), read when the pane is set up. */
-  bannerOf?(slotId: string): PaneBanner | undefined
   /** An extension's face by its id (`TetherUi.panes.registerFace`); the pane's params say which one it shows (`face`). */
   faceOf?(faceId: string): PaneFace | undefined
   onAction(slotId: string, action: PanelAction): void
@@ -395,6 +396,8 @@ export class TerminalPanel implements IContentRenderer {
   private readonly overlay: HTMLElement
   /** The discreet "Suspensa" sign over a suspended pane's last screen. */
   private readonly suspendedSign: HTMLElement
+  /** The strip that says the conversation stayed on the other machine, while no card says it. */
+  private readonly elsewhereSign: HTMLElement
   private readonly loading: { root: HTMLElement; icon: HTMLElement; text: HTMLElement }
   /** The xterm is open in the DOM (after the font loaded). */
   private opened = false
@@ -511,11 +514,14 @@ export class TerminalPanel implements IContentRenderer {
     const signText = document.createElement('span'); signText.textContent = SUSPENDED_LABEL
     sign.append(icon('leaf'), signText)
     this.suspendedSign = sign
-    body.append(this.termHost, loading, sign, this.overlay)
+    const away = document.createElement('div'); away.className = 'panel-elsewhere'; away.hidden = true
+    away.setAttribute('role', 'status')
+    this.elsewhereSign = away
+    body.append(this.termHost, loading, sign, away, this.overlay)
     this.body = body
     for (const type of ['pointerdown', 'wheel'] as const) {
       body.addEventListener(type, ev => {
-        if (!this.slotId || (ev.target instanceof Element && ev.target.closest('.panel-banner'))) return
+        if (!this.slotId) return
         this.host.onUse?.(this.slotId, type === 'wheel' ? 'scroll' : 'pointer')
       }, { passive: true, capture: true })
     }
@@ -614,7 +620,6 @@ export class TerminalPanel implements IContentRenderer {
     this.layoutTitle = params.title
     this.hint = hintParam(params.params)
     this.setDetails(detailsOpen(params.params))
-    this.setBanner(this.host.bannerOf?.(this.slotId))
     this.faceId = faceParam(params.params)
     params.api.onDidParametersChange(p => { if ('details' in p) this.setDetails(detailsOpen(p)); this.faceId = faceParam(p); this.syncFace() })
     // The chrome (header, loading skeleton) paints now, from the layout's hint if the daemon has not answered.
@@ -786,40 +791,8 @@ export class TerminalPanel implements IContentRenderer {
     if (this.api?.isActive) this.followFocus()
   }
 
-  /** An extension's strip over the top of the terminal (absolute: the terminal never resizes for it). */
-  private banner: { root: HTMLElement; text: HTMLElement; shape: string; actions: PaneBanner['actions'] } | undefined
-
-  /** Draws, updates or removes the pane's banner; only what differs is written (a countdown sets it every second). */
-  setBanner(b: PaneBanner | undefined): void {
-    if (!b) { this.banner?.root.remove(); this.banner = undefined; return }
-    const shape = JSON.stringify([b.tone ?? 'info', (b.actions ?? []).map(a => [a.id, a.label, a.primary === true])])
-    if (this.banner && this.banner.shape !== shape) { this.banner.root.remove(); this.banner = undefined }
-    if (!this.banner) {
-      const root = document.createElement('div')
-      root.className = b.tone === 'ask' ? 'panel-banner ask' : 'panel-banner'
-      root.setAttribute('role', b.tone === 'ask' ? 'alert' : 'status')
-      const text = document.createElement('span'); text.className = 'tx'
-      root.append(text)
-      ;(b.actions ?? []).slice(0, 3).forEach((a, i) => {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = a.primary ? 'pb-btn pri' : 'pb-btn'
-        btn.dataset.action = a.id
-        btn.textContent = a.label
-        // The handler reads the newest actions: an update with the same buttons swaps no element.
-        btn.addEventListener('click', ev => {
-          ev.stopPropagation()
-          const act = this.banner?.actions?.[i]
-          try { act?.run() } catch (err) { console.error('panes.setBanner action', err) }
-        })
-        root.append(btn)
-      })
-      this.banner = { root, text, shape, actions: b.actions }
-      this.body.append(root)
-    }
-    this.banner.actions = b.actions
-    if (this.banner.text.textContent !== b.text) this.banner.text.textContent = b.text
-  }
+  /** The pane's request (pane-requests.ts) goes under the status bar, in the flow: the terminal gives it the room and refits. */
+  dockRequest(request: HTMLElement): void { this.details.after(request) }
 
   /** Current slot state applied to the header and the overlay (on init and on every `state` event). */
   render(): void {
@@ -895,6 +868,9 @@ export class TerminalPanel implements IContentRenderer {
     else if (status === 'exited' && suspended) this.overlay.hidden = true // the last screen stays in view; any use resumes
     else if (status === 'exited') this.showOverlay(this.host.isAsleep?.(this.slotId) ? asleepOverlay(s) : exitedOverlay(s))
     else this.overlay.hidden = true
+    const away = this.overlay.hidden ? elsewhereNotice(s)?.running : undefined
+    this.elsewhereSign.hidden = !away
+    if (away && this.elsewhereSign.textContent !== away) this.elsewhereSign.textContent = away
     const sign = suspended && (status === 'exited' || status === 'starting')
     if (this.suspendedSign.hidden !== !sign) this.suspendedSign.hidden = !sign
     const resuming = sign && status === 'starting'

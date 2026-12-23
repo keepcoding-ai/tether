@@ -1,18 +1,23 @@
 // E2E: the broadcast's screen (`!`, P8b). A tetherd in this process on a private home and pipe, the real channels daemon side, two
-// fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the
-// person's tether. It proves:
+// fake `claude` agents that run (test/fixtures/channels/agent.cjs, no LLM), one suspended and one hibernated that never started, the
+// real app on the same pipe, hidden window. Nothing touches the person's tether. What reaches whom is read from the daemon's line
+// (`target`), not only from the screen. It proves:
 //   1. "Criar broadcast…" asks the name with the `!` and the room's rules, and opens the room: the tab says `!todos`;
-//   2. a message to a seal target (the "+ selo" row inline under the seals: a desk chip, a state chip with its dot): the daemon's
-//      line carries that target, the owner's row shows "0/1", and a second owner message keeps its own header (rounds never join);
-//   3. a poll (the type Enquete): the agents vote, marking an option makes the seal of the next target, and the next message
+//   2. the target opens on "ativos" alone, "N vão receber"; suspended and hibernated come in only when marked, the hibernated with
+//      the warning; a desk marked in the box "Quem recebe" crosses with the state; an agent taken out there is "menos 1" until
+//      "Devolver"; Esc leaves the target as it was; a second owner message keeps its own header (rounds never join);
+//   3. "Falar só com quem falta": the target becomes who has not replied, and the next message reaches exactly them;
+//   4. a poll (the type Enquete): the agents vote, marking an option makes the seal of the next target, and the next message
 //      goes to the voters of that option (`from`);
-//   4. a quick question: the reply is not a speech of the timeline but a row of "RESPONDERAM · 1", its first line as written, and
+//   5. a quick question: the reply is not a speech of the timeline but a row of "RESPONDERAM · 1", its first line as written, and
 //      "ver inteira" opens it whole;
-//   5. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
-// Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time: the build is remade)
+//   6. with "hibernados" alone marked, the message goes to the hibernated agent;
+//   7. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
+// Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -65,9 +70,11 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
-test('broadcast: create, a seal target, poll → marked option → next target, the quick list', { timeout: 420_000 }, async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
-  assert.equal(build.status, 0, 'app build failed')
+test('broadcast: create, the packs and the box, who is missing, poll → marked option → next target, the quick list', { timeout: 420_000 }, async () => {
+  if (process.env.BOARDS_NO_BUILD !== '1') {
+    const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+    assert.equal(build.status, 0, 'app build failed')
+  }
   const home = tempHome()
   const pipe = uniquePipe(home)
   const logs: string[] = []
@@ -108,6 +115,12 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
       await waitUntil(() => doorApi.slots.get(id)?.status === 'running' && doorApi.slots.readScreen(id).data.includes('READY'), 30_000, `${name} running`)
       return id
     }
+    /** An agent that sleeps from birth: its slot and pane exist, its process never started. */
+    const sleeping = async (name: string, desk: string, want: 'suspended' | 'asleep'): Promise<string> => {
+      const id = (await doorApi.slots.create({ kind: 'claude', cwd: home, name, desk, start: false })).slotId
+      await doorApi.slots.sleep(id, want)
+      return id
+    }
     const a = await running('alfa', 'desk-1')
 
     let page: Page
@@ -123,6 +136,9 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     const b = await running('beta', 'desk-2')
     // panelIds() lists only the visible desk's panes; deskOf() answers for every desk.
     await page.waitForFunction(p => window.__tether.deskOf(p) === 'desk-2', b)
+    const suspended = await sleeping('gama', 'desk-2', 'suspended')
+    const asleep = await sleeping('delta', 'desk-2', 'asleep')
+    for (const id of [suspended, asleep]) await page.waitForFunction(p => window.__tether.deskOf(p) === 'desk-2', id)
     const picker = page.locator('dialog.picker[open]')
 
     // ---- 1. create ----
@@ -143,55 +159,121 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     const row = pane.locator('.bc-target')
     await row.waitFor()
     assert.equal(await pane.locator('.ch-say .ch-dsel').isVisible(), false, 'no "para [todos]" picker in a broadcast')
-    await row.locator('.bc-sum', { hasText: '2 agentes' }).waitFor()
+    /** The total on the target row. */
+    const reaches = (text: string): Promise<void> => row.locator('.bc-sum', { hasText: text }).waitFor()
+    /** Sends what the box says now and gives the daemon's line. */
+    const send = async (text: string) => {
+      await pane.locator('.ch-field').fill(text)
+      await pane.locator('.ch-field').press('Enter')
+      await until(async () => (await ch.store.peek(bc.id, 1, 200)).some(l => l.body === text), 10_000, `"${text}" went`)
+      return (await ch.store.peek(bc.id, 1, 200)).find(l => l.body === text)!
+    }
 
-    // ---- 2. a message to a seal target ----
+    // ---- 2. the packs and the box "Quem recebe" ----
     console.log('step 2')
-    const add = row.locator('.bc-add')
-    assert.equal(await add.getAttribute('aria-expanded'), 'false')
-    await add.click()
-    const sealRow = row.locator('.bc-seal-row')
-    await sealRow.waitFor()
-    assert.equal(await row.locator('.bc-add').getAttribute('aria-expanded'), 'true')
-    assert.equal(await picker.count(), 0, 'no picker list: the row is inline')
-    assert.deepEqual(await sealRow.locator('.bc-lb').allInnerTexts(), ['mesa', 'estado'])
-    assert.deepEqual(await sealRow.locator('.bc-fchip[data-st]').allInnerTexts(), ['vivo', 'suspenso', 'hibernando'])
-    assert.equal(await sealRow.locator('.bc-fchip[data-st] > .bc-wdot').count(), 3, 'each state chip has its dot')
-    // A state chip on and off: the seal comes and goes.
-    await sealRow.locator('.bc-fchip[data-st="live"]').click()
-    await row.locator('.bc-seal[data-seal="state:live"]').waitFor()
-    assert.equal(await row.locator('.bc-seal-row .bc-fchip[data-st="live"]').getAttribute('aria-pressed'), 'true')
-    await row.locator('.bc-seal-row .bc-fchip[data-st="live"]').click()
-    await row.locator('.bc-seal[data-seal="state:live"]').waitFor({ state: 'detached' })
-    // alfa's desk (the first, in the agents' order): the target is alfa alone.
-    await row.locator('.bc-seal-row .bc-fchip[data-seal^="desk:"]').first().click()
-    await row.locator('.bc-sum', { hasText: '1 agente' }).waitFor()
+    const chip = (state: string) => row.locator(`.bc-fchip[data-st="${state}"]`)
+    const pressed = () => row.locator('.bc-fchip[data-st]').evaluateAll(all => all.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => (b as HTMLElement).dataset.st))
+    await chip('suspended').filter({ hasText: /suspensos\s*1/ }).waitFor()
+    await chip('asleep').filter({ hasText: /hibernados\s*1/ }).waitFor()
+    await reaches('2 vão receber')
+    assert.deepEqual(await pressed(), ['live'], 'the target opens on the live agents alone')
+    assert.equal(await row.locator('.bc-fchip[data-st] > .bc-wdot').count(), 3, 'each state has its dot')
+    assert.equal(await row.locator('.bc-warn').count(), 0)
+    // The suspended one comes in with no warning; the hibernated one with it, and the warning's gesture takes it out.
+    await chip('suspended').click()
+    await reaches('3 vão receber')
+    assert.equal(await row.locator('.bc-warn').count(), 0)
+    await chip('suspended').click()
+    await reaches('2 vão receber')
+    await chip('asleep').click()
+    await reaches('3 vão receber')
+    const warning = row.locator('.bc-warn[data-w="asleep"]')
+    await warning.filter({ hasText: '1 hibernado será acordado' }).waitFor()
+    await warning.locator('.bc-warn-b').click()
+    await warning.waitFor({ state: 'detached' })
+    await reaches('2 vão receber')
+    assert.deepEqual(await pressed(), ['live'])
+
+    // "+ mesas" opens the box on the packs; alfa's desk crosses with the state.
+    const box = page.locator('dialog.bc-box[open]')
+    const listed = (id: string) => box.locator(`.bc-col[data-col="list"] .pk-item[data-key="${id}"]`)
     await row.locator('.bc-add').click()
-    await row.locator('.bc-seal-row').waitFor({ state: 'detached' })
-    assert.equal(await row.locator('.bc-add').getAttribute('aria-expanded'), 'false')
-    await pane.locator('.ch-field').fill('qual o objetivo de vocês?')
-    await pane.locator('.ch-field').press('Enter')
-    await until(async () => (await ch.store.peek(bc.id, 1, 50)).some(l => l.body === 'qual o objetivo de vocês?'), 10_000, 'the message went')
-    const first = (await ch.store.peek(bc.id, 1, 50)).find(l => l.body === 'qual o objetivo de vocês?')!
+    await box.waitFor()
+    assert.equal(await box.locator('.bc-col.at').getAttribute('data-col'), 'packs')
+    await box.locator('.pk-item[data-key="desk:desk-1"]').click()
+    await box.locator('.pk-confirm', { hasText: '1 vai receber' }).waitFor()
+    assert.equal(await listed(a).count(), 1)
+    assert.equal(await listed(b).count(), 0)
+    await page.keyboard.press('Enter')
+    await box.waitFor({ state: 'detached' })
+    await row.locator('.bc-seal[data-pack="desk:desk-1"]').waitFor()
+    await reaches('1 vai receber')
+    const first = await send('qual o objetivo de vocês?')
     assert.deepEqual(first.target?.ids, [a])
+    assert.deepEqual(first.target?.spec, { states: ['live'], desks: ['desk-1'] })
     const firstRow = pane.locator(`.ch-msg[data-seq="${first.seq}"]`)
     await firstRow.locator('.bc-x .bc-big', { hasText: '0' }).waitFor()
     assert.match(await firstRow.locator('.bc-x .bc-big').innerText(), /0\s*\/1/)
     assert.match(await firstRow.locator('.ch-dest').innerText(), /para\s+1 agente/) // "para" and the target button are flex items: innerText breaks between them
     // A second owner message right after: its own round, its own header (never "continued").
-    await pane.locator('.ch-field').fill('e o prazo?')
-    await pane.locator('.ch-field').press('Enter')
-    await until(async () => (await ch.store.peek(bc.id, 1, 50)).some(l => l.body === 'e o prazo?'), 10_000, 'the second message went')
-    const second = (await ch.store.peek(bc.id, 1, 50)).find(l => l.body === 'e o prazo?')!
+    const second = await send('e o prazo?')
     const secondRow = pane.locator(`.ch-msg[data-seq="${second.seq}"]`)
     await secondRow.waitFor()
     assert.equal(await secondRow.evaluate(e => e.classList.contains('continued')), false, 'a broadcast round never joins the one before')
-    assert.match(await secondRow.locator('.ch-dest').innerText(), /para\s+1 agente/) // "para" and the target button are flex items: innerText breaks between them
+    assert.match(await secondRow.locator('.ch-dest').innerText(), /para\s+1 agente/)
+    await row.locator('.bc-seal[data-pack="desk:desk-1"] .bc-seal-x').click()
+    await reaches('2 vão receber')
 
-    // ---- 3. poll → marked option → next target ----
+    // The total opens the box on the list. Esc leaves everything as it was; Enter keeps beta out: "menos 1".
+    const takeOut = async (): Promise<void> => {
+      await row.locator('.bc-sum').click()
+      await box.waitFor()
+      assert.equal(await box.locator('.bc-col.at').getAttribute('data-col'), 'list')
+      await listed(b).click()
+      await box.locator('.pk-confirm', { hasText: '1 vai receber' }).waitFor()
+    }
+    await takeOut()
+    await page.keyboard.press('Escape')
+    await box.waitFor({ state: 'detached' })
+    await reaches('2 vão receber')
+    assert.equal(await row.locator('.bc-seal').count(), 0, 'Esc keeps nothing')
+    await takeOut()
+    await page.keyboard.press('Enter')
+    await box.waitFor({ state: 'detached' })
+    const minus = row.locator('.bc-seal[data-pack="minus"]')
+    await minus.filter({ hasText: 'menos 1' }).waitFor()
+    await reaches('1 vai receber')
+    const without = await send('só para quem ficou')
+    assert.deepEqual(without.target?.ids, [a])
+    assert.deepEqual(without.target?.spec, { states: ['live'], except: [b] })
+    // "Devolver", in the box: beta is back.
+    await row.locator('.bc-sum').click()
+    await box.waitFor()
+    await box.locator('.pk-item[data-key="giveBack"]').click()
+    await box.locator('.pk-confirm', { hasText: '2 vão receber' }).click()
+    await box.waitFor({ state: 'detached' })
+    await minus.waitFor({ state: 'detached' })
+    await reaches('2 vão receber')
+
+    // ---- 3. who has not replied ----
     console.log('step 3')
-    await row.locator('.bc-seal-x').click() // back to everyone
-    await row.locator('.bc-sum', { hasText: '2 agentes' }).waitFor()
+    const ask = await send('quem pode revisar?')
+    assert.deepEqual([...ask.target!.ids].sort(), [a, b].sort(), 'neither the suspended nor the hibernated receives by default')
+    const chase = pane.locator(`.bc-x[data-seq="${ask.seq}"] .bc-chase`)
+    await chase.filter({ hasText: 'Falar só com os 2 que faltam' }).waitFor()
+    assert.ok((await ch.say(a, bc.id, { body: 'eu posso', replyTo: ask.seq })).ok)
+    await chase.filter({ hasText: 'Falar só com quem falta' }).waitFor()
+    await chase.click()
+    await row.locator('.bc-seal.pack', { hasText: `msg ${ask.seq} · faltam` }).waitFor()
+    await reaches('1 vai receber')
+    const again = await send('ainda falta você')
+    assert.deepEqual(again.target?.ids, [b], 'exactly who is missing')
+    assert.deepEqual(again.target?.spec, { states: ['live'], from: { seq: ask.seq, notReplied: true } })
+
+    // ---- 4. poll → marked option → next target ----
+    console.log('step 4')
+    await row.locator('.bc-seal-x').click() // back to the live ones
+    await reaches('2 vão receber')
     await row.locator('.bc-kind[data-kind="poll"]').click()
     await pane.locator('.ch-pf:not([hidden])').waitFor()
     assert.equal(await pane.locator('.ch-pf .ch-pf-chips').isVisible(), false, 'the target votes: no "Quem vota"')
@@ -207,23 +289,17 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     await okBox.locator('.bc-tl-n', { hasText: '1' }).waitFor()
     await okBox.locator('.bc-tl-pick').click()
     await row.locator('.bc-seal.pack', { hasText: `msg ${poll.seq}` }).waitFor()
-    await row.locator('.bc-sum', { hasText: '1 agente' }).waitFor()
+    await reaches('1 vai receber')
     await row.locator('.bc-kind[data-kind="question"]').click()
-    await pane.locator('.ch-field').fill('e quando?')
-    await pane.locator('.ch-field').press('Enter')
-    await until(async () => (await ch.store.peek(bc.id, 1, 80)).some(l => l.body === 'e quando?'), 10_000, 'the next message went')
-    const next = (await ch.store.peek(bc.id, 1, 80)).find(l => l.body === 'e quando?')!
-    assert.deepEqual(next.target?.spec, { from: { seq: poll.seq, options: [1] } })
+    const next = await send('e quando?')
+    assert.deepEqual(next.target?.spec, { states: ['live'], from: { seq: poll.seq, options: [1] } })
     assert.deepEqual(next.target?.ids, [a])
 
-    // ---- 4. the quick list ----
-    console.log('step 4')
+    // ---- 5. the quick list ----
+    console.log('step 5')
     await row.locator('.bc-seal-x').click()
     await row.locator('.bc-kind[data-kind="quick"]').click()
-    await pane.locator('.ch-field').fill('em que você está trabalhando agora?')
-    await pane.locator('.ch-field').press('Enter')
-    await until(async () => (await ch.store.peek(bc.id, 1, 120)).some(l => l.body === 'em que você está trabalhando agora?'), 10_000, 'the quick question went')
-    const quick = (await ch.store.peek(bc.id, 1, 120)).find(l => l.body === 'em que você está trabalhando agora?')!
+    const quick = await send('em que você está trabalhando agora?')
     assert.equal(quick.quick, true)
     assert.ok((await ch.say(a, bc.id, { body: 'refatorando o pane\ncom os detalhes todos', replyTo: quick.seq })).ok)
     const roll = pane.locator(`.bc-roll[data-seq="${quick.seq}"]`)
@@ -232,13 +308,26 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     assert.equal(await mine.locator('.bc-ans-t').innerText(), 'refatorando o pane')
     assert.match(await mine.innerText(), /mesa /)
     assert.match(await mine.locator('.bc-rs').innerText(), /respondeu/)
-    const replySeq = (await ch.store.peek(bc.id, 1, 140)).find(l => l.replyTo === quick.seq)!.seq
+    const replySeq = (await ch.store.peek(bc.id, 1, 200)).find(l => l.replyTo === quick.seq)!.seq
     assert.equal(await pane.locator(`.ch-msg[data-seq="${replySeq}"]`).count(), 0, 'the quick reply is not a speech of the timeline')
     await mine.locator('.bc-more').click()
     await mine.locator('.bc-full', { hasText: 'com os detalhes todos' }).waitFor()
 
-    // ---- 5. the chooser's "Criar broadcast…" row carries the "novo" seal ----
-    console.log('step 5')
+    // ---- 6. the hibernated agent, asked for (the last message: the daemon wakes it) ----
+    console.log('step 6')
+    await row.locator('.bc-kind[data-kind="question"]').click()
+    await chip('asleep').click()
+    await warning.waitFor()
+    await chip('live').click()
+    await reaches('1 vai receber')
+    const woken = await send('acorda para ler isto')
+    assert.deepEqual(woken.target?.ids, [asleep])
+    assert.deepEqual(woken.target?.spec, { states: ['asleep'] })
+    const before = (await ch.store.peek(bc.id, 1, 200)).filter(l => l.target && l.seq < woken.seq).flatMap(l => l.target!.ids)
+    assert.equal(before.includes(suspended) || before.includes(asleep), false, 'no message before reached a sleeping agent')
+
+    // ---- 7. the chooser's "Criar broadcast…" row carries the "novo" seal ----
+    console.log('step 7')
     await page.click('#btn-new')
     await page.waitForSelector('#dlg-new[open]')
     await page.fill('#dlg-new .ch-q', 'broadcast')
@@ -246,6 +335,17 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     await create.waitFor()
     assert.equal(await create.locator('.ch-name .selo').innerText(), 'novo')
     await page.keyboard.press('Escape')
+
+    // ---- 6. in Canais creating comes first and highlighted, the existing channels last under their own title ----
+    console.log('step 6')
+    await page.click('#dlg-new .ch-rt[data-scope="channel"]')
+    await page.locator('#dlg-new .ch-item.hl[data-id="src:channel:new"]').waitFor()
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allTextContents(), ['Novo', 'Canais que já existem'])
+    assert.equal(await page.locator('#dlg-new .btn.primary.go .go-l').innerText(), 'Criar')
+    if (process.env.NEW_BOX_SHOTS_DIR) {
+      mkdirSync(process.env.NEW_BOX_SHOTS_DIR, { recursive: true })
+      await page.screenshot({ path: join(process.env.NEW_BOX_SHOTS_DIR, 'new-box-channels.png') })
+    }
   } catch (e) {
     console.error(`daemon log:\n${logs.slice(-25).join('\n')}`)
     throw e

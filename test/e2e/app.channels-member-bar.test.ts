@@ -53,7 +53,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
-const SHOTS = 'C:/atrium/.tmp/tether-agents/barra-do-membro'
+const SHOTS = process.env.SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/barra-do-membro'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -170,6 +170,9 @@ test('members box: each row has the action bar, the menu opens by its "⋯" and 
     await picker.locator('button.pk-tag[data-tag="pack:members"]').click()
     await rowOf(c).waitFor()
     assert.deepEqual(await barOf(c), [], 'an agent outside the channel has no bar')
+    // With the pack off only the outside agents are listed: back to the members.
+    await picker.locator('button.pk-tag[data-tag="pack:members"]').click()
+    await rowOf(a).waitFor()
 
     // ---- 2. the "⋯" without the strip, the right button with it ----
     console.log('step 2')

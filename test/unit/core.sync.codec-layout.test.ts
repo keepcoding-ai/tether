@@ -746,3 +746,41 @@ describe('view state of frames pads stays on the machine', () => {
     assert.equal(JSON.stringify(im.layout), JSON.stringify(layout))
   })
 })
+
+test('the labels catalog is a layout entity and replaces the local one', () => {
+  const catalog = [{ id: 'l-a', name: 'Urgente', color: 'red', icon: 'bug' }]
+  const out = exportWin({ ...sample(), labels: catalog })
+  assert.deepEqual((out.entities.layout as Record<string, unknown>).labels, { labels: catalog })
+  const back = importLayout(out.entities, { ...emptyPosix(), labels: [] }, POSIX_MAP, {}, NIX)
+  assert.deepEqual(back.layout.labels, catalog)
+})
+
+describe('a terminal tab title', () => {
+  const withTitles = (): LayoutJson => ({ v: 4, desks: [desk('desk-1', 'Mesa 1', {
+    '111': { ...terminal('111', 'C:\\atrium\\a'), title: 'SESSION-TITLE-ONE' },
+    '222': { ...terminal('222', 'C:\\atrium\\b'), title: 'Meu nome' },
+  }, { pads: { 'frame-pads.x': desk('p', 'p', { '333': { ...terminal('333', 'C:\\atrium\\c'), title: 'SESSION-TITLE-PAD' } }) } })] })
+  const named = { ...WIN, newUid: counter(), slotNames: { '222': 'Meu nome' } }
+  const panelsOf = (l: LayoutJson): Record<string, any> => deskOf(l, 'desk-1').frames.views.f1.panels
+
+  test('from the session never travels; the name the person gave does', () => {
+    const ex = exportLayout(withTitles(), WIN_MAP, {}, named)
+    assert.doesNotMatch(JSON.stringify(ex.entities), /SESSION-TITLE/)
+    assert.match(JSON.stringify(ex.entities), /Meu nome/)
+  })
+
+  test('another machine shows the name or the folder', () => {
+    const ex = exportLayout(withTitles(), WIN_MAP, {}, named)
+    const l = importLayout(ex.entities, emptyPosix(), POSIX_MAP, {}, NIX).layout
+    assert.equal(panelsOf(l)['111'].title, 'a')
+    assert.equal(panelsOf(l)['222'].title, 'Meu nome')
+    assert.equal(deskOf(l, 'desk-1').pads['frame-pads.x'].frames.views.f1.panels['333'].title, 'c')
+  })
+
+  test('the machine it came from keeps its own title', () => {
+    const layout = withTitles()
+    const ex = exportLayout(layout, WIN_MAP, {}, named)
+    const im = importLayout(ex.entities, layout, ex.map, ex.ids, WIN)
+    assert.equal(JSON.stringify(im.layout), JSON.stringify(layout))
+  })
+})

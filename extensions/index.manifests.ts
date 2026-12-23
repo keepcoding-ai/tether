@@ -17,6 +17,7 @@ import { manifest as conductorTerminal } from './conductor-terminal/manifest.ts'
 import { manifest as context } from './context/manifest.ts'
 import { manifest as efforts } from './efforts/manifest.ts'
 import { manifest as explorer } from './explorer/manifest.ts'
+import { manifest as faultsScreen } from './faults-screen/manifest.ts'
 import { manifest as forAgents } from './for-agents/manifest.ts'
 import { manifest as framePads } from './frame-pads/manifest.ts'
 import { manifest as hands } from './hands/manifest.ts'
@@ -24,6 +25,10 @@ import { manifest as hermes } from './hermes/manifest.ts'
 import { manifest as omp } from './omp/manifest.ts'
 import { manifest as opencode } from './opencode/manifest.ts'
 import { manifest as openclaude } from './openclaude/manifest.ts'
+import { manifest as qwen } from './qwen/manifest.ts'
+import { manifest as grok } from './grok/manifest.ts'
+import { manifest as crush } from './crush/manifest.ts'
+import { manifest as aider } from './aider/manifest.ts'
 import { manifest as claudeSoul } from './claude-soul/manifest.ts'
 import { manifest as issues } from './issues/manifest.ts'
 import { manifest as boards } from './boards/manifest.ts'
@@ -61,6 +66,7 @@ export const manifests: readonly ExtensionManifest[] = [
   context,
   efforts,
   explorer,
+  faultsScreen,
   forAgents,
   framePads,
   hands,
@@ -68,6 +74,10 @@ export const manifests: readonly ExtensionManifest[] = [
   omp,
   opencode,
   openclaude,
+  qwen,
+  grok,
+  crush,
+  aider,
   claudeSoul,
   issues,
   boards,

@@ -17,6 +17,7 @@ import type { RequestBody } from '../shared/api.ts'
 import { agentRow, agentRowOf, identityMark, rowSeals, slotRowInput, type AgentRowInput, type ProfileExtensionsOf } from './agent-identity.ts'
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
+import { labelChips, labelPicker } from './label-menu.ts'
 import {
   batchElapsedText, canRemoveEntry, canResume, entryText, entryTone, followSummary, hasBatch, pauseBand, tierOf, timeline,
 } from './pause-rules.ts'
@@ -65,7 +66,7 @@ const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 export function openSessionsDialog(host: SessionsDialogHost): void {
   if (live) { live.dlg.querySelector<HTMLElement>('.pd-row.sel, .pd-close')?.focus(); return }
-  const state = { sel: undefined as string | undefined, notice: undefined as string | undefined, busy: false, stopping: new Set<string>() }
+  const state = { sel: undefined as string | undefined, notice: undefined as string | undefined, busy: false, stopping: new Set<string>(), /** The session whose label checklist is open. */ picking: undefined as string | undefined }
 
   const dlg = el('dialog', 'ask pause-dlg')
   dlg.dataset.dialog = 'sessions'
@@ -155,6 +156,8 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
         const nm = el('span', 'nm', nameOf(v, slotId))
         const slot = v.slots.get(slotId)
         tx.append(slot ? agentRow(rowInput(v, slot), now, nm) : nm, cw)
+        const chips = labelChips(slotId)
+        if (chips) tx.append(chips)
         row.append(mark, tx)
         grp.append(row)
       }
@@ -208,7 +211,23 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     return cap(r.text)
   }
 
+  /** The "Etiquetas" line: the session's chips and the "+" that opens the checklist. */
+  function labelsFact(dl: HTMLElement, slotId: string): void {
+    const dd = el('dd', 'pd-labels')
+    const chips = labelChips(slotId)
+    const add = el('button', 'pd-label-add'); add.type = 'button'; add.dataset.k = 'add'
+    add.append(icon('plus'))
+    add.title = 'Marcar etiqueta'; add.setAttribute('aria-label', add.title)
+    add.setAttribute('aria-expanded', String(state.picking === slotId))
+    add.addEventListener('click', () => { state.picking = state.picking === slotId ? undefined : slotId; refresh() })
+    dd.append(...(chips ? [chips] : []), add)
+    if (state.picking === slotId) dd.append(labelPicker(slotId, () => refresh()))
+    dl.append(el('dt', undefined, 'Etiquetas'), dd)
+  }
+
   function drawDetail(v: View): void {
+    // A redraw keeps the focus on the label control that had it.
+    const held = detail.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.k : undefined
     detail.replaceChildren()
     const r = state.sel ? v.rows.get(state.sel) : undefined
     const e = entryOf(v, state.sel)
@@ -233,6 +252,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
       const dl = el('dl', 'pd-facts')
       fact(dl, 'Tipo', kindLabel(r.slot.kind ?? 'shell'))
       fact(dl, 'Onde', host.placeOf(slotId) ?? 'Sem guia')
+      labelsFact(dl, slotId)
       fact(dl, 'Pasta', r.slot.cwd)
       fact(dl, 'Sessão', r.slot.binding?.sessionId ?? 'Ainda sem sessão registrada')
       fact(dl, 'Estado', stateSentence(r))
@@ -273,6 +293,7 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     }
     detail.append(acts)
     if (state.notice) detail.append(note('Aviso', state.notice, 'warn-note'))
+    if (held) detail.querySelector<HTMLElement>(`[data-k="${CSS.escape(held)}"]`)?.focus()
   }
 
   function drawFoot(v: View): void {
@@ -375,7 +396,11 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   resume.addEventListener('click', () => { void run({ t: 'pause-resume' }) })
   cancel.addEventListener('click', () => { void run({ t: 'pause-cancel' }) })
   xBtn.addEventListener('click', close)
-  dlg.addEventListener('cancel', ev => { ev.preventDefault(); close() })
+  // Esc closes the label checklist first, then the dialog.
+  dlg.addEventListener('cancel', ev => {
+    ev.preventDefault()
+    if (state.picking) { state.picking = undefined; refresh(); detail.querySelector<HTMLElement>('.pd-label-add')?.focus() } else close()
+  })
   dlg.addEventListener('mousedown', ev => {
     if (ev.target !== dlg) return
     const r = dlg.getBoundingClientRect()

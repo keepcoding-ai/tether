@@ -42,6 +42,7 @@ export type { ChooserSourceItem, ChooserSourceResult }
 /** The rail's types a source can fill. */
 export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
 import type { ProfileOption } from './profile-options.ts'
+import type { PaneRequest } from './pane-request-rules.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
 import type { PaneState } from '../shared/pane-state.ts'
@@ -49,6 +50,7 @@ import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
 import type { QuickFrame, QuickSize } from './quick-card-rules.ts'
+import type { Relabel } from '../shared/label-rules.ts'
 import type { AgentPane, RondaAnswer, RondaChange } from './agent-panes.ts'
 import type { ProfileView } from './profile-views.ts'
 import type { StatusView } from './status-rules.ts'
@@ -73,6 +75,7 @@ export type { ProjectFolder } from './workspace.ts'
 export type { AgentUi } from './agent-ui.ts'
 export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from './agent-panes.ts'
 export type { ProfileView } from './profile-views.ts'
+export type { PaneRequest, PaneRequestAction } from './pane-request-rules.ts'
 export type { Badge, AttentionHandle, AttentionRaise } from './seal-rules.ts'
 export type { Brand } from '../shared/brand.ts'
 export type { KitBar, KitBarOptions, UiKit } from './ext-kit.ts'
@@ -83,6 +86,18 @@ export type { ProcActOptions, ProcAttachment, ProcCreateOptions, ProcsChange } f
 export type { ContributedProcRecipe } from './proc-recipes.ts'
 export type { FrameDeskGroup, FrameFilter, FramePane, FrameSnapshot, PanelFrameRow, PanelFrameTree } from './panel-frames.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
+
+/** A pane found by the name of a label it wears. */
+export interface LabelledPane {
+  id: string
+  title: string
+  /** Where it is ("Mesa 1", "Gaveta", a pad's title). */
+  place?: string
+  /** A new chip element of the matching label. */
+  chip(): HTMLElement
+  /** Brings the pane to the front wherever it lives and focuses it. */
+  open(): void
+}
 
 /** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
@@ -420,6 +435,35 @@ export interface ChooserSource {
   openUrl?(url: string, place: ChooserPlace): Promise<ChoiceResolution>
 }
 
+/** Rows an extension adds to the top bar's search box, in a group of their own below the tabs. */
+export interface SearchSource {
+  /** The heading of its rows ("Canais"). */
+  label: string
+  /** The noun the box's placeholder says ("canal"). */
+  noun: string
+  /**
+   * Asked with the trimmed text, never empty, only while the box is open. Answers now or later; while a later answer is
+   * awaited, the rows on screen whose name holds every word typed stay, and an answer for an old text is dropped. A throw
+   * or rejection lists nothing (the cause goes to the console).
+   */
+  items(query: string): readonly SearchItem[] | Promise<readonly SearchItem[]>
+  /** `items` answers late: it is asked once the typing pauses. */
+  remote?: boolean
+  /** The person picked the row `id`. */
+  open(id: string): void
+}
+
+export interface SearchItem {
+  /** Unique in its source. */
+  id: string
+  name: string
+  icon?: string
+  /** Dim text on the right (its state, its place). */
+  detail?: string
+  /** The pane that shows it when open: with that tab already among the tab rows, this row is not repeated and its `detail` is added to the tab's right text. */
+  paneId?: string
+}
+
 /** The id of the destination option picked in the chooser (the note's 'project', 'home', 'other'). */
 export type ChooserDestination = string
 
@@ -528,6 +572,8 @@ export interface AgentDesks {
 /** The tree of desks and panes (`desks.tree`): the queue desks, the system desks and the drawer, in that order. */
 export interface DeskTree {
   desks: TreeDesk[]
+  /** The catalog of pane labels. */
+  labels?: { id: string; name: string; color: string; icon: string }[]
 }
 
 /** A desk of the tree. `kind` tells the queue's desks from the system desks (a pill beside the drawer's) and the drawer. */
@@ -545,6 +591,8 @@ export interface TreeDesk {
 /** A pane of the tree, with the flags that are set (the others are absent). */
 export interface TreePane {
   id: string
+  /** Ids of the labels it wears (DeskTree.labels). */
+  labels?: string[]
   /** The pane type's id ('agent', 'note', 'browser', ...), 'unknown' when no type holds it. */
   type: string
   icon: string
@@ -610,17 +658,12 @@ export interface TabEmblem {
 }
 
 /**
- * A line of the panel's status bar an extension owns ("Atrium pela mesa · enviou pedido 14:02 ▾"): a chip after the core's
- * marks, in the item's hue. One per extension per pane. Only a terminal pane's status bar draws it; `panes.headItems` reads it
- * for any pane (a view that lists panes shows the same line).
- */
-/**
- * A strip of an extension inside a terminal pane, over the top of its terminal (it never resizes it): a short sentence and up
- * to three buttons. `tone: 'ask'` is a question that waits for the person (drawn in the alert colour, announced). The text is
- * redrawn only when it differs, so a countdown may set it every second.
+ * A pane's request in its first, simpler form (`panes.setBanner`): one per extension per pane, no asker and no deadline. New code
+ * uses `PaneRequest` (`panes.setRequests`); both draw the same card.
  */
 export interface PaneBanner {
   text: string
+  /** Accepted and without effect: every banner is a request. How a pane is goes on its seal (`panes.setHeadItem`). */
   tone?: 'info' | 'ask'
   actions?: readonly { id: string; label: string; primary?: boolean; run(): void }[]
 }
@@ -648,12 +691,22 @@ export interface PaneFaceView {
 /** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
 export type PaneUseKind = 'key' | 'pointer' | 'scroll'
 
+/**
+ * A line of the pane's header an extension owns ("Atrium pela mesa · enviou pedido 14:02 ▾"): how the pane is, in the item's
+ * hue. One per extension per pane. It stands in a terminal pane's status bar, after the core's marks, or, `pinned`, at the end
+ * of any pane's tab strip; `panes.headItems` reads it for any pane (a view that lists panes shows the same line).
+ */
 export interface PaneHeadItem {
   /** An icon name of app/renderer/icons.ts (an unknown name draws none). */
   icon: string
   hue?: number
   text: string
   tooltip: string
+  /**
+   * A state the person must not miss ("Com você"): the item stays in sight at the end of the tab strip while its pane is the
+   * active tab, and not in the status bar, which may be folded.
+   */
+  pinned?: boolean
   /**
    * A click on the item, with the item's element (to open a menu by it: `panes.showTabMenu(id, x, y, anchor)`). With it the
    * item is a button and shows a ▾; without it, plain text.
@@ -846,6 +899,8 @@ export interface TetherUi {
     focus(id: string): void
     /** Brings a pane to the front wherever it lives (its desk comes forward, the drawer or its pad opens, its tab is activated) and focuses it. */
     reveal(id: string): void
+    /** The panes wearing a label whose name holds the text (no case, no accents), in the desks' order; none for an empty text. */
+    byLabel(text: string): LabelledPane[]
     /**
      * Moves a pane to a queue desk, as the "Mover…" dialog does, with no question: only when nothing it holds would be lost
      * (nothing pending, or all of it travels with it). False when refused (unknown pane or desk, same desk, the add failed,
@@ -947,12 +1002,15 @@ export interface TetherUi {
      * extension per pane; with two extensions the first by id draws. It follows the pane and goes with the extension.
      */
     setTabLine(paneId: string, hue: number | undefined): void
-    /** This extension's line in the pane's status bar (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
+    /** This extension's line in the pane's header (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
     setHeadItem(paneId: string, item: PaneHeadItem | undefined): void
     /**
-     * This extension's strip inside a terminal pane (see PaneBanner); `undefined` removes it. One per pane (the last extension
-     * that set one draws). A pane with no terminal draws nothing. It goes with the extension.
+     * What ANY pane needs from the person, from this extension (see PaneRequest), in place of what an earlier call put there; an
+     * empty list or `undefined` takes them away. The core draws one card for all the extensions' requests on the pane, with
+     * ‹ n/m ›: docked on top of it, or on the corner card while it is out of sight. They go with the extension.
      */
+    setRequests(paneId: string, requests: readonly PaneRequest[] | undefined): void
+    /** The older, simpler form of `setRequests` (see PaneBanner), kept for the extensions that use it; `undefined` removes it. */
     setBanner(paneId: string, banner: PaneBanner | undefined): void
     /** This extension's face `faceId` (see PaneFace), offered to any terminal pane; it goes with the extension. */
     registerFace(faceId: string, face: PaneFace): IDisposable
@@ -996,7 +1054,7 @@ export interface TetherUi {
     emblemMenu(paneId: string, x: number, y: number): void
     /**
      * The "Identidade" block of a pane or an agent, to put in a menu of the extension's: "Renomear…", "Emblema…" and, for an
-     * agent, "Cor…" (ids 'pane.rename', 'tab.emblem', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
+     * agent, "Cor…", with "Etiquetas ›" (the pane's labels) before the colour (ids 'pane.rename', 'tab.emblem', 'tab.labels', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
      * emblem and the colour of an agent live in its slot, so an agent with no pane has them too. `rename`: what "Renomear…"
      * does instead of the tab's field (a field in the extension's own row). `at`: where the popovers open (page coordinates,
      * or a function read when the row runs); absent, by the focused element. Empty for an unknown id.
@@ -1039,6 +1097,12 @@ export interface TetherUi {
      */
     moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
     /**
+     * Adds and removes labels of a pane by name (label-rules.ts relabel): the catalog in layout.json and the pane's ids (its
+     * slot's, else its `labels` param) are written before it resolves. Resolves with 'labeled', 'no-pane', 'bad-icon',
+     * 'too-many' or 'cannot'.
+     */
+    relabel(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'>
+    /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
      * 'asleep', 'already' (it slept already) or 'no-pane' (no pane of that slot in the window).
@@ -1063,8 +1127,10 @@ export interface TetherUi {
   desks: {
     /** The queue's desks, in order, the agent desks among them (`agent: true`). */
     list(): readonly DeskView[]
+    /** The four drawers, in order, each with the name in force (the person's, or the default one). They are never in `list`. */
+    drawers(): readonly { id: string; name: string }[]
     activeId(): string
-    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, or the visible desk changed. */
+    /** A desk was added, removed, renamed, recoloured, moved, put to sleep or woken, a drawer was renamed, or the visible desk changed. */
     onDidChange(listener: () => void): IDisposable
     /**
      * Where what this agent opens in the app is born: the daemon's affinity rule (`place-for-agent`), the desk and why.
@@ -1483,6 +1549,11 @@ export interface TetherUi {
     destinations(itemId: string, destinations: ChooserDestinations): IDisposable
     /** The rows of a type of the rail ('web', 'file', 'channel'); several sources of one type are listed in registration order. */
     source(scope: ChooserSourceScope, source: ChooserSource): IDisposable
+  }
+  /** The top bar's search box: rows an extension adds below the tabs. */
+  search: {
+    /** Groups are drawn in registration order, at most five rows each, in the order the source gave. */
+    source(source: SearchSource): IDisposable
   }
   /**
    * The top bar's status icons (left of the connection icon). The manifest declares the icon (`contributes.status`); this

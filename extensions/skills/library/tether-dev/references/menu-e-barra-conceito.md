@@ -1,8 +1,6 @@
 # Menu e barra: um conceito, duas construções
 
-> Os caminhos de código citados aqui (`app/`, `src/`, `extensions/`, `test/`, `docs/`) são do repositório do tether: só com o clone. Sem ele, use as regras, e não procure os arquivos.
-
-Leia antes de planejar qualquer interface com ação. Aqui está **o conceito**: o que é barra, o que é menu, quando usar cada um e o que a pessoa pode mudar. **Como ligar** uma barra e o seu ⋯ no código do tether está em [barras-e-menus.md](./barras-e-menus.md).
+Leia antes de planejar qualquer interface com ação. Aqui está **o conceito**: o que é barra, o que é menu, quando usar cada um e o que a pessoa pode mudar. **Como ligar** uma barra e o seu ⋯ pela API está na seção 10.
 
 ## 1. Quando usar barra, quando usar menu
 
@@ -156,7 +154,29 @@ Id e superfície ficam gravados na pessoa: mudar um deles apaga as marcas dela.
 
 O porquê dessas regras está em [janela-leve.md](./janela-leve.md).
 
-## 10. Antes de entregar
+## 10. Como ligar pela API
+
+**Uma barra:** `ui.kit.actionBar(options)`, numa prancheta, numa guia ou numa linha de lista. Ponha `element` na página, chame `changed()` quando as linhas mudarem e `dispose()` ao sair.
+
+| Opção | O que é |
+|---|---|
+| `menu` | o nome da barra dentro da extensão (`card`, `task`); a superfície gravada é `ext:<extensão>:<menu>`. Barras com as mesmas ações dividem o mesmo nome, que nunca muda |
+| `menuLabel` | como a tela "Ações rápidas…" chama essa barra |
+| `label` | o nome acessível da barra ("Ações da tarefa") |
+| `entries()` | todas as linhas do ⋯ (`ContextMenuItem`, com `id`); as que têm `pin` são os fixados de fábrica: `'icon'`, `'primary'` (ícone e texto) ou `'highlight'` |
+| `tabRows()` | só na barra de uma guia: `() => ui.panes.tabMenuEntries(paneId)` |
+
+- **A barra desenha os fixados contra a mesma lista que o ⋯ mostra.** `ui.kit.actionBar` já garante isso: todo item que a pessoa fixar vira botão, com o ícone e o `run` da linha.
+- **Na barra de uma guia, passe `tabRows`.** Assim o ⋯ traz também o menu da guia, com o Espiar fixado de fábrica. Uma linha sua com o mesmo `id` de uma linha da guia aparece uma vez só, no lugar da sua. Só um ⋯ por guia leva o menu dela.
+- **`changed()` e não `refresh()`** para o que muda sem gesto: fora de vista, a barra só marca que ficou velha.
+
+**O botão direito:** `ui.menus.context(x, y, linhas, quemAbriu, { menu, label })`, com o mesmo `menu` da barra para as marcas valerem nos dois, abre o menu completo, com a faixa.
+
+**Uma lista de valores** (as opções de um ajuste) não é uma superfície de ações: passe `{ menu, plain: true }` e as linhas saem como vieram, sem marcas nem faixa. Com `above: true`, o `y` é a borda de cima de quem abriu e o menu abre para cima.
+
+**Linhas em menus do tether:** na guia, `ui.panes.tabMenu(provider)`; na guia de agente, `ui.agents.tabMenu(provider)`; na mesa, `ui.desks.menu(provider)`; no menu ≡, `contributes.menus.app`. Quando a linha é a sua forma de uma ação do núcleo (`pane.copy-link`, `pane.move`, `pane.rename`, `pane.close`), diga em `sameAs`.
+
+## 11. Antes de entregar
 
 - [ ] Os fixados estão na própria coisa, e não só dentro do ⋯.
 - [ ] O ⋯ da barra abre o menu sem a faixa; o botão direito abre o completo.
@@ -165,9 +185,3 @@ O porquê dessas regras está em [janela-leve.md](./janela-leve.md).
 - [ ] Fechar é a última linha.
 - [ ] Uma ação do núcleo aparece uma vez só (`sameAs`).
 
-## Onde mora (só com o clone)
-
-- A base pura (esquema, marcas, ordem de recolher): `app/shared/actions/`.
-- O estado vivo: `app/renderer/menu-state.ts`. A árvore: `app/renderer/menu-tree.ts`.
-- A barra: `app/renderer/action-bar.ts`. O menu do fixado: `app/renderer/pin-menu.ts`. As linhas com controle: `app/renderer/menu-control.ts`.
-- O editor "Ações rápidas…": `extensions/quick-actions/`.

@@ -136,6 +136,8 @@ export interface SegView {
   name: string
   color: string
   active: boolean
+  /** The default desk (the star). */
+  isDefault?: boolean
   done: number
   waiting: number
   /** A pane of the desk is mid-turn (the quiet green dot, shown only without attention). */
@@ -147,15 +149,15 @@ export interface SegView {
 }
 
 /** The row's structure: desks (order, names, colours, sleep) and the active one. A change re-fits right away. */
-export function structureKey(desks: readonly { id: string; name: string; color: string; asleep?: boolean }[], active: string): string {
-  return JSON.stringify([active, desks.map(d => [d.id, d.name, d.color, d.asleep === true])])
+export function structureKey(desks: readonly { id: string; name: string; color: string; asleep?: boolean; default?: boolean }[], active: string): string {
+  return JSON.stringify([active, desks.map(d => [d.id, d.name, d.color, d.asleep === true, d.default === true])])
 }
 
 /** What changes a segment's natural width or the fit: names, the active desk, the badge's text, the busy dot. */
 export function measureKey(views: readonly SegView[]): string {
   return JSON.stringify(views.map(v => {
     const total = v.done + v.waiting
-    return [v.id, v.name, v.active, total > 0 ? String(total) : v.busy ? '•' : '', v.routedHue !== undefined]
+    return [v.id, v.name, v.isDefault === true, v.active, total > 0 ? String(total) : v.busy ? '•' : '', v.routedHue !== undefined]
   }))
 }
 
@@ -166,6 +168,6 @@ export function measureKey(views: readonly SegView[]): string {
 export function paintKey(visible: readonly string[], views: readonly SegView[], hints: readonly string[]): string {
   const shown = new Set(visible)
   return JSON.stringify(views.flatMap((v, i) => shown.has(v.id)
-    ? [[v.id, v.name, v.color, v.active, v.done, v.waiting, v.busy, v.routedHue ?? null, v.lines, hints[i] ?? '']]
+    ? [[v.id, v.name, v.color, v.isDefault === true, v.active, v.done, v.waiting, v.busy, v.routedHue ?? null, v.lines, hints[i] ?? '']]
     : []))
 }

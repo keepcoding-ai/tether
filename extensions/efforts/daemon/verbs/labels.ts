@@ -4,6 +4,7 @@ import { authorOfCaller, ok, optFlag, optString, wantString, type EffortVerbDef 
 
 export const labelsVerb: EffortVerbDef = {
   name: 'labels',
+  needsProof: false,
   description: 'List the catalog of labels (id, text, icon, colors).',
   help: 'Lista o catálogo de labels.',
   input: { type: 'object', properties: {} },
@@ -15,6 +16,7 @@ export const labelsVerb: EffortVerbDef = {
 
 export const labelVerb: EffortVerbDef = {
   name: 'label',
+  needsProof: true,
   description: 'Create a label (no `id`) or edit one (`id`): `text`, `fg` and `bg` (#rrggbb), `icon`, `pinned`. A poor contrast is reported in `warning`, never refused.',
   help: 'Cria ou edita uma label (--fg #rrggbb --bg #rrggbb, --id para editar).',
   input: {
@@ -36,6 +38,7 @@ export const labelVerb: EffortVerbDef = {
 
 export const unlabelVerb: EffortVerbDef = {
   name: 'unlabel',
+  needsProof: true,
   description: 'Take a label out of the catalog and of every effort that has it (`id`, or its text).',
   help: 'Tira uma label do catálogo e de todos os efforts.',
   input: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },

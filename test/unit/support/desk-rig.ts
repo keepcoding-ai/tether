@@ -29,7 +29,7 @@ export interface Panel {
 }
 export interface Shell { readonly content: object; init(p: unknown): void; dispose(): void }
 interface SavedView { id: string; title?: string | undefined; contentComponent?: string | undefined; tabComponent?: string | undefined; params: Record<string, unknown> }
-export interface View { panels: Record<string, SavedView>; group: string }
+export interface View { panels: Record<string, SavedView>; group: string; grid?: Record<string, unknown> }
 export interface Frame { id: string; dock: Dock; element: { classList: { toggle(): void } }; dockEl: { classList: { toggle(): void } } }
 export interface Desk {
   frames: Map<string, Frame>
@@ -120,6 +120,7 @@ export class Dock {
     return {
       panels: Object.fromEntries(this.panels.map(p => [p.id, { id: p.id, title: p.title, contentComponent: p.component, params: p.params }])),
       group: this.groups[0]?.id ?? '',
+      grid: {},
     }
   }
   fromJSON(view: View): void {
@@ -154,15 +155,26 @@ export function makeDesk(proto: object, host: DockHost, name: string, frames: Re
     desk.wireFrame(f)
     return f
   }
+  // The grid a `fromJSON` loaded, given back by `toJSON` while its frames are the ones in the desk (sizes and nesting kept).
+  let loaded: { root: unknown; ids: string } | undefined
+  const leafIds = (n: { type: string; data: unknown }): string[] => n.type === 'leaf' ? [(n.data as { id: string }).id] : (n.data as Array<{ type: string; data: unknown }>).flatMap(leafIds)
   Object.assign(desk, {
     frames: map,
     pendingViews: {},
-    boards: { structureChanged() {}, syncMaximized() {} },
-    groupViews: { structureChanged() {} },
+    meta: { id: name, name, color: 'blue' },
+    boards: { structureChanged() {}, syncMaximized() {}, collapsedKeys: () => undefined, restore() {} },
+    groupViews: { structureChanged() {}, saved: () => undefined, restore() {} },
     host: { onPanelsChange: () => { host.log('panels changed') }, onLayoutChange() {} },
     grid: {
       get panels() { return [...map.values()] },
-      toJSON: () => ({ grid: { orientation: 'HORIZONTAL', root: { type: 'branch', data: [...map.keys()].map(id => ({ type: 'leaf', data: { id } })) } } }),
+      toJSON: () => ({ grid: { orientation: 'HORIZONTAL', root: loaded && loaded.ids === [...map.keys()].join(',') ? loaded.root : { type: 'branch', data: [...map.keys()].map(id => ({ type: 'leaf', data: { id } })) } } }),
+      fromJSON: (o: { grid: { root: { type: string; data: unknown } } }) => {
+        for (const f of [...map.values()]) { for (const p of [...f.dock.panels]) f.dock.removePanel(p); map.delete(f.id) }
+        const ids = leafIds(o.grid.root)
+        loaded = { root: o.grid.root, ids: ids.join(',') }
+        for (const id of ids) newFrame(id)
+      },
+      clear: () => { for (const f of [...map.values()]) map.delete(f.id) },
       addPanel: (o: { id: string }) => newFrame(o.id),
       removePanel: (f: Frame) => { host.log(`frame gone ${name}/${f.id}`); map.delete(f.id) },
     },

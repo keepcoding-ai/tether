@@ -44,7 +44,7 @@ const PLAIN = 'Abrir fora do tether [botão do meio]'
 // The menu of a link is a surface's menu: the strip of pins on top (none pinned: no text), the rows, the settings block. With the
 // browser on, an address is grouped by where it opens (link-menu-rules.ts addressPlan): this desk, the Browser desk, outside.
 const surface = (rows: string[]): string[] => ['', '-', ...rows, '-', 'Ações rápidas…']
-const ADDRESS_MENU = surface(['Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
+const ADDRESS_MENU = surface(['Nesta mesa', 'Abrir em guia', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
   'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', '-', 'Copiar link'])
 
 function servePage(): Promise<{ server: Server; base: string; hits: Record<string, number> }> {

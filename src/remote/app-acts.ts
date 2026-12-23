@@ -47,6 +47,8 @@ export type AppAct =
   | { act: 'desks.close'; deskId: string; seen: string; panes: 'move' | 'stop' }
   | { act: 'panes.hibernate' | 'panes.wake' | 'panes.suspend'; deskId: string; paneId: string }
   | { act: 'panes.move'; deskId: string; paneId: string; to: string }
+  // A label put on or taken off a pane, by name; a name the catalog lacks is created with `color` and `icon`.
+  | { act: 'panes.label'; deskId: string; paneId: string; name: string; mode: 'add' | 'remove'; color?: DeskColor; icon?: string }
   | { act: 'panes.close'; deskId: string; seen: string; paneId: string; process: 'keep' | 'stop' }
   | { act: 'closed.reopen'; slotId: string; deskId: string }
   | { act: 'closed.forget'; slotId: string }
@@ -57,7 +59,7 @@ export type AppAct =
   | { act: 'create.browser'; deskId: string }
 
 /** What a field may hold: an id, a desk's name, a colour, a folder's id, or one of a closed list of values. */
-type Field = 'id' | 'name' | 'color' | 'folder' | readonly string[]
+type Field = 'id' | 'name' | 'color' | 'folder' | 'icon' | readonly string[]
 interface ActRule { readonly need: Readonly<Record<string, Field>>; readonly may?: Readonly<Record<string, Field>> }
 
 /**
@@ -79,6 +81,7 @@ export const APP_ACT_FIELDS = {
   'panes.wake': { need: { deskId: 'id', paneId: 'id' } },
   'panes.suspend': { need: { deskId: 'id', paneId: 'id' } },
   'panes.move': { need: { deskId: 'id', paneId: 'id', to: 'id' } },
+  'panes.label': { need: { deskId: 'id', paneId: 'id', name: 'name', mode: ['add', 'remove'] }, may: { color: 'color', icon: 'icon' } },
   'panes.close': { need: { deskId: 'id', seen: 'name', paneId: 'id', process: ['keep', 'stop'] } },
   'closed.reopen': { need: { slotId: 'id', deskId: 'id' } },
   'closed.forget': { need: { slotId: 'id' } },
@@ -99,12 +102,14 @@ const DEFAULTS: Partial<Record<AppActOp, Record<string, string>>> = {
 /** An id as the app and tetherd make them: a desk's (`desk-1`), a pane's or a slot's. */
 const ID_RE = /^[\w.:-]{1,64}$/
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v)
+/** A Phosphor icon name; the app refuses one its library lacks. */
+const ICON_RE = /^[a-z0-9-]{1,48}$/
 const isColor = (v: unknown): v is DeskColor => typeof v === 'string' && (DESK_COLORS as readonly string[]).includes(v)
 /** A desk's name in its kept form: one line, folded, within the ceiling and not empty. */
 const isCleanName = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= DESK_NAME_MAX && sanitizeDeclaredName(v) === v
 
 const fieldOk = (f: Field, v: unknown): boolean =>
-  f === 'id' ? isId(v) : f === 'name' ? isCleanName(v) : f === 'color' ? isColor(v) : f === 'folder' ? typeof v === 'string' && FOLDER_ID_RE.test(v)
+  f === 'id' ? isId(v) : f === 'name' ? isCleanName(v) : f === 'color' ? isColor(v) : f === 'icon' ? typeof v === 'string' && ICON_RE.test(v) : f === 'folder' ? typeof v === 'string' && FOLDER_ID_RE.test(v)
     : typeof v === 'string' && f.includes(v)
 
 const ruleOf = (op: string): ActRule | undefined => (Object.hasOwn(APP_ACT_FIELDS, op) ? APP_ACT_FIELDS[op as AppActOp] : undefined)

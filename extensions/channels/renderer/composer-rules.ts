@@ -51,7 +51,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { id: 'poll', name: 'enquete', hint: 'abrir enquete' },
 ]
 
-export const SLASH_TEXT = { listLabel: 'Comandos do canal' } as const
+export const SLASH_TEXT = { listLabel: 'Comandos do canal', commandsLabel: 'Comandos do agente', key: '/ comandos' } as const
 
 /** The commands a text may name, given the ids the box can run now. */
 const usable = (ids: ReadonlySet<SlashId>): SlashCommand[] => SLASH_COMMANDS.filter(c => ids.has(c.id))
@@ -68,6 +68,13 @@ export function filterSlash(term: string, ids: ReadonlySet<SlashId>): SlashComma
   const t = plain(term)
   const all = usable(ids)
   return [...all.filter(c => c.name.startsWith(t)), ...all.filter(c => !c.name.startsWith(t) && c.name.includes(t))]
+}
+
+/** The commands of a conversation of two a term asks for: the names that start with it, then the ones that have it (two letters on). */
+export function filterCommands<C extends { name: string }>(term: string, commands: readonly C[]): C[] {
+  const q = term.toLowerCase()
+  const starts = commands.filter(c => c.name.toLowerCase().startsWith(q))
+  return q.length < 2 ? starts : [...starts, ...commands.filter(c => !starts.includes(c) && c.name.toLowerCase().includes(q))]
 }
 
 /** What a line of the box is: a command with its argument, a literal speech ("//x" sends "/x"), or an ordinary speech. */

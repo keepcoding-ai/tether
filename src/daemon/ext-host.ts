@@ -7,6 +7,7 @@
 // unsatisfiable extension is logged and skipped, never taking tetherd down. An extension from outside gets the same API, minus
 // what the CLI and Electron main also read by activating this list (agent engines, doctor checks, trace logs): its code does not run there.
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
@@ -147,6 +148,7 @@ export class DaemonExtensionHost implements IDisposable {
         if (e.deactivate) { const deactivate = e.deactivate; own.add(toDisposable(() => deactivate())) }
       } catch (err) {
         own.dispose()
+        captureThrown('load', `ext:${id}`, err)
         fail(id, `falhou ao ativar: ${(err as Error).message}`)
         continue
       }

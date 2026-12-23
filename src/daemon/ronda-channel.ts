@@ -1,6 +1,6 @@
 // The ronda's channel: how tetherd wakes an agent from INSIDE, never through its terminal. One MCP server of the daemon's own,
 // `tether-ronda`, served per slot over Streamable HTTP (mcp-http.ts) to agents whose CLI takes channel notifications
-// (AgentContribution.channel: Claude Code's `notifications/claude/channel`). When the ronda is due, the daemon sends one
+// (AgentContribution.channel or rondaPlan: `notifications/claude/channel`, Claude Code and an in-process soul). When the ronda is due, the daemon sends one
 // notification on the slot's GET stream; the CLI queues it as a turn of its own, so the user's draft in the input box is never
 // touched, and a busy agent sees it between tool calls.
 //
@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { SlotStore } from '../core/slot-store.ts'
 import { createExecutor } from '../exec/executor.ts'
 import { httpMcpConfigOf } from '../agents/mcp.ts'
-import type { ChannelConfirm } from '../agents/registry.ts'
+import type { AgentContribution, ChannelConfirm } from '../agents/registry.ts'
 import { withLeadingArgs } from '../agents/skills.ts'
 import type { LaunchPlan } from '../agents/types.ts'
 import { McpHttpHost, type McpBackend, type McpBackendSpec, type McpTransport } from './mcp-http.ts'
@@ -52,6 +52,19 @@ export interface RondaChannelAgent {
   args: string[]
   inject(plan: LaunchPlan, configFile: string, servers?: readonly string[]): LaunchPlan | Promise<LaunchPlan>
   confirm?: ChannelConfirm
+  /** Turns the channel on in place of `args` (AgentContribution.channelPlan, of an agent with `rondaPlan`); undefined = this plan takes none. */
+  plan?(plan: LaunchPlan, servers: readonly string[]): LaunchPlan | undefined
+  /** Why a launch with these args cannot take the ronda (Portuguese); undefined = it can. */
+  refusal?(args: readonly string[]): string | undefined
+}
+
+/** How an agent's contribution takes the ronda's channel (`channel`, or `channelPlan` with `rondaPlan`, and `mcp.http`); undefined = it has none. */
+export function rondaChannelOf(c: Pick<AgentContribution, 'mcp' | 'channel' | 'channelPlan' | 'rondaPlan' | 'channelConfirm'> | undefined): RondaChannelAgent | undefined {
+  if (!c?.mcp?.http) return undefined
+  const base = { inject: c.mcp.inject, ...(c.channelConfirm ? { confirm: c.channelConfirm } : {}) }
+  if (c.channel) return { ...base, args: c.channel(RONDA_MCP_SERVER) }
+  if (c.channelPlan && c.rondaPlan) return { ...base, args: [], plan: c.channelPlan, refusal: c.rondaPlan.refusal }
+  return undefined
 }
 
 /** One slot's server: answers the handshake and sends the ronda when asked. */
@@ -176,7 +189,7 @@ export class RondaChannel {
 
   /**
    * The plan with the channel offered (a new key, the MCP file, the CLI's channel args), or the plan given when the agent takes
-   * no channel or the host is not listening. `offered` says which. Resolves once the MCP file is on disk (a barrier: the
+   * no channel, refuses this plan (`refusal`) or the host is not listening. `offered` says which. Resolves once the MCP file is on disk (a barrier: the
    * CLI reads it as it starts). A revoke or another prepare of the slot while it waits wins: this one offers nothing.
    * Never rejects: a failure is logged and the plan kept.
    */
@@ -186,7 +199,7 @@ export class RondaChannel {
     if (!agent) return { plan, offered: false }
     await this.listening?.catch(() => undefined)
     const url = this.host.urlOf(slotId)
-    if (!url || this.runs.get(slotId) !== run) return { plan, offered: false }
+    if (!url || this.runs.get(slotId) !== run || agent.refusal?.(plan.args) !== undefined) return { plan, offered: false }
     try {
       const file = this.fileOf(slotId)
       const text = JSON.stringify(httpMcpConfigOf(RONDA_MCP_SERVER, url, ENV_RONDA_MCP_KEY), null, 2) + '\n'
@@ -197,7 +210,10 @@ export class RondaChannel {
       if (!this.store.isEcho(file, text)) throw new Error('o arquivo MCP da ronda não foi gravado')
       const key = randomBytes(24).toString('base64url')
       let next = await agent.inject(plan, file, [RONDA_MCP_SERVER])
-      next = withLeadingArgs({ ...next, env: { ...next.env, [ENV_RONDA_MCP_KEY]: key } }, agent.args)
+      next = { ...next, env: { ...next.env, [ENV_RONDA_MCP_KEY]: key } }
+      const channeled = agent.plan ? agent.plan(next, [RONDA_MCP_SERVER]) : withLeadingArgs(next, agent.args)
+      if (!channeled) throw new Error('o agente não recebe o canal nesta linha de comando')
+      next = channeled
       this.host.grant(slotId, key, this.specOf(slotId))
       return { plan: next, offered: true, run }
     } catch (e) {

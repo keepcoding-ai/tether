@@ -43,7 +43,7 @@ export type IssueErrorCode =
   /** The vision changed again after the change the person was looking at. */
   | 'vision-changed-again'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
-  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'bad-content' | 'empty-content' | 'too-large'
+  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
 
@@ -59,6 +59,9 @@ export class IssueError extends Error {
 
 /** Who acted (the daemon proves it) and when. */
 export interface Stamp { by: string; byName: string; at: string }
+
+/** The issue's own mark of an act: when it changed and who changed it. Every issue-level write spreads this. */
+export const touched = (stamp: Stamp): Pick<Issue, 'updated' | 'updatedBy' | 'updatedByName'> => ({ updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName })
 
 // ---- text ------------------------------------------------------------------------------------
 
@@ -175,7 +178,7 @@ export function openIssue(
     to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
     ...(o.channel ? { channel: o.channel } : {}),
     ...(o.desk ? { desk: o.desk } : {}),
-    created: stamp.at, updated: stamp.at,
+    created: stamp.at, ...touched(stamp),
   }
   const entries = [entryOf(stamp, 'create', `abriu a issue ${quoted(issue.title)}`)]
   if (owner && owner.id !== stamp.by) entries.push(entryOf(stamp, 'owner', `deu a issue para ${owner.name}`))
@@ -187,7 +190,7 @@ export interface IssuePatch { title?: string; owner?: Who | null; to?: Who; tags
 
 /** Changes what the patch says; what is already so counts as nothing, and with nothing left the same issue comes back, no entries. */
 export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueResult {
-  const next: Issue = { ...issue, updated: stamp.at }
+  const next: Issue = { ...issue, ...touched(stamp) }
   const entries: ActivityEntry[] = []
   if (patch.title !== undefined) {
     const title = wantLine(patch.title, 'title', LIMITS.title)
@@ -216,7 +219,7 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
 export function setChannel(issue: Issue, channel: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
   if (channel === issue.channel) return { issue, entries: [] }
   const { channel: _was, ...rest } = issue
-  const next: Issue = { ...rest, ...(channel ? { channel } : {}), updated: stamp.at }
+  const next: Issue = { ...rest, ...(channel ? { channel } : {}), ...touched(stamp) }
   const to = channel ? `#${names(channel)}` : ''
   const from = issue.channel ? `#${names(issue.channel)}` : ''
   const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
@@ -230,7 +233,7 @@ export function setChannel(issue: Issue, channel: string | undefined, names: (id
 export function setDesk(issue: Issue, desk: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
   if (desk === issue.desk) return { issue, entries: [] }
   const { desk: _was, ...rest } = issue
-  const next: Issue = { ...rest, ...(desk ? { desk } : {}), updated: stamp.at }
+  const next: Issue = { ...rest, ...(desk ? { desk } : {}), ...touched(stamp) }
   const text = !issue.desk ? `levou a issue para a mesa ${names(desk!)}` : !desk ? `tirou a issue da mesa ${names(issue.desk)}` : `trocou a issue da mesa ${names(issue.desk)} para ${names(desk)}`
   return { issue: next, entries: [entryOf(stamp, 'desk', text)] }
 }
@@ -243,7 +246,7 @@ export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp)
   const { pause: _paused, ...kept } = issue
   const outcome = words?.split('\n')[0]?.trim()
   return {
-    issue: { ...kept, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, ...(outcome ? { closedNote: cut(outcome, LIMITS.title) } : {}), updated: stamp.at },
+    issue: { ...kept, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, ...(outcome ? { closedNote: cut(outcome, LIMITS.title) } : {}), ...touched(stamp) },
     entries: [entryOf(stamp, 'close', `fechou a issue${words ? `: ${words}` : ''}`)],
   }
 }
@@ -252,7 +255,7 @@ export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp
   if (issue.closedAt === undefined) throw new IssueError('bad-state', `${issueNo(issue.number)} já está aberta; para encerrá-la use \`close\``)
   const words = longText(note, 'note')
   const { closedAt: _at, closedBy: _by, closedByName: _name, closedNote: _note, ...open } = issue
-  return { issue: { ...open, updated: stamp.at }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
+  return { issue: { ...open, ...touched(stamp) }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
 }
 
 // ---- pauses ----------------------------------------------------------------------------------
@@ -313,7 +316,7 @@ export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; 
   if (was && was.kind === kind && was.reason === pause.reason && was.batch === pause.batch && JSON.stringify(was.back ?? {}) === JSON.stringify(pause.back ?? {})) return { issue, entries: [] }
   const words = backWords({ ...(o.back?.issue ? { issue: o.back.issue.number } : {}), ...(date ? { date } : {}), ...(phrase ? { phrase } : {}) })
   const text = `${PAUSE_DONE[kind]} a issue${reason ? `: ${reason}` : ''}${words ? `${reason ? '; ' : ': '}${words}` : ''}${was && was.kind !== kind ? ` (estava ${PAUSE_NAME[was.kind]})` : ''}`
-  return { issue: { ...issue, pause, updated: stamp.at }, entries: [byAgent ? forPersonEntry(stamp, verb, text) : entryOf(stamp, verb, text)] }
+  return { issue: { ...issue, pause, ...touched(stamp) }, entries: [byAgent ? forPersonEntry(stamp, verb, text) : entryOf(stamp, verb, text)] }
 }
 
 /** Takes the pause off. Closed or not paused: a refusal that says what to do. */
@@ -322,13 +325,13 @@ export function resumeIssue(issue: Issue, note: string | undefined, stamp: Stamp
   if (!issue.pause) throw new IssueError('not-paused', `${issueNo(issue.number)} não está pausada; veja as pausadas com \`list\` e \`pause: "any"\``)
   const words = longText(note, 'note')
   const { pause: _was, ...rest } = issue
-  return { issue: { ...rest, updated: stamp.at }, entries: [entryOf(stamp, 'resume', `retomou a issue (estava ${PAUSE_NAME[issue.pause.kind]})${words ? `: ${words}` : ''}`)] }
+  return { issue: { ...rest, ...touched(stamp) }, entries: [entryOf(stamp, 'resume', `retomou a issue (estava ${PAUSE_NAME[issue.pause.kind]})${words ? `: ${words}` : ''}`)] }
 }
 
 /** The person opened an issue an agent paused: the pause stops waiting for her. Nothing to see (a pause of hers, one already seen, none): nothing happens. */
 export function seePause(issue: Issue, stamp: Stamp): IssueResult {
   if (issue.closedAt !== undefined || !pauseWaits(issue.pause)) return { issue, entries: [] }
-  return { issue: { ...issue, pause: { ...issue.pause!, seen: true }, updated: stamp.at }, entries: [entryOf(stamp, 'seen', `viu a ${PAUSE_NAME[issue.pause!.kind]}`)] }
+  return { issue: { ...issue, pause: { ...issue.pause!, seen: true }, ...touched(stamp) }, entries: [entryOf(stamp, 'seen', `viu a ${PAUSE_NAME[issue.pause!.kind]}`)] }
 }
 
 // ---- what is computed ------------------------------------------------------------------------
@@ -384,11 +387,25 @@ export function askSinceOf(issue: Open, doc: ItemsDoc): string | undefined {
   return times.reduce<string | undefined>((min, t) => (min === undefined || t < min ? t : min), undefined)
 }
 
+/** The delivery that has waited for the person the longest, as the summary carries it; a closed issue, or one for an agent, has none. */
+function oldestDelivery(issue: Open, doc: ItemsDoc): Summary['delivery'] {
+  if (issue.closedAt !== undefined || issue.to !== USER) return undefined
+  const since = (d: Deliverable): string => d.deliveredAt ?? d.updated
+  let first: Deliverable | undefined
+  for (const d of doc.deliverables) if (d.state === 'delivered' && (first === undefined || since(d) < since(first))) first = d
+  return first && { id: first.id, text: first.text, ...(first.file ? { file: first.file } : {}) }
+}
+
 /** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
 export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
+  // Who made the last change: the items file's own stamp when it is the newer of the two files.
+  const fromDoc = doc.updated >= issue.updated
+  const lastId = fromDoc ? doc.updatedBy : issue.updatedBy
+  const last = lastId ? { id: lastId, name: fromDoc ? doc.updatedByName : issue.updatedByName } : undefined
   const open = doc.questions.filter((q) => q.state === 'open')
   const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
   const from = asList(doc.wf?.from)
+  const delivery = oldestDelivery(issue, doc)
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -398,12 +415,14 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.channel ? { channel: issue.channel } : {}),
     ...(issue.desk ? { desk: issue.desk } : {}),
     created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
+    ...(last ? { updatedBy: last.id, ...(last.name ? { updatedByName: last.name } : {}) } : {}),
     ...(issue.closedAt ? { closedAt: issue.closedAt } : {}),
     withYou: withYouOf(issue, doc), questions: open.length,
     delivered: count('delivered'), approved: count('approved'), deliverables: doc.deliverables.length - count('parked'),
     counts: { ...view.counts },
     ...(view.now ? { now: view.now.text } : {}),
     ...(open[0] ? { question: open[0].text } : {}),
+    ...(delivery ? { delivery } : {}),
     ...(since ? { askSince: since } : {}),
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),

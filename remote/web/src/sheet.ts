@@ -11,7 +11,7 @@ import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import { PROOF_LINE, reasonCheck, type Question } from './manage-rules.ts'
-import { el } from './ui-lite.ts'
+import { el, emblemBadge } from './ui-lite.ts'
 
 const BACK = new Set(['Escape', 'GoBack', 'BrowserBack'])
 let seq = 0
@@ -384,13 +384,13 @@ export function pick(tier: Tier, title: string, items: readonly PickItem[], o: {
   })
 }
 
-export interface DeskDraft { name: string; color: HueName }
+export interface DeskDraft { name: string; color: HueName; icon?: string }
 
 /**
  * A desk's name and colour (a new desk), or the colour alone ("Cor…"). The colours are the app's twelve, a group of radios
  * the arrows walk; `check` says why a name is refused (the portal's ceiling) before anything goes.
  */
-export function deskForm(tier: Tier, o: { title: string; submit: string; name?: string; color: HueName; withName: boolean; check(name: string): string | undefined }): Promise<DeskDraft | undefined> {
+export function deskForm(tier: Tier, o: { title: string; submit: string; name?: string; color: HueName; withName: boolean; placeholder?: string; icons?: readonly string[]; check(name: string): string | undefined }): Promise<DeskDraft | undefined> {
   return openSheet<DeskDraft>(tier, o.title, (body, done) => {
     let color: HueName = o.color
     let input: HTMLInputElement | undefined
@@ -402,7 +402,7 @@ export function deskForm(tier: Tier, o: { title: string; submit: string; name?: 
       input = el('input', 'rr-ask-in')
       input.type = 'text'
       input.value = o.name ?? ''
-      input.placeholder = 'Nome da mesa'
+      input.placeholder = o.placeholder ?? 'Nome da mesa'
       input.autocomplete = 'off'
       input.spellcheck = false
       input.dataset.field = 'name'
@@ -443,14 +443,38 @@ export function deskForm(tier: Tier, o: { title: string; submit: string; name?: 
     paint()
     const lab = el('span', 'rr-ask-f', 'Cor')
     lab.setAttribute('aria-hidden', 'true')
-    body.append(lab, group, err)
+    body.append(lab, group)
+    let icon = o.icons?.[0]
+    if (o.icons) {
+      const grid = el('div', 'rr-ask-icons')
+      grid.setAttribute('role', 'radiogroup')
+      grid.setAttribute('aria-label', 'Ícone')
+      for (const name of o.icons) {
+        const b = el('button', 'rr-ask-icon')
+        b.type = 'button'
+        b.setAttribute('role', 'radio')
+        b.dataset.icon = name
+        b.setAttribute('aria-checked', String(name === icon))
+        b.setAttribute('aria-label', name)
+        b.append(emblemBadge({ name, icon: name, color: '' as HueName }))
+        b.addEventListener('click', () => {
+          icon = name
+          for (const x of grid.querySelectorAll('button')) x.setAttribute('aria-checked', String(x === b))
+        })
+        grid.append(b)
+      }
+      const t = el('span', 'rr-ask-f', 'Ícone')
+      t.setAttribute('aria-hidden', 'true')
+      body.append(t, grid)
+    }
+    body.append(err)
     const go = button('rr-ask-c', o.submit, 'neutral')
     go.dataset.choice = 'submit'
     const submit = (): void => {
       const name = input?.value ?? o.name ?? ''
       const why = o.withName ? o.check(name) : undefined
       if (why) { err.textContent = why; err.hidden = false; input?.focus(); return }
-      done({ name, color })
+      done({ name, color, ...(icon ? { icon } : {}) })
     }
     go.addEventListener('click', submit)
     input?.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); submit() } })

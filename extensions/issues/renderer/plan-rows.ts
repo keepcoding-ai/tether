@@ -33,6 +33,8 @@ interface RowBase {
   card?: string
   /** The item has a markdown block. */
   block?: true
+  /** News: the item itself changed; for a folded group or run, anything inside it did. */
+  news?: true
 }
 export interface MilestoneRow extends RowBase { kind: 'milestone'; text: string; why?: string; state: PlanState; word: string; open: boolean; here: boolean; counts: RowCounts; says: RowSays[] }
 /** `open` and `counts` only when it has parts. `indent`: steps to the right (0 for a milestone's own tasks). */
@@ -112,8 +114,10 @@ function saysOf(view: PlanView, i: number): RowSays[] {
   return out
 }
 
+const NO_NEWS: ReadonlySet<string> = new Set()
+
 /** The rows on show, in order. `light`: the form of a small issue, one plain line per item. */
-export function planRows(view: PlanView, folds: PlanFolds = {}, light = false): PlanList {
+export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, news: ReadonlySet<string> = NO_NEWS): PlanList {
   const rows: PlanRow[] = []
   const at = new Map<string, number>()
   const here = currentMilestone(view)
@@ -128,7 +132,7 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false): 
       const key = runKey(ids[0]!)
       const open = runOpen(folds, ids)
       if (!open) for (const id of ids) at.set(id, rows.length)
-      push({ kind: 'run', key, ...base, ids, label: `${ids.length} ${noun}`, peek: open ? '' : e.slice(-PEEK_NAMES).reverse().map((i) => view.nodes[i]!.item.text).join(' · '), open })
+      push({ kind: 'run', key, ...base, ...(!open && ids.some((id) => news.has(id)) ? { news: true as const } : {}), ids, label: `${ids.length} ${noun}`, peek: open ? '' : e.slice(-PEEK_NAMES).reverse().map((i) => view.nodes[i]!.item.text).join(' · '), open })
       if (open) list(e, { ...place, level: place.level + 1, up: key }, noun)
     }
   }
@@ -136,7 +140,11 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false): 
   const item = (i: number, base: Omit<RowBase, 'key'>, place: Place): void => {
     const node = view.nodes[i]!
     const { id, text, why } = node.item
-    const common = { key: id, ...base, text, ...(why ? { why } : {}), ...(node.item.block ? { block: true as const } : {}), state: node.state }
+    // A folded group answers for what is inside it; the rows of an open one carry their own.
+    const shut = node.kids > 0 && !groupOpen(view, folds, i, here)
+    let hasNews = news.has(id)
+    if (!hasNews && shut && news.size > 0) for (let k = i + 1; k < node.end && !hasNews; k++) hasNews = news.has(view.nodes[k]!.item.id)
+    const common = { key: id, ...base, text, ...(why ? { why } : {}), ...(node.item.block ? { block: true as const } : {}), ...(hasNews ? { news: true as const } : {}), state: node.state }
     const name = PLAN_STATE_NAME[node.state]
     if (node.kids === 0) {
       const word = light ? planRow(node.item, node.state).word : node.state === 'done' || node.state === 'planned' ? '' : name

@@ -1,6 +1,7 @@
 // What a link's quick view shows, by kind of target (pure, unit-tested in test/unit/app.link-preview-rules.test.ts). Ctrl+Alt+click
 // ("Espiar") shows it in the small docked card, Ctrl+Shift+click ("Visualizar") in the large one; a target with no preview opens
-// in a tab instead, and its menu has no "Espiar" / "Visualizar". main.ts followLink only carries out what this decides.
+// in a tab instead, and its menu has no "Espiar" / "Visualizar". A link followed with the plain open gesture is seen first in
+// the large card too (opensInQuickViewFirst). main.ts followLink only carries out what these decide.
 //
 //   pane      tether://tab/<id> of a pane the app has live    the pane itself (lent, or the agent's own card)
 //   file      a file path, or tether://note?path=…            the pane "Abrir em guia" would open for it (the file openers')
@@ -12,13 +13,13 @@
 //   none      a folder, an unknown pane, an address without the browser, a channel without its extension
 import type { LineColumn } from '../shared/file-open.ts'
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
-import { parseTetherUrl } from '../shared/tether-url.ts'
+import { askerOf, parseTetherUrl } from '../shared/tether-url.ts'
 import type { LinkHow } from './link-gesture-rules.ts'
 import type { QuickSize } from './quick-card-rules.ts'
 
 export type LinkPreview =
   | { kind: 'pane'; paneId: string }
-  | { kind: 'file'; path: string; position?: LineColumn }
+  | { kind: 'file'; path: string; position?: LineColumn; fragment?: string }
   /** `seq`: the speech the card shows (a speech link); absent, the channel where it was. */
   | { kind: 'channel'; channelId: string; seq?: number }
   | { kind: 'url'; url: string }
@@ -47,7 +48,7 @@ export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): Link
       return facts.channels ? { kind: 'channel', channelId: target.channel, seq: target.seq } : undefined
     case 'file':
       if (target.isDirectory) return undefined
-      return { kind: 'file', path: target.path, ...(target.position ? { position: target.position } : {}) }
+      return { kind: 'file', path: target.path, ...(target.position ? { position: target.position } : {}), ...(target.fragment ? { fragment: target.fragment } : {}) }
     case 'channel':
       return facts.channels ? { kind: 'channel', channelId: target.id } : undefined
     case 'external':
@@ -63,6 +64,33 @@ export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): Link
     default:
       return undefined
   }
+}
+
+/**
+ * What a follow says of itself (link-open.ts LinkOrigin, as main.ts reads it): `asTab`, a menu row that asked for a tab;
+ * `thisDesk`, a "nesta mesa" row, picked or starred by her for the plain click.
+ */
+export interface PlainFollow {
+  how: LinkHow
+  navigation?: boolean | undefined
+  side?: boolean | undefined
+  thisDesk?: boolean | undefined
+  asTab?: boolean | undefined
+}
+
+/** How the target stands now: `hasTab`, it already has a tab; `ended`, a pane with neither a tab nor a live agent. */
+export interface LinkTargetNow { hasTab: boolean; ended?: boolean }
+
+/**
+ * Whether a followed link is seen first in the large quick view, with no desk, rather than born as a tab: only the plain open
+ * gesture on a link in content, on a target with a preview and no tab yet. An agent's link (it names who asked, or a pad)
+ * keeps its own placement.
+ */
+export function opensInQuickViewFirst(target: LinkTarget, follow: PlainFollow, preview: LinkPreview | undefined, now: LinkTargetNow): boolean {
+  if (!preview || now.hasTab || now.ended) return false
+  if (follow.how !== 'open' || follow.navigation || follow.side || follow.thisDesk || follow.asTab) return false
+  const link = target.kind === 'tether' ? parseTetherUrl(target.url) : undefined
+  return !link || (askerOf(link) === undefined && !('pad' in link && link.pad))
 }
 
 /** The card's size for a way of opening: "Espiar" the small docked card, "Visualizar" the large one; undefined for any other. */

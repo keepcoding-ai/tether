@@ -108,8 +108,21 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     if (!daemon) { writeProfiles(home, next); return }
     const current = readProfiles(home, { raw: true }).profiles
     const keep = new Set(next.map((p) => p.id))
+    const nameKey = (p: Profile): string => p.name.trim().toLowerCase()
+    // The defaults tetherd adds in memory for a motor the file lacks are not the person's: one whose name arrives gives way.
+    const incoming = new Set(next.map(nameKey))
+    const known = new Set(current.map((p) => p.id))
+    const yielding = readProfiles(home).profiles.filter((p) => !known.has(p.id) && !keep.has(p.id) && incoming.has(nameKey(p)))
+    for (const p of yielding) {
+      try { await daemon.request({ t: 'profile-delete', profileId: p.id }) } catch { /* tetherd does not have it: nothing to give way */ }
+    }
+    const holders = [...current, ...yielding]
     for (const p of next) {
-      if (!same(current.find((c) => c.id === p.id), p)) await daemon.request({ t: 'profile-save', profile: p })
+      if (same(current.find((c) => c.id === p.id), p)) continue
+      // An agent this machine does not have is no reason to refuse what the person has on the others (nor to stop the import).
+      // `next` has unique names, but they land one by one: a holder of the old list may not have been saved or removed yet.
+      const held = holders.some((c) => c.id !== p.id && nameKey(c) === nameKey(p))
+      await daemon.request({ t: 'profile-save', profile: { ...p, ...(p.agent === 'shell' ? {} : { keepUnknownAgent: true }), ...(held ? { allowSameName: true } : {}) } })
     }
     for (const c of current) if (!keep.has(c.id)) await daemon.request({ t: 'profile-delete', profileId: c.id })
   }
@@ -123,6 +136,15 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
       if (!meta) continue
       const { name: _old, ...rest } = meta
       writeSlotMeta(home, r.name === undefined || r.name === '' ? rest : { ...rest, name: r.name })
+    }
+  }
+
+  /** After the renames: without a daemon each write starts from the file as it is now. */
+  async function applyLabels(changes: NonNullable<NonNullable<ApplyPlan['slots']>['labels']>): Promise<void> {
+    for (const c of changes) {
+      if (opts.daemon) { await opts.daemon.request({ t: 'set-slot-labels', slotId: c.slotId, labels: c.labels }); continue }
+      const meta = listSlots(home).find((m) => m.slotId === c.slotId)
+      if (meta) writeSlotMeta(home, { ...meta, labels: c.labels })
     }
   }
 
@@ -157,7 +179,10 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
 
     async apply(plan: ApplyPlan): Promise<void> {
       if (plan.profiles) await applyProfiles(plan.profiles)
-      if (plan.slots) await applySlots(plan.slots)
+      if (plan.slots) {
+        await applySlots(plan.slots)
+        await applyLabels(plan.slots.labels ?? [])
+      }
       if (plan.settings) {
         const file = settingsPath(userDir)
         writeAtomic(file, rewriteSettingsText(readText(file), plan.settings))

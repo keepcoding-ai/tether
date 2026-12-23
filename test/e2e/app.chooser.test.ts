@@ -244,7 +244,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(snap.query, 'so', 'the typed text travelled')
     assert.equal(snap.shown[0]!.id, 'soul')
     assert.ok(snap.focused)
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await sleep(300)
     await shot(app, 'chooser-focus-dark')
     await page.keyboard.press('Escape') // clears the popup's text
@@ -307,7 +307,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.equal(await page.locator('#dlg-new .placement-group').count(), 3, 'PAINEL / QUADRO / MESA')
     await page.click('#dlg-new .placement[data-level="pane"][data-placement="below"]')
     assert.match(await page.locator('#dlg-new .where-sum .w').innerText(), /^abaixo de /)
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await sleep(300)
     await shot(app, 'chooser-popup-light')
@@ -336,7 +336,7 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     await page.waitForFunction(id => window.__tether.empty(id)?.focused === true, e6.id)
     await sleep(300)
     await shot(app, 'chooser-light')
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
     await sleep(300)
     await shot(app, 'chooser-dark')
@@ -407,7 +407,7 @@ test('app chooser in an empty pane: card on a wide / tall pane, click selects, d
     }
     const e1 = await openEmpty(shell!)
     const pane1 = `.empty-panel[data-empty-id="${e1}"]`
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
 
     // 1. Wide and tall: a card of at most 760px, centred, hanging from the top, its bottom band right under the list.
     await resize(app, page, 2560, 1080)

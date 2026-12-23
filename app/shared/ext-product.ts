@@ -13,13 +13,13 @@ export interface ProductExtensions {
 }
 
 export const PRODUCT_EXTENSIONS: ProductExtensions = {
-  builtin: ['pause', 'settings-screen', 'keybindings-screen', 'quick-actions', 'perf-screen', 'note', 'skills'],
+  builtin: ['pause', 'settings-screen', 'keybindings-screen', 'quick-actions', 'perf-screen', 'faults-screen', 'note', 'skills'],
   default: [
     'claude', 'codex', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',
   ],
   // Not here, so off until the person turns it on in Settings (extensions.enabled; a choice already written keeps winning): the
-  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul'), 'hands'
+  // agent CLIs other than claude and codex ('codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'qwen', 'grok', 'crush', 'aider', 'soul'), 'hands'
   // (its program comes with the installer) and 'claude-soul' (needs an account and the hands; the client never sees it by default).
   companions: {
     'conductor-terminal': 'for-agents',

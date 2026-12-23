@@ -14,7 +14,7 @@ import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { McpHttpHost, type McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
 import { findNodeAsync } from '../web-bridge/warmup.ts'
 import { createComputerLaunchMiddleware, releaseSlot, sweepStale } from './agents.ts'
-import { ComputerControl } from './control.ts'
+import { ComputerControl, USE_QUESTION } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
 import { ComputerJournal, type LineFilter } from './journal.ts'
@@ -185,6 +185,10 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const control = new ComputerControl({
     nameOf: slotId => api.slots.get(slotId)?.name,
     ask: (slotId, question) => api.person.ask(slotId, question),
+    tell: (slotId, text) => {
+      api.delivery.deliver(slotId, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: `Your question "${USE_QUESTION.title}": ${text}` })
+        .catch((e: unknown) => log(`resposta da pessoa não entregue a ${slotId} (${e instanceof Error ? e.message : String(e)})`))
+    },
     sessionOf: slotId => sessions.current(slotId),
     deciding: () => api.person.deciding(),
   })

@@ -4,6 +4,7 @@
 // ABSOLUTE path is a candidate (nothing to read a relative one against), and a candidate becomes a link only after the app's
 // resolver says it exists (ui.links.resolvePath), so a text never promises a file that is not there.
 import type { LinkTarget } from './links.ts'
+import { splitLoosePageFragment } from './preview.ts'
 import { detectLinks, getLinkSuffix, removeLinkQueryString, removeLinkSuffix, type LinkOs } from './vscode-terminal-link-parsing.ts'
 
 /** A path written in a text: [start, end) string indices of what the eye reads as the path, its line/column suffix included. */
@@ -55,13 +56,15 @@ export function pathCandidates(text: string, os: LinkOs, skip: ReadonlyArray<{ s
  */
 const HASH_LINE = /#L(\d+)(?:C(\d+))?$/
 
-/** The candidate as the disk knows it: its `#L12` suffix, which is a position and not a name, taken off. */
+/** The candidate as the disk knows it: its `#L12` suffix (or a web page's fragment), which is not part of the name, taken off. */
 export function candidateOnDisk(text: string): string {
-  return text.replace(HASH_LINE, '')
+  return splitLoosePageFragment(text).path.replace(HASH_LINE, '')
 }
 
 /** The link a resolved candidate leads to: the file or folder, at the line and column its suffix names. */
 export function pathTarget(text: string, hit: PathHit): LinkTarget {
+  const { fragment } = splitLoosePageFragment(text)
+  if (fragment !== undefined && !hit.isDirectory) return { kind: 'file', path: hit.path, isDirectory: false, fragment }
   const hash = HASH_LINE.exec(text)
   const suffix = hash ? null : getLinkSuffix(text)
   const position = hash

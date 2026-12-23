@@ -34,6 +34,11 @@ export interface VerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
+  /**
+   * Whether the call needs the caller's proof of identity: anyone may name another's slot, so only a pure read runs without it
+   * (verbs.ts refuses the rest). Required, so a new verb has to say it; a function decides by the raw arguments.
+   */
+  needsProof: boolean | ((args: Record<string, unknown>) => boolean)
   run(deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult>
 }
 
@@ -132,7 +137,7 @@ export function relation(deps: VerbDeps, owner: OwnerId, paneId: string): { eff:
   return { eff, rel: relationOf(eff, owner) }
 }
 
-export function capOn(deps: VerbDeps, cap: CapabilityId, paneId: string): boolean {
+export function capOn(deps: Pick<VerbDeps, 'store'>, cap: CapabilityId, paneId: string): boolean {
   const inv = deps.store.inventoryOf(paneId)
   return capabilityOn(cap, inv.desk, inv.pane, deps.store.effectiveOf(paneId).via)
 }

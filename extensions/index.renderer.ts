@@ -10,6 +10,10 @@ import * as hermes from './hermes/renderer.ts'
 import * as omp from './omp/renderer.ts'
 import * as opencode from './opencode/renderer.ts'
 import * as openclaude from './openclaude/renderer.ts'
+import * as qwen from './qwen/renderer.ts'
+import * as grok from './grok/renderer.ts'
+import * as crush from './crush/renderer.ts'
+import * as aider from './aider/renderer.ts'
 import * as claudeSoul from './claude-soul/renderer.ts'
 import * as openclaw from './openclaw/renderer.ts'
 import * as note from './note/renderer.ts'
@@ -22,6 +26,7 @@ import * as keybindingsScreen from './keybindings-screen/renderer.ts'
 import * as settingsScreen from './settings-screen/renderer.ts'
 import * as quickActions from './quick-actions/renderer.ts'
 import * as perfScreen from './perf-screen/renderer.ts'
+import * as faultsScreen from './faults-screen/renderer.ts'
 import * as webBridge from './web-bridge/renderer.ts'
 import * as browser from './browser/renderer.ts'
 import * as computer from './computer/renderer.ts'
@@ -53,6 +58,10 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: omp.manifest, activate: omp.activate },
   { manifest: opencode.manifest, activate: opencode.activate },
   { manifest: openclaude.manifest, activate: openclaude.activate },
+  { manifest: qwen.manifest, activate: qwen.activate },
+  { manifest: grok.manifest, activate: grok.activate },
+  { manifest: crush.manifest, activate: crush.activate },
+  { manifest: aider.manifest, activate: aider.activate },
   { manifest: claudeSoul.manifest, activate: claudeSoul.activate },
   { manifest: openclaw.manifest, activate: openclaw.activate },
   { manifest: note.manifest, activate: note.activate },
@@ -65,6 +74,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: settingsScreen.manifest, activate: settingsScreen.activate },
   { manifest: quickActions.manifest, activate: quickActions.activate },
   { manifest: perfScreen.manifest, activate: perfScreen.activate },
+  { manifest: faultsScreen.manifest, activate: faultsScreen.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },
   { manifest: computer.manifest, activate: computer.activate },
