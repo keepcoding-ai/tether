@@ -48,8 +48,8 @@ describe('the plan on the card', () => {
     assert.deepEqual(foot.children.map((c) => c.className || c.tagName), ['bd-who', 'bd-pl', 'bd-ctg', 'TIME'])
     const plan = foot.querySelector('.bd-pl')!
     assert.equal(plan.textContent, '3/7')
-    assert.equal(plan.title, '3 de 7 marcos feitos, 1 travado')
-    assert.equal(plan.getAttribute('aria-label'), '3 de 7 marcos feitos, 1 travado')
+    assert.equal(plan.title, '3 de 7 marcos feitos, 1 impedido')
+    assert.equal(plan.getAttribute('aria-label'), '3 de 7 marcos feitos, 1 impedido')
     assert.equal(plan.getAttribute('role'), 'img')
     assert.deepEqual(plan.querySelectorAll('i').map((i) => `${i.className}:${Math.round(parseFloat(String(i.style.width)))}`), ['done:43', 'doing:14', 'blocked:14'])
   })
@@ -69,8 +69,8 @@ describe('the plan on the card', () => {
   })
   test('the blocked line counts what the number counts', () => {
     const counts = { planned: 0, doing: 0, blocked: 4, done: 0, parked: 0 }
-    assert.deepEqual(cardView(sum({ counts }), NOW).now, { kind: 'blocked', text: '4 travados' })
-    assert.deepEqual(cardView(sum({ counts, milestones: { done: 0, doing: 0, blocked: 1, all: 2 } }), NOW).now, { kind: 'blocked', text: '1 travado' })
+    assert.deepEqual(cardView(sum({ counts }), NOW).now, { kind: 'blocked', text: '4 impedidos' })
+    assert.deepEqual(cardView(sum({ counts, milestones: { done: 0, doing: 0, blocked: 1, all: 2 } }), NOW).now, { kind: 'blocked', text: '1 impedido' })
     assert.equal(cardView(sum({ counts, milestones: { done: 0, doing: 2, blocked: 0, all: 2 } }), NOW).now, undefined)
   })
   test('the signature changes when the plan changes', () => {

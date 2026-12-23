@@ -72,7 +72,7 @@ const dateOf = (f: Filter): NonNullable<Filter['date']> => f.date ?? { by: 'chan
 export const setDateBy = (f: Filter, by: 'changed' | 'opened'): Filter => ({ ...f, date: { ...dateOf(f), by } })
 export const setDateKind = (f: Filter, k: DateKind): Filter => { const d = dateOf(f); return { ...f, date: { by: d.by, k } } }
 
-/** One stage in or out. The board always lists at least one stage; all four is "no condition" and the field goes away. */
+/** One stage in or out. The board always lists at least one stage; all of them is "no condition" and the field goes away. */
 export function toggleStage(f: Filter, stage: Stage, on: boolean): Filter {
   const now = momStages(f), rests = momRests(f)
   const next = STAGES.filter((s) => (s === stage ? on : now.includes(s)))
@@ -175,6 +175,7 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     for (const d of list) rows.push({ id: `boards.pin.${d.id}`, icon: 'push-pin', label: `Fixado em ${d.name}`, checked: ctx.pinned() === d.id, radio: true, dynamic: true, run: () => { ctx.pin(d.id) } })
   } else if (k === 'mom') {
     for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => momStages(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
+    rows.push('sep') // the rests are a block of their own: stages and rests together pass MAX_LOOSE
     for (const r of RESTS) rows.push(sw(`boards.mom.${r}`, 'pause', PAUSE_MANY[r], () => momRests(f()).includes(r), (on) => { ctx.commit(toggleRest(f(), r, on)) }))
   } else if (k === 'date') {
     rows.push(choice('boards.date.by', 'circle-half', 'Contando de quando foi', [{ value: 'changed', label: 'mexida' }, { value: 'opened', label: 'aberta' }], () => dateOf(f()).by, (v) => { ctx.commit(setDateBy(f(), v as 'changed' | 'opened')) }))

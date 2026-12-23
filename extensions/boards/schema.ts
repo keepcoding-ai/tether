@@ -3,7 +3,7 @@
 // file and the field, and such a file is left as it is (the store never writes over it).
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
-import { RESTS, STAGES } from './filter-rules.ts'
+import { RESTS, STAGES, withImpeded } from './filter-rules.ts'
 import { HAND_IDS_MAX, HAND_MAX } from './hand-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
@@ -85,6 +85,8 @@ export const Board = z.object({
   kn: z.enum(KN_MODES).optional(),
   /** The cards of the kanban in one-line form; absent is the expanded card. */
   look: z.literal('compact').optional(),
+  /** Which moments the filter was written knowing: 2 is with `impeded`. Absent: a record from before it, whose "em aberto" takes `impeded` in when read (`readBoard`). */
+  moments: z.number().int().min(2).optional(),
   created: At,
   updated: At,
   rev: z.number().int().min(1),
@@ -162,12 +164,15 @@ function problems(error: z.ZodError, raw: unknown): string {
   return more > 0 ? `${shown}; e mais ${more}` : shown
 }
 
-/** The record in `text`, or `broken-file` naming `file` and the field: such a file is never written over. */
+/** The mark a record written by this version carries in `moments`. */
+export const MOMENTS_NOW = 2
+
+/** The record in `text`, or `broken-file` naming `file` and the field: such a file is never written over. One from before `impeded` comes out brought up to date and marked; the disk gets it at the next change. */
 export function readBoard(text: string, file: string): BoardRecord {
   let raw: unknown
   try { raw = JSON.parse(text) } catch (e) { throw new BoardError('broken-file', `${file} não é um JSON válido (${(e as Error).message}) e nada foi gravado por cima. Corrija o arquivo, ou ponha de volta uma cópia boa.`) }
   const r = Board.safeParse(raw)
-  if (r.success) return r.data
+  if (r.success) return r.data.moments === undefined ? { ...r.data, filter: withImpeded(r.data.filter), moments: MOMENTS_NOW } : r.data
   throw new BoardError('broken-file', `${file} não está no formato do quadro e nada foi gravado por cima. ${problems(r.error, raw)}. Corrija esse campo no arquivo, ou ponha de volta uma cópia boa, e repita.`)
 }
 

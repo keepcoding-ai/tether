@@ -55,14 +55,15 @@ describe('the board says the issue\'s words', () => {
     const p = panelOf([{ ...base, counts: { ...base.counts, blocked: 1 } }, { ...base, id: 'i_bbbbbbb', rest: 'suspended' }], STAGES, NOW)
     const labels = numbersOf(p, STAGES, {}).map((n) => n.label)
     noEnglish(labels)
-    assert.ok(labels.includes(STAGE_MANY.planning) && labels.includes(PAUSE_MANY.suspended))
+    assert.ok(labels.includes(STAGE_MANY.planning) && labels.includes(STAGE_MANY.impeded) && labels.includes(PAUSE_MANY.suspended))
+    assert.ok(labels.includes('com passo impedido'))
     for (const t of TOKENS) assert.ok(tokenName(t) === (t === 'suspended' || t === 'hibernated' ? PAUSE_NAME[t] : STAGE_NAME[t]), t)
     noEnglish(TOKENS.map(tokenName))
   })
 
   test('a card with blocked steps says it in Portuguese', () => {
     const v = cardView({ ...base, counts: { ...base.counts, blocked: 2 } }, NOW)
-    assert.equal(v.now?.text, '2 travados')
+    assert.equal(v.now?.text, '2 impedidos')
   })
 
   test('no renderer file appends a bare stage, rest or token as text', () => {

@@ -3,6 +3,7 @@
 // in), so the screen and the tests run the very same code. Nothing here changes an issue or the board: these are readings.
 // Only what the issues' `Summary` carries is used: the stage, `rest` (suspended, hibernated), `counts.blocked`, `withYou`, `now`,
 // `owner`, `tags`, `updated`. Desk and folder are not in it yet (slice Q3), so no rule here speaks of them.
+import { impededBy, type Impeded } from '../issues/hold-view.ts'
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
 import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
@@ -24,15 +25,17 @@ export const isLive = (s: Pick<Summary, 'stage' | 'rest'>): boolean => s.stage !
 export const daysStill = (s: Pick<Summary, 'updated'>, now: number): number => daysAgo(s.updated, now)
 /** Open, awake, and no change for STALE_DAYS or more. */
 export const isStale = (s: Summary, now: number): boolean => isLive(s) && daysStill(s, now) >= STALE_DAYS
-/** Awake with a blocked leaf in its plan. */
-export const isBlocked = (s: Summary): boolean => isLive(s) && s.counts.blocked > 0
+/** Awake with a blocked leaf in its plan, whatever its moment. */
+export const hasBlockedStep = (s: Summary): boolean => isLive(s) && s.counts.blocked > 0
+/** Awake, and impeded or with a blocked leaf in its plan. */
+export const isBlocked = (s: Summary): boolean => hasBlockedStep(s) || (isLive(s) && s.stage === 'impeded')
 /** Open and suspended. Hibernated is not counted. */
 export const isSuspended = (s: Summary): boolean => s.stage !== 'closed' && s.rest === 'suspended'
 /** What does not go on, under any of its names. */
 export const isStill = (s: Summary, now: number): boolean => isStale(s, now) || isBlocked(s) || isSuspended(s)
 
 /** The tokens of the "momento" column, in the order a person reads them; a resting issue shows its rest. */
-export const TOKENS = ['planning', 'doing', 'presenting', 'closed', 'suspended', 'hibernated'] as const
+export const TOKENS = ['planning', 'impeded', 'doing', 'presenting', 'closed', 'suspended', 'hibernated'] as const
 export type Token = (typeof TOKENS)[number]
 /** The word for a token as one issue says it ("andando", "suspensa"). */
 export const tokenName = (t: Token): string => (t === 'suspended' || t === 'hibernated' ? PAUSE_NAME[t] : STAGE_NAME[t])
@@ -49,9 +52,10 @@ export interface Panel {
   me: Summary[]
   /** The ones with no change for STALE_DAYS (the number "paradas"). */
   stop: Summary[]
+  /** The ones with a blocked step (the number "com passo impedido"); the moment `impeded` has its own number, in `by`. */
   blk: Summary[]
   sus: Summary[]
-  /** The section "Parou": any of the three. */
+  /** The section "Parou": any of the three, or impeded. */
   still: Summary[]
   /** The section "Andando agora": awake, in `doing`, nothing blocked. */
   go: Summary[]
@@ -68,7 +72,7 @@ const NO_OWNER = 'sem dono'
  * more than was loaded.
  */
 export function panelOf(items: readonly Summary[], stages: readonly Stage[], now: number): Panel {
-  const p: Panel = { me: [], stop: [], blk: [], sus: [], still: [], go: [], by: { planning: [], doing: [], presenting: [], closed: [] }, owners: [] }
+  const p: Panel = { me: [], stop: [], blk: [], sus: [], still: [], go: [], by: { planning: [], impeded: [], doing: [], presenting: [], closed: [] }, owners: [] }
   const own = new Map<string, OwnerCount>()
   for (const s of items) {
     if (stages.includes(s.stage)) p.by[s.stage].push(s)
@@ -76,7 +80,7 @@ export function panelOf(items: readonly Summary[], stages: readonly Stage[], now
     if (live && s.withYou > 0) p.me.push(s)
     const stale = isStale(s, now), blk = isBlocked(s), sus = isSuspended(s)
     if (stale) p.stop.push(s)
-    if (blk) p.blk.push(s)
+    if (hasBlockedStep(s)) p.blk.push(s)
     if (sus) p.sus.push(s)
     if (stale || blk || sus) p.still.push(s)
     if (live && s.stage === 'doing' && s.counts.blocked === 0) p.go.push(s)
@@ -98,9 +102,11 @@ export function listOf(p: Panel, k: NumberKey): Summary[] {
 }
 
 /** Why an issue is in "Parou", in the words of the panel. */
-export type StillWhy = { kind: 'blocked'; n: number } | { kind: 'suspended' } | { kind: 'stale'; days: number; token: Token }
+export type StillWhy = { kind: 'blocked'; n: number } | { kind: 'impeded'; by: Impeded } | { kind: 'suspended' } | { kind: 'stale'; days: number; token: Token }
 export function whyStill(s: Summary, now: number): StillWhy {
-  if (isBlocked(s)) return { kind: 'blocked', n: s.counts.blocked }
+  if (hasBlockedStep(s)) return { kind: 'blocked', n: s.counts.blocked }
+  const by = isLive(s) ? impededBy(s) : undefined
+  if (by) return { kind: 'impeded', by }
   if (isSuspended(s)) return { kind: 'suspended' }
   return { kind: 'stale', days: daysStill(s, now), token: tokenOf(s) }
 }

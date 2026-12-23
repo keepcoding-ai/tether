@@ -236,7 +236,7 @@ function chosenRows(c: Pick<BoardsCtx, 'focus'>, b: BoardRecord, list: readonly 
 }
 
 /**
- * The screen's own "Entregar a…": the owner rule (no owner, or planning, passes; under way with another stays, and is in the delivery
+ * The screen's own "Entregar a…": the owner rule (no owner, or planning, passes; started with another stays, and is in the delivery
  * all the same), one owner change for each that passes, the record in the board and the one notice. The list is as in sight.
  */
 export async function handByVerb(c: BoardsCtx, b: BoardRecord, a: { agent: string; ids?: readonly string[]; all?: boolean }): Promise<HandVerbAnswer> {

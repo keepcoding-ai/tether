@@ -81,6 +81,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-kz { margin: 0; padding: 6px 4px; color: var(--fg-dim); font-size: 12px; }
 .bd-md { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
 .bd-md.doing { background: var(--ok); }
+.bd-md.impeded { background: var(--warn); }
 .bd-md.presenting { background: var(--accent); }
 .bd-md.planning { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .bd-md.closed { opacity: .6; }

@@ -79,6 +79,16 @@ describe('the panel against the approved page', () => {
     assert.equal(p.still.length, new Set([...p.stop, ...p.blk, ...p.sus]).size)
   })
 
+  test('an impeded issue is in "Parou" with whom it waits for, and in its own number; the number of blocked steps keeps counting steps', () => {
+    const base = { ...all.find((s) => s.stage === 'doing' && !s.rest)!, stage: 'impeded' as const, owner: 's9', ownerName: 'Nilo', questions: 0, withYou: 0, counts: { planned: 1, doing: 0, blocked: 0, done: 1, parked: 0 }, updated: new Date(NOW).toISOString() }
+    const p = panelOf([base], STAGES, NOW)
+    assert.deepEqual([p.by.impeded.length, p.still.length, p.blk.length, p.stop.length, p.go.length], [1, 1, 0, 0, 0])
+    const w = whyStill(base, NOW)
+    assert.deepEqual(w.kind === 'impeded' && [w.by.words, w.by.reason], ['espera Nilo', 'sem motivo'])
+    assert.equal(whyStill({ ...base, rest: 'suspended' }, NOW).kind, 'suspended')
+    assert.deepEqual(sortItems([{ ...base, id: 'i_c', stage: 'doing' }, { ...base, id: 'i_b' }, { ...base, id: 'i_a', stage: 'planning' }], { sort: 'moment', desc: false }).map((s) => s.stage), ['planning', 'impeded', 'doing'])
+  })
+
   test('who drives: the awake issues per owner, with the count per open stage', () => {
     const p = panelOf(all, STAGES, NOW)
     const total = p.owners.reduce((n, o) => n + o.n, 0)

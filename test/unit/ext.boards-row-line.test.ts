@@ -32,7 +32,7 @@ describe('the plan on a row', () => {
     assert.equal(row(sum(1)).querySelector('.bd-l-m')!.parentElement!.children.map((c) => c.className.split(' ')[0]).join(), 'bd-gr,bd-ck,bd-l-t,bd-l-m,bd-l-p,bd-l-y,bd-l-o,bd-l-g,bd-l-d,bd-l-w')
   })
   test('milestones get the bar, tasks only the number, no plan leaves the cell empty', () => {
-    assert.equal(planOf(row(sum(1, { milestones }))), '3 de 7 marcos feitos, 2 travados|3/7|1')
+    assert.equal(planOf(row(sum(1, { milestones }))), '3 de 7 marcos feitos, 2 impedidos|3/7|1')
     assert.equal(planOf(row(sum(2, { counts: tasks }))), '1 de 3 feitos|1/3|0')
     assert.equal(row(sum(3)).querySelector('.bd-l-p')!.childElementCount, 0)
   })
@@ -55,8 +55,8 @@ describe('the plan on a line of the panel', () => {
   test('"Parou" counts the blocked milestones, the number the plan shows; leaves when no milestone is blocked', () => {
     const counts = { planned: 0, doing: 1, blocked: 5, done: 0, parked: 0 }
     const text = (s: Summary): string => lines([s])(s.id).querySelector('.bd-pr-x')!.children[1]!.textContent
-    assert.equal(text(sum(1, { counts, milestones })), '2 travados')
-    assert.equal(text(sum(2, { counts })), '5 travados')
-    assert.equal(text(sum(3, { counts, milestones: { ...milestones, blocked: 0 } })), '5 travados')
+    assert.equal(text(sum(1, { counts, milestones })), '2 impedidos')
+    assert.equal(text(sum(2, { counts })), '5 impedidos')
+    assert.equal(text(sum(3, { counts, milestones: { ...milestones, blocked: 0 } })), '5 impedidos')
   })
 })

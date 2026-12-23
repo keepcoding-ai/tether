@@ -5,7 +5,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
-import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
+import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, WITH_BLOCKED_STEP, planStateCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
@@ -30,7 +30,7 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
     { key: 'me', n: p.me.length, label: 'com você', cls: 'me', stage: undefined },
     { key: 'stop', n: p.stop.length, label: 'paradas', cls: 'st', stage: undefined },
   ]
-  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: PLAN_STATE.blocked[1], cls: 'st', stage: undefined })
+  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: WITH_BLOCKED_STEP, cls: 'st', stage: undefined })
   if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: PAUSE_MANY.suspended, cls: 'st', stage: undefined })
   for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: STAGE_MANY[s], cls: '', stage: s })
   return out
@@ -49,6 +49,7 @@ function lineOf(sec: SectionKey, s: Summary, now: number, peeks: boolean): LineV
     const y = whyStill(s, now)
     // Counts what the plan's number counts; a blocked leaf inside a milestone under way blocks no milestone: then the leaves.
     return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', plan.blocked || y.n), dim: '' }
+      : y.kind === 'impeded' ? { ...base, icon: 'question', text: `${y.by.words}: ${y.by.reason}`, dim: '' }
       : y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
         : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
   }
