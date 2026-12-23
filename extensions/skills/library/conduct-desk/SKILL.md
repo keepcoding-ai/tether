@@ -19,7 +19,7 @@ Os atos são as ferramentas `agents_*` do tether. Sem elas, `node "$TETHER_CLI" 
 1. Leia as instruções do projeto.
 2. `agents_list`: quais guias você comanda, quais só vê, quais dormem. Mesa que você só vê não é sua.
 3. Peça a cada guia, com `agents_send`, em que está e o que falta. Acorde só quem for preciso, e confira na fonte o que ela afirma.
-4. Abra o quadro da mesa (§2) e ligue a ronda (skill `patrol`): `--nudge "Regendo a mesa <nome>: carregue conduct-desk e leia o quadro."` e `--criterion "cada tarefa está fechada, ou travada com o motivo escrito"`.
+4. Abra o quadro da mesa (§2) e ligue a ronda (skill `patrol`): `--nudge "Regendo a mesa <nome>: carregue conduct-desk e leia o quadro."` e `--criterion "cada tarefa está fechada, ou impedida com o motivo, a saída e o prazo para rever"`.
 5. Diga à pessoa, em poucas linhas, o que encontrou e o que vem primeiro.
 
 ## 2. O quadro da mesa
@@ -47,12 +47,13 @@ Escolha o modelo mais leve que entende a tarefa por inteiro, e o esforço pelo t
 
 ## 4. Nenhuma tarefa parada
 
-A cada volta da ronda, cada tarefa está em um de três estados: **andando**, **fechada e conferida**, ou **travada com o motivo escrito**.
+A cada volta da ronda, cada tarefa está em um de três estados: **andando**, **fechada e conferida**, ou **impedida**, com o motivo, a saída e o prazo para rever.
 
 - **Terminou:** confira você mesmo. Rode o que prova e olhe o que mudou; relato não é prova. Aprove, ou devolva dizendo o que falta.
 - **Aprovada:** dê o passo seguinte, ou deixe a guia descansar com `agents_suspend`. Ela volta sozinha quando algo a usa.
 - **Pede permissão ou pergunta:** leia com `agents_read_screen` e responda com `agents_answer`. O que é técnico, decida.
 - **Quieta há duas voltas:** leia a tela e mande uma correção curta. Se não resolver, dê uma tarefa menor. `agents_interrupt` é para a que está ocupada e presa; numa ociosa ele recusa.
+- **Impedimento que sobe até você como pergunta** (a issue é para você): é seu resolver. Responda, e leve à pessoa só o que você não pode decidir.
 
 ## 5. Guias leves
 
