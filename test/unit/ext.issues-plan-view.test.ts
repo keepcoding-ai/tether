@@ -356,3 +356,16 @@ test('news arrives while hidden and is seen on return in the same update: the ro
   r.view.update(derivePlan(plan), ['a'], false, new Set())
   assert.equal(r.row('a').classList.contains('flash'), false, 'only once')
 })
+
+test('news: a ringed row that changed again flashes again; the same drawing without it does not', () => {
+  const plan = [item('m'), item('a', 'm'), item('b', 'm')]
+  const r = mount({ folds: { m: true } })
+  const news = new Set(['a'])
+  r.view.update(derivePlan(plan), [], false, news)
+  assert.equal(r.row('a').classList.contains('flash'), false)
+  r.view.update(derivePlan(plan), [], false, news, new Set(['a']))
+  assert.ok(r.row('a').classList.contains('news') && r.row('a').classList.contains('flash'))
+  r.row('a').fire('animationend', { animationName: 'pa-flash' })
+  r.view.update(derivePlan(plan), ['a'], false, news, new Set())
+  assert.equal(r.row('a').classList.contains('flash'), false)
+})

@@ -142,6 +142,8 @@ export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
   openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
+  /** When the issue was tied to the channel it is in (the last tie or move); issues tied before this was written have none, and count from `created`. */
+  channelAt: At.optional(),
   created: At, updated: At,
   /** Who made the last change (the one `updated` dates); old files have none. */
   updatedBy: Text.optional(), updatedByName: z.string().optional(),
@@ -162,7 +164,7 @@ export type FrontMatter = Record<string, string | string[]>
 /** The front matter's key of each property, in the order they are written. */
 const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
-  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
+  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', channelAt: 'channel_at', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
@@ -260,7 +262,7 @@ export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 export const Summary = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
-  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
+  tags: z.array(Text), channel: Text.optional(), /** As in `Issue`: absent, the tie counts from `created`. */ channelAt: At.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */

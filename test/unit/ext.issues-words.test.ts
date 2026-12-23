@@ -168,7 +168,7 @@ describe('the issue tab', () => {
     assert.deepEqual(leaks([...props.flatMap((p) => [p.label, p.tip ?? '', ...(p.value.kind === 'state' ? [p.value.word, p.value.tip] : [])])]), [])
     const layout = layoutOf(document)
     assert.deepEqual(layout.sections.map((s) => s.title), ['Precisa de você', 'Entregas', 'Plano', 'Suas tarefas'])
-    assert.deepEqual(leaks(layout.sections.flatMap((s) => [s.title, s.summary ?? '', s.aside ?? ''])), [])
+    assert.deepEqual(leaks(layout.sections.flatMap((s) => [s.title, s.summary ?? '', s.aside?.text ?? ''])), [])
     const ids = [...[0, 1, 2, 3].map((n) => idOf(scene, 'plan', n)), ...[0, 1, 2].map((n) => idOf(scene, 'deliverables', n))]
     const words = ids.map((id) => { const row = rowOf(document, id); return row && 'word' in row ? row.word : '?' })
     assert.deepEqual(words, ['', '', 'travado', 'deixado de lado', 'a fazer', '', 'aprovada'])

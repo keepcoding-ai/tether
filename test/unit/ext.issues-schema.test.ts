@@ -6,7 +6,7 @@ import { manifest } from '../../extensions/issues/manifest.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { IssueError, openIssue } from '../../extensions/issues/rules.ts'
-import { ActivityEntry, emptyItems, IssueEvent, issueFrontMatter, ItemsDoc, readArgs, readIssue, readStored, readStoredJson } from '../../extensions/issues/schema.ts'
+import { ActivityEntry, emptyItems, IndexEntry, IssueEvent, issueFrontMatter, ItemsDoc, readArgs, readIssue, readStored, readStoredJson } from '../../extensions/issues/schema.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
 const FILE = 'issues/i_ab12cd3/items.json'
@@ -61,6 +61,22 @@ describe('ISSUE.md', () => {
     assert.deepEqual([meta.number, meta.owner_name, meta.opened_by, meta.closed, meta.closed_by, meta.minha_chave], ['12', 'ana', 'a1', ANA.at, 'a1', 'v'])
     assert.deepEqual(readIssue(meta, FRONT), full)
     assert.deepEqual(readIssue(issueFrontMatter(issue), FRONT), issue)
+  })
+
+  test('the tie time goes and comes back as channel_at; a file or an index entry without it still reads', () => {
+    const tied = { ...issue, channel: 'c1', channelAt: ANA.at }
+    const meta = issueFrontMatter(tied)
+    assert.equal(meta.channel_at, ANA.at)
+    assert.deepEqual(readIssue(meta, FRONT), tied)
+    const { channel_at: _at, ...old } = meta
+    assert.equal(readIssue(old, FRONT).channelAt, undefined)
+    const entry = {
+      id: issue.id, number: 12, title: 'Deploy', stage: 'planning', to: 'user', toName: 'Guga', openedBy: 'a1', openedByName: 'ana', tags: [], channel: 'c1', created: ANA.at, updated: ANA.at,
+      withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0, counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }, mtimes: { issue: 1, items: 1 },
+    }
+    assert.equal(IndexEntry.parse(entry).channelAt, undefined)
+    assert.equal(IndexEntry.parse({ ...entry, channelAt: ANA.at }).channelAt, ANA.at)
+    assert.throws(() => readIssue({ ...meta, channel_at: 'ontem' }, FRONT), code('broken-file', /channel_at: veio "ontem"/))
   })
 
   test('a file without who made the last change still reads', () => {

@@ -15,6 +15,7 @@ import type { Summary } from '../schema.ts'
 import { DESK_ISSUE_PAD_ID, TAB_ISSUE_PAD_ID } from '../manifest.ts'
 import { OWN_PAD } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
+import { plural } from './view-rules.ts'
 import { MAX_PAGES, PAGE } from './pad-cut-rules.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { isOpenForPad, ownMenu, ownPickItems, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type OwnPick } from './own-pad-rules.ts'
@@ -213,7 +214,7 @@ export class OwnPads {
       const count = key !== undefined ? this.shown(kind, key, view?.pick)?.withYou ?? 0 : 0
       if (this.badged[kind] === count) continue
       this.badged[kind] = count
-      this.deps.setBadge(BADGE_PAD[kind], count > 0 ? { count } : undefined)
+      this.deps.setBadge(BADGE_PAD[kind], count > 0 ? { count, attention: true, tooltip: plural(count, 'item espera por você', 'itens esperam por você') } : undefined)
     }
   }
 }
