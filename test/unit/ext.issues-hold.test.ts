@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
-import { everyWords, holdOf, holdWords, impededBy, NO_REASON,stepsByQuestion, stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
+import { dueWords, everyWords, holdOf, holdWords, impededBy, NO_REASON, stepsByQuestion,stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
 import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -104,7 +104,7 @@ describe('blocking a step', () => {
     assert.match(wait({ issue: 'xx' }), /não é uma referência de issue/)
     assert.match(wait({ question: 'q9' }), /q9 não é uma pergunta desta issue/)
     assert.match(wait({ question: 'q2' }), /q2 já foi respondida/)
-    assert.deepEqual(step(block(doc, 'p1', { reason: 'r', plan: 'p', wait: { issue: 'tether://issue/i_other64' } }).doc).hold!.wait, { issue: 'i_other64' })
+    assert.deepEqual(step(block(doc, 'p1', { reason: 'r', plan: 'p', wait: { issue: 'tether://issue/i_other64' } }).doc).hold!.wait, { issue: 'i_other64', number: 64 })
   })
 
   test('one step at a time, only a leaf, only with `blocked`, only by an agent; a step is not born blocked', () => {
@@ -306,7 +306,7 @@ describe('reading', () => {
     const base = step(block(planned('a'), 'p1', DISK).doc).hold!
     const names = { issue: (id: string) => (id === 'i_other64' ? 64 : undefined), question: () => 'Qual cor?' }
     const says = (wait: typeof base.wait): string => holdWords({ ...base, reason: 'falta algo.', wait }, names)
-    assert.match(says({ issue: 'i_other64' }), /^falta algo; espera a #64 fechar; rever até \d\d\/\d\d\/2026 \d\d:\d\d$/)
+    assert.match(says({ issue: 'i_other64', number: 64 }),/^falta algo; espera a #64 fechar; rever até \d\d\/\d\d\/2026 \d\d:\d\d$/)
     assert.match(says({ question: 'q3' }), /espera a resposta de q3 "Qual cor\?"/)
     assert.match(says({ resource: 'internet' }), /espera a internet voltar/)
     assert.match(says({ date: true }), /espera a data marcada/)
@@ -317,45 +317,70 @@ describe('reading', () => {
     const doc = block(planned('a'), 'p1', DISK).doc
     const broken = (over: object): boolean => ItemsDoc.safeParse({ ...doc, plan: [{ ...doc.plan[0], hold: { ...doc.plan[0]!.hold, ...over } }] }).success
     assert.equal(broken({}), true)
-    for (const over of [{ plan: undefined }, { review: undefined }, { wait: {} }, { wait: { date: true, resource: 'internet' } }, { wait: { resource: 'disk' } }, { way: 'to' }, { fired: 1 }]) assert.equal(broken(over), false, JSON.stringify(over))
+    for (const over of [{ plan: undefined }, { review: undefined }, { wait: {} }, { wait: { date: true, resource: 'internet' } }, { wait: { resource: 'disk' } }, { wait: { issue: 'i_other64' } }, { wait: { date: true, number: 64 } }, { way: 'to' }, { fired: 1 }]) assert.equal(broken(over), false, JSON.stringify(over))
   })
 })
 
 describe('why the issue is impeded', () => {
   const NILO = { id: 's9', name: 'Nilo' }, BIA = { id: 'b1', name: 'bia' }
   const make = (over: Partial<Issue> = {}, to = { id: 'user', name: 'Guga' }): Issue => ({ ...openIssue({ id: SELF, number: 12, title: 'Deploy', person: { id: 'user', name: 'Guga' }, owner: NILO, to }, ANA).issue, started: AT, ...over })
-  const why = (doc: ItemsDoc, i = make()) => impededBy(summaryOf(i, doc, derivePlan(doc.plan)), (id) => (id === 'i_other64' ? 64 : undefined))
+  const NOW = Date.parse(AT)
+  const why = (doc: ItemsDoc, i = make(), now = NOW) => impededBy(summaryOf(i, doc, derivePlan(doc.plan)), now)
   const paused = (by: Stamp, reason?: string): Partial<Issue> => ({ pause: { kind: 'suspended', by: by.by, byName: by.byName, at: AT, ...(reason ? { reason } : {}) } })
   const plan = 'p'
 
   test('the impediment comes first: another issue by its number, the machine by what it lacks, the owner, whom the issue is for', () => {
     const held = (hold: HoldArgs, i?: Issue) => why(block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'falta algo', plan, ...hold }).doc, i)
-    assert.deepEqual(held({ wait: { issue: 64 } }), { turn: 'issue', from: 'hold', words: 'espera a #64', issue: 'i_other64', reason: 'falta algo' })
-    for (const [resource, reason] of [['memory', 'sem memória'], ['disk', 'sem espaço no disco'], ['internet', 'sem internet']] as const) {
+    assert.deepEqual(held({ wait: { issue: 64 } }), { turn: 'issue', from: 'hold', words: 'espera a #64', issue: { id: 'i_other64', number: 64 }, reason: 'falta algo' })
+    for (const [resource, reason] of [['memory', 'Sem memória'], ['disk', 'Sem espaço no disco'], ['internet', 'Sem internet']] as const) {
       assert.deepEqual(held({ wait: { resource, ...(resource === 'internet' ? {} : { free: 4 }) } }), { turn: 'machine', from: 'hold', words: 'espera a máquina', reason })
     }
     assert.deepEqual(held({ wait: { date: true }, review: '1d' }), { turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason: 'falta algo' })
     assert.deepEqual(held({ wait: { question: 'q2' } }), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
     assert.deepEqual(held({ wait: { question: 'q2' } }, make({}, BIA)), { turn: 'to', from: 'hold', words: 'espera bia', who: 'b1', reason: 'falta algo' })
-    const s = summaryOf(make(), block(planned('a'), 'p1', { reason: 'r', plan, wait: { issue: 64 } }).doc, derivePlan(block(planned('a'), 'p1', { reason: 'r', plan, wait: { issue: 64 } }).doc.plan))
-    assert.equal(impededBy(s)!.words, 'espera outra issue', 'nobody gave the number')
     assert.equal(held({ wait: { date: true }, review: '1d' }, make(paused(GUGA, 'férias')))!.from, 'hold', 'before the pause')
   })
 
-  test('then an open question, then the pause, then nothing on the record', () => {
+  test('the deadline passed: the owner\'s turn, with the hour, and the day when it was not today; a question the person still owes stays hers', () => {
+    const due = (days: number): number => new Date(2026, 11, 20 + days, 12, 0).getTime()
+    const doc = block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'falta algo', plan, wait: { issue: 64 }, review: new Date(due(0)).toISOString() }).doc
+    const late = (reason: string) => ({ turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason, short: 'Prazo vencido', late: true })
+    assert.equal(why(doc, make(), due(0) - 1)!.turn, 'issue')
+    assert.deepEqual(why(doc, make(), due(0)), late('O prazo de revisão venceu às 12:00'))
+    assert.deepEqual(why(doc, make(), due(1)), late('O prazo de revisão venceu ontem às 12:00'))
+    assert.deepEqual(why(doc, make(), due(3)), late('O prazo de revisão venceu em 20 dez às 12:00'))
+    const asked = change(doc, 'p1', { wait: { question: 'q2' } }).doc
+    assert.deepEqual(why(asked, make(), due(1)), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
+    assert.equal(why(asked, make({}, BIA), due(1))!.words, 'espera Nilo', 'a question that is another agent\'s')
+  })
+
+  test('the deadline in short words', () => {
+    const now = new Date(2026, 11, 20, 14, 28).getTime()
+    const says = (...at: [number, number, number, number, number]) => dueWords(new Date(...at).toISOString(), now)
+    assert.deepEqual([says(2026, 11, 20, 18, 0), says(2026, 11, 21, 10, 0), says(2026, 11, 30, 9, 5), says(2027, 0, 2, 9, 0)].map((d) => [d.text, d.late]),
+      [['hoje, 18:00', false], ['amanhã, 10:00', false], ['30 dez, 09:05', false], ['2 jan 2027, 09:00', false]])
+    assert.deepEqual([says(2026, 11, 20, 12, 0), says(2026, 11, 19, 12, 0), says(2026, 11, 9, 12, 0)].map((d) => [d.text, d.late]), [['venceu às 12:00', true], ['venceu ontem', true], ['venceu em 9 dez', true]])
+  })
+
+  test('then an open question, then what was delivered, then the pause, then nothing on the record', () => {
     const asked = askQuestion(planned('a'), { question: 'Qual cor?' }, ANA).doc
     assert.deepEqual(why(asked), { turn: 'you', from: 'question', words: 'espera você', reason: 'Qual cor?' })
     assert.deepEqual(why(asked, make({}, BIA)), { turn: 'to', from: 'question', words: 'espera bia', who: 'b1', reason: 'Qual cor?' })
     assert.equal(why(asked, make(paused(GUGA)))!.from, 'question')
-    assert.deepEqual(why(planned('a'), make(paused(GUGA))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'sem motivo' })
+    const s = summaryOf(make(), planned('a'), derivePlan(planned('a').plan))
+    assert.deepEqual(impededBy({ ...s, delivered: 1 }, NOW), { turn: 'you', from: 'delivery', words: 'espera você', reason: '1 entrega para conferir' })
+    assert.deepEqual(impededBy({ ...s, delivered: 2, to: 'b1', toName: 'bia' }, NOW), { turn: 'to', from: 'delivery', words: 'espera bia', who: 'b1', reason: '2 entregas para conferir' })
+    assert.equal(impededBy({ ...s, delivered: 1, questions: 1 }, NOW)!.from, 'question')
+    assert.equal(impededBy({ ...s, delivered: 1, ...paused(GUGA) }, NOW)!.from, 'delivery')
+    assert.deepEqual(why(planned('a'), make(paused(GUGA))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'Sem motivo' })
     assert.deepEqual(why(planned('a'), make(paused(ANA, 'urgência'))), { turn: 'paused', from: 'pause', words: 'suspensa por ana', who: 'a1', reason: 'urgência' })
-    assert.deepEqual(why(planned('a')), { turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason: 'sem motivo' })
-    assert.deepEqual(why(planned('a'), make({ owner: undefined, ownerName: undefined })), { turn: 'owner', from: 'nothing', words: 'espera um dono', reason: 'sem motivo' })
+    assert.deepEqual(why(planned('a')), { turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason: 'Sem motivo' })
+    assert.deepEqual(why(planned('a'), make({ owner: undefined, ownerName: undefined })), { turn: 'owner', from: 'nothing', words: 'espera um dono', reason: 'Sem motivo' })
   })
 
   test('an old blocked step with no reason says the short one; any other moment says nothing', () => {
     const old = planned('a')
-    assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.reason, 'sem motivo')
+    assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.reason, 'Sem motivo')
     assert.equal(why(planned('> a')), undefined)
     assert.equal(why(planned('a'), make({ started: false })), undefined)
     assert.equal(why(planned('a'), make({ closedAt: AT })), undefined)

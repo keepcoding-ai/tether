@@ -2,7 +2,7 @@
 // carries. The rules that write it are in hold-rules.ts. The screen may load this: no zod, from the schema types only.
 import type { PlanView } from './plan-walk.ts'
 import type { Hold, PlanItem, Question, Summary } from './schema.ts'
-import { issueNo, PAUSE_NAME } from './words.ts'
+import { issueNo, PAUSE_NAME, toCheckCount } from './words.ts'
 
 /** What a blocked step with no impediment on the record says (a file older than the impediments). */
 export const NO_REASON = 'sem motivo registrado'
@@ -24,6 +24,30 @@ const two = (n: number): string => String(n).padStart(2, '0')
 export function whenWords(at: string): string {
   const d = new Date(at)
   return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+const MONTHS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ')
+/** The hour of a deadline and its day as a person says it ("hoje", "amanhã", "30 dez", with the year when it is another one), in this machine's time. */
+function dayAndHour(at: string, now: number): { day: string; hour: string } {
+  const d = new Date(at), today = new Date(now)
+  const midnight = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const apart = Math.round((midnight(d) - midnight(today)) / 86_400_000)
+  const date = `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === today.getFullYear() ? '' : ` ${d.getFullYear()}`}`
+  return { day: apart === 0 ? 'hoje' : apart === 1 ? 'amanhã' : apart === -1 ? 'ontem' : date, hour: `${two(d.getHours())}:${two(d.getMinutes())}` }
+}
+
+/** A deadline to review, short: "hoje, 18:00", "amanhã, 10:00", "30 dez, 09:00"; once it passed, "venceu às 12:00", "venceu ontem", "venceu em 19 dez". */
+export function dueWords(review: string, now: number): { text: string; late: boolean } {
+  const { day, hour } = dayAndHour(review, now)
+  if (!isPast(review, now)) return { text: `${day}, ${hour}`, late: false }
+  return { text: `venceu ${day === 'hoje' ? `às ${hour}` : day === 'ontem' ? day : `em ${day}`}`, late: true }
+}
+const isPast = (review: string, now: number): boolean => Date.parse(review) <= now
+
+/** "O prazo de revisão venceu às 12:00", "… venceu ontem às 12:00". */
+function lateReason(review: string, now: number): string {
+  const { day, hour } = dayAndHour(review, now)
+  return `O prazo de revisão venceu ${day === 'hoje' ? '' : `${day === 'ontem' ? day : `em ${day}`} `}às ${hour}`
 }
 
 /** "1 dia", "3 horas", "90 minutos": an interval in minutes. */
@@ -86,49 +110,54 @@ export type ImpededTurn = SummaryHold['turn'] | 'paused'
 
 export interface Impeded {
   turn: ImpededTurn
-  /** What says so: the impediment of a step, an open question, the pause, or nothing on the record. */
-  from: 'hold' | 'question' | 'pause' | 'nothing'
+  /** What says so: the impediment of a step, an open question, a deliverable waiting to be checked, the pause, or nothing on the record. */
+  from: 'hold' | 'question' | 'delivery' | 'pause' | 'nothing'
   /** The slot whose turn it is, or who paused it; absent for the person, another issue, the machine, and an issue with no owner. */
   who?: string
-  /** The id of the issue it waits for. */
-  issue?: string
+  /** The issue it waits for. */
+  issue?: { id: string; number: number }
   /** "espera você", "espera a #64", "espera a máquina", "espera Nilo", "suspensa por Nilo". */
   words: string
-  /** Why, short: the impediment's reason, what the machine lacks, the question, the pause's reason, or `NO_REASON_SHORT`. */
+  /** Why: the impediment's reason, what the machine lacks, the question, the deliveries, the pause's reason, the deadline that passed, or `NO_REASON_SHORT`. */
   reason: string
+  /** The same for a place with one line, when it is shorter. */
+  short?: string
+  /** The deadline to review passed, and that is why it is the owner's turn. */
+  late?: true
 }
 
-export const NO_REASON_SHORT = 'sem motivo'
-const LACKS: Readonly<Record<NonNullable<SummaryHold['resource']>, string>> = { memory: 'sem memória', disk: 'sem espaço no disco', internet: 'sem internet' }
+export const NO_REASON_SHORT = 'Sem motivo'
+export const LATE_SHORT = 'Prazo vencido'
+const LACKS: Readonly<Record<NonNullable<SummaryHold['resource']>, string>> = { memory: 'Sem memória', disk: 'Sem espaço no disco', internet: 'Sem internet' }
 /** The person's id, as `USER` of rules.ts, which loads this file. */
 const PERSON = 'user'
 
 /**
  * Whose turn it is in an issue of the moment `impeded`, and why, from the summary alone; undefined in any other moment. In this order:
- * the impediment the summary carries, an open question, the pause, nothing registered (the owner's turn). `numberOf` gives the number
- * of the issue it waits for, which the summary has only by id; not known, the words say "outra issue".
+ * the impediment the summary carries, an open question, a deliverable waiting to be checked, the pause, nothing registered (the owner's
+ * turn). Once the deadline of the impediment passes (`now`) the turn is the owner's, who must review it, unless the person still has to answer.
  */
-export function impededBy(s: Summary, numberOf?: (id: string) => number | undefined): Impeded | undefined {
+export function impededBy(s: Summary, now: number): Impeded | undefined {
   if (s.stage !== 'impeded') return undefined
   const agent = (id: string | undefined, name: string | undefined, none: string): Pick<Impeded, 'words' | 'who'> =>
     (id === PERSON ? { words: 'espera você' } : id === undefined ? { words: `espera ${none}` } : { words: `espera ${name || id}`, who: id })
-  const turnWords = (turn: SummaryHold['turn'], issue?: string): Pick<Impeded, 'words' | 'who' | 'issue'> => {
+  const turnWords = (turn: Exclude<SummaryHold['turn'], 'issue'>): Pick<Impeded, 'words' | 'who'> => {
     if (turn === 'you') return { words: 'espera você' }
     if (turn === 'machine') return { words: 'espera a máquina' }
-    if (turn === 'to') return agent(s.to, s.toName, s.to)
-    if (turn === 'owner') return agent(s.owner, s.ownerName, 'um dono')
-    const n = issue === undefined ? undefined : numberOf?.(issue)
-    return { words: n === undefined ? 'espera outra issue' : `espera a ${issueNo(n)}`, ...(issue === undefined ? {} : { issue }) }
+    return turn === 'to' ? agent(s.to, s.toName, s.to) : agent(s.owner, s.ownerName, 'um dono')
   }
+  const whoFor = s.to === PERSON ? 'you' : 'to'
   if (s.hold) {
-    const { turn, issue, resource, reason } = s.hold
-    const short = turn === 'machine' && resource ? LACKS[resource] : reason === NO_REASON ? NO_REASON_SHORT : reason
-    return { turn, from: 'hold', ...turnWords(turn, issue), reason: short }
+    const { turn, issue, number, resource, review } = s.hold
+    if (review !== undefined && turn !== 'you' && isPast(review, now)) {
+      return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: lateReason(review, now), short: LATE_SHORT, late: true }
+    }
+    const reason = turn === 'machine' && resource ? LACKS[resource] : s.hold.reason === NO_REASON ? NO_REASON_SHORT : s.hold.reason
+    if (turn !== 'issue') return { turn, from: 'hold', ...turnWords(turn), reason }
+    return { turn, from: 'hold', ...(issue === undefined || number === undefined ? { words: 'espera outra issue' } : { words: `espera a ${issueNo(number)}`, issue: { id: issue, number } }), reason }
   }
-  if (s.questions > 0) {
-    const turn = s.to === PERSON ? 'you' : 'to'
-    return { turn, from: 'question', ...turnWords(turn), reason: s.question ?? 'uma pergunta em aberto' }
-  }
+  if (s.questions > 0) return { turn: whoFor, from: 'question', ...turnWords(whoFor), reason: s.question ?? 'uma pergunta em aberto' }
+  if (s.delivered > 0) return { turn: whoFor, from: 'delivery', ...turnWords(whoFor), reason: toCheckCount(s.delivered) }
   if (s.pause) {
     const { kind, by, byName, reason } = s.pause
     return { turn: 'paused', from: 'pause', words: `${PAUSE_NAME[kind]} por ${by === PERSON ? 'você' : byName || by}`, ...(by === PERSON ? {} : { who: by }), reason: reason ?? NO_REASON_SHORT }
@@ -157,10 +186,10 @@ export function firstHold(view: PlanView, questions: readonly Question[], toPers
   for (const { item, kids, state } of view.nodes) {
     const held = kids === 0 && state === 'blocked' ? holdOf(item) : undefined
     if (!held) continue
-    const { issue, question, resource } = held.hold?.wait ?? {}
+    const { issue, number, question, resource } = held.hold?.wait ?? {}
     const it: SummaryHold = {
       item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
-      ...(issue ? { issue } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
+      ...(issue && number ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
     }
     if (first === undefined || before(it, first)) first = it
   }

@@ -105,7 +105,7 @@ export function listOf(p: Panel, k: NumberKey): Summary[] {
 export type StillWhy = { kind: 'blocked'; n: number } | { kind: 'impeded'; by: Impeded } | { kind: 'suspended' } | { kind: 'stale'; days: number; token: Token }
 export function whyStill(s: Summary, now: number): StillWhy {
   if (hasBlockedStep(s)) return { kind: 'blocked', n: s.counts.blocked }
-  const by = isLive(s) ? impededBy(s) : undefined
+  const by = isLive(s) ? impededBy(s, now) : undefined
   if (by) return { kind: 'impeded', by }
   if (isSuspended(s)) return { kind: 'suspended' }
   return { kind: 'stale', days: daysStill(s, now), token: tokenOf(s) }

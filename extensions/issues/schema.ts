@@ -47,9 +47,10 @@ export const Question = z.object({
   answer: Text.optional(), resolvedAt: At.optional(), resolvedBy: Text.optional(), resolvedByName: z.string().optional(),
 }).strict()
 
-/** What an impediment waits for: exactly one. `issue`: another one closes; `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
-const HoldWait = z.object({ issue: IssueId.optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
+/** What an impediment waits for: exactly one. `issue`: another one closes (`number` is its number, kept here because it never changes); `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
+const HoldWait = z.object({ issue: IssueId.optional(), number: z.number().int().min(1).optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
   .refine((w) => [w.issue, w.question, w.resource, w.date].filter((v) => v !== undefined).length === 1, 'um só de issue, question, resource e date')
+  .refine((w) => (w.number !== undefined) === (w.issue !== undefined), 'number (o número da issue) com issue, e só com ela')
   .refine((w) => (w.free !== undefined) === (w.resource === 'memory' || w.resource === 'disk'), 'free (GB) com resource memory ou disk, e só com eles')
 
 /** The impediment of a blocked leaf: why, the way out, and when it must be reviewed. `way`: the agent solves it (`plan` says how), or whom the issue is for does, by answering a question. `every`: the minutes the deadline was set with, which suggest the next one. */
@@ -286,7 +287,7 @@ export const Summary = z.object({
   /** The impediment that shows first (open issues): the step, why, and whose turn it is (the person's, the agent the issue is for, the owner's, another issue's, the machine's). No `review`: a step blocked before impediments were kept. */
   hold: z.object({
     item: PlanId, text: z.string(), reason: z.string(), turn: z.enum(['you', 'to', 'owner', 'issue', 'machine']),
-    issue: IssueId.optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
+    issue: IssueId.optional(), /** The number of `issue`. */ number: z.number().int().min(1).optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
   }).optional(),
 })
 

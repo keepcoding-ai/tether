@@ -84,7 +84,7 @@ describe('the panel against the approved page', () => {
     const p = panelOf([base], STAGES, NOW)
     assert.deepEqual([p.by.impeded.length, p.still.length, p.blk.length, p.stop.length, p.go.length], [1, 1, 0, 0, 0])
     const w = whyStill(base, NOW)
-    assert.deepEqual(w.kind === 'impeded' && [w.by.words, w.by.reason], ['espera Nilo', 'sem motivo'])
+    assert.deepEqual(w.kind === 'impeded' && [w.by.words, w.by.reason], ['espera Nilo', 'Sem motivo'])
     assert.equal(whyStill({ ...base, rest: 'suspended' }, NOW).kind, 'suspended')
     assert.deepEqual(sortItems([{ ...base, id: 'i_c', stage: 'doing' }, { ...base, id: 'i_b' }, { ...base, id: 'i_a', stage: 'planning' }], { sort: 'moment', desc: false }).map((s) => s.stage), ['planning', 'impeded', 'doing'])
   })

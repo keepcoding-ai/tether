@@ -55,7 +55,7 @@ function readWait(a: NonNullable<HoldArgs['wait']>, world: HoldWorld, faults: Fa
     if (!found) return wrong(`wait.issue: não existe a issue ${typeof ref === 'number' ? issueNo(ref) : ref}`)
     if (found.id === world.self) return wrong(`wait.issue: ${issueNo(found.number)} é esta mesma issue; diga outra`)
     if (found.closed) return wrong(`wait.issue: ${issueNo(found.number)} já está encerrada, não há o que esperar dela`)
-    return { issue: found.id }
+    return { issue: found.id, number: found.number }
   }
   if (a.question !== undefined && a.question !== '') {
     const q = world.questions.find((x) => x.id === a.question)

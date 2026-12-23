@@ -85,6 +85,8 @@ export const DELIVERY_STATE: Readonly<Record<DeliverableState, readonly [string,
 export const DELIVERABLE_STATE_NAME: Readonly<Record<DeliverableState, string>> = singulars(DELIVERY_STATE)
 /** The state of a deliverable agreeing with `n` ("1 entrega aprovada" is `n === 1`). */
 export const deliveryState = (state: DeliverableState, n: number): string => DELIVERY_STATE[state][n === 1 ? 0 : 1]
+/** "1 entrega para conferir", "2 entregas para conferir": what was delivered and waits for whom the issue is for. */
+export const toCheckCount = (n: number): string => `${n} ${n === 1 ? 'entrega' : 'entregas'} para conferir`
 /** "está aprovada", "espera aval": a sentence's way to say a deliverable's state. */
 export const deliverySays = (state: DeliverableState): string => (state === 'delivered' ? DELIVERABLE_STATE_NAME.delivered : `está ${DELIVERABLE_STATE_NAME[state]}`)
 
