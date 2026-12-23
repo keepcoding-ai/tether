@@ -29,6 +29,8 @@ export interface LauncherDeps {
   root: string
   /** Starts the app installed in `folder`. */
   spawn(folder: string): AppProcess
+  /** Going back from `failed` to `to`: the tetherd the failed version started leaves, keeping the panes (handoff.ts). */
+  handoff?: (failed: string, to: string) => Promise<void>
   /** Milliseconds of a monotonic clock. */
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -93,6 +95,11 @@ async function fail({ root, log }: LauncherDeps, reason: Failure): Promise<strin
   return previous
 }
 
+/** Before the previous version is opened over a failed one; a tetherd that does not hand over is left running and logged. */
+async function handBack({ handoff, log }: LauncherDeps, failed: string, to: string): Promise<void> {
+  try { await handoff?.(failed, to) } catch (e) { log?.(`o tetherd da ${failed} não passou o bastão para a ${to}: ${(e as Error).message}`) }
+}
+
 /** The proof, the app's end (`closed`: with code 0) or the deadline, whichever comes first. A proof left by an app that already ended counts. */
 async function watch({ root, now = () => performance.now(), sleep = realSleep }: LauncherDeps, app: AppProcess, version: string): Promise<'proven' | 'closed' | 'exit' | 'timeout'> {
   let ended = false
@@ -130,7 +137,9 @@ async function judge(deps: LauncherDeps): Promise<LaunchOutcome> {
   }
   if (attempts >= MAX_ATTEMPTS) {
     const back = await fail(deps, 'unconfirmed')
-    return back === undefined ? open(deps, version, 'unproven') : open(deps, back, 'reverted')
+    if (back === undefined) return open(deps, version, 'unproven')
+    await handBack(deps, version, back)
+    return open(deps, back, 'reverted')
   }
   // Aside first, then counted: a proof found with attempts above zero is always of an open that was counted.
   await moveAside(root, healthPath(root, version))
@@ -153,7 +162,9 @@ async function judge(deps: LauncherDeps): Promise<LaunchOutcome> {
     app?.release()
     return { version, result: 'unproven' }
   }
+  // The app first: alive, it would start its tetherd again right after the handoff.
   if (end === 'timeout' && app) await stop(deps, app)
+  await handBack(deps, version, back)
   return open(deps, back, 'reverted')
 }
 

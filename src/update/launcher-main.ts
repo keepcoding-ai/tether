@@ -1,8 +1,11 @@
-// The launcher's entry: `launcher-main <root> [arguments for the app…]`. Node built-ins only; how it becomes the executable
-// the shortcut points at, and how it learns its root without being told, belong to the packaging.
+// The launcher's entry: `launcher-main <root> [arguments for the app…]`. Node built-ins and the tether's own daemon client
+// only; how it becomes the executable the shortcut points at, and how it learns its root without being told, belong to the
+// packaging.
 import { spawn } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tetherHome } from '../core/paths.ts'
+import { handBackDaemon } from './handoff.ts'
 import { launch } from './launcher.ts'
 
 const [root, ...args] = process.argv.slice(2)
@@ -19,6 +22,7 @@ if (!root) {
   launch({
     root,
     log,
+    handoff: (_failed, to) => handBackDaemon(tetherHome(), root, to),
     spawn: folder => {
       const child = spawn(join(folder, exe), args, { cwd: folder, detached: true, stdio: 'ignore' })
       const exited = new Promise<number | null>(resolve => {
