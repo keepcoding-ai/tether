@@ -184,9 +184,14 @@ function checkAt(d: Draft, id: string): { of: Deliverable; check: Check } {
   throw new IssueError('no-item', `${id} não existe na passlist de nenhum entregável desta issue; veja os ids com \`read\``)
 }
 
-/** The checks change only while the piece is still to be delivered (or set aside), and by an agent. */
+/** The state a parked deliverable goes back to: the facts of its round say which. */
+const stateBefore = (of: Deliverable): DeliverableState => (of.decidedAt !== undefined ? 'returned' : of.deliveredAt !== undefined ? 'delivered' : 'planned')
+
+/** The checks change only while the piece is still to be delivered (or set aside before that, or after a return), and by an agent. */
 function guardPasslist(d: Draft, of: Deliverable): void {
   guardChecker(d.stamp)
+  // Parked after its delivery, it would come back delivered without having passed the new list.
+  if (of.state === 'parked' && stateBefore(of) === 'delivered') throw new IssueError('bad-state', `${stateWords(of)} e volta a entregue; a passlist só muda com o entregável por entregar ou devolvido (volte com ele usando \`item\` com state planned e o devolva com \`return\`)`)
   if (of.state === 'delivered' || of.state === 'approved') throw new IssueError('bad-state', `${stateWords(of)}; a passlist só muda com o entregável por entregar, devolvido ou deixado de lado (\`return\` o devolve)`)
 }
 
@@ -291,7 +296,7 @@ function setDeliverableState(d: Draft, id: string, state: PlanState): void {
   if (state !== 'planned' && state !== 'parked') throw new IssueError('bad-state', `um entregável não fica ${PLAN_STATE_NAME[state]}: ${stateWords(was)}; ${NEXT_VERB[was.state]}`)
   if (was.state === state) return
   if (was.state === 'approved' || (state === 'planned' && was.state !== 'parked')) throw wrongState(was)
-  const back = was.decidedAt !== undefined ? 'returned' : was.deliveredAt !== undefined ? 'delivered' : 'planned'
+  const back = stateBefore(was)
   patchItem(d, 'deliverables', id, { state: state === 'parked' ? 'parked' : back })
   record(d, 'state', state === 'parked' ? `parou ${quoted(was.text)}` : `voltou com ${quoted(was.text)}, ${DELIVERABLE_STATE_NAME[back]}`, id)
 }

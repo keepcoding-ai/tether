@@ -257,6 +257,16 @@ describe('the verb item', () => {
     assert.throws(() => applyItem(d, { add: { section: 'passlist', text: 'x' } }, ANA), code('bad-arg', /under/))
   })
 
+  test('a parked one that would come back delivered keeps its passlist; one parked after a return does not', () => {
+    const sent = give(addDeliverables(empty, [{ text: 'PDF', passlist: ['abre'] }], ANA).doc, 'd1').doc
+    const all: ItemArgs[] = [{ add: { section: 'passlist', under: 'd1', text: 'x' } }, { ids: ['c2'], text: 'y' }, { ids: ['c2'], remove: true }]
+    const parked = applyItem(sent, { ids: ['d1'], state: 'parked' }, ANA).doc
+    for (const args of all) assert.throws(() => applyItem(parked, args, ANA), code('bad-state', /passlist só muda/))
+    const back = returnDeliverable(sent, { item: 'd1' }, GUGA, 'user').doc
+    const parkedBack = applyItem(back, { ids: ['d1'], state: 'parked' }, ANA).doc
+    for (const args of all) assert.doesNotThrow(() => applyItem(parkedBack, args, ANA))
+  })
+
   test('the milestone of a deliverable changes and clears', () => {
     const d = applyItem(doc, { ids: ['d4'], milestone: '' }, ANA).doc.deliverables[0]!
     assert.equal('milestone' in d, false)
