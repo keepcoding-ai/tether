@@ -41,6 +41,15 @@ describe('view and notices', () => {
     assert.deepEqual([stale.kind, stale.lastCheck, stale.lastError], ['unknown', signature.at, undefined])
   })
 
+  test('an install the launcher could not write is a card, with the bell', () => {
+    const local = { root: 'C:/t', installed: { current: '0.2.0', confirmed: '0.1.9', bad: [] }, unwritable: true }
+    const view = updateView(undefined, '0.1.9', local)
+    const [notice] = updateNotices(view)
+    assert.deepEqual([notice?.type, notice?.key, notice?.bell], ['card', 'unwritable:0.1.9', true])
+    assert.match(notice!.body, /0\.1\.9.*C:\/t/)
+    assert.equal(new Map(statusLines(view)).get('Instalação'), 'não consegui gravar em C:/t')
+  })
+
   test('the settings lines say the version, the check, the disabling and the error', () => {
     const view = updateView(state('none', { lastError: signature, disabled: 'sem chave' }), '0.1.9')
     const lines = new Map(statusLines(view))

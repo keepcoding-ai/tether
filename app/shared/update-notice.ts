@@ -33,12 +33,14 @@ export interface UpdateView {
   updated?: { at: string; rollback: boolean }
   /** The keys of the cards the person closed for good. */
   closed?: string[]
+  /** The launcher could not write in the install folder `root` and opened this version, the last confirmed one. */
+  unwritable?: { root: string }
 }
 
 export type ProgressStep = 'staging' | 'waiting' | 'handoff' | 'switching' | 'relaunching'
 
 /** What main reads besides the state: the versioned install and the cards already closed. */
-export interface LocalUpdate { root: string; installed: Current; closed?: string[] }
+export interface LocalUpdate { root: string; installed: Current; closed?: string[]; unwritable?: boolean }
 
 /** The failures with something for the person to do: try again, free the disk, open the app again. */
 const ACTIONABLE = new Set(['network', 'http', 'timeout', 'hash', 'disk', 'unpack', 'locked', 'stale', 'unknown'])
@@ -70,6 +72,7 @@ export function updateView(state: UpdateState | undefined, current: string, loca
   const view: UpdateView = { current, kind: 'unknown', notes: [] }
   if (local) {
     applyView(view, state?.apply, local)
+    if (local.unwritable) view.unwritable = { root: local.root }
     if (local.closed?.length) view.closed = local.closed
   }
   if (!state) return view
@@ -152,6 +155,9 @@ export function updateNotices(view: UpdateView): UpdateNotice[] {
   const install = view.installable ? startActions() : [COPY_ACTION]
   const how = view.installable ? '' : ' pela linha de instalação'
   if (reverted) card(`reverted:${reverted.version}:${reverted.at}`, `Revertido: voltei para a ${current}`, `A ${reverted.version} não confirmou que subiu nesta máquina, e não será tentada de novo.`, [], { once: true })
+  if (view.unwritable) {
+    card(`unwritable:${current}`, 'Não consegui gravar a atualização', `Abri a ${current}, a última que funcionou. Confira o espaço em disco e a permissão da pasta ${view.unwritable.root}.`)
+  }
   if (updated) toast(`updated:${current}:${updated.at}`, updated.rollback ? `De volta ao Tether ${current}` : `Tether atualizado para a ${current}`, '')
   if (progress) {
     if (progress.step === 'waiting') {
@@ -198,6 +204,7 @@ export function statusLines(view: UpdateView): [string, string][] {
   if (going) lines.push(['Em andamento', going])
   if (view.refused) lines.push(['Não começou', view.refused.reason])
   if (view.failed) lines.push(['Falhou', view.failed.message])
+  if (view.unwritable) lines.push(['Instalação', `não consegui gravar em ${view.unwritable.root}`])
   if (view.reverted) lines.push(['Revertido', `a ${view.reverted.version} não subiu nesta máquina`])
   const e = view.lastError
   lines.push(['Último erro', e ? `${e.security ? 'Falha de segurança: ' : ''}${e.message}` : 'nenhum'])

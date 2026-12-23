@@ -22,6 +22,8 @@ export interface UpdateNotifierDeps {
   log?: (message: string) => void
   /** The versioned install this app runs from (src/update/health.ts installedVersion); absent or undefined outside one. */
   install?(): Promise<{ root: string } | undefined>
+  /** The launcher opened this app because it could not write in the install (layout.ts UNWRITABLE_ENV). */
+  unwritable?: boolean
 }
 
 const CLOSED = 'closed:'
@@ -55,7 +57,7 @@ export class UpdateNotifier {
       const installed = at && await readCurrent(at.root)
       if (!at || !installed) return undefined
       const closed = (await this.list()).filter(k => k.startsWith(CLOSED)).map(k => k.slice(CLOSED.length))
-      return { root: at.root, installed, closed }
+      return { root: at.root, installed, closed, ...(this.deps.unwritable ? { unwritable: true } : {}) }
     } catch (e) {
       this.deps.log?.(`atualizações: a instalação não foi lida: ${(e as Error).message}`)
       return undefined
