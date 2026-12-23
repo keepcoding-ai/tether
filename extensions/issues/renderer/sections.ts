@@ -9,7 +9,7 @@ import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
 import { placeBlock } from './blocks.ts'
-import { attachGesture, attachTip } from './block-rules.ts'
+import { attachGesture, attachTip, isField } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { markVars, newsBadge, newsRing } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
@@ -46,6 +46,8 @@ export interface RowActs {
   input(e: Event): void
   /** An open field or a note keeps its row in the page, even in a folded group. */
   pinned(id: string): boolean
+  /** The row leaves by an act of hers: one that runs, or one whose event was still to come (said once). */
+  takenByHer?(id: string): boolean
   /** The resolved questions that stay among the open ones because the person is still writing on them, by id. */
   held?(): ReadonlyMap<string, HeldView>
   /** The new-item field is open: the section `yours` exists for it. */
@@ -297,7 +299,7 @@ export class Sections implements SectionsPort {
   /**
    * Draws with what is in sight held where it is: one reading of the page before, one after, and the scroll takes the difference. Out of
    * sight, or at the top of the page (what comes in there is to be seen), it only draws. A drawing inside another is part of it.
-   * `hold`: what she pressed, which is what must not move.
+   * `hold`: what she pressed, which is what must not move. Without it, what has the keyboard; without that, the first row in sight that did not change.
    */
   steady(dirty: ReadonlySet<string> | 'all', draw: () => void, hold?: HTMLElement): void {
     const { scroller } = this.o
@@ -307,11 +309,16 @@ export class Sections implements SectionsPort {
     // for what grows later by itself (a block that loads).
     scroller.style.overflowAnchor = 'none'
     const anchors = hold ? [{ el: hold, top: hold.getBoundingClientRect().top, st: hold.dataset.st }] : this.inSight(dirty)
+    const typed = hold ? [] : this.withKeyboard()
     const owed = scroller.scrollTop === this.left.at ? this.left.by : 0
     this.steadying = true
     try {
       draw()
-      const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
+      const there = (a: Anchor): boolean => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st
+      const keys = typed.find(there)
+      // The row she settled leaves from above the keyboard: the next one takes its place, so what is above holds the page, not the keyboard.
+      const gave = keys !== undefined && anchors.some((a) => a.top < keys.top && a.el.dataset.id !== undefined && !there(a) && this.o.acts?.takenByHer?.(a.el.dataset.id))
+      const kept = keys && !gave ? keys : anchors.find(there)
       // The scroll lands on whole pixels and the rows are not whole: what is left over is owed, or many drawings in a row would add it up.
       const moved = kept ? kept.el.getBoundingClientRect().top - kept.top + owed : 0
       const from = scroller.scrollTop
@@ -323,6 +330,23 @@ export class Sections implements SectionsPort {
       this.steadying = false
       scroller.style.overflowAnchor = ''
     }
+  }
+
+  /**
+   * What has the keyboard, when it is in sight: the field she types in (the row around it may grow above it), then its row, or the line of a
+   * section or of a group. A field that waits for its answer is not written in any more: the row alone. Never the plan's milestones (they stick).
+   */
+  private withKeyboard(): Anchor[] {
+    const at = document.activeElement as HTMLElement | null
+    if (!at || !this.o.root.contains(at)) return []
+    const row = at.closest<HTMLElement>('[data-id], .pa-t, .is-fl, .is-shd')
+    // A task's box is an input and nothing is typed in it.
+    const typing = isField(at) && !(at as HTMLInputElement).readOnly && (at as HTMLInputElement).type !== 'checkbox'
+    const page = this.o.scroller.getBoundingClientRect()
+    return [...(typing ? [at] : []), ...(row ? [row] : [])].flatMap((el) => {
+      const { top, bottom } = el.getBoundingClientRect()
+      return bottom > page.top && top < page.bottom ? [{ el, top, st: el.dataset.st }] : []
+    })
   }
 
   /** What is in sight, from the top: first what did not change, then what did, then the heads. */

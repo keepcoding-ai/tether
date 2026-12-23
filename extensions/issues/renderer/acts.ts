@@ -193,6 +193,8 @@ export class Acts implements RowActs {
   private sections: SectionsPort | undefined
   private readonly fields = new Map<string, Field>()
   private readonly busy = new Set<string>()
+  /** The items whose act was answered: the row may leave only later, with the event. */
+  private readonly answered = new Set<string>()
   private readonly notes = new Map<string, string>()
   private readonly own = new WeakMap<HTMLElement, Own>()
   private readonly stale = new Set<string>()
@@ -208,6 +210,7 @@ export class Acts implements RowActs {
     this.disposed = true
     this.fields.clear()
     this.busy.clear()
+    this.answered.clear()
     this.notes.clear()
     this.stale.clear()
   }
@@ -231,6 +234,8 @@ export class Acts implements RowActs {
 
   /** A row with an open field or a note beside it stays in the page, even inside a folded group. */
   pinned(id: string): boolean { return this.notes.has(id) || this.busy.has(id) || [...this.fields.values()].some((f) => f.id === id) }
+
+  takenByHer(id: string): boolean { return this.answered.delete(id) || this.busy.has(id) }
 
   held(): ReadonlyMap<string, HeldView> {
     const out = new Map<string, HeldView>()
@@ -633,10 +638,13 @@ export class Acts implements RowActs {
   private async run<T>(id: string, fn: () => Promise<T>): Promise<T | undefined> {
     if (this.busy.has(id) || this.disposed) return undefined
     this.busy.add(id)
+    this.answered.delete(id)
     this.notes.delete(id)
     this.touch(id)
     try {
-      return await fn()
+      const r = await fn()
+      this.answered.add(id)
+      return r
     } catch (e) {
       if (!this.disposed) this.notes.set(id, this.said(e, id))
       return undefined
