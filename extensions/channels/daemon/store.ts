@@ -187,9 +187,13 @@ export interface ChannelStore {
   markSeen(id: ChannelId, seq: number): void
   /** Raises the member's `reactionsSeen` (the ride's cursor) in memory; `flush` writes it. */
   markReactionsSeen(id: ChannelId, agent: AgentId, seq: number): void
+  /** Sets the member's `reactionDue` in memory when it has none or a later one; `flush` writes it. False: nothing changed. */
+  armReaction(id: ChannelId, agent: AgentId, at: string): boolean
+  /** Drops the member's `reactionDue` in memory; `flush` writes it. */
+  clearReactionDue(id: ChannelId, agent: AgentId): void
   /** Raises the member's `readUpTo` (the read cursor) in memory; `flush` writes it. False (nothing changed) when it is not a member or already there. */
   markRead(id: ChannelId, agent: AgentId, seq: number): boolean
-  /** Writes the index when `markSeen`, `markReactionsSeen` or `markRead` left it dirty. */
+  /** Writes the index when `markSeen`, `markReactionsSeen`, `markRead` or a `reactionDue` left it dirty. */
   flush(): Promise<void>
   /** A poll opened (its line already written): it goes into the channel's open polls. */
   openPoll(id: ChannelId, poll: OpenPoll): Promise<Done<{ channel: Channel; poll: OpenPoll }>>
@@ -977,6 +981,23 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const m = channels.get(id)?.members[agent]
       if (m && Object.hasOwn(channels.get(id)!.members, agent) && seq > (m.reactionsSeen ?? 0)) {
         m.reactionsSeen = seq
+        dirty = true
+      }
+    },
+
+    armReaction(id, agent, at) {
+      const members = channels.get(id)?.members
+      const m = members && Object.hasOwn(members, agent) ? members[agent] : undefined
+      if (!m || (m.reactionDue !== undefined && m.reactionDue <= at)) return false
+      m.reactionDue = at
+      dirty = true
+      return true
+    },
+
+    clearReactionDue(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.reactionDue !== undefined) {
+        delete members[agent]!.reactionDue
         dirty = true
       }
     },

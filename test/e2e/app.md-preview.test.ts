@@ -363,7 +363,7 @@ test('app md-preview: Ctrl+Shift+V, GFM, nothing hostile runs, live, scroll sync
 
     // 8. Screenshots, dark and light: the document and the editor beside it.
     for (const scheme of ['dark', 'light'] as const) {
-      await page.evaluate(s => window.__tether.runCommand(`theme.${s}`), scheme)
+      await page.evaluate(s => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(s), scheme)
       await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
       await sleep(900)
       await page.frames().filter(f => f.parentFrame() !== null && f.url() === 'about:srcdoc' && !f.isDetached()).at(-1)!.evaluate(() => window.scrollTo(0, 0))

@@ -25,6 +25,7 @@ class Rig {
     make: (tag) => fakeDoc.createElement(tag) as unknown as HTMLElement,
     watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); return { dispose: () => { this.view.delete(el as unknown as FNode) } } },
     live: (el) => !this.gone.has(el as unknown as FNode),
+    icon: (name) => { const i = fakeDoc.createElement('i'); i.dataset.icon = name; return i as unknown as Node },
   }
   chips = new WorkflowChips(this.names, this.env, { open: (id) => { this.opened.push(id) } })
   slot(token: string): FNode {
@@ -92,6 +93,30 @@ describe('what is read, and when', () => {
 })
 
 describe('a workflow that is gone', () => {
+  test('the card: "workflow compartilhado" on top with its icon, the name in bold, "N regras" (plural right); the click opens the workflow', async () => {
+    const r = new Rig()
+    r.list = [...r.list, info('w_ccccccc', 'Um só', 1)]
+    const a = r.slot('tether://workflow/w_aaaaaaa'), b = r.slot('tether://workflow/w_ccccccc')
+    r.see(a); r.see(b)
+    await tick()
+    const words = (s: FNode): string[] => ['.is-cit-ti', '.is-cit-q', '.is-cit-st'].map((c) => text(s.querySelector(c)!))
+    assert.deepEqual(words(a), ['workflow compartilhado', 'Entrega', '3 regras'])
+    assert.deepEqual(words(b), ['workflow compartilhado', 'Um só', '1 regra'])
+    assert.equal(a.querySelector('.is-cit-src')!.querySelector('[data-icon]')?.dataset.icon, 'list-checks')
+    assert.equal(a.querySelectorAll('button').length, 1, 'the whole card is one button')
+    a.querySelector('.is-cit')!.fire('click', { stopPropagation: () => {} })
+    assert.deepEqual(r.opened, ['w_aaaaaaa'])
+  })
+
+  test('gone: a quiet card that opens nothing', async () => {
+    const r = new Rig()
+    const a = r.slot('tether://workflow/w_zzzzzzz')
+    r.see(a)
+    await tick()
+    assert.equal(text(a.querySelector('.is-cit-gone')!), 'Esse workflow não existe mais')
+    assert.equal(a.querySelectorAll('button').length, 0)
+  })
+
   test('says so, quietly, and does not read again for the next chip of the same moment', async () => {
     const r = new Rig()
     const a = r.slot('tether://workflow/w_zzzzzzz'), b = r.slot('tether://workflow/w_zzzzzzz')

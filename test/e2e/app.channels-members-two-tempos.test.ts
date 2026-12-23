@@ -5,7 +5,8 @@
 //      and "Adicionar" (the accent); the pointer over an engine icon does not turn it into a checkbox;
 //   2. a click on an engine icon turns the selection mode on: every row shows its checkbox and the clicked one comes marked; the head
 //      says "1 marcado" with the batch icons; Esc leaves the mode; "Selecionar" turns it on with nothing marked; "Desmarcar" leaves it;
-//   3. narrow pane: the same box on top of the conversation, under its height limit, opened by the bar's "Membros"; the mode there too.
+//   3. narrowed pane: the box that was open stays open, on top of the conversation, under its height limit; the mode there too;
+//   4. a short row (a long name): the pinned actions fold into the "⋯" before the name is cut.
 // Run alone: node --test test/e2e/app.channels-members-two-tempos.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -119,7 +120,7 @@ test('channel pane: the members box at the right with room, on top without; the 
     }
     const a = await running('conferente')
     const b = await running('bancada')
-    const c = await running('vigia')
+    const c = await running('vigia-da-bancada-de-testes-do-turno')
 
     const made = await ch.create(USER, { name: 'obra', title: 'Obra' })
     assert.ok(made.ok)
@@ -191,8 +192,9 @@ test('channel pane: the members box at the right with room, on top without; the 
     console.log('step 3')
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(560, 820) })
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('ch-mtop') === true, id)
-    if (!(await box.isVisible())) await pane.locator('.ch-bar [data-id="channels.members"]').click()
-    await box.waitFor()
+    // The box that was open stays open: narrowing only moves it on top (no click on "Membros").
+    await page.waitForTimeout(300)
+    assert.ok(await box.isVisible(), 'narrowing keeps the open box open')
     const top = (await box.boundingBox())!
     const below = (await pane.locator('.ch-conv').boundingBox())!
     const body = (await pane.locator('.ch-body').boundingBox())!
@@ -204,6 +206,26 @@ test('channel pane: the members box at the right with room, on top without; the 
     await row(c).locator('.ch-cli').click()
     assert.equal(await box.locator('.ch-mrow.sel').count(), 2)
     await shot('app-estreito-selecao')
+    await page.keyboard.press('Escape')
+
+    // ---- 4. a short row: the pins fold into the "⋯" before the name is cut ----
+    console.log('step 4')
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1240, 820) })
+    await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('ch-mtop') === false, id)
+    await page.waitForTimeout(500)
+    const measure = (s: string) => row(s).evaluate(li => {
+      const n = li.querySelector<HTMLElement>('.ch-ident .ch-oname')!
+      const bs = [...li.querySelectorAll<HTMLElement>('.ch-mbar button')].filter(x => x.getClientRects().length > 0)
+      return { row: li.clientWidth, over: li.scrollWidth - li.clientWidth, cut: n.scrollWidth - n.clientWidth, name: n.textContent, bar: bs.map(x => x.dataset.id ?? '⋯') }
+    })
+    const short = await measure(a)
+    const long = await measure(c)
+    console.log(JSON.stringify({ short, long }))
+    await shot('app-linha-curta')
+    assert.ok(long.bar.length < short.bar.length, 'the long name\'s row folded pins')
+    assert.equal(long.bar.at(-1), '⋯', 'the "⋯" stays')
+    assert.ok(long.cut <= 0, `the name is whole: ${long.cut}px cut`)
+    assert.ok(long.over <= 0, 'nothing runs past the row')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

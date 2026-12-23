@@ -2,12 +2,13 @@
 // live here, in memory, and go to her app as `ask:items` on every change; the app draws them as the corner card
 // (app/renderer/ask-card.ts) and answers with `ask:answer`. Nothing blocks the agent: both verbs return the item's id at
 // once, and what became of it comes back later through the delivery, as a `notice` in the agent's own channel. A question
-// never expires and can always be declined; a notice without buttons reports nothing; a notice with buttons reports the
+// never expires and can always be declined, or answered with the person's own text (`replied`: nothing granted, the text goes
+// to the agent); a notice without buttons reports nothing; a notice with buttons reports the
 // button, `expired` or `dismissed`. The notice's clock is the card's (it runs only while the card is in view), so the
 // daemon keeps no timer. Bounded: at most ASK_MAX_OPEN items per agent, dropped when its slot is forgotten.
 import type { DisposableStore, IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ASK_ANSWER_REQUEST, ASK_ITEMS_EVENT, outcomeOf,
+  ASK_ANSWER_REQUEST, ASK_ITEMS_EVENT, ASK_REPLY_MAX, outcomeOf,
   type AskAction, type AskAdvanced, type AskAnswer, type AskField, type AskItemsEvent, type AskOption, type AskOutcomeKind, type AskWireItem,
 } from '../../app/shared/ask-rules.ts'
 import { DoorError } from './door/port.ts'
@@ -30,7 +31,7 @@ export const ASK_SUMMARY = 'Tell the person something with `person_notify` or as
 export const ASK_INSTRUCTIONS = [
   'To tell the person something, call `person_notify`; to ask her, call `person_ask`. Both return an `id` at once and never wait:',
   'she answers when she can, in a card in the corner of her screen, and the outcome reaches you later as a notice in this channel',
-  'naming that id. A question never expires and she may always decline it. A notice without actions reports nothing back; with',
+  'naming that id. A question never expires and she may always decline it or reply in her own words (neither yes nor no). A notice without actions reports nothing back; with',
   `actions it reports the action clicked, \`expired\` or \`dismissed\`. At most ${ASK_MAX_OPEN} of your items may be open at a time.`,
 ].join(' ')
 
@@ -144,6 +145,10 @@ const reports = (item: AskWireItem): boolean => item.kind === 'question' || !!it
 /** The notice's body the agent reads: the id, the outcome, and what was picked. */
 export function outcomeText(item: AskWireItem, answer: AskAnswer): string {
   const what = item.kind === 'question' ? 'question' : 'notice'
+  if (answer.outcome === 'replied') {
+    const values = answer.values ? ` She also changed the values ${JSON.stringify(answer.values)}.` : ''
+    return `Your ${what} ${item.id} ("${item.title}") was replied: the person wrote to you instead of choosing. It is neither an approval nor a plain refusal, and nothing was granted.${values} Her text:\n${answer.text ?? ''}`
+  }
   const parts = [`Your ${what} ${item.id} ("${item.title}") was ${answer.outcome}`]
   const picked: string[] = []
   if (answer.optionId !== undefined) picked.push(`option ${answer.optionId}`)
@@ -214,7 +219,7 @@ export class AskQueue {
 
   /** The app's `ask:answer`: an id nobody keeps (late, already answered, another window) is dropped. */
   answer(args: unknown): void {
-    if (!isObj(args) || typeof args.id !== 'string' || typeof args.outcome !== 'string') bad('ask:answer: { id, outcome, optionId?, actionId?, values? }')
+    if (!isObj(args) || typeof args.id !== 'string' || typeof args.outcome !== 'string') bad('ask:answer: { id, outcome, optionId?, actionId?, values?, text? }')
     const a = args as Record<string, unknown>
     const entry = this.open.get(a.id as string)
     if (!entry) return
@@ -223,7 +228,9 @@ export class AskQueue {
       ...(typeof a.actionId === 'string' ? { actionId: a.actionId } : {}),
       ...(typeof a.optionId === 'string' ? { optionId: a.optionId } : {}),
       ...(values ? { values } : {}),
+      ...(typeof a.text === 'string' ? { text: a.text } : {}),
     })
+    if (!answer && a.outcome === 'replied' && entry.item.kind === 'question') bad(`ask:answer: replied needs a text of 1 to ${ASK_REPLY_MAX} characters`)
     if (!answer) bad(`ask:answer: ${a.outcome as string} does not fit ${entry.item.id}`)
     this.close(entry, answer!)
   }
@@ -345,7 +352,7 @@ export class AskQueue {
   private askVerb(): VerbContribution {
     return {
       ns: 'person', name: 'ask',
-      description: 'Asks the person a question and returns its id at once, without waiting. She answers by picking an option or an action, or declines; the outcome (answered with optionId/actionId and the changed advanced values, declined, or dismissed) reaches you later as a notice naming the id. Never expires. Give `options` or `actions`.',
+      description: 'Asks the person a question and returns its id at once, without waiting. She answers by picking an option or an action, declines, or writes to you instead; the outcome (answered with optionId/actionId and the changed advanced values, declined, replied with her text, which grants nothing, or dismissed) reaches you later as a notice naming the id. Never expires. Give `options` or `actions`.',
       help: 'faz uma pergunta à pessoa (não espera; a resposta volta como aviso)',
       input: {
         type: 'object',

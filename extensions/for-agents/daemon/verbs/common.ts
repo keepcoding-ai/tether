@@ -34,6 +34,11 @@ export interface VerbDef {
   help: string
   input: Record<string, unknown>
   positional?: readonly string[]
+  /**
+   * Whether the call needs the caller's proof of identity: anyone may name another's slot, so only a pure read runs without it
+   * (verbs.ts refuses the rest). Required, so a new verb has to say it; a function decides by the raw arguments.
+   */
+  needsProof: boolean | ((args: Record<string, unknown>) => boolean)
   run(deps: VerbDeps, caller: VerbCaller, args: Record<string, unknown>): Promise<VerbResult>
 }
 

@@ -135,7 +135,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
 
     for (const t of ['dark', 'light'] as const) {
       theme = t
-      await page.evaluate((x) => window.__tether.runCommand(`theme.${x}`), theme)
+      await page.evaluate((x) => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(x), theme)
       await page.waitForFunction((x) => document.documentElement.dataset.theme === x, theme)
 
       // ---- 1. the open issue: the ⋯, then its submenus ----

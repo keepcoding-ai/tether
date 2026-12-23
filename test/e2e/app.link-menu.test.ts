@@ -150,12 +150,14 @@ async function closeMenu(page: Page): Promise<void> {
 }
 // The rows of a link's menu (link-menu-rules.ts linkMenuPlan): follow, then peek and view for what has a quick view.
 const PEEK_ROWS_OPEN = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]']
+/** To what has no tab yet: Ctrl+click shows the quick view, so the row carries no hint. */
+const PEEK_ROWS_NEW = ['Abrir em guia', ...PEEK_ROWS_OPEN.slice(1)]
 // A link's menu is a surface's menu ('link'): the strip of pins on top (no pin yet: no text of its own), then the rows, then
 // the settings block ("Ações rápidas…"); a link closes nothing, so no close block.
 const linkMenu = (rows: string[]): string[] => ['', '-', ...rows, '-', 'Ações rápidas…']
 // An address, with the tether's browser on, is grouped by where it opens (linkMenuPlan addressPlan); in a terminal or a note the plain
 // click belongs to the text, so no stars and no footer.
-const URL_MENU = linkMenu(['Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', '-', 'Copiar link'])
+const URL_MENU = linkMenu(['Nesta mesa', 'Abrir em guia', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', '-', 'Copiar link'])
 const TAB_MENU = linkMenu([...PEEK_ROWS_OPEN, '-', 'Copiar link'])
 const pick = (page: Page, label: string): Promise<void> => page.locator('#ctx-menu li', { hasText: label }).first().click()
 const waitClosed = (page: Page): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
@@ -208,7 +210,7 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await focusPane(page, host)
 
     const looseRows = await rightClick(page, await pointOf(page, host, looseUrl))
-    assert.deepEqual(looseRows, TAB_MENU)
+    assert.deepEqual(looseRows, linkMenu([...PEEK_ROWS_NEW, '-', 'Copiar link']))
     await page.screenshot({ path: join(shots, 'l1-menu-terminal.png') })
     await pick(page, 'Copiar link')
     await clipBecomes(looseUrl)
@@ -221,7 +223,7 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await focusPane(page, host)
 
     const fileRows = await rightClick(page, await pointOf(page, host, fileText))
-    assert.deepEqual(fileRows, linkMenu([...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo']))
+    assert.deepEqual(fileRows, linkMenu([...PEEK_ROWS_NEW, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo']))
     await pick(page, 'Copiar caminho')
     for (let i = 0; i < 30 && !(await clip()).toLowerCase().endsWith('alvo.ts'); i++) await sleep(100)
     assert.equal((await clip()).replace(/\\/g, '/').toLowerCase(), filePath.replace(/\\/g, '/').toLowerCase())
@@ -280,7 +282,7 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await page.mouse.click(plain.x, plain.y, { button: 'right' })
     await page.waitForSelector('#ctx-menu')
     const plainRows = await menuRows(page)
-    assert.ok(plainRows.length > 0 && !plainRows.some(r => r.includes('[Ctrl+clique]')), `on plain text the pane menu opens, not a link menu: ${plainRows.join(' | ')}`)
+    assert.ok(plainRows.length > 0 && !plainRows.some(r => r.includes('Copiar link')), `on plain text the pane menu opens, not a link menu: ${plainRows.join(' | ')}`)
     await closeMenu(page)
   } finally {
     if (app) {

@@ -5,6 +5,7 @@ import { GUIA_PROP, ok, paneName, touch, wantString, type VerbDef } from './comm
 
 export const revokeVerb: VerbDef = {
   name: 'revoke',
+  needsProof: true,
   description: 'Take back a pane you had given to an agent (or that the person gave to one) in one of your desks: it returns to your command. Refuses with `not-given` when the pane has no owner of its own.',
   help: 'Retira a posse própria de uma guia da sua mesa.',
   input: { type: 'object', properties: { guia: GUIA_PROP }, required: ['guia'] },

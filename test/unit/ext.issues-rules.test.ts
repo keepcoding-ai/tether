@@ -6,7 +6,7 @@ import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDelive
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import {
-  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
 
@@ -19,6 +19,39 @@ const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceo
 const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
 const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
 const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
+
+describe('who made the last change', () => {
+  const who = (i: Issue): [string | undefined, string | undefined, string] => [i.updatedBy, i.updatedByName, i.updated]
+  test('close, reopen, suspend, resume, channel and desk record the one who did it, person or agent', () => {
+    const names = (id: string): string => id
+    for (const by of [GUGA, BIA]) {
+      const mine = [by.by, by.byName, by.at] as [string, string, string]
+      const closed = closeIssue(issue(), undefined, by).issue
+      assert.deepEqual(who(closed), mine)
+      assert.deepEqual(who(reopenIssue(closed, undefined, by).issue), mine)
+      const paused = pauseIssue(issue(), 'suspended', { reason: 'espera' }, by).issue
+      assert.deepEqual(who(paused), mine)
+      assert.deepEqual(who(resumeIssue(paused, undefined, by).issue), mine)
+      assert.deepEqual(who(setChannel(issue(), 'c1', names, by).issue), mine)
+      assert.deepEqual(who(setDesk(issue(), 'd1', names, by).issue), mine)
+      assert.deepEqual(who(setIssue(issue(), { title: 'Outro' }, by).issue), mine)
+    }
+  })
+})
+
+describe('who changed an item last', () => {
+  test('a change leaves the author and records who changed it: the person in questions and deliverables, another agent in the plan', () => {
+    let doc = askQuestion(planned('a'), { question: 'q?' }, BIA).doc
+    doc = deliver(doc, { text: 'PDF', how: 'abra' }, BIA).doc
+    const q = resolveQuestion(doc, { item: doc.questions[0]!.id, answer: 'sim' }, GUGA).doc.questions[0]!
+    assert.deepEqual([q.by, q.updatedBy, q.updatedByName], ['b1', 'user', 'Guga'])
+    const p = applyItem(doc, { ids: [doc.plan[0]!.id], state: 'parked' }, BIA).doc.plan[0]!
+    assert.deepEqual([p.by, p.updatedBy, p.updatedByName], ['a1', 'b1', 'bia'])
+    const d = approve(doc, { items: [doc.deliverables[0]!.id] }, GUGA, 'user').doc.deliverables[0]!
+    assert.deepEqual([d.by, d.updatedBy, d.updatedByName], ['b1', 'user', 'Guga'])
+    assert.deepEqual([doc.questions[0]!.updatedBy, doc.plan[0]!.updatedBy], ['b1', 'a1'])
+  })
+})
 
 describe('references and ids', () => {
   test('every form is read', () => {
@@ -200,6 +233,21 @@ describe('what is computed', () => {
     assert.deepEqual(s.counts, { planned: 0, doing: 2, blocked: 0, done: 1, parked: 1 })
     assert.deepEqual([s.withYou, s.questions, s.delivered, s.approved, s.deliverables, s.now, s.question, s.stage], [2, 1, 1, 0, 2, 'b', 'Quando?', 'doing'])
     assert.equal(s.updated, BIA.at, 'the later of the issue and its items')
+  })
+
+  test('summary updatedBy: the newer of the issue and its items file; unknown when old files lack it', () => {
+    const d = emptyItems(ANA)
+    const base = issue()
+    const view = derivePlan(d.plan)
+    const iss = { ...base, updated: '2026-12-10T10:00:00Z', updatedBy: 'u1', updatedByName: 'Gu' }
+    const old = { ...d, updated: '2026-12-10T09:00:00Z', updatedBy: 'a1', updatedByName: 'ana' }
+    const a = summaryOf(iss, old, view)
+    assert.deepEqual([a.updatedBy, a.updatedByName], ['u1', 'Gu'], 'issue-only change: the issue stamp')
+    const b = summaryOf(iss, { ...old, updated: '2026-12-10T11:00:00Z' }, view)
+    assert.deepEqual([b.updatedBy, b.updatedByName], ['a1', 'ana'], 'the items file is newer')
+    const { updatedBy: _a, updatedByName: _b, ...bare } = iss
+    const { updatedBy: _c, updatedByName: _d, ...oldBare } = old
+    assert.equal('updatedBy' in summaryOf(bare as Issue, { ...oldBare, updated: '2026-12-09T00:00:00Z' } as typeof old, view), false, 'old files: absent')
   })
 
   test('a planned deliverable shows its milestone; a finished milestone is still doing', () => {

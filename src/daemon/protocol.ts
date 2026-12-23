@@ -271,7 +271,7 @@ export type ErrorCode =
   | 'pause-active'      // pause-start refused: a batch is already pausing/paused/resuming
   | 'no-pause'          // the request needs an active batch and there is none
   | 'ronda-criterion'   // ronda-off refused: the ronda has a stop criterion (message = the stimulus); resend with force
-  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one); message = why
+  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one, a remote soul); message = why
   | 'agent-unavailable' // the slot's agent is not registered (its extension is off or gone); the slot is kept
   | 'unknown-proc'      // no background process by that name
   | 'proc-running'      // proc-start of a name that runs (the message says who started it)

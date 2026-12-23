@@ -340,3 +340,8 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pkn { margin: 6px; }
 .bd-lh, .bd-lr { padding-left: 36px; }
 .bd-lr .bd-ck { left: 13px; }
+
+/* The owner's name leads to the agent's tab (issues/renderer/agent-link.ts). */
+.bd-who.is-agent-link { cursor: pointer; border-radius: 4px; }
+.bd-who.is-agent-link:hover > span { text-decoration: underline; }
+.bd-who.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

@@ -95,7 +95,7 @@ async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   if (await page.locator('#btn-theme').isVisible()) {
     await page.click('#btn-theme')
     await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
-  } else assert.equal(await page.evaluate(s => window.__tether.runCommand(`theme.${s}`), scheme), 'ran')
+  } else await page.evaluate(s => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(s), scheme)
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 

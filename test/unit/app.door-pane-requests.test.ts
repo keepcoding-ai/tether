@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { applyPaneRequests, decidePaneRequest, type PaneRequestInput, type PaneRequestPort } from '../../app/renderer/door/pane-requests.ts'
 import { DoorHost, type DoorPort } from '../../app/renderer/door/host.ts'
 import { emptyLayout } from '../../app/renderer/layout.ts'
-import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
+import type { DeskMap, Reply, SlotState } from '../../src/daemon/protocol.ts'
 
 const base: PaneRequestInput = { deskId: 'd2', hasPane: false, layoutRestored: true, desk: { asleep: false } }
 const slot = (slotId: string, deskId?: string): SlotState => ({ slotId, ...(deskId ? { paneRequest: { deskId } } : {}) }) as SlotState
@@ -120,6 +120,27 @@ describe('DoorHost wiring', () => {
     assert.equal(slept.length, 4)
     door.stateApplied({ ...slot('a'), status: 'running' } as unknown as SlotState)
     assert.equal(slept.length, 4, 'after the first running state the person decides')
+  })
+  test('tellDesks sends the map even when it did not change, and resolves only with the answer', async () => {
+    let answer = (_r: Reply): void => {}
+    let sends = 0
+    const { door } = hostWith({ sendDeskMap: () => { sends++; return new Promise<Reply>(resolve => { answer = resolve }) } })
+    door.layoutSaved()
+    let known = false
+    const done = door.tellDesks().then(() => { known = true })
+    assert.equal(sends, 2)
+    await new Promise(resolve => { setImmediate(resolve) })
+    assert.equal(known, false)
+    answer({ t: 'ok', id: 1 })
+    await done
+    assert.equal(known, true)
+  })
+  test('tellDesks rejects on a refusal, and before the layout is restored it sends nothing', async () => {
+    const { door } = hostWith({ sendDeskMap: async (): Promise<Reply> => ({ t: 'error', id: 1, code: 'bad-request', message: 'recusado' }) })
+    await assert.rejects(door.tellDesks(), /recusado/)
+    const early = hostWith({ layoutRestored: () => false })
+    await assert.rejects(early.door.tellDesks())
+    assert.equal(early.sent.length, 0)
   })
   test('with no port the host stays inert', () => {
     const door = new DoorHost()

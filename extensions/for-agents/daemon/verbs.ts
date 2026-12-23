@@ -4,8 +4,9 @@
 //
 // The shared handling: an error thrown below a verb (a `ConductError`, an ownership refusal, a door error: anything with a
 // `code`) is the verb's error result, the same on both exits; a call whose caller did not prove its identity
-// (`caller.proven === false`, B4) runs the same and leaves marked `proven: false` in its data and text; nothing is refused
-// for want of proof.
+// (`caller.proven === false`, B4) is refused with `not-proven` before the verb runs, unless the verb is a pure read
+// (`VerbDef.needsProof`): anyone may name another's slot, and the name alone commands nothing. A read runs and leaves marked
+// `proven: false` in its data and text.
 //
 // Wiring in daemon.ts, one line after `wire` builds the pieces:   `disposables.push(...registerVerbs(api, { store, gate }))`
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -22,7 +23,7 @@ import { answerVerb } from './verbs/answer.ts'
 import { closeVerb } from './verbs/close.ts'
 import { commandVerb, PendingCommands } from './verbs/command.ts'
 import { compactVerb } from './verbs/compact.ts'
-import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
+import { fail, failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { giveVerb } from './verbs/give.ts'
 import { giveDeskVerb } from './verbs/give-desk.ts'
 import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
@@ -68,7 +69,15 @@ export const INSTRUCTIONS = [
 
 const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
 
-/** A call that came without the proof of identity runs and leaves marked, in the data, the text and the log. */
+/** What the refused caller does next: the tools always carry the proof; a pane started again gets a new key. */
+const NOT_PROVEN_TEXT = 'este verbo só roda com prova de quem chama; use as ferramentas agents_* do servidor tether, ou reinicie a guia para ela receber a chave de novo. Nada foi feito.'
+
+/** Fails closed: only an explicit `false` lets a call run without proof; a rule that throws counts as needing it. */
+const provingNeeded = (needs: boolean | ((args: Record<string, unknown>) => boolean), args: Record<string, unknown>): boolean => {
+  try { return (typeof needs === 'function' ? needs(args) : needs) !== false } catch { return true }
+}
+
+/** A call that came without the proof of identity leaves marked, in the data, the text and the log. */
 function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
   if (caller.proven) return r
   log(`agents ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
@@ -95,6 +104,10 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {
+        if (!caller.proven && provingNeeded(def.needsProof, args)) {
+          api.log(`agents ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
+          return fail('not-proven', NOT_PROVEN_TEXT, { proven: false })
+        }
         let r: VerbResult
         try { r = await def.run(deps, caller, args) } catch (e) { r = failOf(e); if (r.data && (r.data as { error?: string }).error === 'internal') api.log(`agents ${def.name}: ${(e as Error).stack ?? (e as Error).message}`) }
         return mark(r, caller, def.name, (m) => api.log(m))

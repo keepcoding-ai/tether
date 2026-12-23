@@ -1,8 +1,7 @@
-// The key file is private before it holds anything and before the process listens. Windows restricts it with whoami beside
-// the first icacls (the two children overlap), the owner set to the token's SID, and a read-back pinned to that SID: a group
-// written in between (Temper TPK-1: `D:P(A;;FA;;;SY)(A;;FA;;;WD)`), a name that resolved to another account (TPK-2) or a missing
-// SID refuses. Two levels: restrictKeyFileWin on a fake system (the order of the calls, the refusals), and ProcHost.listen /
-// startDaemon on an executor that watches the staged file and the pipe while the file is restricted.
+// The key file is private before it holds anything and before the process listens: ProcHost.listen / startDaemon on an executor
+// that watches the staged file and the pipe while the private file is made (Windows: createKeyFile, born with its ACL; elsewhere
+// restrictKeyFile). What its ACL may hold is keyDaclProblem's: a group in place of the user (Temper TPK-1), a name of another
+// account (TPK-2) or a missing SID refuses. The ACL at the instant of birth is daemon.key-birth.test.ts.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -14,7 +13,6 @@ import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { fillKeyFile, hostKeyPath, KeyNotPrivateError, pipeKeyPath } from '../../src/daemon/pipe-key.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { createExecutor, type Executor } from '../../src/exec/executor.ts'
-import { keyAccount, restrictKeyFileWin, type KeyAclSystem } from '../../src/exec/ops-os.ts'
 import { ProcHost } from '../../src/procd/host.ts'
 import { removeHome, tempHome, uniquePipe } from './daemon.helpers.ts'
 
@@ -23,89 +21,28 @@ const ME = 'S-1-5-21-111-222-333-1001'
 const OTHER = 'S-1-5-21-9-9-9-1002'
 const PRIVATE = `D:PAI(A;;FA;;;SY)(A;;FA;;;${ME})`
 
-/** A fake system that records every call (and when the whoami and the first icacls start and end) in order. */
-function fakeSystem(over: Partial<KeyAclSystem> = {}): { sys: KeyAclSystem; calls: string[] } {
-  const calls: string[] = []
-  const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
-  const sys: KeyAclSystem = {
-    account: () => { calls.push('account'); return 'HOST\\me' },
-    sid: async () => { calls.push('sid:start'); await tick(); calls.push('sid:end'); return ME },
-    icacls: async (args) => { calls.push(`icacls ${args.slice(1).join(' ')}`); await tick() },
-    sddl: async () => { calls.push('sddl'); return PRIVATE },
-    ...over,
-  }
-  return { sys, calls }
-}
+/** The operation that makes the staged file private on this system. */
+const PRIVATE_OP = win ? 'createKeyFile' : 'restrictKeyFile'
 
-const withSddl = (sddl: string | undefined): KeyAclSystem => fakeSystem({ sddl: async () => sddl }).sys
-
-describe('restrictKeyFileWin: the order of the calls and the refusals', () => {
-  test('whoami beside the first icacls (by name, /inheritance:r and /grant:r together), then the owner by SID, then the read-back', async () => {
-    const { sys, calls } = fakeSystem()
-    await restrictKeyFileWin('k.key.new', sys)
-    assert.deepEqual(calls, [
-      'account',
-      'sid:start',
-      'icacls /inheritance:r /grant:r HOST\\me:(F) *S-1-5-18:(F) /q',
-      'sid:end',
-      `icacls /setowner *${ME} /q`,
-      'sddl',
-    ])
+describe('keyDaclProblem: what a key file may grant', () => {
+  test('the user with SYSTEM, and Administrators, pass', () => {
+    assert.equal(keyDaclProblem(PRIVATE, ME), undefined)
+    assert.equal(keyDaclProblem(`${PRIVATE}(A;;FA;;;BA)`, ME), undefined)
   })
 
-  test('Temper TPK-1: Everyone in place of the user, written between the two icacls, is refused', async () => {
-    await assert.rejects(restrictKeyFileWin('k', withSddl('D:P(A;;FA;;;SY)(A;;FA;;;WD)')), /WD/)
-    assert.match(keyDaclProblem('D:P(A;;FA;;;SY)(A;;FA;;;WD)', ME)!, /WD/)
-  })
-
-  test('a group in place of the user (Authenticated Users, Users, Interactive) is refused, alone or beside the user', async () => {
-    for (const g of ['AU', 'BU', 'IU', 'S-1-5-11', 'S-1-1-0']) {
-      await assert.rejects(restrictKeyFileWin('k', withSddl(`D:P(A;;FA;;;SY)(A;;FA;;;${g})`)), new RegExp(g))
-      await assert.rejects(restrictKeyFileWin('k', withSddl(`${PRIVATE}(A;;FR;;;${g})`)), new RegExp(g))
+  test('Temper TPK-1: a group in place of the user or beside it is refused', () => {
+    for (const g of ['WD', 'AU', 'BU', 'IU', 'S-1-5-11', 'S-1-1-0']) {
+      assert.match(keyDaclProblem(`D:P(A;;FA;;;SY)(A;;FA;;;${g})`, ME)!, new RegExp(g))
+      assert.match(keyDaclProblem(`${PRIVATE}(A;;FR;;;${g})`, ME)!, new RegExp(g))
     }
   })
 
-  test('Temper TPK-2: the name resolved to another account (USERDOMAIN wrong) is refused', async () => {
-    await assert.rejects(restrictKeyFileWin('k', withSddl(`D:P(A;;FA;;;SY)(A;;FA;;;${OTHER})`)), new RegExp(OTHER))
-    await assert.rejects(restrictKeyFileWin('k', withSddl('D:P(A;;FA;;;SY)(A;;FA;;;BA)')), /não concede nada ao usuário/)
-  })
-
-  test('no SID refuses: whoami failing, or answering something that is not a SID; nothing is set as owner', async () => {
-    const a = fakeSystem({ sid: async () => { throw new Error('whoami falhou') } })
-    await assert.rejects(restrictKeyFileWin('k', a.sys), /whoami falhou/)
-    assert.ok(!a.calls.some((c) => c.includes('/setowner')), a.calls.join('\n'))
-    const b = fakeSystem({ sid: async () => '' })
-    await assert.rejects(restrictKeyFileWin('k', b.sys), /SID/)
-    assert.ok(!b.calls.some((c) => c.includes('/setowner')), b.calls.join('\n'))
+  test('Temper TPK-2: another account, no entry for the user, no SID, an inherited or absent DACL are refused', () => {
+    assert.match(keyDaclProblem(`D:P(A;;FA;;;SY)(A;;FA;;;${OTHER})`, ME)!, new RegExp(OTHER))
+    assert.match(keyDaclProblem('D:P(A;;FA;;;SY)(A;;FA;;;BA)', ME)!, /não concede nada ao usuário/)
     assert.match(keyDaclProblem(PRIVATE, '')!, /SID/)
-  })
-
-  test('icacls failing refuses, and nothing is read back as if it had worked', async () => {
-    const { sys, calls } = fakeSystem({ icacls: async () => { calls.push('icacls'); throw new Error('Acesso negado') } })
-    await assert.rejects(restrictKeyFileWin('k.key.new', sys), /Acesso negado/)
-    assert.ok(!calls.includes('sddl'), calls.join('\n'))
-  })
-
-  test('an empty account refuses before any icacls', async () => {
-    const calls: string[] = []
-    const sys = fakeSystem({ account: () => keyAccount({ USERDOMAIN: '' }, () => 'me') }).sys
-    sys.icacls = async () => { calls.push('icacls') }
-    await assert.rejects(restrictKeyFileWin('k.key.new', sys), /conta atual/)
-    assert.deepEqual(calls, [])
-  })
-
-  test('keyAccount: DOMAIN\\user from USERDOMAIN and the token user; empty or blank parts refuse', () => {
-    assert.equal(keyAccount({ USERDOMAIN: 'HOST' }, () => 'me'), 'HOST\\me')
-    assert.throws(() => keyAccount({ USERDOMAIN: '  ' }, () => 'me'), /conta atual/)
-    assert.throws(() => keyAccount({}, () => 'me'), /conta atual/)
-    assert.throws(() => keyAccount({ USERDOMAIN: 'HOST' }, () => ''), /conta atual/)
-    assert.throws(() => keyAccount({ USERDOMAIN: 'HOST' }, () => { throw new Error('no user') }), /conta atual/)
-  })
-
-  test('the read-back refuses an unreadable or inherited DACL, and passes the user with SYSTEM and Administrators', async () => {
-    await assert.rejects(restrictKeyFileWin('k', withSddl(undefined)), /ler de volta/)
-    await assert.rejects(restrictKeyFileWin('k', withSddl(`D:AI(A;;FA;;;SY)(A;;FA;;;${ME})`)), /herda/)
-    assert.equal(await restrictKeyFileWin('k', withSddl(`${PRIVATE}(A;;FA;;;BA)`)), null)
+    assert.match(keyDaclProblem(`D:AI(A;;FA;;;SY)(A;;FA;;;${ME})`, ME)!, /herda/)
+    assert.ok(keyDaclProblem('D:NO_ACCESS_CONTROL', ME), 'a volume without ACLs')
   })
 })
 
@@ -128,21 +65,21 @@ function realSddl(path: string): string {
 const realSid = (): string => /"(S-1-[0-9-]+)"/.exec(execFileSync(`${process.env.SystemRoot}\\System32\\whoami.exe`, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }))![1]!
 
 /**
- * A real inline executor whose restrictKeyFile is watched: the staged file, the pipe and the key's path are sampled when it
- * starts and again when the real restrict (or `restrict`) has returned, before the caller goes on. Other operations pass through
+ * A real inline executor whose PRIVATE_OP is watched: the staged file, the pipe and the key's path are sampled when it
+ * starts and again when the real one (or `restrict`) has returned, before the caller goes on. Other operations pass through
  * (`over` answers some instead).
  */
-function watchingExecutor(keyPath: string, pipe: string, restrict?: () => Promise<null>, over: Record<string, unknown> = {}): { ex: Executor; seen: Seen[] } {
+function watchingExecutor(keyPath: string, pipe: string, restrict?: () => Promise<never>, over: Record<string, unknown> = {}): { ex: Executor; seen: Seen[] } {
   const real = createExecutor({ mode: 'inline' })
   const seen: Seen[] = []
   const moment = async (staged: string): Promise<Moment> => ({ size: existsSync(staged) ? statSync(staged).size : -1, listening: await answers(pipe), keyThere: existsSync(keyPath) })
   const run = async (op: string, args: unknown[], opts?: unknown): Promise<unknown> => {
     if (op in over) return over[op]
-    if (op !== 'restrictKeyFile') return (real.run as (...a: unknown[]) => Promise<unknown>)(op, args, opts)
+    if (op !== PRIVATE_OP) return (real.run as (...a: unknown[]) => Promise<unknown>)(op, args, opts)
     const staged = String(args[0])
     const s: Seen = { staged, before: await moment(staged) }
     seen.push(s)
-    const value = await (restrict ? restrict() : real.run('restrictKeyFile', [staged]))
+    const value = await (restrict ? restrict() : real.run(PRIVATE_OP, [staged]))
     s.after = await moment(staged)
     return value
   }
@@ -162,7 +99,7 @@ function assertOrder(seen: Seen[]): void {
   const s = seen[0]!
   assert.ok(s.staged.endsWith('.new'), s.staged)
   for (const [when, m] of [['before', s.before], ['after', s.after!]] as const) {
-    assert.equal(m.size, 0, `the staged file is empty ${when} it is restricted`)
+    assert.equal(m.size, win && when === 'before' ? -1 : 0, `the staged file is ${win ? 'born by the operation, empty' : 'empty'} (${when})`)
     assert.equal(m.listening, false, `nothing answers on the pipe ${when} the restrict`)
     assert.equal(m.keyThere, false, `no key file at its path ${when} the restrict`)
   }
@@ -228,7 +165,19 @@ describe('the key is private before it holds anything and before the pipe answer
     assert.deepEqual(readdirSync(home).filter((n) => n.endsWith('.new')), [], 'no staged file left')
   })
 
-  test('TPK-4: restricting fails in a private folder: the half-restricted file is dropped and the key goes into a NEW one', async () => {
+  test('Windows: making the private file fails in a private folder: the host refuses all the same, no key and no staged file', { skip: !win }, async () => {
+    const home = tempHome()
+    homes.push(home)
+    const pipe = uniquePipe(home)
+    const { ex } = watchingExecutor(hostKeyPath(home, pipe), pipe, async () => { throw new Error('CreateFileW falhou') }, { isPrivateFolder: true })
+    setAgentExecutor(ex)
+    const host = new ProcHost({ home, pipe, persist: false, idleMs: 600_000 })
+    await assert.rejects(host.listen(), (e: Error) => e instanceof KeyNotPrivateError && /CreateFileW falhou/.test(e.message) && /recusei subir/.test(e.message))
+    assert.equal(await answers(pipe), false, 'nothing listens')
+    assert.deepEqual(readdirSync(home).filter((n) => n.endsWith('.new') || n.endsWith('.key')), [])
+  })
+
+  test('TPK-4, elsewhere than Windows: restricting fails in a private folder: the half-restricted file is dropped and the key goes into a NEW one', { skip: win }, async () => {
     const home = tempHome()
     homes.push(home)
     const pipe = uniquePipe(home)

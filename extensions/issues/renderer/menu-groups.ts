@@ -52,11 +52,13 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.suspend': 'sleep',
   'issues.hibernate': 'sleep',
   'issues.resume': 'sleep',
+  'issues.folder': 'folder',
   'issues.copy-link': 'folder',
   'issues.activity': 'folder',
   'issues.close': 'last',
   // The channel's own menu (its ▾ and right click in the properties)
   'issues.channel-go': 'channel-menu',
+  'issues.channel-beside': 'channel-menu',
   // An item's menu (its row's ⋯ and right click): the act, then to discuss, then its block, then its link
   'issues.resolve': 'item-act',
   'issues.approve': 'item-act',
@@ -68,7 +70,10 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.block-write': 'item-block',
   'issues.block-toggle': 'item-block',
   'issues.block-edit': 'item-block',
+  'issues.attach-peek': 'item-file',
   'issues.attach-open': 'item-file',
+  'issues.attach-view': 'item-file',
+  'issues.attach-external': 'item-file',
   'issues.attach-folder': 'item-file',
   'issues.attach-out': 'item-file',
   'issues.discuss-none': 'list',
@@ -83,6 +88,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'issues.pad-tab': 'pad-row',
   'issues.pad-new': 'pad',
   'issues.pad-wf-new': 'pad',
+  'issues.pad-fold-all': 'pad-fold',
   'issues.pad-wf-rename': 'pad-wf',
   'issues.pad-wf-duplicate': 'pad-wf',
   'issues.pad-wf-remove': 'pad-wf',
@@ -112,8 +118,10 @@ export const ROW_FAMILIES: readonly (readonly [prefix: string, group: string])[]
   ['issues.discuss-agent:', 'list'],
   ['issues.talk-in:', 'list'],
   ['issues.batch-desk-', 'pad'],
+  ['issues.desk-to-', 'desk'],
   ['issues.pad-by-', 'pad'],
   ['issues.pad-order-', 'pad'],
+  ['issues.pad-filter-', 'pad-filter'],
 ]
 
 /** The group of a row id, or undefined when the table does not know it. */

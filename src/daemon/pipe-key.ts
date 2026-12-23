@@ -1,7 +1,7 @@
 // The pipe's key: who may speak to tetherd. Each tetherd draws a fresh 256-bit key once it owns the pipe and writes it to
-// <home>/tetherd.key, readable only by the user who runs it (Windows: an explicit DACL with that user and SYSTEM, no
-// inheritance; elsewhere: mode 0600 in a 0700 home). When the file cannot be made private, the key goes in only if the
-// folder is private already; otherwise tetherd refuses to start (prepareKeyFile). A client proves it read the file without sending it, by a
+// <home>/tetherd.key, readable only by the user who runs it (Windows: born with an explicit DACL of that user and
+// SYSTEM, no inheritance; elsewhere: mode 0600 in a 0700 home). When the file cannot be made private, tetherd
+// refuses to start (prepareKeyFile; elsewhere than Windows, a folder that is private already will do). A client proves it read the file without sending it, by a
 // challenge-response over HMAC-SHA256, and tetherd proves the same to the client, so a program that took the pipe's name
 // first (the pipe namespace is global to the machine) cannot pass for it:
 //
@@ -105,21 +105,28 @@ export function readPipeKey(home: string): Promise<Buffer | undefined> {
   return readKeyFile(pipeKeyPath(home))
 }
 
-// The whoami / icacls children are created by the executor (restrictKeyFile and isPrivateFolder in src/exec/ops-os.ts):
-// CreateProcess runs on the calling thread, so tetherd's loop never does it (test/unit/arch.sync-ratchet.test.ts). tetherd
-// registers its worker executor; the hosts (tether-procd, tether-ptyd) use the inline fallback, as they do for killTree.
+// The key file's native calls and the whoami / icacls children are made by the executor (createKeyFile, placeKeyFile, dropKeyFile and
+// isPrivateFolder in src/exec/ops-os.ts): they block the calling thread, so tetherd's loop never makes them (test/unit/arch.sync-ratchet.test.ts).
+// tetherd registers its worker executor; the hosts (tether-procd, tether-ptyd) use the inline fallback, as they do for killTree.
 
-/** Bench only: TETHER_TEST_KEY_ACL_FAIL=1 makes restricting the key file fail, to prove what happens then. */
+/** Bench only: TETHER_TEST_KEY_ACL_FAIL=1 makes creating the private key file fail, to prove what happens then. */
 const ENV_TEST_ACL_FAIL = 'TETHER_TEST_KEY_ACL_FAIL'
 
+/** Windows: the open handle of each staged file born private, from its birth until the rename or the discard (by staged path). */
+const heldHandles = new Map<string, number>()
+
 /**
- * The key file's DACL becomes the user and SYSTEM, no inheritance, the user as owner, read back and checked (an open home
- * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private. Windows: whoami beside the first
- * icacls, the owner, and a read-back pinned to the SID (restrictKeyFileWin in src/exec/ops-os.ts).
+ * A NEW empty file at `staged`, private. Windows: born with the DACL of the user and SYSTEM, never open to another account, and
+ * held open so that nobody swaps it (src/exec/win-key-file.ts). Elsewhere: created 0600 and checked. Throws when it cannot be.
  */
-async function restrictKeyFile(path: string): Promise<void> {
+async function createPrivate(staged: string): Promise<void> {
   if (process.env[ENV_TEST_ACL_FAIL] === '1') throw new Error(`falha simulada (${ENV_TEST_ACL_FAIL}=1)`)
-  await agentExecutor().run('restrictKeyFile', [path])
+  if (process.platform === 'win32') {
+    heldHandles.set(staged, await agentExecutor().run('createKeyFile', [staged]))
+    return
+  }
+  await createPlain(staged)
+  await agentExecutor().run('restrictKeyFile', [staged])
 }
 
 /**
@@ -130,7 +137,7 @@ export async function folderIsPrivate(dir: string): Promise<boolean> {
   return agentExecutor().run('isPrivateFolder', [dir]).catch(() => false)
 }
 
-/** The key file could not be made private and its folder is not private either: the process refuses to serve. */
+/** The key file could not be made private: the process refuses to serve. */
 export class KeyNotPrivateError extends Error {
   constructor(message: string) {
     super(message)
@@ -139,43 +146,56 @@ export class KeyNotPrivateError extends Error {
 }
 
 /**
- * Makes a key file ready for `path` (in `home`) and returns its staged path, `<path>.<pid>-<rand>.new`: a NEW file (`wx`, so
- * nothing planted is ever reused: a file another account left at the key's path, with its own entries and its own owner, is
- * replaced by the rename in fillKeyFile, never written into), restricted to the user and read back (restrictKeyFile). When
- * that fails, it is accepted only if the folder is private to the user already (the default home is); otherwise the staged
- * file is removed and KeyNotPrivateError says what to do. Runs before the process serves anything, so a refusal serves nothing.
- * The key's own path is not touched here: a process that then loses the pipe's race never removes the winner's key.
+ * Makes a key file ready for `path` (in `home`) and returns its staged path, `<path>.<pid>-<rand>.new`: a NEW file, so nothing
+ * planted is ever reused (a file another account left at the key's path, with its own entries and its own owner, is replaced
+ * by the rename in fillKeyFile, never written into), private from its birth (createPrivate). When that fails, KeyNotPrivateError
+ * says why. Windows: always, whatever the home: a folder that reads as private now may have been opened before, by someone who
+ * kept a handle that can open it again. Elsewhere a plain new file is accepted in a folder private to the user. Runs before the process serves anything, so a refusal serves nothing. The key's own path
+ * is not touched here: a process that then loses the pipe's race never removes the winner's key.
  */
 export async function prepareKeyFile(home: string, path: string, log: (msg: string) => void): Promise<string> {
-  const staged = await createStaged(path)
+  const staged = stagedPath(path)
   try {
-    await restrictKeyFile(staged)
+    await createPrivate(staged)
     return staged
   } catch (e) {
     const why = (e as Error).message
-    // A restrict that failed half way may have left a DACL granting someone (a name that resolved to another account): that
-    // file is never used. In a private folder a NEW one is created (`wx`), which inherits the folder's owner-only entries.
-    await discardKeyFile(staged)
+    await discardKeyFile(staged) // whatever the failure left is never used
+    if (process.platform === 'win32') {
+      throw new KeyNotPrivateError(`não consegui criar ${path} já legível só por você (${why}): recusei subir, porque outra conta da máquina `
+        + 'poderia ler a chave. A pasta do tether (TETHER_HOME) precisa ficar num disco NTFS em que você possa escrever; se a causa for o koffi, reinstale o tether')
+    }
     if (!(await folderIsPrivate(home))) {
       throw new KeyNotPrivateError(`não consegui deixar ${path} legível só por você (${why}), e a pasta ${home} não é privada: `
         + 'recusei subir, porque outra conta da máquina poderia ler a chave. Corrija as permissões da pasta ou aponte TETHER_HOME para uma pasta só sua')
     }
     log(`key: could not restrict ${path} (${why}); the folder ${home} is private to the user, so the key is written there`)
-    return createStaged(path)
+    const plain = stagedPath(path)
+    await createPlain(plain)
+    return plain
   }
 }
 
-/** A NEW empty file beside `path` (`wx`: an existing one, planted or left, makes this throw and is never written into). */
-async function createStaged(path: string): Promise<string> {
-  const staged = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.new`
+const stagedPath = (path: string): string => `${path}.${process.pid}-${randomBytes(4).toString('hex')}.new`
+
+/** A NEW empty file (`wx`: an existing one, planted or left, makes this throw and is never written into), with the folder's entries. */
+async function createPlain(staged: string): Promise<void> {
   const fh = await open(staged, 'wx', 0o600)
   await fh.close()
-  return staged
 }
 
 /** Removes a staged key file that will not be used (the process failed to serve); a missing one is fine. */
 export async function discardKeyFile(staged: string): Promise<void> {
+  const handle = takeHandle(staged)
+  if (handle !== undefined) await agentExecutor().run('dropKeyFile', [handle]).catch(() => {})
   await unlink(staged).catch(() => {})
+}
+
+/** The staged file's handle, given up by the map: whoever takes it ends it, once. */
+function takeHandle(staged: string): number | undefined {
+  const handle = heldHandles.get(staged)
+  heldHandles.delete(staged)
+  return handle
 }
 
 /**
@@ -185,6 +205,20 @@ export async function discardKeyFile(staged: string): Promise<void> {
  */
 export async function fillKeyFile(path: string, staged: string): Promise<Buffer> {
   const key = randomBytes(32)
+  const handle = takeHandle(staged)
+  if (handle !== undefined) {
+    try {
+      await agentExecutor().run('placeKeyFile', [handle, path, key.toString('hex')])
+      return key
+    } catch (e) {
+      await discardKeyFile(staged)
+      throw new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)
+    }
+  }
+  if (process.platform === 'win32') { // no file born private, no key: a plain one is never filled
+    await discardKeyFile(staged)
+    throw new KeyNotPrivateError(`não consegui escrever a chave nova para ${path} (o arquivo preparado não está aberto por este processo): recusei servir`)
+  }
   try {
     await writeFile(staged, key.toString('hex'), { encoding: 'utf8', mode: 0o600 })
   } catch (e) {
@@ -196,7 +230,6 @@ export async function fillKeyFile(path: string, staged: string): Promise<Buffer>
       await rename(staged, path)
       return key
     } catch (e) {
-      // Windows: a reader that opened the old key without delete sharing holds it for a moment.
       if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) {
         await discardKeyFile(staged)
         throw new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)
