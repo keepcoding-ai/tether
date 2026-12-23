@@ -67,6 +67,7 @@ import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
+import { membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
@@ -94,7 +95,7 @@ const MEMBERS_REFRESH_MS = 1000
 const TOP_SLACK_PX = 40
 /** Under this width the pane takes the narrow composition. */
 const NARROW_PX = 560
-/** Under this width the members' box goes on top of the conversation, with a height limit, and starts closed (its rows need ~390px). */
+/** Under this width the members' box goes on top of the conversation, with a height limit, and a pane first opened there starts with it closed (its rows need ~390px). */
 const MEMBERS_TOP_PX = 720
 /** Over this many members the box gets its own search. */
 const MANY_MEMBERS = 12
@@ -403,6 +404,7 @@ export function createChannelViews(host: ChannelHost) {
     private dividerAt: number | undefined
     private membersOpen = true
     private membersTouched = false
+    private membersMeasured = false
     private loadingOlder = false
     /** A speech to bring into view as soon as the pane can (revealSeq asked before the first page or while hidden). */
     private wantSeq: number | undefined
@@ -895,7 +897,7 @@ export function createChannelViews(host: ChannelHost) {
       // Its own width, not the pane's: the members' box beside the conversation takes room from it too.
       this.thinkRo = new ResizeObserver(() => this.fitThinking())
       this.thinkRo.observe(this.thinkEl)
-      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
+      this.widthOfMembers()
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
       document.addEventListener('visibilitychange', this.onWatch)
@@ -2392,6 +2394,13 @@ export function createChannelViews(host: ChannelHost) {
       if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder()
     }
 
+    /** Opens the members' box or keeps it as the pane's width says (members-rules.ts). */
+    private widthOfMembers(): void {
+      const next = membersOnWidth({ open: this.membersOpen, touched: this.membersTouched, measured: this.membersMeasured }, this.element.clientWidth, MEMBERS_TOP_PX)
+      this.membersOpen = next.open
+      this.membersMeasured = next.measured
+    }
+
     private onResize(): void {
       const narrow = this.element.clientWidth > 0 && this.element.clientWidth < NARROW_PX
       this.element.classList.toggle('narrow', narrow)
@@ -2400,7 +2409,7 @@ export function createChannelViews(host: ChannelHost) {
       this.paintBar()
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
-      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
+      this.widthOfMembers()
       this.paintSide()
       const vis = this.visible()
       const shown = vis && !this.wasVisible
