@@ -10,8 +10,8 @@
 // `npm run app:install` runs the repo itself (app/install.mjs, app/shortcut.ps1): no versions there.
 //
 // The versioned layout under <root> (the caller says which folder): versions/<v>/ side by side, current.json saying which one
-// opens, staging/ for what is not yet a version, staging/trash/ for what was set aside, update.lock. current.json changes only
-// by temp file + rename, and nothing here removes a version folder.
+// opens, staging/ for what is not yet a version, staging/trash/ for what was set aside, health/<v>.json the app's proof that it
+// came up (health.ts), update.lock. current.json changes only by temp file + rename, and nothing here removes a version folder.
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
@@ -24,6 +24,12 @@ export interface Current {
   pending?: string
   /** Versions that failed on this machine. */
   bad: string[]
+  /** Opens of `current` by the launcher without a health proof, since the last switch. Absent: none. */
+  attempts?: number
+  /** The last version whose health the launcher saw proven; `current` is on probation while this names another. */
+  confirmed?: string
+  /** The last version that did not prove its health. */
+  failure?: { version: string; reason: 'exit' | 'timeout' | 'unconfirmed'; at: string }
 }
 
 export type LayoutErrorCode = 'format' | 'version' | 'missing' | 'bad'
@@ -45,6 +51,7 @@ function checked(version: string): string {
 
 export const currentPath = (root: string): string => join(root, 'current.json')
 export const lockPath = (root: string): string => join(root, 'update.lock')
+export const healthPath = (root: string, version: string): string => join(root, 'health', `${checked(version)}.json`)
 export const versionsDir = (root: string): string => join(root, 'versions')
 export const versionDir = (root: string, version: string): string => join(versionsDir(root), checked(version))
 export const stagingDir = (root: string): string => join(root, 'staging')
@@ -73,7 +80,8 @@ export async function moveAside(root: string, path: string): Promise<void> {
 function asCurrent(raw: unknown): Current {
   const c = raw as Partial<Current> | null
   const optional = (v: unknown): boolean => v === undefined || isVersion(v)
-  if (typeof c !== 'object' || c === null || !isVersion(c.current) || !optional(c.previous) || !optional(c.pending)
+  if (typeof c !== 'object' || c === null || !isVersion(c.current) || !optional(c.previous) || !optional(c.pending) || !optional(c.confirmed)
+    || !(c.attempts === undefined || (Number.isInteger(c.attempts) && c.attempts >= 0))
     || !(c.bad === undefined || (Array.isArray(c.bad) && c.bad.every(isVersion)))) {
     throw new LayoutError('format', 'current.json em formato inválido')
   }
@@ -121,6 +129,7 @@ export async function switchCurrent(root: string, version: string): Promise<Curr
   if (next.current !== version) {
     next.previous = next.current
     next.current = version
+    delete next.attempts
   }
   if (next.pending === version) delete next.pending
   await writeCurrent(root, next)
