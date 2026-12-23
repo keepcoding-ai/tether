@@ -1932,6 +1932,7 @@ export class BoardPane {
     const stage = a.dataset.stage as Stage | undefined
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
+      case 'issue': if (a.dataset.issue) this.host.follow(a.dataset.issue); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
       case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
       case 'grip': break

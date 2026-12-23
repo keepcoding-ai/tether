@@ -40,6 +40,71 @@ describe('the compact card', () => {
   })
 })
 
+describe('an impeded issue on the card', () => {
+  const at = (h: number, m = 0, day = 22): string => new Date(2026, 11, day, h, m).toISOString()
+  type Hold = NonNullable<Summary['hold']>
+  const held = (hold: Partial<Hold>, o: Partial<Summary> = {}): Summary =>
+    sum({ stage: 'impeded', tags: [], hold: { item: 'p2', text: 'O passo', reason: 'Falta o ícone novo da bandeja', turn: 'owner', review: at(18), ...hold }, ...o })
+  const draw = (s: Summary, compact = false, now = NOW): FakeElement => buildCard(cardView(s, now, undefined, false, compact)) as unknown as FakeElement
+  const parts = (c: FakeElement): string => c.children.map((x) => x.className.trim() || x.tagName).join()
+  const turn = (c: FakeElement): string => { const t = c.querySelector('.bd-tu')!; return `${t.className}|${t.querySelector('.tu')!.textContent}` }
+  const ISSUE = { turn: 'issue', issue: 'i_other64', number: 64 } as const
+
+  test('whose turn it is, then why: the person, another issue, the machine, the owner with nothing on the record', () => {
+    const you = held({ turn: 'you', question: 'q2', reason: 'Some sozinho?' }, { questions: 1, withYou: 1 })
+    const cases: [Summary, string, string][] = [
+      [you, 'bd-tu you|espera você', 'Some sozinho?'],
+      [held(ISSUE), 'bd-tu issue|espera a #64', 'Falta o ícone novo da bandeja'],
+      [held({ turn: 'machine', resource: 'memory' }), 'bd-tu machine|espera a máquina', 'Sem memória'],
+      [sum({ stage: 'impeded', tags: [] }), 'bd-tu owner|espera Nilo', 'Sem motivo'],
+    ]
+    for (const [s, says, why] of cases) {
+      const full = draw(s), small = draw(s, true)
+      assert.equal(parts(full), `H4,${says.split('|')[0]},bd-why,bd-cf`, says)
+      assert.equal(turn(full), says)
+      assert.equal(full.querySelector('.bd-why')!.textContent, why)
+      assert.equal(parts(small), `H4,${says.split('|')[0]},bd-cf`, `${says}, compact`)
+      assert.equal(small.querySelector('.wy')!.textContent, why)
+    }
+    assert.equal(draw(you).querySelector('.bd-dotm') !== null, true, 'the orange dot')
+    assert.equal(draw(held(ISSUE)).querySelector('.bd-dotm'), null)
+  })
+
+  test('the number of the awaited issue opens that issue, not the card\'s', () => {
+    const link = draw(held(ISSUE)).querySelector('.bd-go')!
+    assert.deepEqual([link.tagName, link.textContent, link.dataset.act, link.dataset.issue, link.getAttribute('aria-label')], ['BUTTON', '#64', 'issue', 'i_other64', 'abrir a issue 64'])
+  })
+
+  test('the deadline passed: the owner\'s turn, in full and in short, and the card is another one', () => {
+    const s = held({ ...ISSUE, review: at(16) })
+    const after = NOW + 3_600_000
+    assert.equal(turn(draw(s, false, after)), 'bd-tu owner|espera Nilo')
+    assert.equal(draw(s, false, after).querySelector('.bd-why')!.textContent, 'O prazo de revisão venceu às 16:00')
+    assert.equal(draw(s, true, after).querySelector('.wy')!.textContent, 'Prazo vencido')
+    assert.notEqual(cardSig(cardView(s, NOW)), cardSig(cardView(s, after)))
+    assert.equal(cardSig(cardView(s, NOW)), cardSig(cardView(s, NOW + 60_000)))
+  })
+
+  test('what waits for the person besides the turn keeps its orange line', () => {
+    const waits = (s: Summary): string | undefined => cardView(s, NOW).waits
+    assert.equal(waits(held({ turn: 'machine', resource: 'disk' }, { delivered: 1, withYou: 1 })), '1 entrega')
+    assert.equal(waits(held({ turn: 'you', question: 'q2' }, { questions: 2, withYou: 2 })), '2 perguntas')
+    assert.equal(waits(sum({ stage: 'impeded', delivered: 2, withYou: 2 })), undefined, 'the turn says the deliveries')
+    assert.equal(cardView(sum({ stage: 'impeded', delivered: 2, withYou: 2 }), NOW).turn!.reason, '2 entregas para conferir')
+  })
+
+  test('a step impeded while another goes on: "1 impedido" at the end of what goes on, with its reason in the tip', () => {
+    const s = held({}, { stage: 'doing', now: 'medir', counts: { planned: 0, doing: 1, blocked: 1, done: 0, parked: 0 } })
+    for (const compact of [false, true]) {
+      const c = draw(s, compact)
+      assert.equal(parts(c), 'H4,bd-cn sd,bd-cf')
+      const mark = c.querySelector('.bd-mk')!
+      assert.deepEqual([mark.textContent, mark.title], ['1 impedido', 'O passo: Falta o ícone novo da bandeja'])
+    }
+    assert.equal(draw({ ...s, counts: { ...s.counts, blocked: 0 } }).querySelector('.bd-mk'), null)
+  })
+})
+
 describe('the plan on the card', () => {
   test('with milestones: the bar and "3/7", between the owner and the tags, said in words', () => {
     const s = sum({ milestones: { done: 3, doing: 1, blocked: 1, all: 7 }, counts: { planned: 20, doing: 2, blocked: 4, done: 9, parked: 1 } })

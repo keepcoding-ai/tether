@@ -2,7 +2,7 @@
    approved prototype's: the name, the line of pieces (folded) or the table (open), the word box, and the kanban whose columns
    become rails where the width is short. No :has(). Linked from app/renderer/index.html, like the issues' sheets. */
 .bd-shell { height: 100%; min-width: 0; }
-.bd-pane { container: bd / inline-size; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; outline: none; --bd-alert-text: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); }
+.bd-pane { container: bd / inline-size; display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; outline: none; --bd-alert-text: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); --bd-amber-text: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
 html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-alert) 52%, var(--fg)); }
 .bd-pane [hidden] { display: none !important; }
 .bd-pane svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
@@ -146,7 +146,24 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-cn { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-dim); }
 .bd-cn svg.ph { width: 13px; height: 13px; }
 .bd-cn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bd-cn.bk { color: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
+.bd-cn.bk { color: var(--bd-amber-text); }
+/* an impeded issue: whose turn it is, then why (turn-view.ts); on a card, a row and a line of the panel */
+.bd-tu { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--bd-amber-text); }
+.bd-tu > svg.ph { width: 13px; height: 13px; color: var(--warn); }
+.bd-tu > .bd-dotm { margin: 0 3px; }
+.bd-tu.you { color: var(--bd-alert-text); }
+.bd-tu.you .tu, .bd-tu.owner .tu, .bd-tu.to .tu { font-weight: 600; }
+.bd-tu.machine, .bd-tu.paused { color: var(--fg-dim); }
+.bd-tu .tu { flex: none; white-space: nowrap; }
+.bd-tu .wy { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
+.bd-why { padding-left: 19px; font-size: 12px; line-height: 1.4; color: var(--fg-dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* the awaited issue's number: over the title's button, which covers the card */
+.bd-pane button.bd-go { position: relative; z-index: 1; display: inline; padding: 0 2px; margin: 0 -2px; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.bd-pane button.bd-go:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.bd-pane button.bd-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* "1 impedido", while another step goes on */
+.bd-pane .bd-mk { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 6px; color: var(--bd-amber-text); overflow: visible; position: relative; z-index: 1; }
+.bd-mk svg.ph { width: 13px; height: 13px; color: var(--warn); }
 .bd-cf { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 3px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .bd-who { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
 .bd-who span { overflow: hidden; text-overflow: ellipsis; }
@@ -261,7 +278,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pn:disabled b { color: var(--fg-dim); }
 .bd-pn > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .bd-pn.me:not(:disabled) b { color: var(--bd-alert-text); }
-.bd-pn.st:not(:disabled) b, .bd-pn.st:not(:disabled) svg.ph { color: color-mix(in srgb, var(--warn) 78%, var(--fg)); }
+.bd-pn.st:not(:disabled) b, .bd-pn.st:not(:disabled) svg.ph { color: var(--bd-amber-text); }
 .bd-pgs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .bd-pgs > div { min-width: 0; }
 .bd-pgs > div + div { border-left: 1px solid var(--border); }
