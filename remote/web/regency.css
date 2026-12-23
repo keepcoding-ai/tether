@@ -444,6 +444,9 @@ button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset
 .rr-menu .rr-mi-ic { display: inline-grid; place-items: center; width: 1.15em; flex: none; }
 .rr-menu .rr-mi-ic svg { width: 1em; height: 1em; }
 .rr-menu .rr-mi-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-menu .emb-chip { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; flex: none; }
+.rr-menu .emb-chip svg { width: 12px; height: 12px; fill: currentColor; }
+.rr-menu .emb-chip .emb-l { display: none; }
 .rr-menu .rr-mi-dots { display: inline-flex; flex: none; gap: 3px; }
 .rr-menu .rr-mi-dots i { width: 8px; height: 8px; border-radius: 50%; }
 .rr-ask-icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
