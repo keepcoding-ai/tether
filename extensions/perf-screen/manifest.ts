@@ -1,14 +1,14 @@
-// The perf-screen extension: the "Desempenho" screen. It draws the telemetry the app already collects (the ruler of the main,
-// of tetherd and of the renderer behind `perf:get`, and the memory of each session); it adds no signal. It polls only while
-// the screen is visible. Ids (command, pane component, prefix) end up in people's files and never change.
+// The perf-screen extension: the "Desempenho" screen. It draws what the app already collects (the history the rulers write
+// to disk, `perf:history`; the rulers now, `perf:get`; the memory of each session); it adds no signal. It asks only while the
+// screen is visible. Ids (command, pane component, prefix) end up in people's files and never change.
 import type { ExtensionManifest } from '../types.ts'
 import { PERF_SCREEN_LAYOUT } from './layouts.ts'
 
 export const manifest: ExtensionManifest = {
   id: 'perf-screen',
-  version: '1.0.0',
+  version: '1.1.0',
   displayName: 'Desempenho',
-  description: 'A tela com o atraso do laço, os quadros longos, a memória e o custo por rótulo, lidos da régua que o app já mantém.',
+  description: 'Quanta memória o tether usa, quando ele travou e por quê, e o que os programas das suas guias gastam. Lê o que o app já anota.',
   hosts: ['renderer'],
   contributes: {
     paneTypes: [PERF_SCREEN_LAYOUT],

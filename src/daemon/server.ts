@@ -99,6 +99,8 @@ export const DAEMON_VERSION = '0.3.8'
 
 /** How long a claude/soul slot may stay 'starting' without its start event before it counts as running anyway. */
 const READY_FALLBACK_MS = 15_000
+/** Panes named in one line of the persisted ruler (about 3 KB a minute at the cap). */
+const SLOT_MEMORY_CAP = 64
 /** Period of the memory sample. One PowerShell process-table query for all slots costs ~0.9 s wall / ~0.9 s CPU on Windows (385 processes), so 60 s keeps it near 1.5 % of one core. */
 export const MEMORY_INTERVAL_MS = 60_000
 export { KILL_STALL_MS, KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS }
@@ -288,6 +290,8 @@ export interface Daemon {
   slots(): SlotState[]
   /** Cheap counts for the persisted ruler: slots with a live process, and slots known (no state is built). */
   slotCounts(): { live: number; total: number }
+  /** For the persisted ruler: MB of each live slot from the last memory sample (no new sample), the biggest SLOT_MEMORY_CAP. */
+  slotMemory(): Record<string, number>
   /** The server still accepts connections and is not closing (the state can be trusted). */
   listening(): boolean
   /** Settles when every slot known at boot has its events, binding, title and ronda loaded (a slot is also loaded on demand, ahead of this, when a request needs it). */
@@ -912,6 +916,12 @@ class DaemonImpl implements Daemon {
     return { live, total: this.slotMap.size }
   }
 
+  slotMemory(): Record<string, number> {
+    const sampled: Array<[string, number]> = []
+    for (const s of this.slotMap.values()) if (isAlive(s) && s.memoryMB !== undefined) sampled.push([s.meta.slotId, s.memoryMB])
+    return Object.fromEntries(sampled.sort((a, b) => b[1] - a[1]).slice(0, SLOT_MEMORY_CAP))
+  }
+
   slots(): SlotState[] {
     const profiles = this.profileStore.profiles()
     return [...this.slotMap.values()].map((s) => this.stateOf(s, profiles))
@@ -1154,7 +1164,7 @@ class DaemonImpl implements Daemon {
   /** Queues the slot's meta. Never for a forgotten slot (a late write must not bring its file back). */
   private saveMeta(meta: SlotMeta): void {
     if (this.forgotten.has(meta.slotId)) return
-    perf.timed('store:slot-write', () => this.store.put(slotMetaPath(this.home, meta.slotId), serializeMeta(meta)))
+    perf.timed('store:slot-write', () => this.store.put(slotMetaPath(this.home, meta.slotId), serializeMeta(meta)), meta.slotId)
   }
 
   /** Queues the slot's ronda, or its removal when the slot has none. */
@@ -1162,7 +1172,7 @@ class DaemonImpl implements Daemon {
     const id = slot.meta.slotId
     if (this.forgotten.has(id)) return
     const path = slotRondaPath(this.home, id)
-    if (slot.ronda) perf.timed('store:ronda-write', () => this.store.put(path, JSON.stringify(slot.ronda, null, 2) + '\n'))
+    if (slot.ronda) perf.timed('store:ronda-write', () => this.store.put(path, JSON.stringify(slot.ronda, null, 2) + '\n'), id)
     else this.store.remove(path)
   }
 
@@ -1316,7 +1326,7 @@ class DaemonImpl implements Daemon {
     try {
       slot.scrollback.clear()
       const adopted = await this.panels().adopt(meta.slotId, {
-        onData: perf.wrap('pane:data', (data: string) => { if (early) early.push(data); else this.paneData(slot, data, true) }),
+        onData: perf.wrap('pane:data', (data: string) => { if (early) early.push(data); else this.paneData(slot, data, true) }, meta.slotId),
         onExit: (exit) => {
           ended = true
           if (slot.pty !== undefined && mine !== undefined && slot.pty !== mine) return
@@ -1753,7 +1763,7 @@ class DaemonImpl implements Daemon {
       if (slot.binding !== binding || slot.title === title) return
       slot.title = title
       this.broadcastState(slot)
-    }), this.titlePollMs, this.lookupOf(slot))
+    }, slot.meta.slotId), this.titlePollMs, this.lookupOf(slot))
     slot.stopTitleWatch = (): void => {
       slot.stopTitleWatch = undefined
       stop()
@@ -1995,7 +2005,7 @@ class DaemonImpl implements Daemon {
     let ended = false
     let mine: PtyHandle | undefined
     const callbacks: PanelCallbacks = {
-      onData: perf.wrap('pane:data', (data: string) => this.paneData(slot, data, hosted)),
+      onData: perf.wrap('pane:data', (data: string) => this.paneData(slot, data, hosted), slot.meta.slotId),
       onExit: (exit) => {
         ended = true
         // A hosted run that is no longer the slot's (it ended after a relaunch) changes nothing.
@@ -2625,7 +2635,9 @@ class DaemonImpl implements Daemon {
     try {
       // `req:<t>` is the synchronous part (to the first await); `req:<t>:wall` the clock time until the answer is ready.
       const label = `req:${String(msg.t)}`
-      reply = await perf.timedAsync(`${label}:wall`, () => perf.timed(label, () => this.handle(client, msg as Request)))
+      const asked = (msg as { slotId?: unknown }).slotId
+      const slotId = typeof asked === 'string' && this.slotMap.has(asked) ? asked : undefined
+      reply = await perf.timedAsync(`${label}:wall`, () => perf.timed(label, () => this.handle(client, msg as Request), slotId))
     } catch (e) {
       const err = e instanceof RequestError ? e : e instanceof DoorError ? new RequestError(e.code, e.message) : new RequestError('bad-request', (e as Error).message)
       reply = { t: 'error', id, code: err.code, message: err.message }
@@ -3408,7 +3420,7 @@ class DaemonImpl implements Daemon {
       this.bgTouched.delete(slotId)
       const slot = this.slotMap.get(slotId)
       if (slot) this.applyBackground(slot, files)
-    }), WATCH_DEBOUNCE_MS)
+    }, slotId), WATCH_DEBOUNCE_MS)
     this.pending.set(key, t)
   }
 
@@ -3465,7 +3477,7 @@ class DaemonImpl implements Daemon {
     slot.wakeTimer = setTimeout(perf.wrap('timer:wake', () => {
       slot.wakeTimer = undefined
       if (slot.attention.wakeExpired(Date.now())) this.broadcastState(slot)
-    }), Math.max(50, due - Date.now()))
+    }, slot.meta.slotId), Math.max(50, due - Date.now()))
     slot.wakeTimer.unref()
   }
 
@@ -3555,7 +3567,7 @@ class DaemonImpl implements Daemon {
       this.pending.delete(key)
       const slot = this.slotMap.get(slotId)
       if (slot) this.applyAttentionReport(slot)
-    }), WATCH_DEBOUNCE_MS)
+    }, slotId), WATCH_DEBOUNCE_MS)
     this.pending.set(key, t)
   }
 
@@ -3604,7 +3616,7 @@ class DaemonImpl implements Daemon {
       slot.attentionTimer = undefined
       if (slot.attention.poll(Date.now())) this.broadcastState(slot)
       else this.scheduleAttention(slot)
-    }), Math.max(50, due - Date.now()))
+    }, slot.meta.slotId), Math.max(50, due - Date.now()))
     slot.attentionTimer.unref()
   }
 
@@ -3654,7 +3666,7 @@ class DaemonImpl implements Daemon {
     slot.rondaTimer = undefined
     if (!slot.ronda || this.closing) return
     const wait = slot.rondaDue ? this.rondaRetryMs : Math.max(0, Date.parse(slot.ronda.nextAt) - Date.now())
-    slot.rondaTimer = setTimeout(perf.wrap('timer:ronda', () => { slot.rondaTimer = undefined; this.rondaTick(slot) }), Math.min(wait, 2 ** 31 - 1))
+    slot.rondaTimer = setTimeout(perf.wrap('timer:ronda', () => { slot.rondaTimer = undefined; this.rondaTick(slot) }, slot.meta.slotId), Math.min(wait, 2 ** 31 - 1))
     slot.rondaTimer.unref()
   }
 
@@ -4300,7 +4312,7 @@ class DaemonImpl implements Daemon {
       // and never on its own echo (the text it last wrote there).
       if (this.forgotten.has(slotId)) return
       void this.adoptForeign(slotId)
-    }), WATCH_DEBOUNCE_MS)
+    }, slotId), WATCH_DEBOUNCE_MS)
     this.pending.set(slotId, t)
   }
 }

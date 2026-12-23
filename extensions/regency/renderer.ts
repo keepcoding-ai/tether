@@ -28,6 +28,7 @@ import { createRunner, type CreateSeams } from './renderer/create-run.ts'
 import { CreateCard, type CreateRunEnd, type CreateViewHost } from './renderer/create-view.ts'
 import { NewProcessCard } from './renderer/new-process-view.ts'
 import type { Ownership } from '../for-agents/rules.ts'
+import { CMD as CHANNEL_CMD } from '../channels/manifest.ts'
 import { CMD, DESK_ID, REGENCY_COMPONENT, REGENCY_LAYOUT, REGENCY_PANE_ID, REGENCY_TAB, REGENCY_TITLE, manifest } from './manifest.ts'
 import {
   CLOSED_ID, regencyModelOf, stateCounts, type AgentRef, type ClosedInput, type OwnerRef, type RegencyInput, type RegencyModel, type StateCounts, type Target,
@@ -144,7 +145,7 @@ export function activate(ui: TetherUi): Disposable[] {
     midnight.setHours(0, 0, 0, 0)
     const listed = new Set(input.channels.map(c => c.id))
     const efforts: EffortInput[] = effortEmbeds.list().map(s => ({
-      id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated,
+      id: s.id, title: s.title, status: s.status, owner: s.owner, ownerName: s.ownerName, openDecisions: s.openDecisions, updated: s.updated, ...(s.closedAt ? { closedAt: s.closedAt } : {}),
       ...(s.channel ? { channel: s.channel } : {}),
       ...(effortChannelOf(s, channelEmbeds.active, id => listed.has(id)).is === 'waiting' ? { channelSoon: true as const } : {}),
     }))
@@ -788,6 +789,14 @@ export function activate(ui: TetherUi): Disposable[] {
         const r = await effortEmbeds.accept(effortId)
         if ('refusal' in r) refuse('A frente não foi aceita', r.refusal)
         return !('refusal' in r)
+      },
+      reopen: async effortId => {
+        const channel = effortEmbeds.list().find(s => s.id === effortId)?.channel
+        const r = await effortEmbeds.reopen(effortId)
+        if ('refusal' in r) { refuse('A frente não foi reaberta', r.refusal); return false }
+        // A closed channel comes back by the channels' own act (it asks the person first).
+        if (channel && channelEmbeds.list().find(c => c.id === channel)?.closed) await ui.commands.run(CHANNEL_CMD.reopen, { channel })
+        return true
       },
     },
   }

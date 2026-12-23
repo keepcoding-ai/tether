@@ -13,10 +13,13 @@
 //     services the person runs, and a referer-less request over plain text is not worth the risk. This judges the NAME, to
 //     tell the strip why; the address a name resolves to is judged at connection time by the previews' egress proxy
 //     (app/main/preview-egress.ts), which also sees what never passes here (a shared worker's WebSocket, WebRTC over TCP);
+//   - a PDF as the page itself is drawn by Chromium's own viewer, an extension of the browser: only then its document may be a
+//     frame, and only that document may ask for the viewer's files (decidePdfViewer);
 //   - everything else (another preview's id, `file:`, `ftp:`, `devtools:`, `chrome-extension:`, `view-source:`…) is refused.
 import { LOCAL_PAGE_SCHEME } from './local-page/address.ts'
 import { REFUSAL_TEXT, type Refusal } from './local-page/refusal.ts'
 import type { PreviewProblem } from '../shared/api.ts'
+import { isPdfPath } from '../shared/preview.ts'
 
 /** Hosts that mean "this machine or its network". `hostname` as the URL parser prints it (IPv4 numeric forms are already dotted). */
 export function isLocalHost(hostname: string): boolean {
@@ -78,6 +81,38 @@ export function decideRequest(url: string, id: string): RequestDecision {
     default:
       return { allow: false, reason: `protocolo ${parsed.protocol} não permitido` }
   }
+}
+
+/** Chromium's PDF viewer: a component extension with this fixed id. */
+const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
+/** The browser's own shared scripts and styles, which the viewer's document uses. */
+const PDF_VIEWER_SHARED = 'chrome://resources/'
+
+/** Whether the document the preview `id` last loaded (`PdfViewerRequest.page`) is a PDF of its own folder. */
+export function isPdfPage(page: string, id: string): boolean {
+  return isOwn(page, id) && isPdfPath(page.split(/[?#]/, 1)[0]!)
+}
+
+/** One request as the PDF rule reads it. */
+export interface PdfViewerRequest {
+  url: string
+  /** Electron's `resourceType`. */
+  resourceType: string
+  /**
+   * The document the top level last loaded. Never the frame's present address: a web page writes its own with
+   * `history.pushState`, and would pass for a PDF.
+   */
+  page: string
+  /** The address of the frame that asks, when there is one. */
+  frame: string | undefined
+}
+
+/** Whether a request refused by `decideRequest` is the PDF viewer at work in the preview `id`, whose page is itself a PDF. */
+export function decidePdfViewer(r: PdfViewerRequest, id: string): boolean {
+  if (!isPdfPage(r.page, id)) return false
+  if (r.resourceType === 'mainFrame') return false
+  if (r.resourceType === 'subFrame') return r.url === `${PDF_VIEWER}index.html`
+  return r.frame !== undefined && r.frame.startsWith(PDF_VIEWER) && (r.url.startsWith(PDF_VIEWER) || r.url.startsWith(PDF_VIEWER_SHARED))
 }
 
 export type NavigationDecision =
@@ -176,11 +211,15 @@ export function consoleBlock(message: string, id: string): { url: string; reason
   return { url, reason: /^wss:/i.test(url) ? 'WebSocket não permitido' : 'não permitido na prévia' }
 }
 
-const USE_OTHERS = 'Use "Abrir no navegador" ou "Ver código".'
+const useOthers = (path: string): string => isPdfPath(path) ? 'Use "Abrir no programa do sistema".' : 'Use "Abrir no navegador" ou "Ver código".'
 
 /** Why the folder of `path` did not open. */
 export function folderProblem(reason: Refusal, path: string): PreviewProblem {
-  const refused = (text: string): PreviewProblem => ({ kind: 'refused', title: 'Esta pasta não abre na prévia', text: `${text} ${USE_OTHERS}` })
+  const pdf = isPdfPath(path)
+  const refused = (text: string): PreviewProblem => ({
+    kind: 'refused', title: 'Esta pasta não abre na prévia',
+    text: `${pdf ? text.replace('A página está', 'O PDF está').replace('daria a ela', 'daria a ele').replace('Mova a página', 'Mova o PDF') : text} ${useOthers(path)}`,
+  })
   switch (reason) {
     case 'not-found':
     case 'not-folder':
@@ -201,5 +240,5 @@ export function folderProblem(reason: Refusal, path: string): PreviewProblem {
 /** Why the page file itself did not open, in a folder that did. */
 export function pageProblem(reason: Refusal, path: string): PreviewProblem {
   if (reason === 'not-found') return { kind: 'missing', title: 'Arquivo não encontrado', text: path }
-  return { kind: 'refused', title: 'Esta página não abre na prévia', text: `Motivo: ${REFUSAL_TEXT[reason]}. ${USE_OTHERS}` }
+  return { kind: 'refused', title: isPdfPath(path) ? 'Este PDF não abre na prévia' : 'Esta página não abre na prévia', text: `Motivo: ${REFUSAL_TEXT[reason]}. ${useOthers(path)}` }
 }

@@ -53,6 +53,8 @@ export interface Effort {
   updated: string
   updatedBy: Who
   updatedByName: string
+  /** When the status became `done` (ISO); absent while not done, and in files closed before it existed. */
+  closedAt?: string
   /** Keys somebody wrote by hand that the model does not know; kept as they are. */
   extra?: Record<string, Scalar>
 }
@@ -77,6 +79,7 @@ export interface Summary {
   checklist?: ChecklistCount
   updated: string
   updatedBy: Who
+  closedAt?: string
 }
 
 export interface Decision {
@@ -185,8 +188,12 @@ export function summaryOf(e: Effort, openDecisions: number, attachments: number,
     openDecisions,
     ...(question ? { question: { id: question.id, text: question.question, askedByName: question.askedByName } } : {}),
     attachments, updated: e.updated, updatedBy: e.updatedBy,
+    ...(e.closedAt ? { closedAt: e.closedAt } : {}),
   }
 }
+
+/** When a done effort was closed: `closedAt`, or `updated` for one closed before it existed (the `doneAt` of `splitDone`). */
+export const effortDoneAt = (e: Pick<Summary, 'closedAt' | 'updated'>): string => e.closedAt ?? e.updated
 
 /** The words of a refused act when the decision changed under the person's eyes (the code's text for the screen). */
 export const DECISION_CHANGED_ANSWER = 'A pergunta mudou. Confira e responda de novo.'

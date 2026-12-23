@@ -3,14 +3,15 @@
 // column is read again by `tick` (the pane's one clock); the rows are reconciled like the cards.
 import { STATUS_LABEL, type Summary } from '../rules.ts'
 import { checklistMark, clip, codeMark, decisionMark, deskTag, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { createDoneBox, type DoneActs } from './done-box.ts'
 import { el, reconcile } from './dom.ts'
 import type { OpenHow } from './host.ts'
 import type { ListColumn } from './board-rules.ts'
-import { relativeTime, type Sort, type SortKey } from './workbench-rules.ts'
+import { relativeTime, type DoneView, type Sort, type SortKey } from './workbench-rules.ts'
 
 export interface ListView {
   element: HTMLElement
-  update(rows: readonly Summary[], sort: Sort, ctx: DrawCtx, emptyText: string, now: Date): void
+  update(rows: readonly Summary[], sort: Sort, ctx: DrawCtx, emptyText: string, now: Date, done: DoneView): void
   tick(now: Date): void
   refit(): void
 }
@@ -22,7 +23,7 @@ const HEADS: readonly { col: ListColumn; key?: SortKey; text: string }[] = [
   { col: 'labels', key: 'labels', text: 'Etiquetas' }, { col: 'desk', key: 'desk', text: 'Mesa' }, { col: 'updated', key: 'updated', text: 'Mexido' },
 ]
 
-export function createList(open: (id: string, how: OpenHow) => void, sortBy: (key: SortKey) => void): ListView {
+export function createList(open: (id: string, how: OpenHow) => void, sortBy: (key: SortKey) => void, doneActs: DoneActs): ListView {
   const element = el('div', 'ef-listwrap')
   const table = el('table', 'ef-tb')
   const thead = el('thead')
@@ -47,7 +48,8 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
   const empty = el('p', 'ef-listnone')
   empty.hidden = true
   table.append(thead, tbody)
-  element.append(table, empty)
+  const doneBox = createDoneBox(doneActs)
+  element.append(table, empty, doneBox.element)
 
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('tr.ef-row')?.dataset.effort
   tbody.addEventListener('click', ev => { const id = byId(ev.target); if (id) open(id, howOf(ev)) })
@@ -93,7 +95,7 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
 
   return {
     element,
-    update(rows, sort, ctx, emptyText, now) {
+    update(rows, sort, ctx, emptyText, now, done) {
       for (const [key, b] of buttons) {
         const on = key === sort.key
         b.parentElement!.setAttribute('aria-sort', on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none')
@@ -101,10 +103,12 @@ export function createList(open: (id: string, how: OpenHow) => void, sortBy: (ke
       }
       const built = reconcile<Summary>(tbody, rows, s => s.id, s => drawSig(s, ctx), s => row(s, ctx, now))
       if (built.length > 0) fitLabelRows(tbody)
-      empty.hidden = rows.length > 0
+      empty.hidden = rows.length > 0 || done.total > 0
       empty.textContent = emptyText
+      doneBox.update(done, now)
     },
     tick(now) {
+      doneBox.tick(now)
       for (const td of Array.from(tbody.querySelectorAll<HTMLElement>('td.ef-c-ago'))) td.textContent = relativeTime(td.dataset.iso ?? '', now)
     },
     refit: () => { fitLabelRows(tbody) },

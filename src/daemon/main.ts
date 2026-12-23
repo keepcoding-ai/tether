@@ -73,7 +73,7 @@ async function main(): Promise<void> {
   const perfLog = new PerfLog(executor, perf, home, {
     everyMs: Number(process.env.TETHER_PERF_PERSIST_MS) || 60_000,
     emergency,
-    sample: () => (daemonRef ? { slots: daemonRef.slotCounts() } : {}),
+    sample: () => (daemonRef ? { slots: daemonRef.slotCounts(), slotMem: daemonRef.slotMemory() } : {}),
   })
   let external: TetherdExternals | undefined
   // Flushes both batches and stops the workers, never waiting more than 2 s (a stuck disk must not hold the exit).

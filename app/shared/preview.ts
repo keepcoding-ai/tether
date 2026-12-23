@@ -23,7 +23,7 @@ export function newPreviewPanelId(now: number = Date.now(), random: number = Mat
 
 export interface PreviewParams {
   preview: {
-    /** Absolute path of the previewed file (markdown, or HTML when `kind` is html). */
+    /** Absolute path of the previewed file (markdown, or HTML or a PDF when `kind` is html). */
     path: string
     /** The source line (0-based, fractional) at the top of the preview when last persisted (markdown). */
     line?: number
@@ -90,6 +90,13 @@ export function isHtmlPath(path: string): boolean {
   return HTML_EXTENSION.test(path)
 }
 
+const PDF_EXTENSION = /\.pdf$/i
+
+/** Whether a file is a PDF: it opens in the HTML preview's pane (kind `html`), drawn there by Chromium's own viewer. */
+export function isPdfPath(path: string): boolean {
+  return PDF_EXTENSION.test(path)
+}
+
 const PAGE_ADDRESS = /^(.*\.(?:html?|xhtml))(?:\?[^#]*)?#(.*)$/i
 
 /**
@@ -127,6 +134,11 @@ const IMAGE_MIME: Record<string, string> = {
 /** The MIME type of an image file by extension (a blob needs it to be decoded as the right format). */
 export function imageMime(path: string): string {
   return IMAGE_MIME[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream'
+}
+
+/** Whether a file opens in a viewer of ours though it is binary, or above the editor's size: an image, a PDF. */
+export function hasBinaryViewer(path: string): boolean {
+  return isImagePath(path) || isPdfPath(path)
 }
 
 /** Whether a file has a preview of any kind (an SVG's is its picture; other images have no text to come back to). */

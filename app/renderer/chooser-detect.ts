@@ -1,7 +1,7 @@
 // What the chooser recognizes in the text typed or pasted in its field, pure (unit-tested): a path becomes "Abrir arquivo"
 // with the viewer its type gets, a URL or a domain becomes "Abrir endereço". The viewer table is the one the core's file
 // opening follows (app/renderer/file-open.ts and the note's openers): text and source go to the editor (a note), an image
-// to the image viewer, an .html to its preview (the page running), the rest (a .pdf included) to the system's program. The
+// to the image viewer, an .html to its preview (the page running), a .pdf to the same pane, the rest to the system's program. The
 // person's browser tabs open http(s) only (extensions/browser/tab-rules.ts typedUrl), so no file goes to a browser tab.
 
 export type ViewerId = 'note' | 'image' | 'preview' | 'system'
@@ -36,7 +36,7 @@ export function viewerOf(path: string): Viewer {
   if (e === 'md' || e === 'mdx' || e === 'markdown') return { id: 'note', label: 'Nota (editor, modo rico)', short: 'Nota', icon: 'note-pencil' }
   if (e === '' || TEXT_EXT.has(e)) return { id: 'note', label: 'Editor de texto e código', short: 'Editor', icon: 'file-text' }
   if (e === 'html' || e === 'htm') return { id: 'preview', label: 'Prévia HTML (a página rodando)', short: 'Prévia', icon: 'globe-simple' }
-  if (e === 'pdf') return { id: 'system', label: 'Programa do sistema (leitor de PDF)', short: 'Sistema', icon: 'file-pdf' }
+  if (e === 'pdf') return { id: 'preview', label: 'Prévia (leitor de PDF)', short: 'Prévia', icon: 'file-pdf' }
   if (IMAGE_EXT.has(e)) return { id: 'image', label: 'Visualizador de imagem', short: 'Imagem', icon: 'file-image' }
   return { id: 'system', label: 'Programa do sistema', short: 'Sistema', icon: 'arrow-square-out' }
 }

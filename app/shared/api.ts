@@ -15,6 +15,7 @@ import type { FileTarget } from './file-open.ts'
 import type { PerfSnapshot } from '../../src/core/perf.ts'
 import type { ProbeSummary } from './probe-app.ts'
 import type { RendererPerf, RendererReport } from './perf-renderer.ts'
+import type { PerfHistory } from './perf-history.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
@@ -314,6 +315,8 @@ export interface TetherApi {
   toastReport(line: string): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
+  /** Memory per owner and the stalls of the last `hours` (default 6, at most 24), read from the rulers' files on each call. */
+  perfHistory(hours?: number): Promise<PerfHistory>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */
   perfReport(report: RendererReport): void
   /** Without a slot: every notice (the menu opened). With one: that slot's notice (its pane was visited). */

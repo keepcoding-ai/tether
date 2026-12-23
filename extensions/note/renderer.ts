@@ -11,14 +11,14 @@ import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-p
 import { noteTab, previewTab } from '../../app/renderer/note-tab.ts'
 import { paneCwdOfNote } from '../../app/renderer/note-rules.ts'
 import { PreviewPanel, type PreviewHost } from '../../app/renderer/preview-panel.ts'
-import { HtmlPreviewPanel, type HtmlPreviewHost } from '../../app/renderer/html-preview-panel.ts'
+import { HtmlPreviewPanel, openOutsideLabel, reloadLabel, type HtmlPreviewHost } from '../../app/renderer/html-preview-panel.ts'
 import { ImagePreviewPanel, type ImagePreviewHost } from '../../app/renderer/image-preview-panel.ts'
 import type { PreviewPane } from '../../app/renderer/preview-pane.ts'
 import { defineTheme, mirrorThemeVars, monaco, remeasureEditorFonts } from '../../app/renderer/monaco.ts'
 import { editorChordCommand, editorKeybindings, runEditorChord } from '../../app/renderer/monaco-chords.ts'
 import type { FixedBinding } from '../../app/renderer/keybindings-rules.ts'
 import { fileOpenFailedSituation, type OpenFileOptions } from '../../app/renderer/file-open.ts'
-import { isHtmlPath, isImagePath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
+import { isHtmlPath, isImagePath, isPdfPath, isPreviewablePath, isSvgPath, newPreviewPanelId, withPreview } from '../../app/shared/preview.ts'
 import { stripTether } from '../../app/shared/tether-folder.ts'
 import { cleanNoteName, isCodeMode, isModeSwitcherPlace, isNoteMode, isNoteOutlineShape, isNoteOutlineSide, isNoteRichFont, isNoteRichWidth, newNotePanelId, NOTE_COMPONENT, NOTE_TAB, noteDirOf, noteTitle, rebasePath, withNote, type CodeMode, type ModeSwitcherPlace, type NoteMode, type NoteOutlineShape, type NoteOutlineSide, type NoteRichFont, type NoteRichWidth } from '../../app/shared/notes.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREFS, type NotePrefId, type NotePrefs } from '../../app/shared/note-prefs.ts'
@@ -311,7 +311,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** The preview of `path`, in the group of `reference` or beside it; an existing one is brought forward instead. */
   function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string; front?: boolean; quiet?: boolean; fragment?: string }): IDockviewPanel | undefined {
-    const kind = isHtmlPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
+    const kind = isHtmlPath(path) || isPdfPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
     if (existing) {
@@ -329,7 +329,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (born) ui.layout.scheduleSave()
       return born
     }
-    const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), reference: opts.reference! })
+    const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), ...(opts.reference ? { reference: opts.reference } : {}) })
     ui.layout.scheduleSave()
     // In its own group the preview takes the keyboard; beside the editor the person keeps typing; a quiet open takes none.
     if (opts.quiet) return panel
@@ -338,12 +338,13 @@ export function activate(ui: TetherUi): IDisposable[] {
     return panel
   }
 
-  /** Ctrl+P / Ctrl+click on an .html or an image: its preview or viewer, in the group of the pane that asked (or beside it). */
+  /** Ctrl+P / Ctrl+click on an .html, a PDF or an image: its preview or viewer, in the group of the pane that asked (or beside it). */
   function openPreviewFile(path: string, opts: OpenFileOptions): void {
     if (opts.deskId) { showPreview(path, { side: opts.side, deskId: opts.deskId, ...(opts.front ? { front: true } : {}), ...(opts.fragment ? { fragment: opts.fragment } : {}) }); return }
     const reference = opts.reference ?? activeId()
-    if (!reference) { addNotePanel(path); return } // no pane at all: nothing to put a tab next to
-    showPreview(path, { side: opts.side, reference, ...(opts.quiet ? { quiet: true } : {}), ...(opts.fragment ? { fragment: opts.fragment } : {}) })
+    // No pane at all: nothing to put a tab next to. A PDF is no text for a note: its preview is born alone.
+    if (!reference && !isPdfPath(path)) { addNotePanel(path); return }
+    showPreview(path, { side: opts.side && !!reference, ...(reference ? { reference } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(opts.fragment ? { fragment: opts.fragment } : {}) })
   }
 
   /** From a preview back to its file: the open editor is brought forward (at the preview's line), else the file is opened in the preview's group. */
@@ -440,9 +441,9 @@ export function activate(ui: TetherUi): IDisposable[] {
     const preview = previews.get(id)
     if (!preview) return
     ui.menus.context(x, y, [
-      ...(preview.kind === 'image' && !isSvgPath(preview.path) ? [] : [{ id: preview.kind === 'md' ? 'note.preview-source' : preview.kind === 'html' ? 'note.html-source' : 'note.image-source', icon: preview.kind === 'md' ? 'note-pencil' : 'brackets-curly', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
+      ...((preview.kind === 'image' && !isSvgPath(preview.path)) || (preview instanceof HtmlPreviewPanel && isPdfPath(preview.shownPath)) ? [] : [{ id: preview.kind === 'md' ? 'note.preview-source' : preview.kind === 'html' ? 'note.html-source' : 'note.image-source', icon: preview.kind === 'md' ? 'note-pencil' : 'brackets-curly', label: preview.kind === 'md' ? 'Abrir o arquivo-fonte' : 'Ver código', run: () => openPreviewSource(id) }]),
       ...(preview instanceof ImagePreviewPanel ? [{ id: 'note.image-reload', icon: 'arrow-clockwise', label: 'Recarregar a imagem', run: () => preview.reload() }] : []),
-      ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.html-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', run: () => openInBrowser(preview.path) }, { id: 'note.html-reload', icon: 'arrow-clockwise', label: 'Recarregar a página', run: () => preview.reload() }] : []),
+      ...(preview instanceof HtmlPreviewPanel ? [{ id: 'note.html-browser', icon: 'arrow-square-out', label: openOutsideLabel(preview.shownPath), run: () => openInBrowser(preview.shownPath) }, { id: 'note.html-reload', icon: 'arrow-clockwise', label: reloadLabel(preview.shownPath), run: () => preview.reload() }] : []),
       { id: 'note.copy-link', group: 'folder', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.preview-copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
       { id: 'note.preview-open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
@@ -627,12 +628,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   )
 
   // ---------- files from Ctrl+P, terminal links, "abrir keybindings.json" ----------
-  // An .html file opens as its running page (not for "ver código", nor at a line), an image in the viewer (an SVG still
+  // An .html file opens as its running page (not for "ver código", nor at a line), a PDF in the same pane (always: it has no
+  // source and no lines), an image in the viewer (an SVG still
   // opens as code for "ver código"); every other text file as a note.
 
   // `paneFor`: the same pane, for the quick view of a file link (an open one is lent; else the card builds a copy from the spec).
   const previewPaneFor = (path: string, { fragment }: OpenFileOptions): FilePane => {
-    const kind = isHtmlPath(path) ? 'html' : 'image'
+    const kind = isImagePath(path) ? 'image' : 'html'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
     const o = previewPaneOptions(newPreviewPanelId(), path, kind, fragmentParams(path, kind, fragment))
@@ -653,6 +655,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   subs.push(
     ui.openers.register({ id: 'note.image-preview', canOpen: (path, opts) => isImagePath(path) && !opts.source, open: openPreviewFile, paneFor: previewPaneFor }),
     ui.openers.register({ id: 'note.html-preview', canOpen: (path, opts) => isHtmlPath(path) && !opts.source && !opts.position, open: openPreviewFile, paneFor: previewPaneFor }),
+    ui.openers.register({ id: 'note.pdf-preview', canOpen: path => isPdfPath(path), open: openPreviewFile, paneFor: previewPaneFor }),
     ui.openers.register({ id: 'note.editor', canOpen: () => true, open: openTextFile, paneFor: notePaneFor }),
   )
 

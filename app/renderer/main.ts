@@ -160,7 +160,7 @@ import { installMonacoLinks } from './monaco-links.ts'
 import { channelPaneOf, channelRefs, openChannelLink, openSpeechLink, setChannelSource, showSpeechNext } from './channel-links.ts'
 import { type LinkPreview, type LinkPreviewFacts, type LinkTargetNow, linkPreviewOf, opensInQuickViewFirst, previewSizeOf } from './link-preview-rules.ts'
 import { type QuickFrame, type QuickSize, quickAbilities } from './quick-card-rules.ts'
-import { isImagePath } from '../shared/preview.ts'
+import { hasBinaryViewer } from '../shared/preview.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
 import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type AppLinkOrigin, type LinkOrigin } from './link-open.ts'
@@ -6323,10 +6323,10 @@ async function quickFile(file: { path: string; position?: LineColumn; fragment?:
   if (shown) { pane.reveal?.(shown); offer(shown) }
 }
 
-/** Which pane the openers would show a file in, without opening it: text or an image only (the rest goes to the system's program). */
+/** Which pane the openers would show a file in, without opening it: text, an image or a PDF only (the rest goes to the system's program). */
 async function filePaneFor(path: string, opts: OpenFileOptions): Promise<FilePane | undefined> {
   const kind = (await window.tether.inspectFile(path)).kind
-  const shows = kind === 'text' || (isImagePath(path) && kind !== 'missing' && kind !== 'folder')
+  const shows = kind === 'text' || (hasBinaryViewer(path) && kind !== 'missing' && kind !== 'folder')
   if (!shows) return undefined
   return fileOpeners.find(o => o.canOpen(path, opts))?.paneFor?.(path, opts)
 }
