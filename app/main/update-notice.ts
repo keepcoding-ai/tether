@@ -4,8 +4,9 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { writeAtomic } from '../../src/exec/atomic-write-async.ts'
+import { readCurrent } from '../../src/update/layout.ts'
 import { readUpdateState, updateStatePath, type UpdateState } from '../../src/update/state.ts'
-import { updateNotices, updateView, type UpdateNotice, type UpdateView } from '../shared/update-notice.ts'
+import { updateNotices, updateView, type LocalUpdate, type UpdateNotice, type UpdateView } from '../shared/update-notice.ts'
 
 const KEPT = 50
 
@@ -19,13 +20,18 @@ export interface UpdateNotifierDeps {
   quiet(): boolean
   osNotify(title: string, body: string): void
   log?: (message: string) => void
+  /** The versioned install this app runs from (src/update/health.ts installedVersion); absent or undefined outside one. */
+  install?(): Promise<{ root: string } | undefined>
 }
+
+const CLOSED = 'closed:'
 
 export class UpdateNotifier {
   private readonly deps: UpdateNotifierDeps
   private readonly path: string
   private announced: Promise<string[]> | undefined
   private writing: Promise<void> = Promise.resolve()
+  private publishing: Promise<void> = Promise.resolve()
   /** The cards already announced in this run: they are due again at the next start. */
   private readonly belled = new Set<string>()
   private readonly notified = new Set<string>()
@@ -40,15 +46,37 @@ export class UpdateNotifier {
     try { found ??= await readUpdateState(updateStatePath(this.deps.home)) } catch (e) {
       this.deps.log?.(`atualizações: o estado não foi lido: ${(e as Error).message}`)
     }
-    return updateView(found, this.deps.current)
+    return updateView(found, this.deps.current, await this.local())
   }
 
-  /** A check ended. */
-  async publish(state: UpdateState): Promise<void> {
+  private async local(): Promise<LocalUpdate | undefined> {
+    try {
+      const at = await this.deps.install?.()
+      const installed = at && await readCurrent(at.root)
+      if (!at || !installed) return undefined
+      const closed = (await this.list()).filter(k => k.startsWith(CLOSED)).map(k => k.slice(CLOSED.length))
+      return { root: at.root, installed, closed }
+    } catch (e) {
+      this.deps.log?.(`atualizações: a instalação não foi lida: ${(e as Error).message}`)
+      return undefined
+    }
+  }
+
+  /** The person closed a card that does not come back. */
+  async close(key: string): Promise<void> { await this.claim(CLOSED + key) }
+
+  /** A check ended, or an apply moved. One at a time, so the window never gets an older view after a newer one. */
+  publish(state?: UpdateState): Promise<void> {
+    const next = this.publishing.then(() => this.show(state))
+    this.publishing = next.catch(e => { this.deps.log?.(`atualizações: o aviso não saiu: ${(e as Error).message}`) })
+    return next
+  }
+
+  private async show(state?: UpdateState): Promise<void> {
     const view = await this.view(state)
     this.deps.send(view)
     for (const n of updateNotices(view)) {
-      if (n.type === 'card' && !this.belled.has(n.key)) {
+      if (n.bell && !this.belled.has(n.key)) {
         this.belled.add(n.key)
         this.deps.addToBell(`update:${n.key}`, n.title)
       }
@@ -57,18 +85,22 @@ export class UpdateNotifier {
   }
 
   private async notify(n: UpdateNotice): Promise<void> {
-    if (this.notified.has(n.key) || this.deps.windowInFront() || this.deps.quiet()) return
+    if ((n.type === 'card' && !n.bell) || this.notified.has(n.key) || this.deps.windowInFront() || this.deps.quiet()) return
     this.notified.add(n.key)
     if (n.type === 'toast' && !await this.claim(`os:${n.key}`)) return
     this.deps.osNotify(n.title, n.body)
   }
 
-  /** True the first time a key is asked for, across restarts. */
-  async claim(key: string): Promise<boolean> {
+  private list(): Promise<string[]> {
     this.announced ??= readFile(this.path, 'utf8')
       .then(t => { const v: unknown = JSON.parse(t); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] })
       .catch(() => [])
-    const list = await this.announced
+    return this.announced
+  }
+
+  /** True the first time a key is asked for, across restarts. */
+  async claim(key: string): Promise<boolean> {
+    const list = await this.list()
     if (list.includes(key)) return false
     list.push(key)
     list.splice(0, list.length - KEPT)

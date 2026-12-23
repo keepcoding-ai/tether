@@ -76,7 +76,7 @@ import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChann
 import { UpdateChecker } from '../../src/update/checker.ts'
 import { updatePublicKeys } from '../../src/update/manifest.ts'
 import { UpdateNotifier } from './update-notice.ts'
-import { HealthProof, type HealthChecks } from '../../src/update/health.ts'
+import { HealthProof, installedVersion, type HealthChecks } from '../../src/update/health.ts'
 import { wireUpdateApply } from './update-apply.ts'
 import { commandInside, lastingCommand, routeShortcuts, startCommand } from './launcher-links.ts'
 import { OWN_SHORTCUT_NAME } from '../shared/shortcut-heal.ts'
@@ -103,7 +103,7 @@ import { isProbeResultNotice, probeEnabled } from '../shared/probe-app.ts'
 
 // Key->echo probe (TETHER_PROBE=1): off by default; every use below sits behind this flag.
 const probe = probeEnabled(process.env)
-import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
+import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv, updateAskOf, type UpdateAsk } from '../shared/tether-url.ts'
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { NO_DAEMON } from '../shared/api.ts'
@@ -206,11 +206,13 @@ const updateNotifier = new UpdateNotifier({
   quiet: () => isMuted(mutedUntil, Date.now()) || normalizeOsNotify(settings().notifications?.os) === 'off',
   osNotify: (title, body) => displayToast('update', title, body, () => { void openWindow() }),
   log: msg => appLog(msg),
+  install: () => installedVersion(process.execPath),
 })
 updateChecker.onResult(state => { void updateNotifier.publish(state) })
 ipcMain.handle('update:get', () => updateNotifier.view())
 ipcMain.handle('update:check', async () => updateNotifier.view(await updateChecker.checkNow()))
 ipcMain.handle('update:claim', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 && updateNotifier.claim(key))
+ipcMain.handle('update:close', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 ? updateNotifier.close(key) : undefined)
 /** In a versioned install, the proof the launcher waits for (src/update/health.ts); anywhere else it does nothing. */
 const health = new HealthProof(process.execPath, msg => appLog(msg))
 async function listSlots(): Promise<SlotState[]> {
@@ -233,6 +235,7 @@ const updateApply = wireUpdateApply({
     if (failure !== undefined) throw new Error(failure)
   },
   fetch: (url, init) => net.fetch(url as string, init),
+  changed: () => { void updateNotifier.publish().catch(() => {}) },
   log: msg => appLog(msg),
 })
 const healthChecks: HealthChecks = {
@@ -1633,6 +1636,8 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   void writeJson(ackPath, { at: Date.now(), pid: process.pid })
   const link = argv ? tetherUrlInArgv(argv) : undefined
   if (link && isSyncNowUrl(link)) { void syncRunner.run('link'); return } // `tether sync now` from a terminal: no window comes up
+  const ask = link ? updateAskOf(link) : undefined
+  if (ask) { pendingUpdateAsk = ask; if (extensionsActive) void openWindow().then(deliverUpdateAsk); return }
   if (link) queueTetherLink(link)
   if (!extensionsActive) return // the start opens the window, and the link waits for it
   // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
@@ -1649,6 +1654,23 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
 
 let pendingTetherLink: string | undefined = tetherUrlInArgv(process.argv)
 let tetherLinkListening = false
+/** `tether update apply|rollback`, waiting for the window to show its card. */
+let pendingUpdateAsk: UpdateAsk | undefined = pendingTetherLink ? updateAskOf(pendingTetherLink) : undefined
+if (pendingUpdateAsk) pendingTetherLink = undefined
+let updateAskListening = false
+
+function deliverUpdateAsk(): void {
+  if (!updateAskListening || !win || pendingUpdateAsk === undefined) return
+  win.webContents.send('tether:update-ask', pendingUpdateAsk)
+  pendingUpdateAsk = undefined
+}
+
+ipcMain.handle('update:ask-pending', () => {
+  updateAskListening = true
+  const ask = pendingUpdateAsk
+  pendingUpdateAsk = undefined
+  return ask
+})
 
 function queueTetherLink(url: string): void {
   pendingTetherLink = url

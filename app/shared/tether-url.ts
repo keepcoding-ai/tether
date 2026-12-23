@@ -231,6 +231,19 @@ export function isSyncNowUrl(text: string): boolean {
   return url.hostname.toLowerCase() === 'sync' && url.pathname.replace(/\/+$/, '').toLowerCase() === '/now' && url.search === '' && url.hash === ''
 }
 
+/**
+ * `tether://update/apply` and `tether://update/rollback` (`tether update`): they only ask the app to show its card. Nothing
+ * changes without the person's click there, so what any program can do with them is put a question on screen.
+ */
+export const UPDATE_ASK_URL = { apply: `${TETHER_SCHEME}://update/apply`, rollback: `${TETHER_SCHEME}://update/rollback` } as const
+
+export type UpdateAsk = keyof typeof UPDATE_ASK_URL
+
+export function updateAskOf(text: string): UpdateAsk | undefined {
+  const raw = text.trim().replace(/\/+$/, '').toLowerCase()
+  return raw === UPDATE_ASK_URL.apply ? 'apply' : raw === UPDATE_ASK_URL.rollback ? 'rollback' : undefined
+}
+
 /** The first tether:// link among a process's arguments (how the OS hands one to the app). */
 export function tetherUrlInArgv(argv: readonly string[]): string | undefined {
   return argv.find(a => /^tether:\/\//i.test(a))
