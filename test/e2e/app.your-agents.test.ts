@@ -94,12 +94,50 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     let page: Page
     ;({ app, page } = await launch(home, uniquePipe(home), planFile))
     const running = app
-    const shot = async (name: string): Promise<void> => {
+    // A hidden window draws no frame of its own, and Playwright's click and scroll, and the chooser's own scroll to the highlight,
+    // wait for one. A capture makes one: one after the other while this test runs.
+    await running.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as { __frames?: ReturnType<typeof setInterval> }
+      let taking = false
+      g.__frames = setInterval(() => {
+        const w = BrowserWindow.getAllWindows()[0]
+        if (taking || !w || w.isDestroyed()) return
+        taking = true
+        void w.webContents.capturePage().catch(() => {}).finally(() => { taking = false })
+      }, 50)
+    })
+    /** Two frames went by: what the page left for the next one is done. */
+    const frames = (): Promise<void> => page.evaluate(() => new Promise<void>((done, fail) => {
+      const g = globalThis as any
+      const late = setTimeout(() => { fail(new Error('the hidden window drew no frame in 5 s')) }, 5000)
+      g.requestAnimationFrame(() => { g.requestAnimationFrame(() => { clearTimeout(late); done() }) })
+    }))
+    /** Whether the middle of `at` is on screen with nothing over it, and where. */
+    const seenAt = (at: Locator): Promise<{ x: number; y: number; seen: boolean }> => at.evaluate(e => {
+      const el = e as any
+      const r = el.getBoundingClientRect()
+      const x = r.x + r.width / 2, y = r.y + r.height / 2
+      const top = el.ownerDocument.elementFromPoint(x, y)
+      return { x, y, seen: top !== null && el.contains(top) }
+    })
+    const bring = async (at: Locator): Promise<void> => { await frames(); await at.evaluate(e => { (e as any).scrollIntoView({ block: 'center' }) }) }
+    /** A real click in the middle of `at`, once, where it is. */
+    const click = async (at: Locator): Promise<void> => {
+      await at.waitFor()
+      await bring(at)
+      const p = await seenAt(at)
+      assert.ok(p.seen, `${String(at)} can be clicked`)
+      await page.mouse.click(p.x, p.y)
+    }
+    /** The picture of a step, with what it is about in view. */
+    const shot = async (name: string, about: Locator): Promise<void> => {
+      await bring(about)
       const b64 = await running.evaluate(async ({ BrowserWindow }) => {
         const img = await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()
         return (img.getSize().width > 1280 ? img.resize({ width: 1280, quality: 'best' }) : img).toPNG().toString('base64')
       })
       writeFileSync(join(EVIDENCE, `${name}.png`), Buffer.from(b64, 'base64'))
+      assert.ok((await seenAt(about)).seen, `${name}.png shows ${String(about)}`)
     }
     const daemonPid = async (): Promise<number | undefined> => (await page.evaluate(() => window.__tether.connection()))?.pid
     const slots = (): Promise<SlotState[]> => page.evaluate(() => window.__tether.slots())
@@ -122,7 +160,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
 
     const box = page.locator('#dlg-new')
     const row = (id: string, at: Locator = box): Locator => at.locator(`.ch-item[data-id="${id}"]`)
-    const open = async (): Promise<void> => { await page.click('#btn-new'); await page.waitForSelector('#dlg-new[open]') }
+    const open = async (): Promise<void> => { await click(page.locator('#btn-new')); await page.waitForSelector('#dlg-new[open]') }
     /** Esc until the box is closed: the sign-in goes back to the list first. */
     const close = async (): Promise<void> => {
       for (let i = 0; i < 4 && await box.evaluate(d => (d as unknown as { open: boolean }).open); i++) { await page.keyboard.press('Escape'); await sleep(150) }
@@ -148,16 +186,30 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await open()
     await row(SIGN_IN).waitFor()
     assert.match(await row(SIGN_IN).innerText(), /Entrar na sua conta[\s\S]*Para usar os agentes da sua organização/)
-    await row(SIGN_IN).scrollIntoViewIfNeeded()
-    await shot('1-fora-da-conta')
+    // Nothing going on: the list is not drawn again.
+    const rest = await box.locator('.ch-list').evaluate(async list => {
+      const g = globalThis as any
+      let drawn = 0, frames = 0, on = true
+      const seen = new g.MutationObserver((m: unknown[]) => { drawn += m.length })
+      seen.observe(list, { childList: true, subtree: true })
+      const frame = (): void => { frames++; if (on) g.requestAnimationFrame(frame) }
+      g.requestAnimationFrame(frame)
+      await new Promise(r => setTimeout(r, 1500))
+      on = false; seen.disconnect()
+      return { drawn, frames, visibility: g.document.visibilityState as string }
+    })
+    console.log(`at rest: ${JSON.stringify(rest)}`)
+    assert.equal(rest.drawn, 0, 'the list rests')
+    assert.ok(rest.frames > 0, 'the captures give the hidden window its frames')
+    await shot('1-fora-da-conta', row(SIGN_IN))
 
     // ---- 2. one click turns it on, with nothing restarted ----
-    await row(SIGN_IN).locator('.ch-act').click()
+    await click(row(SIGN_IN).locator('.ch-act'))
     const address = box.locator('.ch-acct-in')
     await address.waitFor()
     await sameProcesses('after turning on')
     await until('tetherd has its default profile', async () => (await page.evaluate(() => window.__tether.profiles())).some(p => p.agent === 'hands'))
-    await shot('2-ligou-sem-reiniciar')
+    await shot('2-ligou-sem-reiniciar', address)
 
     // ---- 3. the address, the code, and the same code after closing ----
     await address.fill(ORG)
@@ -166,13 +218,13 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await code.waitFor()
     assert.equal((await code.innerText()).trim(), CODE)
     assert.match(await box.locator('.ch-acct').innerText(), /Confira este código no navegador que abriu[\s\S]*Esperando você confirmar…/)
-    await shot('3a-codigo')
+    await shot('3a-codigo', code)
     await close()
     await open()
     await code.waitFor()
     assert.equal((await code.innerText()).trim(), CODE, 'the same code')
     assert.equal(ran().filter(r => r.args[0] === 'login').length, 1, 'the same sign-in, not another')
-    await shot('3b-mesmo-codigo')
+    await shot('3b-mesmo-codigo', code)
 
     // ---- 4. confirmed: the three agents ----
     writeFileSync(gone[0], '')
@@ -180,20 +232,20 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     assert.equal(await box.locator('.ch-item[data-id^="account:talk:"]').count(), AGENTS.length)
     const foot = box.locator('.ch-acct-foot')
     assert.match(await foot.innerText(), /agentes\.exemplo\.com[\s\S]*Trocar de conta[\s\S]*Sair/)
-    await foot.scrollIntoViewIfNeeded()
-    await shot('4-tres-agentes')
+    await shot('4-tres-agentes', row(talk(AGENTS[1]!.id)))
 
     // ---- 5. by the name, and Enter ----
     const bento = AGENTS[1]!
     await box.locator('.ch-path-input').fill(work)
     await box.locator('.ch-q').fill('bento')
     await until('the agent is the highlight', async () => (await page.evaluate(() => window.__tether.chooser()))?.highlight === talk(bento.id))
-    await shot('5a-busca')
+    await shot('5a-busca', row(talk(bento.id)))
     let before = await page.evaluate(() => window.__tether.panelIds())
     await box.locator('.ch-q').press('Enter')
-    await talking(bento, before)
+    const conversationOf = (id: string): Locator => page.locator(`.panel[data-slot-id="${id}"] .panel-term`)
+    const withBento = await talking(bento, before)
     await sameProcesses('after the conversation')
-    await shot('5b-conversa')
+    await shot('5b-conversa', conversationOf(withBento))
 
     // ---- 6. no answer (the last list stays), no agents, expired ----
     plan({ agents: unreachable })
@@ -201,35 +253,33 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await row('account:retry').waitFor()
     assert.match(await row('account:retry').innerText(), /Não consegui falar com a sua organização[\s\S]*agentes\.exemplo\.com não respondeu/)
     await agentsShown()
-    await row('account:retry').scrollIntoViewIfNeeded()
-    await shot('6a-sem-resposta')
+    await shot('6a-sem-resposta', row('account:retry'))
     plan({ agents: list([]) })
-    await row('account:retry').locator('.ch-act').click()
-    await box.getByText('Nenhum agente nesta conta.').waitFor()
-    await foot.scrollIntoViewIfNeeded()
-    await shot('6b-nenhum-agente')
+    await click(row('account:retry').locator('.ch-act'))
+    const none = box.getByText('Nenhum agente nesta conta.')
+    await none.waitFor()
+    await box.getByText('Buscando os seus agentes…').waitFor({ state: 'detached' })
+    await shot('6b-nenhum-agente', none)
     await close()
     plan({ agents: expired })
     await open()
     await box.getByText('A sua entrada venceu', { exact: true }).waitFor()
     assert.equal((await row(SIGN_IN).locator('.ch-act').innerText()).trim(), 'Entrar')
-    await foot.scrollIntoViewIfNeeded()
-    await shot('6c-entrada-vencida')
+    await shot('6c-entrada-vencida', row(SIGN_IN))
 
     // ---- 7. out: back to the first row ----
-    await foot.getByText('Sair', { exact: true }).click()
+    await click(foot.getByText('Sair', { exact: true }))
     await box.getByText('Entrar na sua conta', { exact: true }).waitFor()
     assert.equal(await foot.count(), 0)
     assert.equal(ran().filter(r => r.args[0] === 'logout').length, 1)
-    await row(SIGN_IN).scrollIntoViewIfNeeded()
-    await shot('7-saiu')
+    await shot('7-saiu', row(SIGN_IN))
     await close()
 
     // ---- 8. by the keyboard alone, from the shell ----
     plan({ agents: list(), login: signIn(gone[1]) })
     const sara = AGENTS[0]!
     for (let i = 0; i < 4 && (await page.evaluate(() => window.__tether.activeId())) !== shell; i++) { await page.evaluate(id => { window.__tether.activate(id) }, shell); await sleep(300) }
-    await page.locator(`.panel[data-slot-id="${shell}"] .panel-term`).click() // only to put the keyboard in the shell
+    await click(conversationOf(shell)) // only to put the keyboard in the shell
     before = await page.evaluate(() => window.__tether.panelIds())
     await page.keyboard.press('Control+N')
     await until('an empty tab with the keyboard in the search', async () => (await page.evaluate(() => window.__tether.empties()))[0]?.focused === true)
@@ -240,7 +290,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await row(SIGN_IN, pane).waitFor()
     for (let i = 0; i < 15 && (await highlighted()) !== SIGN_IN; i++) await page.keyboard.press('ArrowDown')
     assert.equal(await highlighted(), SIGN_IN, 'the arrows reach the row')
-    await shot('8a-teclado-linha')
+    await shot('8a-teclado-linha', row(SIGN_IN, pane))
     await page.keyboard.press('Enter')
     await pane.locator('.ch-acct-in').waitFor()
     await until('the keyboard is in the address', () => pane.locator('.ch-acct-in').evaluate(e => (e as unknown as { matches(s: string): boolean }).matches(':focus')))
@@ -248,16 +298,16 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await page.keyboard.type(ORG)
     await page.keyboard.press('Enter')
     await pane.locator('.ch-acct-code').waitFor()
-    await shot('8b-teclado-codigo')
+    await shot('8b-teclado-codigo', pane.locator('.ch-acct-code'))
     writeFileSync(gone[1], '')
     await agentsShown(pane)
     await until('the keyboard is back in the search', async () => (await page.evaluate(id => window.__tether.empty(id), emptyId))?.focused === true)
     await until('the first agent is the highlight', async () => (await highlighted()) === talk(sara.id))
-    await shot('8c-teclado-agentes')
+    await shot('8c-teclado-agentes', row(talk(AGENTS[1]!.id), pane))
     await page.keyboard.press('Enter')
     const conversation = await talking(sara, [...before, emptyId])
     await sameProcesses('at the end')
-    await shot('8d-teclado-conversa')
+    await shot('8d-teclado-conversa', conversationOf(conversation))
 
     // ---- the list in a narrow pane ----
     await page.evaluate(id => { window.__tether.activate(id) }, conversation)
@@ -274,8 +324,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     }
     assert.ok(width <= 420, `narrow enough: ${width}px`)
     await agentsShown(last)
-    await last.locator('.ch-acct-foot').scrollIntoViewIfNeeded()
-    await shot('9-lista-estreita')
+    await shot('9-lista-estreita', row(talk(AGENTS[1]!.id), last))
     const over = await last.locator('.ch-list').evaluate(e => { const l = e as unknown as { scrollWidth: number; clientWidth: number }; return l.scrollWidth - l.clientWidth })
     assert.ok(over <= 1, `nothing leaves the narrow list by the side (${over}px)`)
   } catch (e) {
@@ -283,6 +332,8 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     try { console.error(`--- tetherd.log\n${readFileSync(join(home, 'tetherd.log'), 'utf8').slice(-2500)}`) } catch { /* no log */ }
     throw e
   } finally {
+    // Raced: an app that no longer answers must not keep the clean-up waiting.
+    if (app) await Promise.race([app.evaluate(() => { clearInterval((globalThis as { __frames?: ReturnType<typeof setInterval> }).__frames) }).catch(() => {}), sleep(2000)])
     if (app) await killElectron(app, root).catch(() => {})
     // A sign-in left waiting (the test failed there) ends by itself once its file exists.
     for (const g of gone) writeFileSync(g, '')
