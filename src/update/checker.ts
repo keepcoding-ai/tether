@@ -173,6 +173,7 @@ export class UpdateChecker {
     const result: UpdateResult = { kind: assessment.kind, version: assessment.version }
     if (assessment.notes) result.notes = assessment.notes
     if (manifest.minVersion !== undefined) result.minVersion = manifest.minVersion
+    if (manifest.assets) result.assets = manifest.assets
     return this.record({ ...state, lastSequence: assessment.sequence, result })
   }
 
@@ -216,8 +217,12 @@ export class UpdateChecker {
 
   private async record(state: UpdateState): Promise<UpdateState> {
     try {
-      // `staging` belongs to stage.ts: what is on disk at the time of writing stays.
-      return await updateUpdateState(this.path, before => before?.staging ? { ...state, staging: before.staging } : state)
+      // `staging` belongs to stage.ts and `apply` to apply.ts: what is on disk at the time of writing stays.
+      return await updateUpdateState(this.path, before => ({
+        ...state,
+        ...(before?.staging ? { staging: before.staging } : {}),
+        ...(before?.apply ? { apply: before.apply } : {}),
+      }))
     } catch (e) {
       this.deps.log?.(`atualizações: o estado não foi gravado: ${(e as Error).message}`)
       return state

@@ -23,7 +23,7 @@ import { SETTINGS_TITLE } from '../../app/shared/settings-screen.ts'
 import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
 import { filterSections, isConfigured, parseQuery, sectionsOf, settingTitle, withModifiedTag, type PageSection, type SettingMatch } from './rules.ts'
 import { SettingsWork, standsFor, type Field } from './work.ts'
-import { statusLines, type UpdateView } from '../../app/shared/update-notice.ts'
+import { panelActions, statusLines, type UpdateView } from '../../app/shared/update-notice.ts'
 
 export interface SettingsHost {
   all(): Promise<SettingsList>
@@ -34,7 +34,7 @@ export interface SettingsHost {
   /** A section's action runs a command of the app ("Tema do tether…"). */
   runCommand(id: string): void
   /** Settings › Atualizações: what the last check found, "Procurar agora" and the news of a later check. */
-  update?: { status(): Promise<UpdateView>; check(): Promise<UpdateView>; onDidChange(listener: (view: UpdateView) => void): () => void }
+  update?: { status(): Promise<UpdateView>; check(): Promise<UpdateView>; onDidChange(listener: (view: UpdateView) => void): () => void; run(action: string): void }
 }
 
 /** Things a section does besides its settings: the core's dialogs that edit what the page does not edit as a value. */
@@ -105,6 +105,7 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
   private structure = ''
   private loading: Promise<void> | undefined
   private updateLines: HTMLElement | undefined
+  private updateButtons: HTMLElement | undefined
 
   constructor(host: SettingsHost) {
     this.host = host
@@ -267,7 +268,9 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
   /** The lines over "Procurar agora": version, last check and last error (app/shared/update-notice.ts). */
   private wireUpdate(el: HTMLElement, button: HTMLButtonElement): void {
     const lines = document.createElement('dl'); lines.className = 'st-update'
-    el.prepend(lines)
+    const buttons = document.createElement('div'); buttons.className = 'st-update-actions'
+    el.prepend(lines, buttons)
+    this.updateButtons = buttons
     this.updateLines = lines
     button.addEventListener('click', () => {
       button.disabled = true
@@ -277,6 +280,11 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
   }
 
   private paintUpdate(view: UpdateView): void {
+    this.updateButtons?.replaceChildren(...panelActions(view).map(a => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'st-btn'; b.textContent = a.label; b.dataset.update = a.id
+      b.addEventListener('click', () => this.host.update?.run(a.id))
+      return b
+    }))
     this.updateLines?.replaceChildren(...statusLines(view).flatMap(([label, value]) => [
       Object.assign(document.createElement('dt'), { textContent: label }),
       Object.assign(document.createElement('dd'), { textContent: value }),

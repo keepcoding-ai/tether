@@ -332,6 +332,14 @@ export interface TetherApi {
   /** True the first time a notice's key is asked for, across restarts. */
   updateClaim(key: string): Promise<boolean>
   onUpdate(listener: (view: UpdateView) => void): () => void
+  /** The person's click only (app/main/update-apply.ts); resolves when the apply or the rollback ends. */
+  updateApply(mode: 'now' | 'when-idle', rollback: boolean): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  updateCancel(): Promise<boolean>
+  /** A card that does not come back was closed. */
+  updateClose(key: string): Promise<void>
+  /** `tether update apply|rollback` asked for the card: the one waiting at start, then each as it comes. */
+  updateAskPending(): Promise<'apply' | 'rollback' | undefined>
+  onUpdateAsk(listener: (ask: 'apply' | 'rollback') => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */

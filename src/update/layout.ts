@@ -13,7 +13,7 @@
 // opens, staging/ for what is not yet a version, staging/trash/ for what was set aside, health/<v>.json the app's proof that it
 // came up (health.ts), update.lock. current.json changes only by temp file + rename, and nothing here removes a version folder.
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
 import { isVersion } from './manifest.ts'
 
@@ -58,6 +58,11 @@ export const stagingDir = (root: string): string => join(root, 'staging')
 export const trashDir = (root: string): string => join(stagingDir(root), 'trash')
 export const partPath = (root: string, version: string): string => join(stagingDir(root), `${checked(version)}.part`)
 export const unpackDir = (root: string, version: string): string => join(stagingDir(root), `${checked(version)}.tmp`)
+
+const pathKey = (path: string): string => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+export const samePath = (a: string, b: string): boolean => pathKey(a) === pathKey(b)
+/** Whether `path` is under `folder`. */
+export const isInside = (folder: string, path: string): boolean => pathKey(path).startsWith(pathKey(folder) + sep)
 
 export async function isDir(path: string): Promise<boolean> {
   try { return (await stat(path)).isDirectory() } catch (e) {

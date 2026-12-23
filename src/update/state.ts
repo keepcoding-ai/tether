@@ -1,9 +1,10 @@
-// What the last check of the update channel found, and how far staging got: <TETHER_HOME>/update/state.json. Written by the
-// checker (checker.ts) and by staging (stage.ts), each keeping the other's fields; `tether update status` and `tether doctor`
+// What the last check of the update channel found, and how far staging and apply got: <TETHER_HOME>/update/state.json. Written
+// by the checker (checker.ts), by staging (stage.ts) and by apply (apply.ts), each keeping the others' fields; `tether update status` and `tether doctor`
 // only read it. Fields are only added: the previous version must read what this one writes.
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { errorCode, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
+import type { Asset } from './manifest.ts'
 
 export type UpdateResultKind = 'unknown' | 'none' | 'available' | 'required' | 'blocked-current'
 export type UpdateErrorCode = 'network' | 'http' | 'timeout' | 'signature' | 'format' | 'rollback-refused'
@@ -15,6 +16,8 @@ export interface UpdateResult {
   version?: string
   notes?: string[]
   minVersion?: string
+  /** The files of `version` the signed manifest lists: apply (apply.ts) picks its zip here. */
+  assets?: Asset[]
 }
 
 export interface UpdateError {
@@ -28,6 +31,28 @@ export interface UpdateError {
 export interface UpdateStaging {
   version: string
   step: 'downloading' | 'unpacking' | 'verifying' | 'ready' | 'failed'
+  at: string
+  /** With `failed`. */
+  error?: { code: string; message: string }
+}
+
+/** `when-idle` ("quando pararem"): wait until no agent works. `now`: "Atualizar agora". */
+export type ApplyMode = 'when-idle' | 'now'
+
+/** How far the apply the person asked for went (apply.ts): what a next start resumes. */
+export interface UpdateApply {
+  /** The versioned install (layout.ts) it applies to. */
+  root: string
+  from: string
+  version: string
+  /** Absent in a rollback: its version is already on disk. */
+  asset?: Asset
+  /** The person asked to go back to the previous version. Absent: an update. */
+  kind?: 'rollback'
+  /** With `waiting`: the names of who is holding it. */
+  waiting?: string[]
+  mode: ApplyMode
+  step: 'staging' | 'waiting' | 'handoff' | 'switching' | 'relaunching' | 'done' | 'failed' | 'cancelled'
   at: string
   /** With `failed`. */
   error?: { code: string; message: string }
@@ -47,6 +72,7 @@ export interface UpdateState {
   /** No check is made, and why. */
   disabled?: UpdateDisabled
   staging?: UpdateStaging
+  apply?: UpdateApply
 }
 
 export function updateStatePath(home: string): string {

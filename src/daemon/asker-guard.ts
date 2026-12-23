@@ -41,7 +41,7 @@ export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
   'start': 'pane-open-close', 'stop': 'pane-open-close', 'forget': 'pane-open-close', 'restart': 'pane-open-close', 'set-want': 'pane-open-close',
   'set-profile': (msg) => (msg.restart ? 'pane-open-close' : 'pane'),
 
-  'shutdown': 'person', 'debug-block': 'person',
+  'shutdown': 'person', 'debug-block': 'person', 'handoff': 'person',
   'probe': 'person',
   'pause-start': 'person', 'pause-remove': 'person', 'pause-cancel': 'person', 'pause-resume': 'person', 'pause-more-answer': 'person',
   'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'agent-opened': 'person',

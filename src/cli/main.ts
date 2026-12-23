@@ -124,6 +124,7 @@ export const USAGE = `uso: tether <comando> [opções]
                                       terminal, TETHER_SLOT_ID)
   usage [--json] [--fresh]            uso de LLM do plano do Claude Code (limites e renovação)
   update status [--json]              versão atual, a disponível no canal e a última checagem
+  update apply|rollback               pede ao app para atualizar ou voltar; só o seu clique no cartão aplica
   doctor                              confere o ambiente
   trace <id> [--json|--replay]        a linha do tempo de uma chamada do tether-bridge ou do
                                       tether-browser, pelo id que o erro mostra ("(call <id>…)")
