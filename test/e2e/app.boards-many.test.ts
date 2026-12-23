@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, stageNow, writeSettings } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -51,7 +51,6 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
   try {
     let page: Page, errs: string[]
     ;({ app: own.app, page, errors: errs } = await launch(home, pipe))
-    const booted = errs.length
     const app = own.app!
     await own.claimDaemon(page)
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardStats === 'function')
@@ -391,7 +390,7 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
 
     // ---- 9. the moment of no issue moved by anything but the close and its undo ----
     for (let n = 1; n <= 8; n++) assert.equal(await stageNow(page, id(n)), stages0.get(n), `issue ${n} is where its own rule has it`)
-    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
+    assert.deepEqual(errs, [], 'no error in the console')
   } finally {
     await own.stop()
     if (existsSync(home)) await removeHome(home).catch(() => {})

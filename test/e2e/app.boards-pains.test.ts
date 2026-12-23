@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner,seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
 import { COUNTER_SCRIPT, counted, mark } from './boards-perf-kit.ts'
 
 declare const window: any
@@ -68,7 +68,6 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardStats === 'function')
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setContentSize(1366, 900) })
     await sleep(500)
-    const booted = errs.length // the boot here is the first one and the reload
 
     // ---- the set-up the person already has: two agents, a second desk, an issue on a desk ----
     const mk = (name: string): Promise<string> => page.evaluate(async ([n, cwd]) => (await window.tether.request({ t: 'create', kind: 'claude', cwd, name: n, start: false })).slot.slotId as string, [name, home] as const)
@@ -524,7 +523,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     console.log(`what stays changed: ${JSON.stringify(left)} (approved: ${approvedLater}, returned: ${returnedLater})`)
     assert.deepEqual(left, ['2.items', '4.items', '4.stage'], 'only the approval of 2 and the return of 4 (sent after their 5 s, which the issue cannot undo) remain')
     assert.deepEqual(Object.keys(end).filter(n => end[n].stage !== start[n].stage), ['4'], 'the one stage that moved is the issue the person gave back')
-    assert.deepEqual(pastBoot(errs, booted), [], 'no error in the console')
+    assert.deepEqual(errs, [], 'no error in the console')
     console.log(`boards pains: ${Math.round((Date.now() - t0) / 1000)} s, ${gb} GB free at the start`)
   } catch (e) {
     console.error(`FAILED: ${(e as Error).stack}`)
