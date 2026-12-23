@@ -46,7 +46,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-part { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .is-part svg.ph { width: 14px; height: 14px; }
 .is-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-mr { flex: none; }
 .is-part .aid-view, .is-pb .aid-view, .is-prt .aid-view { flex: none; gap: 8px; color: var(--fg); font-weight: 500; white-space: nowrap; }
+/* A closed issue: "Encerrada por" is whole and the agent's name takes the ellipsis. */
+.is-closed > .is-tx { flex: none; }
+.is-part.is-closed > .aid-view { flex: 0 1 auto; min-width: 0; }
+.is-closed > .is-wide { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-you.aid-view > svg.ph { flex: none; width: 16px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-3); color: var(--fg); }
 .is-pane .is-wy { flex: none; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: var(--is-alert-text); font-weight: 600; cursor: pointer; }
 .is-wy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); flex: none; }

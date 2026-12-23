@@ -763,3 +763,13 @@ describe('the plan on a narrow tab', () => {
     assert.doesNotMatch(css, /max-width: 320px/)
   })
 })
+
+describe('the header in a narrow tab (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('the "+N" does not shrink; on a closed issue the words are whole and the name gives way', () => {
+    assert.match(css, /^\.is-mr \{ flex: none; \}/m)
+    assert.match(css, /^\.is-closed > \.is-tx \{ flex: none; \}/m)
+    assert.match(css, /^\.is-part\.is-closed > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
+  })
+})

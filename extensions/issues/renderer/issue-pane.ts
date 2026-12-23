@@ -1545,8 +1545,9 @@ export class IssuePane {
         e.title = p.title
         if (p.whoId) { const c = this.chip(p.whoId, p.who); c.classList.add('is-tight'); e.append(c) }
         const tx = make('span', 'is-tx')
-        tx.append(make('span', 'is-wide', 'faz: '), p.text, ...(p.more > 0 ? [make('span', 'is-dim', ` +${p.more}`)] : []))
-        e.append(tx)
+        tx.append(make('span', 'is-wide', 'faz: '), p.text)
+        // Beside the text, not in it: the ellipsis never takes the "+N".
+        e.append(tx, ...(p.more > 0 ? [make('span', 'is-dim is-mr', `+${p.more}`)] : []))
         return e
       }
       case 'checking': {

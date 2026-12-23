@@ -26,8 +26,10 @@ describe('the line "com você"', () => {
     assert.equal(one(b, '.is-wide').textContent, 'com você: 2 perguntas, 1 entrega')
     assert.equal(one(b, '.is-short').textContent, 'com você: 3')
     assert.match(b.title, /^Com você: 2 perguntas, 1 entrega\. Clique: ir até lá$/)
-    assert.equal(one(line(r), '.is-tx').textContent, 'faz: a +1')
-    assert.equal(one(one(line(r), '.is-tx'), '.is-dim').textContent, ' +1')
+    assert.equal(one(line(r), '.is-tx').textContent, 'faz: a')
+    // The "+N" is beside the cut text, so the ellipsis never takes it.
+    assert.equal(one(one(line(r), '.is-doing'), '.is-mr').textContent, '+1')
+    assert.equal(one(line(r), '.is-mr').parent, one(line(r), '.is-doing'))
   })
 
   test('the press goes to the first question, even in a folded section', async () => {
