@@ -912,6 +912,16 @@ describe('the header in a narrow tab (issues.css)', () => {
 })
 
 
+describe('the text of a block and of the description (description.ts)', () => {
+  // The reader's frame pulls Monaco, so its sheet is proved from the source.
+  const src = readFileSync(new URL('../../extensions/issues/renderer/description.ts', import.meta.url), 'utf8')
+
+  test('it is read in the drawing\'s size, table cells included', () => {
+    assert.match(src, /body\{font-size:13px;line-height:1\.65;/)
+    assert.match(src, /table\{font-size:\.95em;line-height:1\.45\}th,td\{padding:5px 10px\}/)
+  })
+})
+
 describe('the caret beside the balloon (issues.css)', () => {
   const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
 
