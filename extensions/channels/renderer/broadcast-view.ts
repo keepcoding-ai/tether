@@ -11,7 +11,7 @@ import type { TargetState } from '../rules.ts'
 export type BroadcastKind = 'question' | 'quick' | 'poll'
 export type BroadcastMode = 'closed' | 'open'
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
   e.className = className
   if (text !== undefined) e.textContent = text
@@ -46,17 +46,12 @@ export interface TargetRowState {
   mode: BroadcastMode
   /** The poll form is open (the type says Enquete). */
   pollOpen: boolean
-  /** The row "+ mesas" opens is open, with these desks. */
-  adding: boolean
-  desks: ReadonlyArray<{ id: string; name: string }>
 }
 
 export interface TargetRowActs {
-  /** Opens the box, on a pack when given. */
-  box(pack?: Pack): void
+  /** Opens the box "Quem recebe": on a pack, on the desks, or on the list of who receives. */
+  box(at?: Pack | 'desks'): void
   toggle(pack: Pack): void
-  /** Opens or closes the row of the desks. */
-  addDesks(): void
   /** The gesture of a warning line. */
   warned(act: NonNullable<PackWarning['action']>['act']): void
   giveBack(): void
@@ -65,7 +60,7 @@ export interface TargetRowActs {
   mode(m: BroadcastMode): void
 }
 
-/** A control of the target row with a stable name (`data-act`), by which the keyboard finds it again after the row is redrawn. */
+/** A control with a stable name (`data-act`), by which the keyboard finds it again after its piece is redrawn. */
 function actButton(act: string, className: string, text: string | undefined, run: () => void): HTMLButtonElement {
   const b = button(className, text)
   b.dataset.act = act
@@ -73,23 +68,16 @@ function actButton(act: string, className: string, text: string | undefined, run
   return b
 }
 
-/** What a redraw of the row must not lose: the control with the keyboard (its `data-act`) and how far the desks are scrolled. */
-export interface TargetPlace { act?: string; scroll: number }
-
-export function targetPlace(row: Element | null): TargetPlace {
+/** The control of `root` with the keyboard, by its stable name: what a redraw of `root` must not lose. */
+export function focusedAct(root: Element | null): string | undefined {
   const at = document.activeElement
-  const act = at instanceof HTMLElement && row?.contains(at) ? at.dataset.act : undefined
-  return { ...(act !== undefined ? { act } : {}), scroll: row?.querySelector('.bc-seal-row')?.scrollTop ?? 0 }
+  return at instanceof HTMLElement && root?.contains(at) ? at.dataset.act : undefined
 }
 
-/** Puts it back in the new row; a control that is gone gives the keyboard to the total. */
-export function restoreTargetPlace(row: HTMLElement, place: TargetPlace): void {
-  if (place.act !== undefined) {
-    const all = [...row.querySelectorAll<HTMLElement>('[data-act]')]
-    ;(all.find(b => b.dataset.act === place.act) ?? all.find(b => b.dataset.act === 'sum'))?.focus({ preventScroll: true })
-  }
-  const desks = row.querySelector('.bc-seal-row')
-  if (desks) desks.scrollTop = place.scroll
+/** Gives the keyboard to that control in the new `root`; when it is gone, to `orElse`, or to the first control there is. */
+export function focusAct(root: HTMLElement, act: string, orElse?: string): void {
+  const all = [...root.querySelectorAll<HTMLElement>('[data-act]')]
+  ;(all.find(b => b.dataset.act === act) ?? all.find(b => b.dataset.act === orElse) ?? all[0])?.focus({ preventScroll: true })
 }
 
 /** A chip with its way out: the label opens the box, the x takes it off. */
@@ -104,21 +92,6 @@ function chipEl(o: { key: string; label: string; className?: string; off: string
   x.append(glyph('x'))
   chip.append(b, x)
   return chip
-}
-
-/** The row "+ mesas" opens: a toggle per desk with how many of it receive; none pressed, every desk is in. */
-function deskRowEl(s: TargetRowState, toggle: TargetRowActs['toggle']): HTMLElement {
-  const row = el('div', 'bc-seal-row')
-  row.append(el('span', 'bc-lb', PACK_TEXT.box.desks(s.packs.desks.length)))
-  for (const d of s.desks) {
-    const pack: Pack = { kind: 'desk', id: d.id, name: d.name }
-    const b = actButton(packKey(pack), 'bc-fchip', undefined, () => toggle(pack))
-    b.setAttribute('aria-pressed', String(packOn(s.packs, pack)))
-    const c = s.reach?.desks.get(d.id)
-    b.append(`${d.name} `, el('b', '', c ? `${c.n} de ${c.of}` : '…'))
-    row.append(b)
-  }
-  return row
 }
 
 /** The lines under the packs: nobody receives, the hibernated that will be woken, the ones left out; each with its gesture. */
@@ -160,17 +133,17 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   const minus = s.reach?.minus.length ?? 0, plus = s.reach?.plus.length ?? 0
   if (minus) row.append(chipEl({ key: 'minus', label: PACK_TEXT.minus(minus), className: 'ex', off: PACK_TEXT.giveBack(minus) }, () => on.box(), () => on.giveBack()))
   if (plus) row.append(chipEl({ key: 'plus', label: PACK_TEXT.plus(plus), className: 'ex', off: PACK_TEXT.dropPlus }, () => on.box(), () => on.dropPlus()))
-  const add = actButton('desks', 'bc-add', undefined, () => on.addDesks())
+  const add = actButton('desks', 'bc-add', undefined, () => on.box('desks'))
   add.title = PACK_TEXT.addDesksTitle
-  add.setAttribute('aria-expanded', String(s.adding))
+  add.setAttribute('aria-haspopup', 'dialog')
   add.append(glyph('plus'), PACK_TEXT.addDesks)
   row.append(add)
   const n = s.reach?.ids.length
   const sum = actButton('sum', `bc-sum${n === 0 ? ' none' : ''}`, PACK_TEXT.sum(n), () => on.box())
   sum.title = PACK_TEXT.sumTitle
+  sum.setAttribute('aria-haspopup', 'dialog')
   row.append(sum)
   root.append(row)
-  if (s.adding) root.append(deskRowEl(s, on.toggle))
   if (s.reach) root.append(...warningEls(s.reach, on.warned))
 
   const kinds = el('div', 'bc-kinds')
@@ -220,6 +193,8 @@ export interface OwnerExtras {
   marked(g: RoundGroup): boolean
   /** The agents of a group whose names are open; undefined while closed. */
   names(g: RoundGroup): readonly GroupName[] | undefined
+  /** Everyone the message was for, while "para N agentes" is open. */
+  target: readonly GroupName[] | undefined
   /** How many have not replied, and whether they are known already (the round's targets were read). */
   missing: number
   canChase: boolean
@@ -228,7 +203,7 @@ export interface OwnerExtras {
 }
 
 export interface OwnerActs {
-  /** Opens the box with the message's target. */
+  /** Opens the box on this message's groups. */
   box(): void
   mark(g: RoundGroup): void
   /** Opens or closes a group's names. */
@@ -244,11 +219,10 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
   root.dataset.seq = String(o.seq)
   const head = el('div', 'bc-row')
   const seals = el('span', 'bc-seals')
-  for (const t of o.seals) {
+  for (const [i, t] of o.seals.entries()) {
     const chip = el('span', 'bc-seal')
-    const b = button('bc-seal-b', t)
+    const b = actButton(`seal:${i}`, 'bc-seal-b', t, () => on.box())
     b.title = BROADCAST_TEXT.sealTitle
-    b.addEventListener('click', () => on.box())
     chip.append(b)
     seals.append(chip)
   }
@@ -262,11 +236,12 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
   nm.append(big, el('span', 'bc-lbl', BROADCAST_TEXT.replied), el('span', 'bc-brk', o.view.breakdown))
   const read = el('div', 'bc-nm bc-read')
   read.append(el('span', 'bc-lbl', BROADCAST_TEXT.read(o.view.read, o.view.m)), el('span', 'bc-brk', BROADCAST_TEXT.readHint))
-  root.append(head, groupsEl(o, on))
+  root.append(head)
+  if (o.target) root.append(namesEl(BROADCAST_TEXT.targetNames, o.target))
+  root.append(groupsEl(o, on))
   if (o.missing > 0) {
-    const chase = button('ch-btn bc-chase', PACK_TEXT.chase(o.missing))
+    const chase = actButton('chase', 'ch-btn bc-chase', PACK_TEXT.chase(o.missing), () => on.chase())
     chase.disabled = !o.canChase
-    chase.addEventListener('click', () => on.chase())
     root.append(chase)
   }
   root.append(nm, read)
@@ -292,15 +267,28 @@ export function ownerExtrasEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
     const bar = el('div', 'bc-closed')
     if (o.round === 'open') {
       bar.append(glyph('bc-clock'), BROADCAST_TEXT.open, el('span', 'bc-sp'))
-      const close = button('ch-btn bc-close', BROADCAST_TEXT.closeRound)
-      close.addEventListener('click', () => on.close())
-      bar.append(close)
+      bar.append(actButton('close', 'ch-btn bc-close', BROADCAST_TEXT.closeRound, () => on.close()))
     } else {
       bar.append(glyph('bc-check'), [BROADCAST_TEXT.closed, ...(o.mode === 'open' && o.kind !== 'poll' ? [BROADCAST_TEXT.closedOpenMode] : [])].join(' · '))
     }
     root.append(bar)
   }
   return root
+}
+
+/** A list of agents by name, each with its state and desk: to read only. */
+function namesEl(label: string, names: readonly GroupName[]): HTMLElement {
+  const list = el('ul', 'bc-names')
+  list.setAttribute('aria-label', label)
+  if (names.length === 0) list.append(el('li', '', BROADCAST_TEXT.groupEmpty))
+  for (const a of names) {
+    const li = el('li', '')
+    if (a.state) { li.dataset.st = a.state; li.title = STATE_ONE[a.state] }
+    const where = [...(a.desk ? [a.desk] : []), ...(a.state === 'asleep' ? [BROADCAST_TEXT.groupAsleep] : [])].join(', ')
+    li.append(el('span', 'bc-wdot'), a.name, ...(where ? [el('small', '', where)] : []))
+    list.append(li)
+  }
+  return list
 }
 
 /** The groups of the message (receberam, the options, responderam, faltam): the box marks it as a pack, the count opens its names. */
@@ -312,38 +300,28 @@ function groupsEl(o: OwnerExtras, on: OwnerActs): HTMLElement {
     const line = el('div', `bc-tl${marked ? ' on' : ''}${g.what === 'notReplied' ? ' nr' : ''}`)
     line.dataset.what = g.what
     if (g.n !== undefined) line.dataset.n = String(g.n)
-    const pick = button('bc-tl-pick')
+    const key = packKey({ kind: 'round', round: g })
+    const pick = actButton(`mark:${key}`, 'bc-tl-pick', undefined, () => on.mark(g))
     pick.setAttribute('role', 'checkbox')
     pick.setAttribute('aria-checked', String(marked))
     const cb = el('span', 'bc-cb')
     if (marked) cb.append(glyph('bc-check'))
-    pick.append(cb, el('span', 'bc-tl-lab', g.label))
-    pick.addEventListener('click', () => on.mark(g))
+    const lab = el('span', 'bc-tl-lab', g.label)
+    lab.title = g.label
+    pick.append(cb, lab)
     const bar = el('span', 'bc-tl-bar')
     const fill = el('i', '')
     fill.style.width = `${g.count !== undefined ? (g.count / most) * 100 : 0}%`
     bar.append(fill)
     const names = o.names(g)
     const count = g.count !== undefined ? String(g.count) : '…'
-    const n = button('bc-tl-n', count)
+    const n = actButton(`names:${key}`, 'bc-tl-n', count, () => on.names(g))
     n.setAttribute('aria-expanded', String(names !== undefined))
     n.setAttribute('aria-label', BROADCAST_TEXT.groupNames(g.label, count))
     n.append(glyph('caret-down'))
-    n.addEventListener('click', () => on.names(g))
     line.append(pick, bar, n)
     root.append(line)
-    if (!names) continue
-    const list = el('ul', 'bc-names')
-    list.setAttribute('aria-label', g.label)
-    if (names.length === 0) list.append(el('li', '', BROADCAST_TEXT.groupEmpty))
-    for (const a of names) {
-      const li = el('li', '')
-      if (a.state) { li.dataset.st = a.state; li.title = STATE_ONE[a.state] }
-      const where = [...(a.desk ? [a.desk] : []), ...(a.state === 'asleep' ? [BROADCAST_TEXT.groupAsleep] : [])].join(', ')
-      li.append(el('span', 'bc-wdot'), a.name, ...(where ? [el('small', '', where)] : []))
-      list.append(li)
-    }
-    root.append(list)
+    if (names) root.append(namesEl(g.label, names))
   }
   return root
 }
@@ -383,9 +361,8 @@ export function quickListEl(p: QuickListParts): HTMLElement {
       ans.append(el('span', 'bc-ans-t', r.reply.line))
       if (r.reply.more) {
         const open = p.isOpen(r.id)
-        const more = button('bc-more', open ? BROADCAST_TEXT.less : BROADCAST_TEXT.more)
+        const more = actButton(`more:${r.id}`, 'bc-more', open ? BROADCAST_TEXT.less : BROADCAST_TEXT.more, () => p.toggle(r.id))
         more.setAttribute('aria-expanded', String(open))
-        more.addEventListener('click', () => p.toggle(r.id))
         ans.append(more)
       }
     }

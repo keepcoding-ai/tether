@@ -108,6 +108,9 @@ describe('issues, boards and efforts from afar: projectors', () => {
     assert.equal(JSON.stringify(e).includes(LOGIN), false)
     assert.equal(JSON.stringify(e).includes('repo'), false, 'no repositories')
     assert.equal(e.effort.openDecisions, 1)
+    const done = { id: 'e1', title: 'feita', status: 'done', labels: [], updated: ISO, closedAt: ISO }
+    assert.equal(json(resultBody('efforts.list', { answer: { efforts: [done] } })).efforts[0].closedAt, ISO)
+    assert.equal(json(resultBody('efforts.read', { answer: { effort: done } })).effort.closedAt, ISO)
     assert.deepEqual(e.decisions[0], { id: 'd1', question: 'cor?', rev: 0, options: ['azul', 'verde'], askedByName: 'knot', askedAt: ISO })
     assert.deepEqual(e.attachments, [{ name: 'a.txt', size: 3, at: ISO }])
     assert.deepEqual(e.checklist.agent, [{ id: 'c1', text: 'passo', state: 'done' }])

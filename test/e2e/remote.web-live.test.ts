@@ -377,7 +377,7 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
     const [old] = (await devices()).filter((x) => x.state !== 'revoked')
     await ext(app, 'device.revoke', { device: old!.id })
     await view('pair')
-    assert.match(await text('#app'), /desconectado na máquina/)
+    assert.match(await text('#app'), /desconectado no computador/)
     await pairHere()
     await page.waitForSelector('[data-panel="guard"] #guard-protect', { timeout: 10_000 })
     await page.click('#guard-protect')

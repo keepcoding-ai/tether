@@ -203,6 +203,14 @@ export async function rereadPages<T>(page: NonNullable<PickSpec<T>['page']>, q: 
   return { items, ...(next !== undefined ? { next } : {}) }
 }
 
+/**
+ * The core's box for a value the person types (a setting of the palette): the digits are text, never the number of a row, and
+ * with something typed only the row `create` makes is left, so Enter can only answer with what was typed.
+ */
+export interface TypedPickSpec<T> extends PickSpec<T> {
+  typed?: true
+}
+
 export interface PickRow<T> {
   item: PickItem<T>
   /** The row on top, apart from the rest. */

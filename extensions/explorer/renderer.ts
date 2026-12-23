@@ -70,7 +70,5 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('explorer.collapse-all', () => { ui.pads.open(PAD); view?.collapseAll() }),
     ...(['new-file', 'new-folder', 'rename', 'delete', 'copy-path', 'copy-relative-path', 'new-pane'] as const).map((op: FileOp) =>
       ui.commands.registerCommand(`explorer.${op}`, () => { ui.pads.open(PAD); view?.run(op) })),
-    ui.commands.registerCommand('explorer.follow', () => toggle('follow')),
-    ui.commands.registerCommand('explorer.auto-reveal', () => toggle('autoReveal')),
   ]
 }

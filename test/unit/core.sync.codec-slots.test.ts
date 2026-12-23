@@ -89,3 +89,14 @@ test('the received map is not mutated', () => {
   assert.deepEqual(map, { work: 'C:\\work' })
   assert.ok(Object.keys(r.map).length === 2)
 })
+
+test('labels travel, reach existing slots, clear with [] and stay when the folder has none', () => {
+  const ex = exportSlots([meta('a', { labels: ['l-1'] }), meta('b', { labels: [] }), meta('c'), meta('d', { labels: ['l-2'] })], new Set(['a', 'b', 'c', 'd']), { work: 'C:\\work' }, WIN)
+  assert.deepEqual((ex.entities.slots!.a as { labels: unknown }).labels, ['l-1'])
+  assert.ok(!('labels' in (ex.entities.slots!.c as object)))
+  const fresh = importSlots(ex.entities, [], { work: '/srv/w' }, POSIX)
+  assert.deepEqual(fresh.create.map((m) => m.labels), [['l-1'], [], undefined, ['l-2']])
+  const local = [meta('a'), meta('b', { labels: ['old'] }), meta('c', { labels: ['mine'] }), meta('d', { labels: ['l-2'] })]
+  const im = importSlots(ex.entities, local, { work: '/srv/w' }, POSIX)
+  assert.deepEqual(im.labels, [{ slotId: 'a', labels: ['l-1'] }, { slotId: 'b', labels: [] }])
+})

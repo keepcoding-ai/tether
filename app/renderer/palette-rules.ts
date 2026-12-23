@@ -45,6 +45,7 @@ export function rankCommands(commands: readonly Command[], query: string, recent
   const recent: RankedCommand[] = []
   const other: RankedCommand[] = []
   for (const command of commands) {
+    if (command.hideFromPalette) continue
     let title: Range[] = [], group: Range[] = []
     if (q !== '') {
       const direct = wordFilter(q, command.title)

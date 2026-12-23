@@ -117,7 +117,7 @@ async function focusPane(page: Page, id: string): Promise<void> {
   await page.waitForFunction(id => window.__tether.activeId() === id, id)
 }
 
-/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the palette's "Tema: Claro/Escuro". */
+/** Changes the theme the way the person does: the toolbar icon while it is on the bar; once the bar folds it into the ☰ menu (d58dbe54), ☰ → "Tema…" → the theme setting's value box. */
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   // The toolbar re-plans on animation frames after a resize: let three of them pass, then read where the icon is.
   await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
@@ -129,7 +129,7 @@ async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
     await page.click('#btn-menu')
     await page.click('#app-menu > li.sub[data-submenu="tools"]') // "Ferramentas" holds "Tema…"
     await page.click('#app-menu li[data-command="theme.pick"]')
-    await page.click(`#palette-list .pal-item[data-command="theme.${scheme}"]`)
+    await page.click(`.picker .pk-item:has(.pk-label:text-is("${scheme === 'dark' ? 'Escuro' : 'Claro'}"))`)
   }
   await page.waitForFunction(s => (document.documentElement as { dataset: Record<string, string> }).dataset.theme === s, scheme)
   await page.mouse.move(400, 300) // inside a card, away from its edges: no "+" in the screenshot
@@ -527,9 +527,9 @@ test('app chrome: tokens, cards, toolbar and desk capsule (phase 4, slices 1 to 
     await page.keyboard.press('Escape')
     await page.waitForSelector('#desk-colors', { state: 'detached' })
 
-    // The desk line: off through its command, saved in settings.json, still off after a relaunch.
+    // The desk line: off through its setting, saved in settings.json, still off after a relaunch.
     await assertDeskLine(page)
-    await page.evaluate(() => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand('ui.desk-line'))
+    await page.evaluate(v => (globalThis as unknown as { tether: { settingsSet(key: string, value: unknown): Promise<unknown> } }).tether.settingsSet('ui.deskLine', v), false)
     await page.waitForFunction(() => !window.__tether.deskLine())
     assert.equal(await page.locator('#dock').evaluate(el => window.getComputedStyle(el, '::before').content), 'none', 'the line is gone')
     assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).ui?.deskLine, false, 'settings.json ui.deskLine')
@@ -538,7 +538,7 @@ test('app chrome: tokens, cards, toolbar and desk capsule (phase 4, slices 1 to 
     ;({ app, page } = await launch(home))
     await page.waitForFunction(() => window.__tether.desks().length > 1)
     assert.equal(await page.evaluate(() => window.__tether.deskLine()), false, 'still off after relaunch')
-    await page.evaluate(() => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand('ui.desk-line'))
+    await page.evaluate(v => (globalThis as unknown as { tether: { settingsSet(key: string, value: unknown): Promise<unknown> } }).tether.settingsSet('ui.deskLine', v), true)
     await page.waitForFunction(() => window.__tether.deskLine())
     await assertDeskLine(page)
   } finally {

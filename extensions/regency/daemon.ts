@@ -407,6 +407,9 @@ export class ActBridge {
         if (a.to === a.deskId) refuseAct('same-desk', 'a guia já está nessa mesa')
         this.#handsOff(a.paneId)
         return
+      case 'panes.label':
+        this.#paneOf(map, a.deskId, a.paneId)
+        return
       case 'panes.close':
         this.#paneOf(map, a.deskId, a.paneId)
         this.#handsOff(a.paneId)

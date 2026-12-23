@@ -9,7 +9,7 @@ import { JOIN_GROUP, JOIN_MARK } from './texts.ts'
 import type { EmblemReader } from './view-model.ts'
 import type { PaneState } from '../../../app/shared/pane-state.ts'
 
-/** The chip of the pack "membros · N": on, the box lists the channel's members (in pages from the daemon); off, every agent. */
+/** The chip of the pack "membros · N": on, the box lists the channel's members (in pages from the daemon); off, the agents outside it. */
 export const MEMBERS_PACK = 'pack:members'
 const DESK_PREFIX = 'desk:'
 const STATE_PREFIX = 'state:'
@@ -111,7 +111,7 @@ export function boxGroupOf(a: BoxAgent, order: BoxOrder): { group: string; rank:
 }
 
 /**
- * A page of every agent (the box with the pack off): the same filters and order as the daemon's members, from the app's own list.
+ * A page of the agents given (the box with the pack off): the same filters and order as the daemon's members, from the app's own list.
  * The cursor is the place where the page starts.
  */
 export function agentsPage(agents: readonly BoxAgent[], q: PickPageQuery, limit = BOX_PAGE, order?: BoxOrder): { items: BoxAgent[]; next?: string } {
@@ -130,12 +130,17 @@ export function agentsPage(agents: readonly BoxAgent[], q: PickPageQuery, limit 
   return { items, ...(at + limit < sorted.length ? { next: String(at + limit) } : {}) }
 }
 
-/** An agent of the box with the pack off: its identity and state, and "no canal" for who is in already (the row starts marked). */
-export function agentBoxItem(a: BoxAgent, inside: boolean, emblemOf?: EmblemReader, order?: BoxOrder): PickItem<string> {
+/** The agents that can be called into the channel: those that are not in it. */
+export function outsideAgents<T extends { id: string }>(agents: readonly T[], members: ReadonlySet<string>): T[] {
+  return agents.filter(a => !members.has(a.id))
+}
+
+/** An agent of the box with the pack off: its identity and state. */
+export function agentBoxItem(a: BoxAgent, emblemOf?: EmblemReader, order?: BoxOrder): PickItem<string> {
   const emblem = emblemOf?.(a.id)
   if (order) {
     const marks = [
-      ...(a.removed ? [JOIN_MARK.removed] : []), ...(inside ? ['no canal'] : []), ...(a.noDesk && !a.ended ? [JOIN_MARK.noDesk] : []),
+      ...(a.removed ? [JOIN_MARK.removed] : []), ...(a.noDesk && !a.ended ? [JOIN_MARK.noDesk] : []),
       ...(a.ended ? [JOIN_MARK.stopped] : []), ...(a.deskAsleep ? [JOIN_MARK.asleep] : []),
     ]
     return {
@@ -146,7 +151,7 @@ export function agentBoxItem(a: BoxAgent, inside: boolean, emblemOf?: EmblemRead
   }
   return noDeskRow({
     value: a.id, label: `${a.name} · ${a.kind}`, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
-    ...(a.state && !a.ended ? { state: a.state } : {}), ...(inside ? { detail: 'no canal' } : a.ended ? { detail: 'parado' } : {}),
+    ...(a.state && !a.ended ? { state: a.state } : {}), ...(a.ended ? { detail: 'parado' } : {}),
     ...(emblem ? { emblem } : {}),
   }, a.noDesk === true)
 }

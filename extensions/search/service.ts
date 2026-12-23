@@ -3,6 +3,7 @@
 // the live one is dropped. Every failure (the worker that does not load, dies or errors) answers the live search with the
 // reason, in Portuguese: never a reply that silently stays away. The next search starts a new worker.
 import { Worker } from 'node:worker_threads'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
 import type { IFileMatch, ITextQuery } from '../../app/shared/vscode-search.ts'
 import type { TextSearchWorkerReply, TextSearchWorkerRequest } from '../../app/main/text-search-worker.ts'
 import type { SearchDone } from './ipc.ts'
@@ -42,7 +43,10 @@ export class SearchService {
       else if ('error' in msg) live.resolve({ kind: 'error', message: msg.error.message, ...(msg.error.code ? { code: msg.error.code } : {}) })
       else live.resolve({ kind: 'cancelled' })
     })
-    w.on('error', err => { if (this.worker === w) this.reset(`A pesquisa parou: ${err.message}`) })
+    w.on('error', err => {
+      captureThrown('error', 'ext:search', err)
+      if (this.worker === w) this.reset(`A pesquisa parou: ${err.message}`)
+    })
     w.on('exit', code => { if (this.worker === w) this.reset(`A pesquisa parou (código ${code}).`) })
     w.unref()
     this.worker = w

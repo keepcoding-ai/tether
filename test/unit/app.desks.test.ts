@@ -4,12 +4,29 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { trayModel } from '../../app/shared/tray.ts'
-import { cleanDeskName, closeDesk, cycleDesk, DESK_HUES, deskAt, deskIdNumber, deskSeqOf, deskTokens, type DeskInfo, OLD_PALETTE_HUES, readDeskColor, insertDesk, MAX_DESK_NAME, moveDesk, neighbourDesk, nextDeskColor, nextDeskId, nextDeskName, recolorDesk, renameDesk, touchMru } from '../../app/renderer/desks.ts'
+import { cleanDeskName, closeDesk, cycleDesk, DESK_HUES, deskAt, deskIdNumber, deskSeqOf, deskTokens, type DeskInfo, OLD_PALETTE_HUES, readDeskColor, insertDesk, MAX_DESK_NAME, moveDesk, neighbourDesk, nextDeskColor, nextDeskId, nextDeskName, recolorDesk, renameDesk, setDeskAgent, setDeskDefault, touchMru } from '../../app/renderer/desks.ts'
 import { shortcutHint, shortcutOf } from '../../app/renderer/shortcuts.ts'
 
 const SPREAD = ['blue', 'green', 'orange', 'red', 'purple', 'cyan', 'pink', 'sky', 'yellow', 'lime', 'teal', 'magenta'] as const
 const row = (...ids: string[]): DeskInfo[] => ids.map((id, i) => ({ id, name: `Mesa ${i + 1}`, color: SPREAD[i % SPREAD.length]! }))
 const ids = (desks: DeskInfo[]): string[] => desks.map(d => d.id)
+
+describe('the default desk', () => {
+  const marked = (desks: DeskInfo[]): string[] => desks.filter(d => d.default).map(d => d.id)
+  test('one in the row: marking another moves it, the same toggle takes it away', () => {
+    const one = setDeskDefault(row('desk-1', 'desk-2'), 'desk-1', true)
+    assert.deepEqual(marked(one), ['desk-1'])
+    assert.deepEqual(marked(setDeskDefault(one, 'desk-2', true)), ['desk-2'])
+    assert.deepEqual(marked(setDeskDefault(one, 'desk-1', false)), [])
+    assert.deepEqual(marked(setDeskDefault(one, 'gone', true)), ['desk-1'])
+  })
+  test('never an agent desk, and it goes with a removed desk', () => {
+    const one = setDeskDefault(row('desk-1', 'desk-2'), 'desk-2', true)
+    assert.deepEqual(marked(setDeskAgent(one, 'desk-2', true)), [])
+    assert.deepEqual(marked(setDeskDefault(setDeskAgent(one, 'desk-1', true), 'desk-1', true)), ['desk-2'])
+    assert.deepEqual(marked(closeDesk(one, 'desk-2', 'desk-1', [])!.desks), [])
+  })
+})
 
 describe('desk model', () => {
   test('new desk: next id above every one handed out, name and least used colour, before or after the reference', () => {

@@ -43,6 +43,9 @@ export interface RenamedNodeReply { result: ExeResult; logs: string[] }
 export interface FileStat { size: number; mtimeMs: number; isFile: boolean; isDirectory: boolean }
 export interface DirEntry { name: string; isFile: boolean; isDirectory: boolean }
 
+/** A private file's text, or why there is none: `missing`, or `refused` (someone else owns it or can reach it), the reason in Portuguese. */
+export type PrivateRead = { text: string } | { missing: true } | { refused: string }
+
 /** Argument tuple and result of every operation. Extend together with OP_META and the table in table.ts. */
 export interface OpTypes {
   readText: { args: [path: string]; value: string }
@@ -55,6 +58,8 @@ export interface OpTypes {
   readdir: { args: [path: string]; value: DirEntry[] }
   exists: { args: [path: string]; value: boolean }
   hashFile: { args: [path: string]; value: string }
+  readPrivateFile: { args: [path: string, max?: number]; value: PrivateRead }
+  writePrivateFile: { args: [path: string, text: string]; value: null }
   resolveClaude: { args: [env: EnvMap]; value: string }
   resolveCodex: { args: [env: EnvMap]; value: CodexCmd }
   ensureSettingsFile: { args: [file: string, content: string]; value: string }
@@ -78,6 +83,10 @@ export interface OpTypes {
   procPlan: { args: [recipe: ProcPlanRecipe, base: EnvMap, platform: NodeJS.Platform]; value: ProcPlan }
   identifyProcess: { args: [pid: number]; value: { pid: number; name?: string; cmd?: string } | null }
   listeningOwner: { args: [port: number]; value: number | null }
+  /** Windows: a new key file born private; the value is its open handle, ended by placeKeyFile or dropKeyFile. */
+  createKeyFile: { args: [path: string]; value: number }
+  placeKeyFile: { args: [handle: number, path: string, text: string]; value: null }
+  dropKeyFile: { args: [handle: number]; value: null }
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
   runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
@@ -104,6 +113,8 @@ export const OP_META = {
   readdir: { lane: 'io', idempotent: true },
   exists: { lane: 'io', idempotent: true },
   hashFile: { lane: 'work', idempotent: true },
+  readPrivateFile: { lane: 'io', idempotent: true },
+  writePrivateFile: { lane: 'io', idempotent: true },
   resolveClaude: { lane: 'work', idempotent: true },
   resolveCodex: { lane: 'io', idempotent: true },
   ensureSettingsFile: { lane: 'io', idempotent: true },
@@ -127,6 +138,9 @@ export const OP_META = {
   procPlan: { lane: 'work', idempotent: true },
   identifyProcess: { lane: 'work', idempotent: true },
   listeningOwner: { lane: 'work', idempotent: true },
+  createKeyFile: { lane: 'work', idempotent: false },
+  placeKeyFile: { lane: 'work', idempotent: false },
+  dropKeyFile: { lane: 'work', idempotent: false },
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
   runBuild: { lane: 'work', idempotent: true },

@@ -15,6 +15,7 @@ import type { FileTarget } from './file-open.ts'
 import type { PerfSnapshot } from '../../src/core/perf.ts'
 import type { ProbeSummary } from './probe-app.ts'
 import type { RendererPerf, RendererReport } from './perf-renderer.ts'
+import type { PerfHistory } from './perf-history.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
@@ -149,6 +150,12 @@ export type NoteWritten = { ok: true; mtimeMs: number } | { ok: false; message: 
 export type NoteRenamed = { ok: true } | { ok: false; message: string }
 
 export interface TetherApi {
+  /** Hands an error of this page to main's fault registry. */
+  reportFault(fault: import('./fault-page.ts').PageFault): void
+  /** The recorded faults of every process, the most recently seen first; already redacted. */
+  listFaults(): Promise<import('../../src/core/faults.ts').Fault[]>
+  /** Hands the fault of signature `sig` to an agent, on the person's act; the text is composed by tetherd. */
+  handFault(sig: string, target: import('./fault-hand.ts').FaultTarget, seen: import('./fault-hand.ts').FaultSeen): Promise<import('./fault-hand.ts').FaultHandResult>
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */
@@ -306,6 +313,8 @@ export interface TetherApi {
   toastReport(line: string): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
+  /** Memory per owner and the stalls of the last `hours` (default 6, at most 24), read from the rulers' files on each call. */
+  perfHistory(hours?: number): Promise<PerfHistory>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */
   perfReport(report: RendererReport): void
   /** Without a slot: every notice (the menu opened). With one: that slot's notice (its pane was visited). */

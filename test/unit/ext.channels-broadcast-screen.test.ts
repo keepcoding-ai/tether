@@ -2,16 +2,18 @@
 // target the daemon gets and the agents it reaches, the owner's message (n/m, "leram", the breakdown, the waves, the boxes), the quick
 // question's list (as written, never grouped), the identity's state and the create command.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { before, describe, test } from 'node:test'
 import {
   breakdownOf, desksOf, NEW_BROADCAST_ROW, agentsCount, reachedAgents, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, quickReplySeqs, quickRows,
-  roundDot, sealsOfSpec, targetPage, targetTags, wavesOf,
+  roundDot, sealsOfSpec, wavesOf, hitParts,
   chaseMissing, dropAsleep, dropPlus, freshPacks, giveBack, includeAsleep, listRows, packKey, packRows, resolvePacks, roundGroups, roundMembers, roundPack, specOfPacks,
   toggleAgent, togglePack, warningsOf, type BroadcastAgent, type Pack, type Packs, type Reach, type RoundIds, type RoundPack,
 } from '../../extensions/channels/renderer/broadcast-rules.ts'
 import { rowsOf } from '../../extensions/channels/renderer/view-model.ts'
 import { manifest, CMD } from '../../extensions/channels/manifest.ts'
 import type { BroadcastTarget, Line } from '../../extensions/channels/rules.ts'
+import { FakeElement, loadView, page } from './support/channel-dom.ts'
+import type { BroadcastBox, BroadcastBoxOptions } from '../../extensions/channels/renderer/broadcast-box.ts'
 import { parseTarget, resolveTarget, type RoundMember } from '../../extensions/channels/broadcast.ts'
 
 const agents: BroadcastAgent[] = [
@@ -81,18 +83,6 @@ test('a quick question\'s replies leave the timeline; a common question\'s stay'
     { ...base, seq: 4, kind: 'message', from: { id: 'a', name: 'ana', role: 'member' }, replyTo: 3 },
   ] as unknown as Line[]
   assert.deepEqual([...quickReplySeqs(lines)], [2])
-})
-
-test('the target box: chips of desks, states and packs; pages filter by them', () => {
-  const packs = [{ key: 'pack:5:option:1', label: 'msg 5 · sim', ids: ['a', 'c'] }]
-  const tags = targetTags(agents, packs)
-  assert.deepEqual(tags.map(t => t.id), ['desk:d1', 'desk:d2', 'state:live', 'state:suspended', 'state:asleep', 'pack:pack:5:option:1'])
-  assert.equal(tags.at(-1)!.label, 'msg 5 · sim · 2')
-  assert.deepEqual(targetPage(agents, packs, { query: '', tags: ['pack:pack:5:option:1'] }).items.map(a => a.id), ['a', 'c'])
-  assert.deepEqual(targetPage(agents, packs, { query: '', tags: ['desk:d2', 'state:live'] }).items.map(a => a.id), ['d'])
-  const p = targetPage(agents, packs, { query: '', tags: [] }, 3)
-  assert.equal(p.next, '3')
-  assert.deepEqual(targetPage(agents, packs, { query: '', tags: [], cursor: p.next }).items.map(a => a.id), ['d'])
 })
 
 test('create: "Criar broadcast…" in Canais, the name with the ! and the rules of the room', () => {
@@ -187,11 +177,13 @@ test('packs: the hand marks stay out of the packs, which recalculate; giving bac
 
 test('packs: the warnings say who is woken, who stays out hibernated and that nobody receives', () => {
   const group = with_(round(roundPack(5, 'notReplied')))
-  assert.deepEqual(warningsOf(reachOf(group)).map(w => [w.kind, w.text]), [['nobody', 'Ninguém vai receber: marque um estado.'], ['leftOut', '1 desse grupo está hibernado e fica de fora.']])
+  assert.deepEqual(warningsOf(reachOf(group)).map(w => [w.kind, w.text]), [['nobody', 'Ninguém vai receber: não há agente com o que está marcado.'], ['leftOut', '1 desse grupo está hibernado e fica de fora.']])
   const woken = warningsOf(reachOf(includeAsleep(group)))
   assert.deepEqual(woken.map(w => [w.kind, w.action?.act]), [['asleep', 'dropAsleep']])
   const all = { ...freshPacks(), minus: ['a', 'd', 'e'] }
   assert.equal(warningsOf(reachOf(all))[0]!.text, 'Ninguém vai receber: você tirou todos.')
+  assert.equal(warningsOf(reachOf(with_(state('live'))))[0]!.text, 'Ninguém vai receber: marque um estado.')
+  assert.equal(warningsOf(resolvePacks(freshPacks(), [], ids)!)[0]!.text, 'Ninguém vai receber: não há agente com o que está marcado.')
 })
 
 test('packs: "falar só com quem falta" is the group with its states, never the hibernated', () => {
@@ -233,4 +225,103 @@ test('the box rows: the search narrows both columns and never touches a mark', (
   assert.deepEqual(words(''), ['Devolver o que você tirou', '# Migração', 'caio * (posto à mão)', 'duda *', '# Pix', 'ana (você tirou)', '# sem mesa', 'eva *'])
   assert.deepEqual(words('pix').slice(1), ['# Pix', 'ana (você tirou)', '# Fora dos pacotes · 2', 'bia (Pix)', 'fim (Pix)'])
   assert.deepEqual(packRows(p, people, reachOf(p), groups, ids, 'migracao').map(r => (r.kind === 'head' ? r.text : r.key)), ['Mesas · sem marcar, valem todas', 'desk:d2'])
+})
+
+test('the search hit keeps the name as written, whatever the accents and the case', () => {
+  assert.deepEqual(hitParts('Migração do Pix', 'cao'), ['Migra', 'ção', ' do Pix'])
+  assert.deepEqual(hitParts('Pix', ''), ['Pix', '', ''])
+  assert.deepEqual(hitParts('Pix', 'z'), ['Pix', '', ''])
+})
+
+describe('the box "Quem recebe"', () => {
+  let openBroadcastBox: (o: BroadcastBoxOptions) => BroadcastBox
+  before(async () => {
+    ({ openBroadcastBox } = await loadView<{ openBroadcastBox: typeof openBroadcastBox }>('extensions/channels/renderer/broadcast-box.ts'))
+    Object.assign(FakeElement.prototype, { showModal(this: { open: boolean }) { this.open = true }, close(this: { open: boolean }) { this.open = false } })
+  })
+
+  function rig(o: Partial<BroadcastBoxOptions> = {}) {
+    let now: readonly BroadcastAgent[] = people
+    const answers: Array<Packs | undefined> = []
+    const box = openBroadcastBox({ packs: freshPacks(), column: 'list', agents: () => now, groups: () => [roundPack(5, 'notReplied')], roundIds: ids, cells: () => [], done: p => { answers.push(p) }, ...o })
+    const root = page.body.children.at(-1)!
+    const input = root.querySelector('input')!
+    return {
+      box, root, input, answers,
+      press: (...keys: string[]) => { for (const key of keys) input.fire('keydown', { key }) },
+      type: (text: string) => { input.value = text; input.fire('input') },
+      become: (next: readonly BroadcastAgent[]) => { now = next; box.refresh() },
+      cursor: (col: string) => root.querySelector(`[data-col="${col}"]`)!.querySelector('.selected')?.dataset.key,
+      row: (key: string) => root.querySelector(`[data-key="${key}"]`),
+      list: (col: string) => root.querySelector(`[data-col="${col}"]`)!.querySelector('ul')!,
+      confirm: () => root.querySelector('.pk-confirm')!.textContent,
+    }
+  }
+
+  test('Space marks the row under the cursor, whose element stays; Enter answers with the copy and Esc with nothing', () => {
+    const r = rig()
+    assert.equal(r.confirm(), 'Pronto · 3 vão receber')
+    assert.equal(r.cursor('list'), 'd')
+    const li = r.row('d')
+    r.press(' ')
+    assert.equal(r.row('d'), li)
+    assert.equal(li!.classList.contains('out'), true)
+    assert.equal(r.cursor('list'), 'd', 'the row "Devolver" that came above does not take the cursor')
+    assert.equal(r.confirm(), 'Pronto · 2 vão receber')
+    r.press('Home')
+    assert.equal(r.cursor('list'), 'giveBack')
+    r.press(' ')
+    assert.equal(r.confirm(), 'Pronto · 3 vão receber')
+    r.press('End', ' ', 'Enter')
+    assert.deepEqual(r.answers, [{ ...freshPacks(), minus: ['e'] }])
+    assert.equal(r.root.isConnected, false)
+    const left = rig()
+    left.press(' ', 'Escape')
+    assert.deepEqual(left.answers, [undefined])
+  })
+
+  test('Tab changes column; it opens on a pack, on the first desk, or on an exact key', () => {
+    const r = rig({ column: 'packs', at: 'desk:' })
+    assert.equal(r.cursor('packs'), 'desk:d2', 'the first by name')
+    r.press(' ')
+    assert.equal(r.confirm(), 'Pronto · 1 vai receber')
+    r.press('Tab', ' ', 'Tab', ' ')
+    assert.deepEqual(r.box.packs, { ...freshPacks(), minus: ['d'] })
+    r.press('Escape')
+    const chip = rig({ column: 'packs', at: 'round:5:notReplied' })
+    assert.equal(chip.cursor('packs'), 'round:5:notReplied')
+    chip.press('Escape')
+  })
+
+  test('the search narrows both columns, keeps the marks, and puts in by hand who is out of the packs', () => {
+    const r = rig()
+    r.press(' ')
+    r.type('caio')
+    assert.deepEqual(r.box.packs.minus, ['d'])
+    assert.equal(r.list('packs').children.length, 0)
+    assert.equal(r.cursor('list'), 'c')
+    r.press(' ')
+    assert.deepEqual([r.box.packs.plus, r.confirm()], [['c'], 'Pronto · 3 vão receber'])
+    assert.match(r.root.querySelector('.bc-box-warn')!.textContent, /1 hibernado será acordado/)
+    r.root.querySelector('.bc-warn-b')!.click()
+    assert.deepEqual(r.box.packs.plus, [])
+    r.press('Escape')
+  })
+
+  test('an agent that changes state recounts without moving the cursor or the row under it', () => {
+    const r = rig()
+    r.press('End')
+    const list = r.list('list')
+    list.clientHeight = 90
+    list.scrollTop = 90
+    const li = r.row('e')
+    r.become(people.map(a => (a.id === 'b' ? { ...a, state: 'live' as const } : a)))
+    assert.equal(r.confirm(), 'Pronto · 4 vão receber')
+    assert.equal(r.cursor('list'), 'e')
+    assert.equal(r.row('e'), li)
+    assert.equal(list.scrollTop, 120, 'one row came in above')
+    r.become(people.filter(a => a.id !== 'e'))
+    assert.equal(r.cursor('list'), 'a', 'gone: the cursor goes to the row nearest its place')
+    r.press('Escape')
+  })
 })

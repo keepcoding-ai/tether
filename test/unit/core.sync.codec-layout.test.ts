@@ -746,3 +746,11 @@ describe('view state of frames pads stays on the machine', () => {
     assert.equal(JSON.stringify(im.layout), JSON.stringify(layout))
   })
 })
+
+test('the labels catalog is a layout entity and replaces the local one', () => {
+  const catalog = [{ id: 'l-a', name: 'Urgente', color: 'red', icon: 'bug' }]
+  const out = exportWin({ ...sample(), labels: catalog })
+  assert.deepEqual((out.entities.layout as Record<string, unknown>).labels, { labels: catalog })
+  const back = importLayout(out.entities, { ...emptyPosix(), labels: [] }, POSIX_MAP, {}, NIX)
+  assert.deepEqual(back.layout.labels, catalog)
+})

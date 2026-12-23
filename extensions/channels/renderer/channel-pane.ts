@@ -26,10 +26,11 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  agentsCount, channelLabel, desksOf, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundLabel, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
-  roundGroups, chaseMissing, toggleAgent, togglePack, type BoxPack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
+  agentsCount, channelLabel, dropAsleep, dropPlus, freshPacks, giveBack as giveBackAll, includeAsleep, packKey, packOn, PACK_TEXT, reachedAgents, resolvePacks, roundMembers, roundPack, BROADCAST_TEXT, ownerView, quickReplySeqs, quickRows, sealsOfSpec, specOfPacks,
+  roundGroups, chaseMissing, togglePack, type BroadcastAgent, type Packs, type Reach, type RoundGroup, type RoundPack,
 } from './broadcast-rules.ts'
-import { ownerExtrasEl, quickListEl, restoreTargetPlace, targetPlace, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
+import { openBroadcastBox, type BroadcastBox } from './broadcast-box.ts'
+import { focusAct, focusedAct, ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode, type GroupName } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type BroadcastTarget, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
@@ -70,6 +71,7 @@ import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
+import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
@@ -91,13 +93,15 @@ export const PAGE_SIZE = 50
 const HOLD_STEP = 50
 /** How many channels keep their place in memory after their pane is gone (moved or closed). */
 const KEPT_MAX = 16
+/** How many of the last messages of a broadcast the box "Quem recebe" offers as packs: each one's round is read to be counted. */
+const BOX_MESSAGES = 10
 /** The members' state changes without a line (a guia ficou livre): asked again this long after a line, once per pane. */
 const MEMBERS_REFRESH_MS = 1000
 /** Scrolled within this of the top: the older page is asked for. */
 const TOP_SLACK_PX = 40
 /** Under this width the pane takes the narrow composition. */
 const NARROW_PX = 560
-/** Under this width the members' box goes on top of the conversation, with a height limit, and starts closed (its rows need ~390px). */
+/** Under this width the members' box goes on top of the conversation, with a height limit, and a pane first opened there starts with it closed (its rows need ~390px). */
 const MEMBERS_TOP_PX = 720
 /** Over this many members the box gets its own search. */
 const MANY_MEMBERS = 12
@@ -408,6 +412,8 @@ export function createChannelViews(host: ChannelHost) {
     private dividerAt: number | undefined
     private membersOpen = true
     private membersTouched = false
+    private membersSeen = false
+    private membersFrame: number | undefined
     private loadingOlder = false
     /** A speech to bring into view as soon as the pane can (revealSeq asked before the first page or while hidden). */
     private wantSeq: number | undefined
@@ -416,8 +422,8 @@ export function createChannelViews(host: ChannelHost) {
     private wasVisible = false
     // ---------- the broadcast (P8b): the next message's target, and the rounds of the owner's messages ----------
     private bcPacks: Packs = freshPacks()
-    /** The row of the desks ("+ mesas") is open under the target. */
-    private bcAdding = false
+    /** The box "Quem recebe", while open: it edits its own copy of the packs. */
+    private bcBox: BroadcastBox | undefined
     /** What the target row was last drawn with, to redraw it only when a change of the agents moves something in it. */
     private bcDrawn = ''
     private bcFrame = 0
@@ -655,7 +661,7 @@ export function createChannelViews(host: ChannelHost) {
         return l ? replyDraft(l) : undefined
       },
       slash: {
-        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>(['join', 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
+        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>([...(this.isBroadcast() ? [] : ['join' as const]), 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
@@ -672,7 +678,7 @@ export function createChannelViews(host: ChannelHost) {
       items: () => [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')]
         .map(b => ({ path: b.dataset.path ?? '', name: b.dataset.name ?? '', label: b.dataset.label ?? '' })).filter(i => i.path !== ''),
       load: path => host.files.view(path),
-      open: path => host.follow({ kind: 'file', path }),
+      open: path => host.follow({ kind: 'file', path }, { navigation: true }),
       menu: (x, y, path) => { host.linkMenu(x, y, { kind: 'file', path }) },
       restore: path => { [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')].find(b => b.dataset.path === path)?.focus() },
       ...(host.files.viewer ? { texts: host.files.viewer } : {}),
@@ -913,7 +919,7 @@ export function createChannelViews(host: ChannelHost) {
       // Its own width, not the pane's: the members' box beside the conversation takes room from it too.
       this.thinkRo = new ResizeObserver(() => this.fitThinking())
       this.thinkRo.observe(this.thinkEl)
-      this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= MEMBERS_TOP_PX
+      this.widthOfMembers()
       // The person may see the end of the conversation by the window coming back to the front, with no scroll or line.
       window.addEventListener('focus', this.onWatch)
       document.addEventListener('visibilitychange', this.onWatch)
@@ -1017,12 +1023,14 @@ export function createChannelViews(host: ChannelHost) {
       this.clearBatchNote()
       this.retry?.dispose()
       this.closeReserveBox(false)
+      this.bcBox?.close()
       window.removeEventListener('focus', this.onWatch)
       window.removeEventListener('beforeunload', this.onUnload)
       this.draftSeat?.leave()
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
+      if (this.membersFrame !== undefined) cancelAnimationFrame(this.membersFrame)
       if (this.dropTimer) clearTimeout(this.dropTimer)
       this.viewer.close(false)
       this.stopPollTimer()
@@ -2424,6 +2432,30 @@ export function createChannelViews(host: ChannelHost) {
       if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder()
     }
 
+    /** Opens the members' box or keeps it as the pane's width says (members-rules.ts). */
+    private widthOfMembers(rule = membersOnWidth): void {
+      const next = rule({ open: this.membersOpen, touched: this.membersTouched, seen: this.membersSeen }, this.element.clientWidth, MEMBERS_TOP_PX)
+      this.membersOpen = next.open
+      this.membersSeen = next.seen
+    }
+
+    /**
+     * Marks the pane as seen once it was painted with a size that fits the window (a hidden window draws no frames). A stale one
+     * is left unseen: the dock's relayout resizes the pane and asks again.
+     */
+    private seeMembers(): void {
+      if (this.membersSeen || this.membersFrame !== undefined || this.element.clientWidth <= 0) return
+      this.membersFrame = requestAnimationFrame(() => {
+        this.membersFrame = requestAnimationFrame(() => {
+          this.membersFrame = undefined
+          const was = this.membersOpen
+          const right = (this.element.closest('.dv-dockview') ?? this.element).getBoundingClientRect().right
+          this.widthOfMembers((s, width, topPx) => membersOnPaint(s, width, topPx, right, window.innerWidth))
+          if (this.membersOpen !== was) this.paintSide()
+        })
+      })
+    }
+
     private onResize(): void {
       const narrow = this.element.clientWidth > 0 && this.element.clientWidth < NARROW_PX
       this.element.classList.toggle('narrow', narrow)
@@ -2432,7 +2464,8 @@ export function createChannelViews(host: ChannelHost) {
       this.paintBar()
       const top = this.element.clientWidth > 0 && this.element.clientWidth < MEMBERS_TOP_PX
       this.element.classList.toggle('ch-mtop', top)
-      if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
+      this.widthOfMembers()
+      this.seeMembers()
       this.paintSide()
       this.handledHeight = this.msgs.clientHeight
       const vis = this.visible()
@@ -2551,9 +2584,12 @@ export function createChannelViews(host: ChannelHost) {
 
     /**
      * An open channel that is known to have nobody in it. A view that only reads never says so: its empty state is the way to
-     * bring someone in, a gesture it does not have.
+     * bring someone in, a gesture it does not have. Nor does a broadcast: it has no fixed members (noMessages is its empty state).
      */
-    private noMembers(): boolean { return manages() && this.answer !== undefined && !this.isClosed() && this.answer.members.length === 0 }
+    private noMembers(): boolean { return manages() && !this.isBroadcast() && this.answer !== undefined && !this.isClosed() && this.answer.members.length === 0 }
+
+    /** A broadcast where nothing was said yet: at most system lines. */
+    private noMessages(): boolean { return this.isBroadcast() && !this.timeline.more && !this.timeline.lines.some(l => l.kind === 'message' || l.kind === 'poll') }
 
     private actionBtn(className: string, label: string, icon: Parameters<typeof glyph>[0], run: () => void): HTMLButtonElement {
       const b = el('button', className)
@@ -2724,7 +2760,7 @@ export function createChannelViews(host: ChannelHost) {
     private barState(): PaneSnapshot['actions'] {
       const known = this.answer !== undefined
       const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
-        : !this.isClosed() ? 'join'
+        : !this.isClosed() ? (this.isBroadcast() ? 'none' : 'join')
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
       // In the app's tab the accent is the bar's highlight pin: it carries its text in the wide composition with somebody in the
@@ -3395,7 +3431,10 @@ export function createChannelViews(host: ChannelHost) {
         e === 'sep' || 'heading' in e ? e
           : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}),
             ...(e.pin ? { pin: e.pin } : {}), ...(e.pinAt !== undefined ? { pinAt: e.pinAt } : {}), ...(e.tip ? { tip: e.tip } : {}), ...(e.hint ? { hint: e.hint } : {}) }
+      // A broadcast's poll goes to the target: the same rule that turns the send button off.
+      const reachesNobody = this.isBroadcast() ? !host.broadcast || this.reachOf(this.targetAgents())?.ids.length === 0 : undefined
       const entries = channelMenu(answer.channel, answer, {
+        ...(reachesNobody !== undefined ? { reachesNobody } : {}),
         flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
         pins: this.pins.length, findOpen: this.find.isOpen(),
         // The lock is where the bar has actions (the app's view), disabled with its cause while she cannot start one.
@@ -3411,7 +3450,7 @@ export function createChannelViews(host: ChannelHost) {
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
-        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
+        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }, { navigation: true }) }, rowOf(e)] : [rowOf(e)]
       })
     }
 
@@ -3566,6 +3605,14 @@ export function createChannelViews(host: ChannelHost) {
         join.append(PANE_TEXT.joinMenu)
         box.append(join)
         m.append(box)
+      } else if (this.noMessages()) {
+        const box = el('div', 'ch-empty ch-nobody')
+        const ill = el('span', 'ch-ill')
+        ill.append(glyph('chats-circle'))
+        box.append(ill, el('p', 't', BROADCAST_TEXT.empty))
+        // The help points at the target row, which only a view that writes has.
+        if (host.broadcast && !this.inert()) box.append(el('p', 'help', BROADCAST_TEXT.emptyHelp))
+        m.append(box)
       } else if (rows.length === 0) {
         const box = el('div', 'ch-empty')
         if (words.empty !== undefined) box.append(el('p', 't', words.empty))
@@ -3695,15 +3742,17 @@ export function createChannelViews(host: ChannelHost) {
 
     /** What the row shows of a reach: its numbers. */
     private drawnOf(r: Reach | undefined): string {
-      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states, ...(this.bcAdding ? [[...r.desks]] : [])]) : ''
+      return r ? JSON.stringify([r.ids.length, r.minus.length, r.plus.length, r.asleep.length, r.leftOut, r.states]) : ''
     }
 
     /** The agents changed: at most one look per frame, and the row is redrawn (never under a press) only when a number moved. */
     private onAgentsChanged(): void {
-      if (this.bcFrame || !this.isBroadcast() || !this.visible()) return
+      if (this.bcFrame || !this.isBroadcast() || (!this.visible() && !this.bcBox)) return
       this.bcFrame = requestAnimationFrame(() => {
         this.bcFrame = 0
-        if (!this.disposed && this.drawnOf(this.reachOf(this.targetAgents())) !== this.bcDrawn) this.paintTarget()
+        if (this.disposed) return
+        if (this.drawnOf(this.reachOf(this.targetAgents())) !== this.bcDrawn) this.paintTarget()
+        this.bcBox?.refresh()
       })
     }
 
@@ -3713,10 +3762,9 @@ export function createChannelViews(host: ChannelHost) {
       const agents = this.targetAgents()
       const reach = this.reachOf(agents)
       this.bcDrawn = this.drawnOf(reach)
-      const place = targetPlace(this.composer.element.querySelector('.bc-target'))
-      const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen(), adding: this.bcAdding, desks: this.bcAdding ? desksOf(agents).sort(compareNamed) : [] }, {
-        addDesks: () => { this.bcAdding = !this.bcAdding; this.paintTarget() },
-        box: pack => void this.openTargetBox(undefined, pack?.kind === 'round' ? packKey(pack) : undefined),
+      const act = focusedAct(this.composer.element.querySelector('.bc-target'))
+      const row = targetRowEl({ packs: this.bcPacks, reach, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
+        box: at => this.openBox(at === undefined ? undefined : at === 'desks' ? 'desk:' : packKey(at)),
         toggle: pack => this.setPacks(togglePack(this.bcPacks, pack)),
         warned: act => { if (reach) this.setPacks(act === 'dropAsleep' ? dropAsleep(this.bcPacks, reach) : includeAsleep(this.bcPacks)) },
         giveBack: () => this.setPacks(giveBackAll(this.bcPacks)),
@@ -3729,47 +3777,59 @@ export function createChannelViews(host: ChannelHost) {
         mode: m => { this.bcMode = m; this.paintTarget() },
       })
       this.composer.setTarget(row, reach?.ids.length === 0)
-      restoreTargetPlace(row, place)
+      if (act !== undefined) focusAct(row, act, 'sum')
     }
 
-    /**
-     * The rich box of the next message's target, the target marked to adjust it. Its chips: desks, states and the groups (the packs'
-     * and, from an owner's message, its boxes and its whole target); `tagOn` starts one on. What she changes there becomes
-     * exceptions and hand additions: the packs stay as they are.
-     */
-    private async openTargetBox(from?: Line, tagOn?: string): Promise<void> {
-      const b = host.broadcast
-      if (!b || !this.answer) return
-      const agents = this.targetAgents()
-      const reach = this.reachOf(agents)
-      // A group not read yet: what is marked could not be told from what the packs bring.
-      if (!reach) return
-      const chips: BoxPack[] = []
-      const offer = (round: RoundPack): void => {
+    /** The groups the box offers: those of the last messages with a target, of `from`, and the ones already chosen; the newest message first. */
+    private boxGroups(from?: Line): RoundPack[] {
+      const lines = [...this.bcLines.values()].filter(l => this.ownerLine(l.seq)).sort((a, b) => b.seq - a.seq).slice(0, BOX_MESSAGES)
+      if (from && !lines.some(l => l.seq === from.seq)) lines.push(from)
+      const out = new Map<string, RoundPack>()
+      for (const round of [...lines.flatMap(l => this.groupsOf(l)), ...this.bcPacks.rounds]) {
         const key = packKey({ kind: 'round', round })
-        if (chips.some(p => p.key === key)) return
-        const ids = this.roundIds(round)
-        if (ids) chips.push({ key, label: roundLabel(round), ids: [...ids] })
+        if (!out.has(key)) out.set(key, round)
       }
-      for (const p of this.bcPacks.rounds) offer(p)
-      if (from?.target) {
-        chips.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · ${PACK_TEXT.wholeTarget}`, ids: from.target.ids })
-        for (const g of this.groupsOf(from)) offer(g)
-      }
-      const before = reach.ids
-      const chosen = await b.pickTarget({ title: BROADCAST_TEXT.boxTitle(this.answer.channel.name), agents, marked: before, packs: chips, ...(tagOn !== undefined && chips.some(p => p.key === tagOn) ? { packOn: tagOn } : {}) })
-      if (!chosen || this.disposed) return
-      const now = new Set(chosen), had = new Set(before)
-      const flips = [...before.filter(id => !now.has(id)), ...chosen.filter(id => !had.has(id))]
-      if (flips.length) this.setPacks(flips.reduce((p, id) => toggleAgent(p, reach, id), this.bcPacks))
+      return [...out.values()].sort((a, b) => b.seq - a.seq)
     }
 
-    /** "para N agentes" on the owner's message: opens the box with that message's target as a chip. */
+    /** Opens the box "Quem recebe": on a pack (`at`, its key or the start of one) or, with none, on the list of who receives. */
+    private openBox(at?: string, from?: Line): void {
+      if (this.bcBox || !host.broadcast || !this.answer) return
+      const act = focusedAct(this.composer.element.querySelector('.bc-target'))
+      this.bcBox = openBroadcastBox({
+        packs: this.bcPacks, column: at === undefined ? 'list' : 'packs', ...(at !== undefined ? { at } : {}),
+        agents: () => this.targetAgents(),
+        groups: () => this.boxGroups(from),
+        roundIds: p => this.roundIds(p),
+        cells: a => { const ident = identityOfAgent(a.id, a.name); return [engineCell(ident, false), markCell(ident)] },
+        done: packs => {
+          this.bcBox = undefined
+          if (this.disposed) return
+          if (packs) { this.setPacks(packs); this.readStaleRounds() }
+          // The browser gave the keyboard back to what opened the box, unless a redraw took it away meanwhile.
+          const now = document.activeElement
+          if (now instanceof HTMLElement && now !== document.body && now.isConnected) return
+          const row = this.composer.element.querySelector<HTMLElement>('.bc-target')
+          if (act !== undefined && row) focusAct(row, act, 'sum')
+          else this.composer.focus()
+        },
+      })
+    }
+
+    /** "para N agentes" on the owner's message: opens and closes the names of who it was for, under it. */
     private targetButton(l: Line): HTMLElement {
       const b = el('button', 'ch-oname bc-to', BROADCAST_TEXT.agents(l.target?.ids.length ?? 0))
       b.setAttribute('type', 'button')
-      b.title = BROADCAST_TEXT.sumTitle
-      b.addEventListener('click', ev => { ev.stopPropagation(); void this.openTargetBox(l, `alvo:${l.seq}`) })
+      b.title = BROADCAST_TEXT.targetTitle
+      const key = `target:${l.seq}`
+      const say = (): void => { b.setAttribute('aria-expanded', String(this.namesOpen.has(key))) }
+      say()
+      b.addEventListener('click', ev => {
+        ev.stopPropagation()
+        if (!this.namesOpen.delete(key)) this.namesOpen.add(key)
+        say()
+        this.paintRound(l.seq)
+      })
       return b
     }
 
@@ -3778,11 +3838,9 @@ export function createChannelViews(host: ChannelHost) {
       return roundGroups({ seq: l.seq, ...(poll ? { poll } : {}), counts: this.rounds.get(l.seq)?.head?.counts })
     }
 
-    /** A group's agents by name; one that is gone keeps the name the round has. */
-    private namesOf(g: RoundGroup): GroupName[] | undefined {
-      const ids = this.roundIds(g)
-      if (!ids) return undefined
-      const was = new Map((this.rounds.get(g.seq)?.members ?? []).map(m => [m.id, m.name] as const))
+    /** The agents of message `seq` by name; one that is gone keeps the name the round has. */
+    private namesOf(seq: number, ids: Iterable<string>): GroupName[] {
+      const was = new Map((this.rounds.get(seq)?.members ?? []).map(m => [m.id, m.name] as const))
       return [...ids].map((id): GroupName => {
         const a = this.bcAgents.get(id)
         return { name: a?.name ?? was.get(id) ?? id, ...(a?.desk ? { desk: a.desk.name } : {}), ...(a?.state ? { state: a.state } : {}) }
@@ -3820,11 +3878,15 @@ export function createChannelViews(host: ChannelHost) {
       return ownerExtrasEl({
         seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName, groupWords), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
         mode: l.mode === 'open' ? 'open' : 'closed', view, groups: this.groupsOf(l), marked: g => packOn(this.bcPacks, { kind: 'round', round: g }),
-        names: g => (this.namesOpen.has(packKey({ kind: 'round', round: g })) ? this.namesOf(g) : undefined),
+        names: g => {
+          const ids = this.namesOpen.has(packKey({ kind: 'round', round: g })) ? this.roundIds(g) : undefined
+          return ids && this.namesOf(l.seq, ids)
+        },
+        target: this.namesOpen.has(`target:${l.seq}`) ? this.namesOf(l.seq, l.target?.ids ?? []) : undefined,
         missing: view.m - view.n, canChase: r?.members !== undefined,
         round: r?.head ? (r.head.closed ? 'closed' : 'open') : undefined,
       }, {
-        box: () => void this.openTargetBox(l, `alvo:${l.seq}`),
+        box: () => this.openBox(packKey({ kind: 'round', round: roundPack(l.seq, 'received') }), l),
         mark: ({ count: _, ...round }) => this.setPacks(togglePack(this.bcPacks, { kind: 'round', round })),
         names: g => {
           const k = packKey({ kind: 'round', round: g })
@@ -3854,14 +3916,19 @@ export function createChannelViews(host: ChannelHost) {
       })
     }
 
-    /** Paints one owner's message's additions in place: no other row is touched. */
+    /** Paints one owner's message's additions in place: no other row is touched, and the control with the keyboard keeps it. */
     private paintRound(seq: number): void {
       const l = this.ownerLine(seq)
       if (!l) return
-      const x = this.msgs.querySelector<HTMLElement>(`.bc-x[data-seq="${seq}"]`)
-      if (x) x.replaceWith(this.extrasEl(l))
-      const roll = this.msgs.querySelector<HTMLElement>(`.bc-roll[data-seq="${seq}"]`)
-      if (roll) roll.replaceWith(this.quickEl(l))
+      const redraw = (old: HTMLElement | null, make: () => HTMLElement): void => {
+        if (!old) return
+        const act = focusedAct(old)
+        const next = make()
+        old.replaceWith(next)
+        if (act !== undefined) focusAct(next, act)
+      }
+      redraw(this.msgs.querySelector<HTMLElement>(`.bc-x[data-seq="${seq}"]`), () => this.extrasEl(l))
+      redraw(this.msgs.querySelector<HTMLElement>(`.bc-roll[data-seq="${seq}"]`), () => this.quickEl(l))
     }
 
     /** The boxes' marks follow the packs: every owner's row on screen is painted again (a gesture, never per line). */
@@ -3869,8 +3936,8 @@ export function createChannelViews(host: ChannelHost) {
       for (const x of this.msgs.querySelectorAll<HTMLElement>('.bc-x')) this.paintRound(Number(x.dataset.seq))
     }
 
-    /** A group of this message is one of the target's packs: its round is read even with the message off screen. */
-    private inTarget(seq: number): boolean { return this.bcPacks.rounds.some(p => p.seq === seq) }
+    /** A group of this message is one of the target's packs (or of the open box's): its round is read even with the message off screen. */
+    private inTarget(seq: number): boolean { return [this.bcPacks, this.bcBox?.packs].some(p => p?.rounds.some(r => r.seq === seq)) }
 
     /** The daemon's `round` (counters only): painted at once; the targets are read again only while the pane is seen. */
     onRound(ev: RoundEvent): void {
@@ -3917,6 +3984,7 @@ export function createChannelViews(host: ChannelHost) {
         if (r.again) { r.again = false; this.readRound(seq); return }
         this.paintRound(seq)
         if (this.inTarget(seq)) this.paintTarget()
+        this.bcBox?.refresh()
       })()
     }
 
@@ -5283,7 +5351,7 @@ export function createChannelViews(host: ChannelHost) {
           this.side.querySelector<HTMLElement>('.ch-mrow.ch-mpick')?.focus()
         }))
       }
-      if (!this.inert() && manages() && !this.isClosed()) {
+      if (!this.inert() && manages() && !this.isClosed() && !this.isBroadcast()) {
         const add = btn('ch-mtxt ch-madd', 'Adicionar', undefined, () => this.joinAgent())
         add.prepend(glyph('user-plus'))
         add.title = PANE_TEXT.joinMenu
@@ -5660,7 +5728,7 @@ export function createChannelViews(host: ChannelHost) {
     if (!c) return false
     for (const v of live) if (v.channelId === c.id) v.flushDraft()
     wantedQuote = { channelId: c.id, quote }
-    host.follow({ kind: 'channel', id: c.id })
+    host.follow({ kind: 'channel', id: c.id }, { navigation: true })
     const born = wantedQuote === undefined
     wantedQuote = undefined
     const there = paneOf(c.id)
@@ -5689,7 +5757,7 @@ export function createChannelViews(host: ChannelHost) {
       const c = channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
       if (!c) return false
       wanted = { channelId: c.id, seq }
-      host.follow({ kind: 'channel', id: c.id })
+      host.follow({ kind: 'channel', id: c.id }, { navigation: true })
       const there = paneOf(c.id)
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
