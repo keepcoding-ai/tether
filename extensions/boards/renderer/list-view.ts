@@ -15,6 +15,8 @@ import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
 import { cardView, titleButton, type CardView } from './card.ts'
+import { createDoneBox } from './done-box.ts'
+import type { ClosedView } from '../closed-rules.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
 
@@ -46,6 +48,8 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** What the list needs from the pane at each paint. */
 export interface ListInput {
+  /** The closed issues' view; `items` then holds only the closed ones shown as rows. */
+  closed?: ClosedView
   items: readonly Summary[]
   now: number
   grouping: Grouping
@@ -164,6 +168,8 @@ export class ListView {
   private batchSig = ''
   private sureSig = ''
   private chosen: ReadonlySet<string> = new Set()
+  /** The closed ones past the latest five: under the groups (done-box.ts). */
+  private readonly done = createDoneBox()
   /** The tidy-up is on: the groups are the tidy ones, and nothing here is the board's order. */
   private tidyOn = false
   private emptyText = ''
@@ -210,7 +216,7 @@ export class ListView {
       this.head.append(cell)
     }
     this.empty.hidden = true
-    this.body.append(this.empty)
+    this.body.append(this.empty, this.done.element)
     this.line.hidden = true
     this.undoBar.hidden = true
     this.batch.hidden = true
@@ -371,7 +377,8 @@ export class ListView {
     this.cut = ordered.map((x) => x.id)
     const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now, inp.deskName)
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
-    setHidden(this.empty, list.some((g) => g.items.length > 0))
+    this.done.update(inp.closed, inp.now)
+    setHidden(this.empty, list.some((g) => g.items.length > 0) || !this.done.element.hidden)
     const keep = new Set<string>()
     list.forEach((g, i) => {
       keep.add(g.key)
