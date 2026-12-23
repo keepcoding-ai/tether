@@ -1,7 +1,7 @@
 // Handing one fault to an agent (src/daemon/fault-hand.ts), with the registry, the slots and the delivery faked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createFaultHand, type FaultHandDeps } from '../../src/daemon/fault-hand.ts'
+import { createFaultHand, REPORT_TTL_MS, type FaultHandDeps } from '../../src/daemon/fault-hand.ts'
 import { faultHandResult } from '../../app/shared/fault-hand.ts'
 import { faultReport } from '../../app/shared/fault-report.ts'
 import type { Fault } from '../../src/core/faults.ts'
@@ -14,7 +14,7 @@ interface World {
   slots: Record<string, Partial<SlotState>>
   route: 'inside' | 'terminal' | 'wait'
   state: DeliveryReceipt['state']
-  sent: { slotId: string; msg: DeliveryMessage; paths?: readonly string[] }[]
+  sent: { slotId: string; msg: DeliveryMessage; paths?: readonly string[]; until?: string }[]
   created: SlotCreate[]
   cancelled: string[]
 }
@@ -31,7 +31,7 @@ function world(over: Partial<World> = {}): { w: World; hand: ReturnType<typeof c
     },
     delivery: {
       routeOf: () => w.route,
-      deliver: async (slotId, msg, opts) => { w.sent.push({ slotId, msg, ...(opts?.paths ? { paths: opts.paths } : {}) }); return { id: 'm1', slotId, state: w.state, at: '' } },
+      deliver: async (slotId, msg, opts) => { w.sent.push({ slotId, msg, ...(opts?.paths ? { paths: opts.paths } : {}), ...(opts?.until ? { until: opts.until } : {}) }); return { id: 'm1', slotId, state: w.state, at: '' } },
       cancel: id => { w.cancelled.push(id); return true },
     },
     takesChannel: kind => kind === 'claude',
@@ -80,6 +80,18 @@ test('a new agent is born in the desk and its report waits for the channel; a ki
   assert.deepEqual(await hand({ sig: 'abc', target: { new: { kind: 'claude', cwd: '/p', desk: 'd1' } } }), { ok: true, slotId: 'n', state: 'queued' })
   assert.deepEqual(w.created, [{ kind: 'claude', cwd: '/p', desk: 'd1' }])
   assert.deepEqual(w.sent.map(s => [s.slotId, s.paths]), [['n', ['inside']]])
+})
+
+test('a report left waiting expires in about ten minutes, for an open agent and for a new one', async () => {
+  const { w, hand } = world({ state: 'queued' })
+  const from = Date.now()
+  await hand({ sig: 'abc', target: { slotId: 'a' } })
+  await hand({ sig: 'abc', target: { new: { kind: 'claude', cwd: '/p', desk: 'd1' } } })
+  assert.equal(w.sent.length, 2)
+  for (const { until } of w.sent) {
+    const left = Date.parse(until!) - from
+    assert.ok(left >= REPORT_TTL_MS && left < REPORT_TTL_MS + 5_000, String(until))
+  }
 })
 
 test('the window reads an error reply as a failure', () => {

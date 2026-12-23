@@ -11,6 +11,9 @@ import type { SlotState } from './protocol.ts'
 /** How long a pane resumed for this waits for its agent to open the channel. */
 export const RESUME_CHANNEL_MS = 30_000
 
+/** A report still queued after this long is dropped: it is never read long after the person's act. */
+export const REPORT_TTL_MS = 10 * 60_000
+
 export interface FaultHandDeps {
   faults(): Promise<Fault[]>
   slots: Pick<DoorSlots, 'get' | 'awake' | 'create'>
@@ -37,6 +40,8 @@ function targetOf(raw: unknown): FaultTarget | undefined {
   return { new: { kind: n.kind, cwd: n.cwd, desk: n.desk, ...(isText(n.profileId) ? { profileId: n.profileId } : {}) } }
 }
 
+const expiry = (): string => new Date(Date.now() + REPORT_TTL_MS).toISOString()
+
 const messageOf = (fault: Fault): DeliveryMessage => ({ kind: 'message', from: { name: 'pessoa', id: 'user', role: 'user' }, body: faultReport(fault) })
 
 export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise<FaultHandResult> {
@@ -56,7 +61,7 @@ export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise
     if (!isUp(state)) return fail('o agente desta guia não está rodando. Nada foi enviado.')
     const reachable = (): boolean => channel ? delivery.routeOf(slotId) !== 'wait' : !!slots.get(slotId)?.held
     if (!reachable()) return fail(channel ? 'o agente desta guia não está ouvindo agora; tente de novo em instantes. Nada foi enviado.' : NO_PATH)
-    const r = await delivery.deliver(slotId, messageOf(fault), channel ? undefined : { paths: ['terminal'] })
+    const r = await delivery.deliver(slotId, messageOf(fault), { until: expiry(), ...(channel ? {} : { paths: ['terminal'] as const }) })
     if (r.state === 'dropped') return fail('a guia escolhida não existe mais. Nada foi enviado.')
     if (r.unsent) return fail('o texto ficou na caixa do agente sem ser enviado: confira a guia antes de tentar de novo.', slotId)
     if (r.state !== 'queued') return { ok: true, slotId, state: 'sent' }
@@ -69,7 +74,7 @@ export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise
     if (!deps.takesChannel(spec.kind)) return fail('um agente novo deste tipo não recebe mensagens por dentro: escolha outro. Nada foi aberto nem enviado.')
     const slot = await slots.create({ kind: spec.kind, cwd: spec.cwd, desk: deps.desk(spec.desk), ...(spec.profileId ? { profileId: spec.profileId } : {}) })
     if (slot.status === 'error' || slot.status === 'exited') return fail(`o agente novo não abriu${slot.error ? `: ${slot.error}` : ''}. Nada foi enviado.`, slot.slotId)
-    const r = await delivery.deliver(slot.slotId, messageOf(fault), { paths: ['inside'] })
+    const r = await delivery.deliver(slot.slotId, messageOf(fault), { paths: ['inside'], until: expiry() })
     if (r.state === 'dropped') return fail('o agente novo foi fechado antes de receber. Nada foi enviado.')
     return { ok: true, slotId: slot.slotId, state: r.state === 'queued' ? 'queued' : 'sent' }
   }

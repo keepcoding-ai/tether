@@ -11,12 +11,17 @@ const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 /** Terminal and bidi controls: the report may be typed into a terminal, and none of these may act there or reorder it. */
 const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
 
+/** Characters drawn as nothing (tag characters among them): text the person cannot see and the agent would read. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu
+/** The `<` of what reads as a channel tag, which the quote prefix does not disarm. */
+const CHANNEL_TAG = /<(?=\/?channel)/gi
+
 /** What the person reads in place of a secret, in the report and on the screen (the registry stores `MASK`). */
 export const SHOWN_MASK = '[removido]'
 
-/** One line of error data as it is shown anywhere: no terminal or bidi controls, secrets named in Portuguese. */
+/** One line of error data as it is shown anywhere: nothing invisible, no controls or channel tags, secrets named in Portuguese. */
 export function shownText(line: string): string {
-  return line.replaceAll('\t', '  ').replace(CONTROLS, '').replaceAll(MASK, SHOWN_MASK)
+  return line.replaceAll('\t', '  ').replace(CONTROLS, '').replace(INVISIBLE, '').replace(CHANNEL_TAG, '‹').replaceAll(MASK, SHOWN_MASK)
 }
 
 /** The lines of a text, each as `shownText`. */
