@@ -44,6 +44,7 @@ import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { createControlsStrip, type ControlsStrip } from './agent-controls.ts'
+import { createPairCard, type PairCardEl } from './pair-card.ts'
 import { fitChips, INTERRUPT_TEXT, interruptNote, interruptOffered, stillSpoke, THINKING_WORDS, thinkingMembers, type ChipWidths, type InterruptResult } from './thinking-rules.ts'
 import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
@@ -75,8 +76,8 @@ import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  agentLinkOf, applyLine, applyPage, replaceLine, trimmedHead, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, type ViewLine, idByName, memberAria, memberRows, mergeNewest,
+  HELD_TEXT, heldSpeech, MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline, stickAfterScroll,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -392,6 +393,8 @@ export function createChannelViews(host: ChannelHost) {
     private error = ''
     private loaded = false
     private stick = true
+    /** The conversation's height the size observers last saw (stickAfterScroll). */
+    private handledHeight: number | undefined
     private unread = 0
     /** Scrolled far above the end (reading-rules.ts isFarUp), as of the last scroll event. */
     private farUp = false
@@ -434,11 +437,15 @@ export function createChannelViews(host: ChannelHost) {
     private epoch: string | undefined
     /** How many rows this view built (the tests' proof that a line builds its own row, not the list). */
     private built = 0
-    /** The card of a conversation of two (host.pair), between the conversation and the box. */
-    private readonly pairCard = el('div', 'ch-pcard')
-    /** A card's refusal, under its buttons, until the card changes. */
-    private pairNote = ''
-    private answering = false
+    /** What the other one of a conversation of two asks (host.pair), between the conversation and the strip of who is at work. */
+    private readonly pairCard: PairCardEl | undefined = host.pair && createPairCard({
+      card: () => host.pair?.card(this.channelId),
+      answer: async (choice, id) => host.pair?.answer(this.channelId, choice, id),
+      keys: () => host.pair?.keys?.(this.channelId),
+      reply: () => host.pair?.reply?.(this.channelId),
+      markdown: text => this.speech(text),
+      alert: text => this.composer.alert(text),
+    })
     /** The conversation was last drawn degraded (host.pair). */
     private drewDegraded = false
     /** The other one's settings by the box (host.pair `controls`), made with the box of a conversation that has them. */
@@ -761,15 +768,14 @@ export function createChannelViews(host: ChannelHost) {
       this.thinkAll.setAttribute('aria-label', INTERRUPT_TEXT.all)
       this.thinkAll.append(glyph('stop-fill'))
       this.thinkAll.addEventListener('click', () => { void this.interrupt() })
-      this.foot.append(this.thinkEl, ...(host.pair ? [this.pairCard] : []), this.composerSlot)
-      if (host.pair) { this.pairCard.hidden = true; this.pairCard.setAttribute('role', 'alert') }
+      this.foot.append(this.thinkEl, this.composerSlot)
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
       this.announceEl.setAttribute('aria-atomic', 'true')
       // The "novas" bar floats over the end of the conversation only (not over the speaking box under it): the two share a positioned box.
       const wrap = el('div', 'ch-msgs-wrap')
       wrap.append(this.msgs, this.newBar)
-      this.conv.append(wrap, this.announceEl, this.muteBox, this.foot)
+      this.conv.append(wrap, this.announceEl, this.muteBox, ...(this.pairCard ? [this.pairCard.element] : []), this.foot)
       this.buildHoverBar()
       this.msgs.addEventListener('mouseover', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
@@ -1014,6 +1020,7 @@ export function createChannelViews(host: ChannelHost) {
       this.contentRo?.disconnect()
       this.thinkRo?.disconnect()
       this.ctlStrip?.dispose()
+      this.pairCard?.dispose()
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
@@ -1276,7 +1283,7 @@ export function createChannelViews(host: ChannelHost) {
       if (pin) { this.heardPin(pin.seq, pin.type === 'pin'); return }
       // Her own speech always takes her to the end and clears the count.
       if ((ev.line.kind === 'message' || ev.line.kind === 'poll') && isMine(ev.line) && !this.find.isFiltering()) { this.stick = true; this.unread = 0; this.farUp = false; this.gliding = false }
-      if (!this.stick) this.unread++
+      if (!this.stick && !(ev.line as ViewLine).covered) this.unread++
       // Reading the end past the bound: the oldest go, and the list is drawn whole (once per HOLD_STEP lines).
       const trimmed = this.stick && !this.find.isFiltering() && this.trimHead()
       if (trimmed || !this.appendNewest()) this.paintMsgs()
@@ -1304,13 +1311,15 @@ export function createChannelViews(host: ChannelHost) {
 
     /** A held line came again with other content (it grew): only its row is built again, in place. */
     private heardGrown(line: Line): void {
+      // A line that was covered has no row to build again: the list is drawn with it in its place.
+      const uncovered = (this.timeline.lines.find(l => l.seq === line.seq) as ViewLine | undefined)?.covered === true
       const next = replaceLine(this.timeline, line)
       if (next === this.timeline) return
       this.timeline = next
       const seq = String(line.seq)
       const old = [...this.msgs.querySelectorAll<HTMLElement>('[data-seq]')].find(e => e.dataset.seq === seq && !e.classList.contains('ch-day'))
       const row = old ? this.rows().find(r => (r.kind === 'say' || r.kind === 'notice') && r.seq === line.seq) : undefined
-      if (!old || !row || this.find.isFiltering()) { if (!old) return; this.paintMsgs() } else {
+      if (!old || !row || this.find.isFiltering()) { if (!old && !uncovered) return; this.paintMsgs() } else {
         const fresh = this.rowEl(row)
         old.replaceWith(fresh)
         this.contentRo?.observe(fresh)
@@ -1359,48 +1368,12 @@ export function createChannelViews(host: ChannelHost) {
     /** The card or the degraded state changed (host.pair). */
     onPair(): void {
       if (this.disposed) return
-      this.pairNote = ''
       this.paintFoot()
       // Only the degraded state changes the conversation itself (a card is the foot's alone).
       const degraded = host.pair?.degraded(this.channelId) !== undefined
       if (degraded === this.drewDegraded) return
       this.paintHead()
       this.paintMsgs()
-    }
-
-    /** The card of a conversation of two, drawn again from the host; hidden when none waits. */
-    private paintCard(): void {
-      const pair = host.pair
-      const card = pair && pair.degraded(this.channelId) === undefined ? pair.card(this.channelId) : undefined
-      this.pairCard.hidden = card === undefined
-      if (!card) { this.pairCard.replaceChildren(); return }
-      const kids: HTMLElement[] = [el('div', 'ch-pcard-kind', card.kind), el('div', 'ch-pcard-title', card.title || card.kind)]
-      if (card.text && card.text.trim() !== card.title.trim()) kids.push(el('div', 'ch-pcard-text', card.text))
-      const opts = el('div', 'ch-pcard-opts')
-      for (const o of card.options) {
-        const b = el('button', 'ch-btn ch-pcard-opt', o.label)
-        b.type = 'button'
-        b.dataset.choice = o.id
-        b.disabled = this.answering
-        b.addEventListener('click', () => { void this.answerCard(o.id) })
-        opts.append(b)
-      }
-      kids.push(opts)
-      if (this.pairNote) kids.push(el('div', 'ch-pcard-note', this.pairNote))
-      this.pairCard.replaceChildren(...kids)
-    }
-
-    private async answerCard(choice: string): Promise<void> {
-      const pair = host.pair
-      if (!pair || this.answering) return
-      this.answering = true
-      this.paintCard()
-      let refusal: string | undefined
-      try { refusal = await pair.answer(this.channelId, choice) } catch (e) { refusal = (e as Error).message }
-      this.answering = false
-      if (this.disposed) return
-      this.pairNote = refusal ?? ''
-      this.paintCard()
     }
 
     /** The pill of the other one's settings by the box, once, when the conversation has them (the Direto). */
@@ -1412,6 +1385,7 @@ export function createChannelViews(host: ChannelHost) {
         controls,
         alert: text => this.composer.alert(text),
         visible: () => this.visible(),
+        asking: () => host.pair?.card(this.channelId) !== undefined,
       })
       this.composer.setSettings(this.ctlStrip.element)
       void this.ctlStrip.read()
@@ -2381,7 +2355,7 @@ export function createChannelViews(host: ChannelHost) {
       // The filtered conversation is the search's own view: it keeps neither the pane's scroll memory nor its seen marks.
       if (this.find.isFiltering()) { if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder(); return }
       this.lastTop = m.scrollTop
-      this.stick = isNearBottom(m.scrollTop, m.clientHeight, m.scrollHeight)
+      this.stick = stickAfterScroll(this.stick, this.handledHeight, m.scrollTop, m.clientHeight, m.scrollHeight)
       // A glide to the end is under way: the pane is at the end until it arrives (or the person takes over).
       if (this.gliding) { if (m.scrollHeight - m.scrollTop - m.clientHeight <= 1) this.gliding = false; else this.stick = true }
       this.farUp = !this.stick && isFarUp(m.scrollTop, m.clientHeight, m.scrollHeight)
@@ -2402,6 +2376,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.classList.toggle('ch-mtop', top)
       if (!this.membersTouched && this.element.clientWidth > 0 && this.membersOpen === top) this.membersOpen = !top
       this.paintSide()
+      this.handledHeight = this.msgs.clientHeight
       const vis = this.visible()
       const shown = vis && !this.wasVisible
       this.wasVisible = vis
@@ -3240,7 +3215,8 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       if (host.pair) {
-        this.paintCard()
+        this.pairCard?.paint()
+        if (host.pair.card(this.channelId)) this.ctlStrip?.closeCard()
         // A conversation that cannot be read here has no box (the conversation says why and shows the way out).
         if (host.pair.degraded(this.channelId) !== undefined) { this.composerSlot.replaceChildren(); return }
         this.mountControls()
@@ -3441,6 +3417,7 @@ export function createChannelViews(host: ChannelHost) {
     private watchContent(): void {
       if (this.disposed) return
       this.contentRo ??= new ResizeObserver(() => {
+        this.handledHeight = this.msgs.clientHeight
         if (this.disposed || this.pendingScroll !== undefined || !this.visible() || this.find.isFiltering()) return
         // Reading above: whatever changed height over the speech she is on is paid back, so the speech stays where it was.
         if (!this.stick) { this.anchorBack(this.anchor); return }

@@ -28,6 +28,10 @@ export const BOTTOM_SLACK_PX = 80
 /** The lines the pane holds, ascending by `seq`, with no repeat. `more`: older lines exist; `last`: the newest `seq` known. */
 export interface Timeline { lines: readonly Line[]; more: boolean; last: number }
 
+/** A line as the view holds it. `covered`: it is no row for now (a conversation of two, whose card draws the same thing). */
+export type ViewLine = Line & { covered?: true }
+const covered = (l: Line): boolean => (l as ViewLine).covered === true
+
 export const emptyTimeline = (): Timeline => ({ lines: [], more: false, last: 0 })
 
 /** Whether `a` was edited or deleted later than `b` (the edit notices are no row: a page is how a pane that missed one learns of it). */
@@ -37,7 +41,7 @@ const amendedLater = (a: Line, b: Line): boolean => (a.deletedAt !== undefined &
 function mergeLines(held: readonly Line[], incoming: readonly Line[]): Line[] {
   const bySeq = new Map<number, Line>()
   for (const l of incoming) bySeq.set(l.seq, l)
-  for (const l of held) { const had = bySeq.get(l.seq); if (!had || !amendedLater(had, l)) bySeq.set(l.seq, l) }
+  for (const l of held) { const had = bySeq.get(l.seq); if (!had || (!amendedLater(had, l) && covered(had) === covered(l))) bySeq.set(l.seq, l) }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
 }
 
@@ -129,7 +133,7 @@ export function replaceLine(t: Timeline, line: Line): Timeline {
   while (i >= 0 && t.lines[i]!.seq > line.seq) i--
   if (i < 0 || t.lines[i]!.seq !== line.seq) return t
   const had = t.lines[i]!
-  if (had.body === line.body && had.kind === line.kind && had.detail === line.detail && had.at === line.at) return t
+  if (had.body === line.body && had.kind === line.kind && had.detail === line.detail && had.at === line.at && covered(had) === covered(line)) return t
   const lines = [...t.lines]
   lines[i] = line
   return { ...t, lines }
@@ -306,7 +310,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
   }
   for (const l of lines) {
     // The person's edit or deletion of a speech: it changed that speech (a read folds it) and is no row of its own.
-    if (amendOf(l) || pinOf(l)) continue
+    if (amendOf(l) || pinOf(l) || covered(l)) continue
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {
@@ -543,6 +547,15 @@ export function muteBar(answer: MembersAnswer): string {
 /** Whether the pane is reading the end of the conversation: a new line then scrolls into view; otherwise it only counts. */
 export const isNearBottom = (scrollTop: number, clientHeight: number, scrollHeight: number, slack = BOTTOM_SLACK_PX): boolean =>
   scrollHeight - (scrollTop + clientHeight) <= slack
+
+/**
+ * `stick` after a scroll event. `handled` is the conversation's height the size observers last saw (undefined: none yet). A
+ * scroll event of an earlier append can be delivered after something took room from the conversation (a card) and before the
+ * observer ran: the distance to the end then comes from the resize, not from a scroll, so such an event never turns `stick`
+ * off. At a height already handled, the position alone decides.
+ */
+export const stickAfterScroll = (stick: boolean, handled: number | undefined, scrollTop: number, clientHeight: number, scrollHeight: number): boolean =>
+  handled !== undefined && handled !== clientHeight ? stick : isNearBottom(scrollTop, clientHeight, scrollHeight)
 
 export const unreadLabel = (n: number): string => (n === 1 ? '1 fala nova' : `${n} falas novas`)
 

@@ -837,6 +837,26 @@ const CONTROL_REASONS: Readonly<Record<string, string>> = {
   newline: 'o comando não foi enviado',
 }
 
+/** What the other one asks (pair-card.ts). `keys`: the key, what its button shows, and its name. */
+export const PAIR_CARD_TEXT = {
+  rows: 'A tela do agente',
+  field: 'Escrever na tela do agente',
+  write: 'Escrever',
+  there: 'Responda no terminal do agente, no computador.',
+  /** The form of the agent's questions (pair-ask.ts). */
+  asks: 'O agente pergunta',
+  other: 'Outra resposta',
+  many: 'pode marcar mais de uma',
+  reply: 'Responder',
+  /** The field of a plan's card, in place of the option that asks for changes. */
+  changes: 'Dizer o que mudar',
+  changesSend: 'Enviar',
+  keys: [
+    ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
+    ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],
+  ] as ReadonlyArray<readonly [key: string, label: string, name: string]>,
+} as const
+
 /** The agent's settings by the box (agent-controls.ts): the pill, its card and what a change that did not hold says. */
 export const CONTROLS_TEXT = {
   strip: 'Ajustes do agente',
@@ -851,6 +871,8 @@ export const CONTROLS_TEXT = {
    * sentence (an `unavailable`'s, already in Portuguese) as it came.
    */
   failed: (label: string, state: string, reason?: string): string => {
+    if (state === 'kept') return reason ? `${label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : `${label}: continuou como estava.`
+    if (state === 'unconfirmed') return `${label}: não deu para confirmar se mudou. Veja no terminal do agente.`
     const why = state === 'unsent' ? 'não chegou ao agente' : state === 'refused' ? 'o agente recusou' : state === 'unavailable' ? 'indisponível agora' : 'não foi possível mudar'
     const said = reason ? CONTROL_REASONS[reason] ?? reason : undefined
     return `${label}: ${why}${said ? ` (${said})` : ''}.`

@@ -76,6 +76,7 @@ const SHEETS = [
   join(here, 'shell.css'),
   join(repoRoot, 'app', 'renderer', 'select.css'),
   join(repoRoot, 'extensions', 'channels', 'renderer', 'channels.css'),
+  join(repoRoot, 'extensions', 'channels', 'renderer', 'pair-card.css'),
   join(repoRoot, 'extensions', 'regency', 'renderer', 'regency.css'),
   // The terminal's own sheet (the screen of "Espiar"); the web's casing of it comes after, in regency.css.
   join(repoRoot, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css'),
