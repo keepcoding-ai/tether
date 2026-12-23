@@ -11,8 +11,8 @@ export const CHECK_EVERY_MS = 4 * 3_600_000
 export const CHECK_JITTER_MS = 15 * 60_000
 /** Wait after the first failure to reach the channel; it doubles up to CHECK_EVERY_MS. */
 export const RETRY_FIRST_MS = 30 * 60_000
-/** A cache in front of the channel may serve a new manifest beside the old signature: both are fetched again, once, after this. */
-export const SIGNATURE_RETRY_MS = 60_000
+/** A cache in front of the channel may serve a new manifest beside the old signature: both are fetched again, once, after this (just past the 300 s the cache keeps a file). */
+export const SIGNATURE_RETRY_MS = 310_000
 
 export type UpdateFetch = (url: string, init: { signal: AbortSignal; cache: 'no-store' }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>
 
