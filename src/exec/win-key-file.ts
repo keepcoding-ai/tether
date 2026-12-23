@@ -45,7 +45,8 @@ let api: ReturnType<typeof loadApi> | undefined
 function loadApi() {
   if (process.platform !== 'win32') throw new Error('só no Windows')
   if (process.arch !== 'x64' && process.arch !== 'arm64') throw new Error(`arquitetura sem suporte: ${process.arch}`) // the structures below are 64-bit
-  const koffi = requireNative('koffi') as Koffi
+  let koffi: Koffi
+  try { koffi = requireNative('koffi') as Koffi } catch (e) { throw new Error(`o koffi não carregou: ${(e as Error).message.split('\n')[0]}`) }
   const k = koffi.load('kernel32.dll')
   const a = koffi.load('advapi32.dll')
   return {

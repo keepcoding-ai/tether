@@ -1,7 +1,7 @@
 // The pipe's key: who may speak to tetherd. Each tetherd draws a fresh 256-bit key once it owns the pipe and writes it to
 // <home>/tetherd.key, readable only by the user who runs it (Windows: born with an explicit DACL of that user and
-// SYSTEM, no inheritance; elsewhere: mode 0600 in a 0700 home). When the file cannot be made private, the key goes in only if the
-// folder is private already; otherwise tetherd refuses to start (prepareKeyFile). A client proves it read the file without sending it, by a
+// SYSTEM, no inheritance; elsewhere: mode 0600 in a 0700 home). When the file cannot be made private, tetherd
+// refuses to start (prepareKeyFile; elsewhere than Windows, a folder that is private already will do). A client proves it read the file without sending it, by a
 // challenge-response over HMAC-SHA256, and tetherd proves the same to the client, so a program that took the pipe's name
 // first (the pipe namespace is global to the machine) cannot pass for it:
 //
@@ -137,7 +137,7 @@ export async function folderIsPrivate(dir: string): Promise<boolean> {
   return agentExecutor().run('isPrivateFolder', [dir]).catch(() => false)
 }
 
-/** The key file could not be made private and its folder is not private either: the process refuses to serve. */
+/** The key file could not be made private: the process refuses to serve. */
 export class KeyNotPrivateError extends Error {
   constructor(message: string) {
     super(message)
@@ -148,9 +148,9 @@ export class KeyNotPrivateError extends Error {
 /**
  * Makes a key file ready for `path` (in `home`) and returns its staged path, `<path>.<pid>-<rand>.new`: a NEW file, so nothing
  * planted is ever reused (a file another account left at the key's path, with its own entries and its own owner, is replaced
- * by the rename in fillKeyFile, never written into), private from its birth (createPrivate). When that fails, a plain new file
- * is accepted only if the folder is private to the user already (the default home is), whose entries it inherits; otherwise
- * KeyNotPrivateError says what to do. Runs before the process serves anything, so a refusal serves nothing. The key's own path
+ * by the rename in fillKeyFile, never written into), private from its birth (createPrivate). When that fails, KeyNotPrivateError
+ * says why. Windows: always, whatever the home: a folder that reads as private now may have been opened before, by someone who
+ * kept a handle that can open it again. Elsewhere a plain new file is accepted in a folder private to the user. Runs before the process serves anything, so a refusal serves nothing. The key's own path
  * is not touched here: a process that then loses the pipe's race never removes the winner's key.
  */
 export async function prepareKeyFile(home: string, path: string, log: (msg: string) => void): Promise<string> {
@@ -161,6 +161,10 @@ export async function prepareKeyFile(home: string, path: string, log: (msg: stri
   } catch (e) {
     const why = (e as Error).message
     await discardKeyFile(staged) // whatever the failure left is never used
+    if (process.platform === 'win32') {
+      throw new KeyNotPrivateError(`não consegui criar ${path} já legível só por você (${why}): recusei subir, porque outra conta da máquina `
+        + 'poderia ler a chave. A pasta do tether (TETHER_HOME) precisa ficar num disco NTFS em que você possa escrever; se a causa for o koffi, reinstale o tether')
+    }
     if (!(await folderIsPrivate(home))) {
       throw new KeyNotPrivateError(`não consegui deixar ${path} legível só por você (${why}), e a pasta ${home} não é privada: `
         + 'recusei subir, porque outra conta da máquina poderia ler a chave. Corrija as permissões da pasta ou aponte TETHER_HOME para uma pasta só sua')
@@ -211,6 +215,10 @@ export async function fillKeyFile(path: string, staged: string): Promise<Buffer>
       throw new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)
     }
   }
+  if (process.platform === 'win32') { // no file born private, no key: a plain one is never filled
+    await discardKeyFile(staged)
+    throw new KeyNotPrivateError(`não consegui escrever a chave nova para ${path} (o arquivo preparado não está aberto por este processo): recusei servir`)
+  }
   try {
     await writeFile(staged, key.toString('hex'), { encoding: 'utf8', mode: 0o600 })
   } catch (e) {
@@ -222,7 +230,6 @@ export async function fillKeyFile(path: string, staged: string): Promise<Buffer>
       await rename(staged, path)
       return key
     } catch (e) {
-      // Windows: a reader that opened the old key without delete sharing holds it for a moment.
       if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) {
         await discardKeyFile(staged)
         throw new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)

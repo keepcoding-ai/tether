@@ -165,7 +165,19 @@ describe('the key is private before it holds anything and before the pipe answer
     assert.deepEqual(readdirSync(home).filter((n) => n.endsWith('.new')), [], 'no staged file left')
   })
 
-  test('TPK-4: restricting fails in a private folder: the half-restricted file is dropped and the key goes into a NEW one', async () => {
+  test('Windows: making the private file fails in a private folder: the host refuses all the same, no key and no staged file', { skip: !win }, async () => {
+    const home = tempHome()
+    homes.push(home)
+    const pipe = uniquePipe(home)
+    const { ex } = watchingExecutor(hostKeyPath(home, pipe), pipe, async () => { throw new Error('CreateFileW falhou') }, { isPrivateFolder: true })
+    setAgentExecutor(ex)
+    const host = new ProcHost({ home, pipe, persist: false, idleMs: 600_000 })
+    await assert.rejects(host.listen(), (e: Error) => e instanceof KeyNotPrivateError && /CreateFileW falhou/.test(e.message) && /recusei subir/.test(e.message))
+    assert.equal(await answers(pipe), false, 'nothing listens')
+    assert.deepEqual(readdirSync(home).filter((n) => n.endsWith('.new') || n.endsWith('.key')), [])
+  })
+
+  test('TPK-4, elsewhere than Windows: restricting fails in a private folder: the half-restricted file is dropped and the key goes into a NEW one', { skip: win }, async () => {
     const home = tempHome()
     homes.push(home)
     const pipe = uniquePipe(home)

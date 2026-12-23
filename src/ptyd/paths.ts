@@ -35,4 +35,5 @@ export const PTYD_TARGET: HostTarget = {
   // Lazy: the app bundles this module as CJS, where import.meta.url is empty and evaluating it at load would throw.
   get main() { return fileURLToPath(new URL('./main.ts', import.meta.url)) },
   pipeEnv: 'TETHER_PTYD_PIPE',
+  logPath: ptydLogPath,
 }
