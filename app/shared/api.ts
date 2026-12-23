@@ -162,6 +162,8 @@ export interface TetherApi {
   panelVisible(slotId: string, visible: boolean): void
   reconnect(): void
   loadLayout(): Promise<unknown | null>
+  /** Slots the sync could not create here yet: their panes are kept without a slot. null: unknown (the file could not be read). */
+  waitingSlots(): Promise<string[] | null>
   saveLayout(layout: unknown): Promise<void>
   /** Main is about to sync (app/main/sync-runner.ts): the renderer writes its arrangement now; main hears back once the listener's promise settles. */
   onFlushLayout(listener: () => Promise<void> | void): () => void

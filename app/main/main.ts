@@ -12,7 +12,7 @@ import { Executor } from '../../src/exec/executor.ts'
 import type { OpTable } from '../../src/exec/table.ts'
 import { setMainExecutor } from './main-executor.ts'
 import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
-import { loadLayoutFile } from './layout-file.ts'
+import { loadLayoutFile, loadWaitingSlots } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
 import { useBundledNode } from './bundled-node.ts'
@@ -1291,6 +1291,7 @@ ipcMain.handle('tether:connection', (): ConnectionState => connectionState())
 
 // layout.json keeps its previous content in layout.json.bak on every save and falls back to it (layout-file.ts).
 ipcMain.handle('layout:load', () => loadLayoutFile(mainExec, layoutPath))
+ipcMain.handle('layout:waiting-slots', () => loadWaitingSlots(mainExec, home))
 ipcMain.handle('layout:save', (_e, layout: unknown) => syncRunner.saveLayout(layout)) // held while a sync child runs
 // The renderer asks for this when it reads an older file (v1, v2, v3): layout.json.bak rotates on every save, layout.v<n>.bak
 // keeps the last content of that version for good (a copy: layout.json itself is not touched until the person changes

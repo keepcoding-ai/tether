@@ -34,6 +34,7 @@ const api: TetherApi = {
   panelVisible: (slotId, visible) => ipcRenderer.send('panel:visible', slotId, visible),
   reconnect: () => ipcRenderer.send('tether:reconnect'),
   loadLayout: () => ipcRenderer.invoke('layout:load'),
+  waitingSlots: () => ipcRenderer.invoke('layout:waiting-slots'),
   saveLayout: layout => ipcRenderer.invoke('layout:save', layout),
   onFlushLayout: listener => on<number>('tether:flush-layout', id => { void Promise.resolve().then(listener).catch(() => {}).finally(() => ipcRenderer.send('tether:layout-flushed', id)) }),
   backupLayout: (version?: 1 | 2 | 3) => ipcRenderer.invoke('layout:backup', version ?? 1),

@@ -10,18 +10,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { allPanelIds, planRestore, type Layout } from '../../app/renderer/layout.ts'
+import { loadWaitingSlots } from '../../app/main/layout-file.ts'
+import { Executor } from '../../src/exec/executor.ts'
 import { cmdSync, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
 import { readLayoutFile, writeLayoutFile } from '../../src/core/sync/disk-ports.ts'
 import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
 import { listSlots } from '../../src/core/store-sync.ts'
 
-/** The two red cases: the fix removes this mark. */
-const LOST = 'planRestore prunes the pane of a waiting slot and the flush before the sync writes the pruned desk, so every machine loses it'
 const PASS = 'test-only-passphrase-1'
 let root: string
 let seq = 0
 before(() => { root = mkdtempSync(join(tmpdir(), 'tether-sync-restore-')) })
-after(() => { rmSync(root, { recursive: true, force: true }) })
+const ex = new Executor({ mode: 'inline' })
+after(async () => { await ex.close(); rmSync(root, { recursive: true, force: true }) })
 
 interface Machine { home: string; user: string; err: string; out: string; stdin: string; io: SyncIo }
 
@@ -77,10 +78,11 @@ function seed(m: Machine, panes: Pane[]): void {
 
 /**
  * The app open on `m` as a sync cycle starts: the window restored the file (main.ts restoreLayout: planRestore over the slots
- * tetherd lists) and the flush before the child (main.ts onFlushLayout) writes the live arrangement.
+ * tetherd lists and the ones the sync left waiting, read as main reads them) and the flush before the child (main.ts onFlushLayout) writes the live arrangement.
  */
-function appFlush(m: Machine): void {
-  const plan = planRestore(readLayoutFile(m.home), new Set(listSlots(m.home).map((s) => s.slotId)))
+async function appFlush(m: Machine): Promise<void> {
+  const waiting = await loadWaitingSlots(ex, m.home)
+  const plan = planRestore(readLayoutFile(m.home), new Set(listSlots(m.home).map((s) => s.slotId)), undefined, waiting && new Set(waiting))
   assert.ok(plan.layout)
   writeLayoutFile(m.home, plan.layout)
 }
@@ -104,10 +106,10 @@ function bareRemote(): string {
 
 /** Origin sends; a new machine connects; its next cycle runs (with the app open or not); origin syncs again. */
 async function roundTrip(a: Machine, b: Machine, remote: string, appOpen: boolean): Promise<{ arrived: string[]; restored: string[]; remote: string[]; origin: string[] }> {
-  if (appOpen) appFlush(b)
+  if (appOpen) await appFlush(b)
   await sync(b, 'connect', remote, '--from-app')
   const arrived = panesOf(b)
-  if (appOpen) appFlush(b) // the window reloaded with what arrived; the next cycle (periodic, change, "now") starts
+  if (appOpen) await appFlush(b) // the window reloaded with what arrived; the next cycle (periodic, change, "now") starts
   await sync(b, 'now', '--from-app')
   const out = { arrived, restored: panesOf(b), remote: remotePanes(remote) }
   await sync(a, 'now')
@@ -117,7 +119,7 @@ async function roundTrip(a: Machine, b: Machine, remote: string, appOpen: boolea
 const everywhere = (ids: string[]): object => ({ arrived: ids, restored: ids, remote: ids, origin: ids })
 
 describe('sync: a pane whose slot is waiting on the restored machine', () => {
-  test('place with no folder here, app open: the pane stays on every machine', { todo: LOST }, async () => {
+  test('place with no folder here, app open: the pane stays on every machine', async () => {
     const remote = bareRemote()
     const [a, b] = [machine(), machine()]
     seed(a, [{ id: 's1', cwd: join(a.user, 'proj') }, { id: 's2', cwd: join(root, 'outside', 'work') }])
@@ -127,7 +129,7 @@ describe('sync: a pane whose slot is waiting on the restored machine', () => {
     assert.deepEqual(got, everywhere(['s1', 's2']))
   })
 
-  test('args still locked (passphrase not typed yet), app open: the pane stays, and unlocking brings its slot', { todo: LOST }, async () => {
+  test('args still locked (passphrase not typed yet), app open: the pane stays, and unlocking brings its slot', async () => {
     const remote = bareRemote()
     const [a, b] = [machine(), machine()]
     seed(a, [{ id: 's1', cwd: join(a.user, 'proj') }, { id: 's2', cwd: join(a.user, 'proj'), args: ['--model', 'x'] }])
@@ -140,6 +142,7 @@ describe('sync: a pane whose slot is waiting on the restored machine', () => {
     b.stdin = JSON.stringify({ passphrase: PASS })
     await sync(b, 'passphrase', 'unlock', '--stdin')
     assert.deepEqual(listSlots(b.home).map((s) => s.slotId).sort(), ['s1', 's2'], 'the key brought the slot')
+    assert.deepEqual(await loadWaitingSlots(ex, b.home), [], 'a born slot waits no more')
     assert.deepEqual({ ...got, unlocked: panesOf(b) }, { ...everywhere(['s1', 's2']), unlocked: ['s1', 's2'] })
   })
 
