@@ -61,6 +61,7 @@ import {
   type SlotStatus,
   type StopWhy,
 } from './protocol.ts'
+import { PROBE_NAME, runProbe } from './probe.ts'
 import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
 import { describePlanFailure, errorText, explainSpawnFailure } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
@@ -612,6 +613,8 @@ class DaemonImpl implements Daemon {
   private readonly connectPanelHost: (launch: boolean) => Promise<HostClient | undefined>
   /** The link to tether-ptyd, created at the first hosted launch. */
   private panelHost: PanelHost | undefined
+  /** The probe terminal in course: callers meanwhile share it. */
+  private probing: Promise<void> | undefined
   /** pid of the tether-ptyd last connected to (from its hello). */
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
@@ -2172,6 +2175,15 @@ class DaemonImpl implements Daemon {
     this.pump()
   }
 
+  /** The probe terminal (probe.ts), through the path a new pane takes: tether-ptyd, else in process. */
+  private probe(): Promise<void> {
+    this.probing ??= runProbe(async (plan, onData, onExit) => {
+      const opts = { cols: 80, rows: 24, onData, onExit }
+      return this.panelHostOn ? this.panels().spawn(PROBE_NAME, plan, opts) : spawnPty(plan, opts)
+    }, this.home).finally(() => { this.probing = undefined })
+    return this.probing
+  }
+
   /** The link to tether-ptyd (created once; it reconnects, and relaunches the host, at the next spawn after a drop). */
   private panels(): PanelHost {
     this.panelHost ??= new PanelHost({
@@ -2799,6 +2811,12 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.asker ? { acts: this.identityOf(client.asker).who } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
+      case 'probe':
+        try { await this.probe() } catch (e) {
+          this.log(`probe terminal: ${errorText(e)}`)
+          throw new RequestError('spawn-failed', errorText(e))
+        }
+        return { t: 'ok', id }
       case 'sessions-summary':
         return { t: 'ok', id, summary: this.sessions.summary() }
       case 'sessions-query':
