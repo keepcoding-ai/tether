@@ -42,7 +42,14 @@ export interface Profile {
 }
 
 /** What a client sends to create or edit a profile: the id is optional (absent = new profile, derived from the name). */
-export type ProfileInput = Omit<Profile, 'id'> & { id?: string }
+export type ProfileInput = Omit<Profile, 'id'> & {
+  id?: string
+  /**
+   * Set by the sync: the profile comes from another machine and is kept even when its agent is not registered here (its
+   * extension is off, or it is derived in an agents.json that did not travel), as a read of the file keeps it. Never stored.
+   */
+  keepUnknownAgent?: boolean
+}
 
 export interface ProfilesFile {
   v: 1
@@ -267,7 +274,8 @@ export function validateProfile(p: ProfileInput): Validation {
   const warnings: string[] = []
   if (typeof p.name !== 'string' || !p.name.trim()) errors.push('o perfil precisa de um nome')
   // Saving consults the registry (reading profiles.json does not: a profile of an agent whose extension is off is kept).
-  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
+  // The sync keeps such a profile too (keepUnknownAgent).
+  if (!isProfileAgent(p.agent) || (p.agent !== 'shell' && !p.keepUnknownAgent && !agentRegistry.has(p.agent))) errors.push(`agente inválido: ${String(p.agent)} (use ${agentChoices()})`)
   if (p.id !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id)) errors.push(`id inválido: ${JSON.stringify(p.id)}`)
   if (!isStringArray(p.args)) errors.push('args precisa ser uma lista de textos')
   else if (p.agent !== 'shell' && isProfileAgent(p.agent)) {

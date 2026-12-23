@@ -109,7 +109,9 @@ export function createDiskPorts(opts: DiskPortsOpts): SyncPorts {
     const current = readProfiles(home, { raw: true }).profiles
     const keep = new Set(next.map((p) => p.id))
     for (const p of next) {
-      if (!same(current.find((c) => c.id === p.id), p)) await daemon.request({ t: 'profile-save', profile: p })
+      if (same(current.find((c) => c.id === p.id), p)) continue
+      // An agent this machine does not have is no reason to refuse what the person has on the others (nor to stop the import).
+      await daemon.request({ t: 'profile-save', profile: p.agent === 'shell' ? p : { ...p, keepUnknownAgent: true } })
     }
     for (const c of current) if (!keep.has(c.id)) await daemon.request({ t: 'profile-delete', profileId: c.id })
   }
