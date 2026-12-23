@@ -30,7 +30,6 @@ export const manifest: ExtensionManifest = {
       { command: 'explorer.reveal', title: 'Revelar no explorador', category: EXPLORER, icon: 'target' },
       { command: 'explorer.refresh', title: 'Explorador: atualizar', category: EXPLORER, icon: 'arrows-clockwise' },
       { command: 'explorer.collapse-all', title: 'Explorador: recolher tudo', category: EXPLORER, icon: 'arrows-in-line-vertical' },
-      { command: 'explorer.follow', title: 'Explorador: seguir o agente ativo (liga/desliga)', category: EXPLORER, icon: 'target' },
       { command: 'explorer.new-file', title: 'Explorador: novo arquivo…', category: EXPLORER, icon: 'file-plus' },
       { command: 'explorer.new-folder', title: 'Explorador: nova pasta…', category: EXPLORER, icon: 'folder-plus' },
       { command: 'explorer.rename', title: 'Explorador: renomear…', category: EXPLORER, icon: 'pencil-simple' },
@@ -38,7 +37,6 @@ export const manifest: ExtensionManifest = {
       { command: 'explorer.copy-path', title: 'Explorador: copiar caminho', category: EXPLORER, icon: 'copy' },
       { command: 'explorer.copy-relative-path', title: 'Explorador: copiar caminho relativo', category: EXPLORER, icon: 'copy' },
       { command: 'explorer.new-pane', title: 'Explorador: novo painel aqui…', category: EXPLORER, icon: 'terminal-window' },
-      { command: 'explorer.auto-reveal', title: 'Explorador: revelar o arquivo ativo (liga/desliga)', category: EXPLORER, icon: 'target' },
     ],
     keybindings: [
       { key: 'ctrl+k e', command: 'explorer.focus' },                   // VS Code's "focus the explorer" is Ctrl+Shift+E (taken here: duplicate below)

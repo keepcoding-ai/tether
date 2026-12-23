@@ -43,7 +43,7 @@ export const CHANNEL_VERBS: readonly VerbDef[] = [
 const TOOLS = ['say', 'list', 'read'].map((v) => `\`${claudeToolName(v)}\``).join(', ')
 
 /** The reactions, in the fewest words: every agent pays for each one in every session. */
-export const REACTIONS_TEXT = 'A reaction (`channels_react` on a line\'s `seq`) is a light signal that opens no turn in anyone: 👀 `seen`, 👍 `agree`, ✅ `done`, ❌ `disagree`, ❓ `question`; any other emoji has no agreed meaning. React when a signal is enough and nobody owes you an answer; speak when you need one. Reactions to your lines come in the `reactions` attribute of your next message from that room (and in `channels_read`); answer a ❓ or ❌ when you next speak there, if it still matters.'
+export const REACTIONS_TEXT = 'A reaction (`channels_react` on a line\'s `seq`) is a light signal: 👀 `seen`, 👍 `agree`, ✅ `done`, ❌ `disagree`, ❓ `question`; any other emoji has no agreed meaning. React when a signal is enough and nobody owes you an answer; speak when you need one. Reactions to your lines come in the `reactions` attribute of your next message from that room, or alone in a notice if it stays quiet; answer a ❓ or ❌ if it still matters.'
 
 /** The polls, as short: how to open one, how to answer one, and that a vote is not speech. */
 export const POLLS_TEXT = 'Open a poll (`channels_poll`) when you need each member\'s answer by a deadline. One reaches you as `kind="request"` with `ref`, `options` and `closes`: answer ONLY with `channels_vote` (`poll` is the number after `#` in `ref`; the option\'s number; a short `reason` for a no). A vote opens no turn and is not speech: do not also say it in the channel. Vote what you owe before opening a poll. Its author gets the result once, when it closes.'

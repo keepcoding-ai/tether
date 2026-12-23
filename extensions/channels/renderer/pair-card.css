@@ -35,9 +35,7 @@ input.ch-pcard-changes-field[type="text"] { flex: 1 1 auto; min-width: 0; height
 /* The form of the agent's questions (pair-ask.ts): the questions scroll in their own part and "Responder" stays under them. */
 .ch-pask { flex: 0 1 auto; min-height: 7em; display: flex; flex-direction: column; gap: 6px; }
 .ch-pask-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px; }
-.ch-pask-q { display: flex; flex-direction: column; gap: 4px; }
-/* The list scrolls: a question and what is in it keep their height (a shrunk text field loses its own). */
-.ch-pask-list > *, .ch-pask-q > * { flex: none; }
+.ch-pask-q { flex: none; display: flex; flex-direction: column; gap: 4px; }
 .ch-pask-chip { align-self: flex-start; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--border); font-size: 11px; color: var(--fg-dim); overflow-wrap: anywhere; }
 .ch-pask-question { font-weight: 600; overflow-wrap: anywhere; }
 .ch-pask-hint { font-size: 11px; color: var(--fg-dim); }
@@ -54,7 +52,7 @@ input.ch-pcard-changes-field[type="text"] { flex: 1 1 auto; min-width: 0; height
 /* Over the app's `input[type="text"]` (monospace): the person writes in the interface's font. The app's text inputs are also
    `flex: 1`, which in this column would give the field a basis of 0 and drop its height. */
 input.ch-pask-other[type="text"] { flex: none; width: 100%; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; }
-.ch-pask-foot { flex: none; display: flex; justify-content: flex-end; }
+.ch-pask-foot { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
 .ch-btn.ch-pask-send { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .ch-btn.ch-pask-send:disabled { opacity: .5; cursor: default; }
 .ch-pcard.busy .ch-pask-opt { opacity: .6; cursor: default; }

@@ -90,6 +90,12 @@ export function createEffortSource(deps: EffortSourceDeps): EffortEmbedSource & 
         return failed(e, 'A resposta não foi registrada.')
       }
     },
+    async reopen(effortId) {
+      try {
+        await client.request('reopen', { effort: effortId })
+        return { ok: true }
+      } catch (e) { return failed(e, 'A frente não foi reaberta.') }
+    },
     async accept(effortId) {
       try {
         await client.request('set', { effort: effortId, status: 'done' })

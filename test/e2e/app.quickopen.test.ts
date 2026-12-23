@@ -249,7 +249,7 @@ test('app quick open: Ctrl+P lists the pane folder\'s files (VS Code scorer), re
     const readme = (await notes(page)).find(n => n.path.toLowerCase().endsWith('readme.md'))!
     assert.ok(!(await sameGroup(page, readme.id, shell!)), 'beside: another group')
 
-    assert.equal(await page.evaluate(() => window.__tether.runCommand('theme.light')), 'ran')
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await quickOpen(page, 'ts')
     await sleep(500)

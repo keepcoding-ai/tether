@@ -243,7 +243,7 @@ describe('the description', () => {
     const r = await setupActs(ready(`${VISION}\n## O resto\n\nfica`), {
       host: {
         markdown: (onPress) => { pressed = onPress; return Promise.resolve({ element: new Node('iframe') as never, set: () => {}, dispose: () => {} }) },
-        editors: { slot: new EditorSlot(), factory: (_into, o) => { opened = o; text = o.text; return Promise.resolve({ text: () => text, cursor: () => 0, insert: () => {}, focus: () => {}, dispose: () => {} }) } },
+        editors: { slot: new EditorSlot(), factory: (_into, o) => { opened = o; text = o.text; return Promise.resolve({ text: () => text, cursor: () => 0, insert: () => {}, replace: (t) => { text = t }, focus: () => {}, dispose: () => {} }) } },
       },
     })
     // The daemon keeps the block when the new text comes without one.

@@ -6,6 +6,7 @@ import { conductorFor, GUIA_PROP, ok, paneName, poolOf, refuse, relation, resolv
 
 export const lastAnswerVerb: VerbDef = {
   name: 'last-answer',
+  needsProof: true, // a read, but the power comes from owning the pane, and it may wake a suspended one
   description: 'Read the last answer of the agent in one of your panes (also a pane you only see). `source` says where it came from; `stale: true` means it is from before the last interrupt. Reading it clears the attention that came to you.',
   help: 'Lê a última resposta do agente de uma guia.',
   input: { type: 'object', properties: { guia: GUIA_PROP }, required: ['guia'] },

@@ -436,6 +436,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
     controls = next
     paint()
   }
+  const others = deps.controls.onDidChange?.(() => { void read() })
   /** Out of sight a read waits: the pill is marked stale and the pointer over it, or a line in sight, reads. */
   const readIfSeen = (): void => { if (deps.visible()) void read(); else stale = true }
   const linesArrived = (): void => {
@@ -457,6 +458,7 @@ export function createControlsStrip(deps: ControlsStripDeps): ControlsStrip {
       open = false
       disposed = true
       changes?.dispose()
+      others?.dispose()
       if (linesTimer !== undefined) clock.clear(linesTimer)
       if (lateTimer !== undefined) clock.clear(lateTimer)
       linesTimer = lateTimer = undefined

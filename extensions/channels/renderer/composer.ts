@@ -24,7 +24,7 @@ import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { HostBar, HostBarOptions } from './host.ts'
 import { COMPOSE_ACTION, COMPOSE_SURFACE_ID, COMPOSE_SURFACE_LABEL, COMPOSE_TEXT, composeRows } from './compose-menu.ts'
-import { SLASH_COMMANDS, completeSlash, escLayer, filterSlash, parseSlashLine, SLASH_TEXT, slashArg, slashTrigger, type SlashId } from './composer-rules.ts'
+import { SLASH_COMMANDS, completeSlash, escLayer, filterCommands, filterSlash, parseSlashLine, SLASH_TEXT, slashArg, slashTrigger, type SlashId } from './composer-rules.ts'
 
 export interface ComposerOptions {
   /** Opening a poll from the box (E4): the members the form may call, and the daemon's `poll`. Absent: no button, `/enquete` is a speech. */
@@ -68,6 +68,11 @@ export interface ComposerOptions {
    * `poll` is the box's own form and needs no runner. Absent: only `/enquete` (when the poll is there).
    */
   slash?: { ids(): ReadonlySet<SlashId>; run(id: Exclude<SlashId, 'poll'>, arg: string): void }
+  /**
+   * The commands of the other one of a conversation of two: the "/" list has these in place of the channel's, and picking one only
+   * writes `/name ` in the field (it is a speech: the other one runs it). Read each time the list is drawn.
+   */
+  commands?(): ReadonlyArray<{ name: string; hint: string }>
   /**
    * The delayed send (send-delay.ts): a speech without files is offered to `hold` first; held (true), it waits in the conversation
    * and the box empties as if it went. Esc (after the open list and an edit) brings back the newest held one above the text; an
@@ -176,10 +181,10 @@ export interface Composer {
   /** Whether the poll form is open. */
   pollOpen(): boolean
   /**
-   * A broadcast (P8b): the row of the target (seals, type, mode) stands above the field in place of "para [todos]", and the field
-   * speaks to the target. Undefined: the common box.
+   * A broadcast (P8b): the row of the target (packs, type, mode) stands above the field in place of "para [todos]", and the field
+   * speaks to the target. Undefined: the common box. `nobody`: the target reaches no agent, so nothing goes (speech or poll).
    */
-  setTarget(row: HTMLElement | undefined): void
+  setTarget(row: HTMLElement | undefined, nobody?: boolean): void
   /** Files dropped on the pane (A3): chips by the paste's road; 'off' while nobody hears (the box is off), 'no-file' when nothing dropped is a file on disk. */
   drop(dt: DataTransfer): 'added' | 'off' | 'no-file'
   /**
@@ -213,6 +218,10 @@ export interface Composer {
   pendingChanged(): void
   /** The other one's settings (agent-controls.ts) in the line under the box, at its left; undefined takes them away. */
   setSettings(strip: HTMLElement | undefined): void
+  /** The right end of the line under the box (PairPlaces.facts). */
+  setFacts(facts: HTMLElement): void
+  /** The commands of the "/" list may have changed; `tell`: the placeholder says the key, when there is one to list (and room for it). */
+  commandsChanged(tell: boolean): void
   /** Says something on the box's error line (a setting that did not hold); undefined clears it. */
   alert(text: string | undefined): void
   /** A held speech comes back into the box (Esc, "Cancelar", a failed delivery): its words above the text, its "para" and its reply. */
@@ -340,10 +349,18 @@ export function createComposer(opts: ComposerOptions): Composer {
   error.setAttribute('role', 'alert')
   error.hidden = true
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
-  // The line under the box: the other one's settings (when the conversation has them) at its left; empty and hidden otherwise.
+  // The line under the box: the other one's settings (when the conversation has them) at its left, what its owner has to say of
+  // it at its right (setFacts); empty and hidden otherwise.
   // The one place where the settings stand: setSettings puts them here.
   const foot = el('div', 'ch-say-foot')
   foot.hidden = true
+  let settings: HTMLElement | undefined
+  let facts: HTMLElement | undefined
+  let tellSlash = false
+  const paintFootLine = (): void => {
+    foot.replaceChildren(...(settings ? [settings] : []), ...(facts ? [facts] : []))
+    foot.hidden = !settings && !facts
+  }
   // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
   const pendHint = el('div', 'ch-say-hint ch-pend-hint')
   pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
@@ -360,14 +377,17 @@ export function createComposer(opts: ComposerOptions): Composer {
   pollBtn.type = 'button'
   pollBtn.append(glyph('chart-bar'), document.createTextNode('Enquete'))
   pollBtn.title = 'Abrir enquete (/enquete)'
+  /** The broadcast's target reaches no agent (the form reads it as it is made). */
+  let nobody = false
   const form = createPollForm({
     members: () => opts.poll?.members() ?? [],
     open: args => opts.poll!.open(args),
     closed: () => { opts.pollClosed?.(); if (enabled) field.focus() },
     targeted: () => targetRow !== undefined,
+    nobody: () => nobody,
     work,
   })
-  /** A broadcast's target row (the seals, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
+  /** A broadcast's target row (the packs, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
   let targetRow: HTMLElement | undefined
   // The files (A1): the clip at the left of the row (the menu path of pasting) and the chips above the head.
   const clipBtn = el('button', 'ch-act ch-clip')
@@ -575,7 +595,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (cite.parentNode !== replyBar) replyBar.insertBefore(cite, replyX)
   }
   const paintPlaceholder = (): void => {
-    field.placeholder = placeholderOf(words, { enabled, quoting: quoting !== undefined, files: box !== undefined && box.count() > 0 })
+    const said = placeholderOf(words, { enabled, quoting: quoting !== undefined, files: box !== undefined && box.count() > 0 })
+    field.placeholder = said === words.placeholder.on && tellSlash && (opts.commands?.().length ?? 0) > 0 ? `${said}  ${SLASH_TEXT.key}` : said
   }
 
   const paintReply = (): void => {
@@ -610,8 +631,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
-  /** The box's send button stays off while there is nothing to send (no text, no file). */
-  const emptySend = (): boolean => !editing && field.value.trim() === '' && !quoting && !(box && box.count() > 0)
+  /** The box's send button stays off while there is nothing to send (no text, no file) or nobody to receive it. */
+  const emptySend = (): boolean => !editing && (nobody || field.value.trim() === '' && !quoting && !(box && box.count() > 0))
   /** The field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
   function grow(): void {
     // What there is to send needs no measure: it holds also while the box is hidden.
@@ -724,6 +745,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
     if (asked) { setText(''); error.hidden = true; close(); form.show(asked.question); return }
+    // The target row says why; the text stays.
+    if (nobody) return
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
@@ -873,7 +896,9 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   /** The rows the trigger asks for: the members for `@` ("todos" first), the open channels for `#`. */
-  const rowsFor = (t: NonNullable<typeof trigger>): Row[] => t.mark === '/'
+  const rowsFor = (t: NonNullable<typeof trigger>): Row[] => t.mark === '/' && opts.commands
+    ? filterCommands(t.term, opts.commands()).map(c => ({ label: `/${c.name}`, mark: c.hint, token: c.name, all: false }))
+    : t.mark === '/'
     ? filterSlash(t.term, slashIds()).map(c => ({ label: `/${c.name}`, mark: c.hint, token: c.name, all: false }))
     : t.mark === '@'
     ? withIdentities(filterMentionOptions(t.term, names), names, identities).map(({ o, ident }) => ({
@@ -893,7 +918,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     const same = trigger !== undefined && trigger.start === t.start && trigger.mark === t.mark && isOpen()
     trigger = t
     options = found
-    list.setAttribute('aria-label', t.mark === '/' ? SLASH_TEXT.listLabel : t.mark === '@' ? MENTION_TEXT.listLabel : HASH_TEXT.listLabel)
+    list.classList.toggle('commands', t.mark === '/' && opts.commands !== undefined)
+    list.setAttribute('aria-label', t.mark === '/' && opts.commands ? SLASH_TEXT.commandsLabel : t.mark === '/' ? SLASH_TEXT.listLabel : t.mark === '@' ? MENTION_TEXT.listLabel : HASH_TEXT.listLabel)
     if (!same || active >= found.length) active = 0
     list.replaceChildren(...found.map((o, i) => {
       const li = el('li', `ch-mention-opt${o.all ? ' all' : ''}`)
@@ -905,7 +931,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (o.mark !== '') li.append(el('span', 'ch-mention-mark', o.mark))
       // mousedown would blur the field; the choice is taken on click.
       li.addEventListener('mousedown', ev => ev.preventDefault())
-      li.addEventListener('click', () => (t.mark === '/' ? runSlashRow(i) : choose(i)))
+      li.addEventListener('click', () => (t.mark === '/' && !opts.commands ? runSlashRow(i) : choose(i)))
       return li
     }))
     list.hidden = false
@@ -923,7 +949,10 @@ export function createComposer(opts: ComposerOptions): Composer {
         return
       }
       // In the "/" list Enter runs the command and Tab completes its name; in the others both pick.
-      if (ev.key === 'Enter' && !ev.shiftKey && trigger?.mark === '/') { ev.preventDefault(); runSlashRow(active); return }
+      // A command of the other one is only a word of the speech: Enter picks it, and once it is written whole it goes as any speech.
+      const whole = trigger?.mark === '/' && opts.commands !== undefined && options[active]?.token === trigger.term
+      if (ev.key === 'Enter' && !ev.shiftKey && whole) { ev.preventDefault(); close(); void submit(); return }
+      if (ev.key === 'Enter' && !ev.shiftKey && trigger?.mark === '/' && !opts.commands) { ev.preventDefault(); runSlashRow(active); return }
       if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') { ev.preventDefault(); choose(active); return }
     }
     if (ev.key === 'Escape' && !ev.isComposing) {
@@ -1125,10 +1154,16 @@ export function createComposer(opts: ComposerOptions): Composer {
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
     setSettings(strip) {
-      if ((foot.firstChild ?? null) === (strip ?? null)) return
-      foot.replaceChildren(...(strip ? [strip] : []))
-      foot.hidden = strip === undefined
+      if (settings === strip) return
+      settings = strip
+      paintFootLine()
     },
+    setFacts(next) {
+      if (facts === next) return
+      facts = next
+      paintFootLine()
+    },
+    commandsChanged(tell) { tellSlash = tell; paintPlaceholder(); if (isOpen() && trigger?.mark === '/') refresh() },
     alert(text) {
       error.textContent = text ?? ''
       error.hidden = text === undefined
@@ -1147,12 +1182,14 @@ export function createComposer(opts: ComposerOptions): Composer {
     },
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
     pollOpen: () => form.isOpen(),
-    setTarget(row) {
-      if (row === targetRow) return
+    setTarget(row, none = false) {
+      if (row === targetRow && none === nobody) return
+      nobody = none
       targetRow?.remove()
       targetRow = row
       if (row) head.before(row)
       element.classList.toggle('bcast', row !== undefined)
+      form.targetChanged()
       paintTo()
       paintEnabled()
     },

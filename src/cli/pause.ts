@@ -6,6 +6,7 @@ import { slotPauseReportPath, tetherHome } from '../core/paths.ts'
 import { derivedLabel, isLive, type PauseReportLine } from '../daemon/pause.ts'
 import { readPauseFile } from '../daemon/pause-read.ts'
 import { parseArgs, UsageError } from './args.ts'
+import { onlyOwnSlot } from './own-slot.ts'
 
 export interface PauseIo {
   out: (text: string) => void
@@ -25,6 +26,7 @@ export async function cmdPause(argv: string[], io: PauseIo): Promise<number> {
       const a = parseArgs(rest, { valued: ['slot'] })
       const slotId = (a.options.slot ?? io.env.TETHER_SLOT_ID ?? '').trim()
       if (!slotId) throw new UsageError('não sei qual é o slot: rode dentro de um painel do tether (TETHER_SLOT_ID) ou use --slot <slot>')
+      onlyOwnSlot(home, io.env, slotId)
       const text = a.positional.join(' ').trim()
       if (!text) {
         throw new UsageError(sub === 'ack'
@@ -47,6 +49,7 @@ export async function cmdPause(argv: string[], io: PauseIo): Promise<number> {
       const a = parseArgs(rest, { valued: ['slot'] })
       const slotId = (a.options.slot ?? io.env.TETHER_SLOT_ID ?? '').trim()
       if (!slotId) throw new UsageError('não sei qual é o slot: rode dentro de um painel do tether (TETHER_SLOT_ID) ou use --slot <slot>')
+      onlyOwnSlot(home, io.env, slotId)
       const [rawMinutes, ...reasonWords] = a.positional
       const minutes = Number(rawMinutes)
       if (!rawMinutes || !/^\d+$/.test(rawMinutes) || !Number.isSafeInteger(minutes) || minutes <= 0) {

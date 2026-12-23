@@ -4,13 +4,15 @@
 // a new kind of target, a detection rule, the tip, which schemes go out — reaches every surface at once.
 // Pure: no DOM, no disk (unit-tested in test/unit/app.links.test.ts).
 import type { LineColumn } from './file-open.ts'
+import { isHtmlPath } from './preview.ts'
 import { channelUrl, parseTetherUrl } from './tether-url.ts'
 
 /** Where a followed link goes. */
 export type LinkTarget =
   | { kind: 'external'; url: string }
   | { kind: 'anchor'; id: string }
-  | { kind: 'file'; path: string; isDirectory?: boolean; position?: LineColumn }
+  /** `fragment`: what followed `#` in a link to a web page; the preview opens the page on it. */
+  | { kind: 'file'; path: string; isDirectory?: boolean; position?: LineColumn; fragment?: string }
   /** A place in the app (app/shared/tether-url.ts): a pane anywhere, or a note. */
   | { kind: 'tether'; url: string }
   /** A channel by its id (tether://channel/<id>, or a `#name` that names an existing channel): its pane opens. */
@@ -65,9 +67,20 @@ export interface TextLink { start: number; end: number; url: string }
 const URL_LINK = /(?:https?|tether):\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/gi
 
 /** The targets a URL may lead to (an agent, a speech or an effort is never written as a URL of its own; an issue is: tether://issue/<id>). */
-export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'channel' | 'issue' | 'board' | 'workflow' | 'tether' | 'ignore' }>
+export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'file' | 'channel' | 'issue' | 'board' | 'workflow' | 'tether' | 'ignore' }>
 
-/** What following a URL means: http(s) to the browser, a valid tether:// link to that place in the app, anything else nothing. */
+/** `file:///…/page.html#x`: a web page of this computer (never a network share); undefined for any other file: address. */
+function localPageOfUrl(url: string): Extract<LinkTarget, { kind: 'file' }> | undefined {
+  const m = /^file:\/\/(?:localhost)?(\/[^?#]*)(?:\?[^#]*)?(?:#(.*))?$/i.exec(url.trim())
+  if (!m) return undefined
+  let path: string
+  try { path = decodeURIComponent(m[1]!) } catch { return undefined }
+  if (/^[\\/]{2}/.test(path) || path.includes('\0') || !isHtmlPath(path)) return undefined
+  if (/^\/[a-zA-Z]:/.test(path)) path = path.slice(1).replace(/\//g, '\\')
+  return { kind: 'file', path, ...(m[2] ? { fragment: m[2] } : {}) }
+}
+
+/** What following a URL means: http(s) to the browser, a valid tether:// link to that place in the app, a file: web page to its preview, anything else nothing. */
 export function linkTargetOfUrl(url: string): UrlLinkTarget {
   if (isExternalUrl(url)) return { kind: 'external', url }
   const link = parseTetherUrl(url)
@@ -76,7 +89,7 @@ export function linkTargetOfUrl(url: string): UrlLinkTarget {
   if (link?.kind === 'board') return { kind: 'board', id: link.id }
   if (link?.kind === 'workflow') return { kind: 'workflow', id: link.id }
   if (link) return { kind: 'tether', url }
-  return { kind: 'ignore' }
+  return localPageOfUrl(url) ?? { kind: 'ignore' }
 }
 
 /** A channel the app knows, as far as links are concerned. */

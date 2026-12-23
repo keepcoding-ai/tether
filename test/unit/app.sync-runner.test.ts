@@ -2,14 +2,33 @@
 // debounce after changes, echoes that do not feed back, the child's deadline, the bounded wait at open, the detached push at exit.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   CHANGE_DEBOUNCE_MS, CHILD_TIMEOUT_MS, ECHO_MS, FLUSH_WAIT_MS, OPEN_WAIT_MS, PERIODIC_MS, SYNC_ARGS, SYNC_EXIT_ARGS,
   SyncRunner, rendererLayoutFlusher, withoutUrls, type ChildLike, type Clock, type SyncRunnerDeps,
-  DISCONNECT_ARGS, connectArgs, passphraseArgs, type SyncState,
+  DISCONNECT_ARGS, cliSpawner, connectArgs, passphraseArgs, type SyncState,
 } from '../../app/main/sync-runner.ts'
+import { removeHome, tempHome } from './daemon.basics.ts'
 
 const tick = async (n = 10): Promise<void> => { for (let i = 0; i < n; i++) await new Promise<void>(r => setImmediate(r)) }
+
+test("the CLI the app runs is the person's, also when an agent's pane or process opened the app", async () => {
+  const home = tempHome()
+  try {
+    const cli = join(home, 'env.cjs')
+    writeFileSync(cli, "process.stdout.write(JSON.stringify(Object.keys(process.env).filter((k) => /^(TETHER|ELECTRON)_/i.test(k)).sort()))")
+    const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TETHER|ELECTRON)_/i.test(k)))
+    const env = { ...base, ELECTRON_RUN_AS_NODE: '1', TETHER_HOME: home, TETHER_USER_DIR: home, TETHER_SLOT_ID: 'aa000001', TETHER_SLOT_KEY: 'chave', tether_agent_process: home, TETHER_AGENT_PROCESS: home }
+    const child = cliSpawner({ node: () => process.execPath, cli, cwd: home, env })([], false)
+    let out = ''
+    child.stdout!.on('data', (d) => { out += String(d) })
+    await new Promise<void>((r) => { child.once('close', () => r()) })
+    const names = (JSON.parse(out) as string[]).map((k) => k.toUpperCase())
+    assert.deepEqual(names, ['TETHER_HOME', 'TETHER_USER_DIR'])
+  } finally { await removeHome(home) }
+})
 
 class FakeClock implements Clock {
   t = 1_000_000
@@ -43,8 +62,8 @@ class FakeChild extends EventEmitter implements ChildLike {
   constructor(pid: number, args: readonly string[], detached: boolean) { super(); this.pid = pid; this.args = args; this.detached = detached }
   unref(): void { this.unrefed = true }
   /** Ends like `tether sync now --json` does. */
-  finish(applied: Record<string, boolean> = {}, ok = true): void {
-    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied } : null }))
+  finish(applied: Record<string, boolean> = {}, ok = true, born: string[] = []): void {
+    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied, born } : null }))
     this.emit('close', ok ? 0 : 1)
   }
 }
@@ -81,6 +100,33 @@ function harness(opts: { configured?: boolean; flushAnswers?: boolean } = {}, ov
 }
 
 describe('sync runner: the cycle', () => {
+  test('a waiting slot that was born reloads the window without an applied arrangement; slots applied with no birth (a rename) do not', async () => {
+    const h = harness()
+    const renamed = h.runner.run('link')
+    ;(await h.childNow()).finish({ slots: true })
+    await renamed
+    assert.equal(h.reloads, 0, 'a rename leaves the window alone')
+    assert.equal(h.flushes, 1)
+    const p = h.runner.run('senha')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ n: 1 })
+    c.finish({ slots: true }, true, ['s1'])
+    await p
+    assert.equal(h.reloads, 1)
+    assert.equal(h.flushes, 3, 'the renderer saves what is pending before the page goes')
+    assert.deepEqual(h.written, [{ n: 1 }], 'the save held meanwhile is kept')
+  })
+
+  test('a birth whose held save fails to reach the disk does not reload: the page still has the arrangement', async () => {
+    const h = harness({}, () => ({ writeLayout: async () => { throw new Error('disk full') } }))
+    const p = h.runner.run('senha')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ n: 1 })
+    c.finish({ slots: true }, true, ['s1'])
+    await p
+    assert.equal(h.reloads, 0)
+  })
+
   test('one cycle at a time: requests during a cycle merge into ONE next cycle', async () => {
     const h = harness()
     const first = h.runner.run('link')

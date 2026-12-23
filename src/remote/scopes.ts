@@ -130,6 +130,7 @@ export const OP_CODES = {
   'panes.suspend': 0x0442,
   'panes.move': 0x0443,
   'panes.close': 0x0444,
+  'panes.label': 0x0445,
   'closed.reopen': 0x0448,
   'closed.forget': 0x0449,
   'owners.give': 0x0450,
@@ -341,6 +342,7 @@ export const OP_TABLE = {
   'panes.wake': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId'], pipe: ['ext-request'] },
   'panes.suspend': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId'], pipe: ['ext-request'] },
   'panes.move': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId', 'to'], pipe: ['ext-request'] },
+  'panes.label': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId', 'name', 'mode', 'color', 'icon'], pipe: ['ext-request'] },
   'panes.close': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deskId', 'seen', 'paneId', 'process'], pipe: ['ext-request'] },
   // "Fechadas": a closed session reopened on a desk; forgetting it is destructive.
   'closed.reopen': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'deskId'], pipe: ['ext-request'] },

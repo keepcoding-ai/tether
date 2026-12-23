@@ -47,7 +47,7 @@ export const PICK = {
 } as const
 
 /** Which channels a command's first step lists. */
-export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open'
+export type ChannelScope = 'all' | 'open' | 'closed' | 'common-open' | 'joinable'
 
 /** The channels a scope keeps: the desk's channel never closes or reopens by hand (C17). */
 export function inScope(list: readonly ChannelSummary[], scope: ChannelScope): ChannelSummary[] {
@@ -55,6 +55,8 @@ export function inScope(list: readonly ChannelSummary[], scope: ChannelScope): C
     case 'all': return [...list]
     case 'open': return list.filter(c => !c.closed)
     case 'closed': return list.filter(c => c.closed && c.desk === undefined)
+    // The channels an agent can be called into: the daemon refuses joining a broadcast.
+    case 'joinable': return list.filter(c => !c.closed && c.kind !== 'broadcast')
     case 'common-open': return list.filter(c => !c.closed && c.desk === undefined)
   }
 }
@@ -707,6 +709,8 @@ export interface ChannelMenuView {
   reserve?: { why?: keyof typeof RESERVE_TEXT.why }
   /** The search in the conversation is open now (its row is checked). */
   findOpen?: boolean
+  /** Only a broadcast: the target reaches nobody now (it has no members to count). */
+  reachesNobody?: boolean
 }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
@@ -733,7 +737,8 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
-  if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
+  // A broadcast has no fixed members: the daemon refuses the join.
+  if (!closed && c.kind !== 'broadcast') rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
   // The members' box is a toggle (checked) wherever the view draws it; the remote's own count opens the rich box. Always there
   // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
   rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'users', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
@@ -757,7 +762,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     // The person's two gestures on the whole channel (only where she manages it); the pane's strip undoes each in one click.
     if (view.flip) for (const f of flipRows({ ...c, ...(answer ? { members: answer.members.length } : {}) })) rows.push({ id: f.id, icon: f.id === 'quiet' ? 'speaker-slash' : 'ear-slash', label: f.label, group: 'agent' })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
-    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...(nobody ? { disabled: true } : {}) })
+    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...((c.kind === 'broadcast' ? view.reachesNobody : nobody) ? { disabled: true } : {}) })
   }
   rows.push('sep',
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
@@ -848,6 +853,10 @@ export const PAIR_CARD_TEXT = {
   other: 'Outra resposta',
   many: 'pode marcar mais de uma',
   reply: 'Responder',
+  /** Beside "Responder": the questions are not answered, the agent asks what to clear up. */
+  talk: 'Conversar sobre isto',
+  /** The field of a permission's card: a refusal that says what to do instead. */
+  refuse: 'Não, e dizer o que mudar',
   /** The field of a plan's card, in place of the option that asks for changes. */
   changes: 'Dizer o que mudar',
   changesSend: 'Enviar',
@@ -855,6 +864,17 @@ export const PAIR_CARD_TEXT = {
     ['up', '↑', 'Seta para cima'], ['down', '↓', 'Seta para baixo'], ['left', '←', 'Seta para a esquerda'], ['right', '→', 'Seta para a direita'],
     ['enter', 'Enter', 'Enter'], ['esc', 'Esc', 'Esc'], ['tab', 'Tab', 'Tab'], ['space', 'Espaço', 'Espaço'], ['backspace', '⌫', 'Apagar'],
   ] as ReadonlyArray<readonly [key: string, label: string, name: string]>,
+} as const
+
+/** What a tool of the other one did, as a block (pair-tools.ts). */
+export const PAIR_TOOL_TEXT = {
+  diff: (path: string): string => `Mudança em ${path}`,
+  everywhere: 'Em todos os lugares do arquivo onde este trecho aparece.',
+  cut: 'O resto da mudança não coube aqui.',
+  since: (seconds: number): string => `há ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`}`,
+  state: { done: 'terminou', failed: 'falhou', refused: 'recusado por você', stopped: 'não terminou' },
+  noOutput: 'Sem saída.',
+  noOutputYet: 'A saída aparece quando o comando terminar.',
 } as const
 
 /** The agent's settings by the box (agent-controls.ts): the pill, its card and what a change that did not hold says. */

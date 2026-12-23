@@ -220,8 +220,7 @@ describe('the registry: revocation runs before a renewal [63], states pending â†
     await until(() => answers().length === 3, 5_000, 'second paired answered')
     assert.equal((answers()[2] as { ok: boolean }).ok, false)
     // Nothing secret in what the extension wrote besides the key files.
-    const audit = readFileSync(join(home, 'remote', 'audit.jsonl'), 'utf8')
-    assert.match(audit, /"act":"device.revoke"/)
+    await until(() => readFileSync(join(home, 'remote', 'audit.jsonl'), 'utf8').includes('"act":"device.revoke"'), 5_000, 'the revocation in the audit')
     await svc.handle('remote.off', {}, { client: 'cli', conn: 2 })
   })
 })

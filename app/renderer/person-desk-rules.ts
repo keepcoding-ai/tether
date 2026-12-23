@@ -38,6 +38,28 @@ export function personBirth(act: PersonAct): PersonBirth | undefined {
   return { ...placed, goThere }
 }
 
+/**
+ * What a follow says about its place. `side` ("Abrir ao lado"), `thisDesk` (a "nesta mesa" row) and `pad` name one;
+ * `navigation`: the app's own UI, not a link in content. `asker`: the agent whose link it is (its own placement applies). `onScreen`: the desk on the
+ * screen. `fromPad`: the link is in a pad, or a pad has the focus.
+ */
+export interface LinkAct { side?: boolean | undefined; thisDesk?: boolean | undefined; navigation?: boolean | undefined; pad?: boolean; asker?: string | undefined; onScreen: string; fromPad?: boolean }
+
+/** The desk marked as the default one (never an agent's). */
+export function defaultDesk<D extends { id: string; default?: boolean; agent?: boolean }>(desks: readonly D[]): D | undefined {
+  return desks.find(d => d.default && !d.agent)
+}
+
+/**
+ * The default desk, when what this link opens is to be born there; undefined: placement as always. A default desk that is
+ * already on the screen needs no redirect, unless the link comes from a pad (which would otherwise keep the tab).
+ */
+export function linkDesk(act: LinkAct, desks: readonly { id: string; default?: boolean; agent?: boolean }[]): string | undefined {
+  if (act.side || act.thisDesk || act.pad || act.navigation || act.asker !== undefined) return undefined
+  const home = defaultDesk(desks)?.id
+  return home === act.onScreen && !act.fromPad ? undefined : home
+}
+
 /** Where a pane is when it closes, for the way back: only an ordinary desk is worth remembering (a system desk's tabs are not reopened into it). */
 export function rememberedDesk(deskId: string | undefined, desks: readonly DeskInfo[]): string | undefined {
   return deskId !== undefined && desks.some(d => d.id === deskId && d.kind === 'queue') ? deskId : undefined

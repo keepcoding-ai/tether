@@ -17,13 +17,14 @@ import type { AttachDeps } from './attach-box.ts'
 import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
-import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
-import type { PairAnswer, PairCard, PairControls, PairKeys } from './pair.ts'
+import type { BroadcastAgent } from './broadcast-rules.ts'
+import type { PairAnswer, PairCard, PairControls, PairKeys, PairPlaces } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
 /** How a followed link opens (the app's LinkOrigin, the part the view uses). */
-export interface FollowOptions { side?: boolean; peek?: boolean }
+/** `navigation`: the view's own control, not a link in a speech (the app keeps today's placement, never the default desk). */
+export interface FollowOptions { side?: boolean; peek?: boolean; navigation?: boolean }
 
 /** The marks of the channels, the part the view reads and tells (marks.ts `Marks` satisfies it). */
 export interface ChannelHostMarks {
@@ -67,12 +68,12 @@ export interface ChannelHostBits {
   draw(token: string, slot: HTMLElement): boolean
 }
 
-/** The broadcast's screen (P8b), what only the app has: the agents' desks and states, and the rich box (the "+ selo" row is the pane's own). */
+/** The broadcast's screen (P8b), what only the app has: the agents' desks and states. */
 export interface ChannelHostBroadcast {
   /** Every agent with its desk and state: one walk over the tree per call (a gesture, a paint), never per row. */
   agents(): BroadcastAgent[]
-  /** The rich box of the next message's target, the target marked (to adjust it); the packs are chips. The ids, or undefined (Esc). */
-  pickTarget(o: { title: string; agents: readonly BroadcastAgent[]; marked: readonly string[]; packs: readonly BoxPack[]; packOn?: string }): Promise<string[] | undefined>
+  /** An agent, its desk or its state changed: whom the target reaches may have changed. */
+  onDidChange(listener: () => void): HostDisposable
 }
 
 /**
@@ -136,6 +137,14 @@ export interface ChannelHostPair {
   keys?(channelId: string): ((input: PairKeys, id: string) => Promise<string | undefined>) | undefined
   /** Answers every question of the card's `ask` at once; undefined: the card is drawn as the screen has it. */
   reply?(channelId: string): ((answers: PairAnswer[], askId: string) => Promise<string | undefined>) | undefined
+  /** The person would rather talk about the questions than answer them. Absent, or undefined: not offered. */
+  talk?(channelId: string): ((askId: string) => Promise<string | undefined>) | undefined
+  /** The other one's own commands, for the "/" list. Absent, or none: no list. */
+  commands?(channelId: string): ReadonlyArray<{ name: string; hint: string }>
+  /** What the owner of the conversation draws around it. */
+  places?(channelId: string): PairPlaces | undefined
+  /** Whether the agent `id` is the other one of a conversation and has no pane (PairSource.other `apart`). */
+  apart?(id: string): boolean
   /** A way out of the conversation (a button of the header, and of the degraded state). */
   back(channelId: string): { label: string; run(): void } | undefined
   /** The words of a conversation that cannot be read here (the box is off), or undefined. */
@@ -215,7 +224,7 @@ export interface ChannelHost {
    * Whether the agent's pane is mid-turn (the tether's own state: the agent sends nothing), and a change of that for any agent,
    * told once per burst. Optional: a host that cannot know (the remote) has no "pensando" line.
    */
-  readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable }
+  readonly busy?: { is(id: string): boolean; onDidChange(listener: () => void): HostDisposable; /** What it does, when the host knows it. */ words?(id: string): string | undefined }
   /**
    * The view may stop the turns of the members at work in this channel (the stops of the "pensando" strip, Esc with the
    * box empty, a member's "Interromper"), by `request('interrupt', { channel, agent? })`. Absent or false: none of the three.

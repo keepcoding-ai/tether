@@ -174,7 +174,7 @@ test('menu de link de arquivo: mostrar no explorador do tether, na pasta do sist
     // ---- 1. the rows ----
     const rows = await rightClick(page, await pointOf(page, host, insideText))
     assert.deepEqual(rows, surface([
-      'Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
+      'Abrir em guia', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar no explorador do tether', 'Mostrar na pasta do sistema', '-', 'Copiar caminho', 'Copiar caminho relativo',
     ]))
     await page.screenshot({ path: join(shots, 'l4-menu-arquivo.png') })
 
@@ -206,7 +206,7 @@ test('menu de link de arquivo: mostrar no explorador do tether, na pasta do sist
     await focusPane(page, host)
     const apartText = await print(page, host, apart.slice(0, 12), apart.slice(12))
     const outRows = await rightClick(page, await pointOf(page, host, apartText))
-    assert.deepEqual(outRows, surface(['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho']), 'outside every folder the explorer shows: no explorer row, no relative row')
+    assert.deepEqual(outRows, surface(['Abrir em guia', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Mostrar na pasta do sistema', '-', 'Copiar caminho']), 'outside every folder the explorer shows: no explorer row, no relative row')
     await page.keyboard.press('Escape')
   } finally {
     if (app) {

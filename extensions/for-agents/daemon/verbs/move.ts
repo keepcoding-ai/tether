@@ -2,6 +2,7 @@
 // the caller's, with `open-close` on. The move is the app's (the layout lives there), asked through the bridge of hibernate.ts;
 // nothing here starts, stops or wakes a slot: a running pane keeps its process, a hibernated or suspended one stays so.
 import type { VerbCaller } from '../../../../src/daemon/ext-api.ts'
+import type { CapabilityId } from '../../rules.ts'
 import { MOVE_PANE_EVENT, type MoveAnswer, type MovePaneEvent } from '../../sleep-names.ts'
 import { commanded, GUIA_PROP, ok, paneName, poolOf, refuse, resolveIn, touch, wantString, type VerbDef, type VerbDeps } from './common.ts'
 import { askApp, ownedDesk } from './hibernate.ts'
@@ -17,13 +18,13 @@ function ownPane(deps: VerbDeps, paneId: string): void {
   if (hand || deps.store.frozen().has(paneId) || !deps.api.slots.userFree(paneId)) refuse('with-user', 'a guia está com a pessoa agora; nada foi feito')
 }
 
-/** The pane to move, once the caller may move it. */
-function movable(deps: VerbDeps, caller: VerbCaller, guia: string): string {
+/** The pane to move (or to label, `label.ts`), once the caller may act on it. */
+export function movable(deps: VerbDeps, caller: VerbCaller, guia: string, cap: CapabilityId | null = 'open-close'): string {
   if (resolveIn(deps, poolOf(deps, caller.slotId), guia) === caller.slotId) {
     ownPane(deps, caller.slotId)
     return caller.slotId
   }
-  const { paneId } = commanded(deps, caller, guia, 'open-close')
+  const { paneId } = commanded(deps, caller, guia, cap ?? undefined)
   const why = deps.gate.check(paneId, caller.slotId)
   if (why) refuse(why, 'a guia está com a pessoa agora; nada foi feito')
   return paneId
@@ -31,6 +32,7 @@ function movable(deps: VerbDeps, caller: VerbCaller, guia: string): string {
 
 export const moveVerb: VerbDef = {
   name: 'move',
+  needsProof: true,
   description: "Move one of your panes to another desk of yours (`desk`, id or name), whatever it holds (agent, terminal, note, preview, channel…). Both desks must be yours. A running process keeps running; a hibernated pane stays hibernated (from then on only waking that pane wakes it, not waking a desk) and a suspended one stays suspended. The pane's own pad goes with it; a pane in the desk's pad goes to the same pad of the new desk; a pane in another pane's pad is refused (`in-pad`: it goes with that pane). Nothing comes to the front. Already there answers `already: true`. Refuses a hibernated destination (`desk-asleep`), `with-user` when the person holds the pane and `unsaved` when what is typed in it cannot be saved.",
   help: 'Muda uma guia sua para outra mesa sua, sem reiniciar nem acordar nada.',
   input: { type: 'object', properties: { guia: GUIA_PROP, desk: { type: 'string', description: 'The destination: a desk of yours (id or name).' } }, required: ['guia', 'desk'] },

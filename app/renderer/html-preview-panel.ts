@@ -6,6 +6,8 @@
 //   - live: the page reloads when its file, or any file of its folder it loaded (main reports them), changes on disk; the
 //     scroll position survives the reload;
 //   - the pane remembers its file and its scroll in its params; the next launch reopens it.
+// A PDF opens here too, drawn by Chromium's own viewer: it has no "Ver código", and "Abrir no programa do sistema" stands for
+// "Abrir no navegador".
 // The pane is `renderer: 'always'` for dockview: an `<iframe>`/`<webview>` that is detached and re-attached loads again,
 // and a running page must not restart when the pane is activated or dragged to another group.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
@@ -18,7 +20,7 @@ import type { PreviewPane } from './preview-pane.ts'
 import type { PreviewKey, PreviewLoaded, PreviewOpened, PreviewProblem, PreviewReport } from '../shared/api.ts'
 import { pathKey, previewPartition, stripLabel } from '../shared/html-preview.ts'
 import { noteTitle } from '../shared/notes.ts'
-import { previewParams, previewTitle } from '../shared/preview.ts'
+import { isPdfPath, previewParams, previewTitle } from '../shared/preview.ts'
 import { followActive } from './focus-follow.ts'
 
 /** After the last change of a watched file the page reloads (an editor writes in two steps; a build touches many files). */
@@ -42,7 +44,7 @@ interface WebviewElement extends HTMLElement {
 export interface HtmlPreviewHost {
   io: NoteIo
   /** Main opens the page's folder for this partition and answers the internal address the webview must be given. */
-  openPage(partition: string, path: string): Promise<PreviewOpened>
+  openPage(partition: string, path: string, fragment?: string): Promise<PreviewOpened>
   /** Main takes that folder away (also while it is still being opened). */
   closePage(partition: string): void
   /** The path or the scroll changed: persist the pane params with the layout. */
@@ -89,14 +91,20 @@ export interface HtmlPreviewSnapshot {
   visible: boolean
 }
 
+/** The pane's words for a web page or, when it shows a PDF, for a PDF. */
+export function openOutsideLabel(path: string): string { return isPdfPath(path) ? 'Abrir no programa do sistema' : 'Abrir no navegador' }
+export function reloadLabel(path: string): string { return isPdfPath(path) ? 'Recarregar o PDF' : 'Recarregar a página' }
+
 export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   readonly kind = 'html' as const
   readonly element: HTMLElement
   id = ''
   path = ''
+  /** What followed `#` in the link that opened the page. */
+  fragment: string | undefined
   private api: DockviewPanelApi | undefined
   private readonly host: HtmlPreviewHost
-  private readonly strip: { root: HTMLElement; name: HTMLElement; blocked: HTMLElement; blockedText: HTMLElement }
+  private readonly strip: { root: HTMLElement; kind: HTMLElement; name: HTMLElement; blocked: HTMLElement; blockedText: HTMLElement }
   private readonly state: { root: HTMLElement; icon: HTMLElement; title: HTMLElement; text: HTMLElement }
   private readonly body: HTMLElement
   private readonly bar: ActionBar
@@ -121,6 +129,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   /** What this pane watches: path key → the path as given to the watcher (unwatched with the same spelling). */
   private watched = new Map<string, string>()
   private stateName: string | undefined
+  private paintedPdf = false
   private readonly disposers: Array<{ dispose(): void }> = []
 
   constructor(host: HtmlPreviewHost) {
@@ -146,7 +155,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     const spacer = document.createElement('span'); spacer.className = 'hp-spacer'
     strip.append(kind, name, blocked, spacer,
       this.bar.element)
-    this.strip = { root: strip, name, blocked, blockedText }
+    this.strip = { root: strip, kind, name, blocked, blockedText }
 
     this.body = document.createElement('div'); this.body.className = 'hp-body'
     const root = document.createElement('div'); root.className = 'note-state'; root.hidden = true
@@ -170,10 +179,12 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   }
 
   private barEntries(): ContextMenuEntry[] {
+    const shown = this.currentPath || this.path
+    const pdf = isPdfPath(shown)
     return [
-      { id: 'note.html-source', icon: 'brackets-curly', label: 'Ver código', pin: 'primary', run: () => this.host.viewSource(this, this.currentPath || this.path) },
-      { id: 'note.html-browser', icon: 'arrow-square-out', label: 'Abrir no navegador', pin: 'primary', run: () => this.host.openInBrowser(this.currentPath || this.path) },
-      { id: 'note.html-reload', icon: 'arrow-clockwise', label: 'Recarregar a página', pin: 'icon', run: () => this.reload() },
+      ...(pdf ? [] : [{ id: 'note.html-source', icon: 'brackets-curly', label: 'Ver código', pin: 'primary', run: () => this.host.viewSource(this, this.currentPath || this.path) } satisfies ContextMenuEntry]),
+      { id: 'note.html-browser', icon: 'arrow-square-out', label: openOutsideLabel(shown), pin: 'primary', run: () => this.host.openInBrowser(this.currentPath || this.path) },
+      { id: 'note.html-reload', icon: 'arrow-clockwise', label: reloadLabel(shown), pin: 'icon', run: () => this.reload() },
     ]
   }
 
@@ -190,7 +201,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     }
     this.path = preview.path
     this.currentPath = preview.path
-    if (preview.scroll) { this.scroll = preview.scroll; this.pendingScroll = preview.scroll }
+    this.fragment = preview.fragment
+    // A scroll still at the top must not take the page away from its fragment.
+    if (preview.scroll && !(preview.fragment && preview.scroll.x === 0 && preview.scroll.y === 0)) { this.scroll = preview.scroll; this.pendingScroll = preview.scroll }
     this.disposers.push(followActive(params.api, () => this.focus()))
     this.paintStrip()
     void this.mount()
@@ -208,7 +221,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     const partition = this.partition = previewPartition(this.id, ++this.generation)
     this.currentPath = this.path
     let opened: PreviewOpened
-    try { opened = await this.host.openPage(partition, this.path) } catch (err) {
+    try { opened = await this.host.openPage(partition, this.path, this.fragment) } catch (err) {
       opened = { ok: false, problem: { kind: 'failed', title: 'Não foi possível abrir a página', text: err instanceof Error ? err.message : String(err) } }
     }
     if (this.disposed || this.partition !== partition) return
@@ -268,6 +281,19 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     void this.mount()
   }
 
+  /**
+   * A link with a `#` was followed to this page while it was open: a fresh load on that address, since a page may read
+   * its fragment only as it loads.
+   */
+  showFragment(fragment: string): void {
+    if (this.disposed) return
+    this.fragment = fragment
+    this.scroll = { x: 0, y: 0 }
+    this.pendingScroll = undefined
+    this.host.onParamsChange(this)
+    void this.mount()
+  }
+
   /** Loads the page again, ignoring the cache, keeping the scroll. */
   reload(): void {
     if (this.disposed) return
@@ -313,6 +339,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
       }
     } catch { /* loading, or gone */ }
   }
+
+  /** The file showing now (it can differ from `path` after a link inside the folder). */
+  get shownPath(): string { return this.currentPath || this.path }
 
   get scrollPosition(): { x: number; y: number } { return this.scroll }
 
@@ -396,6 +425,13 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   private paintStrip(): void {
     const shown = this.currentPath || this.path
     this.strip.name.textContent = noteTitle(shown)
+    // A page's link may lead to a PDF of its folder, and back: the strip's icon and actions follow what is showing.
+    const pdf = isPdfPath(shown)
+    if (pdf !== this.paintedPdf) {
+      this.paintedPdf = pdf
+      setIcon(this.strip.kind, pdf ? 'file-pdf' : 'file-html')
+      this.bar.changed()
+    }
     this.strip.name.title = shown
     const label = stripLabel(this.blockedCount, this.pageReportedCount)
     const list = (items: Array<{ url: string; reason: string }>, count: number): string =>

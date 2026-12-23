@@ -10,7 +10,7 @@ export type { Meta, Parsed }
 // ---------------------------------------------------------------------------------------------------------------------
 // the effort
 
-const KNOWN = ['id', 'title', 'status', 'owner', 'owner_name', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'code', 'request', 'request_from', 'created', 'created_by', 'created_by_name', 'updated', 'updated_by', 'updated_by_name'] as const
+const KNOWN = ['id', 'title', 'status', 'owner', 'owner_name', 'desk', 'labels', 'now', 'next', 'link', 'channel', 'code', 'request', 'request_from', 'created', 'created_by', 'created_by_name', 'updated', 'updated_by', 'updated_by_name', 'closed_at'] as const
 const KNOWN_SET = new Set<string>(KNOWN)
 
 const asText = (v: Scalar | undefined): string => (v === undefined ? '' : Array.isArray(v) ? v.join(', ') : v)
@@ -56,6 +56,9 @@ export function readEffort(text: string, d: ReadDefaults): { effort: Effort; bod
   if (request.trim() !== '') effort.request = request
   const from = t('request_from')
   if (from) effort.requestFrom = from
+  // Only a done effort has it: a status changed by hand out of `done` drops it.
+  const closedAt = t('closed_at')
+  if (closedAt && effort.status === 'done') effort.closedAt = closedAt
   const code = decodeCode(meta.code)
   if (code.length > 0) effort.code = code
   const extra: Record<string, Scalar> = {}
@@ -73,6 +76,7 @@ export function writeEffort(e: Effort, body: string): string {
     request: e.request ?? '', request_from: e.requestFrom ?? '',
     created: e.created, created_by: e.createdBy, created_by_name: e.createdByName,
     updated: e.updated, updated_by: e.updatedBy, updated_by_name: e.updatedByName,
+    closed_at: e.closedAt ?? '',
   }
   for (const [k, v] of Object.entries(e.extra ?? {})) if (!KNOWN_SET.has(k)) meta[k] = v
   return stringifyFrontmatter(meta, body, ['id', 'title', 'status'])

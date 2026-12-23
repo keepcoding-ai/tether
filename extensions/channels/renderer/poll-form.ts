@@ -21,6 +21,8 @@ export interface PollFormOptions {
   work: WorkLog
   /** A broadcast's poll: its voters are the message's target, so the form has no "Quem vota" (read each time it opens). */
   targeted?(): boolean
+  /** That target reaches no agent: the poll does not open. */
+  nobody?(): boolean
 }
 
 /** What a test reads of the form. */
@@ -55,6 +57,8 @@ let formSeq = 0
 
 export interface PollForm {
   readonly element: HTMLElement
+  /** The broadcast's target changed: the open button follows whether it reaches anyone. */
+  targetChanged(): void
   /** Opens the form (a question may come typed after `/enquete`). Already open: keeps what is there and takes the focus. */
   show(question?: string): void
   /** The form is open (out of sight too, while the box is off): a broadcast's target row shows the poll as the type. */
@@ -276,7 +280,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     deaf.hidden = gone === ''
     err.textContent = error
     err.hidden = error === ''
-    go.disabled = busy
+    go.disabled = busy || opts.nobody?.() === true
   }
 
   const paint = (): void => {
@@ -326,6 +330,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     if (busy) return
     tried = true
     error = ''
+    if (opts.nobody?.() === true) return
     const { errors, args } = validateDraft(draft, targeted)
     if (!args) {
       paintErrors()
@@ -376,6 +381,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
 
   return {
     element: root,
+    targetChanged: paintFoot,
     show(question) {
       readTarget()
       if (!open) {

@@ -102,14 +102,15 @@ export class SealBoard {
   private readonly seals = new Map<number, Seal>()
   private next = 1
 
-  private readonly onChange: () => void
+  private readonly onChange: (paneId?: string) => void
 
-  constructor(onChange: () => void = () => {}) { this.onChange = onChange }
+  /** `onChange` hears the pane whose seals changed; none named, any may have. */
+  constructor(onChange: (paneId?: string) => void = () => {}) { this.onChange = onChange }
 
   raise(owner: string, paneId: string, message: string, sticky = false): Seal {
     const seal: Seal = { id: this.next++, owner, paneId, message: cleanMessage(message), sticky }
     this.seals.set(seal.id, seal)
-    this.onChange()
+    this.onChange(paneId)
     return seal
   }
 
@@ -120,14 +121,15 @@ export class SealBoard {
     const text = cleanMessage(message)
     if (s.message === text) return true
     s.message = text
-    this.onChange()
+    this.onChange(s.paneId)
     return true
   }
 
   /** The owner is done with it (also what disposing does). False when it was already gone. */
   resolve(id: number): boolean {
+    const paneId = this.seals.get(id)?.paneId
     if (!this.seals.delete(id)) return false
-    this.onChange()
+    this.onChange(paneId)
     return true
   }
 
@@ -135,7 +137,7 @@ export class SealBoard {
   seen(paneId: string): boolean {
     let changed = false
     for (const s of [...this.seals.values()]) if (s.paneId === paneId && !s.sticky) { this.seals.delete(s.id); changed = true }
-    if (changed) this.onChange()
+    if (changed) this.onChange(paneId)
     return changed
   }
 

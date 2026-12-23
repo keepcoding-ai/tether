@@ -2,7 +2,7 @@
 // pipe, with the channels extension on its door and one fake `claude` agent; the real app on the same pipe, hidden window.
 //   1. the viewer: a click on a thumbnail opens the picture big over the pane (still inside the channel), the arrows walk to the
 //      other image and stop at the ends, Esc closes and the focus is back on the thumbnail; the picture is let go of on closing;
-//   2. the viewer by the keyboard (Enter on the thumbnail), "Ver imagem" in the attachment's menu, ✕, a click on the margin, and
+//   2. the viewer by the keyboard (Enter on the thumbnail), the file menu on the thumbnail, ✕, a click on the margin, and
 //      "Abrir no app" (the preview tab, as the click did before);
 //   3. dropping: files of the system dragged over the pane light the zone (screen 4) and dropped they become chips; the same
 //      validation as the clip (a secret's name is refused with the reason, 10 per speech); the speech goes with the file;
@@ -287,11 +287,12 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
     await shots.first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
     const rows = await menuRows()
-    assert.ok(rows[0]!.startsWith('Ver imagem'), `"Ver imagem" is first in ${JSON.stringify(rows)}`)
-    for (const label of ['Abrir', 'Abrir ao lado', 'Copiar caminho']) assert.ok(rows.some(r => r.startsWith(label)), `${label} in ${JSON.stringify(rows)}`)
+    for (const label of ['Abrir', 'Abrir ao lado', 'Mostrar na pasta do sistema', 'Copiar caminho']) assert.ok(rows.some(r => r.startsWith(label)), `${label} in ${JSON.stringify(rows)}`)
     await page.screenshot({ path: join(SHOTS, '7-menu-do-anexo.png') })
-    await page.locator('#ctx-menu > li', { hasText: 'Ver imagem' }).click()
-    await waitView('opened by the menu', x => x.viewer?.name === 'grafico.png' && x.viewer.state === 'ready')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu', { state: 'detached' })
+    await shots.first().click()
+    await waitView('opened by a click', x => x.viewer?.name === 'grafico.png' && x.viewer.state === 'ready')
     await pane.locator('.ch-vmenu').click()
     await page.waitForSelector('#ctx-menu')
     assert.ok((await menuRows()).some(r => r.startsWith('Abrir')), 'the "⋯" is the file menu')

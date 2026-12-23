@@ -241,7 +241,7 @@ describe('after a restart', () => {
     const index = join(home, 'issues', 'index.json')
     const closedFile = join(home, 'issues', 'closed.json')
     const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
-    assert.ok(old.issues.every((e) => e.shape === 3), 'written as shape 3')
+    assert.ok(old.issues.every((e) => e.shape === 4), 'written as shape 4')
     for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
     await fsIo.writeTextAtomic(index, JSON.stringify(old))
     const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
@@ -254,7 +254,7 @@ describe('after a restart', () => {
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[3, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[4, 'doing']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')
@@ -698,5 +698,21 @@ describe('closed issues out of memory', () => {
     assert.ok(logs.some((l) => l.includes('closed.json') && l.includes(id)))
     await s.flush()
     assert.equal((JSON.parse(await fsIo.readText(join(home, 'issues', 'closed.json'))) as { issues: unknown[] }).issues.length, 1)
+  })
+
+  test('open_only answers a text query from memory, closed not listed nor counted; without it the closed are still counted', async () => {
+    const home = await newHome()
+    const { s, calls } = open(home)
+    const { issue: { id: openId } } = await create(s, 'loja aberta')
+    const { issue: { id: closedId } } = await create(s, 'loja fechada')
+    await closeIt(s, closedId)
+    await s.flush()
+    calls.length = 0
+    const only = await s.list({ text: 'loja', open_only: true, closed: true })
+    assert.deepEqual([only.issues.map((x) => x.id), only.total, only.counts.closed], [[openId], 1, 0])
+    assert.deepEqual(calls, [])
+    const usual = await s.list({ text: 'loja' })
+    assert.deepEqual([usual.total, usual.counts.closed], [1, 1])
+    assert.deepEqual(calls, ['tryReadText closed.json'])
   })
 })

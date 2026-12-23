@@ -1,7 +1,8 @@
 // The house keys on disk, in <home>/remote/ (fio-spec 1.2): one file per role. Only the `remote` extension writes them
 // (it generates the keys and the certificates); the portal reads them and imports the private halves NON-extractable, so
 // inside the portal no key can be exported again. Node has no persistent non-extractable key: the files are the
-// residue the plan names ("chave da casa em arquivo comum"), guarded by the folder's owner-only ACL (M-7).
+// residue the plan names ("chave da casa em arquivo comum"). Each is born private to the user and read only while it is (the
+// folder's owner-only ACL, M-7, does not see who opened the folder before): src/exec/{read,write}-private-file.ts.
 //   house.key   { v:1, role:'house',  pkcs8, pub }
 //   relay.key   { v:1, role:'relay',  pkcs8, pub, cert }
 //   ticket.key  { v:1, role:'ticket', keys: [{ pkcs8, pub, cert }] }   newest last; the others live until their certificate ends

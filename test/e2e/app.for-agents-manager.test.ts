@@ -191,7 +191,7 @@ test('for-agents in "Painéis da mesa": the card shows the marks, the bar the pi
     assert.deepEqual([g.routed, g.underline, g.line], [null, null, 'Kai'], 'G: no diamond, no underline (Kai commands it), who commands')
     const t1 = cs.get(T1)!
     assert.deepEqual(t1.emblems.map(e => e.title), ['Com você: Atrium só volta a comandar quando você devolver'], 'T1: the hand')
-    assert.equal(t1.line, 'com você')
+    assert.equal(t1.line, 'Com você · Atrium')
     assert.equal(t1.underline, null, 'the underline goes while the hand is with the person')
     const p = cs.get(P)!
     assert.deepEqual(p.emblems.map(e => e.title), ['Pausada: Atrium não age aqui até você retomar'], 'P: paused')

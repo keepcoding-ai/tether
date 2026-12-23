@@ -14,6 +14,14 @@ import { CLAUDE_CONTROLS } from '../../extensions/conductor-claude/controls.ts'
 import { type FakeElement, loadView, page } from './support/channel-dom.ts'
 
 let M: typeof Strip
+
+/** Settings whose options declare all they can: the words under each, an icon, a level, a tone. */
+const DESCRIBED: PairControl[] = [
+  { id: 'model', label: 'Modelo', kind: 'choice', value: 'opus', options: [{ value: 'opus', label: 'Opus', tone: 'strong', description: 'Para o trabalho difícil' }, { value: 'haiku', label: 'Haiku', description: 'O mais rápido, para respostas curtas' }] },
+  { id: 'effort', label: 'Esforço', kind: 'choice', value: 'high', options: ['low', 'medium', 'high', 'xhigh', 'max'].map((value, i) => ({ value, label: value, level: i + 1 })) },
+  { id: 'mode', label: 'Modo', kind: 'choice', value: 'plan', options: [{ value: 'plan', label: 'Plano', icon: 'list-checks' }, { value: 'bypassPermissions', label: 'Sem permissões', tone: 'warn', icon: 'shield-warning' }] },
+  { id: 'fast', label: 'Rápido', kind: 'toggle', mark: '⚡', icon: 'lightning', value: false },
+]
 before(async () => { M = await loadView<typeof Strip>('extensions/channels/renderer/agent-controls.ts') })
 
 const MODES = [
@@ -33,6 +41,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   let reads = 0
   const alerts: Array<string | undefined> = []
   const changes = new Set<(c: PairControlChange) => void>()
+  const others = new Set<() => void>()
   const timers = new Map<number, { fn: () => void; at: number }>()
   const docListeners = new Set<(ev: Event) => void>()
   const keyListeners = new Set<(ev: Event) => void>()
@@ -43,6 +52,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
     read: async () => { reads++; return structuredClone(list) },
     set: async (id, value) => { sets.push([id, value]); return state.answer },
     onChange: l => { changes.add(l); return { dispose: () => { changes.delete(l) } } },
+    onDidChange: l => { others.add(l); return { dispose: () => { others.delete(l) } } },
   }
   const strip = M.createControlsStrip({
     controls,
@@ -56,7 +66,7 @@ function rig(o: { controls?: PairControl[]; answer?: PairControlResult; visible?
   page.body.append(root)
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
   return {
-    strip, sets, alerts, changes, change: (c: PairControlChange) => { for (const l of changes) l(c) }, state, timers, docListeners, keyListeners, root,
+    strip, sets, alerts, changes, others, change: (c: PairControlChange) => { for (const l of changes) l(c) }, state, timers, docListeners, keyListeners, root,
     get reads() { return reads },
     declare(next: PairControl[]) { list = structuredClone(next) },
     /** Moves the clock and runs the timers that came due. */
@@ -91,6 +101,18 @@ describe('channels: the agent\'s settings in one pill', () => {
     await r.strip.read()
     assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · baixo · automático · ⚡')
     assert.equal(r.pill().querySelectorAll('.ch-ctl-w')[1]!.className, 'ch-ctl-w', 'a value without tone stays dim')
+  })
+
+  test('its owner says the settings are others: they are read again, even out of sight, and the pill comes with the first ones', async () => {
+    const r = rig({ controls: [], visible: false })
+    await r.strip.read()
+    assert.equal(r.strip.snapshot().hidden, true)
+    r.declare(CLAUDE)
+    for (const l of r.others) l()
+    await r.settle()
+    assert.equal(r.strip.snapshot().pill, 'Opus 5.5 · máximo · automático')
+    r.strip.dispose()
+    assert.equal(r.others.size, 0)
   })
 
   test('a value not known reads as the name with a dash, without a tone', async () => {
@@ -169,7 +191,7 @@ describe('channels: the agent\'s settings in one pill', () => {
   })
 
   test('what an option declares is drawn: description, icon, dots out of the highest level; nothing declared, a plain list', async () => {
-    const r = rig({ controls: structuredClone(CLAUDE_CONTROLS) as PairControl[] })
+    const r = rig({ controls: structuredClone(DESCRIBED) })
     await r.strip.read()
     r.pill().click()
     assert.equal(r.option('model', 'haiku').querySelector('.ch-ctl-desc')!.textContent, 'O mais rápido, para respostas curtas')

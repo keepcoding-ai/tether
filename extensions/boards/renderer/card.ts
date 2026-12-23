@@ -2,6 +2,7 @@
 // under way, the owner, up to two tags and the day. Two cards with the same signature are the same card, so the reconcile leaves
 // the node as it is. No requests: the pane gives the click.
 import { icon } from '../../../app/renderer/icons.ts'
+import { agentLinkKind, linkAgent, type AgentLinkDeps, type AgentLinkKind } from '../../issues/renderer/agent-link.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNo, issueSpoken, issueTitled, planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
@@ -33,6 +34,10 @@ export interface CardView {
   waits: string | undefined
   now: { kind: NowKind; text: string } | undefined
   owner: string
+  /** The owner's id, when it has one; with `ownerLink`, what the name leads to. */
+  ownerId: string | undefined
+  /** What the name of the owner is (link, gone, person); undefined: drawn as plain text. */
+  ownerLink: AgentLinkKind | undefined
   tags: string[]
   moreTags: number
   when: string
@@ -40,7 +45,7 @@ export interface CardView {
 }
 
 /** What a card says of an issue. The summary's counts decide, the words are the daemon's (`now`, `toName`). */
-export function cardView(s: Summary, now: number): CardView {
+export function cardView(s: Summary, now: number, links?: Pick<AgentLinkDeps, 'get'>): CardView {
   const q = s.questions
   const d = s.to === 'user' ? s.delivered : 0
   const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
@@ -53,7 +58,8 @@ export function cardView(s: Summary, now: number): CardView {
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono',
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono', ownerId: s.owner || undefined,
+    ownerLink: links && s.owner ? agentLinkKind(s.owner, links) : undefined,
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
 }
@@ -74,7 +80,15 @@ export function titleButton(cls: string, v: { number: number; title: string }): 
 export const cardSig = (v: CardView): string => JSON.stringify(v)
 
 /** The card's DOM. The title is the button (Enter opens it); the whole card is the click (data-open on the card, one listener on the pane). */
-export function buildCard(v: CardView): HTMLElement {
+/** The owner's mark and name; a link to the agent's tab when the card was given the means (it stops the click, so the card does not open). */
+export function buildWho(v: CardView, links: AgentLinkDeps | undefined): HTMLElement {
+  const who = el('span', 'bd-who')
+  who.append(icon('robot'), el('span', '', v.owner))
+  if (links && v.ownerId && v.ownerLink) linkAgent(who, v.ownerId, v.owner, links)
+  return who
+}
+
+export function buildCard(v: CardView, links?: AgentLinkDeps): HTMLElement {
   const card = el('article', 'bd-card')
   card.dataset.open = v.id
   const h = el('h4')
@@ -93,9 +107,7 @@ export function buildCard(v: CardView): HTMLElement {
     card.append(n)
   }
   const f = el('div', 'bd-cf')
-  const who = el('span', 'bd-who')
-  who.append(icon('robot'), el('span', '', v.owner))
-  f.append(who)
+  f.append(buildWho(v, links))
   if (v.tags.length > 0) {
     const g = el('span', 'bd-ctg')
     for (const tag of v.tags) g.append(el('span', 'bd-tag', tag))

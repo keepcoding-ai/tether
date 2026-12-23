@@ -3,7 +3,7 @@
 // replace and add rows, so the pill's and the tab's menus called as always stay exactly as they are.
 // Rows are told apart by id; the label is read only for a row without an id of its own (tab-menu-basics.ts isActionRow).
 import { LINK_ID, PEEK_ID, isActionRow, isCloseRow, type BasicItem } from './tab-menu-basics.ts'
-import { EMBLEM_LABEL, HUE_LABEL, IDENTITY_IDS, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
+import { EMBLEM_LABEL, HUE_LABEL, IDENTITY_IDS, LABELS_LABEL, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 
 /** The row behind an entry (its id and label), or undefined for a separator or a heading. Return the entry itself: the
  * mark of a derived id (menu-row-ids.ts) lives on it. */
@@ -49,7 +49,7 @@ export const WAKE_PANE_AFTER: readonly string[] = ['Renomear…', 'Trocar perfil
 const WAKE_PANE_AFTER_RULE: RowRule = { ids: ['pane.rename', 'pane.switch-profile', 'pane.restart'], label: /^(Renomear…|Trocar perfil…|Reiniciar agente)$/ }
 
 const IDENTITY_RULES: Readonly<Record<IdentityKind, RowRule>> = {
-  rename: RENAME, emblem: exact(IDENTITY_IDS.emblem, EMBLEM_LABEL), hue: exact(IDENTITY_IDS.hue, HUE_LABEL),
+  rename: RENAME, emblem: exact(IDENTITY_IDS.emblem, EMBLEM_LABEL), labels: exact(IDENTITY_IDS.labels, LABELS_LABEL), hue: exact(IDENTITY_IDS.hue, HUE_LABEL),
 }
 /** Which row of the identity block the entry is, if any. */
 function identityKindOf<E>(e: E, itemOf: ItemOf<E>): IdentityKind | undefined {
@@ -127,6 +127,8 @@ export interface ManagerPaneParts<E> {
     wake?: E
     /** "Emblema…", given when the pane has a tab to wear it. */
     emblem?: E
+    /** "Etiquetas ›", given when the pane can wear labels: right after "Emblema…". */
+    labels?: E
     /** "Cor…", given when the pane is an agent's (a slot): right after "Emblema…". */
     hue?: E
   }
@@ -150,7 +152,7 @@ export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], par
     rows.splice(at + 1, 0, full.wake)
   }
   // The identity block, as the tab menu has it: right after the rename row, else a group before the menu's last one.
-  const block = [full.emblem, full.hue].filter((e): e is E => e !== undefined)
+  const block = [full.emblem, full.labels, full.hue].filter((e): e is E => e !== undefined)
   const withBlock = withIdentityBlock(rows, block, sep, e => identityKindOf(e, itemOf))
   return tidy([...withBlock, sep, ...parts.extra, sep, full.close, full.go], sep)
 }
@@ -192,6 +194,7 @@ const PANE_ROWS: readonly RowRule[] = [
   // The identity block together (identity-menu-rules.ts): name, emblem, colour.
   { ids: [IDENTITY_IDS.rename], label: /^Renomear/ },
   exact(IDENTITY_IDS.emblem, EMBLEM_LABEL),
+  exact(IDENTITY_IDS.labels, LABELS_LABEL),
   exact(IDENTITY_IDS.hue, HUE_LABEL),
   exact('pane.move', 'Mover…'),
   { ids: ['pane.hibernate', 'tab.wake'], label: /^(Hibernar|Despertar) guia$/ },
@@ -241,6 +244,7 @@ export function managerGroupedEntries<E>(
   if (groups.peek !== undefined && !known.includes(groups.peek)) known.push(groups.peek)
   if (full.wake !== undefined) known.push(full.wake)
   if (full.emblem !== undefined) known.push(full.emblem)
+  if (full.labels !== undefined) known.push(full.labels)
   if (full.hue !== undefined) known.push(full.hue)
   for (const e of parts.extra) (groups.agent !== undefined ? agent : own).push(e)
   agent.sort((a, b) => rankOf(a, AGENT_ROWS, itemOf) - rankOf(b, AGENT_ROWS, itemOf))

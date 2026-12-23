@@ -12,9 +12,11 @@ import { Executor } from '../../src/exec/executor.ts'
 import type { OpTable } from '../../src/exec/table.ts'
 import { setMainExecutor } from './main-executor.ts'
 import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
-import { loadLayoutFile } from './layout-file.ts'
+import { surviveKoffiExit } from '../../src/exec/koffi-exit.ts'
+import { loadLayoutFile, loadWaitingSlots } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
+import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
@@ -48,6 +50,7 @@ import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
 import { startPriorityKeeper } from './priority.ts'
 import { startAppMemLog } from './mem-log.ts'
+import { registerPerfHistory } from './perf-history.ts'
 import { normalizeUi, type UiSettings } from '../shared/ui-settings.ts'
 import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExtensionsSettings } from '../shared/vscode-configuration-registry.ts'
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
@@ -147,11 +150,13 @@ setMainExecutor(mainExec)
 // The adapters and spawnDetachedNode (tetherd, procd, ptyd) run their ops through agentExecutor(): without this they fall back to an
 // inline executor with no tableUrl, which cannot load its table in this CJS bundle and never answers (the app hung on "reiniciando o tetherd…").
 setAgentExecutor(mainExec)
+surviveKoffiExit() // the executor's worker loads koffi to read the tetherd's key
 const appLog = createAppLog(join(home, 'tether-app.log'), mainExec, {
   // The fatal-exit writer only: loaded when needed, synchronously (the table bundle is CJS).
   emergency: (path, text) => (require(join(__dirname, 'exec-table.cjs')) as { table: OpTable }).table.appendText(path, text),
 })
 installStdioGuard(appLog)
+const faults = installMainFaults(home)
 process.on('exit', () => appLog.emergencySync())
 appLog(`executor: ${mainExec.mode}`)
 appLog(`start: ppid ${process.ppid}, exec ${process.execPath}, cwd ${process.cwd()}, args ${JSON.stringify(process.argv.slice(1))}${replacedPid ? `, replaces pid ${replacedPid} (Reiniciar o app)` : ''}`)
@@ -239,7 +244,7 @@ async function readJsonAsync<T>(path: string, fallback: T): Promise<T> {
 
 /** Waits (at most ms) for the log, the settings file and every executor request in flight: before the process leaves. */
 async function drainDisk(ms = 2000): Promise<void> {
-  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain()])
+  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain(), faults.settle(ms)])
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
@@ -1266,7 +1271,8 @@ function createMenu(): void {
 // ---------- IPC ----------
 
 ipcMain.handle('tether:request', (_e, body: RequestBody) => panelRouter.request(body))
-registerPerf(ipcMain, request, probe, () => win?.webContents)
+registerPerf(ipcMain, request, probe, () => win?.webContents, home)
+registerPerfHistory(ipcMain, home)
 app.on('will-quit', stopPerf)
 app.on('will-quit', () => panelLink.stop())
 // Last chance for the disk work still in flight (the log, a settings or layout write queued while the windows closed): quit is held
@@ -1291,6 +1297,7 @@ ipcMain.handle('tether:connection', (): ConnectionState => connectionState())
 
 // layout.json keeps its previous content in layout.json.bak on every save and falls back to it (layout-file.ts).
 ipcMain.handle('layout:load', () => loadLayoutFile(mainExec, layoutPath))
+ipcMain.handle('layout:waiting-slots', () => loadWaitingSlots(mainExec, home))
 ipcMain.handle('layout:save', (_e, layout: unknown) => syncRunner.saveLayout(layout)) // held while a sync child runs
 // The renderer asks for this when it reads an older file (v1, v2, v3): layout.json.bak rotates on every save, layout.v<n>.bak
 // keeps the last content of that version for good (a copy: layout.json itself is not touched until the person changes

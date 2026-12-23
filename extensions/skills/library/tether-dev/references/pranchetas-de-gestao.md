@@ -1,8 +1,6 @@
 # Pranchetas de gestão: Guias, Computador e Processos
 
-> Os caminhos de código citados aqui (`app/`, `src/`, `extensions/`, `test/`, `docs/`) são do repositório do tether: só com o clone. Sem ele, use a API e as regras, e não procure os arquivos.
-
-As três pranchetas mostram o que os agentes abriram e usam: guias de navegador, sessões do computador e processos de fundo. Elas seguem o mesmo molde (`app/renderer/resource-pad.ts`). O contrato de prazos vive em `app/shared/resource-lease.ts`; a retenção dos fechados, em `app/shared/resource-life.ts`. A forma geral de uma prancheta está em [como-fazer-uma-prancheta.md](./como-fazer-uma-prancheta.md).
+As três pranchetas mostram o que os agentes abriram e usam: guias de navegador, sessões do computador e processos de fundo. Elas seguem o mesmo molde. A forma geral de uma prancheta está em [como-fazer-uma-prancheta.md](./como-fazer-uma-prancheta.md).
 
 A premissa: quem abre guias, usa o computador e sobe processos é sempre uma IA. Gerir o estado do recurso é responsabilidade do agente; a pessoa supervisiona e só decide o que nenhum agente resolve.
 

@@ -6,14 +6,15 @@ import { createSelect } from '../../../app/renderer/select-button.ts'
 import { STATUS_LABEL, type Status, type Summary } from '../rules.ts'
 import { STATUS_ROWS } from './effort-rules.ts'
 import { codeMark, drawSig, fitLabelRows, howOf, labelRow, ownerBlock, type DrawCtx } from './card.ts'
+import { createDoneBox, type DoneActs } from './done-box.ts'
 import { el, reconcile } from './dom.ts'
 import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
-import { relativeTime } from './workbench-rules.ts'
+import { relativeTime, type DoneView } from './workbench-rules.ts'
 
 export interface MuralView {
   element: HTMLElement
-  update(list: readonly Summary[], ctx: DrawCtx, empty: string, now: Date): void
+  update(list: readonly Summary[], ctx: DrawCtx, empty: string, now: Date, done: DoneView): void
   tick(now: Date): void
   refit(): void
 }
@@ -92,12 +93,13 @@ function muralCard(s: Summary, ctx: DrawCtx, now: Date, acts: MuralActs): HTMLEl
   return c
 }
 
-export function createMural(acts: MuralActs): MuralView {
+export function createMural(acts: MuralActs, doneActs: DoneActs): MuralView {
   const element = el('div', 'ef-mural')
   const grid = el('div', 'ef-mu-grid')
   const none = el('p', 'ef-mu-none')
   none.hidden = true
-  element.append(grid, none)
+  const doneBox = createDoneBox(doneActs)
+  element.append(grid, none, doneBox.element)
   let drawn = false
 
   const cardOf = (target: EventTarget | null): HTMLElement | null => (target as HTMLElement | null)?.closest<HTMLElement>('.ef-mc') ?? null
@@ -126,7 +128,7 @@ export function createMural(acts: MuralActs): MuralView {
     }
   })
 
-  function update(list: readonly Summary[], ctx: DrawCtx, empty: string, now: Date): void {
+  function update(list: readonly Summary[], ctx: DrawCtx, empty: string, now: Date, done: DoneView): void {
     const built = reconcile<Summary>(grid, list, s => s.id, s => sigOf(s, ctx), s => muralCard(s, ctx, now, acts))
     // The first painting does not blink; what changes afterwards does, once.
     if (drawn) {
@@ -137,13 +139,15 @@ export function createMural(acts: MuralActs): MuralView {
     }
     if (list.length > 0) drawn = true
     if (built.length > 0) fitLabelRows(grid)
-    none.hidden = list.length > 0
+    none.hidden = list.length > 0 || done.total > 0
     none.textContent = empty
+    doneBox.update(done, now)
   }
 
   return {
     element, update,
     tick(now) {
+      doneBox.tick(now)
       for (const t of Array.from(grid.querySelectorAll<HTMLElement>('.ef-mc-ago'))) t.textContent = relativeTime(t.dataset.iso ?? '', now)
     },
     refit: () => { fitLabelRows(grid) },

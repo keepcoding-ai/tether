@@ -227,7 +227,7 @@ describe('the topics of a deliverable', () => {
     await ok('deliver', { issue: 1, item: 'd2', topics: ['v1'] })
     assert.deepEqual([await why('d4'), await why('d5'), await why('d2')], ['v2', 'v1', 'v1 | outro motivo'])
     const items = JSON.parse(await readFile(file('items.json'), 'utf8')) as { deliverables: object[] }
-    const known = new Set(['id', 'text', 'why', 'how', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
+    const known = new Set(['id', 'text', 'why', 'how', 'milestone', 'state', 'round', 'at', 'by', 'byName', 'updated', 'updatedBy', 'updatedByName', 'deliveredAt', 'deliveredBy', 'deliveredByName'])
     assert.deepEqual(items.deliverables.flatMap((d) => Object.keys(d)).filter((k) => !known.has(k)), [])
     assert.deepEqual(Object.keys(items).sort(), ['deliverables', 'dev', 'next', 'plan', 'questions', 'rev', 'updated', 'updatedBy', 'updatedByName', 'version', 'workflow', 'yours'])
   })

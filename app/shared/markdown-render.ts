@@ -271,6 +271,8 @@ function createMarkdown(): Md {
   const md = new MarkdownIt({ html: true, linkify: true, typographer: false, breaks: false })
   md.validateLink = url => {
     const compact = url.replace(/[\u0000- \u007f]+/g, '').toLowerCase()
+    // A web page of this computer is a link (it opens in the preview); no other file: address is.
+    if (/^file:\/\/\/[^?#]*\.(?:html?|xhtml)(?:[?#]|$)/.test(compact)) return true
     return !/^(vbscript|javascript|file|data):/.test(compact) || /^data:image\/(gif|png|jpeg|webp);/.test(compact)
   }
   md.core.ruler.push('tether', tetherCore)

@@ -168,6 +168,8 @@ export interface SlotState {
   conversationStart?: string
   /** Whether anything was ever submitted to it (SlotMeta.hadConversation). Absent: not recorded. The run's length is `endedAt` - `createdAt`. */
   hadConversation?: boolean
+  /** Its conversation stayed on the machine it was synced from (SlotMeta.conversationElsewhere). */
+  conversationElsewhere?: true
   /** A terminal pane is asked for this slot in that desk (SlotMeta.paneRequest); cleared once a desk map shows the slot. */
   paneRequest?: { deskId: string }
   /**
@@ -197,6 +199,8 @@ export interface SlotState {
   emblem?: string
   /** The hue the person chose for the agent (SlotMeta.hue, HSL 0..359). Absent: the automatic one (agentHue of the slot id). */
   hue?: number
+  /** The label ids on the pane (SlotMeta.labels). Absent: none. */
+  labels?: string[]
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -271,7 +275,7 @@ export type ErrorCode =
   | 'pause-active'      // pause-start refused: a batch is already pausing/paused/resuming
   | 'no-pause'          // the request needs an active batch and there is none
   | 'ronda-criterion'   // ronda-off refused: the ronda has a stop criterion (message = the stimulus); resend with force
-  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one); message = why
+  | 'ronda-unavailable' // ronda-set refused: the slot's agent takes no channel (a shell, an agent without one, a remote soul); message = why
   | 'agent-unavailable' // the slot's agent is not registered (its extension is off or gone); the slot is kept
   | 'unknown-proc'      // no background process by that name
   | 'proc-running'      // proc-start of a name that runs (the message says who started it)
@@ -316,8 +320,12 @@ export type Request =
    * `client: 'remote'` is the remote portal (tether-remoted): it counts as `remote` only with `cred`, the credential the
    * `remote` extension handed that portal process on its stdin (64 hex, compared in constant time; see handshake.ts).
    * Without the right one the connection is treated as `cli`. The reply's `hello.client` says which kind was granted.
+   *
+   * `asker`: the pane the client runs in (TETHER_SLOT_ID, TETHER_SLOT_KEY), sent by the CLI. A connection with one is limited
+   * to what that pane may do (asker-guard.ts): refusals answer `door-denied`. A wrong key does not refuse the hello.
+   * `agentProcess`: the client runs in a background process of an agent (TETHER_AGENT_PROCESS): it only reads.
    */
-  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string }
+  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } | { agentProcess: true } }
   | { t: 'list'; id: number }
   /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
   | { t: 'sessions-summary'; id: number }
@@ -382,6 +390,8 @@ export type Request =
    * `null` removes it. Reply: `slot`.
    */
   | { t: 'set-slot-identity'; id: number; slotId: string; emblem?: string | null; hue?: number | null }
+  /** The labels on the pane, replacing the ones it had (`[]` removes all). Reply: `slot`. */
+  | { t: 'set-slot-labels'; id: number; slotId: string; labels: string[] }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
@@ -573,9 +583,10 @@ export type Reply =
       id: number
       /** `exec`: the executable the daemon runs as (tetherd.exe, or the plain node when the copy failed). */
       /** `client`: the kind this connection was granted (a `remote` without its credential is `cli`). Absent on older daemons. */
+      /** `acts`: as whom this connection acts now, when it said its pane (`asker`). Absent: the person, or an older daemon. */
       /** `extFailed`: the extensions that failed in tetherd, told only to the app (one that fails later on: the core event EXT_FAULT_EVENT). Absent on older daemons: not known.
        *  `extBuilds`: the build (id → digest) of each installed extension tetherd started with, told only to the app. Absent: not known. */
-      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string> }
+      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; acts?: 'person' | 'agent' | 'unproven'; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string> }
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]

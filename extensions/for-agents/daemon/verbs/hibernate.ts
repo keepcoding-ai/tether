@@ -160,6 +160,7 @@ async function hibernateDesk(deps: VerbDeps, caller: VerbCaller, ref: string) {
 
 export const hibernateVerb: VerbDef = {
   name: 'hibernate',
+  needsProof: true,
   description: "Hibernate one of your panes (`guia`) or a desk of yours (`desk`), as the person's \"Hibernar guia\" / \"Hibernar mesa\": the processes stop and the panes sleep (the moon), not started when the tether starts, until woken (`agents wake`). Already asleep answers `already: true`. Refuses your own pane, and `with-user` when the person holds the pane. A desk spares and lists your own pane (the desk then stays awake), the panes with the person and the ones you do not command; the last awake desk does not sleep.",
   help: 'Hiberna uma guia ou uma mesa sua: para os processos e elas dormem (não sobem no início) até serem acordadas.',
   input: SLEEP_INPUT,

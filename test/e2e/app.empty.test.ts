@@ -205,7 +205,7 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     for (const e of [e1!, e2, e3, e4]) assert.ok(savedIds.includes(e.id), `${e.id} in layout.json`)
     const before: Record<string, { frame: string | undefined; group: string | undefined; index: number | undefined; cwd: string }> = {}
     for (const e of [e1!, e2, e3, e4]) before[e.id] = { ...(await place(page, e.id)), cwd: (await page.evaluate(id => window.__tether.empty(id), e.id))!.cwd }
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await page.evaluate(id => window.__tether.activate(id), e1!.id)
     await sleep(400)
     await shot(app, 'empty-dark')
@@ -274,7 +274,7 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
 
     // 6. Light screenshot on an empty pane.
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await page.evaluate(id => window.__tether.activate(id), e2.id)
     await sleep(400)

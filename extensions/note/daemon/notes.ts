@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
+import { isPdfPath } from '../../../app/shared/preview.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
@@ -173,6 +174,8 @@ export class Notes {
 
   async read(args: unknown): Promise<NoteReadAnswer> {
     const { pane, file } = this.#placed((args as { paneId?: unknown } | null | undefined)?.paneId)
+    // A PDF shares the HTML preview's pane, but its bytes are no text.
+    if (isPdfPath(file)) return fail('wrong-type', `o painel ${pane.id} mostra um PDF: não se lê como texto`)
     const bytes = await this.#bytes(pane.id, file)
     // The file may have grown between the size and the read.
     if (bytes.length > NOTE_FILE_MAX) return fail('too-large', `o arquivo do painel ${pane.id} passa de ${NOTE_FILE_MAX} bytes`)

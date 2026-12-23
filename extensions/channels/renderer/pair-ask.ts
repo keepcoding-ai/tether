@@ -13,6 +13,8 @@ export interface AskForm { readonly id: string; readonly element: HTMLElement }
 
 export interface AskFormDeps {
   send(answers: PairAnswer[]): void
+  /** Leaves the questions for a talk about them; absent: not offered. */
+  talk?(): void
   /** The form just took another question's place: a click now was meant for that one. */
   held(): boolean
 }
@@ -138,6 +140,12 @@ export function createAskForm(ask: PairAsk, deps: AskFormDeps): AskForm {
   for (const e of entries) e.show()
   send.addEventListener('click', submit)
   list.append(...entries.map(e => e.element))
+  if (deps.talk) {
+    const talk = el('button', 'ch-btn ch-pask-talk', T.talk)
+    talk.type = 'button'
+    talk.addEventListener('click', () => { if (!deps.held()) deps.talk!() })
+    foot.append(talk)
+  }
   foot.append(send)
   element.append(list, foot)
   return { id: ask.id, element }

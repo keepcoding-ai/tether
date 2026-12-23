@@ -20,6 +20,7 @@ import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
 
 const tooMany = (message: string): never => { throw new ProcError('too-many', message) }
 import { buildPortRows, listListeners, ownerText, probePort, treeOwners, type PortRow } from './ports.ts'
+import { markAgentProcess } from './asker.ts'
 import { LaunchError, planForAsync } from './proc-launch.ts'
 import {
   actionText,
@@ -80,6 +81,9 @@ const REFUSED_KEEP_MS = 30 * 60_000
 /** After killing an adopted process: how long its death and its ports' release are awaited. */
 const EXTERNAL_GONE_MS = 8_000
 const NOTICE_PREFIX = '[tether] processes: '
+
+/** The recipe is an agent's; one from before `recipeBy` is as its author was recorded, the person's when unknown. */
+const agentRecipe = (card: ProcCard): boolean => (card.recipeBy ?? (card.registeredBy?.kind === 'agent' ? 'agent' : 'person')) === 'agent'
 
 /** How an act meets the uses of others: refuse (default), wait up to `waitMs`, or go ahead with a reason. */
 export interface GuardOptions {
@@ -409,8 +413,9 @@ export class ProcManager {
   /**
    * `device`: the remote portal's device that asks for a new process (RR5 M-2). A process registered by the `remote` client
    * is marked `fromAfar` on its card and counts against the ceilings of src/daemon/afar-caps.ts.
+   * `byAgent` (here, in `restart` and in `adoptExternal`): the connection that asks is an agent's, or proves nothing.
    */
-  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput, lease?: { duration: string; reason: string }): Promise<ProcState> {
+  start(name: string, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, force = false, device?: string, note?: ProcNoteInput, lease?: { duration: string; reason: string }, byAgent = false): Promise<ProcState> {
     checkName(name)
     const ficha = normalizeNoteInput(note)
     const leaseMs = lease ? leaseSpan(lease.duration) : undefined
@@ -446,24 +451,26 @@ export class ProcManager {
       try {
         if (fields) {
           if (!e) {
-            const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
+            const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, ...(byAgent ? { recipeBy: 'agent' as const } : {}), createdAt: new Date().toISOString(), ...(afar ? { fromAfar: true as const } : {}) }
             this.files.writeCard(card)
             e = newEntry(card, [])
             this.entries.set(name, e)
             this.append(e, { kind: 'registered', by: author })
           } else {
             const diff = recipeDiff(recipeOf(e.card), fields)
-            if (diff) {
-              const card: ProcCard = { ...e.card, ...fields }
+            // A recipe the person sends becomes hers; an agent's makes it the agent's only when it changes something.
+            const passes = agentRecipe(e.card) !== byAgent && (diff !== undefined || !byAgent)
+            if (diff || passes) {
+              const card: ProcCard = { ...e.card, ...fields, ...(passes ? { recipeBy: byAgent ? 'agent' as const : 'person' as const } : {}) }
               if (fields.description === undefined) delete card.description
               this.files.writeCard(card)
               e.card = card
-              this.append(e, { kind: 'recipe-changed', by: author, before: diff.before, after: diff.after })
+              if (diff) this.append(e, { kind: 'recipe-changed', by: author, before: diff.before, after: diff.after })
             }
           }
         }
         if (e) this.noteCard(e, ficha, author, registeredNow)
-        await this.launch(e!, author)
+        await this.launch(e!, author, byAgent)
         if (lease && leaseMs !== undefined && isLive(e!)) this.askLeaseOn(e!, leaseMs, lease.reason, author)
       } finally { held() }
       return this.state(e!)
@@ -506,7 +513,7 @@ export class ProcManager {
     })
   }
 
-  restart(name: string, reason: string | undefined, by: ProcBy | undefined, client: string | undefined, guard: GuardOptions = {}): Promise<ProcState> {
+  restart(name: string, reason: string | undefined, by: ProcBy | undefined, client: string | undefined, guard: GuardOptions = {}, byAgent = false): Promise<ProcState> {
     return this.locked(name, async () => {
       const e = this.require(name)
       const author = this.author(by, client)
@@ -524,7 +531,7 @@ export class ProcManager {
             await this.waitPortsFree(e.card.ports)
           } else await this.stopRun(e, run)
         }
-        await this.launch(e, author)
+        await this.launch(e, author, byAgent)
       } finally { held() }
       const s = this.state(e)
       this.tellUsers(e, author, `${e.card.name} foi reiniciado por ${authorText(author)}${over ? ', à força sobre o seu uso' : ''}${why ? `, motivo: ${quoted(why)}` : ''}; ${s.status === 'running' ? `execução nova: pid ${s.pid}` : `não subiu: ${s.error ?? statusText(s)}`}. Seu uso continua valendo`)
@@ -1288,12 +1295,13 @@ export class ProcManager {
     }
   }
 
-  private async launch(e: Entry, author: ProcAuthor): Promise<void> {
+  private async launch(e: Entry, author: ProcAuthor, byAgent: boolean): Promise<void> {
     const name = e.card.name
     const run = replay(e.events).lastRun + 1
     let plan
     try {
       plan = await planForAsync(e.card, this.env)
+      plan = { ...plan, env: markAgentProcess(plan.env, byAgent || agentRecipe(e.card) ? this.home : undefined) }
     } catch (err) {
       if (!(err instanceof LaunchError)) throw err
       this.append(e, { kind: 'start-failed', by: author, run, message: err.message })
@@ -1328,7 +1336,7 @@ export class ProcManager {
    * Brings a process that already runs outside tether into the board. Only with the complete recipe (so tether can
    * restart it). The process is identified by pid + creation time and left running; nothing here looks it up by name.
    */
-  adoptExternal(name: string, pid: number, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, note?: ProcNoteInput): Promise<ProcState> {
+  adoptExternal(name: string, pid: number, recipe: ProcRecipe | undefined, by: ProcBy | undefined, client: string | undefined, note?: ProcNoteInput, byAgent = false): Promise<ProcState> {
     checkName(name)
     const ficha = normalizeNoteInput(note)
     return this.locked(name, async () => {
@@ -1344,7 +1352,7 @@ export class ProcManager {
       if (clash) throw new ProcError('bad-adopt', `a porta ${fields.ports.find((p) => clash.card.ports.includes(p))} já é declarada por ${clash.card.name}, que está rodando; use outra porta ou pare ${clash.card.name} antes`)
       const startedAt = await processStartTime(pid)
       if (startedAt === undefined) throw new ProcError('bad-adopt', `não consegui ler a identidade do pid ${pid} (hora de criação); sem ela não adoto`)
-      const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, createdAt: new Date().toISOString() }
+      const card: ProcCard = { v: 1, name, ...fields, registeredBy: author, ...(byAgent ? { recipeBy: 'agent' as const } : {}), createdAt: new Date().toISOString() }
       const adopt: AdoptFile = { v: 1, pid, startedAt, adoptedAt: new Date().toISOString() }
       this.files.writeCard(card)
       this.files.writeAdopt(name, adopt)
