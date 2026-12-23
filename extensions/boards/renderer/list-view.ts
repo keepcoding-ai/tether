@@ -14,10 +14,10 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { buildWho, cardView, titleButton, type CardView } from './card.ts'
+import { buildPlan, buildWho, cardView, openTip, titleButton, type CardView } from './card.ts'
 import { createDoneBox } from './done-box.ts'
 import type { ClosedView } from '../closed-rules.ts'
-import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
+import type { OwnerLinks } from './agent-piece.ts'
 import { drawersLast } from './desk-names.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
@@ -34,14 +34,14 @@ export interface RowView extends CardView {
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<AgentLinkDeps, 'get'>): RowView {
-  return { ...cardView(s, now, links), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): RowView {
+  return { ...cardView(s, now, links, peeks), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
-/** The columns of the header, in order. `tags` has no order of its own. */
-export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
-  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
+/** The columns of the header, in order. `plan`, `tags` and `desk` have no order of their own. */
+export const COLUMNS: readonly { key: SortKey | 'plan' | 'tags' | 'desk'; cls: string; label: string }[] = [
+  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'plan', cls: 'bd-l-p', label: 'plano' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
   { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
@@ -53,7 +53,7 @@ export interface ListInput {
   /** The closed issues' view; `items` then holds only the closed ones shown as rows. */
   closed?: ClosedView
   /** What an owner's name needs to lead to the agent's tab; absent: plain text. */
-  agentLinks?: AgentLinkDeps
+  agentLinks?: OwnerLinks
   items: readonly Summary[]
   now: number
   grouping: Grouping
@@ -68,6 +68,8 @@ export interface ListInput {
   empty: string
   /** The name of a desk, by id (the app's; the id itself when the desk is gone). */
   deskName: (id: string) => string
+  /** Alt+click peeks a row (the issues' acts are on). */
+  peeks?: boolean
 }
 
 /** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
@@ -78,23 +80,21 @@ export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por 
 
 interface GroupEl { key: string; section: HTMLElement; head: HTMLButtonElement | undefined; label: HTMLElement | undefined; count: HTMLElement | undefined; rows: HTMLElement; more: HTMLButtonElement; sig: string }
 
-export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
+export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   const row = el('div', 'bd-lr')
   row.dataset.open = v.id
   const grip = el('span', 'bd-gr')
   grip.dataset.act = 'grip'
   grip.title = 'Arrastar (ou Alt+↑ e Alt+↓)'
-  const rm = el('button', 'bd-rm')
-  rm.type = 'button'
-  rm.dataset.act = 'rmenu'
-  rm.title = 'Mais ações (M)'
-  rm.setAttribute('aria-label', 'Mais ações da issue')
-  rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
-  const b = titleButton('bd-lt', v)
+  const b = titleButton('bd-lt', v, openTip(v.peeks))
   t.append(b)
   const m = el('span', 'bd-l-m')
   m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
+  // The cell stays with no plan: the columns must not move.
+  const p = el('span', 'bd-l-p')
+  const plan = buildPlan(v.plan)
+  if (plan) p.append(plan)
   const y = el('span', 'bd-l-y')
   if (v.waits) {
     const w = el('span', 'bd-cm')
@@ -154,7 +154,7 @@ export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
   ck.title = 'Escolher (Espaço). Shift: do último até aqui'
   ck.setAttribute('aria-label', 'Escolher esta issue')
   ck.append(icon('check'))
-  row.append(grip, ck, t, m, y, o, g, d, w, rm)
+  row.append(grip, ck, t, m, p, y, o, g, d, w)
   return row
 }
 
@@ -205,7 +205,7 @@ export class ListView {
     this.bar.append(el('span', 'bd-sp'), this.groupBtn)
     for (const c of COLUMNS) {
       const cell = el('span', c.cls)
-      if (c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
+      if (c.key === 'plan' || c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
       else {
         const b = el('button')
         b.type = 'button'
@@ -406,7 +406,7 @@ export class ListView {
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const gap = gapOf(g.key, inp.grouping)
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks))
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName, inp.agentLinks, inp.peeks))
       const made = reconcile(ge.rows, views, (v) => v.id, rowSig, (v) => buildRow(v, inp.agentLinks))
       this.built += made.length
       if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)

@@ -6,7 +6,7 @@
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
 import { pauseWaits, USER } from '../rules.ts'
-import { derivePlan, type PlanView } from '../plan-walk.ts'
+import { derivePlan, milestoneCounts, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
 import { DELIVERABLE_STATE_NAME, PAUSE_NAME, planStateCount, PROP_LABEL, SECTION_TITLE, STAGE_NAME, STATE_WORD, deliveryState, milestoneCount, type SectionKey } from '../words.ts'
 import { servesOf, visionOf, withOutside, type ServesView } from './vision-view-rules.ts'
@@ -408,15 +408,11 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
   }
 
   if (doc.plan.length > 0) {
-    const top = walk.nodes.filter((n) => n.depth === 1 && n.state !== 'parked')
-    const milestones = walk.nodes.some((n) => n.depth === 1 && n.kids > 0)
+    const bar: SectionView['bar'] = milestoneCounts(walk)
     let summary: string
-    let bar: SectionView['bar']
-    if (milestones) {
-      const done = top.filter((n) => n.state === 'done').length
-      const blocked = top.filter((n) => n.state === 'blocked').length
-      summary = `${done} de ${milestoneCount(top.length)} ${done === 1 && top.length === 1 ? 'feito' : 'feitos'}${blocked > 0 ? `, ${planStateCount('blocked', blocked)}` : ''}`
-      bar = { done, doing: top.filter((n) => n.state === 'doing').length, blocked, all: top.length }
+    if (bar) {
+      const { done, blocked, all } = bar
+      summary = `${done} de ${milestoneCount(all)} ${done === 1 && all === 1 ? 'feito' : 'feitos'}${blocked > 0 ? `, ${planStateCount('blocked', blocked)}` : ''}`
     } else {
       const c = walk.counts
       const live = c.planned + c.doing + c.blocked + c.done

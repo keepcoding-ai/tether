@@ -235,6 +235,8 @@ export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), ac
 
 export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Count, done: Count, parked: Count })
 
+export const MilestoneCounts = z.object({ done: Count, doing: Count, blocked: Count, all: Count })
+
 /** The pause as the list and the screen carry it. `canReturn` is computed when read or listed, never stored: another issue closed, or a date passed. */
 export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 
@@ -246,6 +248,8 @@ export const Summary = z.object({
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */
   counts: PlanCounts,
+  /** The plan's first level by state, as the issue's screen counts it; absent when the plan has no milestones. */
+  milestones: MilestoneCounts.optional(),
   /** The first leaf being done, and the first open question. */
   now: z.string().optional(), question: z.string().optional(),
   /** The delivery that has waited for the person the longest (an open issue that is for her), with the attachment to look at. */
@@ -268,7 +272,7 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
+  shape: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
@@ -508,6 +512,7 @@ export type PauseKind = (typeof PAUSES)[number]
 export type ListFilter = z.infer<typeof ListFilter>
 export type ActivityEntry = z.infer<typeof ActivityEntry>
 export type PlanCounts = z.infer<typeof PlanCounts>
+export type MilestoneCounts = z.infer<typeof MilestoneCounts>
 export type Summary = z.infer<typeof Summary>
 export type IndexEntry = z.infer<typeof IndexEntry>
 export type IndexFile = z.infer<typeof IndexFile>

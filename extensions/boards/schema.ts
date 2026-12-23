@@ -15,6 +15,8 @@ export const ORDER_MAX = 2000
 /** How a narrow kanban shows its columns, as the record keeps it: horizontal (the default) is absent. A request may also say `horizontal`, which takes the field away. */
 export const KN_MODES = ['tabs', 'vertical'] as const
 export const KN_INPUT = ['tabs', 'vertical', 'horizontal'] as const
+/** How the kanban draws its cards, as a request says it: `expanded` (the default) takes the field away; the record keeps `compact` alone. */
+export const LOOK_INPUT = ['compact', 'expanded'] as const
 export const NAME_MAX = 120
 export const PER_DEFAULT = 20
 export const PER_MAX = 200
@@ -81,6 +83,8 @@ export const Board = z.object({
   pinDesk: DeskId.optional(),
   /** How the kanban shows its columns where they do not all fit (slice Q7): guias or sanfona vertical; absent is the sanfona horizontal. */
   kn: z.enum(KN_MODES).optional(),
+  /** The cards of the kanban in one-line form; absent is the expanded card. */
+  look: z.literal('compact').optional(),
   created: At,
   updated: At,
   rev: z.number().int().min(1),
@@ -101,7 +105,7 @@ export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
-  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional(), kn: z.enum(KN_INPUT).optional() }).strict(),
+  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional(), kn: z.enum(KN_INPUT).optional(), look: z.enum(LOOK_INPUT).optional() }).strict(),
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
