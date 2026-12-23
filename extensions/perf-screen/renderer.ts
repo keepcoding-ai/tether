@@ -17,7 +17,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     history: hours => window.tether.perfHistory(hours),
     perf: since => window.tether.perfGet(since),
     slots: async () => {
-      const r = await window.tether.request({ t: 'slots' })
+      const r = await window.tether.request({ t: 'list' })
       return r.t === 'ok' && r.slots ? r.slots : []
     },
     nameOf: id => { const name = ui.agents.nameOf(id); return name === id ? undefined : name },

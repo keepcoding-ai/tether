@@ -67,7 +67,7 @@ export function loopStats(snap: PerfSnapshot | null | undefined): LoopStats {
 const INCIDENT_NAMES: Record<string, string> = {
   'loop-lag': 'Laço atrasado', slow: 'Seção lenta', 'key-echo-app': 'Eco lento da tecla',
   'long-frame': 'Quadro longo', 'long-task': 'Tarefa longa', 'timer-lag': 'Atraso de timer',
-  'raf-stalled': 'Pintura parada', 'webgl-lost': 'WebGL perdido', 'heartbeat-stall': 'Janela sem resposta',
+  'slow-io': 'Disco lento', 'key-echo': 'Eco lento da tecla', 'debug-block': 'Travada de teste', 'raf-stalled': 'Pintura parada', 'webgl-lost': 'WebGL perdido', 'heartbeat-stall': 'Janela sem resposta',
 }
 const incidentName = (kind: string): string => INCIDENT_NAMES[kind] ?? kind
 

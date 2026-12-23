@@ -74,14 +74,14 @@ class BandView {
 
   constructor(id: string) {
     this.element = document.createElement('section')
-    this.element.className = 'pf-band'
+    this.element.className = 'perf-band'
     this.element.dataset.perfBand = id
-    this.element.innerHTML = '<h4></h4><div class="pf-cells"></div><div class="pf-scroll"><table class="pf-table"><thead><tr></tr></thead><tbody></tbody></table></div><div class="pf-empty"></div>'
-    this.grid = this.element.querySelector('.pf-cells')!
+    this.element.innerHTML = '<h4></h4><div class="perf-cells"></div><div class="perf-scroll"><table class="perf-table"><thead><tr></tr></thead><tbody></tbody></table></div><div class="perf-empty"></div>'
+    this.grid = this.element.querySelector('.perf-cells')!
     this.table = this.element.querySelector('table')!
     this.head = this.element.querySelector('thead tr')!
     this.body = this.element.querySelector('tbody')!
-    this.empty = this.element.querySelector('.pf-empty')!
+    this.empty = this.element.querySelector('.perf-empty')!
   }
 
   paint(band: Band): void {
@@ -93,7 +93,7 @@ class BandView {
     while (this.grid.children.length > band.cells.length) this.grid.lastElementChild!.remove()
     band.cells.forEach((c, i) => {
       let el = this.grid.children[i] as HTMLElement | undefined
-      if (!el) { el = make('div', 'pf-cell', make('span', 'pf-l'), make('b', 'pf-v')); this.grid.append(el) }
+      if (!el) { el = make('div', 'perf-cell', make('span', 'perf-l'), make('b', 'perf-v')); this.grid.append(el) }
       setText(el.children[0] as HTMLElement, c.label)
       const v = el.children[1] as HTMLElement
       setText(v, c.value)
@@ -117,41 +117,41 @@ class BandView {
 }
 
 const partRow = (p: PartRow): HTMLElement => {
-  const name = make('span', 'n', make('b', '', p.name), ...(p.tech ? [' ', make('span', 'pf-sub', `(${p.tech})`)] : []), document.createElement('br'), make('span', 'pf-sub', p.about))
-  const bar = make('span', 'pf-bar')
+  const name = make('span', 'n', make('b', '', p.name), ...(p.tech ? [' ', make('span', 'perf-sub', `(${p.tech})`)] : []), document.createElement('br'), make('span', 'perf-sub', p.about))
+  const bar = make('span', 'perf-bar')
   bar.style.width = `${p.share}%`
-  const li = make('li', 'pf-row', name, make('b', 'pf-num', p.now), make('span', 'pf-num pf-sub', p.delta), bar)
+  const li = make('li', 'perf-row', name, make('b', 'perf-num', p.now), make('span', 'perf-num perf-sub', p.delta), bar)
   li.dataset.band = p.band
   li.dataset.part = p.id
   return li
 }
 const freezeRow = (f: FreezeRow): HTMLElement => {
-  const when = make('span', 'when', ...(f.day ? [make('span', 'pf-sub', f.day), document.createElement('br')] : []), f.time)
-  return make('li', 'pf-freeze', when, make('span', 'dur', f.duration), make('span', 'why', make('b', '', f.who), document.createElement('br'), make('span', 'pf-sub', f.cause)))
+  const when = make('span', 'when', ...(f.day ? [make('span', 'perf-sub', f.day), document.createElement('br')] : []), f.time)
+  return make('li', 'perf-freeze', when, make('span', 'dur', f.duration), make('span', 'why', make('b', '', f.who), document.createElement('br'), make('span', 'perf-sub', f.cause)))
 }
 const tabRow = (withDelta: boolean) => (t: TabRow): HTMLElement => {
-  const name = make('span', 'n', make('b', '', t.name), ' ', make('span', 'pf-sub', t.kind))
-  return make('li', withDelta ? 'pf-row' : 'pf-row two', name, make('b', 'pf-num', t.now), ...(withDelta ? [make('span', 'pf-num pf-sub', t.delta)] : []))
+  const name = make('span', 'n', make('b', '', t.name), ' ', make('span', 'perf-sub', t.kind))
+  return make('li', withDelta ? 'perf-row' : 'perf-row two', name, make('b', 'perf-num', t.now), ...(withDelta ? [make('span', 'perf-num perf-sub', t.delta)] : []))
 }
 
-const SKELETON = `<div class="pf-in">
-  <div class="pf-top">
-    <div class="pf-fact first"><div class="l">O tether usa agora</div><div class="hero" data-f="now"></div><div class="pf-sub" data-f="nowSub"></div></div>
-    <div class="pf-fact"><div class="l">Quem mais gasta</div><div class="v" data-f="who"></div><div class="pf-sub" data-f="whoSub"></div></div>
-    <div class="pf-fact"><div class="l">Última travada</div><div class="v" data-f="last"></div><div class="pf-sub" data-f="lastSub"></div></div>
+const SKELETON = `<div class="perf-in">
+  <div class="perf-top">
+    <div class="perf-fact first"><div class="l">O tether usa agora</div><div class="hero" data-f="now"></div><div class="perf-sub" data-f="nowSub"></div></div>
+    <div class="perf-fact"><div class="l">Quem mais gasta</div><div class="v" data-f="who"></div><div class="perf-sub" data-f="whoSub"></div></div>
+    <div class="perf-fact"><div class="l">Última travada</div><div class="v" data-f="last"></div><div class="perf-sub" data-f="lastSub"></div></div>
   </div>
-  <section class="pf-mem">
-    <div class="pf-head"><h3>Memória e travadas</h3><span class="pf-seg" role="group" aria-label="Período"></span></div>
-    <div class="pf-legend"></div>
-    <div class="pf-wait" role="status"></div>
+  <section class="perf-mem">
+    <div class="perf-head"><h3>Memória e travadas</h3><span class="perf-seg" role="group" aria-label="Período"></span></div>
+    <div class="perf-legend"></div>
+    <div class="perf-wait" role="status"></div>
   </section>
-  <div class="pf-cols">
-    <section class="pf-parts"><h3>Partes do tether</h3><div class="pf-colhead"><span></span><span class="pf-num">Agora</span><span class="pf-num" data-delta></span></div><ul class="pf-list"></ul></section>
-    <section class="pf-freezes"><h3>Travadas</h3><div class="pf-sub"></div><ul class="pf-list"></ul><button type="button" class="pf-more" hidden></button></section>
-    <section class="pf-tabs"><h3>Programas nas suas guias</h3><div class="pf-sub"></div><div class="pf-colhead"><span></span><span class="pf-num">Agora</span><span class="pf-num" data-delta></span></div><ul class="pf-list"></ul><button type="button" class="pf-more" hidden></button></section>
+  <div class="perf-cols">
+    <section class="perf-parts"><h3>Partes do tether</h3><div class="perf-colhead"><span></span><span class="perf-num">Agora</span><span class="perf-num" data-delta></span></div><ul class="perf-list"></ul></section>
+    <section class="perf-freezes"><h3>Travadas</h3><div class="perf-sub"></div><ul class="perf-list"></ul><button type="button" class="perf-more" hidden></button></section>
+    <section class="perf-tabs"><h3>Programas nas suas guias</h3><div class="perf-sub"></div><div class="perf-colhead"><span></span><span class="perf-num">Agora</span><span class="perf-num" data-delta></span></div><ul class="perf-list"></ul><button type="button" class="perf-more" hidden></button></section>
   </div>
-  <details class="pf-tech"><summary>Detalhes técnicos<span class="pf-sub">para investigar um problema</span></summary><div class="pf-note" hidden>O tetherd não respondeu: os números dele aparecem como “—”.</div><div class="pf-bands"></div></details>
-  <p class="pf-foot">O tether anota a própria memória uma vez por minuto. Esta tela só lê essas anotações, e só enquanto está aberta.</p>
+  <details class="perf-tech"><summary>Detalhes técnicos<span class="perf-sub">para investigar um problema</span></summary><div class="perf-note" hidden>O tetherd não respondeu: os números dele aparecem como “—”.</div><div class="perf-bands"></div></details>
+  <p class="perf-foot">O tether anota a própria memória uma vez por minuto. Esta tela só lê essas anotações, e só enquanto está aberta.</p>
 </div>`
 const WAITING: Record<ScreenModel['state'], string> = {
   waiting: 'Lendo as anotações…',
@@ -196,25 +196,25 @@ export class PerfPanel implements IContentRenderer {
 
   constructor(host: PerfHost) {
     this.host = host
-    this.element = make('div', 'pf-pane')
+    this.element = make('div', 'perf-pane')
     this.element.dataset.perf = 'pane'
     this.element.innerHTML = SKELETON
     this.$ = <T extends HTMLElement>(selector: string): T => this.element.querySelector<T>(selector)!
-    this.$('.pf-mem').append(this.chart.element)
-    this.$('.pf-legend').append(...CHART_BANDS.map(b => make('span', '', swatch(b.id), b.name)))
-    this.parts = new RowList(this.$('.pf-parts .pf-list'), partRow)
-    this.freezes = new RowList(this.$('.pf-freezes .pf-list'), freezeRow)
-    this.tabs = new RowList(this.$('.pf-tabs .pf-list'), t => tabRow(this.tabsWithDelta)(t))
+    this.$('.perf-mem').append(this.chart.element)
+    this.$('.perf-legend').append(...CHART_BANDS.map(b => make('span', '', swatch(b.id), b.name)))
+    this.parts = new RowList(this.$('.perf-parts .perf-list'), partRow)
+    this.freezes = new RowList(this.$('.perf-freezes .perf-list'), freezeRow)
+    this.tabs = new RowList(this.$('.perf-tabs .perf-list'), t => tabRow(this.tabsWithDelta)(t))
     for (const hours of RANGES) {
       const b = make('button', '', hours === 1 ? '1 hora' : `${hours} horas`) as HTMLButtonElement
       b.type = 'button'
       b.dataset.hours = String(hours)
       b.addEventListener('click', () => this.setRange(hours))
-      this.$('.pf-seg').append(b)
+      this.$('.perf-seg').append(b)
     }
-    this.$('.pf-freezes .pf-more').addEventListener('click', () => { this.allFreezes = !this.allFreezes; this.paintLists() })
-    this.$('.pf-tabs .pf-more').addEventListener('click', () => { this.allTabs = !this.allTabs; this.paintLists() })
-    this.tech = this.$<HTMLDetailsElement>('.pf-tech')
+    this.$('.perf-freezes .perf-more').addEventListener('click', () => { this.allFreezes = !this.allFreezes; this.paintLists() })
+    this.$('.perf-tabs .perf-more').addEventListener('click', () => { this.allTabs = !this.allTabs; this.paintLists() })
+    this.tech = this.$<HTMLDetailsElement>('.perf-tech')
     this.tech.addEventListener('toggle', () => { this.paintTech(); this.sync() })
     this.paint()
   }
@@ -300,7 +300,7 @@ export class PerfPanel implements IContentRenderer {
   }
 
   private paintRange(): void {
-    for (const b of this.$('.pf-seg').children) setAttr(b as HTMLElement, 'aria-pressed', String((b as HTMLElement).dataset.hours === String(this.range)))
+    for (const b of this.$('.perf-seg').children) setAttr(b as HTMLElement, 'aria-pressed', String((b as HTMLElement).dataset.hours === String(this.range)))
   }
 
   private paint(): void {
@@ -314,11 +314,11 @@ export class PerfPanel implements IContentRenderer {
     this.paints++
     this.paintRange()
     for (const [field, text] of Object.entries(model.top)) setText(this.$(`[data-f="${field}"]`), text)
-    setText(this.$('.pf-wait'), WAITING[model.state])
-    this.$('.pf-wait').hidden = model.state === 'ready'
-    this.$('.pf-cols').hidden = model.state === 'waiting' || model.state === 'failed'
-    this.$('.pf-parts').hidden = model.parts.length === 0
-    this.$('.pf-legend').hidden = this.chart.element.hidden = model.chart === null
+    setText(this.$('.perf-wait'), WAITING[model.state])
+    this.$('.perf-wait').hidden = model.state === 'ready'
+    this.$('.perf-cols').hidden = model.state === 'waiting' || model.state === 'failed'
+    this.$('.perf-parts').hidden = model.parts.length === 0
+    this.$('.perf-legend').hidden = this.chart.element.hidden = model.chart === null
     if (model.chart) this.chart.paint(model.chart)
     for (const d of this.element.querySelectorAll<HTMLElement>('[data-delta]')) setText(d, model.deltaHead)
     this.paintLists()
@@ -329,18 +329,18 @@ export class PerfPanel implements IContentRenderer {
     const m = this.model
     if (!m) return
     this.parts.paint(m.parts)
-    setText(this.$('.pf-freezes .pf-sub'), m.freezeSub)
+    setText(this.$('.perf-freezes .perf-sub'), m.freezeSub)
     this.freezes.paint(this.allFreezes ? m.freezes : m.freezes.slice(0, FREEZES_SHOWN))
-    this.more('.pf-freezes', m.freezes.length, FREEZES_SHOWN, this.allFreezes, `Ver todas as ${m.freezes.length}`)
-    setText(this.$('.pf-tabs .pf-sub'), m.tabSub)
-    this.$('.pf-tabs .pf-colhead').hidden = !m.tabDelta || m.tabs.length === 0
+    this.more('.perf-freezes', m.freezes.length, FREEZES_SHOWN, this.allFreezes, `Ver todas as ${m.freezes.length}`)
+    setText(this.$('.perf-tabs .perf-sub'), m.tabSub)
+    this.$('.perf-tabs .perf-colhead').hidden = !m.tabDelta || m.tabs.length === 0
     if (this.tabsWithDelta !== m.tabDelta) { this.tabsWithDelta = m.tabDelta; this.tabs.paint([]) }
     this.tabs.paint(this.allTabs ? m.tabs : m.tabs.slice(0, TABS_SHOWN))
-    this.more('.pf-tabs', m.tabs.length, TABS_SHOWN, this.allTabs, `Ver as ${m.tabs.length} guias`)
+    this.more('.perf-tabs', m.tabs.length, TABS_SHOWN, this.allTabs, `Ver as ${m.tabs.length} guias`)
   }
 
   private more(section: string, count: number, shown: number, all: boolean, text: string): void {
-    const b = this.$<HTMLButtonElement>(`${section} .pf-more`)
+    const b = this.$<HTMLButtonElement>(`${section} .perf-more`)
     b.hidden = count <= shown
     setText(b, all ? 'Mostrar menos' : text)
     setAttr(b, 'aria-expanded', String(all))
@@ -351,10 +351,10 @@ export class PerfPanel implements IContentRenderer {
     if (!this.tech.open) return
     const now = this.host.now()
     this.techModel = buildPerfModel(this.get, this.slots, now)
-    this.$('.pf-note').hidden = !this.techModel.daemonMissing
+    this.$('.perf-note').hidden = !this.techModel.daemonMissing
     const { memory, waits } = historyBands(this.history?.period ?? null, this.model?.chart ?? null, now)
     const all = [memory, ...this.techModel.bands, waits]
-    const box = this.$('.pf-bands')
+    const box = this.$('.perf-bands')
     all.forEach((band, i) => {
       let view = this.bands.get(band.id)
       if (!view) { view = new BandView(band.id); this.bands.set(band.id, view) }

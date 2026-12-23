@@ -20,7 +20,7 @@ const WORD_PX = 92
 
 export const swatch = (band: string): HTMLElement => {
   const i = document.createElement('i')
-  i.className = 'pf-key'
+  i.className = 'perf-key'
   i.dataset.band = band
   return i
 }
@@ -41,13 +41,13 @@ export class PerfChart {
 
   constructor() {
     this.element = document.createElement('div')
-    this.element.className = 'pf-chart'
+    this.element.className = 'perf-chart'
     this.element.tabIndex = 0
     this.element.setAttribute('role', 'img')
-    this.element.innerHTML = '<div class="pf-plot"></div><div class="pf-line" hidden></div><div class="pf-tip" hidden></div>'
-    this.plot = this.element.querySelector('.pf-plot')!
-    this.line = this.element.querySelector('.pf-line')!
-    this.tip = this.element.querySelector('.pf-tip')!
+    this.element.innerHTML = '<div class="perf-plot"></div><div class="perf-line" hidden></div><div class="perf-tip" hidden></div>'
+    this.plot = this.element.querySelector('.perf-plot')!
+    this.line = this.element.querySelector('.perf-line')!
+    this.tip = this.element.querySelector('.perf-tip')!
     this.element.addEventListener('pointermove', e => this.read(this.indexAt(e.clientX)))
     this.element.addEventListener('pointerleave', () => this.read(null))
     this.element.addEventListener('blur', () => this.read(null))
