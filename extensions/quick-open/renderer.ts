@@ -29,6 +29,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     refresh: (root, projects) => ipc.send('refresh', root, projects),
     end: () => ipc.send('end'),
     openFile: (path, opts) => ui.openers.open(path, opts),
+    panes: text => ui.panes.byLabel(text),
   })
   // One answer for the box; `more` (first part only) resolves with the whole list drawn by its own state, so two
   // searches never share anything but the closure of their own.
@@ -62,6 +63,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         return s ? present(s) : null
       },
       open: (path, side) => quickOpen.open(path, side),
+      openPane: id => quickOpen.openPane(id),
     }),
     ui.commands.registerCommand('palette.quick-open', () => ui.palette.showMode()),
   ]

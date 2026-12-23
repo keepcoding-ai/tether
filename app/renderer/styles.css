@@ -1198,6 +1198,7 @@ dialog.palette .pal-field input[type="text"]:focus { outline: none; }
 /* A setting's row: the value in force at the right end. */
 .pal-value { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); font-size: 11.5px; }
 /* Quick Open: the file name stands out, its folder (relative to the pane's) follows dimmed and gives way first. */
+.qo-pane .pal-text { align-items: center; }
 .qo-item .pal-title { flex: none; max-width: 60%; }
 .qo-item .qo-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .qo-item .qo-project,

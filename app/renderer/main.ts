@@ -79,7 +79,7 @@ import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
-import { endedLabel, type SearchTab } from './session-search-rules.ts'
+import { endedLabel, namesLabel, panesByLabel, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
@@ -178,7 +178,7 @@ import { attachSubmenus, followPointer } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
-import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneFace, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
+import type { CreateResult, DeskTree, DeskView, LabelledPane, PaneBanner, PaneFace, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
@@ -188,7 +188,7 @@ import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMen
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { labelIdsOf, PANE_LABELS_MAX, readLabels, relabel, type Relabel, shownLabels } from '../shared/label-rules.ts'
 import { EMBLEM_ICONS } from './emblem-icons.ts'
-import { bindLabels, labelsMenuRow, wornLabels } from './label-menu.ts'
+import { allLabels, bindLabels, labelChip, labelsMenuRow, wornLabels } from './label-menu.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
@@ -2273,6 +2273,15 @@ function savedFramePlace(id: string): string | undefined {
   const pane = savedFrameTabs().find(p => p.id === id)
   const owner = pane ? frameOwnerOf(pane.key) : undefined
   return owner ? padRegistry.get(owner.padId)?.title ?? 'Prancheta' : undefined
+}
+
+/** TetherUi `panes.byLabel`: every pane is read only when the text names a label. */
+function panesWearing(text: string): LabelledPane[] {
+  if (!namesLabel(text, allLabels())) return []
+  return panesByLabel(text, searchableTabs()).map(({ tab, label }) => {
+    const place = placeOf(tab.id) ?? savedFramePlace(tab.id)
+    return { id: tab.id, title: tab.title.trim() || tab.id, ...(place ? { place } : {}), chip: () => labelChip(label), open: () => jumpToTab(tab.id) }
+  })
 }
 
 /** The search's jump: a live pane is revealed; one in an unmounted pad frame mounts its frame first. */
@@ -8020,6 +8029,7 @@ function activateRendererExtensions(): void {
         cwdOf: paneId => paneCwdOf(paneId),
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
+        byLabel: panesWearing,
         moveToDesk: (paneId, deskId) => moveKeepingWork(liveTypeOf(paneTypes, paneId)?.work, () => paneContentOf(paneId), () => movePaneToDesk(paneId, deskId)),
         deskOf: paneId => { const pad = framePadOf(paneId); return pad ? padOwnerDesk(pad, id => desks.deskOf(id)) : desks.deskOf(paneId) },
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.

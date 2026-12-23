@@ -1,7 +1,7 @@
 // The toolbar's tab search (app/renderer/session-search-rules.ts), pure: matching, ranking, selection.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { activationOf, endedLabel, moveSelection, rowChips, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
+import { activationOf, endedLabel, moveSelection, namesLabel, panesByLabel, rowChips, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
 
 const S: SearchTab[] = [
   { id: 'a1b2c3', title: 'budget-management' },
@@ -145,4 +145,18 @@ describe('labels in the search', () => {
     assert.deepEqual(rowChips(all, 'cli', 'u').shown, [urg, cli])
     assert.deepEqual(rowChips([urg], ''), { shown: [urg], more: 0, rest: '' })
   })
+})
+
+test('panesByLabel: only a label name counts, ended rows with no pane are left out', () => {
+  const review: Label = { id: 'r', name: 'revisão', color: 'purple', icon: 'eye' }
+  const tabs = [
+    { id: 'a', title: 'atrium', labels: [review] },
+    { id: 'b', title: 'revisão do texto' },
+    { id: 'c', title: 'old', labels: [review], listOnly: true as const },
+  ]
+  assert.deepEqual(panesByLabel(' REVISAO ', tabs).map(p => [p.tab.id, p.label.id]), [['a', 'r']])
+  assert.deepEqual(panesByLabel('atrium', tabs), [])
+  assert.deepEqual(panesByLabel('', tabs), [])
+  assert.equal(namesLabel('rev', [review]), true)
+  assert.equal(namesLabel('', [review]), false)
 })

@@ -58,6 +58,23 @@ const folded = (text: string): string => foldChars(text).join('')
 const labelMatches = (label: Label, query: string): boolean => query !== '' && folded(label.name).includes(folded(query))
 
 /**
+ * The panes wearing a label whose name holds the typed text, each with that label, in the input order (Ctrl+P's "guias").
+ * Listed-only rows have no pane to focus and are left out; a pane's own name does not count.
+ */
+export function panesByLabel(query: string, tabs: readonly SearchTab[]): { tab: SearchTab; label: Label }[] {
+  const q = query.trim()
+  return tabs.flatMap(tab => {
+    const label = tab.listOnly ? undefined : tab.labels?.find(l => labelMatches(l, q))
+    return label ? [{ tab, label }] : []
+  })
+}
+
+/** Whether the typed text names any of the labels: asked before reading every pane. */
+export function namesLabel(query: string, labels: readonly Label[]): boolean {
+  return labels.some(l => labelMatches(l, query.trim()))
+}
+
+/**
  * The matching tabs, best first: the fuzzy score on the title, or an id prefix (case-insensitive) which ranks on top.
  * A tab whose title does not match may still match on the name of a label it wears, and after those on its extra text
  * (substring, case-insensitive). Listed-only rows (ended sessions) come after every other row. Ties keep the input order

@@ -58,6 +58,11 @@ export function labelChip(label: LabelDraft): HTMLElement {
   return el
 }
 
+/** Every label of the catalog. */
+export function allLabels(): Label[] {
+  return catalog()
+}
+
 /** The labels a pane wears. `savedIds`: those of a pane that is not live, read from the saved layout. */
 export function wornLabels(paneId: string, savedIds: readonly string[] = []): Label[] {
   const ids = host?.idsOf(paneId) ?? []

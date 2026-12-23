@@ -85,6 +85,18 @@ export type { ContributedProcRecipe } from './proc-recipes.ts'
 export type { FrameDeskGroup, FrameFilter, FramePane, FrameSnapshot, PanelFrameRow, PanelFrameTree } from './panel-frames.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
 
+/** A pane found by the name of a label it wears. */
+export interface LabelledPane {
+  id: string
+  title: string
+  /** Where it is ("Mesa 1", "Gaveta", a pad's title). */
+  place?: string
+  /** A new chip element of the matching label. */
+  chip(): HTMLElement
+  /** Brings the pane to the front wherever it lives and focuses it. */
+  open(): void
+}
+
 /** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
   id: string
@@ -876,6 +888,8 @@ export interface TetherUi {
     focus(id: string): void
     /** Brings a pane to the front wherever it lives (its desk comes forward, the drawer or its pad opens, its tab is activated) and focuses it. */
     reveal(id: string): void
+    /** The panes wearing a label whose name holds the text (no case, no accents), in the desks' order; none for an empty text. */
+    byLabel(text: string): LabelledPane[]
     /**
      * Moves a pane to a queue desk, as the "Mover…" dialog does, with no question: only when nothing it holds would be lost
      * (nothing pending, or all of it travels with it). False when refused (unknown pane or desk, same desk, the add failed,

@@ -218,6 +218,23 @@ test('pane labels: create, check a second one, persist on the slot, delete confi
     await page.keyboard.press('Escape')
     await page.locator('dialog.pause-dlg').waitFor({ state: 'detached' })
 
+    // ---- Ctrl+P "Ir para…": a label name lists its wearers above the files; Enter focuses the pane ----
+    const guides = '#palette li.qo-pane'
+    await focusShell(page, b)
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('palette.quick-open')), 'ran')
+    await page.fill('#palette-input', 'revisao')
+    await page.locator(guides).first().waitFor()
+    assert.equal(await page.locator(guides).count(), 2, 'the slot pane and the empty pane wear it')
+    assert.equal(await page.locator('#palette ul > li').first().innerText(), 'guias')
+    assert.equal(await page.locator(`${guides} .lbl-chip`, { hasText: 'revisão' }).count(), 2)
+    await shot(page, 'ctrlp')
+    await page.locator(`${guides}.selected`).waitFor()
+    const picked = (await page.locator(`${guides}.selected`).getAttribute('data-pane'))!
+    assert.notEqual(picked, b)
+    await page.press('#palette-input', 'Enter')
+    await page.locator('#palette[open]').waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.__tether.activeId() === id, picked)
+
     // ---- manage: the delete confirmation counts the wearers ----
     const urgent = idOf('urgente')
     await openLabels(page, a)
