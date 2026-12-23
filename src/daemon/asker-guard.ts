@@ -7,7 +7,17 @@
 // types in it or starts it again, with whatever an agent left running there. A program left behind by a pane already
 // forgotten names a slot unknown here when it connects, as a pane of another tether does, and counts as the person's client.
 // An agent run in the person's own terminal by `open --here` was given no key: its slot is unproven, and it only reads.
+//
+// Naming this same home by another path in a recipe or an environment is deliberate forging, as clearing it is. Launch profiles are
+// free to agents: what a profile runs in a pane the person starts counts as hers.
+import type { SlotCreator } from '../core/event.ts'
 import type { ClientMessage } from './protocol.ts'
+
+/**
+ * An agent made the pane. An extension that names no agent acted by itself for the person who installed it (the portal does);
+ * the CLI without one had an agent that no longer exists.
+ */
+export const madeByAgent = (creator: SlotCreator | undefined): creator is SlotCreator => creator?.kind === 'agent' && (creator.slotId !== undefined || creator.ext === 'cli')
 
 /**
  * free: reads, the handshake, and what has a check of its own (verb, ext-request) or signs its author (proc-*).

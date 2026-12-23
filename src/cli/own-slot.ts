@@ -3,7 +3,7 @@
 // agent's. Who commands whom is known to tetherd alone, so here there is no commanded pane.
 import { readSlot } from '../core/store-sync.ts'
 import { askerFrom, isPaneAsker } from '../daemon/asker.ts'
-import { askerRefusalMessage } from '../daemon/asker-guard.ts'
+import { askerRefusalMessage, madeByAgent } from '../daemon/asker-guard.ts'
 import type { Hello } from '../daemon/client.ts'
 
 /**
@@ -17,7 +17,7 @@ export function actsAsPerson(home: string, env: NodeJS.ProcessEnv, acts?: Hello[
   if (acts) return acts === 'person'
   let meta
   try { meta = readSlot(home, asker.slotId) } catch { return true } // not an id of this tether
-  return !meta || (meta.agent === 'shell' && meta.creator?.kind !== 'agent') // a pane of another home, or her own terminal
+  return !meta || (meta.agent === 'shell' && !madeByAgent(meta.creator) && !meta.usedByAgents?.length) // a pane of another home, or her own terminal
 }
 
 /** Throws when this environment is of an agent's pane of `home` and `slotId` is another one. The person's terminal always passes. */

@@ -80,7 +80,7 @@ import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.t
 import { typingOf } from './door/typing.ts'
 import { countsAsTyping } from './door/user-presence.ts'
 import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
-import { askerRefusal, askerRefusalMessage, type AskerIdentity } from './asker-guard.ts'
+import { askerRefusal, askerRefusalMessage, madeByAgent, type AskerIdentity } from './asker-guard.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The largest page of a `context` batch. */
@@ -2650,8 +2650,7 @@ class DaemonImpl implements Daemon {
       return by?.who === 'agent' ? by.slotId : undefined
     }
     const commander = this.door.commanderOf?.(slotId)
-    const made = creator?.kind === 'agent'
-    const ids = [...(made ? [creator.slotId] : []), ...(slot.meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
+    const ids = [...(madeByAgent(creator) ? [creator.slotId] : []), ...(slot.meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
     if (ids.length === 0) return { who: 'person' }
     const by = [...new Set(ids.map(agentOf))]
     if (by.includes(undefined)) return { who: 'unproven', why: 'agent-gone' }

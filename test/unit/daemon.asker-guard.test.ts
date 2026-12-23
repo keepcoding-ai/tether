@@ -70,6 +70,7 @@ class Rig {
   procHost!: ProcHost
   rec!: Recorder
   fa!: ReturnType<typeof wire>['forAgents']
+  api!: TetherDaemon
   clients: DaemonClient[] = []
 
   private envBefore: Record<string, string | undefined> = {}
@@ -114,7 +115,7 @@ class Rig {
 
   private async boot(): Promise<void> {
     const log = (m: string): void => { this.logs.push(m) }
-    const entry: ExtensionEntry<TetherDaemon> = { manifest, activate: (api) => { const w = wire(api); this.fa = w.forAgents; return w.disposables } }
+    const entry: ExtensionEntry<TetherDaemon> = { manifest, activate: (api) => { this.api = api; const w = wire(api); this.fa = w.forAgents; return w.disposables } }
     this.door = new DoorHost({ log })
     const host = new DaemonExtensionHost({ home: this.home, log, door: this.door, extensions: [entry], profileStore: { profiles: () => [] } })
     host.activate()
@@ -522,6 +523,19 @@ describe('the pipe, guarded', () => {
     assert.equal(p.hello.acts, 'unproven')
     for (const r of paneRequests(B)) assert.equal(await answer(p, r), denied, r.t)
     assert.equal(await answer(p, { t: 'list' }), 'ok')
+  })
+
+  test("a shell an extension opens naming no agent (the portal) is the person's; naming one, that agent's", async () => {
+    const T = await rig.agent('T2')
+    const hers = await rig.api.slots.create({ kind: 'shell', cwd: rig.home, start: false })
+    assert.deepEqual(hers.creator, { kind: 'agent', ext: EXT_ID })
+    const r = await rig.cli(rig.identity(hers.slotId), 'rename', T, 'pelo celular')
+    assert.equal(r.code, 0, r.err)
+    assert.equal((await rig.state(T))!.name, 'pelo celular')
+    const its = await rig.api.slots.create({ kind: 'shell', cwd: rig.home, start: false, onBehalfOf: A })
+    const c = await rig.as(rig.identity(its.slotId))
+    assert.equal(c.hello.acts, 'agent')
+    assert.equal(await answer(c, { t: 'rename-slot', slotId: T, name: 'x' }), denied)
   })
 
   test('a shell whose agent is gone is nobody; an unproven connection creates nothing', async () => {
