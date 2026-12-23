@@ -1,6 +1,6 @@
 // The pane that stays with the person ("D ajustada"), as pure rules: no imports of either host, no clock, no timer. The daemon
-// (daemon/with-you.ts) keeps one scheduler and asks these rules what is due; the renderer draws the banner and the "Comigo"
-// indicator from the same data.
+// (daemon/with-you.ts) keeps one scheduler and asks these rules what is due; the renderer draws the seal, the request and
+// the "Comigo" indicator from the same data.
 //
 // The story the rules tell:
 //   1. Typing into a commanded pane takes it (unchanged: ownership.ts `takesByTyping`).
@@ -224,10 +224,7 @@ export function heldRows(panes: Iterable<{ id: string; eff: Effective; hand: Han
   return { rows, asking: rows.some(r => r.asked) }
 }
 
-/** The words of the pane's request ("D"): the owner asking for it back (its deadline is drawn apart), or the hold with its two buttons. */
-export function bannerText(s: { owner: string; ask?: Ask | undefined; keep: boolean }): string {
-  if (s.ask) {
-    return `${s.owner} pede esta guia de volta.${s.ask.until === undefined ? '' : ' Sem resposta, ela volta ao regente.'}`
-  }
-  return s.keep ? `Com você até devolver: ${s.owner} não pede.` : `Com você. ${s.owner} pode pedir de volta quando ela ficar parada.`
+/** The words of the owner's request; the card says who asks and counts the deadline apart. */
+export function askText(owner: string, ask: Ask): string {
+  return `Pede esta guia de volta.${ask.until === undefined ? '' : ` Sem resposta, ela volta para ${owner}.`}`
 }

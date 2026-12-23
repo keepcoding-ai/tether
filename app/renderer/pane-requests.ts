@@ -14,7 +14,7 @@ import type { AskCarousel } from './ask-card.ts'
 import type { PaneShell } from './pane-shell.ts'
 import type { AskAction, AskIdentityInput, AskItem } from '../shared/ask-rules.ts'
 import {
-  chipOf, cornerRequests, deadlineText, isAsk, isCollapsed, PaneRequestBoard, requestCount, requestShape, shownRequest, stepRequest,
+  chipText, cornerRequests, deadlineText, isCollapsed, PaneRequestBoard, requestCount, requestShape, shownRequest, stepRequest,
   type OpenRequest, type PaneRequest,
 } from './pane-request-rules.ts'
 
@@ -108,11 +108,11 @@ export class PaneRequests {
   }
 
   /** The chip of the pane's header: only while its card is folded. */
-  chip(paneId: string): { text: string; tone: 'ask' | 'info'; title: string } | undefined {
+  chip(paneId: string): { text: string; title: string } | undefined {
     const view = this.views.get(paneId)
     const open = this.board.of(paneId)
     if (!view?.shell || !isCollapsed(open, view.collapsed)) return undefined
-    return { ...chipOf(open), title: `Abrir: ${open.map(r => this.line(r)).join(' · ')}` }
+    return { text: chipText(open), title: `Abrir: ${open.map(r => this.line(r)).join(' · ')}` }
   }
 
   has(paneId: string): boolean { return this.board.of(paneId).length > 0 }
@@ -242,12 +242,11 @@ export class PaneRequests {
   }
 
   private card(view: PaneView, { key, request }: OpenRequest, count: string | undefined, open: readonly OpenRequest[]): HTMLElement {
-    const ask = isAsk(request)
-    const card = el('div', ask ? 'preq-card ask' : 'preq-card')
+    const card = el('div', 'preq-card')
     card.setAttribute('role', 'group')
-    card.setAttribute('aria-label', ask ? 'Pedido da guia' : 'Aviso da guia')
+    card.setAttribute('aria-label', 'Pedido da guia')
     const head = el('header', 'preq-head')
-    if (ask) head.append(el('span', 'preq-tag', 'SUA VEZ'))
+    head.append(el('span', 'preq-tag', 'SUA VEZ'))
     const who = request.from ? button('preq-who', '', `Abrir o painel de ${this.deps.identityOf(request.from).name}`) : el('span', 'preq-who')
     if (request.from) { who.dataset.act = 'who'; who.append(identityView(this.deps.identityOf(request.from) as IdentityInput)) }
     else who.append(icon('link', 'preq-seal'), el('span', '', 'tether'))
@@ -268,7 +267,7 @@ export class PaneRequests {
     const fold = button('preq-fold', COLLAPSE_LABEL, 'Recolher para o cabeçalho (Esc)'); fold.dataset.act = 'collapse'
     head.append(fold)
     const text = el('p', 'preq-text')
-    text.setAttribute('role', ask ? 'alert' : 'status')
+    text.setAttribute('role', 'alert')
     text.append(this.deps.linkify(request.text))
     const foot = el('footer', 'preq-foot')
     for (const a of request.actions) {

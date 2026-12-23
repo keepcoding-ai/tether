@@ -114,7 +114,7 @@ import { buildFrameTree, closeFrames, hasContent, padHolding, panesOf, pruneMeta
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { createConnectionGate } from './connection-gate.ts'
-import { remeasureTabStrips, repaintRequestChips, repaintStripBars, TabStripActions } from './tab-strip.ts'
+import { remeasureTabStrips, repaintPinnedHeads, repaintRequestChips, repaintStripBars, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { createKit } from './ext-kit.ts'
 import { liveTypeOf, PaneRegistry, standInTypes, type ClosedEntry, type PaneLayout, type PaneType, type StandInWhy } from './pane-registry.ts'
@@ -236,6 +236,7 @@ const badges = new BadgeBoard()
 const seals = new SealBoard(paneId => refreshSeals(paneId))
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
+  headsChanged: id => repaintPinnedHeads(id),
   layoutRestored: () => layoutRestored,
   hasPane: id => !!findPanel(id),
   desk: id => (desks.desk(id) ? { asleep: desks.desks.find(d => d.id === id)?.asleep === true } : undefined),
@@ -812,6 +813,7 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         toggleDetails: id => togglePaneDetails(id),
         requestChip: id => paneRequests.chip(id),
         openRequest: (id, keyboard) => paneRequests.open(id, keyboard),
+        pinnedHeads: id => door.pinnedHeads(id),
         addTab: id => { newTabBeside(id) },
         canPreview: id => liveTypeOf(paneTypes, id)?.canPreviewSide?.(id) ?? false,
         faceToggle: id => paneFaceToggle(id),
@@ -8022,7 +8024,7 @@ function activateRendererExtensions(): void {
         setHeadItem: (paneId, item) => door.setHeadItem(id, paneId, item),
         headItems: paneId => door.headItems(paneId),
         setRequests: (paneId, requests) => paneRequests.set(id, paneId, requests),
-        setBanner: (paneId, banner) => paneRequests.set(bannerOwner(id), paneId, banner && [{ id: 'banner', text: banner.text, tone: banner.tone ?? 'info', actions: banner.actions ?? [] }]),
+        setBanner: (paneId, banner) => paneRequests.set(bannerOwner(id), paneId, banner && [{ id: 'banner', text: banner.text, actions: banner.actions ?? [] }]),
         registerFace: (faceId, face) => add(registerPaneFace(id, faceId, face)),
         setFace: (paneId, faceId) => setPaneFace(paneId, faceId),
         faceOf: paneId => paneFaceOf(paneId),

@@ -26,7 +26,8 @@ import { barStats, createActionBar, type ActionBar } from './action-bar.ts'
 import type { Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { withoutRows } from './bar-menu-rows.ts'
-import { icon, type IconName } from './icons.ts'
+import { headItemNode, type PlacedHeadItem } from './door/tab-emblem-rules.ts'
+import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
 import { PEEK_HEADER_ICON, PEEK_HEADER_ID, PEEK_HEADER_LABEL, PEEK_HEADER_TIP } from './peek-header-rules.ts'
@@ -58,8 +59,10 @@ export interface TabStripHost {
   paneEntries(id: string): ContextMenuEntry[]
   toggleDetails(id: string): void
   /** The pane's folded request (pane-requests.ts) as a chip before the bar; undefined: none. A click unfolds it (`keyboard`: and gives it the keyboard). */
-  requestChip?(id: string): { text: string; tone: 'ask' | 'info'; title: string } | undefined
+  requestChip?(id: string): { text: string; title: string } | undefined
   openRequest?(id: string, keyboard: boolean): void
+  /** The pane's pinned head items (`PaneHeadItem.pinned`), drawn before the bar: they stay in sight with the status bar folded. */
+  pinnedHeads?(id: string): readonly PlacedHeadItem[]
   /** The "+": an empty pane as a new tab beside `activeId` (the group's active pane), origin `add`. */
   addTab(activeId: string): void
   /** Whether the pane is a markdown note (the button that opens its preview beside it shows only then). */
@@ -127,6 +130,8 @@ export const PREVIEW_SIDE_LABEL = 'Abrir prévia ao lado'
 /** The title of the "⋯" button. */
 export const PANE_MENU_LABEL = 'Menu do painel'
 
+const isIconName = (name: string): name is IconName => (ICON_NAMES as readonly string[]).includes(name)
+
 /** The strips on screen, for `remeasureTabStrips`. */
 const strips = new Set<TabStripActions>()
 
@@ -148,6 +153,11 @@ export function repaintRequestChips(): void {
   for (const s of strips) s.paintRequest()
 }
 
+/** The head items of a pane changed: only the strips where it is the active pane look. */
+export function repaintPinnedHeads(paneId: string): void {
+  for (const s of strips) s.paintHeads(paneId)
+}
+
 /** A pad came into view: the strips in it that skipped a pass while it was out pay it now. */
 export function remeasureTabStripsIn(root: HTMLElement): void {
   for (const s of strips) if (s.owes && root.contains(s.element)) s.schedule()
@@ -166,6 +176,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
   /** The active pane's folded request, made by the first one. */
   private request: HTMLButtonElement | undefined
   private requestKey = ''
+  private heads: HTMLElement | undefined
+  private headItems: readonly PlacedHeadItem['item'][] = []
   /** What the bar last drew (it is redrawn only when one of them changes). */
   private barKey = ''
   private group: IDockviewGroupPanel | undefined
@@ -473,7 +485,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     }
     this.request.hidden = !chip
     if (chip) {
-      this.request.className = chip.tone === 'ask' ? 'req-chip ask' : 'req-chip'
+      this.request.className = 'req-chip'
       this.request.textContent = chip.text
       this.request.title = chip.title
       this.request.setAttribute('aria-label', `${chip.text}. ${chip.title}`)
@@ -481,8 +493,27 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.schedule()
   }
 
+  /** The active pane's pinned head items; `changed`: only if that pane is the active one. */
+  paintHeads(changed?: string): void {
+    const id = this.activeId()
+    if (changed !== undefined && changed !== id) return
+    const items = (id && this.host.pinnedHeads?.(id)) || []
+    // The board keeps an item's object until it changes, its click included.
+    if (items.length === this.headItems.length && items.every((p, i) => p.item === this.headItems[i])) return
+    this.headItems = items.map(p => p.item)
+    if (!this.heads) {
+      this.heads = document.createElement('span')
+      this.heads.className = 'tab-heads'
+      this.bar.element.before(this.heads)
+    }
+    this.heads.hidden = items.length === 0
+    this.heads.replaceChildren(...items.map(p => headItemNode(p, name => (isIconName(name) ? icon(name) : undefined))))
+    this.schedule()
+  }
+
   private paintToggle(): void {
     this.paintRequest()
+    this.paintHeads()
     const p = this.group?.activePanel
     this.element.hidden = !p
     // The bar changes with the pane (its preview button), the status bar's state, the face it shows, and the pane's menu rows.

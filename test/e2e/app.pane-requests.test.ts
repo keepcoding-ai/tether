@@ -243,20 +243,17 @@ test('pane requests: docked and pushing, folded into the header, on the corner o
     await probe(page, 'requests', a, [])
     await gone(page, card(a))
 
-    // ---- 6. a pane that is not a terminal; an informing request ----
+    // ---- 6. a pane that is not a terminal ----
     console.log('step 6: another type of pane')
     const had = await page.evaluate(() => window.__tether.panelIds())
     await page.click('.tab-act.add >> visible=true')
     const empty = (await page.waitForFunction(had => window.__tether.panelIds().find(id => !had.includes(id)), had).then(h => h.jsonValue()))!
     const shell = await box(page, paneOf(empty))
-    await probe(page, 'requests', empty, [{ id: 'state', tone: 'info', text: 'Só um aviso.', actions: [] }])
+    await probe(page, 'requests', empty, [{ id: 'plain', text: 'Escolha a pasta.', actions: [STILL] }])
     await page.waitForSelector(card(empty))
     const dock = await box(page, `${paneOf(empty)} > .pane-request`)
     const content = await box(page, `${paneOf(empty)} > :not(.pane-request)`)
     assert.ok(Math.abs(content.top - dock.bottom) <= 1 && Math.abs(content.bottom - shell.bottom) <= 1, 'the content takes what is left')
-    await page.evaluate(id => window.__tether.activate(id), a)
-    await sleep(700)
-    assert.equal(await page.evaluate(s => document.querySelector(s), CORNER), null, 'what only informs never goes to the corner')
   } finally {
     await closeAll(app, home, pids, daemons)
   }

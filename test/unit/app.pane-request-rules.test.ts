@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  chipOf, cornerRequests, deadlineText, isCollapsed, PaneRequestBoard, requestCount, shownRequest, stepRequest,
+  chipText, cornerRequests, deadlineText, isCollapsed, PaneRequestBoard, requestCount, shownRequest, stepRequest,
   type OpenRequest, type PaneRequest,
 } from '../../app/renderer/pane-request-rules.ts'
 
@@ -13,9 +13,6 @@ const boardOf = (...requests: PaneRequest[]): PaneRequestBoard => { const b = ne
 describe('order', () => {
   test('the shortest deadline first, then the oldest', () => {
     assert.deepEqual(ids(boardOf(req('old'), req('late', { deadline: 900 }), req('new'), req('soon', { deadline: 100 })).of('p')), ['soon', 'late', 'old', 'new'])
-  })
-  test('what waits for the person comes before what only informs, even an older one with a deadline', () => {
-    assert.deepEqual(ids(boardOf(req('state', { tone: 'info', deadline: 1 }), req('ask')).of('p')), ['ask', 'state'])
   })
   test('an update keeps its place; two owners with the same id live together', () => {
     const b = boardOf(req('a'), req('b'))
@@ -77,14 +74,13 @@ describe('carousel', () => {
 })
 
 describe('in sight versus corner', () => {
-  const list = boardOf(req('a'), req('state', { tone: 'info' }), req('b')).of('p')
-  test('in sight nothing goes to the corner; out of sight only what waits for the person', () => {
+  const list = boardOf(req('a'), req('b')).of('p')
+  test('in sight nothing goes to the corner; out of sight all of them do', () => {
     assert.deepEqual(ids(cornerRequests(list, true)), [])
     assert.deepEqual(ids(cornerRequests(list, false)), ['a', 'b'])
   })
-  test('the chip counts what waits, else what informs', () => {
-    assert.deepEqual(chipOf(list), { text: '2 pedidos', tone: 'ask' })
-    assert.deepEqual(chipOf(list.filter(r => r.request.tone === 'info')), { text: '1 aviso', tone: 'info' })
+  test('the chip counts them', () => {
+    assert.deepEqual([chipText(list), chipText(list.slice(1))], ['2 pedidos', '1 pedido'])
   })
 })
 

@@ -11,7 +11,8 @@ export interface PaneRequestAction {
 }
 
 /**
- * Something a pane needs from the person: who asks, what, and the answers. With the pane in sight it docks between the pane's
+ * Something a pane needs from the person: who asks, what, and the answers. How the pane IS (nothing to answer) is no request:
+ * that is its seal on the header (`panes.setHeadItem`). With the pane in sight it docks between the pane's
  * header and its content (the content moves down); out of sight it shows on the corner card, with "Ir à guia". An action only
  * runs its `run`: the request stays until the extension takes it out of the list (`panes.setRequests`).
  */
@@ -22,11 +23,6 @@ export interface PaneRequest {
   from?: string
   /** What is asked, in one or two sentences. Never a countdown: that is `deadline`. */
   text: string
-  /**
-   * 'ask' (the default) waits for the person: alert colour, the attention dot on the tab and the corner card while the pane is out
-   * of sight. 'info' only tells how the pane is: neutral, on the pane alone.
-   */
-  tone?: 'ask' | 'info'
   /** When it ends (ms epoch): a discreet countdown. What happens then is the extension's to do. */
   deadline?: number
   /** The answers, the way out included. */
@@ -43,14 +39,9 @@ export interface OpenRequest {
   request: PaneRequest
 }
 
-export const isAsk = (r: PaneRequest): boolean => r.tone !== 'info'
-
-/** What waits for the person before what only informs, then the shortest deadline, then the oldest. */
+/** The shortest deadline first, then the oldest. */
 export function orderRequests(open: readonly OpenRequest[]): OpenRequest[] {
-  return [...open].sort((a, b) =>
-    Number(isAsk(b.request)) - Number(isAsk(a.request))
-    || compareDeadline(a.request.deadline, b.request.deadline)
-    || a.seq - b.seq)
+  return [...open].sort((a, b) => compareDeadline(a.request.deadline, b.request.deadline) || a.seq - b.seq)
 }
 
 function compareDeadline(a: number | undefined, b: number | undefined): number {
@@ -81,16 +72,14 @@ export function isCollapsed(ordered: readonly OpenRequest[], collapsed: Readonly
   return ordered.length > 0 && ordered.every(r => collapsed.has(r.key))
 }
 
-/** What the corner card shows of a pane's requests: nothing with the pane in sight (never in both places), else what waits for the person. */
-export function cornerRequests(ordered: readonly OpenRequest[], inSight: boolean): OpenRequest[] {
-  return inSight ? [] : ordered.filter(r => isAsk(r.request))
+/** What the corner card shows of a pane's requests: nothing with the pane in sight (never in both places), else all of them. */
+export function cornerRequests(ordered: readonly OpenRequest[], inSight: boolean): readonly OpenRequest[] {
+  return inSight ? [] : ordered
 }
 
-/** The chip that stands for the folded card on the pane's header. */
-export function chipOf(ordered: readonly OpenRequest[]): { text: string; tone: 'ask' | 'info' } {
-  const asks = ordered.filter(r => isAsk(r.request)).length
-  const n = asks || ordered.length
-  return asks ? { text: n === 1 ? '1 pedido' : `${n} pedidos`, tone: 'ask' } : { text: n === 1 ? '1 aviso' : `${n} avisos`, tone: 'info' }
+/** The words of the chip that stands for the folded card on the pane's header. */
+export function chipText(ordered: readonly OpenRequest[]): string {
+  return ordered.length === 1 ? '1 pedido' : `${ordered.length} pedidos`
 }
 
 /** The countdown's text: seconds under a minute and a half, minutes above. */
@@ -101,7 +90,7 @@ export function deadlineText(deadline: number, now: number): string {
 
 /** What a request draws, as a key: the same key needs no redraw (an action's `run` is read when it is clicked). */
 export function requestShape(r: PaneRequest): string {
-  return JSON.stringify([r.from, r.text, isAsk(r), r.deadline, r.actions.map(a => [a.id, a.label, a.primary === true])])
+  return JSON.stringify([r.from, r.text, r.deadline, r.actions.map(a => [a.id, a.label, a.primary === true])])
 }
 
 /** The open requests by pane. Everything here costs the requests of one pane, never the panes. */

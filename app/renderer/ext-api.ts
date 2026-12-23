@@ -641,16 +641,12 @@ export interface TabEmblem {
 }
 
 /**
- * A line of the panel's status bar an extension owns ("Atrium pela mesa · enviou pedido 14:02 ▾"): a chip after the core's
- * marks, in the item's hue. One per extension per pane. Only a terminal pane's status bar draws it; `panes.headItems` reads it
- * for any pane (a view that lists panes shows the same line).
- */
-/**
- * A pane's request in its first, simpler form (`panes.setBanner`): one per extension per pane, 'info' unless it says 'ask', no
- * asker and no deadline. New code uses `PaneRequest` (`panes.setRequests`); both draw the same card.
+ * A pane's request in its first, simpler form (`panes.setBanner`): one per extension per pane, no asker and no deadline. New code
+ * uses `PaneRequest` (`panes.setRequests`); both draw the same card.
  */
 export interface PaneBanner {
   text: string
+  /** Accepted and without effect: every banner is a request. How a pane is goes on its seal (`panes.setHeadItem`). */
   tone?: 'info' | 'ask'
   actions?: readonly { id: string; label: string; primary?: boolean; run(): void }[]
 }
@@ -678,12 +674,22 @@ export interface PaneFaceView {
 /** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
 export type PaneUseKind = 'key' | 'pointer' | 'scroll'
 
+/**
+ * A line of the pane's header an extension owns ("Atrium pela mesa · enviou pedido 14:02 ▾"): how the pane is, in the item's
+ * hue. One per extension per pane. It stands in a terminal pane's status bar, after the core's marks, or, `pinned`, at the end
+ * of any pane's tab strip; `panes.headItems` reads it for any pane (a view that lists panes shows the same line).
+ */
 export interface PaneHeadItem {
   /** An icon name of app/renderer/icons.ts (an unknown name draws none). */
   icon: string
   hue?: number
   text: string
   tooltip: string
+  /**
+   * A state the person must not miss ("Com você"): the item stays in sight at the end of the tab strip while its pane is the
+   * active tab, and not in the status bar, which may be folded.
+   */
+  pinned?: boolean
   /**
    * A click on the item, with the item's element (to open a menu by it: `panes.showTabMenu(id, x, y, anchor)`). With it the
    * item is a button and shows a ▾; without it, plain text.
@@ -977,7 +983,7 @@ export interface TetherUi {
      * extension per pane; with two extensions the first by id draws. It follows the pane and goes with the extension.
      */
     setTabLine(paneId: string, hue: number | undefined): void
-    /** This extension's line in the pane's status bar (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
+    /** This extension's line in the pane's header (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
     setHeadItem(paneId: string, item: PaneHeadItem | undefined): void
     /**
      * What ANY pane needs from the person, from this extension (see PaneRequest), in place of what an earlier call put there; an
