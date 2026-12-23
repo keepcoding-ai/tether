@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, mock, test } from 'node:test'
 import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { NO_DAEMON } from '../../app/shared/api.ts'
-import { addDeliverables, askQuestion, deliver, resolveQuestion } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, askQuestion, resolveQuestion } from '../../extensions/issues/item-rules.ts'
 import { ANA, ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
 // The fake DOM has no caret: a textarea's own setSelectionRange, just enough to read where it was put.
@@ -35,8 +35,8 @@ function busyScene(): Scene {
   const s = new Scene('a')
   s.act((d, st) => askQuestion(d, { question: 'Qual planta?', options: ['a nova', 'a de 2024'], suggestion: 'a nova' }, st))
   s.act((d, st) => askQuestion(d, { question: 'Quantos andares?' }, st))
-  s.act((d, st) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], st))
-  s.act((d, st) => deliver(d, { item: 'd4', how: 'abra o arquivo' }, st))
+  s.act((d, st) => addDeliverables(d, [{ text: 'Planta lida', description: 'abra o arquivo' }], st))
+  s.deliver('d4')
   for (const t of ['um', 'dois', 'tres']) s.item({ add: { section: 'yours', text: t } })
   return s
 }
@@ -351,8 +351,8 @@ describe('the right click: only the acts that are valid now', () => {
     const scene = busyScene()
     scene.approve('d4')
     scene.resolve(qid(scene, 1), 'quatro')
-    scene.act((d, st) => addDeliverables(d, [{ text: 'Outra', how: 'veja' }], st))
-    scene.act((d, st) => deliver(d, { item: 'd8', how: 'veja' }, st))
+    scene.act((d, st) => addDeliverables(d, [{ text: 'Outra', description: 'veja' }], st))
+    scene.deliver('d8')
     const r = await setupActs(scene)
     const ids = (id: string): string[] => { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); return r.menuIds() }
     assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
@@ -864,8 +864,8 @@ describe('light form', () => {
   test('with the acts in the line, no item of the light form passes 13 nodes', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
-    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
-    scene.act((d, s) => deliver(d, { item: 'd4', how: 'abra o arquivo' }, s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', description: 'abra o arquivo' }], s))
+    scene.deliver('d4')
     scene.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
     const r = await setupActs(scene)
     assert.equal(r.pane.snapshot().light, true)
