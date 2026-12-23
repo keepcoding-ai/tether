@@ -8,12 +8,13 @@ import type { ActResult } from '../../extensions/issues/plan-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { IssueError, LIMITS } from '../../extensions/issues/rules.ts'
 import { ChangedItem, emptyItems, ItemsDoc, type ItemArgs, type PlanItem } from '../../extensions/issues/schema.ts'
+import { blocking, planOf } from './issues-hold-fixture.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
 const BIA = { by: 'b1', byName: 'bia', at: '2026-12-12T10:30:00.000Z' }
 const GUGA = { by: 'user', byName: 'Guga', at: '2026-12-12T11:00:00.000Z' }
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
-const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
+const planned = (outline: string): ItemsDoc => planOf(emptyItems(ANA), outline, ANA)
 
 /** What a screen does with the event: takes out what was removed, then puts each changed item, with its branch, after `prev`. */
 function patched(plan: readonly PlanItem[], r: ActResult): PlanItem[] {
@@ -99,7 +100,8 @@ describe('derived states', () => {
 describe('marking', () => {
   test('a leaf takes any state; the document moves one revision and says who', () => {
     const doc = planned('a')
-    for (const state of ['doing', 'blocked', 'done', 'parked'] as const) assert.equal(act(doc, { ids: ['p1'], state }).doc.plan[0]!.state, state)
+    for (const state of ['doing', 'done', 'parked'] as const) assert.equal(act(doc, { ids: ['p1'], state }).doc.plan[0]!.state, state)
+    assert.equal(act(doc, blocking('p1')).doc.plan[0]!.state, 'blocked')
     const r = act(doc, { ids: ['p1'], state: 'doing' })
     assert.deepEqual([r.doc.rev, r.doc.updated, r.doc.updatedBy, r.doc.updatedByName], [doc.rev + 1, BIA.at, 'b1', 'bia'])
     assert.deepEqual(r.entries, [{ at: BIA.at, by: 'b1', byName: 'bia', act: 'state', item: 'p1', text: 'marcou "a" como fazendo' }])

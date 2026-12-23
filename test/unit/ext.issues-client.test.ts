@@ -206,7 +206,7 @@ describe('events', () => {
     assert.equal(fake.count('read'), 2)
     assert.equal(ref.state().doc, before, 'the document on screen is not touched while it is read again')
     // Events during that reading wait, in order.
-    const during = scene.item({ ids: ['p3'], state: 'blocked' })
+    const during = scene.block('p3')
     fake.emit(during)
     held.resolve(clone(scene.document()))
     await tick()
@@ -224,7 +224,7 @@ describe('events', () => {
     const held = gate<IssueDocument>()
     fake.handlers.set('read', () => held.promise)
     scene.item({ ids: ['p2'], state: 'done' })
-    scene.item({ ids: ['p2'], state: 'blocked' })
+    scene.block('p2')
     fake.emit(scene.item({ ids: ['p3'], state: 'doing' })) // gap: reading 1
     const stale = clone(scene.document()) // reading 1 answers... then a newer write happens
     const newer = scene.item({ ids: ['p3'], state: 'done' })

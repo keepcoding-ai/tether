@@ -1,0 +1,86 @@
+// The impediment of a blocked plan step, as it is read: what an item says of it, its words in Portuguese, and the one the summary
+// carries. The rules that write it are in hold-rules.ts. The screen may load this: no zod, from the schema types only.
+import type { PlanView } from './plan-walk.ts'
+import type { Hold, PlanItem, Question, Summary } from './schema.ts'
+import { issueNo } from './words.ts'
+
+/** What a blocked step with no impediment on the record says (a file older than the impediments). */
+export const NO_REASON = 'sem motivo registrado'
+
+/** Said when the deadline is asked to go away (by the rules, and by the reading of the arguments). */
+export const REVIEW_STAYS = 'review: o prazo se muda, não se tira; diga outro, como "3h" ou "1d"'
+
+/** Why a step is blocked: its impediment, or, in an old item that has none, its `why` as the reason. Undefined: it is not blocked. The one place that knows of the old items. */
+export function holdOf(item: Pick<PlanItem, 'state' | 'why' | 'hold'>): { reason: string; hold?: Hold } | undefined {
+  if (item.state !== 'blocked') return undefined
+  return item.hold ? { reason: item.hold.reason, hold: item.hold } : { reason: item.why ?? NO_REASON }
+}
+
+/** How the words name what an impediment points to: the number of an issue, the text of a question. */
+export interface HoldNames { issue(id: string): number | undefined; question(id: string): string | undefined }
+
+const two = (n: number): string => String(n).padStart(2, '0')
+/** "24/12/2026 15:00", in this machine's time. */
+export function whenWords(at: string): string {
+  const d = new Date(at)
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+/** "1 dia", "3 horas", "90 minutos": an interval in minutes. */
+export function everyWords(minutes: number): string {
+  const say = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+  if (minutes % 1440 === 0) return say(minutes / 1440, 'dia')
+  return minutes % 60 === 0 ? say(minutes / 60, 'hora') : say(minutes, 'minuto')
+}
+
+/** What it waits for, after "espera". */
+export function waitWords(wait: Hold['wait'], names: HoldNames): string {
+  if (wait.issue !== undefined) {
+    const n = names.issue(wait.issue)
+    return `a ${n === undefined ? wait.issue : issueNo(n)} fechar`
+  }
+  if (wait.question !== undefined) {
+    const text = names.question(wait.question)
+    return `a resposta de ${wait.question}${text === undefined ? '' : ` "${text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text}"`}`
+  }
+  if (wait.resource === 'internet') return 'a internet voltar'
+  if (wait.resource !== undefined) return `${wait.free} GB livres ${wait.resource === 'disk' ? 'no disco' : 'de memória'}`
+  return 'a data marcada'
+}
+
+/** The impediment in one sentence: the reason, what it waits for and the deadline. */
+export const holdWords = (hold: Hold, names: HoldNames): string =>
+  `${hold.reason.replace(/[.;\s]+$/, '')}; espera ${waitWords(hold.wait, names)}; rever até ${whenWords(hold.review)}`
+
+type SummaryHold = NonNullable<Summary['hold']>
+/** Whose turn it is, from who must act first to who acts alone: the order the summary picks by. */
+const TURNS: readonly SummaryHold['turn'][] = ['you', 'to', 'owner', 'issue', 'machine']
+
+/** An answered question gives the turn back to the owner, who reviews; so does one that left the issue. */
+function turnOf(wait: Hold['wait'] | undefined, open: ReadonlySet<string>, toPerson: boolean): SummaryHold['turn'] {
+  if (wait?.question !== undefined && open.has(wait.question)) return toPerson ? 'you' : 'to'
+  if (wait?.issue !== undefined) return 'issue'
+  return wait?.resource !== undefined ? 'machine' : 'owner'
+}
+
+/** The impediment the issue shows first: by whose turn it is, then the nearest deadline (none comes last), then the plan's order. */
+export function firstHold(view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold | undefined {
+  if (view.counts.blocked === 0) return undefined
+  const open = new Set(questions.filter((q) => q.state === 'open').map((q) => q.id))
+  const before = (a: SummaryHold, b: SummaryHold): boolean => {
+    const turn = TURNS.indexOf(a.turn) - TURNS.indexOf(b.turn)
+    return turn !== 0 ? turn < 0 : (a.review ? Date.parse(a.review) : Infinity) < (b.review ? Date.parse(b.review) : Infinity)
+  }
+  let first: SummaryHold | undefined
+  for (const { item, kids, state } of view.nodes) {
+    const held = kids === 0 && state === 'blocked' ? holdOf(item) : undefined
+    if (!held) continue
+    const { issue, question, resource } = held.hold?.wait ?? {}
+    const it: SummaryHold = {
+      item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
+      ...(issue ? { issue } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
+    }
+    if (first === undefined || before(it, first)) first = it
+  }
+  return first
+}

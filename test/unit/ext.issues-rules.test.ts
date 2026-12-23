@@ -9,6 +9,7 @@ import {
   approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, markStarted, newIssueId, startedOf,noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
+import { blocking, planOf } from './issues-hold-fixture.ts'
 
 const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
 const BIA = { by: 'b1', byName: 'bia', at: '2026-12-12T10:30:00.000Z' }
@@ -17,7 +18,7 @@ const PERSON = { id: 'user', name: 'Guga' }
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 
 const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
-const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
+const planned = (outline: string): ItemsDoc => planOf(emptyItems(ANA), outline, ANA)
 const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
 
 describe('who made the last change', () => {
@@ -403,7 +404,7 @@ describe('the start of an issue', () => {
     for (const mark of ['>', 'x', '!']) assert.equal(after(emptyItems(ANA), planned(`${mark} a`)), BIA.at, mark)
     assert.equal(after(emptyItems(ANA), planned('a\n- b')), undefined)
     const doc = planned('a')
-    for (const state of ['doing', 'done', 'blocked'] as const) assert.equal(after(doc, applyItem(doc, { ids: ['p1'], state }, BIA).doc), BIA.at, state)
+    for (const args of [{ ids: ['p1'], state: 'doing' as const }, { ids: ['p1'], state: 'done' as const }, blocking('p1')]) assert.equal(after(doc, applyItem(doc, args, BIA).doc), BIA.at, args.state)
     assert.equal(after(doc, applyItem(doc, { ids: ['p1'], state: 'parked' }, BIA).doc), undefined)
     assert.equal(summaryOf(issue(), doc, view(doc)).started, false)
   })

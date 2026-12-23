@@ -39,7 +39,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, markStarted, newIssueId, openIssue,summaryOf, touched, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, markStarted, newIssueId, openIssue, parseIssueRef, summaryOf, touched, type IssueFinder, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
@@ -267,7 +267,14 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   /** The summary as it leaves the store: a paused issue says whether it may come back now (another issue closed, or the date passed). Never stored. */
   const shown = (s: Summary): Summary => (s.pause ? { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, (id) => closedIds.has(id), now().getTime()) } } : s)
-  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString() })
+  /** Memory only: every issue that exists is there, by its number and whether it is closed. */
+  const find: IssueFinder = (ref) => {
+    const r = parseIssueRef(ref)
+    const id = r.id ?? byNumber.get(r.number!)
+    const number = id === undefined ? undefined : index.get(id)?.summary.number ?? closedIds.get(id)?.number
+    return id === undefined || number === undefined ? undefined : { id, number, closed: closedIds.has(id) }
+  }
+  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString(), find })
   const emit = (e: IssueEvent): void => {
     const out = e.summary ? { ...e, summary: shown(e.summary) } : e
     for (const listener of listeners) {

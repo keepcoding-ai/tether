@@ -5,6 +5,7 @@
 // doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
 import { z } from 'zod'
 import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
+import { REVIEW_STAYS } from './hold-view.ts'
 import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
@@ -16,6 +17,8 @@ export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned
 export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
 /** The two pauses: `suspended` stays in sight (marked), `hibernated` leaves the default list and counts. */
 export const PAUSES = ['suspended', 'hibernated'] as const
+/** What of the machine an impediment may wait for. */
+export const RESOURCES = ['memory', 'disk', 'internet'] as const
 
 const Text = z.string().min(1)
 /** When something happened: an ISO date and time. */
@@ -44,10 +47,22 @@ export const Question = z.object({
   answer: Text.optional(), resolvedAt: At.optional(), resolvedBy: Text.optional(), resolvedByName: z.string().optional(),
 }).strict()
 
+/** What an impediment waits for: exactly one. `issue`: another one closes; `question`: one of this issue is answered; `resource`: the machine has it (`free` GB, for memory and disk); `date`: only the deadline. */
+const HoldWait = z.object({ issue: IssueId.optional(), question: idOf('q', 'q3').optional(), resource: z.enum(RESOURCES).optional(), free: z.number().positive().optional(), date: z.literal(true).optional() }).strict()
+  .refine((w) => [w.issue, w.question, w.resource, w.date].filter((v) => v !== undefined).length === 1, 'um só de issue, question, resource e date')
+  .refine((w) => (w.free !== undefined) === (w.resource === 'memory' || w.resource === 'disk'), 'free (GB) com resource memory ou disk, e só com eles')
+
+/** The impediment of a blocked leaf: why, the way out, and when it must be reviewed. `way`: the agent solves it (`plan` says how), or whom the issue is for does, by answering a question. `every`: the minutes the deadline was set with, which suggest the next one. */
+export const Hold = z.object({
+  reason: Text, way: z.enum(['agent', 'to']), plan: Text.optional(), wait: HoldWait, review: At, every: z.number().int().min(1), by: Text, byName: z.string(), at: At,
+}).strict().refine((h) => (h.way === 'agent' ? h.plan !== undefined : h.wait.question !== undefined), 'plan quando way é agent, ou wait.question quando way é to')
+
 /** `state` is the leaf's own. A group's is derived from its children (`derivePlan`), and only `parked` counts when written on it. */
 export const PlanItem = z.object({
   id: PlanId, ...common,
   parent: PlanId.optional(), state: z.enum(PLAN_STATES),
+  /** Only on a `blocked` leaf, and gone when it leaves that state. Old blocked leaves have none (`holdOf`). */
+  hold: Hold.optional(),
   /** The returned deliverable this item is the rework of. */
   redo: DeliverableId.optional(),
 }).strict()
@@ -264,6 +279,11 @@ export const Summary = z.object({
   wfFrom: z.array(Text).optional(),
   /** The issue has started and was not taken back to planning. Absent only in entries of an older shape. */
   started: z.boolean().optional(),
+  /** The impediment that shows first (open issues): the step, why, and whose turn it is (the person's, the agent the issue is for, the owner's, another issue's, the machine's). No `review`: a step blocked before impediments were kept. */
+  hold: z.object({
+    item: PlanId, text: z.string(), reason: z.string(), turn: z.enum(['you', 'to', 'owner', 'issue', 'machine']),
+    issue: IssueId.optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
+  }).optional(),
 })
 
 /**
@@ -332,6 +352,13 @@ const place = { under: z.string().optional(), before: z.string().optional(), aft
 export const Move = z.object(place).strict()
 const ItemState = z.enum(PLAN_STATES)
 
+/** The impediment as it is asked for: all optional, because one refusal names everything missing (hold-rules.ts), and a change says only what changes. */
+const HoldArg = z.object({
+  reason: z.string().optional(), plan: z.string().optional(),
+  wait: z.object({ issue: Ref.optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), free: z.number().optional(), date: z.literal(true).optional() }).strict().optional(),
+  review: z.string().optional(),
+}).strict()
+
 /** The topics of the vision a deliverable serves; they are kept at the start of its `why`, never in a field of their own. */
 const Topics = z.array(z.string().regex(/^v[1-9]\d*$/, 'id de tópico da visão, como v1')).optional()
 
@@ -381,7 +408,7 @@ export const ARGS = {
   desk: z.object({ issue: Ref, desk: z.string() }).strict(),
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
-    issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
+    issue: Ref, ids: Ids.optional(), state: ItemState.optional(), hold: HoldArg.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
     milestone: z.string().optional(), topics: Topics, done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
@@ -462,6 +489,8 @@ function problem(issue: z.ZodIssue, raw: unknown, nameOf: (path: Path) => string
     const at = nameOf(issue.path)
     return `${at === '' ? '' : `${at}: `}${issue.keys.map((k) => `"${k}"`).join(', ')} não existe aqui`
   }
+  // Taking the deadline of an impediment away, written as null.
+  if (issue.path.join('.') === 'hold.review' && issue.code === 'invalid_type' && issue.received === 'null') return `hold.${REVIEW_STAYS}`
   return `${nameOf(issue.path) || 'o conteúdo'}: veio ${seenAt(raw, issue.path)}, esperado ${expected(issue)}`
 }
 
@@ -505,6 +534,8 @@ export type DeliverableState = (typeof DELIVERABLE_STATES)[number]
 export type Stage = (typeof STAGES)[number]
 export type Question = z.infer<typeof Question>
 export type PlanItem = z.infer<typeof PlanItem>
+export type Hold = z.infer<typeof Hold>
+export type HoldArgs = z.infer<typeof HoldArg>
 export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type ItemsDoc = z.infer<typeof ItemsDoc>

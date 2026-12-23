@@ -6,6 +6,7 @@ import {
   addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, record, removePlanItems, setList, setPlanState, takeId, whereWords,
   type ActResult, type Draft,
 } from './plan-rules.ts'
+import { holdStep, refuseBornBlocked } from './hold-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
@@ -124,7 +125,10 @@ function finishRework(d: Draft, deliverable: string): void {
     const isRework = node.item.redo === deliverable
     if (isRework) end = Math.max(end, node.end)
     if (i >= end || node.kids > 0 || node.item.state === 'done') continue
-    if (isRework || node.state !== 'parked') patchItem(d, 'plan', node.item.id, { state: 'done' })
+    if (!isRework && node.state === 'parked') continue
+    // The delivery speaks for the finished steps; one that was held says so, or its impediment would be gone without a word.
+    if (node.item.state === 'blocked') setPlanState(d, node.item.id, 'done')
+    else patchItem(d, 'plan', node.item.id, { state: 'done' })
   }
 }
 
@@ -203,8 +207,9 @@ export function returnDeliverable(doc: ItemsDoc, args: { item: string; note?: st
   const at = was.milestone === undefined ? undefined : d.view.at.get(was.milestone)
   // A milestone at the last level holds nothing under it: the rework goes to the first level, as with no milestone.
   const under = at !== undefined && d.view.nodes[at]!.depth < LIMITS.depth ? was.milestone : undefined
-  addToPlan(d, [{ level: 0, text: cut(`${REDO}${was.text}`, LIMITS.text), ...(note ? { why: note } : {}), state: 'doing', redo: was.id }], { under }, true)
+  // First of the act's entries: the line in the channel is made from it.
   record(d, 'return', `devolveu ${quoted(was.text)}${note ? `: ${note}` : ''}${said}`, was.id)
+  addToPlan(d, [{ level: 0, text: cut(`${REDO}${was.text}`, LIMITS.text), ...(note ? { why: note } : {}), state: 'doing', redo: was.id }], { under }, true)
   return commit(d)
 }
 
@@ -224,7 +229,7 @@ function setDeliverableState(d: Draft, id: string, state: PlanState): void {
 type ItemFields = Omit<ItemArgs, 'ids' | 'add' | 'remove'>
 
 /** The fields each section's items take from `item`; `text` and `why` are everybody's. */
-const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'move'], yours: ['done'], deliverables: ['state', 'how', 'milestone', 'topics'] }
+const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'hold', 'move'], yours: ['done'], deliverables: ['state', 'how', 'milestone', 'topics'] }
 /** The same when adding. */
 const ADD_FIELDS: Record<Section, readonly string[]> = {
   questions: ['detail', 'suggestion', 'options'], plan: ['state', 'under', 'before', 'after'], yours: [], deliverables: ['how', 'milestone', 'topics'],
@@ -241,8 +246,8 @@ function guardFields(args: object, section: Section, allowed: readonly string[],
   }
 }
 
-/** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. */
-export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp): ActResult {
+/** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. `self`: the id of the issue, which an impediment cannot wait for. */
+export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp, self?: string): ActResult {
   const { add, remove, ids, ...fields } = args
   const given = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k]) => k)
   const d = openDraft(doc, stamp)
@@ -259,14 +264,16 @@ export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp): ActResul
     removeItems(d, named)
     return commit(d)
   }
-  if (given.length === 0) throw new IssueError('bad-arg', 'item: ids vieram sem nada a mudar; diga state, text, why, how, milestone, done, move ou remove')
+  if (given.length === 0) throw new IssueError('bad-arg', 'item: ids vieram sem nada a mudar; diga state, hold, text, why, how, milestone, done, move ou remove')
   if (named.size > 1 && fields.text !== undefined) throw new IssueError('bad-arg', `item: o mesmo text para ${named.size} itens os deixaria iguais; mande um item por vez`)
-  for (const id of named) editItem(d, id, fields)
+  if (named.size > 1 && (fields.hold !== undefined || fields.state === 'blocked')) throw new IssueError('bad-hold', `item: vieram ${named.size} itens e cada passo é impedido com o seu próprio motivo, saída e prazo; mande um por vez. Nada foi gravado.`)
+  if (fields.hold !== undefined && fields.state !== undefined && fields.state !== 'blocked') throw new IssueError('bad-arg', `item: hold é o impedimento de um passo blocked e não vai com state ${fields.state}; tire um dos dois`)
+  for (const id of named) editItem(d, id, fields, self)
   if (fields.move) movePlanItems(d, [...named], fields.move)
   return commit(d)
 }
 
-function editItem(d: Draft, id: string, f: ItemFields): void {
+function editItem(d: Draft, id: string, f: ItemFields, self: string | undefined): void {
   const section = sectionOf(id)
   const was = itemAt(d, section, id)
   guardFields(f, section, ['text', 'why', ...FIELDS[section]], id)
@@ -286,7 +293,8 @@ function editItem(d: Draft, id: string, f: ItemFields): void {
   if (section === 'deliverables') edits.push(...editDeliverable(d, id, f))
   if (edits.length > 0) record(d, 'edit', edits.join('; '), id)
 
-  if (f.state !== undefined) {
+  if (section === 'plan' && (f.state === 'blocked' || f.hold !== undefined)) holdStep(d, id, f.hold, f.state === 'blocked', self)
+  else if (f.state !== undefined) {
     if (section === 'plan') setPlanState(d, id, f.state)
     else setDeliverableState(d, id, f.state)
   }
@@ -321,6 +329,7 @@ function addItem(d: Draft, a: NewItem): void {
   switch (section) {
     case 'questions': return addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options })
     case 'plan': {
+      refuseBornBlocked(a.state)
       const id = addToPlan(d, [{ level: 0, text, why, state: a.state }], { under: a.under, before: a.before, after: a.after })[0]!
       const item = itemAt(d, 'plan', id)
       return record(d, 'add', `acrescentou ${quoted(item.text)} ${whereWords(d, item.parent)}`, id)

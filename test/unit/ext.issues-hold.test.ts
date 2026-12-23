@@ -1,0 +1,251 @@
+// The impediment of a blocked plan step (extensions/issues/hold-rules.ts and hold-view.ts): what blocking asks for, how it changes,
+// how it goes away without losing its history, how an old blocked step reads, and which one the summary shows.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { everyWords, holdOf, holdWords, NO_REASON, whenWords } from '../../extensions/issues/hold-view.ts'
+import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyOutline } from '../../extensions/issues/outline-rules.ts'
+import { derivePlan } from '../../extensions/issues/plan-walk.ts'
+import { closeIssue, IssueError, openIssue, parseIssueRef, summaryOf, type IssueFinder, type Stamp } from '../../extensions/issues/rules.ts'
+import { emptyItems, ItemsDoc, Summary, type HoldArgs, type Issue } from '../../extensions/issues/schema.ts'
+
+const SELF = 'i_ab12cd3'
+const OTHERS = [{ id: SELF, number: 12, closed: false }, { id: 'i_other64', number: 64, closed: false }, { id: 'i_done065', number: 65, closed: true }]
+const find: IssueFinder = (ref) => { const r = parseIssueRef(ref); return OTHERS.find((o) => o.id === r.id || o.number === r.number) }
+const AT = '2026-12-12T10:00:00.000Z'
+const ANA: Stamp = { by: 'a1', byName: 'ana', at: AT, find }
+const LATER: Stamp = { by: 'b1', byName: 'bia', at: '2026-12-12T11:00:00.000Z', find }
+const GUGA: Stamp = { by: 'user', byName: 'Guga', at: AT, find }
+const DISK: HoldArgs = { reason: 'falta espaço', plan: 'apago os builds velhos', wait: { resource: 'disk', free: 20 } }
+
+const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
+const block = (doc: ItemsDoc, id: string, hold?: HoldArgs, stamp = ANA) => applyItem(doc, { ids: [id], state: 'blocked', ...(hold ? { hold } : {}) }, stamp, SELF)
+const change = (doc: ItemsDoc, id: string, hold: HoldArgs, stamp = LATER) => applyItem(doc, { ids: [id], hold }, stamp, SELF)
+const step = (doc: ItemsDoc, id = 'p1') => doc.plan.find((i) => i.id === id)!
+/** The message of the refusal, checked to have the code. */
+function refusal(run: () => unknown, code = 'bad-hold'): string {
+  try { run() } catch (e) {
+    assert.ok(e instanceof IssueError, String(e))
+    assert.equal(e.code, code, e.message)
+    return e.message
+  }
+  return assert.fail('it was accepted')
+}
+
+describe('blocking a step', () => {
+  test('the record: reason, way, plan, wait, deadline and who; the file takes it', () => {
+    const r = block(planned('a'), 'p1', { ...DISK, review: '30m' })
+    ItemsDoc.parse(r.doc)
+    assert.deepEqual(step(r.doc).hold, {
+      reason: 'falta espaço', way: 'agent', plan: 'apago os builds velhos', wait: { resource: 'disk', free: 20 }, review: '2026-12-12T10:30:00.000Z', every: 30, by: 'a1', byName: 'ana', at: AT,
+    })
+    assert.deepEqual(r.entries.map((e) => [e.act, e.item, e.text]), [['state', 'p1', `marcou "a" como travado: falta espaço; espera 20 GB livres no disco; rever até ${whenWords('2026-12-12T10:30:00.000Z')}`]])
+  })
+
+  test('with nothing, one refusal names everything and shows how; nothing changes', () => {
+    const doc = planned('a')
+    assert.equal(refusal(() => block(doc, 'p1')), 'p1 "a" não foi impedido: impedir um passo pede motivo, saída e prazo para rever. '
+      + 'Falta: reason (o motivo, em uma linha); plan (como você vai resolver; só se dispensa quando wait é uma pergunta desta issue, para quem ela é); '
+      + 'wait (o que se espera, um só: {"issue":"#64"}, {"question":"q3"}, {"resource":"disk","free":20}, {"resource":"internet"} ou {"date":true}). '
+      + 'Exemplo: issues_item {"issue":"#12","ids":["p1"],"state":"blocked","hold":{"reason":"falta espaço no disco","plan":"apago os builds velhos e sigo","wait":{"resource":"disk","free":20},"review":"2h"}}. Nada foi gravado.')
+    assert.equal(step(doc).state, 'planned')
+  })
+
+  test('what is missing and what does not fit come together', () => {
+    const doc = planned('a')
+    const all = refusal(() => block(doc, 'p1', { reason: ' ', wait: { resource: 'disk' }, review: 'amanhã' }))
+    for (const words of [/Falta: reason/, /plan \(/, /wait\.free \(/, /Não serve: review: veio "amanhã"/]) assert.match(all, words)
+    assert.match(refusal(() => block(doc, 'p1', { ...DISK, wait: { date: true } })), /Falta: review \(/, 'a date has no deadline to suggest')
+    assert.match(refusal(() => block(doc, 'p1', { ...DISK, wait: { date: true, resource: 'internet' } })), /vieram resource e date/)
+    assert.match(refusal(() => block(doc, 'p1', { ...DISK, wait: { resource: 'internet', free: 3 } })), /wait\.free: só vale/)
+    assert.match(refusal(() => block(doc, 'p1', { ...DISK, wait: { resource: 'memory', free: 0 } })), /wait\.free: veio 0/)
+    assert.match(refusal(() => block(doc, 'p1', { ...DISK, reason: 'x'.repeat(501) })), /Não serve: reason: tem 501/)
+  })
+
+  test('the ways out: a question with no plan is for whom the issue is for; with a plan, and any other wait, it is the agent\'s', () => {
+    const doc = askQuestion(planned('a'), { question: 'Qual cor?' }, ANA).doc
+    const way = (hold: HoldArgs): string => step(block(doc, 'p1', hold).doc).hold!.way
+    assert.equal(way({ reason: 'r', wait: { question: 'q2' } }), 'to')
+    assert.equal(way({ reason: 'r', plan: 'a Bia responde', wait: { question: 'q2' } }), 'agent')
+    assert.equal(way({ reason: 'r', plan: 'sigo depois', wait: { issue: '#64' } }), 'agent')
+    assert.match(refusal(() => block(doc, 'p1', { reason: 'r', wait: { issue: '#64' } })), /Falta: plan/)
+  })
+
+  test('the deadline: suggested by what it waits for, or given as a duration, a day or a moment', () => {
+    const doc = askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc
+    const due = (hold: HoldArgs): [string, number] => { const h = step(block(doc, 'p1', { reason: 'r', plan: 'p', ...hold }).doc).hold!; return [h.review, h.every] }
+    const DAY = ['2026-12-13T10:00:00.000Z', 1440]
+    assert.deepEqual(due({ wait: { question: 'q2' } }), DAY)
+    assert.deepEqual(due({ wait: { issue: 64 } }), DAY)
+    assert.deepEqual(due({ wait: { resource: 'internet' } }), ['2026-12-12T12:00:00.000Z', 120])
+    const date = (review: string): [string, number] => due({ wait: { date: true }, review })
+    assert.deepEqual(date('1d'), DAY)
+    assert.deepEqual(date(' 2 h '), ['2026-12-12T12:00:00.000Z', 120])
+    assert.deepEqual(date('1m'), ['2026-12-12T10:01:00.000Z', 1])
+    assert.deepEqual(date('2026-12-13'), ['2026-12-13T00:00:00.000Z', 840])
+    assert.deepEqual(date('2026-12-12T10:00:00-01:00'), ['2026-12-12T11:00:00.000Z', 60])
+    assert.equal(date('30d')[1], 43_200)
+    const bad = (review: string, words: RegExp): void => assert.match(refusal(() => date(review)), words, review)
+    bad('2026-12-11', /já passou/)
+    bad('0m', /menos de 1 minuto/)
+    bad('2026-12-12T10:00:30Z', /menos de 1 minuto/)
+    bad('31d', /passa de 30 dias/)
+    bad('logo', /veio "logo"/)
+    bad('', /o prazo se muda, não se tira/)
+  })
+
+  test('what it points to is checked: the other issue and the question, open and there', () => {
+    const doc = resolveQuestion(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, { item: 'q2', answer: 'x' }, GUGA).doc
+    const wait = (w: NonNullable<HoldArgs['wait']>): string => refusal(() => block(doc, 'p1', { reason: 'r', plan: 'p', wait: w }))
+    assert.match(wait({ issue: '#99' }), /não existe a issue #99/)
+    assert.match(wait({ issue: 12 }), /#12 é esta mesma issue/)
+    assert.match(wait({ issue: 'i_done065' }), /#65 já está encerrada/)
+    assert.match(wait({ issue: 'xx' }), /não é uma referência de issue/)
+    assert.match(wait({ question: 'q9' }), /q9 não é uma pergunta desta issue/)
+    assert.match(wait({ question: 'q2' }), /q2 já foi respondida/)
+    assert.deepEqual(step(block(doc, 'p1', { reason: 'r', plan: 'p', wait: { issue: 'tether://issue/i_other64' } }).doc).hold!.wait, { issue: 'i_other64' })
+  })
+
+  test('one step at a time, only a leaf, only with `blocked`, only by an agent; a step is not born blocked', () => {
+    const doc = planned('M\n  a\n  b')
+    assert.match(refusal(() => applyItem(doc, { ids: ['p2', 'p3'], state: 'blocked', hold: DISK }, ANA)), /um por vez/)
+    refusal(() => block(doc, 'p1', DISK), 'group-state')
+    refusal(() => change(doc, 'p1', DISK), 'group-state')
+    assert.match(refusal(() => change(doc, 'p2', DISK), 'bad-state'), /a fazer.*state blocked/)
+    refusal(() => applyItem(doc, { ids: ['p2'], state: 'doing', hold: DISK }, ANA), 'bad-arg')
+    refusal(() => block(doc, 'p2', DISK, GUGA), 'agent-only')
+    assert.match(refusal(() => applyItem(doc, { add: { section: 'plan', text: 'c', state: 'blocked' } }, ANA)), /não nasce impedido.*issues_item/)
+  })
+})
+
+describe('changing an impediment', () => {
+  const held = (): ItemsDoc => block(planned('a'), 'p1', DISK).doc
+
+  test('only what is said changes; who set it and since when stay; the entry names what changed', () => {
+    const doc = held()
+    const r = change(doc, 'p1', { review: '3h' })
+    assert.deepEqual(step(r.doc).hold, { ...step(doc).hold, review: '2026-12-12T14:00:00.000Z', every: 180 })
+    assert.deepEqual([r.entries.length, r.entries[0]!.act], [1, 'edit'])
+    assert.match(r.entries[0]!.text, /^mudou o impedimento de "a" \(prazo\): falta espaço; espera 20 GB/)
+    const both = change(doc, 'p1', { reason: 'falta memória', wait: { resource: 'memory', free: 4 } })
+    assert.match(both.entries[0]!.text, /\(motivo, espera\): falta memória; espera 4 GB livres de memória/)
+    assert.equal(step(both.doc).hold!.review, step(doc).hold!.review)
+    assert.equal(change(doc, 'p1', { reason: ' falta  espaço ' }).doc, doc, 'the same again is no act')
+    assert.equal(block(doc, 'p1').doc, doc, 'blocked again, with nothing to say')
+    assert.equal(step(block(doc, 'p1', { plan: 'outro' }, LATER).doc).hold!.plan, 'outro')
+  })
+
+  test('what would leave it incomplete is refused: the deadline, the reason, the plan of what the agent solves', () => {
+    const doc = held()
+    assert.match(refusal(() => change(doc, 'p1', { review: ' ' })), /^o impedimento de p1 "a" não mudou\. Não serve: review: o prazo se muda, não se tira/)
+    assert.match(refusal(() => change(doc, 'p1', { reason: '' })), /Falta: reason/)
+    assert.match(refusal(() => change(doc, 'p1', { plan: '' })), /Falta: plan/)
+    const asked = askQuestion(doc, { question: 'Posso apagar?' }, ANA).doc
+    assert.equal(step(change(asked, 'p1', { plan: '', wait: { question: 'q2' } }).doc).hold!.way, 'to')
+  })
+})
+
+describe('leaving `blocked`', () => {
+  const WAS = /; estava travado: falta espaço; espera 20 GB livres no disco; rever até /
+
+  test('any other state takes it away and the entry says what it was', () => {
+    for (const state of ['planned', 'doing', 'done', 'parked'] as const) {
+      const r = applyItem(block(planned('a'), 'p1', DISK).doc, { ids: ['p1'], state }, LATER)
+      assert.equal('hold' in step(r.doc), false, state)
+      assert.match(r.entries[0]!.text, WAS)
+    }
+  })
+
+  test('so do removing it, giving it steps, and the delivery that finishes a rework', () => {
+    const doc = block(planned('M\n  a'), 'p2', DISK).doc
+    const gone = applyItem(doc, { ids: ['p2'], remove: true }, LATER)
+    assert.match(gone.entries[0]!.text, WAS)
+    assert.equal(step(gone.doc).state, 'planned', 'the group is a leaf again, not blocked without a reason')
+    const grown = applyOutline(doc, { outline: 'b', under: 'p2' }, LATER)
+    assert.deepEqual(['hold' in step(grown.doc, 'p2'), step(grown.doc, 'p2').state], [false, 'planned'])
+    assert.match(grown.entries[0]!.text, /fez de "a" um grupo; estava travado: falta espaço/)
+    let back = returnDeliverable(deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc, { item: 'd1', note: 'capa' }, GUGA, 'user').doc
+    back = block(back, 'p2', DISK).doc
+    const sent = deliver(back, { item: 'd1' }, LATER)
+    assert.deepEqual([step(sent.doc, 'p2').state, 'hold' in step(sent.doc, 'p2')], ['done', false])
+    assert.ok(sent.entries.some((e) => WAS.test(e.text)))
+  })
+
+  test('returning a deliverable whose milestone was held keeps the return as the first entry', () => {
+    let doc = block(planned('M'), 'p1', DISK).doc
+    doc = applyItem(doc, { add: { section: 'deliverables', text: 'PDF', milestone: 'p1' } }, ANA).doc
+    doc = deliver(doc, { item: 'd2', how: 'abra' }, ANA).doc
+    const r = returnDeliverable(doc, { item: 'd2', note: 'capa' }, GUGA, 'user')
+    assert.deepEqual(r.entries.map((e) => e.act), ['return', 'state'])
+  })
+
+  test('parking the group above keeps it: it comes back with the branch', () => {
+    const doc = applyItem(block(planned('M\n  a'), 'p2', DISK).doc, { ids: ['p1'], state: 'parked' }, LATER).doc
+    assert.ok(step(doc, 'p2').hold)
+  })
+})
+
+describe('reading', () => {
+  test('holdOf: the impediment; an old blocked step gives its `why`, or says there is no reason; any other has none', () => {
+    const { hold } = step(block(planned('a'), 'p1', DISK).doc)
+    assert.deepEqual(holdOf({ state: 'blocked', hold: hold! }), { reason: 'falta espaço', hold })
+    assert.deepEqual(holdOf({ state: 'blocked', why: 'espera a Bia' }), { reason: 'espera a Bia' })
+    assert.deepEqual(holdOf({ state: 'blocked' }), { reason: NO_REASON })
+    assert.equal(holdOf({ state: 'doing', why: 'x' }), undefined)
+  })
+
+  test('the words of each wait and of an interval', () => {
+    const base = step(block(planned('a'), 'p1', DISK).doc).hold!
+    const names = { issue: (id: string) => (id === 'i_other64' ? 64 : undefined), question: () => 'Qual cor?' }
+    const says = (wait: typeof base.wait): string => holdWords({ ...base, reason: 'falta algo.', wait }, names)
+    assert.match(says({ issue: 'i_other64' }), /^falta algo; espera a #64 fechar; rever até \d\d\/\d\d\/2026 \d\d:\d\d$/)
+    assert.match(says({ question: 'q3' }), /espera a resposta de q3 "Qual cor\?"/)
+    assert.match(says({ resource: 'internet' }), /espera a internet voltar/)
+    assert.match(says({ date: true }), /espera a data marcada/)
+    assert.deepEqual([1, 30, 60, 90, 180, 1440, 43_200].map(everyWords), ['1 minuto', '30 minutos', '1 hora', '90 minutos', '3 horas', '1 dia', '30 dias'])
+  })
+
+  test('the file refuses a record that is not whole', () => {
+    const doc = block(planned('a'), 'p1', DISK).doc
+    const broken = (over: object): boolean => ItemsDoc.safeParse({ ...doc, plan: [{ ...doc.plan[0], hold: { ...doc.plan[0]!.hold, ...over } }] }).success
+    assert.equal(broken({}), true)
+    for (const over of [{ plan: undefined }, { review: undefined }, { wait: {} }, { wait: { date: true, resource: 'internet' } }, { wait: { resource: 'disk' } }, { way: 'to' }, { fired: 1 }]) assert.equal(broken(over), false, JSON.stringify(over))
+  })
+})
+
+describe('the one the summary shows', () => {
+  const issue = (to = { id: 'user', name: 'Guga' }): Issue => openIssue({ id: SELF, number: 12, title: 'Deploy', person: { id: 'user', name: 'Guga' }, to }, ANA).issue
+  const shown = (doc: ItemsDoc, i = issue()): Summary['hold'] => { const s = summaryOf(i, doc, derivePlan(doc.plan)); Summary.strict().parse(s); return s.hold }
+
+  test('its shape, whose turn it is, and the turn that goes back to the owner once the question is answered', () => {
+    const doc = block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'r', wait: { question: 'q2' } }).doc
+    assert.deepEqual(shown(doc), { item: 'p1', text: 'a', reason: 'r', turn: 'you', question: 'q2', review: '2026-12-13T10:00:00.000Z' })
+    assert.equal(shown(doc, issue({ id: 'b1', name: 'bia' }))!.turn, 'to')
+    assert.equal(shown(resolveQuestion(doc, { item: 'q2' }, GUGA).doc)!.turn, 'owner')
+    assert.equal(shown(doc, closeIssue(issue(), undefined, GUGA).issue), undefined)
+    assert.equal(shown(planned('a')), undefined)
+  })
+
+  test('of several: you, owner, issue, machine; then the nearest deadline, and none at all last', () => {
+    let doc = askQuestion(planned('m1\nm2\ni\nd\nq\nold'), { question: 'Qual?' }, ANA).doc
+    const plan = 'p'
+    doc = block(doc, 'p1', { ...DISK, review: '5h' }).doc
+    doc = block(doc, 'p2', { ...DISK, review: '1h' }).doc
+    doc = block(doc, 'p3', { reason: 'r', plan, wait: { issue: 64 } }).doc
+    doc = block(doc, 'p4', { reason: 'r', plan, wait: { date: true }, review: '9d' }).doc
+    doc = block(doc, 'p5', { reason: 'r', wait: { question: 'q7' } }).doc
+    doc = { ...doc, plan: doc.plan.map((i) => (i.id === 'p6' ? { ...i, state: 'blocked' as const } : i)) }
+    const order: [string, string][] = []
+    for (let s = shown(doc); s; s = shown(doc)) {
+      order.push([s.item, s.turn])
+      doc = applyItem(doc, { ids: [s.item], state: 'done' }, LATER).doc
+    }
+    assert.deepEqual(order, [['p5', 'you'], ['p4', 'owner'], ['p6', 'owner'], ['p3', 'issue'], ['p2', 'machine'], ['p1', 'machine']])
+  })
+
+  test('an old step with no impediment: its reason, the owner\'s turn, no deadline; inside a parked branch, nothing', () => {
+    const old = (outline: string): ItemsDoc => { const d = planned(outline); return { ...d, plan: d.plan.map((i, n) => (n === d.plan.length - 1 ? { ...i, state: 'blocked' as const } : i)) } }
+    assert.deepEqual(shown(old('a')), { item: 'p1', text: 'a', reason: NO_REASON, turn: 'owner' })
+    assert.equal(shown(old('- M\n  a')), undefined)
+  })
+})

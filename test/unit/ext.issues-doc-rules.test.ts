@@ -269,7 +269,7 @@ describe('reconcile: a reading over the document on screen', () => {
     scene.ask('Qual?')
     const old = scene.document()
     const copy = JSON.parse(JSON.stringify(scene.document())) as IssueDocument
-    scene.item({ ids: ['p3'], state: 'blocked' })
+    scene.block('p3')
     const fresh = JSON.parse(JSON.stringify(scene.document())) as IssueDocument
     const r = reconcile(old, fresh)
     assert.deepEqual(r.ids.sort(), ['p3'])

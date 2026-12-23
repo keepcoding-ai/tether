@@ -5,6 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
+import { firstHold } from './hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
@@ -46,6 +47,8 @@ export type IssueErrorCode =
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'other-file' | 'bad-content' | 'empty-content' | 'too-large'
   /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
   | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
+  /** Blocking a step without a reason, a way out or a deadline, or with one that does not fit. */
+  | 'bad-hold'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -57,8 +60,11 @@ export class IssueError extends Error {
   }
 }
 
-/** Who acted (the daemon proves it) and when. */
-export interface Stamp { by: string; byName: string; at: string }
+/** Another issue by any of its references, from the record's memory; undefined when there is none. A text that is no reference throws `bad-ref`. */
+export type IssueFinder = (ref: string | number) => { id: string; number: number; closed: boolean } | undefined
+
+/** Who acted (the daemon proves it) and when. `find`: how the act's rules look at the other issues, given by the store. */
+export interface Stamp { by: string; byName: string; at: string; find?: IssueFinder }
 
 /** The issue's own mark of an act: when it changed and who changed it. Every issue-level write spreads this. */
 export const touched = (stamp: Stamp): Pick<Issue, 'updated' | 'updatedBy' | 'updatedByName'> => ({ updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName })
@@ -453,6 +459,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
   const milestones = milestoneCounts(view)
+  const hold = issue.closedAt === undefined ? firstHold(view, doc.questions, issue.to === USER) : undefined
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -475,6 +482,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),
     started: startedOf(issue, doc, view) !== false,
+    ...(hold ? { hold } : {}),
   }
 }
 

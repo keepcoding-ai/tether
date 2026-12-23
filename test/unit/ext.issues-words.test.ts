@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { FNode } from './issues-pane-rig.ts'
 import { setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
+import { blocking } from './issues-hold-fixture.ts'
 import { ISSUE_ID, PERSON, Scene, stampOf } from './issues-screen-fixture.ts'
 import { addDeliverables, deliver, approve } from '../../extensions/issues/item-rules.ts'
 import { pauseIssue } from '../../extensions/issues/rules.ts'
@@ -63,7 +64,7 @@ function full(): Scene {
   const s = new Scene('um\ndois\ntres\nquatro\ncinco')
   s.item({ ids: [idOf(s, 'plan', 0)], state: 'done' })
   s.item({ ids: [idOf(s, 'plan', 1)], state: 'doing' })
-  s.item({ ids: [idOf(s, 'plan', 2)], state: 'blocked', why: 'falta a chave' })
+  s.item({ ...blocking(idOf(s, 'plan', 2)), why: 'falta a chave' })
   s.item({ ids: [idOf(s, 'plan', 3)], state: 'parked' })
   s.ask('Qual planta?')
   s.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
