@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.14 (manifest.json: "engines": { "tether": "^1.14" }), surface 4f381b0540cb3881.
+// Extension API 1.15 (manifest.json: "engines": { "tether": "^1.15" }), surface 760f1928126d7ba6.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -365,7 +365,7 @@ export interface ExtensionManifest {
   }
 }
 
-// ---------- TetherUi, ChooserSourceScope, LooseCause and 51 more ----------
+// ---------- TetherUi, ChooserSourceScope, LooseCause and 53 more ----------
 
 /** The rail's types a source can fill. */
 export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
@@ -983,6 +983,23 @@ export interface PaneFaceView {
   dispose(): void
 }
 
+/**
+ * A box of the extension's at the foot of a terminal pane, under its terminal, which stays in sight (`panes.setFoot`): a field
+ * to ask the agent something. The box is as tall as its content, up to half of the pane (then it scrolls). Like a face, its view
+ * exists only while the pane is on screen: `mount` runs each time the pane shows, the view's `dispose` when it leaves the
+ * screen, when the foot is replaced or taken away and when the pane closes. What must survive that (the text being typed) is the
+ * extension's to keep.
+ */
+export interface PaneFoot {
+  mount(host: HTMLElement, paneId: string): PaneFootView
+}
+
+export interface PaneFootView {
+  /** The keyboard to the foot (it was just placed, or had the keyboard last and the pane became active). */
+  focus(): void
+  dispose(): void
+}
+
 /** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
 export type PaneUseKind = 'key' | 'pointer' | 'scroll'
 
@@ -1316,6 +1333,13 @@ export interface TetherUi {
     setFace(paneId: string, faceId: string | undefined): boolean
     /** The face a terminal pane shows in place of its terminal (undefined: the terminal). */
     faceOf(paneId: string): string | undefined
+    /**
+     * This extension's foot on a terminal pane (see PaneFoot), in place of the one it had there; `undefined` takes it away. The
+     * active pane gives it the keyboard; on any other pane it waits until the person goes there. A click in the terminal gives
+     * the keyboard back to the terminal. One foot per pane, never saved: it goes with the extension and when the pane closes
+     * (not when it moves to another desk). False for a pane with no terminal and while the pane's foot is another extension's.
+     */
+    setFoot(paneId: string, foot: PaneFoot | undefined): boolean
     /**
      * The person used a terminal pane: typed into it (terminal answers such as focus reports do not count), clicked or scrolled
      * in it. Heard on every such gesture, so a listener does O(1) work and throttles what it sends.
@@ -3679,6 +3703,7 @@ export type ErrorCode =
   | 'already-open'      // the bound session is running in another slot
   | 'unconfirmed'       // start refused: binding not confirmed; resend with choice (set-profile: restart refused)
   | 'spawn-failed'
+  | 'handoff-refused'   // handoff refused: a pane runs inside tetherd and would die with it
   | 'bad-request'
   | 'unknown-profile'   // create/profile-delete named a profile that does not exist
   | 'invalid-profile'   // profile-save refused: the message lists every problem (Portuguese)
