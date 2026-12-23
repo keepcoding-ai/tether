@@ -14,6 +14,7 @@ import { ATTACH_MAX_BYTES } from '../../efforts/paste-rules.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
+import { newsBadge, newsRing } from './marks.ts'
 import { countNews, flashArrivals, newsWord, sameNews } from './news-rules.ts'
 import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, openAttachment, splitFiles, type PastedFile } from './block-rules.ts'
 import type { Blocks } from './blocks.ts'
@@ -159,7 +160,7 @@ export class AttachSection {
     this.drawn = sig
     this.element.hidden = this.list.length === 0 && orphans.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)), ...(shut && countNews(ids, this.news) > 0 ? [make('span', 'is-nw', newsWord(countNews(ids, this.news)))] : []))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), ...(shut && countNews(ids, this.news) > 0 ? [newsBadge(newsWord(countNews(ids, this.news)))] : []), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
     const keep = new Set<string>()
     const nodes: HTMLElement[] = []
@@ -171,6 +172,9 @@ export class AttachSection {
       const rsig = `${l.sig}|${marks[i]}`
       if (!r || r.sig !== rsig) { r = { ...this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
       r.el.classList.toggle('news', nw[i]!)
+      const ring = r.el.querySelector('.is-ring')
+      if (nw[i] && !ring) r.el.insertBefore(newsRing(), r.el.querySelector('.is-at-n'))
+      else if (!nw[i]) ring?.remove()
       if (this.flash.has(attachmentItem(l.name))) r.el.classList.add('flash')
       nodes.push(r.el)
       if (open[i]) nodes.push(open[i])

@@ -630,6 +630,9 @@ describe('unfolding is seeing', () => {
     const r = await setup(scene, { news: unseen() })
     assert.equal(r.pane.snapshot().light, true, 'a small issue: the light form')
     assert.ok(r.row(q).classList.contains('news') && r.row(y).classList.contains('news'), 'ring on the rows with news')
+    const ring = r.row(q).querySelector('.is-ti')!.querySelector('.is-ring')!
+    assert.equal(ring.getAttribute('aria-label'), 'novidade', 'the row says it')
+    assert.equal(ring.title, 'novidade')
     assert.equal(r.row(q).classList.contains('flash'), false, 'nothing flashes on the first drawing')
     const mem = memory()
     mem.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
@@ -637,6 +640,7 @@ describe('unfolding is seeing', () => {
     assert.equal(mem.of(ISSUE_ID)!.items[q], scene.document().questions[0]!.updated, 'the light form rows are written as seen')
     assert.equal(mem.of(ISSUE_ID)!.items[y], scene.document().yours[0]!.updated)
     assert.equal(l.row(q).classList.contains('news'), false)
+    assert.equal(l.row(q).querySelector('.is-ring') ?? undefined, undefined)
   })
 
   test('the full form: questions, deliverables and yours ring; one that comes into the news flashes once', async () => {

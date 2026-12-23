@@ -10,7 +10,7 @@ import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
 import { attachGesture, attachTip } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
-import { markVars } from './marks.ts'
+import { markVars, newsBadge, newsRing } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
@@ -584,8 +584,8 @@ export class Sections implements SectionsPort {
     head.replaceChildren(
       icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', view.title),
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
+      ...(news > 0 ? [newsBadge(newsWord(news))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
-      ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
       sec.head = head
@@ -652,6 +652,10 @@ export class Sections implements SectionsPort {
   /** The news ring, and the flash once when it arrived on show. */
   private paintNews(el: HTMLElement, news: boolean, flashing: boolean): void {
     el.classList.toggle('news', news)
+    const title = el.querySelector<HTMLElement>('.is-ti')
+    const ring = title?.querySelector('.is-ring')
+    if (news && title && !ring) title.insertBefore(newsRing(), title.firstChild)
+    else if (!news) ring?.remove()
     if (flashing) el.classList.add('flash')
   }
 

@@ -134,7 +134,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-swho { display: inline-flex; align-items: center; gap: 4px; flex: none; padding-right: 4px; font-size: 12px; color: var(--fg-dim); }
 .is-swho .aid-view { gap: 5px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 /* A folded section's news: "2 novidades". */
-.is-nw { flex: none; margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--x-alert, var(--accent)); white-space: nowrap; }
+.is-nw { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; font-weight: 400; color: var(--fg); white-space: nowrap; }
+/* The ring of something new: hollow and neutral (marks.ts). */
+.is-ring { display: inline-block; box-sizing: border-box; flex: none; width: 8px; height: 8px; margin-right: 4px; border: 1.5px solid var(--fg-dim); border-radius: 50%; }
+.is-nw > .is-ring { margin-right: 0; }
+.is-at > .is-ring { margin-right: -4px; }
 .is-pane .is-pl { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .is-pl:hover { background: var(--bg-hover); color: var(--fg); }
 .is-sb { display: grid; gap: 2px; padding: 0 12px 10px 14px; min-width: 0; }
@@ -559,8 +563,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 
 /* The attachments: a section like the others; a row is the icon of its kind, a name that opens, its short mark, who put it and when, and the ⋯. */
 .is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
-/* News: a dot at the row's start (as the plan's), flashing once when it arrives while the row is on show. */
-.is-it.news::after, .is-at.news::after { content: ''; position: absolute; left: 2px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
+/* News: the ring before the words; the row flashes once when it arrives while it is on show. */
 .is-at { position: relative; }
 .is-it.flash, .is-at.flash { animation: is-flash 1.6s ease-out; }
 @keyframes is-flash {
