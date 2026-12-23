@@ -3,7 +3,7 @@
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
 import { isVersion } from '../update/manifest.ts'
 import { PANE_LABELS_MAX } from '../../app/shared/label-rules.ts'
-import { withTabEnv } from '../core/tab-env.ts'
+import { birthVersion, withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
 import type { AgentNames } from '../core/agent-names.ts'
 import { chosenHue } from '../../app/shared/agent-color.ts'
@@ -979,6 +979,7 @@ class DaemonImpl implements Daemon {
       if (slot.ptyHosted) s.ptyHost = true
     }
     if (slot.binding) s.binding = slot.binding
+    if (slot.meta.bornVersion) s.bornVersion = slot.meta.bornVersion
     if (slot.title) s.title = slot.title
     if (slot.error) s.error = slot.error
     if (slot.status === 'unconfirmed' && slot.whyUnconfirmed) s.whyUnconfirmed = slot.whyUnconfirmed
@@ -2029,9 +2030,11 @@ class DaemonImpl implements Daemon {
     slot.error = undefined
     slot.memoryMB = undefined
     // A launch that happens means the slot is meant to run (whoever asked: a client, the door, the boot).
-    if (meta.endedAt || meta.want !== 'run') {
+    const born = birthVersion()
+    if (meta.endedAt || meta.want !== 'run' || meta.bornVersion !== born) {
       delete meta.endedAt
       meta.want = 'run'
+      if (born === undefined) delete meta.bornVersion; else meta.bornVersion = born
       this.saveMeta(meta)
     }
     slot.spawnedAt = new Date().toISOString()

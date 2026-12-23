@@ -9,7 +9,7 @@ import { after, test } from 'node:test'
 import { cliScript } from '../../src/core/tab-env.ts'
 import { removeOldVersions } from '../../src/update/cleanup.ts'
 import { versionDir, writeCurrent } from '../../src/update/layout.ts'
-import { stableCliScript } from '../../src/update/shim.ts'
+import { installedCodeVersion, stableCliScript } from '../../src/update/shim.ts'
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 10 }) })
@@ -66,6 +66,8 @@ test('an outdated stand-in is rewritten', async () => {
 test('outside a versioned install the script itself is the path', async () => {
   const root = await install(['0.1.0'], '0.1.0')
   const loose = join(root, 'elsewhere', 'bin', 'tether.mjs')
+  assert.equal(installedCodeVersion(cliOf(root, '0.1.0')), '0.1.0')
+  assert.equal(installedCodeVersion(loose), undefined)
   assert.equal(stableCliScript(loose), loose)
   const bare = mkdtempSync(join(tmpdir(), 'tether-shim-bare-'))
   roots.push(bare)

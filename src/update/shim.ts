@@ -4,7 +4,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { currentPath } from './layout.ts'
 
-const VERSIONED_CLI = /^(.+)[\\/]versions[\\/]\d+\.\d+\.\d+[\\/]resources[\\/]app\.asar\.unpacked[\\/]bin[\\/]tether\.mjs$/
+const VERSIONED_CLI = /^(.+)[\\/]versions[\\/](\d+\.\d+\.\d+)[\\/]resources[\\/]app\.asar\.unpacked[\\/]bin[\\/]tether\.mjs$/
+
+/** The version of a versioned install that `script` (its bin/tether.mjs) belongs to; undefined anywhere else. */
+export function installedCodeVersion(script: string): string | undefined {
+  return VERSIONED_CLI.exec(script)?.[2]
+}
 
 const SHIM = `// Written by tether (src/update/shim.ts). Runs the CLI of the current version of this install.
 import { existsSync, readFileSync } from 'node:fs'

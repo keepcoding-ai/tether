@@ -13,7 +13,7 @@ import { ENV_SLOT } from '../agents/types.ts'
 import type { LaunchPlan } from '../agents/types.ts'
 import { join } from 'node:path'
 import { userDir } from './paths.ts'
-import { stableCliScript } from '../update/shim.ts'
+import { installedCodeVersion, stableCliScript } from '../update/shim.ts'
 
 export const ENV_TAB_URL = 'TETHER_TAB_URL'
 export const ENV_OPEN_CWD = 'TETHER_OPEN_CWD'
@@ -22,7 +22,14 @@ export const ENV_USER_DIR = 'TETHER_USER_DIR'
 
 /** bin/tether.mjs of the checkout this daemon runs from (its stable stand-in in a versioned install). Read on use: a CommonJS bundle has no import.meta.dirname (see src/doctor.ts). */
 export function cliScript(): string {
-  return stableCliScript(join(import.meta.dirname, '..', '..', 'bin', 'tether.mjs'))
+  return stableCliScript(ownScript())
+}
+
+const ownScript = (): string => join(import.meta.dirname, '..', '..', 'bin', 'tether.mjs')
+
+/** The installed version a pane launched now is born in (its hooks and PATH point into that folder); undefined outside a versioned install. */
+export function birthVersion(): string | undefined {
+  return installedCodeVersion(ownScript())
 }
 
 export function withTabEnv(plan: LaunchPlan, slot: { slotId: string; cwd: string }, env: NodeJS.ProcessEnv = process.env): LaunchPlan {

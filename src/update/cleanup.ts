@@ -1,11 +1,14 @@
 // Removes the version folders of a versioned install (layout.ts) that nothing needs any more, once the current version is
 // confirmed. Kept: current, previous, pending, the running one, one newer than current that did not fail (downloaded and
-// waiting to be applied) and one that a process runs from (tether-ptyd of an older version outlives updates). A folder first
+// waiting to be applied), one that a process runs from (tether-ptyd of an older version outlives updates) and one that a live
+// pane was born in (its hooks and PATH point there): that one goes in a later cleanup, after the pane ended. A live pane that
+// does not say where it was born keeps every folder. A folder first
 // leaves versions/ by a rename, which Windows refuses while it is held, so a version is never left half removed; what cannot
 // be removed stays for the next time. current.json is not touched: `bad` keeps marking a version whose folder is gone.
 import { execFile } from 'node:child_process'
 import { mkdir, readdir, rename } from 'node:fs/promises'
 import { join, sep } from 'node:path'
+import type { SlotState } from '../daemon/protocol.ts'
 import { errorCode } from '../exec/atomic-write-async.ts'
 import { readCurrent, trashDir, versionDir, versionsDir, type Current } from './layout.ts'
 import { compareVersions, isVersion } from './manifest.ts'
@@ -34,6 +37,8 @@ export interface CleanupOptions {
   /** The versions running now, as far as the caller knows. */
   running: readonly string[]
   commandLines?: () => Promise<string[]>
+  /** tetherd's `list`; when it rejects, nothing is removed. */
+  panes?: () => Promise<readonly Pick<SlotState, 'status' | 'pid' | 'bornVersion'>[]>
   log?: (message: string) => void
 }
 
@@ -50,11 +55,24 @@ async function names(folder: string): Promise<string[]> {
 }
 
 /** Takes the unneeded versions out of versions/; the caller holds the update lock. */
-async function setAside({ root, running, commandLines = processCommandLines, log = () => {} }: CleanupOptions): Promise<string[]> {
+async function setAside({ root, running, commandLines = processCommandLines, panes = async () => [], log = () => {} }: CleanupOptions): Promise<string[]> {
   const state = await readCurrent(root)
   if (!state || state.confirmed !== state.current) return []
-  const old = (await names(versionsDir(root))).filter(v => isVersion(v) && !needed(v, state, running))
+  let old = (await names(versionsDir(root))).filter(v => isVersion(v) && !needed(v, state, running))
   if (old.length === 0) return []
+  try {
+    const live = (await panes()).filter(p => p.pid !== undefined || p.status === 'running' || p.status === 'starting')
+    if (live.some(p => p.bornVersion === undefined)) {
+      log('atualizações: há um painel vivo sem versão de origem registrada, nenhuma foi removida')
+      return []
+    }
+    const born = new Set(live.map(p => p.bornVersion))
+    for (const version of old.filter(v => born.has(v))) log(`atualizações: a ${version} fica: há um painel vivo que nasceu nela`)
+    old = old.filter(v => !born.has(v))
+  } catch (e) {
+    log(`atualizações: não sei quais painéis estão vivos, nenhuma versão foi removida: ${(e as Error).message}`)
+    return []
+  }
   let lines: string[]
   try { lines = (await commandLines()).map(norm) } catch (e) {
     log(`atualizações: não sei quais versões estão em uso, nenhuma foi removida: ${(e as Error).message}`)
