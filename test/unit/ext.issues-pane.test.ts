@@ -714,3 +714,37 @@ describe('the mark of an agent that is not live', () => {
     assert.equal(e.querySelectorAll('.aid-name')[0]!.textContent, 'ana')
   })
 })
+
+describe('the room of the signs and the state word (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const card = ':is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti'
+  const has = (line: string): void => assert.ok(css.includes(line), line)
+
+  test('a waiting card keeps the room by the number of signs on its title only; its other lines take the whole row', () => {
+    has(`.is-it[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 6px); }`)
+    has(`.is-it.has-blk[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
+    has('margin: 2px 0 10px 4px; padding: 4px 0 10px 12px;')
+    has('gap: 4px 6px; padding: 5px 0 10px 4px; }')
+    has('.is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }')
+  })
+
+  test('the state word is at the right of the title at every width; only a section under 260px puts it below', () => {
+    has('.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto;')
+    has('.is-it[data-w] > .is-w { grid-area: 1 / 2; }')
+    has('@container sec (max-width: 259px) { .is-it[data-w] > .is-w { grid-area: auto / 1; justify-self: start; } }')
+    const narrow = css.slice(css.indexOf('@container pane (max-width: 470px) {\n  .is-t '))
+    assert.doesNotMatch(narrow.slice(0, narrow.indexOf('\n}')), /\.is-w\b/)
+  })
+
+  test('the row with a word is marked, in the full and in the light form', async () => {
+    for (const extra of [0, 1]) {
+      const scene = new Scene(extra ? 'M\n  a\n  b\n  c\n  d' : 'a')
+      if (extra) for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+      scene.act((d, s) => addDeliverables(d, [{ text: 'Paleta' }], s))
+      const r = await setup(scene, { opened: [] })
+      const row = r.pane.element as unknown as FNode
+      const word = row.querySelector('.is-w')!
+      assert.equal(word.parent!.dataset.w, '')
+    }
+  })
+})

@@ -672,6 +672,7 @@ export class Sections implements SectionsPort {
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk
+    delete el.dataset.w
     el.dataset.form = light ? 'light' : 'full'
     el.dataset.st = view.kind === 'question' ? (view.taken ? 'taken' : view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
     el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
@@ -717,6 +718,7 @@ export class Sections implements SectionsPort {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
           if (view.word) {
+            el.dataset.w = ''
             const w = make('span', 'is-w', view.word)
             // Still to come (not delivered or approved): the word says so on hover, as in the drawing.
             if (view.state !== 'approved' && view.state !== 'delivered') w.title = `${view.word}: ainda vai ser entregue`

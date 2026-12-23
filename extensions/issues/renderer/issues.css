@@ -189,7 +189,14 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it[data-st="taken"] > .is-an { display: block; max-width: 70ch; font-weight: 400; line-height: 1.5; white-space: pre-line; }
 .is-it[data-st="taken"] > .is-an.is-cl:not(.all) { display: -webkit-box; }
 .is-it[data-st="taken"] > .is-an::before { content: none; }
-.is-w { position: absolute; right: calc(var(--is-sw, 58px) + 8px); top: 4px; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
+/* A row with a state word (`data-w`, sections.ts): the word stays at the right of the first line, before the signs, and the title wraps
+   beside it; only a section under 260px puts it below. */
+.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto; column-gap: 8px; align-items: baseline; }
+.is-it[data-w] > :not(.is-ia) { grid-column: 1 / -1; }
+.is-it[data-w] > .is-ti { grid-area: 1 / 1; }
+.is-w { font-size: 12px; white-space: nowrap; color: var(--fg-dim); }
+.is-it[data-w] > .is-w { grid-area: 1 / 2; }
+@container sec (max-width: 259px) { .is-it[data-w] > .is-w { grid-area: auto / 1; justify-self: start; } }
 .is-it[data-st="doing"] > .is-w { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
 .is-it[data-st="blocked"] > .is-w { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
 /* The signs of an item, always there: the block's, what the person pinned, to discuss it (with the caret) and its link. The app's are masks. */
@@ -211,8 +218,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* The full form's cards: a question that waits has the bar of the attention colour at its left; a delivery that waits has no mark and no bar. */
-.is-it[data-form="full"][data-k="question"]:is([data-st="open"], [data-st="taken"]) { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px calc(var(--is-sw, 58px) + 6px) 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
-.is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; padding: 5px calc(var(--is-sw, 58px) + 6px) 10px 4px; }
+.is-it[data-form="full"][data-k="question"]:is([data-st="open"], [data-st="taken"]) { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px 0 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
+.is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; padding: 5px 0 10px 4px; }
+/* A waiting card keeps the room of the signs on its title only (`--is-sw`, and 22 more for the block sign); the rest takes the whole row. */
+.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti { padding-right: calc(var(--is-sw, 58px) + 6px); }
+.is-it.has-blk[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti { padding-right: calc(var(--is-sw, 58px) + 28px); }
 .is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > :not(.is-ac, .is-ia) { grid-column: 1 / -1; }
 .is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] { border-top: 1px dashed var(--border); border-radius: 0; padding-top: 9px; }
 .is-it[data-form="full"][data-st="returned"] { padding-left: 26px; }
@@ -229,7 +239,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-sb { --is-sw: 0px; }
   .is-sb .is-ia { display: none; }
   .is-pane .is-it.has-blk, .pa-r.has-blk { padding-right: 6px; }
-  .is-it.has-blk > .is-w { right: 8px; }
+  .is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }
 }
 @container sec (max-width: 259px) { .pa-st { display: none; } }
 .is-fl { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
@@ -399,8 +409,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-tight .aid-name { display: none; }
   .is-sh > .is-sum, .is-fh > .is-fh-n { max-width: 62%; }
   .is-sv { flex-direction: column; flex-wrap: nowrap; }
-  .is-w { position: static; display: block; max-width: none; }
-  .is-secs.light .is-w { display: inline; margin-left: 6px; }
 }
 
 .in-pad .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -428,8 +436,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
 /* An answer's field is as tall as its text, whatever it is. */
 .is-pane .is-in.is-grow { display: block; padding: 6px 9px; line-height: 1.45; resize: none; field-sizing: content; }
-/* The signs sit beside the title only: the field takes their room. */
-.is-it[data-k="question"] > .is-fd { margin-right: calc(-1 * var(--is-sw, 58px)); }
+/* The signs sit beside the title only: the light row's field takes their room (the card's row keeps none). */
+.is-it[data-form="light"][data-k="question"] > .is-fd { margin-right: calc(-1 * var(--is-sw, 58px)); }
 .is-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-in:read-only { opacity: .7; }
 .is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
@@ -536,7 +544,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-bs[aria-expanded="true"] { color: var(--accent); }
 .is-bs:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-pane .is-it.has-blk { padding-right: calc(var(--is-sw, 58px) + 28px); }
-.is-it.has-blk > .is-w { right: calc(var(--is-sw, 58px) + 30px); }
 .pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
 .is-blk { grid-column: 1 / -1; min-width: 0; margin: 4px 0 6px 2px; padding: 4px 8px 6px 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; cursor: text; }
 .pa-t > .is-blk { margin-left: calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); }
