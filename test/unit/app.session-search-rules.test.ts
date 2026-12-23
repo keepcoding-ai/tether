@@ -2,6 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { activationOf, endedLabel, moveSelection, namesLabel, panesByLabel, rowChips, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
+import type { Label } from '../../app/shared/label-rules.ts'
 
 const S: SearchTab[] = [
   { id: 'a1b2c3', title: 'budget-management' },
