@@ -322,6 +322,13 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(layoutOf(new Scene('A\n  x a\n! B').document()).sections[0]!.summary, '1 de 2 marcos feitos, 1 travado')
   })
 
+  test('the summary carries the same milestone count as the plan section', () => {
+    const doc = new Scene('A\n  x a\nB\n  ! c\nC\n  . d\nD\n  - e').document()
+    const bar = layoutOf(doc).sections.find((s) => s.key === 'plan')!.bar
+    assert.deepEqual(bar, { done: 1, doing: 0, blocked: 1, all: 3 })
+    assert.deepEqual(doc.summary.milestones, bar)
+  })
+
   test('yours: how many are left', () => {
     const scene = full(new Scene())
     scene.item({ add: { section: 'yours', text: 'a' } }, PERSON)

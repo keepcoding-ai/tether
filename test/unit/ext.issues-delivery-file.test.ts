@@ -159,7 +159,7 @@ describe('the delivery in the summary', () => {
     assert.deepEqual([r.summary.delivered, r.summary.delivery], [1, undefined])
   })
 
-  test('an index written before the field (shape 3) has its open issues read again once, its closed ones not', async () => {
+  test('an index written before the field (shape 3) has its issues, open and closed, read again once', async () => {
     const b = await bench()
     await b.give({ item: 'd1' })
     const closed = (await ops.createIssue(b.ctx, ANA, { title: 'Outra' })).summary.id
@@ -179,6 +179,6 @@ describe('the delivery in the summary', () => {
       await store.dispose()
       return reads.filter((p) => p.endsWith('items.json')).length
     }
-    assert.deepEqual([await boot(), await boot()], [1, 0])
+    assert.deepEqual([await boot(), await boot()], [2, 0])
   })
 })

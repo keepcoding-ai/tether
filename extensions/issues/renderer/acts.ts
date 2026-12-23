@@ -107,8 +107,8 @@ export interface ActsHost {
   editVision?(topic: string): void
 }
 
-/** Words that go to the conversation written and not sent, and the button that asked for them (where the menu of a channel hangs). */
-export interface TalkDraft { draft: string; at: HTMLElement }
+/** The button that asked to discuss (where the menu of a channel hangs) and the words, if any, that go to the conversation written and not sent. */
+export interface TalkDraft { draft?: string; at: HTMLElement }
 
 type Kind = 'a' | 'r' | 'e' | 'n'
 /** A chip is selected only while the field's text (trimmed) is its value. */
@@ -938,7 +938,7 @@ export class Acts implements RowActs {
     const doc = this.host.doc()
     const quote = doc && quoteOf(doc, item)
     if (doc && !quote) this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`)
-    return quote && ask ? { ...quote, draft: ask.draft } : quote
+    return quote && ask?.draft !== undefined ? { ...quote, draft: ask.draft } : quote
   }
 
   private refused(channel: string, next: string): void {

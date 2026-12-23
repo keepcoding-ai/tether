@@ -80,7 +80,7 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
   /** Once this version is confirmed, the old ones go (cleanup.ts). False: an update holds the lock, ask again. */
   const cleanUp = async (root: string, version: string): Promise<boolean> => {
     try {
-      return await removeOldVersions({ root, running: [version], log, ...(deps.commandLines ? { commandLines: deps.commandLines } : {}) }) !== undefined
+      return await removeOldVersions({ root, running: [version], panes: deps.slots, log, ...(deps.commandLines ? { commandLines: deps.commandLines } : {}) }) !== undefined
     } catch (e) {
       log(`atualizações: não consegui remover versões antigas: ${(e as Error).message}`)
       return true

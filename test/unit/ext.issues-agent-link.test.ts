@@ -86,6 +86,58 @@ describe('linkAgent', () => {
   })
 })
 
+describe('peek and menu, only where the caller gives them', () => {
+  const full = (): { deps: AgentLinkDeps; log: string[] } => {
+    const { deps, focused } = rig()
+    const log = focused
+    return { log, deps: { ...deps, peek: (s) => { log.push(`peek ${s}`) }, menu: (s, n, x, y) => { log.push(`menu ${s} ${n} ${x} ${y}`) } } }
+  }
+  const box = (deps: AgentLinkDeps, slot: string, tagName?: string): FNode => {
+    const b = new FNode('span')
+    if (tagName) Object.assign(b, { tagName })
+    linkAgent(b as unknown as HTMLElement, slot, 'Ana', deps)
+    return b
+  }
+
+  test('without them: no contextmenu listener, and Alt+click goes to the tab as before', () => {
+    const { deps, focused } = rig()
+    const b = box(deps, 'ana')
+    assert.equal(b.listening['contextmenu'], undefined)
+    press(b, 'click', { altKey: true })
+    const loose = box(deps, 'loose')
+    press(loose, 'click')
+    assert.deepEqual(focused, ['ana', 'loose'])
+  })
+  test('Alt+click peeks; an agent with no pane peeks on the plain click', () => {
+    const { deps, log } = full()
+    press(box(deps, 'ana'), 'click', { altKey: true })
+    press(box(deps, 'ana'), 'click')
+    press(box(deps, 'loose'), 'click')
+    assert.deepEqual(log, ['peek ana', 'ana', 'peek loose'])
+  })
+  test('right click opens the menu at the pointer, or under the badge for the menu key', () => {
+    const { deps, log } = full()
+    const b = box(deps, 'ana')
+    const at = press(b, 'contextmenu', { clientX: 7, clientY: 9 })
+    assert.equal(at.ev.defaultPrevented, true)
+    assert.equal(at.stopped, 1)
+    press(b, 'contextmenu', { clientX: 0, clientY: 0 })
+    assert.deepEqual(log, ['menu ana Ana 7 9', 'menu ana Ana 0 20'])
+  })
+  test('a real button keeps its own role and tab stop, and Enter and Space do not fire twice', () => {
+    const { deps, log } = full()
+    const b = box(deps, 'ana', 'BUTTON')
+    assert.equal(b.getAttribute('role'), null)
+    assert.equal(b.getAttribute('tabindex'), null)
+    for (const key of ['Enter', ' ']) {
+      const k = press(b, 'keydown', { key })
+      assert.equal(k.stopped, 1)
+      assert.equal(k.ev.defaultPrevented, false)
+    }
+    assert.deepEqual(log, [])
+  })
+})
+
 describe('waking', () => {
   test('a sleeping pane: the desk wakes once, and only then the tab comes forward', async () => {
     const order: string[] = []

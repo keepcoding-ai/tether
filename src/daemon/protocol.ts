@@ -88,6 +88,8 @@ export interface SlotState {
   /** The live process runs in the terminal-pane host (tether-ptyd), not inside tetherd. Absent on older daemons and for in-process panes. */
   ptyHost?: true
   binding?: Binding
+  /** SlotMeta.bornVersion, mirrored while set: the cleanup of old versions keeps it while the pane lives. */
+  bornVersion?: string
   /** Session title (binding.title) or undefined. */
   title?: string
   /** An agent adopted from the previous tetherd that did not get these MCP servers back (their names): restarting it does. Present only then. */
