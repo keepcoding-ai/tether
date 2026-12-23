@@ -86,6 +86,43 @@ describe('an issue is born', () => {
   })
 })
 
+describe('an items.json from before the passlist', () => {
+  const at = '2026-12-01T10:00:00.000Z'
+  const item = { at, by: 'a1', byName: 'ana', updated: at }
+  const long = `conferir ${'x'.repeat(900)}`
+  const old = {
+    version: 1, rev: 7, next: 5, updated: at, updatedBy: 'a1', updatedByName: 'ana', questions: [], plan: [], yours: [],
+    deliverables: [
+      { id: 'd1', text: 'Relatório: o PDF do mês: final', why: 'v1', how: `- abre\r\n\r\n* tem capa\n1. tem índice\n2) ${long}\n- `, state: 'approved', round: 2, deliveredAt: at, decidedAt: at, decidedBy: 'user', ...item },
+      { id: 'd2', text: `${'n'.repeat(81)}: longo demais para nome`, how: '10 páginas ou mais', state: 'returned', round: 1, note: 'falta', ...item },
+      { id: 'd3', text: 'Sem como: ', state: 'planned', round: 1, ...item },
+      { id: 'd4', text: 'http://x sem separador', state: 'parked', round: 1, ...item },
+    ],
+  }
+
+  test('is read with every check, split names and the same states; it is written only when another act writes it', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const file = pathIn(home, id, 'items.json')
+    await fsIo.writeTextAtomic(file, JSON.stringify(old))
+    const { doc } = await s.get(id)
+    const [a, b, c, d] = doc.deliverables
+    assert.deepEqual([a!.text, a!.description, a!.why, 'how' in a!], ['Relatório', 'o PDF do mês: final', 'v1', false])
+    assert.deepEqual(a!.passlist, [{ id: 'c5', text: 'abre' }, { id: 'c6', text: 'tem capa' }, { id: 'c7', text: 'tem índice' }, { id: 'c8', text: long }])
+    assert.deepEqual([b!.text, b!.description, b!.passlist], [old.deliverables[1]!.text, undefined, [{ id: 'c9', text: '10 páginas ou mais' }]])
+    assert.deepEqual([c!.text, c!.passlist, d!.text, d!.passlist, doc.next, doc.rev], ['Sem como: ', [], 'http://x sem separador', [], 10, 7])
+    assert.deepEqual(doc.deliverables.map((x) => [x.state, x.round, x.note, x.decidedBy]), old.deliverables.map((x) => [x.state, x.round, x.note, x.decidedBy]))
+    assert.deepEqual((await s.get(id)).doc, doc, 'deterministic')
+    assert.equal(await fsIo.readText(file), JSON.stringify(old), 'reading writes nothing')
+
+    await askIn(s, id, 'segue?')
+    const written = JSON.parse(await fsIo.readText(file)) as { next: number; deliverables: object[] }
+    assert.deepEqual([written.next, written.deliverables], [11, doc.deliverables])
+    assert.deepEqual((await s.get(id)).doc.deliverables, doc.deliverables, 'idempotent')
+  })
+})
+
 describe('an act', () => {
   test('is one write of items.json and nothing else of the issues, whatever their number', async () => {
     const { s, calls, events } = open(await newHome())

@@ -2,7 +2,7 @@
 // delivery, the rework it puts in the plan, and the verb `item` over every section.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addDeliverables, applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, applyItem, approve, askQuestion, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline, formatOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { IssueError, LIMITS } from '../../extensions/issues/rules.ts'
@@ -13,6 +13,9 @@ const BIA = { by: 'b1', byName: 'bia', at: '2026-12-12T10:30:00.000Z' }
 const GUGA = { by: 'user', byName: 'Guga', at: '2026-12-12T11:00:00.000Z' }
 const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
 const empty = emptyItems(ANA)
+/** Every check of the deliverable `id` passed, one call each. */
+const passAll = (doc: ItemsDoc, id: string): ItemsDoc => doc.deliverables.find((d) => d.id === id)!.passlist.reduce((now, c) => passCheck(now, { check: c.id }, ANA).doc, doc)
+const give = (doc: ItemsDoc, id: string, stamp = ANA) => deliver(passAll(doc, id), { item: id }, stamp)
 
 describe('questions', () => {
   test('asked with detail, suggestion and options; resolved with the answer; reopened without it', () => {
@@ -56,25 +59,50 @@ describe('questions', () => {
 describe('deliver, approve, return', () => {
   const base = ((): ItemsDoc => {
     const doc = applyOutline(empty, { outline: 'M\n  x a\n  x b\nN' }, ANA).doc
-    return addDeliverables(doc, [{ text: 'PDF', milestone: 'p1' }, { text: 'Deck' }], ANA).doc // d5 under M, d6 loose
+    return addDeliverables(doc, [{ text: 'PDF', milestone: 'p1', passlist: ['abra'] }, { text: 'Deck', passlist: ['role'] }], ANA).doc // d5 (c6) under M, d7 (c8) loose
   })()
-  const delivered = deliver(base, { item: 'd5', how: 'abra' }, ANA).doc
+  const delivered = give(base, 'd5').doc
 
-  test('planned is delivered, or something new is born delivered; the person does not deliver', () => {
+  test('a planned one that passed is delivered; the line says its name and how many checks; the person does not deliver', () => {
     const d = delivered.deliverables[0]!
-    assert.deepEqual([d.state, d.round, d.how, d.deliveredAt, d.deliveredByName], ['delivered', 1, 'abra', ANA.at, 'ana'])
-    const fresh = deliver(base, { text: 'Novo', how: 'rode', milestone: 'p4' }, BIA).doc.deliverables[2]!
-    assert.deepEqual([fresh.id, fresh.state, fresh.round, fresh.milestone], ['d7', 'delivered', 1, 'p4'])
-    assert.throws(() => deliver(base, { item: 'd5' }, GUGA), code('agent-only'))
-    assert.throws(() => deliver(base, { item: 'd5', text: 'x' }, ANA), code('bad-arg'))
-    assert.throws(() => deliver(base, {}, ANA), code('bad-arg'))
-    assert.throws(() => deliver(base, { text: 'x' }, ANA), code('bad-arg', /how/))
-    assert.throws(() => deliver(base, { text: 'x', how: 'y', milestone: 'p9' }, ANA), code('no-item', /p9/))
+    assert.deepEqual([d.state, d.round, d.deliveredAt, d.deliveredByName], ['delivered', 1, ANA.at, 'ana'])
+    assert.equal(give(base, 'd5').entries[0]!.text, 'entregou "PDF". Passou em 1 verificação')
+    assert.throws(() => deliver(passAll(base, 'd5'), { item: 'd5' }, GUGA), code('agent-only'))
+    assert.throws(() => deliver(passAll(base, 'd5'), { item: 'd5', milestone: 'p99' }, ANA), code('no-item', /p99/))
+  })
+
+  test('delivery is refused with no passlist, or with checks to pass, naming each one', () => {
+    const bare = addDeliverables(empty, [{ text: 'Nada' }], ANA).doc
+    assert.throws(() => deliver(bare, { item: 'd1' }, ANA), code('bad-state', /d1 "Nada" não tem passlist.*section: "passlist", under: "d1".*`pass`/))
+    const two = addDeliverables(empty, [{ text: 'PDF', passlist: ['abre', 'tem capa', 'tem índice'] }], ANA).doc
+    assert.throws(() => deliver(passCheck(two, { check: 'c3' }, ANA).doc, { item: 'd1' }, ANA), code('bad-state', /2 verificações por passar: c2 "abre"; c4 "tem índice"/))
+  })
+
+  test('checks pass one by one, by an agent, while the piece is planned or returned; passed: false takes the mark off', () => {
+    const doc = addDeliverables(empty, [{ text: 'PDF', passlist: ['abre', 'tem capa'] }], ANA).doc
+    const one = passCheck(doc, { check: 'c2' }, BIA)
+    ItemsDoc.parse(one.doc)
+    assert.deepEqual(one.doc.deliverables[0]!.passlist, [{ id: 'c2', text: 'abre', passed: { at: BIA.at, by: 'b1', byName: 'bia' } }, { id: 'c3', text: 'tem capa' }])
+    assert.deepEqual(one.entries.map((e) => [e.act, e.item, e.text]), [['pass', 'd1', 'passou c2 "abre" em "PDF"']])
+    assert.equal(passCheck(one.doc, { check: 'c2' }, ANA).doc, one.doc, 'already so')
+    assert.deepEqual(passCheck(one.doc, { check: 'c2', passed: false }, ANA).doc.deliverables[0]!.passlist, doc.deliverables[0]!.passlist)
+    assert.throws(() => passCheck(doc, { check: 'c2' }, GUGA), code('agent-only'))
+    assert.throws(() => passCheck(doc, { check: 'c9' }, ANA), code('no-item', /c9/))
+    const sent = give(doc, 'd1').doc
+    assert.throws(() => passCheck(sent, { check: 'c2', passed: false }, ANA), code('bad-state', /espera aval/))
+    assert.throws(() => passCheck(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc, { check: 'c2' }, ANA), code('bad-state', /deixada de lado/))
+  })
+
+  test('a returned one loses every mark and is passed again before a new delivery', () => {
+    const returned = returnDeliverable(delivered, { item: 'd5', note: 'x' }, GUGA, 'user').doc
+    assert.deepEqual(returned.deliverables[0]!.passlist, [{ id: 'c6', text: 'abra' }])
+    assert.throws(() => deliver(returned, { item: 'd5' }, ANA), code('bad-state', /c6 "abra"/))
+    assert.equal(give(returned, 'd5').entries[0]!.text, 'entregou "PDF", rodada 2. Passou em 1 verificação')
   })
 
   test('the wrong transition names the state, who put it there and the verb that fits', () => {
     assert.throws(() => deliver(delivered, { item: 'd5' }, BIA), code('bad-state', /d5 "PDF" espera aval, por ana.*`approve` ou `return`/))
-    assert.throws(() => approve(delivered, { items: ['d5', 'd6'] }, GUGA, 'user'), code('bad-state', /d6 "Deck" está por entregar.*`deliver`/))
+    assert.throws(() => approve(delivered, { items: ['d5', 'd7'] }, GUGA, 'user'), code('bad-state', /d7 "Deck" está por entregar.*`deliver`/))
     assert.throws(() => returnDeliverable(base, { item: 'd5' }, GUGA, 'user'), code('bad-state', /`deliver`/))
     const approved = approve(delivered, { items: ['d5'] }, GUGA, 'user').doc
     assert.throws(() => approve(approved, { items: ['d5'] }, GUGA, 'user'), code('bad-state', /aprovada, por Guga.*`return`/))
@@ -96,36 +124,36 @@ describe('deliver, approve, return', () => {
     ItemsDoc.parse(r.doc)
     assert.equal(r.doc.rev, delivered.rev + 1)
     assert.equal(formatOutline(r.doc.plan), 'M\n  x a\n  x b\n  > Refazer: PDF | falta a capa\nN')
-    assert.deepEqual([r.doc.plan[3]!.id, r.doc.plan[3]!.redo, r.doc.deliverables[0]!.state, r.doc.deliverables[0]!.note], ['p7', 'd5', 'returned', 'falta a capa'])
-    assert.deepEqual(r.changed.map((c) => [c.id, (c as { prev?: string }).prev]), [['p7', 'p3'], ['d5', undefined]])
+    assert.deepEqual([r.doc.plan[3]!.id, r.doc.plan[3]!.redo, r.doc.deliverables[0]!.state, r.doc.deliverables[0]!.note], ['p9', 'd5', 'returned', 'falta a capa'])
+    assert.deepEqual(r.changed.map((c) => [c.id, (c as { prev?: string }).prev]), [['p9', 'p3'], ['d5', undefined]])
     assert.equal(r.entries.length, 1)
   })
 
   test('an agent must say why; the person need not; without a milestone it goes to the first level', () => {
     assert.throws(() => returnDeliverable(delivered, { item: 'd5' }, BIA, 'b1'), code('no-note', /d5/))
-    const r = returnDeliverable(deliver(base, { item: 'd6' }, ANA).doc, { item: 'd6' }, GUGA, 'user')
+    const r = returnDeliverable(give(base, 'd7').doc, { item: 'd7' }, GUGA, 'user')
     assert.deepEqual([r.doc.plan.at(-1)!.text, r.doc.plan.at(-1)!.parent, 'why' in r.doc.plan.at(-1)!], ['Refazer: Deck', undefined, false])
   })
 
   test('delivering again finishes the rework and raises the round; keeps what the person asked, and approving clears it', () => {
     const returned = returnDeliverable(delivered, { item: 'd5', note: 'x' }, GUGA, 'user').doc
-    const second = deliver(returned, { item: 'd5' }, BIA).doc
+    const second = give(returned, 'd5', BIA).doc
     ItemsDoc.parse(second)
     const d = second.deliverables[0]!
-    assert.deepEqual([d.state, d.round, d.how, d.deliveredByName, 'note' in d, 'decidedAt' in d], ['delivered', 2, 'abra', 'bia', true, false])
+    assert.deepEqual([d.state, d.round, d.deliveredByName, 'note' in d, 'decidedAt' in d], ['delivered', 2, 'bia', true, false])
     assert.deepEqual([d.note, d.decidedBy, d.decidedByName], ['x', 'user', 'Guga'])
     const ok = approve(second, { items: ['d5'] }, GUGA, 'user').doc.deliverables[0]!
     assert.deepEqual(['note' in ok, ok.decidedByName], [false, 'Guga'])
     assert.equal(second.plan[3]!.state, 'done')
     assert.equal(derivePlan(second.plan).nodes[0]!.state, 'done')
-    const third = deliver(returnDeliverable(second, { item: 'd5' }, GUGA, 'user').doc, { item: 'd5' }, ANA).doc
+    const third = give(returnDeliverable(second, { item: 'd5' }, GUGA, 'user').doc, 'd5').doc
     assert.deepEqual([third.deliverables[0]!.round, third.plan.filter((i) => i.redo === 'd5').map((i) => i.state)], [3, ['done', 'done']])
   })
 
   test('a rework the agent broke into steps is finished by its steps, but for the parked ones', () => {
     let doc = returnDeliverable(delivered, { item: 'd5' }, GUGA, 'user').doc
-    doc = applyOutline(doc, { outline: '> capa\n- índice', under: 'p7' }, ANA).doc
-    doc = deliver(doc, { item: 'd5' }, ANA).doc
+    doc = applyOutline(doc, { outline: '> capa\n- índice', under: 'p9' }, ANA).doc
+    doc = give(doc, 'd5').doc
     assert.equal(formatOutline(doc.plan), 'M\n  x a\n  x b\n  Refazer: PDF\n    x capa\n    - índice\nN')
     assert.equal(derivePlan(doc.plan).nodes[3]!.state, 'done')
   })
@@ -134,7 +162,8 @@ describe('deliver, approve, return', () => {
     const approved = approve(delivered, { items: ['d5'] }, GUGA, 'user').doc
     assert.equal(returnDeliverable(approved, { item: 'd5' }, GUGA, 'user').doc.deliverables[0]!.state, 'returned')
     const lines = ['1', '  2', '    3', '      4', '        5', '          6', ...Array.from({ length: LIMITS.plan - 6 }, (_, i) => `i${i}`)]
-    const full = deliver(applyOutline(empty, { outline: lines.join('\n') }, ANA).doc, { text: 'x'.repeat(LIMITS.text), how: 'h', milestone: 'p6' }, ANA).doc
+    const listed = addDeliverables(applyOutline(empty, { outline: lines.join('\n') }, ANA).doc, [{ text: 'x'.repeat(LIMITS.text), passlist: ['h'], milestone: 'p6' }], ANA).doc
+    const full = give(listed, `d${LIMITS.plan + 1}`).doc
     const { plan } = returnDeliverable(full, { item: `d${LIMITS.plan + 1}` }, GUGA, 'user').doc
     assert.deepEqual([plan.length, plan.at(-1)!.parent, plan.at(-1)!.text.length], [LIMITS.plan + 1, undefined, LIMITS.text])
   })
@@ -158,7 +187,7 @@ describe('the verb item', () => {
     let d = applyOutline(empty, { outline: 'a' }, ANA).doc // p1
     d = askQuestion(d, { question: 'q?' }, ANA).doc // q2
     d = applyItem(d, { add: { section: 'yours', text: 'pagar', why: 'vence' } }, GUGA).doc // y3
-    return applyItem(d, { add: { section: 'deliverables', text: 'PDF', how: 'h', milestone: 'p1' } }, GUGA).doc // d4
+    return applyItem(d, { add: { section: 'deliverables', text: 'PDF', passlist: ['h'], milestone: 'p1' } }, ANA).doc // d4 (c5)
   })()
 
   test('anyone adds, edits and marks what is the person\'s', () => {
@@ -177,9 +206,9 @@ describe('the verb item', () => {
     refused({ ids: ['p1', 'y3'], state: 'done' }, /y3.*state.*done true/)
     refused({ ids: ['q2'], state: 'done' }, /q2.*`resolve`/)
     refused({ ids: ['p1'], done: true }, /p1.*state done/)
-    refused({ ids: ['p1'], how: 'x' }, /p1 \(plano\) não aceita how/)
+    refused({ ids: ['p1'], description: 'x' }, /p1 \(plano\) não aceita description/)
     refused({ ids: ['y3'], move: { under: '' } }, /y3.*move/)
-    refused({ add: { section: 'yours', text: 'x', how: 'y' } }, /add.*how/)
+    refused({ add: { section: 'yours', text: 'x', description: 'y' } }, /add.*description/)
     refused({ add: { section: 'yours', text: 'x' }, ids: ['y3'] }, /tire ids/)
     refused({ ids: ['y3'], remove: true, text: 'x' }, /tire text/)
     refused({ ids: ['y3'] }, /sem nada a mudar/)
@@ -187,29 +216,70 @@ describe('the verb item', () => {
     assert.throws(() => applyItem(doc, { ids: ['x3'], text: 'a' }, ANA), code('no-item', /"x3"/))
   })
 
-  test('how and milestone of a deliverable change and clear', () => {
-    const d = applyItem(doc, { ids: ['d4'], how: '', milestone: '' }, ANA).doc.deliverables[0]!
-    assert.deepEqual(['how' in d, 'milestone' in d], [false, false])
+  test('a deliverable has three parts, apart: name, description and passlist', () => {
+    const made = applyItem(empty, { add: { section: 'deliverables', text: 'PDF', description: 'o relatório\nem duas páginas', passlist: ['abre', ' tem\ncapa '] } }, ANA).doc
+    ItemsDoc.parse(made)
+    const d = made.deliverables[0]!
+    assert.deepEqual([d.text, d.description, d.passlist, 'why' in d, made.next], ['PDF', 'o relatório\nem duas páginas', [{ id: 'c2', text: 'abre' }, { id: 'c3', text: 'tem capa' }], false, 4])
+    assert.deepEqual(addDeliverables(empty, [{ text: 'PDF' }], ANA).doc.deliverables[0]!.passlist, [])
+  })
+
+  test('a check is added, changed and removed without touching the others; a new text loses the mark', () => {
+    let d = addDeliverables(empty, [{ text: 'PDF', passlist: ['abre', 'tem capa'] }], ANA).doc
+    d = passAll(d, 'd1')
+    const marked = d.deliverables[0]!.passlist
+    const added = applyItem(d, { add: { section: 'passlist', under: 'd1', text: 'tem índice' } }, BIA)
+    assert.deepEqual(added.doc.deliverables[0]!.passlist, [...marked, { id: 'c4', text: 'tem índice' }])
+    assert.deepEqual([added.entries[0]!.item, added.changed.map((c) => c.id)], ['d1', ['d1']])
+    const changed = applyItem(added.doc, { ids: ['c3'], text: 'tem capa azul' }, ANA).doc
+    ItemsDoc.parse(changed)
+    assert.deepEqual(changed.deliverables[0]!.passlist, [marked[0], { id: 'c3', text: 'tem capa azul' }, { id: 'c4', text: 'tem índice' }])
+    assert.equal(applyItem(d, { ids: ['c3'], text: 'tem capa' }, ANA).doc, d, 'the same text keeps the mark')
+    assert.deepEqual(applyItem(changed, { ids: ['c2', 'c4'], remove: true }, ANA).doc.deliverables[0]!.passlist, [{ id: 'c3', text: 'tem capa azul' }])
+    assert.equal(applyItem(changed, { ids: ['d1'], description: 'nova' }, ANA).doc.deliverables[0]!.description, 'nova')
+  })
+
+  test('the passlist is the agent\'s, changes only while the piece is to be delivered or set aside, and has a limit', () => {
+    const d = addDeliverables(empty, [{ text: 'PDF', passlist: ['abre'] }], ANA).doc
+    const add: ItemArgs = { add: { section: 'passlist', under: 'd1', text: 'x' } }
+    const all = [add, { ids: ['c2'], text: 'y' }, { ids: ['c2'], remove: true as const }]
+    for (const args of all) assert.throws(() => applyItem(d, args, GUGA), code('agent-only'))
+    assert.throws(() => applyItem(empty, { add: { section: 'deliverables', text: 'x', passlist: ['y'] } }, GUGA), code('agent-only'))
+    const sent = give(d, 'd1').doc
+    for (const doc of [sent, approve(sent, { items: ['d1'] }, GUGA, 'user').doc]) for (const args of all) assert.throws(() => applyItem(doc, args, ANA), code('bad-state', /passlist só muda/))
+    for (const doc of [returnDeliverable(sent, { item: 'd1' }, GUGA, 'user').doc, applyItem(d, { ids: ['d1'], state: 'parked' }, ANA).doc]) assert.equal(applyItem(doc, add, ANA).doc.deliverables[0]!.passlist.length, 2)
+    const lots = (n: number) => Array.from({ length: n }, (_, i) => `v${i}`)
+    assert.throws(() => addDeliverables(empty, [{ text: 'x', passlist: lots(LIMITS.checks + 1) }], ANA), code('too-many', /21.*20/))
+    assert.throws(() => applyItem(addDeliverables(empty, [{ text: 'x', passlist: lots(LIMITS.checks) }], ANA).doc, add, ANA), code('too-many'))
+    assert.throws(() => addDeliverables(empty, [{ text: 'x', passlist: ['y'.repeat(LIMITS.text + 1)] }], ANA), code('long-text'))
+    assert.throws(() => applyItem(d, { ids: ['c2', 'd1'], remove: true }, ANA), code('bad-arg', /c2/))
+    assert.throws(() => applyItem(d, { ids: ['c2'], state: 'parked' }, ANA), code('bad-arg', /state/))
+    assert.throws(() => applyItem(d, { add: { section: 'passlist', text: 'x' } }, ANA), code('bad-arg', /under/))
+  })
+
+  test('the milestone of a deliverable changes and clears', () => {
+    const d = applyItem(doc, { ids: ['d4'], milestone: '' }, ANA).doc.deliverables[0]!
+    assert.equal('milestone' in d, false)
     assert.throws(() => applyItem(doc, { ids: ['d4'], milestone: 'd4' }, ANA), code('no-item'))
   })
 
   test('what was resolved or approved stays; the rest goes, in one act', () => {
     const r = applyItem(doc, { ids: ['p1', 'q2', 'y3', 'd4'], remove: true }, ANA)
     ItemsDoc.parse(r.doc)
-    assert.deepEqual([[...r.removed].sort(), r.changed, r.doc.next], [['d4', 'p1', 'q2', 'y3'], [], 5])
+    assert.deepEqual([[...r.removed].sort(), r.changed, r.doc.next], [['d4', 'p1', 'q2', 'y3'], [], 6])
     assert.throws(() => applyItem(resolveQuestion(doc, { item: 'q2' }, GUGA).doc, { ids: ['y3', 'q2'], remove: true }, ANA), code('settled', /q2/))
-    const approved = approve(deliver(doc, { item: 'd4' }, ANA).doc, { items: ['d4'] }, GUGA, 'user').doc
+    const approved = approve(give(doc, 'd4').doc, { items: ['d4'] }, GUGA, 'user').doc
     assert.throws(() => applyItem(approved, { ids: ['d4'], remove: true }, ANA), code('settled', /d4.*`return`/))
   })
 
   test('the rework of a removed deliverable stays as an ordinary item', () => {
-    const returned = returnDeliverable(deliver(doc, { item: 'd4' }, ANA).doc, { item: 'd4' }, GUGA, 'user').doc
+    const returned = returnDeliverable(give(doc, 'd4').doc, { item: 'd4' }, GUGA, 'user').doc
     const r = applyItem(returned, { ids: ['d4'], remove: true }, ANA)
-    assert.deepEqual([r.changed.map((c) => c.id), r.doc.plan.some((i) => i.redo)], [['p5'], false])
+    assert.deepEqual([r.changed.map((c) => c.id), r.doc.plan.some((i) => i.redo)], [['p6'], false])
   })
 
   test('each list other than the plan has its limit', () => {
     const full = addDeliverables(empty, Array.from({ length: LIMITS.list }, (_, i) => ({ text: `d${i}` })), ANA).doc
-    assert.throws(() => deliver(full, { text: 'x', how: 'y' }, ANA), code('too-many', /500/))
+    assert.throws(() => applyItem(full, { add: { section: 'deliverables', text: 'x' } }, ANA), code('too-many', /500/))
   })
 })
