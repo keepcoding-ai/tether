@@ -13,6 +13,7 @@ import type { ExtSettingChange } from '../shared/api.ts'
 import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
+import type { UpdateView } from '../shared/update-notice.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
 import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
@@ -142,6 +143,10 @@ const api: TetherApi = {
   toastReport: line => ipcRenderer.send('toast:result', line),
   setActiveDesk: desk => ipcRenderer.send('desk:active', desk),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
+  updateGet: () => ipcRenderer.invoke('update:get'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateClaim: key => ipcRenderer.invoke('update:claim', key),
+  onUpdate: listener => on<UpdateView>('tether:update', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),
   onSettingsWriteFailed: listener => on<string>('tether:settings-write-failed', listener),

@@ -71,7 +71,8 @@ export function toastFor(batch: readonly PendingToast[]): { title: string; body:
 /** How many recent notices the bell keeps. */
 export const ATTENTION_HISTORY_MAX = 20
 
-export interface AttentionEntry { slotId: string; label: string; kind: 'done' | 'waiting'; at: number; seen: boolean }
+/** `update`: a notice of the tether about itself (app/main/update-notice.ts); its `slotId` is no slot, "update:<key>". */
+export interface AttentionEntry { slotId: string; label: string; kind: 'done' | 'waiting' | 'update'; at: number; seen: boolean }
 export interface AttentionState { items: AttentionEntry[]; unseen: number; mutedUntil?: number }
 
 /**
@@ -85,6 +86,10 @@ export class AttentionHistory {
 
   add(t: PendingToast, at: number): void {
     this.items = [{ slotId: t.slotId, label: t.label, kind: t.kind, at, seen: false }, ...this.items.filter(e => e.slotId !== t.slotId)].slice(0, this.max)
+  }
+
+  addUpdate(id: string, label: string, at: number): void {
+    this.items = [{ slotId: id, label, kind: 'update' as const, at, seen: false }, ...this.items.filter(e => e.slotId !== id)].slice(0, this.max)
   }
 
   /** Marks the notices as looked at: one slot's (its pane was visited) or, without a slot, all of them (the menu opened). Answers whether anything changed. */
