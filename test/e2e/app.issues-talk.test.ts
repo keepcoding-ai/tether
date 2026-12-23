@@ -750,6 +750,9 @@ describe('the box at the foot of the agent\'s tab', { timeout: 240_000 }, () => 
     const narrow = await width()
     assert.ok(narrow >= 300 && narrow <= 340, `kai's pane is ${narrow}px wide`)
     await box().waitFor({ state: 'visible' })
+    // The divider took the keyboard (a terminal's too): a click brings it back, and the captures have the focus border.
+    await field().click()
+    await keyboardIn('field')
     await w.page.mouse.move(5, 5)
     const fits = await box().evaluate((e: any) => {
       const b = e.querySelector('.is-ask-box').getBoundingClientRect()

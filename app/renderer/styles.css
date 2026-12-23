@@ -606,6 +606,14 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad-desk { flex: 0 100000 auto; min-width: 0; margin-left: -6px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pad-desk::before { content: "·"; margin: 0 6px; }
 .pad-head:has(> .action-bar.ab-tight) > .pad-context { display: none; }
+/* A panel pad's agent (pad-identity.ts): the whole identity as one button, in the context's place and give-way order; inside
+   it the view's context shrinks before the name, and the height leaves room for the engine's seal under the mark. */
+.pad-agent { display: flex; align-items: center; height: 24px; }
+.pad-agent::before { flex: none; }
+.pad-agent-context { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.pad-who { flex: 0 1 auto; display: flex; align-items: center; min-width: 0; height: 24px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.pad-who:hover { background: var(--bg-hover); color: var(--fg); }
+.pad-who:focus-visible { outline-offset: -2px; }
 .pad-head .sp { flex: 1; }
 .pad-head .ib { width: 24px; height: 24px; }
 .pad-head .ib .ph { width: 15px; height: 15px; }

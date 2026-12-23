@@ -210,7 +210,7 @@ export function mount(o: Partial<PlanViewOptions> & { heights?: (key: string) =>
   const view = new PlanAccordion({
     root: root as never, scroller: page as never,
     linkify: (text) => { painted.push(text); const e = new El('span'); e.append(text); return e as never },
-    strips: new ItemStrips({ root: root as never, visible: () => true, template: () => [], rows: () => [], discuss: (id) => talked.push(id), other: () => {}, copy: (id) => copied.push(id) }), onMenu: (id, at) => menus.push({ id, ...at }), ...options,
+    strips: new ItemStrips({ root: root as never, visible: () => true, template: () => [], rows: () => [], discuss: (id) => talked.push(id), other: () => {}, copy: async (id) => { copied.push(id); return true } }), onMenu: (id, at) => menus.push({ id, ...at }), ...options,
   })
   const row = (key: string): El => {
     const e = root.all().find((x) => x.dataset.key === key)

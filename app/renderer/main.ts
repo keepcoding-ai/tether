@@ -112,6 +112,7 @@ import { ProcRecipeRegistry } from './proc-recipes.ts'
 import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
+import { padAgent } from './pad-identity.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
 import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, padHolding, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
@@ -1004,6 +1005,15 @@ function setupDock(): void {
     activePanelId: () => focusablePanelId(),
     padsFollowFocus: () => ui.padsFollowFocus,
     panelName: id => findPanel(id)?.api.title ?? id,
+    panelAgent: id => {
+      const s = slots.get(id)
+      if (!s || s.kind === 'shell') return undefined
+      return padAgent({ kind: s.kind, name: findPanel(id)?.api.title ?? slotTitle(s), seed: id, emblem: emblemOfPanel(id) }, {
+        open: () => focusPane(id),
+        peek: from => peekPane(id, { ...HEADER_PEEK_OPTIONS, from }),
+        menu: (x, y, opener) => showContextMenu(x, y, identityRows(id, { at: () => ({ x, y }) }), opener),
+      })
+    },
     hint: id => commands.hint(id),
     onChange: () => scheduleSave(),
     onPadMenu: (id, x, y, opener, opts) => showPadMenu(id, x, y, opener, opts),
@@ -1012,6 +1022,8 @@ function setupDock(): void {
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })
   padRegistry.onDidChange(() => sidebars?.render())
+  // An emblem (or the library behind it) changes with no render: the panel pads' headers hear it here.
+  door.onMarksChange(id => sidebars?.repaintPanel(id))
   sidebars.render()
 }
 
@@ -3778,6 +3790,8 @@ function applyState(slot: SlotState): void {
     if (panel.title !== title) panel.api.setTitle(title)
     updateHint(slot)
   }
+  // Its panel pad's header: the name, or the shell that became an agent.
+  sidebars?.repaintPanel(slot.slotId)
   // Every queued pane's position may have moved.
   for (const id of slots.keys()) if (id !== slot.slotId && slots.get(id)?.status === 'queued') panels.get(id)?.render()
   renderSlot(slot.slotId)

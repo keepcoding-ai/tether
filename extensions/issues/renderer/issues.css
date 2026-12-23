@@ -745,8 +745,8 @@ dialog.is-nw.is-fo { width: 440px; }
 .is-ask-to .aid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-ask-box { position: relative; min-width: 0; padding: 3px 40px 3px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .is-ask-box:focus-within { border-color: var(--accent); }
-.is-ask-cite { display: flex; align-items: flex-start; margin: 6px 6px 2px; }
-.is-ask-cite > :first-child { min-width: 0; margin: 0; }
+.is-ask-cite { display: flex; align-items: flex-start; }
+.is-ask-cite > :first-child { min-width: 0; margin: 6px 6px 2px; }
 .is-ask-cite > .is-cit { flex: 1 1 auto; }
 .is-ask-x { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); }
 .is-ask-x:hover { background: var(--bg-hover); color: var(--fg); }
