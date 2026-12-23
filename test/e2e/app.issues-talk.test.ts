@@ -177,7 +177,7 @@ async function openWorld() {
 
     let page: Page, errors: string[]
     ;({ app, page, errors } = await launch(home, pipe))
-    await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function')
+    await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function', undefined, { timeout: 60_000 }) // a busy machine loads them late
     await waitUntil(() => door.delivery.routeOf(god) === 'inside', 20_000, 'the owner to open its stream')
     for (const id of [kai, god]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     await waitUntil(() => (api.desks.map()?.desks.length ?? 0) >= 1, 20_000, 'desk map')
@@ -731,16 +731,33 @@ describe('the box at the foot of the agent\'s tab', { timeout: 240_000 }, () => 
     await field().fill('Na guia estreita eu iria de ícones,\ncom o prefixo embaixo de cada um.')
     await w.page.mouse.move(5, 5)
     const shot = async (name: string): Promise<void> => { await sleep(300); await w.page.screenshot({ path: join(ASK_SHOTS!, `ask-${name}.png`) }) }
+    await w.until(async () => !(await w.page.evaluate(() => window.__tether.uiToast())), 15_000, 'no notice over the box')
     for (const scheme of ['dark', 'light'] as const) { await w.setTheme(scheme); await shot(`wide-${scheme}`) }
-    await w.setTheme('dark')
-    // The window that leaves the agent's pane about 320px wide; the app's own minimum may hold it wider.
+    // The window's minimum holds the panes wide: kai's is brought to about 320px by the divider beside it, as she would.
     const width = async (): Promise<number> => (await panel(w.kai).boundingBox())!.width
-    const around = (await w.page.evaluate(() => document.documentElement.clientWidth)) - (await width())
-    await w.app.evaluate(({ BrowserWindow }, ww) => { const win = BrowserWindow.getAllWindows()[0]; win?.unmaximize(); win?.setContentSize(ww, 900) }, Math.round(320 + around))
-    await w.until(async () => (await width()) < 360, 5_000, 'a narrow pane').catch(() => {})
-    console.log(`narrow capture: the pane is ${Math.round(await width())}px wide`)
+    const rect = (await panel(w.kai).boundingBox())!
+    const sash = await w.page.evaluate(({ left, right }) => [...document.querySelectorAll('.dv-sash')].flatMap((e: any) => {
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+      if (r.height <= 100 || !e.contains(document.elementFromPoint(x, y))) return [] // not a vertical divider in sight
+      return [{ x, y, grows: Math.abs(x - right) < Math.abs(x - left) ? 1 : -1, off: Math.min(Math.abs(x - left), Math.abs(x - right)) }]
+    }).sort((a, b) => a.off - b.off)[0], { left: rect.x, right: rect.x + rect.width })
+    assert.ok(sash && sash.off < 24, `a divider beside kai's pane: ${JSON.stringify(sash)}`)
+    await w.page.mouse.move(sash.x, sash.y)
+    await w.page.mouse.down()
+    await w.page.mouse.move(sash.x + sash.grows * (320 - rect.width), sash.y, { steps: 8 })
+    await w.page.mouse.up()
+    await w.until(async () => Math.abs((await width()) - 320) <= 20, 5_000, 'a pane about 320px wide').catch(() => {})
+    const narrow = await width()
+    assert.ok(narrow >= 300 && narrow <= 340, `kai's pane is ${narrow}px wide`)
     await box().waitFor({ state: 'visible' })
-    await shot('narrow-dark')
+    await w.page.mouse.move(5, 5)
+    const fits = await box().evaluate((e: any) => {
+      const b = e.querySelector('.is-ask-box').getBoundingClientRect()
+      const within = (s: string): boolean => { const r = e.querySelector(s).getBoundingClientRect(); return r.width > 0 && r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom }
+      return { overflows: e.scrollWidth > e.clientWidth, send: within('.is-ask-go'), x: within('.is-ask-x') }
+    })
+    assert.deepEqual(fits, { overflows: false, send: true, x: true }, 'the box fits the narrow pane')
+    for (const scheme of ['dark', 'light'] as const) { await w.setTheme(scheme); await shot(`narrow-${scheme}`) }
   })
 
   test('an agent with no tab still gets the pick box', async () => {
