@@ -20,6 +20,7 @@ import { DaemonClient, pingDaemon, type Hello } from './daemon/client.ts'
 import { pipePath, type SlotState } from './daemon/protocol.ts'
 import { slotTitle } from '../app/shared/agent-info.ts'
 import { procdPipePath } from './procd/protocol.ts'
+import { readUpdateState, updateStatePath, type UpdateState } from './update/state.ts'
 
 export type Level = 'OK' | 'AVISO' | 'ERRO'
 
@@ -277,6 +278,24 @@ export function checkTerminal(f: TerminalFacts): CheckResult {
   return { level: 'AVISO', name: 'terminal', detail: 'mintty sem winpty: claude e soul não terão console', hint: 'use o Windows Terminal, ou instale o winpty e lance com `winpty claude`' }
 }
 
+/** What the app's last check of the update channel recorded (src/update/state.ts); the doctor makes no request. */
+export function checkUpdates(state: UpdateState | undefined): CheckResult {
+  const name = 'atualizações'
+  if (!state) return { level: 'OK', name, detail: 'ok (o app ainda não checou)' }
+  if (state.disabled) return { level: 'OK', name, detail: `desligadas: ${state.disabled}` }
+  const e = state.lastError
+  if (e?.security) return { level: 'AVISO', name, detail: `falha de segurança na última checagem: ${e.message}`, hint: 'confira "update.url" nas configurações; o manifesto recusado não muda nada no app' }
+  if (e) return { level: 'OK', name, detail: `ok (a última checagem não alcançou o canal: ${e.message})` }
+  const { kind, version } = state.result
+  return { level: 'OK', name, detail: kind === 'none' || kind === 'unknown' ? 'ok' : `ok (versão ${version} disponível: rode de novo a linha de instalação)` }
+}
+
+async function probeUpdates(home: string): Promise<CheckResult> {
+  try { return checkUpdates(await readUpdateState(updateStatePath(home))) } catch (e) {
+    return { level: 'AVISO', name: 'atualizações', detail: `o estado não pôde ser lido: ${(e as Error).message}` }
+  }
+}
+
 export function formatReport(results: CheckResult[]): string {
   const lines: string[] = []
   for (const r of results) {
@@ -433,6 +452,7 @@ export async function runDoctor(): Promise<CheckResult[]> {
 
   const home = tetherHome()
   results.push(probeHome(home))
+  results.push(await probeUpdates(home))
 
   const pipe = pipePath(home, userInfo().username)
   const hello = await pingDaemon(pipe, home)

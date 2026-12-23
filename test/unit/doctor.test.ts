@@ -16,6 +16,7 @@ import {
   checkNode,
   checkSoul,
   checkTerminal,
+  checkUpdates,
   exitCodeFor,
   formatReport,
   isMintty,
@@ -216,5 +217,24 @@ describe('doctor: background processes', () => {
     const r = checkProcHost({ host: null, running: 0, versionProblem: 'o anfitrião rodando (pid 7) fala a versão 2 do protocolo; esta é a 1' })
     assert.equal(r.level, 'AVISO')
     assert.match(r.hint ?? '', /tether proc host stop/)
+  })
+})
+
+describe('doctor: atualizações', () => {
+  const state = { v: 1 as const, channel: 'stable', url: 'https://example.invalid/stable.json', current: '0.1.0', result: { kind: 'none' as const } }
+  test('never checked and up to date are OK; a newer version is named', () => {
+    assert.equal(checkUpdates(undefined).level, 'OK')
+    assert.deepEqual(checkUpdates(state), { level: 'OK', name: 'atualizações', detail: 'ok' })
+    assert.match(checkUpdates({ ...state, result: { kind: 'available', version: '0.2.0' } }).detail, /0\.2\.0 disponível/)
+  })
+  test('disabled says why', () => {
+    assert.equal(checkUpdates({ ...state, disabled: 'sem chave' }).detail, 'desligadas: sem chave')
+  })
+  test('a refused manifest is an AVISO; an unreachable channel is not', () => {
+    const at = '2026-12-23T10:00:00.000Z'
+    const refused = checkUpdates({ ...state, lastError: { code: 'signature', message: 'a assinatura não confere', at, security: true } })
+    assert.equal(refused.level, 'AVISO')
+    assert.match(refused.detail, /falha de segurança na última checagem: a assinatura/)
+    assert.equal(checkUpdates({ ...state, lastError: { code: 'network', message: 'sem rede', at } }).level, 'OK')
   })
 })

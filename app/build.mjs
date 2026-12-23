@@ -36,6 +36,8 @@ const out = join(here, 'dist')
 // A packaged app always starts main.cjs whatever the arguments: the browser process (extensions/browser/process-host.ts sets
 // TETHER_BROWSER_PIPE for it) turns into browser-child.cjs before anything of the app runs.
 const CHILD_SWITCH = "if (process.env.TETHER_BROWSER_PIPE) { require(require('node:path').join(__dirname, 'browser-child.cjs')); return; }"
+// The public key(s) of the signed update channel (src/update/manifest.ts). Unset: updates are off in this build.
+const updatePubkey = JSON.stringify(process.env.TETHER_UPDATE_PUBKEY ?? '')
 const common = { bundle: true, sourcemap: true, logLevel: 'warning', target: 'es2024' }
 // src/daemon/client.ts reads import.meta.url only as spawnDaemon's default mainPath (the app always passes one); CJS has none.
 const browser = { platform: 'browser', format: 'esm', loader: { '.svg': 'text', '.ttf': 'file' }, assetNames: '[name]' }
@@ -58,7 +60,7 @@ writeFileSync(join(out, 'palette.css'), paletteCss())
 copyIconAssets(root, out)
 await Promise.all([
   // TETHER_TEST_EXTENSIONS=1 (E2E only) builds in the probes of extensions/index.main.ts and index.renderer.ts; every other build drops them.
-  build({ ...common, ...node, external: [...node.external, 'koffi'], define: { __TETHER_TEST_EXTENSIONS__: String(process.env.TETHER_TEST_EXTENSIONS === '1') }, entryPoints: [join(here, 'main', 'main.ts')], outfile: join(out, 'main.cjs'), banner: { js: CHILD_SWITCH } }),
+  build({ ...common, ...node, external: [...node.external, 'koffi'], define: { __TETHER_TEST_EXTENSIONS__: String(process.env.TETHER_TEST_EXTENSIONS === '1'), __TETHER_UPDATE_PUBKEY__: updatePubkey }, entryPoints: [join(here, 'main', 'main.ts')], outfile: join(out, 'main.cjs'), banner: { js: CHILD_SWITCH } }),
   build({ ...common, ...node, entryPoints: [join(here, 'preload', 'preload.ts')], outfile: join(out, 'preload.cjs') }),
   build({ ...common, ...node, entryPoints: [join(here, 'preload', 'surface-shield.ts')], outfile: join(out, 'surface-shield.cjs') }),
   // The browser process (extensions/browser/process-child.ts): the browser extension's main side, away from the app's process.

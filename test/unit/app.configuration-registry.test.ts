@@ -32,7 +32,7 @@ test('page order: nodes by order then registration; properties by order then key
   const keys = registry().properties().map(p => p.key)
   assert.deepEqual(keys, ['theme', 'ui.zoom', 'ui.chatTextScale', 'ui.deskLine', 'ui.tabBorder', 'ui.dimUnfocused', 'ui.dimLevel', 'ui.fixedDeskLabel', 'ui.tabClose', 'ui.padsFollowFocus',
     'drawers.default', 'drawers.mode', 'drawers.name1', 'drawers.name2', 'drawers.name3', 'drawers.name4', 'notifications.os',
-    'links.plainClick', 'performance.suspend.enabled', 'performance.suspend.idleMinutes', 'resources.retentionDays', 'extensions.note.minimap', 'extensions.note.wordWrap', 'extensions.note.lineNumbers'])
+    'links.plainClick', 'performance.suspend.enabled', 'performance.suspend.idleMinutes', 'resources.retentionDays', 'update.channel', 'update.url', 'extensions.note.minimap', 'extensions.note.wordWrap', 'extensions.note.lineNumbers'])
   assert.equal(registry().properties()[0]!.node, 'core')
 })
 

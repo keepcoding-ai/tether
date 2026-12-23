@@ -13,6 +13,7 @@ import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
 import { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, PLAIN_CLICK_KEY, PLAIN_CLICK_LABELS } from './link-settings.ts'
 import { DRAWER_COUNT, DRAWER_DEFAULT_KEY, DRAWER_MODE_DEFAULT, DRAWER_MODE_KEY, DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NUMBERS, defaultDrawerName, drawerNameKey } from './drawer-settings.ts'
+import { UPDATE_CHANNEL_DEFAULT, UPDATE_CHANNEL_KEY, UPDATE_URL_DEFAULT, UPDATE_URL_KEY } from './update-settings.ts'
 import { RETENTION_DEFAULT_DAYS, RETENTION_KEY, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './resource-life.ts'
 
 export const CORE_SETTINGS: ConfigurationNode = {
@@ -93,6 +94,14 @@ export const CORE_SETTINGS: ConfigurationNode = {
       type: 'integer', default: RETENTION_DEFAULT_DAYS, min: RETENTION_MIN_DAYS, max: RETENTION_MAX_DAYS, title: 'Guardar o que os agentes fecham ou apagam (dias)',
       description: 'Guias do navegador, sessões de uso do computador e processos de fundo que os agentes fecharam, ou mandaram para a sua reserva ao apagar, somem sozinhos depois desses dias.',
       section: 'Recursos dos agentes', order: 40,
+    },
+    [UPDATE_CHANNEL_KEY]: {
+      type: 'string', default: UPDATE_CHANNEL_DEFAULT, title: 'Canal de atualizações',
+      description: 'De qual canal vem o aviso de versão nova.', section: 'Atualizações', order: 45,
+    },
+    [UPDATE_URL_KEY]: {
+      type: 'string', default: UPDATE_URL_DEFAULT, title: 'Endereço do canal',
+      description: 'Onde está o manifesto assinado do canal; <channel> vira o nome do canal.', section: 'Atualizações', order: 46,
     },
   },
 }
