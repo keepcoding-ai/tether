@@ -410,3 +410,8 @@ test('a pad\'s counter that waits for the person wears the "com você" colour, h
   assert.match(css, /^\.sb-badge\.waiting \{ background: var\(--x-alert\); color: var\(--x-alert-foreground\); \}/m)
   assert.match(css, /^\.sb-badge\.pip \{[^}]*box-shadow: 0 0 0 2px color-mix\(in srgb, var\(--x-alert\) 30%, transparent\); \}/m)
 })
+
+test('a panel pad\'s agent name stands out from the dim words around it', () => {
+  const css = readFileSync(join(import.meta.dirname, '../../app/renderer/styles.css'), 'utf8')
+  assert.match(css, /^\.pad-who \.aid-name \{ color: var\(--fg\); font-weight: 500; \}/m)
+})
