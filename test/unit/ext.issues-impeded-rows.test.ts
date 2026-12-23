@@ -74,13 +74,63 @@ test('another issue: its number is a way to it, and its line says how it goes', 
   assert.equal(awaitedWords({ ...other, stage: 'closed' } as Summary), 'Ela já fechou.')
 })
 
-test('the machine: what must be free, and no word of a check that does not exist', () => {
+const EVERY = 'O tether confere a cada 2 minutos.'
+/** The step p2 as called `n` times. */
+const called = (s: Scene, n: number, why: 'issue' | 'resource' | 'due' = 'due', more: object = {}): void => patch(s, 'p2', { hold: { ...s.items.plan[1]!.hold!, woke: { why, at: iso(at(23, 12)), n, ...more } } })
+
+test('the machine: what must be free, how often it is looked at and what the last check found', () => {
   const s = new Scene('x Um\nMedir com cem guias')
   hold(s, 'p2', { wait: { resource: 'memory', free: 6 } })
   const v = viewOf(s)!
-  assert.deepEqual([line(v, 'until')!.before, line(v, 'until')!.note], ['houver 6 GB livres', undefined])
+  assert.deepEqual([line(v, 'until')!.before, line(v, 'until')!.note, v.look], ['houver 6 GB livres', EVERY, at(23, 13, 4) + 6000])
   assert.equal(v.marks.get('p2')!.text, 'espera a máquina')
   assert.equal(turnOf(s.document(), NOW)!.icon, 'memory')
+  const seen = viewOf({ ...s.document(), checks: [{ resource: 'disk', at: iso(NOW), free: 90 }, { resource: 'memory', at: iso(at(23, 14, 28)), free: 3 }] })!
+  assert.deepEqual([line(seen, 'until')!.note, seen.look], [`${EVERY} A última vez foi às 14:28, com 3 GB livres.`, at(23, 14, 30) + 6000])
+  const old = viewOf({ ...s.document(), checks: [{ resource: 'memory', at: iso(at(22, 9)), free: 3 }] })!
+  assert.equal(line(old, 'until')!.note, `${EVERY} A última vez foi ontem às 09:00, com 3 GB livres.`)
+  called(s, 1, 'resource', { free: 7.04 })
+  const came = viewOf(s)!
+  assert.deepEqual([line(came, 'until')!.note, came.look], ['Coube: 7 GB livres.', undefined], 'found, it is not looked at any more')
+})
+
+test('the internet: the last check says whether there was any; paused, nothing is looked at', () => {
+  const s = new Scene('x Um\nBaixar')
+  hold(s, 'p2')
+  const note = (up: boolean) => line(viewOf({ ...s.document(), checks: [{ resource: 'internet', at: iso(at(23, 14, 28)), up }] })!, 'until')!.note
+  assert.deepEqual([note(false), note(true)], [`${EVERY} A última vez foi às 14:28, sem internet.`, `${EVERY} A última vez foi às 14:28, com internet.`])
+  s.issue = { ...s.issue, pause: { kind: 'suspended', by: 'user', byName: 'Guga', at: iso(NOW) } } as never
+  const v = viewOf(s)
+  assert.deepEqual([v?.look, v && line(v, 'until')!.note], [undefined, undefined])
+})
+
+test('nothing on the record: when the tether asks the owner, that it did, and how many times; an answer of other items says nothing', () => {
+  const s = new Scene('x Um\nMontar as páginas')
+  s.block('p2')
+  patch(s, 'p2', { hold: undefined, updated: iso(at(23, 13, 2)) })
+  const doc = s.document()
+  const says = (day: number, calls: number, rev = doc.rev): [string | undefined, number | undefined, true | undefined] => {
+    const v = viewOf({ ...doc, ask: { rev, at: iso(at(day, 13, 2)), calls } })!
+    return [line(v, 'until')!.note, v.next, v.unasked]
+  }
+  assert.deepEqual(says(24, 0), ['O tether pergunta a ana amanhã às 13:02.', at(24, 13, 2), undefined])
+  assert.deepEqual(says(23, 0), ['O tether vai perguntar a ana.', undefined, undefined])
+  assert.deepEqual(says(23, 1), ['O tether perguntou a ana hoje às 13:02, e ainda não houve resposta.', undefined, undefined])
+  assert.deepEqual(says(23, 2)[0], 'O tether já perguntou a ana 2 vezes, a última hoje às 13:02, e ainda não houve resposta.')
+  assert.deepEqual(says(24, 0, doc.rev + 1), [undefined, undefined, true])
+})
+
+test('the owner was called for the deadline: what the tether did, and that nobody answered', () => {
+  const s = new Scene('x Um\nLevar os arquivos')
+  hold(s, 'p2', {}, { review: at(23, 12) })
+  const late = (now = NOW) => viewOf(s, now)!.blocks[0]!.late?.text
+  called(s, 1)
+  assert.equal(late(), 'O prazo venceu hoje às 12:00. O tether acordou ana para rever, e ainda não houve resposta.')
+  called(s, 2)
+  assert.equal(late(), 'O prazo venceu hoje às 12:00. O tether já chamou ana 2 vezes, e ainda não houve resposta.')
+  assert.equal(late(at(23, 11)), 'O tether já chamou ana 2 vezes, e ainda não houve resposta.', 'called for the event, before the deadline')
+  called(s, 1, 'due', { nobody: true })
+  assert.equal(late(), 'O prazo venceu hoje às 12:00, e o impedimento ainda não foi revisto.')
 })
 
 test('with no reason: an old blocked step says so, with no deadline', () => {

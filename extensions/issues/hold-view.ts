@@ -66,6 +66,9 @@ const AGAIN_MINUTES = 30
 /** The minutes between two calls that had no answer: the interval of the deadline, and never under half an hour. */
 export const againEvery = (every: number): number => Math.max(every, AGAIN_MINUTES)
 
+/** Whether an impediment still waits to hear of its event: a call for the deadline does not take the place of the one for the event. */
+export const hearsEvent = (h: Pick<Hold, 'woke'>): boolean => h.woke === undefined || h.woke.why === 'due'
+
 /** A text inside a phrase, cut and between quotes. */
 const said = (text: string): string => `"${text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text}"`
 
@@ -115,7 +118,7 @@ export function reviewedBy(hold: Hold, names: HoldNames, check?: ResourceCheck):
     : wait.resource !== undefined ? `quando ${wait.resource === 'internet' ? 'a internet voltar' : `houver ${wait.free} GB livres`}, que ele mesmo checa a cada ${CHECK_MINUTES} minutos${seen}, ou no prazo`
     : wait.question !== undefined ? `quando ${wait.question} for respondida, ou no prazo`
     : `quando ${waitWords(wait, names)}, ou no prazo`
-  const called = woke === undefined ? '' : `; já chamou ${woke.n === 1 ? 'uma vez' : `${woke.n} vezes, a última`} em ${whenWords(woke.at)}, e chama de novo a cada ${everyWords(againEvery(hold.every))}`
+  const called = woke === undefined || woke.nobody ? '' : `; já chamou ${woke.n === 1 ? 'uma vez' : `${woke.n} vezes, a última`} em ${whenWords(woke.at)}, e chama de novo a cada ${everyWords(againEvery(hold.every))}`
   return `o tether chama o dono ${when}${called}`
 }
 
@@ -129,10 +132,10 @@ const TURNS: readonly SummaryHold['turn'][] = ['you', 'to', 'owner', 'issue', 'm
 
 /** From this call with no answer on, the turn is no longer the owner's: it passes to whom the issue is for. */
 export const SILENT_AT = 2
-/** The turn the calls gave an impediment, in place of its own: whom the issue is for once the owner let two pass, the owner once called. What the person still has to answer stays hers. */
-function calledTurn(h: Pick<SummaryHold, 'turn' | 'calls'>, toPerson: boolean): SummaryHold['turn'] {
-  if (h.turn === 'you' || !h.calls) return h.turn
-  return h.calls < SILENT_AT ? 'owner' : toPerson ? 'you' : 'to'
+/** The turn the calls gave an impediment, in place of its own: whom the issue is for once the owner let two pass, the owner once called or once what it waits for came. What the person still has to answer stays hers. */
+function calledTurn({ turn, calls = 0, came }: Pick<SummaryHold, 'turn' | 'calls' | 'came'>, toPerson: boolean): SummaryHold['turn'] {
+  if (turn === 'you' || (calls === 0 && !came)) return turn
+  return calls < SILENT_AT ? 'owner' : toPerson ? 'you' : 'to'
 }
 
 // ---- why the issue is impeded ----------------------------------------------------------------
@@ -185,10 +188,17 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
     return turn === 'to' ? agent(s.to, s.toName, s.to) : agent(s.owner, s.ownerName, 'um dono')
   }
   const whoFor = s.to === PERSON ? 'you' : 'to'
+  /** The owner's name, when it is an agent: only an agent is called. */
+  const name = s.owner === undefined || s.owner === PERSON ? undefined : s.ownerName || s.owner
+  /** Nobody wrote why: what the tether does about it, which is to ask the owner. */
+  const noReason = (): Pick<Impeded, 'reason' | 'short'> => {
+    const calls = s.stopped?.calls
+    if (name === undefined || calls === 0) return { reason: NO_REASON_SHORT }
+    return { reason: `${NO_REASON_SHORT}: o tether ${calls === undefined ? 'vai perguntar' : 'já perguntou'}`, short: NO_REASON_SHORT }
+  }
   /** The owner, an agent, let this many calls pass: undefined while it is still its turn. */
   const silence = (calls = 0): Impeded | undefined => {
-    if (calls < SILENT_AT || s.owner === undefined || s.owner === PERSON) return undefined
-    const name = s.ownerName || s.owner
+    if (calls < SILENT_AT || name === undefined) return undefined
     return { turn: whoFor, from: 'silence', ...turnWords(whoFor), reason: `${name} foi chamado ${calls} vezes e não respondeu`, short: `${name} não respondeu` }
   }
   if (s.hold) {
@@ -199,13 +209,14 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
     if (isLate(s.hold, now)) {
       return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: lateReason(review!, now), short: LATE_SHORT, late: true }
     }
-    const reason = turn === 'machine' && resource ? LACKS[resource] : s.hold.reason === NO_REASON ? NO_REASON_SHORT : s.hold.reason
-    if (turn !== 'issue') return { turn, from: 'hold', ...turnWords(turn), reason }
+    if (turn === 'machine' && resource) return { turn, from: 'hold', ...turnWords(turn), reason: `${LACKS[resource]}: confere a cada ${CHECK_MINUTES} min`, short: LACKS[resource] }
+    const { reason } = s.hold
+    if (turn !== 'issue') return { turn, from: 'hold', ...turnWords(turn), ...(reason === NO_REASON ? noReason() : { reason }) }
     return { turn, from: 'hold', ...(issue === undefined || number === undefined ? { words: 'espera outra issue' } : { words: `espera a ${issueNo(number)}`, issue: { id: issue, number } }), reason }
   }
   if (s.questions > 0) return { turn: whoFor, from: 'question', ...turnWords(whoFor), reason: s.question ?? 'uma pergunta em aberto' }
   if (s.delivered > 0) return { turn: whoFor, from: 'delivery', ...turnWords(whoFor), reason: toCheckCount(s.delivered) }
-  return silence(s.stopped?.calls) ?? { turn: 'owner', from: 'nothing', ...turnWords('owner'), reason: NO_REASON_SHORT }
+  return silence(s.stopped?.calls) ?? { turn: 'owner', from: 'nothing', ...turnWords('owner'), ...noReason() }
 }
 
 /** What an impediment waited for came: "A #64 fechou", "Coube: 7 GB livres", "A internet voltou". */
@@ -233,7 +244,7 @@ export function holdsOf(view: PlanView, questions: readonly Question[], toPerson
     const held = kids === 0 && state === 'blocked' ? holdOf(item) : undefined
     if (!held) continue
     const { issue, number, question, resource } = held.hold?.wait ?? {}
-    const woke = held.hold?.woke, calls = held.hold ? woke?.n : asked
+    const woke = held.hold?.woke, calls = !held.hold ? asked : woke?.nobody ? 0 : woke?.n
     out.push({
       item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
       ...(issue && number ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),

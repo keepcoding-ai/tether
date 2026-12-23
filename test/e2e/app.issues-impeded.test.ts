@@ -227,7 +227,8 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
     await scene('3 deadline passed', async () => {
       const pane = await open(62)
       const said = (await pane.locator('.is-late').innerText()).replace(/\s+/g, ' ')
-      check(/^O prazo venceu (hoje|ontem) às \d\d:\d\d, e o impedimento ainda não foi revisto\. Falar com Faísca$/.test(said.trim()), `the notice: ${said}`)
+      // Before the call goes out, the neutral words; after it, what the tether did.
+      check(/^O prazo venceu (hoje|ontem) às \d\d:\d\d(, e o impedimento ainda não foi revisto\.|\. O tether acordou Faísca para rever, e ainda não houve resposta\.) Falar com Faísca$/.test(said.trim()), `the notice: ${said}`)
       check(/^venceu (hoje|ontem), \d\d:\d\d/.test((await lines(pane))['Rever até'] ?? ''), 'the line says it passed')
       same(await pane.locator('.is-turn').getAttribute('data-turn') ?? '', 'alarm', 'the turn has the clock')
       same(await (await open(61)).locator('.is-late').count(), 0, 'the one on time has no notice')

@@ -53,8 +53,8 @@ const HoldWait = z.object({ issue: IssueId.optional(), number: z.number().int().
   .refine((w) => (w.number !== undefined) === (w.issue !== undefined), 'number (o número da issue) com issue, e só com ela')
   .refine((w) => (w.free !== undefined) === (w.resource === 'memory' || w.resource === 'disk'), 'free (GB) com resource memory ou disk, e só com eles')
 
-/** The tether called the owner (daemon/hold-clock.ts): what for (the awaited issue closed, the resource fits, the time passed), when it last did, and how many calls had no answer so far. `free`: the GB found, when a resource that has GB fit. */
-export const Woke = z.object({ why: z.enum(['issue', 'resource', 'due']), at: At, n: z.number().int().min(1), free: z.number().nonnegative().optional() }).strict()
+/** The tether called the owner (daemon/hold-clock.ts): what for (the awaited issue closed, the resource fits, the time passed), when it last did, and how many calls had no answer so far. `free`: the GB found, when a resource that has GB fit. `nobody`: there was no owner to call, so nobody was. */
+export const Woke = z.object({ why: z.enum(['issue', 'resource', 'due']), at: At, n: z.number().int().min(1), free: z.number().nonnegative().optional(), nobody: z.literal(true).optional() }).strict()
 
 /** The impediment of a blocked leaf: why, the way out, and when it must be reviewed. `way`: the agent solves it (`plan` says how), or whom the issue is for does, by answering a question. `every`: the minutes the deadline was set with, which suggest the next one and space the calls. `woke`: gone when the impediment changes. */
 export const Hold = z.object({
@@ -295,7 +295,7 @@ export const Summary = z.object({
     issue: IssueId.optional(), /** The number of `issue`. */ number: z.number().int().min(1).optional(), question: z.string().optional(), resource: z.enum(RESOURCES).optional(), review: At.optional(),
     /** The calls the owner has not answered (`Woke.n`); absent when there was none. */ calls: Count.optional(), /** What it waited for came, and the calls are for that. */ came: z.literal(true).optional(), /** The GB found then. */ free: z.number().nonnegative().optional(),
   }).optional(),
-  /** The calls the owner has not answered about what has nothing on the record to bring it back (`ItemsDoc.stopped`), open issues only; absent when there was none. */
+  /** The calls the owner has not answered about what has nothing on the record to bring it back (`ItemsDoc.stopped`), open issues only; 0: the time came and there was no owner to call; absent when it did not come. */
   stopped: z.object({ calls: Count }).optional(),
 })
 
@@ -369,6 +369,12 @@ export const IssueDocument = z.object({
   attachments: z.array(IssueAttachment).optional(),
   /** The last check of each resource the issue's impediments wait for, one per `resource` (the disk is the one of the owner's folder), so an impediment finds its own by `wait.resource`; absent when it waits for none, or none was checked since the tether started. */
   checks: z.array(ResourceCheck).optional(),
+  /**
+   * What the tether asks the owner about what has nothing on the record to bring it back: with no `calls`, `at` is when it will ask; else
+   * when it last did. `rev`: of the items it was reckoned for, so in a document that events moved on it says nothing until read again.
+   * Absent when there is nothing to ask, or nobody.
+   */
+  ask: z.object({ rev: Count, at: At, calls: Count }).optional(),
 })
 
 // ---- arguments of the verbs, which are the screen's requests ----------------------------------

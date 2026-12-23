@@ -52,19 +52,19 @@ describe('an impeded issue on the card', () => {
 
   test('whose turn it is, then why: the person, another issue, the machine, the owner with nothing on the record', () => {
     const you = held({ turn: 'you', question: 'q2', reason: 'Some sozinho?' }, { questions: 1, withYou: 1 })
-    const cases: [Summary, string, string][] = [
+    const cases: [Summary, string, string, string?][] = [
       [you, 'bd-tu you|espera você', 'Some sozinho?'],
       [held(ISSUE), 'bd-tu issue|espera a #64', 'Falta o ícone novo da bandeja'],
-      [held({ turn: 'machine', resource: 'memory' }), 'bd-tu machine|espera a máquina', 'Sem memória'],
-      [sum({ stage: 'impeded', tags: [] }), 'bd-tu owner|espera Nilo', 'Sem motivo'],
+      [held({ turn: 'machine', resource: 'memory' }), 'bd-tu machine|espera a máquina', 'Sem memória: confere a cada 2 min', 'Sem memória'],
+      [sum({ stage: 'impeded', tags: [] }), 'bd-tu owner|espera Nilo', 'Sem motivo: o tether vai perguntar', 'Sem motivo'],
     ]
-    for (const [s, says, why] of cases) {
+    for (const [s, says, why, short = why] of cases) {
       const full = draw(s), small = draw(s, true)
       assert.equal(parts(full), `H4,${says.split('|')[0]},bd-why,bd-cf`, says)
       assert.equal(turn(full), says)
       assert.equal(full.querySelector('.bd-why')!.textContent, why)
       assert.equal(parts(small), `H4,${says.split('|')[0]},bd-cf`, `${says}, compact`)
-      assert.equal(small.querySelector('.wy')!.textContent, why)
+      assert.equal(small.querySelector('.wy')!.textContent, short)
     }
     assert.equal(draw(you).querySelector('.bd-dotm') !== null, true, 'the orange dot')
     assert.equal(draw(held(ISSUE)).querySelector('.bd-dotm'), null)

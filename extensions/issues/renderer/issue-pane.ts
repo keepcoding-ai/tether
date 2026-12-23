@@ -3,7 +3,8 @@
 // words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
 // what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
 // stale and does nothing; on show it applies what is pending once. The document is the client's. One timer
-// at most, in sight, aimed at the next deadline of an impediment; one reading at most of each issue it waits for.
+// at most, in sight, aimed at the next deadline of an impediment or at the next check of what one waits for, which no event tells: then the
+// issue is read once and only the words of that check are redone. One reading at most of each issue it waits for.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
@@ -36,6 +37,7 @@ import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, STAGE_NAME, waitingPause, whenText, withHolds, type HeaderPart, type LayoutView, type StripView, type TurnView } from './view-rules.ts'
 import { DeadlineTimer } from './deadline.ts'
+import { CHECK_MINUTES } from '../hold-view.ts'
 import { awaitedIn, holdViewOf, type HoldView } from './hold-rows.ts'
 import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
@@ -157,6 +159,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 const descriptionOf = (doc: IssueDocument): string => visionOf(doc.description).body
 
 const ACTIVITY_PAGE = 30
+/** The items and the owner a reading of the clock was made for: with another of either, whom it asks and when may be another. */
+const lookKey = (doc: IssueDocument): string => `${doc.rev} ${doc.summary.owner ?? ''}`
 /** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
 const OTHER_PIN = groupId(TALK_TEXT.other)
 /**
@@ -247,7 +251,13 @@ export class IssuePane {
   /** "O que impede" as last drawn, on which day, and the timer of its next deadline. */
   private hold: HoldView | undefined
   private holdDay = ''
-  private readonly deadline = new DeadlineTimer(() => { this.redrawHold(); this.aimDeadline() })
+  private readonly deadline = new DeadlineTimer(() => { this.timePassed() })
+  /** The deadline already drawn as passed: the timer is not aimed at it again. */
+  private passed: number | undefined
+  /** What the clock of the impediments said in the last reading made for it alone, when that was, and for which items and owner. */
+  private looks: { checks: IssueDocument['checks']; ask: IssueDocument['ask'] } | undefined
+  private lookedAt = 0
+  private lookedFor = ''
   /** The issues it waits for that the client does not hold: how they go, the ones already asked for, and the hearing of them. */
   private readonly awaited = new Map<string, Summary>()
   private readonly awaitAsked = new Set<string>()
@@ -529,7 +539,12 @@ export class IssuePane {
     this.element.addEventListener('click', click)
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
     this.ref = this.host.client.open(this.issueId)
-    this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    this.subs.push(this.ref.onDidChange((c) => {
+      const doc = this.ref?.state().doc
+      // Just read: what it says of the clock is of now.
+      if (c.first && doc) this.markLook(doc)
+      this.onChange(c)
+    }))
     const newsHeard = this.host.news?.onDidChange((issue) => { if (issue === this.issueId) { this.paintFlip(); this.repaintNews() } })
     if (newsHeard) this.subs.push(newsHeard)
     const marksHeard = this.host.channelMarks?.onDidChange(() => { this.paintFlip() })
@@ -739,6 +754,7 @@ export class IssuePane {
     if (visible) this.ackPause(this.drawn)
     if (visible) { this.acts?.setVisible(true); this.strips.shown() }
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
+    this.aimDeadline()
   }
 
   private show(item: string): void {
@@ -952,15 +968,64 @@ export class IssuePane {
   /** What the list draws, with "O que impede" first when something impedes the issue. */
   private layout(doc: IssueDocument, walk: PlanView): LayoutView {
     const now = this.host.now()
-    this.hold = holdViewOf(doc, walk, now, (id) => this.host.client.summary(id) ?? this.awaited.get(id))
+    this.hold = holdViewOf(this.withLooks(doc), walk, now, (id) => this.host.client.summary(id) ?? this.awaited.get(id))
     this.holdDay = new Date(now).toDateString()
     this.watchAwaited()
     return withHolds(layoutOf(doc, walk, this.light), doc, this.hold)
   }
 
-  /** The timer goes to the nearest deadline still to come; out of sight there is none. */
+  /** The timer goes to the nearest of the deadline still to come and the next reading of the clock; out of sight there is none. */
   private aimDeadline(): void {
-    this.deadline.aim(this.tabVisible && !this.disposed ? this.hold?.next : undefined, this.host.now())
+    const now = this.host.now()
+    const next = this.hold?.next === this.passed ? undefined : this.hold?.next
+    const times = this.tabVisible && !this.disposed ? [next, this.lookAt(now)].filter((t): t is number => t !== undefined) : []
+    this.deadline.aim(times.length > 0 ? Math.min(...times) : undefined, now)
+  }
+
+  private timePassed(): void {
+    const now = this.host.now()
+    const look = this.lookAt(now), next = this.hold?.next
+    if (look !== undefined && look <= now) this.readLooks()
+    if (next !== undefined && next <= now) { this.passed = next; this.redrawHold() }
+    this.aimDeadline()
+  }
+
+  /**
+   * When to read what the clock of the impediments says: a little after the check a block waits for is due, and at once when the items
+   * moved to a stop whose question has no hour here. A check that did not come is asked for again only an interval later.
+   */
+  private lookAt(now: number): number | undefined {
+    const { hold, drawn } = this
+    if (!hold || !drawn || !this.visible || this.disposed) return undefined
+    if (hold.unasked && this.lookedFor !== lookKey(drawn)) return now
+    if (hold.look === undefined) return undefined
+    return hold.look > this.lookedAt ? hold.look : this.lookedAt + CHECK_MINUTES * 60_000
+  }
+
+  private markLook(doc: IssueDocument): void {
+    this.lookedAt = this.host.now()
+    this.lookedFor = lookKey(doc)
+  }
+
+  /** Reads the issue for what no event tells, and redraws only the words that say it: the document on the screen stays the same, so nothing else is redone. With no answer they stay as they are. */
+  private readLooks(): void {
+    this.markLook(this.drawn!)
+    this.host.client.readOnce(this.issueId).then(({ checks, ask }) => {
+      if (this.disposed) return
+      this.looks = { checks, ask }
+      if (this.visible) this.repaintNews()
+      else { this.redo = true; this.stale = true }
+      this.aimDeadline()
+    }).catch(() => {})
+  }
+
+  /** The document with the newest that is known of the clock. */
+  private withLooks(doc: IssueDocument): IssueDocument {
+    if (!this.looks) return doc
+    const { checks = [], ask } = this.looks
+    const newest = new Map((doc.checks ?? []).map((c) => [c.resource, c]))
+    for (const c of checks) { const have = newest.get(c.resource); if (!have || c.at >= have.at) newest.set(c.resource, c) }
+    return { ...doc, checks: [...newest.values()], ...(ask?.rev === doc.rev ? { ask } : {}) }
   }
 
   /** The hour changed what the blocks and the header say: both again, now or when next in sight. */

@@ -16,11 +16,11 @@ import { join, parse, resolve } from 'node:path'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { PollClock } from '../../channels/daemon/fanout.ts'
-import { CHECK_MINUTES } from '../hold-view.ts'
-import { dueCalls, hearsEvent, nextCallAt, ownerLine, tellsTo, toLine, watchOf, writeCalls, type Call, type CallWorld, type MadeCall } from '../hold-watch.ts'
+import { CHECK_MINUTES, hearsEvent } from '../hold-view.ts'
+import { dueCalls, nextCallAt, ownerLine, stoppedAt, tellsTo, toLine, watchOf, writeCalls, type Call, type CallWorld, type MadeCall } from '../hold-watch.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { USER, type Who } from '../rules.ts'
-import type { Issue, IssueEvent, Resource, ResourceCheck } from '../schema.ts'
+import type { Issue, IssueEvent, Resource, ResourceCheck, Watch } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { IssuesStore, Watched } from './store.ts'
 
@@ -91,6 +91,8 @@ export interface HoldClock {
   wake(slotId: string): void
   /** The last check, since the tether started, of a resource as this issue waits for it: of the disk, the one of its owner's folder. An issue has one owner, so one reading per resource says it all. */
   lastCheck(issue: Pick<Issue, 'owner'>, resource: Resource): ResourceCheck | undefined
+  /** When the owner of an issue that stopped with nothing on the record will be asked (`calls` 0), or last was; undefined when there is nothing to ask or nobody. */
+  ask(issue: Pick<Issue, 'owner' | 'pause'>, stopped: Watch['stopped']): Promise<{ at: string; calls: number } | undefined>
   /** For tests: resolves when nothing is being done. */
   settled(): Promise<void>
   /** Stops the timer; resolves when what was being written is written. */
@@ -249,6 +251,9 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
       .catch((e: unknown) => o.log(`issues: ${bornPath} não foi gravado: ${reasonOf(e)}; as issues paradas contam o dia de novo no próximo início`))
     return now
   }
+  let bornKnown: Promise<void> | undefined
+  /** Read once, whoever asks first. */
+  const knowBorn = (): Promise<void> => (bornKnown ??= firstRun().then((at) => { born = at }))
 
   const worldOf = (owner: string | undefined): CallWorld => ({ now: clock.now(), born: born ?? clock.now(), closedAt: (id) => store.closedAt(id), reachable: owner !== undefined })
 
@@ -309,7 +314,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   async function pass(): Promise<void> {
     for (const [id, until] of [...refused]) if (until <= clock.now() || until - clock.now() > RETRY_MS) refused.delete(id)
     const open = awake()
-    if (born === undefined && open.some((x) => x.watch.stopped && !x.watch.stopped.woke)) born = await firstRun()
+    if (born === undefined && open.some((x) => x.watch.stopped && !x.watch.stopped.woke)) await knowBorn()
     const hits = await checkMachine(open)
     const due = open.flatMap((x) => {
       const world = worldOf(ownerOf(x.summary))
@@ -355,6 +360,14 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
       trigger()
     },
     lastCheck: (issue, resource) => checks.get(placeOf(issue, resource)),
+    async ask(issue, stopped) {
+      const owner = ownerOf(issue)
+      if (!stopped || issue.pause || owner === undefined) return undefined
+      const { woke } = stopped
+      if (woke && !woke.nobody) return { at: woke.at, calls: woke.n }
+      if (!woke) await knowBorn()
+      return { at: new Date(stoppedAt(stopped, worldOf(owner))!).toISOString(), calls: 0 }
+    },
     async settled() { await store.ready; while (running) await running },
     async dispose() {
       disposed = true

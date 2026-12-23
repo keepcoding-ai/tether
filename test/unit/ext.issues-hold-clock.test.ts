@@ -467,6 +467,8 @@ describe('no owner, or one that does not answer', () => {
     await b.advance(3 * DAY)
     assert.deepEqual(b.sent.map((s) => s.slot), ['b1'])
     assert.match(b.sent[0]!.body, /a issue não tem dono que o tether possa chamar/)
+    assert.equal((await wokeOf(b, id))!.nobody, true)
+    assert.equal((await ops.readDocument(b.ctx, id)).summary.hold!.calls ?? 0, 0, 'nobody was called, so nobody is silent')
     assert.match((await callsIn(b, id))[0]!.text, /^não achou dono a chamar para rever o impedimento de "passo 1"/)
     assert.deepEqual([(await callsIn(b, id)).length, b.time.timers.size], [1, 0])
     await b.stop()
@@ -524,6 +526,26 @@ describe('stopped with nothing on the record', () => {
     await c.advance(DAY)
     assert.equal(c.sent.length, 2, 'daily')
     await c.stop()
+  })
+})
+
+describe('what the document says of the asking', () => {
+  test('when the owner will be asked, the same moment the timer is pointed at; then that it was, and how many times; nothing with nobody to ask', async () => {
+    const b = await boot(await world())
+    const { summary: { id } } = await ops.createIssue(b.ctx, ANA, { title: 'A', owner: 'a1', plan: '> um\ndois' })
+    const ask = async () => (await ops.readDocument(b.ctx, id)).ask
+    assert.equal(await ask(), undefined, 'under way')
+    await ops.changeItems(b.ctx, ANA, { issue: id, ids: ['p1'], state: 'done' }); await b.quiet()
+    const first = (await ask())!
+    assert.deepEqual([first.calls, first.rev, timersOf(b)], [0, (await ops.readDocument(b.ctx, id)).rev, [Date.parse(first.at) - T0]])
+    await b.advance(Date.parse(first.at) - b.time.now)
+    const once = (await ask())!
+    assert.deepEqual([once.calls, once.at, b.sent.at(-1)!.slot], [1, first.at, 'a1'])
+    await b.advance(DAY)
+    assert.equal((await ask())!.calls, 2)
+    delete b.panes.a1
+    assert.equal(await ask(), undefined)
+    await b.stop()
   })
 })
 

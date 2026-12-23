@@ -1,13 +1,13 @@
 // "O que impede" on the issue's tab (hold-blocks.ts, sections.ts, issue-pane.ts) over the fake DOM and the real client: what is built,
 // what stays the same element, what each press asks of the daemon and where the keyboard goes. Colors, widths and the timer's real
 // firing are proven in the app.
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { doc, FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
 import type { IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
-import type { HoldArgs } from '../../extensions/issues/schema.ts'
+import type { HoldArgs, IssueDocument } from '../../extensions/issues/schema.ts'
 import { PERSON, Scene } from './issues-screen-fixture.ts'
 
 const NOW = Date.parse('2026-12-12T12:00:00.000Z')
@@ -83,7 +83,7 @@ describe('the section', () => {
     assert.deepEqual(Object.keys(l), ['Segura o passo', 'Quem resolve', 'Destrava quando', 'Rever até'])
     assert.equal(l['Segura o passo'], 'Medir com cem guias')
     assert.equal(l['Quem resolve']!.endsWith('anaFecho o que é meu e repito.'), true, l['Quem resolve'])
-    assert.equal(l['Destrava quando'], 'houver 6 GB livres')
+    assert.equal(l['Destrava quando'], 'houver 6 GB livresO tether confere a cada 2 minutos.')
     assert.equal(block(r).querySelector('.is-late'), null)
   })
 
@@ -239,6 +239,79 @@ describe('the deadline', () => {
     assert.equal(block(r) === kept, true)
     assert.equal(one(r.el, '.is-turn').dataset.turn, 'alarm')
     r.pane.dispose()
+  })
+})
+
+describe('what no event tells is read again', () => {
+  const MIN = 60_000
+  /** The tab over `s` with the time in the test's hands; `extra` is what the clock of the daemon says at each reading. */
+  async function timed(t: TestContext, s: Scene, extra: () => Partial<IssueDocument>) {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let now = NOW
+    const plain = s.document.bind(s)
+    s.document = () => ({ ...plain(), ...extra() })
+    const r = await setup(s, { now: () => now })
+    t.after(() => { r.pane.dispose() })
+    let reads = 0
+    const readOnce = r.client.readOnce.bind(r.client)
+    r.client.readOnce = (ref) => { reads++; return readOnce(ref) }
+    const pass = async (ms: number): Promise<void> => { now += ms; t.mock.timers.tick(ms); await tick(); await tick() }
+    return { r, pass, reads: () => reads, now: () => now }
+  }
+  const until = (r: ActsRig): string => lines(block(r))['Destrava quando']!
+
+  test('a check: shortly after each is due, only in sight; the block and its other lines stay the same elements', async (t) => {
+    let check = { resource: 'memory' as const, at: iso(NOW), free: 3 }
+    const { r, pass, reads, now } = await timed(t, machine(), () => ({ checks: [check] }))
+    const words = until(r), kept = block(r), title = one(r.el, '.is-line'), go = one(kept, '[data-go]')
+    assert.match(words, /com 3 GB livres\.$/)
+    go.focus()
+    await pass(2 * MIN)
+    assert.equal(reads(), 0, 'not before the check had time to end')
+    check = { ...check, at: iso(now()), free: 4 }
+    await pass(6000)
+    assert.equal(reads(), 1)
+    assert.match(until(r), /com 4 GB livres\.$/)
+    assert.deepEqual([block(r) === kept, one(r.el, '.is-line') === title, one(block(r), '[data-go]') === go, holds(go)], [true, true, true, true])
+    r.show(false)
+    await pass(10 * MIN)
+    assert.equal(reads(), 1, 'out of sight it reads nothing')
+    check = { ...check, at: iso(now()), free: 5 }
+    r.show(true)
+    await pass(0)
+    assert.equal(reads(), 2)
+    assert.match(until(r), /com 5 GB livres\.$/)
+  })
+
+  test('a check that did not come is asked for once an interval, and a reading that fails changes nothing', async (t) => {
+    const { r, pass, reads } = await timed(t, machine(), () => ({ checks: [{ resource: 'memory', at: iso(NOW), free: 3 }] }))
+    const words = until(r)
+    await pass(2 * MIN + 6000)
+    assert.equal(reads(), 1)
+    await pass(MIN)
+    assert.equal(reads(), 1)
+    let failed = 0
+    r.client.readOnce = () => { failed++; return Promise.reject(new Error('offline')) }
+    await pass(MIN)
+    assert.deepEqual([failed, until(r)], [1, words])
+    await pass(2 * MIN)
+    assert.equal(failed, 2)
+  })
+
+  test('the items moved: when the owner is asked is read once for them', async (t) => {
+    const s = new Scene('x Um\nMontar\nConferir')
+    s.block('p2')
+    s.items = { ...s.items, plan: s.items.plan.map((p) => { if (p.id !== 'p2') return p; const { hold: _hold, ...old } = p; return old }) }
+    const { r, pass, reads } = await timed(t, s, () => ({ ask: { rev: s.items.rev, at: iso(NOW + 24 * HOUR), calls: 0 } }))
+    const solved = (): string => lines(block(r))['Resolve-se quando']!
+    assert.match(solved(), /O tether pergunta a ana amanhã às \d\d:\d\d\.$/)
+    await pass(0)
+    assert.equal(reads(), 0)
+    r.daemon.emit(s.item({ ids: ['p3'], text: 'Conferir tudo' } as never))
+    await pass(0)
+    await pass(0)
+    assert.equal(reads(), 1)
+    assert.match(solved(), /O tether pergunta a ana amanhã às \d\d:\d\d\.$/)
   })
 })
 

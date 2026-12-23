@@ -354,8 +354,8 @@ describe('why the issue is impeded', () => {
   test('the impediment comes first: another issue by its number, the machine by what it lacks, the owner, whom the issue is for', () => {
     const held = (hold: HoldArgs, i?: Issue) => why(block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'falta algo', plan, ...hold }).doc, i)
     assert.deepEqual(held({ wait: { issue: 64 } }), { turn: 'issue', from: 'hold', words: 'espera a #64', issue: { id: 'i_other64', number: 64 }, reason: 'falta algo' })
-    for (const [resource, reason] of [['memory', 'Sem memória'], ['disk', 'Sem espaço no disco'], ['internet', 'Sem internet']] as const) {
-      assert.deepEqual(held({ wait: { resource, ...(resource === 'internet' ? {} : { free: 4 }) } }), { turn: 'machine', from: 'hold', words: 'espera a máquina', reason })
+    for (const [resource, short] of [['memory', 'Sem memória'], ['disk', 'Sem espaço no disco'], ['internet', 'Sem internet']] as const) {
+      assert.deepEqual(held({ wait: { resource, ...(resource === 'internet' ? {} : { free: 4 }) } }), { turn: 'machine', from: 'hold', words: 'espera a máquina', reason: `${short}: confere a cada 2 min`, short })
     }
     assert.deepEqual(held({ wait: { date: true }, review: '1d' }), { turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason: 'falta algo' })
     assert.deepEqual(held({ wait: { question: 'q2' } }), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
@@ -438,13 +438,16 @@ describe('why the issue is impeded', () => {
     assert.equal(impededBy({ ...s, delivered: 1, ...paused(GUGA) }, NOW)!.from, 'pause')
     assert.deepEqual(why(planned('a'), make(paused(GUGA))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'Sem motivo' })
     assert.deepEqual(why(planned('a'), make(paused(ANA, 'urgência'))), { turn: 'paused', from: 'pause', words: 'suspensa por ana', who: 'a1', reason: 'urgência' })
-    assert.deepEqual(why(planned('a')), { turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason: 'Sem motivo' })
+    const nothing = (reason: string) => ({ turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason, short: 'Sem motivo' })
+    assert.deepEqual(why(planned('a')), nothing('Sem motivo: o tether vai perguntar'))
+    assert.deepEqual(why({ ...planned('a'), stopped: { why: 'due', at: AT, n: 1 } }), nothing('Sem motivo: o tether já perguntou'))
+    assert.equal(why({ ...planned('a'), stopped: { why: 'due', at: AT, n: 3, nobody: true } })!.reason, 'Sem motivo', 'the time came with nobody to ask')
     assert.deepEqual(why(planned('a'), make({ owner: undefined, ownerName: undefined })), { turn: 'owner', from: 'nothing', words: 'espera um dono', reason: 'Sem motivo' })
   })
 
   test('an old blocked step with no reason says the short one; any other moment says nothing', () => {
     const old = planned('a')
-    assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.reason, 'Sem motivo')
+    assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.short, 'Sem motivo')
     assert.equal(why(planned('> a')), undefined)
     assert.equal(why(planned('a'), make({ started: false })), undefined)
     assert.equal(why(planned('a'), make({ closedAt: AT })), undefined)

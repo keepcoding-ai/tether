@@ -2,7 +2,7 @@
 // (daemon/hold-clock.ts) brings the moment, what the machine has and who can be called. `watchOf` takes from an issue the little the
 // clock needs; `dueCalls` says what is to be called now and `nextCallAt` when to look again; `writeCalls` puts the calls on the
 // record, before anybody is told; `ownerLine` and `toLine` are what the agents read. A call never changes the state of a step.
-import { againEvery, bareSteps, gb, whenWords } from './hold-view.ts'
+import { againEvery, bareSteps, gb, hearsEvent, whenWords } from './hold-view.ts'
 import { holdExample } from './hold-rules.ts'
 import { commit, itemAt, openDraft, record, type ActResult } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
@@ -56,9 +56,6 @@ export interface CallWorld {
 /** One call to write. No `id`: the issue as a whole, stopped with nothing on the record. `again`: nothing new happened, the last call had no answer. `free`: GB found, when a resource fits. */
 export interface Call { id?: string; why: Woke['why']; again?: true; free?: number }
 
-/** Whether the hold still waits to hear of its event: a call for the deadline does not take the place of the one for the event. */
-export const hearsEvent = (h: Pick<WatchedHold, 'woke'>): boolean => h.woke === undefined || h.woke.why === 'due'
-
 /** The awaited issue closed after the step last changed: an owner who left the wait as it is, once called, is not called again for the same closing. */
 const issueClosed = (h: WatchedHold, w: CallWorld): boolean => {
   const closed = h.wait.issue === undefined || !hearsEvent(h) ? undefined : w.closedAt(h.wait.issue)
@@ -78,7 +75,8 @@ function holdAt(h: WatchedHold, w: CallWorld): number | undefined {
   return w.reachable ? againAt(h.woke, againEvery(h.every) * MINUTE_MS, w.now) : undefined
 }
 
-function stoppedAt(s: NonNullable<Watch['stopped']>, w: CallWorld): number | undefined {
+/** When the owner is next to be asked about what stopped: a day after it did, and then daily. */
+export function stoppedAt(s: NonNullable<Watch['stopped']>, w: CallWorld): number | undefined {
   if (!s.woke) return Math.max(Date.parse(s.since), w.born) + DAY_MS
   return w.reachable ? againAt(s.woke, DAY_MS, w.now) : undefined
 }
@@ -135,7 +133,7 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
     const last = step ? step.hold?.woke : doc.stopped
     const n = (last?.n ?? 0) + 1
     const free = call.free ?? (call.again ? last?.free : undefined)
-    const woke: Woke = { why: call.why, at: stamp.at, n, ...(free === undefined ? {} : { free }) }
+    const woke: Woke = { why: call.why, at: stamp.at, n, ...(free === undefined ? {} : { free }), ...(hasOwner ? {} : { nobody: true as const }) }
     const m: MadeCall = { ...call, n }
     if (step?.hold) {
       d.doc.plan[d.at.get(step.id)!] = { ...step, hold: { ...step.hold, woke } }

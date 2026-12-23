@@ -1,10 +1,10 @@
 // "O que impede" as data: one block per impeded step, in the order the summary picks by (`holdsOf`), and the one of an issue that stopped
 // with nothing on the record. No DOM, no clock (the moment comes in), no requests. hold-blocks.ts draws it, sections.ts places it and
 // the plan says, under each held step, the words that lead to its block (`marks`).
-import { dueWords, holdOf, holdsOf, impededBy, isLate, NO_REASON, NO_REASON_SHORT } from '../hold-view.ts'
+import { cameWords, CHECK_MINUTES, dueWords, gb, hearsEvent, holdOf, holdsOf, impededBy, isLate, NO_REASON, NO_REASON_SHORT, SILENT_AT } from '../hold-view.ts'
 import type { PlanView } from '../plan-walk.ts'
 import { USER } from '../rules.ts'
-import type { Hold, IssueDocument, Question, Stage, Summary } from '../schema.ts'
+import type { Hold, IssueDocument, Question, ResourceCheck, Stage, Summary } from '../schema.ts'
 import { IMPEDE, issueNo } from '../words.ts'
 import { nameOf, whenText } from './view-rules.ts'
 
@@ -33,7 +33,7 @@ export interface HoldBlock {
   question?: string
   title: string
   text?: string
-  /** The deadline passed: what it says, and the agent to talk to. */
+  /** The deadline passed, or the owner lets the calls pass: what it says, and the agent to talk to. */
   late?: { text: string; owner?: Named }
   lines: HoldLine[]
 }
@@ -52,6 +52,10 @@ export interface HoldView {
   marks: ReadonlyMap<string, HoldMark>
   /** The nearest deadline still to come. */
   next?: number
+  /** When the tether will have looked again at what a block waits for: from then on a new reading has another hour to say. */
+  look?: number
+  /** Something here has no reason written, and the document does not say when the owner is asked about it: a new reading does. */
+  unasked?: true
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -89,6 +93,37 @@ function on(at: string, now: number, glue = ', '): string {
   const words = whenText(at, now).replace(', ', glue)
   return /^\d/.test(words) ? `em ${words}` : words
 }
+/** "amanhã às 13:02", "em 30 dez às 09:00": a moment still to come, after a verb. */
+function ahead(at: string, now: number): string {
+  const words = dueWords(at, now).text.replace(', ', ' às ')
+  return /^\d/.test(words) ? `em ${words}` : words
+}
+
+/** A check ends a little after it is due: the network is given some seconds to answer. */
+const CHECK_LAG_MS = 6000
+/** "O tether confere a cada 2 minutos. A última vez foi às 14:28, com 3 GB livres."; before the first check, the first sentence alone. */
+function checkWords(check: ResourceCheck | undefined, now: number): string {
+  const every = `O tether confere a cada ${CHECK_MINUTES} minutos.`
+  if (!check) return every
+  const found = check.resource === 'internet' ? (check.up ? 'com internet' : 'sem internet') : `com ${gb(check.free ?? 0)} GB livres`
+  return `${every} A última vez foi ${on(check.at, now, ' às ').replace(/^hoje /, '')}, ${found}.`
+}
+
+/** What the tether asks the owner about a stop nobody explained: when it will, or that it did and how many times. */
+function askWords({ at, calls }: { at: string; calls: number }, who: string, now: number): string {
+  if (calls === 0) return Date.parse(at) > now ? `O tether pergunta a ${who} ${ahead(at, now)}.` : `O tether vai perguntar a ${who}.`
+  if (calls === 1) return `O tether perguntou a ${who} ${on(at, now, ' às ')}, e ainda não houve resposta.`
+  return `O tether já perguntou a ${who} ${calls} vezes, a última ${on(at, now, ' às ')}, e ainda não houve resposta.`
+}
+
+/** The notice over a block: the deadline that passed and what the tether did about it. `calls`: how many times it called `who`, 0 when there was no call, or nobody to call. */
+function lateWords(review: string, late: boolean, calls: number, who: string, now: number): string {
+  const due = `O prazo venceu ${on(review, now, ' às ')}`
+  if (calls === 0) return `${due}, e o impedimento ainda não foi revisto.`
+  const called = calls === 1 ? `O tether acordou ${who} para rever, e ainda não houve resposta.` : `O tether já chamou ${who} ${calls} vezes, e ainda não houve resposta.`
+  return late ? `${due}. ${called}` : called
+}
+
 const stopWords = (at: string, now: number): string => `O trabalho parou ${on(at, now, ' às ')}, e ninguém escreveu o que houve.`
 
 /**
@@ -104,6 +139,13 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
     key: 'who', label: IMPEDE.who, ...(owner === undefined ? {} : owner.id === USER ? { you: '' } : { agent: owner }), ...(owner === undefined ? {} : { note }),
   })
   const who = owner === undefined ? 'o dono' : owner.name
+  /** The agent the tether calls: a paused issue calls nobody. */
+  const called = owner !== undefined && owner.id !== USER && !s.pause
+  const ask = called && doc.ask?.rev === doc.rev ? doc.ask : undefined
+  /** How a block with no reason is solved, and what the tether does for it. */
+  const solved: HoldLine = { key: 'until', label: IMPEDE.solved, before: `${who} responder ao tether`, ...(ask ? { note: askWords(ask, who, now) } : {}) }
+  const asking: Pick<HoldView, 'unasked'> = called && !ask ? { unasked: true } : {}
+  const askAt = ask?.calls === 0 ? Date.parse(ask.at) : 0
 
   const holds = holdsOf(walk, doc.questions, s.to === USER, s.stopped?.calls)
   if (holds.length === 0) {
@@ -118,9 +160,10 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
         lines: [
           ...(next ? [{ key: 'step' as const, label: IMPEDE.stopped, id: next.id, text: next.text }] : []),
           ownerLine('Escreve o que impede e como sair disso, ou volta a trabalhar.'),
-          { key: 'until', label: IMPEDE.solved, before: `${who} responder ao tether` },
+          solved,
         ],
       }],
+      ...asking, ...(askAt > now ? { next: askAt } : {}),
       questions: [], mine: owner?.id === USER ? 1 : 0, since: `desde ${whenText(at, now)}`,
       marks: new Map(next ? [[next.id, { text: 'sem motivo escrito', word: IMPEDE.stoppedHere }]] : []),
     }
@@ -128,7 +171,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
 
   const drawn = new Set<string>()
   const marks = new Map<string, HoldMark>()
-  let since = '', nearest = Infinity
+  let since = '', nearest = Infinity, look = Infinity, bare = false
   const blocks = holds.map((h): HoldBlock => {
     const { item } = walk.nodes[walk.at.get(h.item)!]!
     const { hold } = holdOf(item)!
@@ -139,9 +182,11 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
     const step: HoldLine = { key: 'step', label: IMPEDE.step, id: item.id, text: item.text }
     if (!hold) {
       const none = h.reason === NO_REASON
+      bare = true
+      if (askAt > now) nearest = Math.min(nearest, askAt)
       return {
         key: item.id, step: item.id, mine: owner?.id === USER, title: none ? NO_REASON_SHORT : h.reason, ...(none ? { text: stopWords(began, now) } : {}),
-        lines: [step, ownerLine(none ? 'Escreve o que impede e como sair disso, ou volta a trabalhar.' : 'Escreve como sair disso, ou volta a trabalhar.'), { key: 'until', label: IMPEDE.solved, before: `${who} responder ao tether` }],
+        lines: [step, ownerLine(none ? 'Escreve o que impede e como sair disso, ou volta a trabalhar.' : 'Escreve como sair disso, ou volta a trabalhar.'), solved],
       }
     }
     const open = q?.state === 'open', late = isLate(h, now)
@@ -153,15 +198,22 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
       : open ? { key: 'who', label: IMPEDE.who, agent: { id: s.to, name: nameOf(s.to, s.toName) }, ...(hold.plan ? { note: hold.plan } : {}) }
       : ownerLine(said ?? hold.plan ?? 'Muda o impedimento ou volta a trabalhar.')
     const waits = hold.wait.issue === undefined ? undefined : awaited(hold.wait.issue)
+    const { resource } = hold.wait
+    // A paused issue is looked at for nothing, and one whose resource was found is not looked at any more.
+    const looked = resource !== undefined && !s.pause && hearsEvent(hold)
+    const check = resource === undefined ? undefined : doc.checks?.find((c) => c.resource === resource)
+    if (looked) look = Math.min(look, Date.parse(check?.at ?? hold.at) + CHECK_MINUTES * MINUTE + CHECK_LAG_MS)
+    const untilNote = waits ? awaitedWords(waits) : looked ? checkWords(check, now) : resource !== undefined && h.came ? `${cameWords(h)}.` : undefined
+    const calls = !called || mine ? 0 : h.calls ?? 0
     // One question may hold several steps: its row is in the first block, and the others say their own reason.
     const own = q !== undefined && !drawn.has(q.id)
     if (own) drawn.add(q.id)
     return {
       key: item.id, step: item.id, mine, ...(own ? { question: q.id } : {}), title: own ? q.text : h.reason, ...(own && h.reason !== q.text ? { text: h.reason } : {}),
-      ...(late ? { late: { text: `O prazo venceu ${on(hold.review, now, ' às ')}, e o impedimento ainda não foi revisto.`, ...(owner && owner.id !== USER ? { owner } : {}) } } : {}),
+      ...(late || calls >= SILENT_AT ? { late: { text: lateWords(hold.review, late, calls, who, now), ...(owner && owner.id !== USER ? { owner } : {}) } } : {}),
       lines: [
         step, whoLine,
-        ...(said === undefined ? [{ key: 'until' as const, label: IMPEDE.until, ...untilOf(hold.wait, mine ? 'você' : nameOf(s.to, s.toName)), ...(waits ? { note: awaitedWords(waits) } : {}) }] : []),
+        ...(said === undefined ? [{ key: 'until' as const, label: IMPEDE.until, ...untilOf(hold.wait, mine ? 'você' : nameOf(s.to, s.toName)), ...(untilNote ? { note: untilNote } : {}) }] : []),
         {
           key: 'due', label: IMPEDE.due, review: hold.review, late: due <= now, text: due <= now ? `venceu ${on(hold.review, now)}` : dueWords(hold.review, now).text,
           ...(due <= now || said !== undefined ? {} : { note: `Se nada mudar até lá, é a vez de ${who} rever.` }),
@@ -171,7 +223,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
   })
   return {
     blocks, questions: [...drawn], mine: s.pause ? 0 : blocks.filter((b) => b.mine).length, since: `desde ${whenText(since, now)}`, marks,
-    ...(nearest === Infinity ? {} : { next: nearest }),
+    ...(nearest === Infinity ? {} : { next: nearest }), ...(look === Infinity ? {} : { look }), ...(bare ? asking : {}),
   }
 }
 

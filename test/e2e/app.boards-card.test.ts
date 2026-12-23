@@ -807,7 +807,7 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
 
     await scene('7 impeded: whose turn it is, and the number opens the other issue', async () => {
       await look('kanban')
-      for (const [n, turn, why] of [[157, 'espera você', 'O aviso some sozinho ou espera você fechar?'], [161, 'espera a #164', 'Falta o ícone novo da bandeja'], [173, 'espera a máquina', 'Sem memória'], [166, 'espera Compasso', 'Sem motivo']] as const) {
+      for (const [n, turn, why] of [[157, 'espera você', 'O aviso some sozinho ou espera você fechar?'], [161, 'espera a #164', 'Falta o ícone novo da bandeja'], [173, 'espera a máquina', 'Sem memória: confere a cada 2 min'], [166, 'espera Compasso', 'Sem motivo: o tether vai perguntar']] as const) {
         same(await at('.bd-card', n).locator('.bd-tu .tu').innerText(), turn, `#${n}: the turn`)
         same(await at('.bd-card', n).locator('.bd-why').innerText(), why, `#${n}: the reason`)
       }
