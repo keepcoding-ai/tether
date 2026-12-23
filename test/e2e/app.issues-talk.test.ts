@@ -6,15 +6,19 @@
 //   2. a question: one click lands in the conversation with it cited; the owner's delivery says that closing it is its own act; the
 //      person closes it from the speech, and the issue shows it resolved at once; what she had left written in its field is the answer;
 //   3. an issue with no channel asks where to talk; creating one goes on by itself to the same box with the same item;
-//   4. an agent of the caret's menu gets her words and the address, and the notice says it got them;
+//   4. the caret's menu: one lit row, the agents with who runs the issue first (what a choice does is in the second suite, below);
 //   6. the owner at work gets what she said meanwhile as one notice that names the channel and the question she cited, when its turn ends;
 //   7. the owner answers a question while she writes on it: the question stays where it was, with who answered and the long answer folded
 //      under it, and her text whole; Esc does not take it; "Responder assim mesmo" records hers, and the owner is told once;
 //   5. captures, dark and light, wide and narrow: the whole issue, an open question, the plan, the box with a question cited, the speech
 //      with the question open and then resolved, the caret's menu, the menu of an issue with no channel, and the question answered over her text.
-// Captures (never in the repo): ISSUE_TALK_SHOTS_DIR, default C:/atrium/.tmp/issue-talk/shots.
+// Then, in an app of its own, "Discutir" with one agent (the suite "the box at the foot of the agent's tab"): the box under the
+// terminal with the keyboard, the text kept through a switch, the ✕ and Escape, Shift+Enter and Enter; and the pick box for an agent
+// with no tab.
+// Captures (never in the repo): ISSUE_TALK_SHOTS_DIR, default C:/atrium/.tmp/issue-talk/shots; of the box, only with ASK_SHOTS=<folder>.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-talk.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
-import { test } from 'node:test'
+// Only the box: add --test-name-pattern="box at the foot" before the file.
+import { after, afterEach, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -89,10 +93,18 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   }
 }
 
-test('talking about an issue: the title and the items, a question closed by talking, no channel yet, an agent', { timeout: 600_000 }, async () => {
+let built = false
+/** The app is built once, by whichever suite comes first. */
+function buildApp(): void {
+  if (built) return
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
-  mkdirSync(SHOTS, { recursive: true })
+  built = true
+}
+
+/** A private tether with "kai" and the owner "tether-god" on desk-1, the app up on it, and what a test asks of both. */
+async function openWorld() {
+  buildApp()
   const home = tempHome()
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'] } }))
   const pipe = uniquePipe(home)
@@ -140,9 +152,21 @@ test('talking about an issue: the title and the items, a question closed by talk
   const api = door.apiFor(FOR_AGENTS_ID, own)
 
   let app: ElectronApplication | undefined
+  const close = async (): Promise<void> => {
+    contribution.channels = savedChannels
+    if (app) await killElectron(app, root).catch(() => {})
+    own.dispose()
+    host.dispose?.()
+    await door.delivery.flush().catch(() => {})
+    door.delivery.dispose()
+    await daemon.close()
+    await door.mcp.close()
+    await removeHome(home)
+  }
   try {
-    const agent = async (name: string): Promise<string> => {
-      const id = (await api.slots.create({ kind: 'claude', cwd: home, name, desk: 'desk-1' })).slotId
+    /** `desk` null: an agent with no tab anywhere. */
+    const agent = async (name: string, desk: string | null = 'desk-1'): Promise<string> => {
+      const id = (await api.slots.create({ kind: 'claude', cwd: home, name, ...(desk === null ? {} : { desk }) })).slotId
       await waitUntil(() => api.slots.get(id)?.status === 'running' && api.slots.readScreen(id).data.includes('READY'), 30_000, `${name} running`)
       return id
     }
@@ -208,6 +232,17 @@ test('talking about an issue: the title and the items, a question closed by talk
       const file = inboxPath(home, slot)
       return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { msg: { body: string; room?: string; from: { id: string; role: string } } }).msg) : []
     }
+    return { home, door, logs, api, agent, kai, god, ch, app: app!, page, errors, req, verbAs, until, follow, size, setTheme, doc, got, close }
+  } catch (e) {
+    await close().catch(() => {})
+    throw e
+  }
+}
+
+test('talking about an issue: the title and the items, a question closed by talking, no channel yet, an agent', { timeout: 600_000 }, async () => {
+  mkdirSync(SHOTS, { recursive: true })
+  const { home, door, logs, api, kai, god, ch, page, errors, req, verbAs, until, follow, size, setTheme, doc, got, close } = await openWorld()
+  try {
     const issuePane = (id: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: titles[id]! }) }).first()
     const titles: Record<string, string> = {}, numbers: Record<string, number> = {}
     const mk = async (title: string, more: Record<string, unknown>): Promise<string> => {
@@ -443,14 +478,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     assert.deepEqual(await lit(), [`issues.discuss-agent:${kai}`], 'and it goes with the pointer')
     const agents = await page.locator('#ctx-menu li[data-row-id^="issues.discuss-agent:"]').allInnerTexts()
     assert.match(agents[0]!.replace(/\s+/g, ' '), /god.*dono/, 'who runs the issue first')
-    await page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${kai}"]`).click()
-    await page.locator('dialog.picker input').waitFor({ state: 'visible' })
-    assert.match(await page.locator('dialog.picker').innerText(), /Para kai, citando “Contar o que você mais abre”/)
-    await page.screenshot({ path: join(SHOTS, 'talk-agent.png') })
-    await page.locator('dialog.picker input').fill('dá uma olhada')
-    await page.keyboard.press('Enter')
-    await until(async () => (await got(kai)).some(m => m.body === `dá uma olhada\n${issueUrl(A, p1)}` && m.from.role === 'user'), 20_000, 'her words and the address to reach "kai"')
-    await until(async () => /^kai recebe/.test((await page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice to say "kai" got it')
+    await closeMenu()
 
     // ================= 6. an owner at work ===================================================================================================
     console.log('step 6')
@@ -539,14 +567,195 @@ test('talking about an issue: the title and the items, a question closed by talk
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
     assert.deepEqual(bad, [], `no error in the page: ${bad.join('\n')}`)
   } finally {
-    contribution.channels = savedChannels
-    if (app) await killElectron(app, root).catch(() => {})
-    own.dispose()
-    host.dispose?.()
-    await door.delivery.flush().catch(() => {})
-    door.delivery.dispose()
-    await daemon.close()
-    await door.mcp.close()
-    await removeHome(home)
+    await close()
   }
+})
+
+const ASK_SHOTS = process.env.ASK_SHOTS
+
+describe('the box at the foot of the agent\'s tab', { timeout: 240_000 }, () => {
+  let w: Awaited<ReturnType<typeof openWorld>>
+  let issue = '', question = '', issueDesk = '', loose = ''
+  /** The terminal's height with no box under it. */
+  let full = 0
+
+  before(async () => {
+    w = await openWorld()
+    loose = await w.agent('solto', null)
+    issue = (await w.verbAs(w.god, 'create', { title: 'Seletor de nova guia' })).issue as string
+    await w.verbAs(w.god, 'ask', { issue, question: 'Na guia estreita: barra inteira ou só ícones?' })
+    question = (await w.doc(issue)).questions[0]!.id
+    issueDesk = await w.page.evaluate(() => window.__tether.createDesk('after'))
+    await w.size(1500, 900)
+    await front(w.kai)
+    full = await terminalHeight()
+  }, { timeout: 180_000 })
+
+  // Each test starts with no box and nothing kept, whatever the one before left: a sent text drops the draft.
+  afterEach(async () => {
+    if (w === undefined) return
+    if ((await w.page.locator('#ctx-menu, dialog.picker[open]').count()) > 0) await w.page.keyboard.press('Escape').catch(() => {})
+    await w.size(1500, 900).catch(() => {})
+    await w.setTheme('dark').catch(() => {})
+    if (!kept) return
+    await discuss(w.kai)
+    await field().fill('limpa')
+    await field().press('Enter')
+    await w.page.locator('.panel-foot').waitFor({ state: 'detached' })
+    kept = false
+  })
+
+  after(async () => { await w?.close() })
+
+  // ---- helpers ---------------------------------------------------------------------------------------------------------------------
+  const panel = (slot: string) => w.page.locator(`.panel[data-slot-id="${slot}"]`)
+  const box = () => panel(w.kai).locator('.panel-foot .is-ask')
+  const field = () => box().locator('.is-ask-in')
+  const terminalHeight = async (): Promise<number> => (await panel(w.kai).locator('.panel-term').boundingBox())!.height
+  const fieldHeight = async (): Promise<number> => (await field().boundingBox())!.height
+  /** Where the keyboard is: 'field', 'terminal' (kai's), or what else holds it. */
+  const keyboard = (): Promise<string> => w.page.evaluate(id => {
+    const a = document.activeElement
+    if (!a?.closest(`.panel[data-slot-id="${id}"]`)) return `elsewhere: ${a?.tagName} ${a?.className}`
+    return a.classList.contains('is-ask-in') ? 'field' : a.closest('.panel-term') ? 'terminal' : `in the pane: ${a.tagName} ${a.className}`
+  }, w.kai)
+  const keyboardIn = async (where: 'field' | 'terminal'): Promise<void> => {
+    await w.until(async () => (await keyboard()) === where, 8_000, `the keyboard in the ${where}`)
+      .catch(async e => { throw new Error(`${(e as Error).message}; it is ${await keyboard()}`) })
+  }
+  const front = async (slot: string): Promise<void> => {
+    await w.page.evaluate(() => window.__tether.switchDesk('desk-1'))
+    await w.page.locator(`.tether-tab[data-slot="${slot}"]`).click()
+    await panel(slot).locator('.panel-term').waitFor({ state: 'visible' })
+  }
+  /** The issue's tab, on its own desk, with the question in sight. */
+  const showIssue = async (): Promise<void> => {
+    await w.page.evaluate(d => window.__tether.switchDesk(d), issueDesk)
+    await w.follow(`tether://issue/${issue}`)
+    await w.page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), issue)
+    await w.page.evaluate(i => window.__tether.activatePanel(`issue:${i}`), issue)
+    await w.page.locator(`.is-pane [data-id="${question}"]`).first().waitFor({ state: 'visible' })
+  }
+  /** "Discutir com outro canal ou agente" of the question, then the agent's row. */
+  const discuss = async (agent: string): Promise<void> => {
+    await showIssue()
+    const row = w.page.locator(`.is-pane [data-id="${question}"]`).first()
+    await row.hover()
+    await row.locator('.is-ia > [data-do="issues.discuss-other"]').click()
+    await w.page.locator(`#ctx-menu li[data-row-id="issues.discuss-agent:${agent}"]`).click()
+  }
+  const open = async (): Promise<void> => {
+    await discuss(w.kai)
+    await box().waitFor({ state: 'visible' })
+    await keyboardIn('field')
+  }
+  /** A box or a text of the last test may still be kept for kai. */
+  let kept = false
+
+  // ---- the tests -------------------------------------------------------------------------------------------------------------------
+  test('choosing the agent brings its tab, with the terminal above the box and the keyboard in the field', async () => {
+    await discuss(w.kai)
+    await box().waitFor({ state: 'visible' })
+    await panel(w.kai).locator('.panel-term').waitFor({ state: 'visible' })
+    await w.until(async () => (await terminalHeight()) < full - 40, 8_000, 'the terminal to give the box its room')
+    assert.equal(await box().locator('.is-cit .is-cit-q').innerText(), 'Na guia estreita: barra inteira ou só ícones?')
+    await keyboardIn('field')
+    await w.page.keyboard.type('sem clique')
+    await w.until(async () => (await field().inputValue()) === 'sem clique', 5_000, 'what she types to land in the field')
+    assert.equal(await keyboard(), 'field')
+    kept = true
+  })
+
+  test('another tab and back keeps the text and the keyboard; the terminal keeps the keyboard it was given', async () => {
+    await open()
+    kept = true
+    await field().fill('fica aqui')
+    const away = async (): Promise<void> => {
+      await w.page.locator(`.tether-tab[data-slot="${w.god}"]`).click()
+      await w.page.evaluate(d => window.__tether.switchDesk(d), issueDesk)
+      await w.page.locator('.panel-foot .is-ask').waitFor({ state: 'detached' }) // out of screen the view is taken down
+    }
+    await away()
+    await front(w.kai)
+    await box().waitFor({ state: 'visible' })
+    assert.equal(await field().inputValue(), 'fica aqui')
+    await keyboardIn('field')
+    await panel(w.kai).locator('.panel-term').click()
+    await keyboardIn('terminal')
+    await away()
+    await front(w.kai)
+    await box().waitFor({ state: 'visible' })
+    await keyboardIn('terminal')
+  })
+
+  test('the ✕ and Escape take the box and keep what was written', async () => {
+    await open()
+    kept = true
+    await field().fill('meio escrito')
+    await box().locator('.is-ask-x').click()
+    await w.page.locator('.panel-foot').waitFor({ state: 'detached' })
+    await keyboardIn('terminal')
+    await open()
+    assert.equal(await field().inputValue(), 'meio escrito')
+    await w.page.keyboard.press('Escape')
+    await w.page.locator('.panel-foot').waitFor({ state: 'detached' })
+    await keyboardIn('terminal')
+    await open()
+    assert.equal(await field().inputValue(), 'meio escrito')
+  })
+
+  test('Shift+Enter makes the field taller; Enter sends, and the terminal gets its room and the keyboard back', async () => {
+    await open()
+    kept = true
+    await field().fill('')
+    const one = await fieldHeight()
+    await w.page.keyboard.type('dá uma olhada')
+    await w.page.keyboard.press('Shift+Enter')
+    await w.page.keyboard.type('e me diz')
+    await w.until(async () => (await fieldHeight()) > one + 8, 5_000, 'the field to grow with the second line')
+    await w.until(async () => !(await w.page.evaluate(() => window.__tether.uiToast())), 10_000, 'the notice of the test before to go')
+    await w.page.keyboard.press('Enter')
+    await w.page.locator('.panel-foot').waitFor({ state: 'detached' })
+    kept = false
+    await w.until(async () => Math.abs((await terminalHeight()) - full) < 4, 8_000, 'the terminal to have its height back')
+    await keyboardIn('terminal')
+    await w.until(async () => /^kai recebe/.test((await w.page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice to say "kai" got it')
+    const body = `dá uma olhada\ne me diz\n${issueUrl(issue, question)}`
+    await w.until(async () => (await w.got(w.kai)).some(m => m.body === body && m.from.role === 'user'), 20_000, 'her words and the address to reach "kai"')
+  })
+
+  test('captures of the box', { skip: ASK_SHOTS ? false : 'ASK_SHOTS names no folder' }, async () => {
+    mkdirSync(ASK_SHOTS!, { recursive: true })
+    await open()
+    kept = true
+    await field().fill('Na guia estreita eu iria de ícones,\ncom o prefixo embaixo de cada um.')
+    await w.page.mouse.move(5, 5)
+    const shot = async (name: string): Promise<void> => { await sleep(300); await w.page.screenshot({ path: join(ASK_SHOTS!, `ask-${name}.png`) }) }
+    for (const scheme of ['dark', 'light'] as const) { await w.setTheme(scheme); await shot(`wide-${scheme}`) }
+    await w.setTheme('dark')
+    // The window that leaves the agent's pane about 320px wide; the app's own minimum may hold it wider.
+    const width = async (): Promise<number> => (await panel(w.kai).boundingBox())!.width
+    const around = (await w.page.evaluate(() => document.documentElement.clientWidth)) - (await width())
+    await w.app.evaluate(({ BrowserWindow }, ww) => { const win = BrowserWindow.getAllWindows()[0]; win?.unmaximize(); win?.setContentSize(ww, 900) }, Math.round(320 + around))
+    await w.until(async () => (await width()) < 360, 5_000, 'a narrow pane').catch(() => {})
+    console.log(`narrow capture: the pane is ${Math.round(await width())}px wide`)
+    await box().waitFor({ state: 'visible' })
+    await shot('narrow-dark')
+  })
+
+  test('an agent with no tab still gets the pick box', async () => {
+    await discuss(loose)
+    await w.page.locator('dialog.picker input').waitFor({ state: 'visible' })
+    assert.match(await w.page.locator('dialog.picker').innerText(), /Para solto, citando “Na guia estreita/)
+    assert.equal(await w.page.locator('.panel-foot').count(), 0)
+    await w.page.locator('dialog.picker input').fill('dá uma olhada')
+    await w.page.keyboard.press('Enter')
+    await w.until(async () => (await w.got(loose)).some(m => m.body === `dá uma olhada\n${issueUrl(issue, question)}` && m.from.role === 'user'), 20_000, 'her words and the address to reach "solto"')
+    await w.until(async () => /solto/.test((await w.page.evaluate(() => window.__tether.uiToast()))?.text ?? ''), 10_000, 'the notice about "solto"')
+  })
+
+  test('no error in the page', () => {
+    const bad = w.errors.filter(e => !/ResizeObserver loop/.test(e))
+    assert.deepEqual(bad, [], bad.join('\n'))
+  })
 })
