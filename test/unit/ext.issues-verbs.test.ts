@@ -246,6 +246,26 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.equal(data(await call('read', { issue: 1 })).summary.hold, undefined)
   })
 
+  test('ask with holds: one call asks and blocks, says the deadline, and the tie reads on the question and on the step', async () => {
+    const { call, ctx } = await bench(() => new Date('2026-12-20T10:00:00.000Z'))
+    await call('create', { title: 'A', plan: 'Marco\n  um\n  dois' })
+    for (const [args, error] of [[{ holds: 'p1' }, 'group-state'], [{ holds: 'p2', review: 'logo' }, 'bad-hold'], [{ review: '2h' }, 'bad-arg']] as const) assert.equal(data(await call('ask', { issue: 1, question: 'qual?', ...args })).error, error)
+    const { doc } = await ctx.store.get('i_0000000')
+    assert.deepEqual([doc.questions.length, doc.rev], [0, 1], 'nothing was written')
+
+    const asked = await call('ask', { issue: 1, question: 'qual?', holds: 'p2' })
+    assert.match(asked.text, /perguntou "qual\?"; marcou "um" como \S+: qual\?; espera a resposta de q4 "qual\?"/)
+    assert.match(asked.text, /Prazo para rever: .* \(sugerido: 1 dia\); para mudar/)
+    assert.deepEqual([data(asked).hold.wait, data(asked).rev], [{ question: 'q4' }, 2])
+    assert.doesNotMatch((await call('ask', { issue: 1, question: 'e agora?', holds: 'p2' })).text, /sugerido/, 'the deadline it had')
+    for (const args of [{}, { item: 'q5' }, { section: 'questions' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /q5 \[em aberto\] e agora\?\n +segura o passo p2 "um"/, JSON.stringify(args))
+    assert.doesNotMatch((await call('read', { issue: 1, item: 'q4' })).text, /segura/)
+    await call('resolve', { issue: 1, item: 'q5', answer: 'já' })
+    assert.match((await call('read', { issue: 1, item: 'q5' })).text, /respondida.*\n.*já\n +segura o passo p2 "um"/)
+    await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
+    assert.doesNotMatch((await call('read', { issue: 1, item: 'q5' })).text, /segura/)
+  })
+
   test('the owner and whom the issue is for are told by the notifier, and the verb answers at once', async () => {
     const { call, delivered, notifier } = await bench()
     await call('create', { title: 'A', owner: 'bia', to: 'ana', deliverables: [{ text: 'x', how: 'y' }] }, ANA)

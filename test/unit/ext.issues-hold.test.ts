@@ -2,7 +2,8 @@
 // how it goes away without losing its history, how an old blocked step reads, and which one the summary shows.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { everyWords, holdOf, holdWords, NO_REASON, whenWords } from '../../extensions/issues/hold-view.ts'
+import { endHolds } from '../../extensions/issues/hold-rules.ts'
+import { everyWords, holdOf, holdWords, NO_REASON, stepsByQuestion, stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
 import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -115,6 +116,92 @@ describe('blocking a step', () => {
     refusal(() => applyItem(doc, { ids: ['p2'], state: 'doing', hold: DISK }, ANA), 'bad-arg')
     refusal(() => block(doc, 'p2', DISK, GUGA), 'agent-only')
     assert.match(refusal(() => applyItem(doc, { add: { section: 'plan', text: 'c', state: 'blocked' } }, ANA)), /não nasce impedido.*issues_item/)
+  })
+})
+
+describe('a question that holds a step', () => {
+  const ask = (doc: ItemsDoc, a: Partial<Parameters<typeof askQuestion>[1]> = {}, stamp = ANA) => askQuestion(doc, { question: 'Qual cor?', holds: 'p1', ...a }, stamp, SELF)
+  const held = (doc: ItemsDoc, q = 'q2'): string[] => (stepsByQuestion(doc.plan).get(q) ?? []).map((s) => s.id)
+
+  test('one write asks and blocks: the way is whom the issue is for, the reason is the question\'s text, the deadline is suggested', () => {
+    const doc = planned('a')
+    const r = ask(doc)
+    ItemsDoc.parse(r.doc)
+    assert.equal(r.doc.rev, doc.rev + 1)
+    assert.deepEqual(step(r.doc).hold, { reason: 'Qual cor?', way: 'to', wait: { question: 'q2' }, review: '2026-12-13T10:00:00.000Z', every: 1440, by: 'a1', byName: 'ana', at: AT })
+    assert.deepEqual(r.entries.map((e) => [e.act, e.item, e.waits]), [['add', 'q2', undefined], ['state', 'p1', 'q2']])
+    const said = step(ask(doc, { reason: 'a marca mudou', review: '2h' }).doc).hold!
+    assert.deepEqual([said.reason, said.every], ['a marca mudou', 120])
+  })
+
+  test('a step already impeded changes to wait for it, and the activity says so; the agent\'s plan leaves', () => {
+    const doc = block(planned('a'), 'p1', DISK).doc
+    const r = ask(doc, {}, LATER)
+    const { hold } = step(r.doc)
+    assert.deepEqual([hold!.way, hold!.plan, hold!.wait, hold!.reason, hold!.review, hold!.byName], ['to', undefined, { question: 'q2' }, 'Qual cor?', step(doc).hold!.review, 'ana'])
+    assert.match(r.entries[1]!.text, /^mudou o impedimento de "a" \(motivo, saída, espera\): Qual cor\?; espera a resposta de q2 "Qual cor\?"/)
+    assert.equal(r.entries[1]!.waits, 'q2')
+  })
+
+  test('refused, nothing is written, the question included', () => {
+    const doc = planned('M\n  a\n  x b')
+    const no = (a: Parameters<typeof ask>[1], c: string, stamp = ANA): string => refusal(() => ask(doc, a, stamp), c)
+    no({ holds: 'p1' }, 'group-state')
+    assert.match(no({ holds: 'p3' }, 'bad-state'), /p3 "b" está feito.*Nada foi gravado/)
+    assert.match(no({ holds: 'p2', review: '40d' }, 'bad-hold'), /Não serve: review: o prazo passa de 30 dias.*Exemplo: issues_ask \{"issue":"#12","question":"Qual cor\?","holds":"p2"/)
+    assert.match(no({ holds: 'p2', reason: ' ' }, 'bad-hold'), /Falta: reason/)
+    no({ holds: 'p9' }, 'no-item')
+    no({ holds: 'd1' }, 'no-item')
+    no({ holds: 'p2' }, 'agent-only', GUGA)
+    assert.match(no({ holds: undefined, reason: 'x' }, 'bad-arg'), /reason só vale com holds/)
+    assert.match(no({ holds: undefined, reason: 'x', review: '1d' }, 'bad-arg'), /reason e review só valem com holds/)
+    assert.deepEqual([doc.questions, doc.next], [[], 4])
+  })
+
+  test('the tie reads from both ends, stays after the answer and goes when the step leaves', () => {
+    const doc = ask(planned('a\nb')).doc
+    assert.deepEqual(stepsByQuestion(doc.plan).size, 1)
+    const both = block(doc, 'p2', { reason: 'r', wait: { question: 'q3' } }).doc
+    assert.deepEqual(held(both, 'q3'), ['p1', 'p2'])
+    assert.equal(stepsWords(stepsByQuestion(both.plan).get('q3')!), 'os passos p1 "a" e p2 "b"')
+    const answered = resolveQuestion(doc, { item: 'q3', answer: 'azul' }, GUGA).doc
+    assert.deepEqual([held(answered, 'q3'), step(answered).state], [['p1'], 'blocked'], 'only the owner moves it')
+    assert.deepEqual(held(applyItem(answered, { ids: ['p1'], state: 'doing' }, ANA).doc, 'q3'), [])
+    assert.deepEqual(held(change(doc, 'p1', DISK).doc, 'q3'), [])
+  })
+
+  test('an open question that holds a step does not leave; with the step, or once it waits for something else, it does', () => {
+    const { doc } = ask(planned('a'))
+    const remove = (d: ItemsDoc, ...ids: string[]) => applyItem(d, { ids, remove: true }, ANA)
+    assert.equal(refusal(() => remove(doc, 'q2')), 'q2 "Qual cor?" não sai, porque segura o passo p1 "a"; mude antes o impedimento desse passo com `item` e hold (outra espera), ou ponha esse passo em planned ou doing. Nada foi gravado.')
+    assert.deepEqual(remove(doc, 'q2', 'p1').removed.sort(), ['p1', 'q2'])
+    assert.deepEqual(remove(change(doc, 'p1', DISK).doc, 'q2').removed, ['q2'])
+  })
+
+  test('only a new wait for a question is marked: not a change that keeps it, nor another wait', () => {
+    const { doc } = ask(planned('a'))
+    const waits = (r: { entries: { waits?: string }[] }): (string | undefined)[] => r.entries.map((e) => e.waits)
+    assert.deepEqual(waits(change(doc, 'p1', { review: '3h' })), [undefined])
+    assert.deepEqual(waits(change(doc, 'p1', { reason: 'outro', wait: { question: 'q2' } })), [undefined])
+    assert.deepEqual(waits(change(doc, 'p1', DISK)), [undefined])
+    assert.deepEqual(waits(change(change(doc, 'p1', DISK).doc, 'p1', { plan: '', wait: { question: 'q2' } })), ['q2'])
+  })
+})
+
+describe('ending every impediment', () => {
+  test('each blocked step goes back to planned with its history, in a parked branch too; the questions stay', () => {
+    let doc = askQuestion(planned('M\n  a\n  b\nold'), { question: 'Qual?', holds: 'p2' }, ANA).doc
+    doc = block(doc, 'p3', DISK).doc
+    doc = { ...doc, plan: doc.plan.map((i) => (i.id === 'p4' ? { ...i, state: 'blocked' as const } : i)) }
+    doc = applyItem(doc, { ids: ['p1'], state: 'parked' }, ANA).doc
+    const r = endHolds(doc, LATER)
+    ItemsDoc.parse(r.doc)
+    assert.deepEqual(r.doc.plan.map((i) => [i.state, 'hold' in i]), [['parked', false], ['planned', false], ['planned', false], ['planned', false]])
+    assert.deepEqual(r.doc.questions.map((q) => q.state), ['open'])
+    assert.deepEqual(r.entries.map((e) => e.item), ['p2', 'p3', 'p4'])
+    assert.match(r.entries[1]!.text, /^marcou "b" como a fazer; estava \S+: falta espaço; espera 20 GB livres no disco/)
+    assert.match(r.entries[2]!.text, new RegExp(NO_REASON))
+    assert.equal(endHolds(planned('a'), LATER).entries.length, 0)
   })
 })
 

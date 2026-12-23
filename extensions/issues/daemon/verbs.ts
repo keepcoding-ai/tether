@@ -224,7 +224,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
       description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it. Required when the issue is not for you and already had a vision.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
-      started: 'Only false: take a started issue back to planning (refused while a step is doing). An issue starts by its work. On the command line: --json \'{"started":false}\'.',
+      started: 'Only false: take a started issue back to planning (refused while a step is doing). Its impediments end: each blocked step goes back to planned and the activity says what held it; open questions stay open. An issue starts by its work. On the command line: --json \'{"started":false}\'.',
     },
     positional: ['issue'],
     async run(ctx, by, a) {
@@ -272,7 +272,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
       issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked. `blocked` takes one step and needs `hold`; leaving it takes the impediment away (the activity keeps what it was).',
-      hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
+      hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away. When the step starts to wait for a question, whom the issue is for is told, if it is an agent; to ask and block in one call, use `issues_ask` with `holds`.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
       how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
@@ -287,18 +287,27 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'ask',
     needsProof: true,
-    description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does.',
-    help: 'Pergunta na issue: <issue> <pergunta> (--detail, --suggestion, --options A --options B).',
+    description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does. When a step of your plan cannot go on without the answer, name it in `holds`: the same write blocks it, waiting for this question, and whom the issue is for is told when it is an agent. Once answered, putting the step to go is the owner\'s.',
+    help: 'Pergunta na issue: <issue> <pergunta> (--detail, --suggestion, --options A --options B; --holds p3 impede o passo até a resposta, com --reason e --review).',
     docs: {
       issue: REF, question: 'The question, one line.', detail: 'What is needed to answer it.', suggestion: 'What you would do, and why.', options: 'The choices, up to 8.',
+      holds: 'The plan step (one leaf, p…, not done) that waits for the answer: it is blocked with this question as the way out. One already blocked changes to wait for this question.',
+      reason: 'Only with `holds`: why the step cannot go on, one line. Default: the question\'s own text.',
+      review: 'Only with `holds`: when to review the impediment, as in `issues_item` hold: `"30m"`, `"2h"`, `"1d"`, a day or a moment. Left out: 1 day, or the deadline the step already had.',
     },
     positional: ['issue', 'question'],
-    async run(ctx, by, a) { return answer(await ops.ask(ctx, by, a)) },
+    async run(ctx, by, a) {
+      const o = await ops.ask(ctx, by, a)
+      const step = a.holds === undefined ? undefined : o.items.find((i) => i.id === a.holds)
+      const hold = step && 'hold' in step ? step.hold : undefined
+      // A step that was already blocked keeps the deadline it had: only a new impediment gets the suggested one.
+      return hold ? answer(o, { hold }, reviewLine(hold, a.review === undefined && o.entries.some((e) => e.item === a.holds && e.act === 'state'))) : answer(o)
+    },
   }),
   verb({
     name: 'resolve',
     needsProof: true,
-    description: 'Resolve a question (`item`: q…), with its `answer`; or open it again with `reopen: true` (the old answer stays in the activity). The owner is told when someone else resolves it.',
+    description: 'Resolve a question (`item`: q…), with its `answer`; or open it again with `reopen: true` (the old answer stays in the activity). The owner is told when someone else resolves it. A step the question holds stays blocked: the owner puts it to go.',
     help: 'Resolve uma pergunta: <issue> <q> [resposta] (--reopen).',
     docs: { issue: REF, item: 'The question: q1, q2…', answer: 'The answer; may be left out.', reopen: 'true: open a resolved question again (no answer).' },
     positional: ['issue', 'item', 'answer'],

@@ -2,10 +2,10 @@
 // review it: either the agent solves it and writes the plan, or a question of this issue, for whom the issue is for, is the way.
 // One refusal names everything that is missing or does not fit. How it is read is in hold-view.ts.
 import { everyWords, holdWords, REVIEW_STAYS } from './hold-view.ts'
-import { itemAt, namesOf, patchItem, record, setPlanState, type Draft } from './plan-rules.ts'
+import { commit, guardPlan, itemAt, namesOf, openDraft, patchItem, record, setPlanState, type ActResult, type Draft } from './plan-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { IssueError, longText, quoted, wantLine, type IssueFinder } from './rules.ts'
-import type { Hold, HoldArgs, PlanState, Question } from './schema.ts'
+import { cut, IssueError, longText, quoted, wantLine, type IssueFinder, type Stamp } from './rules.ts'
+import type { Hold, HoldArgs, ItemsDoc, PlanState, Question } from './schema.ts'
 import { issueNo } from './words.ts'
 
 const HOUR = 60
@@ -120,8 +120,8 @@ const EXAMPLE = { reason: 'falta espaço no disco', plan: 'apago os builds velho
 /** How blocking is written, for the refusals. */
 export const holdExample = (id: string, issue = '#12'): string => `issues_item ${JSON.stringify({ issue, ids: [id], state: 'blocked', hold: EXAMPLE })}`
 
-/** Blocks a leaf with its impediment, or changes the one it has. `blocking`: the act says `state: blocked`. `self`: the id of the issue. */
-export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, blocking: boolean, self?: string): void {
+/** Blocks a leaf with its impediment, or changes the one it has. `blocking`: the act says `state: blocked`. `self`: the id of the issue. `example`: how the act is written, for a refusal. */
+export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, blocking: boolean, self?: string, example = holdExample): void {
   const item = itemAt(d, 'plan', id)
   if (d.view.nodes[d.view.at.get(id)!]!.kids > 0) {
     if (blocking) return setPlanState(d, id, 'blocked')
@@ -136,7 +136,7 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
   if ('missing' in hold) {
     const number = self === undefined ? undefined : stamp.find?.(self)?.number
     const head = was ? `o impedimento de ${id} ${quoted(item.text)} não mudou.` : `${id} ${quoted(item.text)} não foi impedido: impedir um passo pede motivo, saída e prazo para rever.`
-    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${holdExample(id, number === undefined ? undefined : issueNo(number))}. Nada foi gravado.`)
+    throw new IssueError('bad-hold', `${head} ${faultWords(hold)} Exemplo: ${example(id, number === undefined ? undefined : issueNo(number))}. Nada foi gravado.`)
   }
   const changed = was === undefined ? [] : [
     ...(hold.reason === was.reason ? [] : ['motivo']), ...(hold.plan === was.plan ? [] : ['saída']),
@@ -147,6 +147,26 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
   const words = holdWords(hold, namesOf(d))
   if (was) record(d, 'edit', `mudou o impedimento de ${quoted(item.text)} (${changed.join(', ')}): ${words}`, id)
   else record(d, 'state', `marcou ${quoted(item.text)} como ${PLAN_STATE_NAME.blocked}: ${words}`, id)
+  const { question } = hold.wait
+  // A question is waited for only while open (readWait), so a new wait for one is always for an answer still to come.
+  if (question !== undefined && question !== was?.wait.question) d.entries.at(-1)!.waits = question
+}
+
+/** Leaves the step `id` waiting for the question `q`, just asked, for whom the issue is for to answer: blocks it, or changes the impediment it has. */
+export function holdForQuestion(d: Draft, id: string, q: Pick<Question, 'id' | 'text'>, a: Pick<HoldArgs, 'reason' | 'review'>, self?: string): void {
+  guardPlan(d.stamp)
+  const item = itemAt(d, 'plan', id)
+  if (item.state === 'done') throw new IssueError('bad-state', `holds: ${id} ${quoted(item.text)} está ${PLAN_STATE_NAME.done}, e uma pergunta não segura o que já terminou; diga outro passo ou pergunte sem holds. Nada foi gravado.`)
+  const example = (step: string, issue = '#12'): string => `issues_ask ${JSON.stringify({ issue, question: cut(q.text, 80), holds: step, reason: 'este passo depende da resposta', review: '1d' })}`
+  // An empty plan takes away the one the agent had: the way out is now the answer.
+  holdStep(d, id, { reason: a.reason ?? q.text, plan: '', wait: { question: q.id }, ...(a.review === undefined ? {} : { review: a.review }) }, true, self, example)
+}
+
+/** Ends every impediment of the plan: each blocked step goes back to planned, and its entry says what held it. The questions stay as they are. */
+export function endHolds(doc: ItemsDoc, stamp: Stamp): ActResult {
+  const d = openDraft(doc, stamp)
+  for (const { item, kids } of d.view.nodes) if (kids === 0 && item.state === 'blocked') setPlanState(d, item.id, 'planned')
+  return commit(d)
 }
 
 /** A step is not born blocked: the refusal of `add`. */

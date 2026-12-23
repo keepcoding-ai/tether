@@ -250,7 +250,9 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
 /** One line of activity.jsonl. `act` is open on purpose: an older tether must still show what a newer one wrote. */
 export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), act: Text, item: ItemId.optional(), text: z.string(),
   /** An agent did something the person must know of (an agent paused the issue): the screen shows it to her. */
-  forPerson: z.literal(true).optional() })
+  forPerson: z.literal(true).optional(),
+  /** The act left the step `item` waiting for this open question, which it was not waiting for before: whom the issue is for is told (`noticesOf`). */
+  waits: idOf('q', 'q3').optional() })
 
 export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Count, done: Count, parked: Count })
 
@@ -413,7 +415,11 @@ export const ARGS = {
     issue: Ref, ids: Ids.optional(), state: ItemState.optional(), hold: HoldArg.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
     milestone: z.string().optional(), topics: Topics, done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
-  ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
+  /** `holds`: the plan step that cannot go on without the answer, blocked in the same write; `reason` and `review` are its impediment's. */
+  ask: z.object({
+    issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
+    holds: z.string().optional(), reason: z.string().optional(), review: z.string().optional(),
+  }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
   /** `file`: an attachment of the issue to look at before approving; "" takes it out, left out it stays. */

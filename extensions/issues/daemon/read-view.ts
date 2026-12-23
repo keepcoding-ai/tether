@@ -6,7 +6,7 @@ import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
-import { holdOf, holdWords, type HoldNames } from '../hold-view.ts'
+import { holdOf, holdWords, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
 import { bodyOf } from '../vision-acts.ts'
@@ -52,14 +52,18 @@ const blk = (i: { block?: true }): string => (i.block ? ' [bloco]' : '')
 
 // ---- one item as one line --------------------------------------------------------------------
 
-const questionLine = (q: Question, full: boolean): string[] => {
+type HeldSteps = ReturnType<typeof stepsByQuestion>
+
+/** A question, and under it the steps it holds: the other end of what the step's own line says. */
+const questionLine = (q: Question, full: boolean, held: HeldSteps): string[] => {
+  const steps = held.get(q.id)
   const head = `${q.id}${blk(q)} [${q.state === 'open' ? 'em aberto' : 'respondida'}] ${full ? q.text : cut(q.text, TEXT_MAX)}${q.why ? ` | ${full ? q.why : cut(oneLine(q.why), TEXT_MAX)}` : ''}`
   const extra = !full ? [] : [
     ...q.detail ? [`    detalhe: ${q.detail}`] : [], ...q.suggestion ? [`    sugestão: ${q.suggestion}`] : [],
     ...q.options ? [`    opções: ${q.options.join(' | ')}`] : [],
     ...q.answer ? [`    resposta de ${q.resolvedByName ?? q.resolvedBy ?? '?'}: ${q.answer}`] : [],
   ]
-  return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : []]
+  return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : [], ...steps ? [`    segura ${stepsWords(steps)}`] : []]
 }
 
 /** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
@@ -138,7 +142,10 @@ export function sectionText(doc: IssueDocument, section: List, all = false, extr
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
-    case 'questions': return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true), 'perguntas')
+    case 'questions': {
+      const held = stepsByQuestion(doc.plan)
+      return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true, held), 'perguntas')
+    }
     case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : capped(doc.yours, cap, (y) => [yoursLine(y)], 'itens da pessoa')
     case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
     case 'workflow': return (doc.workflow ?? []).length === 0 ? none('regras de workflow') : capped(doc.workflow ?? [], cap, (r) => [ruleLine(r)], 'regras')
@@ -160,7 +167,7 @@ export function itemText(doc: IssueDocument, id: string, extras: ReadExtras = {}
   }
   if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
   const q = doc.questions.find((i) => i.id === id)
-  if (q) return questionLine(q, true).join('\n')
+  if (q) return questionLine(q, true, stepsByQuestion(doc.plan)).join('\n')
   const y = doc.yours.find((i) => i.id === id)
   if (y) return `${yoursLine(y)}\npor ${y.byName} em ${day(y.at)}`
   const d = doc.deliverables.find((i) => i.id === id)
@@ -268,6 +275,7 @@ function planNow(doc: IssueDocument, extras: ReadExtras): string[] {
 /** The cheap read. Its size does not grow with the plan: see the constants above. */
 export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const open = doc.questions.filter((q) => q.state === 'open')
+  const held = stepsByQuestion(doc.plan)
   const delivered = doc.deliverables.filter((d) => d.state === 'delivered')
   const returned = doc.deliverables.filter((d) => d.state === 'returned')
   const done = doc.questions.length - open.length
@@ -276,7 +284,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
   const waiting = doc.deliverables.filter((d) => d.state === 'planned' || d.state === 'parked').length
   const out = [
     ...withChannel(header(doc, extras), channel),
-    ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false)),
+    ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false, held)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
     ...workflowLines(doc, extras),

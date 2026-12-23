@@ -33,6 +33,29 @@ export function everyWords(minutes: number): string {
   return minutes % 60 === 0 ? say(minutes / 60, 'hora') : say(minutes, 'minuto')
 }
 
+/** A text inside a phrase, cut and between quotes. */
+const said = (text: string): string => `"${text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text}"`
+
+type HeldStep = Pick<PlanItem, 'id' | 'text'>
+
+/** The steps each question holds, by the question's id: the blocked steps whose impediment waits for it, answered or not. Read from the plan, the only place that keeps the tie; a question that holds none is not in it. */
+export function stepsByQuestion(plan: readonly PlanItem[]): ReadonlyMap<string, readonly HeldStep[]> {
+  const out = new Map<string, HeldStep[]>()
+  for (const item of plan) {
+    const question = holdOf(item)?.hold?.wait.question
+    if (question !== undefined) out.set(question, [...out.get(question) ?? [], item])
+  }
+  return out
+}
+
+const STEPS_NAMED = 5
+/** `o passo p3 "a"`, `os passos p3 "a" e p4 "b"`: the steps by id and text, the first ones named. */
+export function stepsWords(steps: readonly HeldStep[]): string {
+  const named = steps.slice(0, STEPS_NAMED).map((s) => `${s.id} ${said(s.text)}`)
+  if (steps.length > STEPS_NAMED) named.push(`mais ${steps.length - STEPS_NAMED}`)
+  return `${steps.length === 1 ? 'o passo' : 'os passos'} ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} e ${named.at(-1)}`}`
+}
+
 /** What it waits for, after "espera". */
 export function waitWords(wait: Hold['wait'], names: HoldNames): string {
   if (wait.issue !== undefined) {
@@ -41,7 +64,7 @@ export function waitWords(wait: Hold['wait'], names: HoldNames): string {
   }
   if (wait.question !== undefined) {
     const text = names.question(wait.question)
-    return `a resposta de ${wait.question}${text === undefined ? '' : ` "${text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text}"`}`
+    return `a resposta de ${wait.question}${text === undefined ? '' : ` ${said(text)}`}`
   }
   if (wait.resource === 'internet') return 'a internet voltar'
   if (wait.resource !== undefined) return `${wait.free} GB livres ${wait.resource === 'disk' ? 'no disco' : 'de memória'}`

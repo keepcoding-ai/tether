@@ -6,7 +6,8 @@ import {
   addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, record, removePlanItems, setList, setPlanState, takeId, whereWords,
   type ActResult, type Draft,
 } from './plan-rules.ts'
-import { holdStep, refuseBornBlocked } from './hold-rules.ts'
+import { holdForQuestion, holdStep, refuseBornBlocked } from './hold-rules.ts'
+import { stepsByQuestion, stepsWords } from './hold-view.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, touched, USER, wantLine, type Stamp } from './rules.ts'
 import { linkWhy, whyEdits } from './vision-acts.ts'
@@ -24,7 +25,7 @@ const born = (text: string, why: string | undefined, stamp: Stamp) => {
 
 interface NewQuestion { question: string; why?: string; detail?: string; suggestion?: string; options?: readonly string[] }
 
-function addQuestion(d: Draft, q: NewQuestion): void {
+function addQuestion(d: Draft, q: NewQuestion): string {
   const base = born(q.question, q.why, d.stamp)
   const detail = longText(q.detail, 'detail')
   const suggestion = longText(q.suggestion, 'suggestion')
@@ -35,11 +36,19 @@ function addQuestion(d: Draft, q: NewQuestion): void {
     id, ...base, ...(detail ? { detail } : {}), ...(suggestion ? { suggestion } : {}), ...(options.length > 0 ? { options } : {}), state: 'open',
   })
   record(d, 'add', `perguntou ${quoted(base.text)}`, id)
+  return id
 }
 
-export function askQuestion(doc: ItemsDoc, args: NewQuestion, stamp: Stamp): ActResult {
+/** Asks a question; with `holds`, the step that waits for its answer is blocked in the same act (`reason` and `review`: of its impediment). `self`: the id of the issue. */
+export function askQuestion(doc: ItemsDoc, args: NewQuestion & { holds?: string; reason?: string; review?: string }, stamp: Stamp, self?: string): ActResult {
+  const { holds, reason, review, ...question } = args
+  const stray = Object.entries({ reason, review }).filter(([, v]) => v !== undefined).map(([k]) => k)
+  if (holds === undefined && stray.length > 0) {
+    throw new IssueError('bad-arg', `ask: ${stray.join(' e ')} só ${stray.length === 1 ? 'vale' : 'valem'} com holds, o passo do plano que a pergunta segura (como p3); diga o passo ou tire ${stray.length === 1 ? 'esse campo' : 'os dois'}. Nada foi gravado.`)
+  }
   const d = openDraft(doc, stamp)
-  addQuestion(d, args)
+  const id = addQuestion(d, question)
+  if (holds !== undefined) holdForQuestion(d, holds, itemAt(d, 'questions', id), { reason, review }, self)
   return commit(d)
 }
 
@@ -327,7 +336,7 @@ function addItem(d: Draft, a: NewItem): void {
   if (section === 'plan') guardPlan(d.stamp)
   guardFields(rest, section, ADD_FIELDS[section], 'add')
   switch (section) {
-    case 'questions': return addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options })
+    case 'questions': addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options }); return
     case 'plan': {
       refuseBornBlocked(a.state)
       const id = addToPlan(d, [{ level: 0, text, why, state: a.state }], { under: a.under, before: a.before, after: a.after })[0]!
@@ -344,8 +353,9 @@ function addItem(d: Draft, a: NewItem): void {
   }
 }
 
-/** Removes items of any section. What was settled stays: a resolved question and an approved deliverable are the issue's memory. */
+/** Removes items of any section. What was settled stays: a resolved question and an approved deliverable are the issue's memory. So does an open question that holds a step, unless the step goes too. */
 function removeItems(d: Draft, ids: ReadonlySet<string>): void {
+  const held = stepsByQuestion(d.doc.plan)
   const inPlan = new Set<string>()
   const others = new Map<Exclude<Section, 'plan'>, Set<string>>()
   for (const id of ids) {
@@ -354,6 +364,11 @@ function removeItems(d: Draft, ids: ReadonlySet<string>): void {
     if (section === 'plan') { inPlan.add(id); continue }
     if ('state' in item && (item.state === 'resolved' || item.state === 'approved')) {
       throw new IssueError('settled', `${id} ${quoted(item.text)} já foi ${item.state === 'resolved' ? 'resolvida e fica; para mudá-la use `resolve` com reopen' : 'aprovada e fica; para pedir outra rodada use `return`'}`)
+    }
+    const steps = (held.get(id) ?? []).filter((s) => !ids.has(s.id))
+    if (steps.length > 0) {
+      const [its, those] = steps.length === 1 ? ['o impedimento desse passo', 'esse passo'] : ['o impedimento desses passos', 'esses passos']
+      throw new IssueError('bad-hold', `${id} ${quoted(item.text)} não sai, porque segura ${stepsWords(steps)}; mude antes ${its} com \`item\` e hold (outra espera), ou ponha ${those} em planned ou doing. Nada foi gravado.`)
     }
     const gone = others.get(section) ?? new Set()
     others.set(section, gone.add(id))
