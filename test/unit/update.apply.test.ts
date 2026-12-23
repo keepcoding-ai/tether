@@ -1,7 +1,7 @@
 // Apply over a versioned install in a temp folder, with staging, the handoff and the relaunch faked: the order of the steps,
 // "quando pararem" and "Atualizar agora", what a failure undoes and what the next start resumes.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -47,6 +47,18 @@ async function world(over: Partial<UpdaterDeps> = {}, current: Partial<Current> 
 const until = async (ready: () => boolean): Promise<void> => { while (!ready()) await new Promise(resolve => { setImmediate(resolve) }) }
 
 describe('update apply', () => {
+  // Windows refuses a rename over an open file: a start-up read held state.json and the record stayed in "relaunching".
+  test('state.json held open for longer than the usual retries is still written', async () => {
+    const w = await world()
+    const path = updateStatePath(w.home)
+    const held = openSync(path, 'r')
+    const release = setTimeout(() => closeSync(held), 1_500)
+    try {
+      await writeUpdateState(path, { ...await w.state(), current: '0.2.0' })
+    } finally { clearTimeout(release); try { closeSync(held) } catch { /* already */ } }
+    assert.equal((await w.state()).current, '0.2.0')
+  })
+
   test('stages, passes the baton, switches and relaunches, each step on disk and the lock free for the launcher', async () => {
     const w = await world()
     const done = await new Updater(w.deps).apply({ by: 'person', mode: 'now' })

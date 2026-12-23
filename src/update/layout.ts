@@ -14,7 +14,7 @@
 // came up (health.ts), update.lock. current.json changes only by temp file + rename, and nothing here removes a version folder.
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
-import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
+import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomicPatient } from '../exec/atomic-write-async.ts'
 import { isVersion } from './manifest.ts'
 
 /** current.json. Fields this version does not know are kept when it is rewritten. */
@@ -114,18 +114,11 @@ async function writeDurable(path: string, text: string): Promise<void> {
   } finally { await file.close() }
 }
 
-/**
- * Pauses between further tries of writing current.json, ~6 s in all. Windows refuses the rename while anyone has the file
- * open (an antivirus on a loaded machine, another reader), and a launcher that gives up here leaves no app open.
- */
-const CURRENT_PAUSES_MS: readonly number[] = [200, 400, 800, 1600, 3200]
-
 export async function writeCurrent(root: string, value: Current): Promise<void> {
   asCurrent(value)
   await mkdir(root, { recursive: true })
   const path = currentPath(root)
-  const text = JSON.stringify(value, null, 2) + '\n'
-  await retryBusy(() => writeAtomic(`${path}.${process.pid}.tmp`, path, text, { ...realAsyncAtomicFs, write: writeDurable }), realAsyncAtomicFs.sleep, CURRENT_PAUSES_MS)
+  await writeAtomicPatient(`${path}.${process.pid}.tmp`, path, JSON.stringify(value, null, 2) + '\n', { ...realAsyncAtomicFs, write: writeDurable })
 }
 
 /**

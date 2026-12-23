@@ -3,7 +3,7 @@
 // only read it. Fields are only added: the previous version must read what this one writes.
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { errorCode, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
+import { errorCode, retryBusy, writeAtomicPatient } from '../exec/atomic-write-async.ts'
 import type { Asset } from './manifest.ts'
 
 export type UpdateResultKind = 'unknown' | 'none' | 'available' | 'required' | 'blocked-current'
@@ -95,7 +95,7 @@ export async function readUpdateState(path: string): Promise<UpdateState | undef
 /** Atomic (temp + rename), so a reader never sees half a file. */
 export async function writeUpdateState(path: string, state: UpdateState): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
-  await writeAtomic(`${path}.${process.pid}.tmp`, path, JSON.stringify(state, null, 2) + '\n')
+  await writeAtomicPatient(`${path}.${process.pid}.tmp`, path, JSON.stringify(state, null, 2) + '\n')
 }
 
 const queues = new Map<string, Promise<unknown>>()

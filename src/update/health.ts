@@ -5,7 +5,7 @@ import { access, mkdir, readFile } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { basename, dirname } from 'node:path'
 import type { SlotState } from '../daemon/protocol.ts'
-import { writeAtomic } from '../exec/atomic-write-async.ts'
+import { writeAtomicPatient } from '../exec/atomic-write-async.ts'
 import { currentPath, healthPath } from './layout.ts'
 import { isVersion } from './manifest.ts'
 
@@ -100,7 +100,7 @@ export class HealthProof {
     const path = healthPath(root, version)
     try {
       await mkdir(dirname(path), { recursive: true })
-      await writeAtomic(`${path}.${process.pid}.tmp`, path, JSON.stringify({ version, pid: process.pid, at: new Date().toISOString() }) + '\n')
+      await writeAtomicPatient(`${path}.${process.pid}.tmp`, path, JSON.stringify({ version, pid: process.pid, at: new Date().toISOString() }) + '\n')
       this.log(`atualizações: a versão ${version} confirmou que subiu`)
     } catch (e) {
       this.written = false
