@@ -328,12 +328,14 @@ describe('after a restart', () => {
   test('pausing and resuming recompute the stage of the summary, the index and the event', async () => {
     const home = await newHome()
     const a = open(home)
-    const one = await create(a.s, 'um')
-    await askIn(a.s, one.issue.id, 'quando?')
+    const asked = await create(a.s, 'pergunta')
+    await askIn(a.s, asked.issue.id, 'quando?')
+    assert.equal((await a.s.get(asked.issue.id)).summary.stage, 'planning', 'a question starts nothing')
+    const one = await create(a.s, 'um', { plan: '> a' })
     assert.equal((await a.s.get(one.issue.id)).summary.stage, 'doing')
     const paused = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
-    assert.equal(paused.summary.stage, 'planning', 'paused: nobody works on it')
-    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the index follows')
+    assert.equal(paused.summary.stage, 'impeded', 'paused after it started: nobody works on it')
+    assert.deepEqual((await sorted(a.s)).filter((x) => x.id === one.issue.id).map((x) => x.stage), ['impeded'], 'the index follows')
     const back = await a.s.actOnIssue(one.issue.id, GUGA, ({ issue }, stamp) => resumeIssue(issue, undefined, stamp))
     assert.equal(back.summary.stage, 'doing', 'resumed')
     await a.s.dispose()
@@ -388,12 +390,12 @@ describe('after a restart', () => {
     await fsIo.writeTextAtomic(closedFile, JSON.stringify(closed))
     const b = open(home)
     const listed = await sorted(b.s)
-    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['doing'], 'the open issue has the stage of the new rule')
+    assert.deepEqual(listed.filter((x) => x.id === one.issue.id).map((x) => x.stage), ['planning'], 'the open issue has the stage of the new rule')
     assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[6, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[6, 'planning']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')
@@ -521,7 +523,7 @@ describe('the index in memory', () => {
     let pages = 0
     do {
       const page = await s.list({ limit: 200, ...(cursor ? { cursor } : {}) })
-      assert.deepEqual([page.total, page.counts], [450, { planning: 350, doing: 100, presenting: 0, closed: 50 }])
+      assert.deepEqual([page.total, page.counts], [450, { planning: 350, impeded: 0, doing: 100, presenting: 0, closed: 50 }])
       seen.push(...page.issues.map((x) => x.id))
       cursor = page.next
       pages++
@@ -534,7 +536,7 @@ describe('the index in memory', () => {
     assert.equal(await totals({ closed: true }), 500)
     assert.equal(await totals({ stage: ['closed'] }), 50)
     const doing = await s.list({ stage: ['doing'], tag: 'acao', limit: 1 })
-    assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, doing: 100, presenting: 0, closed: 0 }])
+    assert.deepEqual([doing.total, doing.issues.length, doing.counts], [100, 1, { planning: 0, impeded: 0, doing: 100, presenting: 0, closed: 0 }])
     assert.deepEqual([await totals({ to: 'b1', closed: true }), await totals({ owner: 'b1' }), await totals({ with_you: true })], [250, 0, 0])
     assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: '#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
     await assert.rejects(s.list({ cursor: 'x' }), code('bad-arg', /next/))
@@ -666,7 +668,7 @@ describe('closed issues out of memory', () => {
     const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
     const tag = q.tag === undefined ? undefined : fold(q.tag)
     const wanted = (st: Stage): boolean => (q.stage?.length ? q.stage.includes(st) : q.closed === true || st !== 'closed')
-    const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+    const counts: Record<Stage, number> = { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }
     const hits: Summary[] = []
     for (const x of all) {
       const hay = fold([`issue#${x.number}`, x.title, ...x.tags, x.ownerName ?? ''].join('\n'))

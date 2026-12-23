@@ -85,6 +85,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; color: var(--fg); }
 .is-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); }
 .is-state[data-stage="doing"]::before { background: var(--ok); }
+.is-state[data-stage="impeded"]::before { background: var(--warn); }
 .is-state[data-stage="presenting"]::before { background: var(--accent); }
 .is-state[data-stage="planning"]::before { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .is-state[data-stage="closed"] { color: var(--fg-dim); }

@@ -20,7 +20,7 @@ export const plural = (n: number, one: string, many: string): string => `${n} ${
 // the daemon's own sentences read it too. They are re-exported here for the screen's files.
 export { STAGE_NAME, STATE_WORD, DELIVERABLE_STATE_NAME, SECTION_TITLE, type SectionKey }
 export const STAGE_TIP: Record<Stage, string> = {
-  planning: 'por começar, ou parada', doing: 'alguém está tocando, ou espera uma resposta', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
+  planning: 'por começar', impeded: 'começou, e agora ninguém está tocando', doing: 'alguém está tocando', presenting: 'tudo entregue, nada pendente', closed: 'acabou',
 }
 
 /** How a person is named: the person herself is "você". */

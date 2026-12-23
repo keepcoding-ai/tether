@@ -303,23 +303,23 @@ describe('layoutOf: sections, order, emptiness', () => {
   })
 
   test('plan summary in the flat form: done of live, with blocked and parked', () => {
-    assert.equal(section(full(new Scene('x a\n! b\n- c\n. d')), 'plan').summary, '1 de 3 feitos, 1 travado, 1 deixado de lado')
+    assert.equal(section(full(new Scene('x a\n! b\n- c\n. d')), 'plan').summary, '1 de 3 feitos, 1 impedido, 1 deixado de lado')
     assert.equal(section(full(new Scene('x a')), 'plan').summary, '1 de 1 feito')
   })
 
   test('plan summary with milestones: marcos done of the first level, blocked ones named', () => {
     const scene = new Scene('A\n  x a\n  x b\nB\n  ! c\nC\n  . d\nD\n  - e')
-    assert.equal(layoutOf(scene.document()).sections[0]!.summary, '1 de 3 marcos feitos, 1 travado')
+    assert.equal(layoutOf(scene.document()).sections[0]!.summary, '1 de 3 marcos feitos, 1 impedido')
     assert.equal(layoutOf(new Scene('A\n  x a').document()).sections[0]!.summary, '1 de 1 marco feito')
   })
 
   test('the blocked number counts the deepest blocked items; the bar counts milestones', () => {
     const plan = layoutOf(new Scene('A\n  ! a\n  ! b\n  ! e\nB\n  G\n    ! c\n  . d\n! E\n- F\n  ! f').document()).sections[0]!
     // a, b, e, c and the childless milestone E: not the group G over c, nothing under the parked F.
-    assert.equal(plan.summary, '0 de 3 marcos feitos, 5 travados')
+    assert.equal(plan.summary, '0 de 3 marcos feitos, 5 impedidos')
     assert.deepEqual(plan.bar, { done: 0, doing: 0, blocked: 3, all: 3 })
     // A blocked milestone with nothing blocked inside is itself what is stuck.
-    assert.equal(layoutOf(new Scene('A\n  x a\n! B').document()).sections[0]!.summary, '1 de 2 marcos feitos, 1 travado')
+    assert.equal(layoutOf(new Scene('A\n  x a\n! B').document()).sections[0]!.summary, '1 de 2 marcos feitos, 1 impedido')
   })
 
   test('the summary carries the same milestone count as the plan section', () => {
@@ -400,7 +400,7 @@ describe('rows', () => {
   test('plan and yours rows; an id nobody has is nothing', () => {
     const scene = new Scene('! a')
     scene.item({ add: { section: 'yours', text: 'ligar' } }, PERSON)
-    assert.deepEqual(rowOf(scene.document(), 'p1'), { kind: 'plan', id: 'p1', text: 'a', state: 'blocked', word: 'travado' })
+    assert.deepEqual(rowOf(scene.document(), 'p1'), { kind: 'plan', id: 'p1', text: 'a', state: 'blocked', word: 'impedido' })
     assert.deepEqual(rowOf(scene.document(), 'y2'), { kind: 'yours', id: 'y2', text: 'ligar', done: false })
     assert.equal(rowOf(scene.document(), 'p9'), undefined)
     assert.equal(rowOf(scene.document(), 'zz'), undefined)
@@ -533,7 +533,7 @@ describe('propsOf and the words', () => {
   })
 
   test('the stage words are Portuguese (words.ts)', () => {
-    assert.deepEqual(STAGE_NAME, { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
+    assert.deepEqual(STAGE_NAME, { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
   })
 
   test('whenText: hoje, ontem, the day and month, another year', () => {

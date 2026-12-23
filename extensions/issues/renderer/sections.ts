@@ -139,10 +139,10 @@ function fileButton(name: string, mac: boolean): HTMLButtonElement {
   return b
 }
 
-/** The summary's words; "N travado(s)" is said in its own colour. */
+/** The summary's words; "N impedido(s)" is said in its own colour. */
 function summaryText(text: string): HTMLElement {
   const out = make('span', 'is-sum-t')
-  const found = /\d+ travados?/.exec(text)
+  const found = /\d+ impedidos?/.exec(text)
   if (!found) { out.textContent = text; return out }
   out.append(text.slice(0, found.index), make('span', 'is-bl', found[0]), text.slice(found.index + found[0].length))
   return out

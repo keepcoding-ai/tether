@@ -18,7 +18,7 @@ import type { Summary } from '../../extensions/issues/schema.ts'
 
 /** The model's English keys, which the person must never read as words. */
 const ENGLISH = new Set([
-  'needs-you', 'needs', 'deliverables', 'deliverable', 'plan', 'yours', 'attachments', 'planning', 'doing', 'presenting', 'closed', 'suspended', 'hibernated',
+  'needs-you', 'needs', 'deliverables', 'deliverable', 'plan', 'yours', 'attachments', 'planning', 'impeded', 'doing', 'presenting', 'closed', 'suspended', 'hibernated',
   'planned', 'blocked', 'done', 'parked', 'delivered', 'approved', 'returned', 'state', 'owner', 'to', 'channel', 'opened-by', 'tags', 'tag', 'opened', 'changed',
   'priority', 'desk', 'depends-on', 'stage', 'reopen',
 ])
@@ -88,9 +88,9 @@ describe('the number of an issue', () => {
 
 describe('the table of words', () => {
   test('one table holds the words, and the tables of the other files come from it', () => {
-    assert.deepEqual(STAGE_NAME, { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
+    assert.deepEqual(STAGE_NAME, { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
     assert.deepEqual(STAGE_MANY.closed, 'encerradas')
-    assert.deepEqual(STATE_WORD, { planned: 'a fazer', doing: 'fazendo', blocked: 'travado', done: 'feito', parked: 'deixado de lado' })
+    assert.deepEqual(STATE_WORD, { planned: 'a fazer', doing: 'fazendo', blocked: 'impedido', done: 'feito', parked: 'deixado de lado' })
     assert.deepEqual(PLAN_STATE_NAME, STATE_WORD)
     assert.deepEqual(SECTION_TITLE, { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })
     assert.deepEqual(DELIVERABLE_STATE_NAME, { planned: 'por entregar', delivered: 'espera aval', approved: 'aprovada', returned: 'devolvida', parked: 'deixada de lado' })
@@ -100,8 +100,8 @@ describe('the table of words', () => {
   })
 
   test('the words agree in gender and number', () => {
-    assert.equal(planStateCount('blocked', 2), '2 travados')
-    assert.equal(planStateCount('blocked', 1), '1 travado')
+    assert.equal(planStateCount('blocked', 2), '2 impedidos')
+    assert.equal(planStateCount('blocked', 1), '1 impedido')
     assert.equal(planStateCount('parked', 3), '3 deixados de lado')
     assert.equal(`1 entrega ${deliveryState('approved', 1)}`, '1 entrega aprovada')
     assert.equal(`2 entregas ${deliveryState('approved', 2)}`, '2 entregas aprovadas')
@@ -171,14 +171,14 @@ describe('the issue tab', () => {
     assert.deepEqual(leaks(layout.sections.flatMap((s) => [s.title, s.summary ?? '', s.aside?.text ?? ''])), [])
     const ids = [...[0, 1, 2, 3].map((n) => idOf(scene, 'plan', n)), ...[0, 1, 2].map((n) => idOf(scene, 'deliverables', n))]
     const words = ids.map((id) => { const row = rowOf(document, id); return row && 'word' in row ? row.word : '?' })
-    assert.deepEqual(words, ['', '', 'travado', 'deixado de lado', 'a fazer', '', 'aprovada'])
+    assert.deepEqual(words, ['', '', 'impedido', 'deixado de lado', 'a fazer', '', 'aprovada'])
     assert.equal(headerOf(document, Date.parse('2026-12-12T12:00:00.000Z')).parts.length > 0, true)
   })
 
-  test('the plan and delivery counts say "feitos", "travados" and "aprovadas"', () => {
+  test('the plan and delivery counts say "feitos", "impedidos" and "aprovadas"', () => {
     const summaries = layoutOf(full().document()).sections.map((s) => s.summary)
     assert.match(summaries[1] ?? '', /^1 de 4 aprovadas$/)
-    assert.match(summaries[2] ?? '', /feitos?, 1 travado/)
+    assert.match(summaries[2] ?? '', /feitos?, 1 impedido/)
   })
 })
 
@@ -188,17 +188,17 @@ describe('the pad, the quote, the strip and the picker', () => {
   test('the pad names its moments, its groupings, its filters and each issue state in Portuguese', () => {
     assert.deepEqual(leaks([...MOMENTS.map((m) => m[1]), ...BYS.map((b) => b[1]), ...Object.values(FILTER_WORD)]), [])
     assert.deepEqual(BYS.map((b) => b[1]), ['momento', 'mesa', 'dono', 'etiqueta'])
-    assert.deepEqual(MOMENTS.map((m) => m[1]), ['Esperam você', 'Andando', 'Apresentando', 'Paradas', 'Planejando', 'Suspensas', 'Hibernadas'])
-    const stages = ['planning', 'doing', 'presenting', 'closed'] as const
+    assert.deepEqual(MOMENTS.map((m) => m[1]), ['Esperam você', 'Andando', 'Impedidas', 'Apresentando', 'Paradas', 'Planejando', 'Suspensas', 'Hibernadas'])
+    const stages = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
     const shownStates = [
       ...stages.map((stage) => stateOf(summary({ stage, pause: undefined, closedAt: stage === 'closed' ? '2026-12-12T10:00:00.000Z' : undefined }))),
       stateOf(summary({ pause: { kind: 'suspended', by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' } })),
       stateOf(summary({ pause: { kind: 'hibernated', by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' } })),
       stateOf(summary({ stage: 'doing', pause: undefined, counts: { planned: 0, doing: 0, blocked: 2, done: 0, parked: 0 } })),
     ]
-    assert.deepEqual(shownStates.map(stateWord), ['planejando', 'andando', 'apresentando', 'encerrada', 'suspensa', 'hibernada', 'travada'])
+    assert.deepEqual(shownStates.map(stateWord), ['planejando', 'impedida', 'andando', 'apresentando', 'encerrada', 'suspensa', 'hibernada', 'com passo impedido'])
     assert.deepEqual(leaks(shownStates.map(stateWord)), [])
-    assert.equal(chipName({ k: 'blocked', v: '' }, { desk: () => '', owner: (id) => id }), 'travadas')
+    assert.equal(chipName({ k: 'blocked', v: '' }, { desk: () => '', owner: (id) => id }), 'impedidas')
   })
 
   test('a quote says each item\'s state, and the issue\'s moment, in Portuguese', () => {
@@ -208,7 +208,7 @@ describe('the pad, the quote, the strip and the picker', () => {
     const ids = [undefined, idOf(scene, 'questions', 0), ...[0, 1, 2, 3].map((n) => idOf(scene, 'plan', n)), idOf(scene, 'yours', 0), ...[0, 1, 2, 3].map((n) => idOf(scene, 'deliverables', n))]
     const lines = ids.flatMap((id) => { const v = quoteView(document, id); const f = itemFacts(document, id); return [v?.state ?? '', v?.head ?? '', f?.part ?? '', f?.state ?? ''] })
     assert.deepEqual(leaks(lines), [])
-    assert.equal(quoteView(document, p3)?.state, 'travado')
+    assert.equal(quoteView(document, p3)?.state, 'impedido')
     assert.equal(quoteView(document, d3)?.state, 'aprovada')
     assert.equal(itemFacts(document, d1)?.part, 'Entregas')
     assert.equal(itemFacts(document, idOf(scene, 'questions', 0))?.part, 'Precisa de você')
@@ -220,6 +220,6 @@ void ISSUE_ID
 void tick
 
 test('the pad group counts blocked ISSUES in the feminine, in Portuguese', () => {
-  assert.deepEqual([blockedIssuesCount(1), blockedIssuesCount(2)], ['1 travada', '2 travadas'])
+  assert.deepEqual([blockedIssuesCount(1), blockedIssuesCount(2)], ['1 impedida', '2 impedidas'])
   assert.ok(!/blocked/.test(blockedIssuesCount(3)))
 })

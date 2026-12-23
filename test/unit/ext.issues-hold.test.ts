@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
-import { everyWords, holdOf, holdWords, NO_REASON, stepsByQuestion, stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
+import { everyWords, holdOf, holdWords, impededBy, NO_REASON,stepsByQuestion, stepsWords, whenWords } from '../../extensions/issues/hold-view.ts'
 import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -40,7 +40,7 @@ describe('blocking a step', () => {
     assert.deepEqual(step(r.doc).hold, {
       reason: 'falta espaço', way: 'agent', plan: 'apago os builds velhos', wait: { resource: 'disk', free: 20 }, review: '2026-12-12T10:30:00.000Z', every: 30, by: 'a1', byName: 'ana', at: AT,
     })
-    assert.deepEqual(r.entries.map((e) => [e.act, e.item, e.text]), [['state', 'p1', `marcou "a" como travado: falta espaço; espera 20 GB livres no disco; rever até ${whenWords('2026-12-12T10:30:00.000Z')}`]])
+    assert.deepEqual(r.entries.map((e) => [e.act, e.item, e.text]), [['state', 'p1', `marcou "a" como impedido: falta espaço; espera 20 GB livres no disco; rever até ${whenWords('2026-12-12T10:30:00.000Z')}`]])
   })
 
   test('with nothing, one refusal names everything and shows how; nothing changes', () => {
@@ -254,7 +254,7 @@ describe('changing an impediment', () => {
 })
 
 describe('leaving `blocked`', () => {
-  const WAS = /; estava travado: falta espaço; espera 20 GB livres no disco; rever até /
+  const WAS = /; estava impedido: falta espaço; espera 20 GB livres no disco; rever até /
 
   test('any other state takes it away and the entry says what it was', () => {
     for (const state of ['planned', 'doing', 'done', 'parked'] as const) {
@@ -271,7 +271,7 @@ describe('leaving `blocked`', () => {
     assert.equal(step(gone.doc).state, 'planned', 'the group is a leaf again, not blocked without a reason')
     const grown = applyOutline(doc, { outline: 'b', under: 'p2' }, LATER)
     assert.deepEqual(['hold' in step(grown.doc, 'p2'), step(grown.doc, 'p2').state], [false, 'planned'])
-    assert.match(grown.entries[0]!.text, /fez de "a" um grupo; estava travado: falta espaço/)
+    assert.match(grown.entries[0]!.text, /fez de "a" um grupo; estava impedido: falta espaço/)
     let back = returnDeliverable(deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc, { item: 'd1', note: 'capa' }, GUGA, 'user').doc
     back = block(back, 'p2', DISK).doc
     const sent = deliver(back, { item: 'd1' }, LATER)
@@ -318,6 +318,47 @@ describe('reading', () => {
     const broken = (over: object): boolean => ItemsDoc.safeParse({ ...doc, plan: [{ ...doc.plan[0], hold: { ...doc.plan[0]!.hold, ...over } }] }).success
     assert.equal(broken({}), true)
     for (const over of [{ plan: undefined }, { review: undefined }, { wait: {} }, { wait: { date: true, resource: 'internet' } }, { wait: { resource: 'disk' } }, { way: 'to' }, { fired: 1 }]) assert.equal(broken(over), false, JSON.stringify(over))
+  })
+})
+
+describe('why the issue is impeded', () => {
+  const NILO = { id: 's9', name: 'Nilo' }, BIA = { id: 'b1', name: 'bia' }
+  const make = (over: Partial<Issue> = {}, to = { id: 'user', name: 'Guga' }): Issue => ({ ...openIssue({ id: SELF, number: 12, title: 'Deploy', person: { id: 'user', name: 'Guga' }, owner: NILO, to }, ANA).issue, started: AT, ...over })
+  const why = (doc: ItemsDoc, i = make()) => impededBy(summaryOf(i, doc, derivePlan(doc.plan)), (id) => (id === 'i_other64' ? 64 : undefined))
+  const paused = (by: Stamp, reason?: string): Partial<Issue> => ({ pause: { kind: 'suspended', by: by.by, byName: by.byName, at: AT, ...(reason ? { reason } : {}) } })
+  const plan = 'p'
+
+  test('the impediment comes first: another issue by its number, the machine by what it lacks, the owner, whom the issue is for', () => {
+    const held = (hold: HoldArgs, i?: Issue) => why(block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'falta algo', plan, ...hold }).doc, i)
+    assert.deepEqual(held({ wait: { issue: 64 } }), { turn: 'issue', from: 'hold', words: 'espera a #64', issue: 'i_other64', reason: 'falta algo' })
+    for (const [resource, reason] of [['memory', 'sem memória'], ['disk', 'sem espaço no disco'], ['internet', 'sem internet']] as const) {
+      assert.deepEqual(held({ wait: { resource, ...(resource === 'internet' ? {} : { free: 4 }) } }), { turn: 'machine', from: 'hold', words: 'espera a máquina', reason })
+    }
+    assert.deepEqual(held({ wait: { date: true }, review: '1d' }), { turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason: 'falta algo' })
+    assert.deepEqual(held({ wait: { question: 'q2' } }), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
+    assert.deepEqual(held({ wait: { question: 'q2' } }, make({}, BIA)), { turn: 'to', from: 'hold', words: 'espera bia', who: 'b1', reason: 'falta algo' })
+    const s = summaryOf(make(), block(planned('a'), 'p1', { reason: 'r', plan, wait: { issue: 64 } }).doc, derivePlan(block(planned('a'), 'p1', { reason: 'r', plan, wait: { issue: 64 } }).doc.plan))
+    assert.equal(impededBy(s)!.words, 'espera outra issue', 'nobody gave the number')
+    assert.equal(held({ wait: { date: true }, review: '1d' }, make(paused(GUGA, 'férias')))!.from, 'hold', 'before the pause')
+  })
+
+  test('then an open question, then the pause, then nothing on the record', () => {
+    const asked = askQuestion(planned('a'), { question: 'Qual cor?' }, ANA).doc
+    assert.deepEqual(why(asked), { turn: 'you', from: 'question', words: 'espera você', reason: 'Qual cor?' })
+    assert.deepEqual(why(asked, make({}, BIA)), { turn: 'to', from: 'question', words: 'espera bia', who: 'b1', reason: 'Qual cor?' })
+    assert.equal(why(asked, make(paused(GUGA)))!.from, 'question')
+    assert.deepEqual(why(planned('a'), make(paused(GUGA))), { turn: 'paused', from: 'pause', words: 'suspensa por você', reason: 'sem motivo' })
+    assert.deepEqual(why(planned('a'), make(paused(ANA, 'urgência'))), { turn: 'paused', from: 'pause', words: 'suspensa por ana', who: 'a1', reason: 'urgência' })
+    assert.deepEqual(why(planned('a')), { turn: 'owner', from: 'nothing', words: 'espera Nilo', who: 's9', reason: 'sem motivo' })
+    assert.deepEqual(why(planned('a'), make({ owner: undefined, ownerName: undefined })), { turn: 'owner', from: 'nothing', words: 'espera um dono', reason: 'sem motivo' })
+  })
+
+  test('an old blocked step with no reason says the short one; any other moment says nothing', () => {
+    const old = planned('a')
+    assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.reason, 'sem motivo')
+    assert.equal(why(planned('> a')), undefined)
+    assert.equal(why(planned('a'), make({ started: false })), undefined)
+    assert.equal(why(planned('a'), make({ closedAt: AT })), undefined)
   })
 })
 

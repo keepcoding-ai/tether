@@ -52,9 +52,9 @@ const singulars = <K extends string>(table: Readonly<Record<K, readonly [string,
 // ---- the moment of the issue ----------------------------------------------------------------------------------------
 
 /** The moment of an issue (its `stage`), as one issue says it. */
-export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
+export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
 /** The same, for many issues (a group's head, a count). */
-export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
+export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedidas', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
 
 /** An issue's pause, as the issue says it. */
 export const PAUSE_NAME: Readonly<Record<PauseKind, string>> = { suspended: 'suspensa', hibernated: 'hibernada' }
@@ -64,15 +64,17 @@ export const PAUSE_MANY: Readonly<Record<PauseKind, string>> = { suspended: 'sus
 
 /** The state of a plan item (a step: masculine): [one, many]. */
 export const PLAN_STATE: Readonly<Record<PlanState, readonly [string, string]>> = {
-  planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['travado', 'travados'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
+  planned: ['a fazer', 'a fazer'], doing: ['fazendo', 'fazendo'], blocked: ['impedido', 'impedidos'], done: ['feito', 'feitos'], parked: ['deixado de lado', 'deixados de lado'],
 }
 /** The state of a plan item, in the singular. */
 export const STATE_WORD: Readonly<Record<PlanState, string>> = singulars(PLAN_STATE)
-/** "1 travada", "2 travadas": issues (feminine) that are blocked, as the pad's group counts them. */
-export const BLOCKED_ISSUES: readonly [string, string] = ['travada', 'travadas']
+/** "1 impedida", "2 impedidas": issues (feminine) that are impeded, as the pad's group counts them. */
+export const BLOCKED_ISSUES: readonly [string, string] = ['impedida', 'impedidas']
 export const blockedIssuesCount = (n: number): string => `${n} ${BLOCKED_ISSUES[n === 1 ? 0 : 1]}`
+/** An issue of any other moment that has an impeded step: never the bare word, which is the moment's. */
+export const WITH_BLOCKED_STEP = 'com passo impedido'
 
-/** "1 travado", "2 travados", "3 a fazer": the state word agreeing with `n`. */
+/** "1 impedido", "2 impedidos", "3 a fazer": the state word agreeing with `n`. */
 export const planStateCount = (state: PlanState, n: number): string => `${n} ${PLAN_STATE[state][n === 1 ? 0 : 1]}`
 
 /** The state of a deliverable (an "entrega": feminine): [one, many]. */

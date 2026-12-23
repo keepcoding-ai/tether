@@ -14,7 +14,7 @@ export const WORKFLOW_LISTS = ['workflow', 'dev'] as const
 export const LISTS = [...SECTIONS, ...WORKFLOW_LISTS] as const
 export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
-export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+export const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 /** The two pauses: `suspended` stays in sight (marked), `hibernated` leaves the default list and counts. */
 export const PAUSES = ['suspended', 'hibernated'] as const
 /** What of the machine an impediment may wait for. */

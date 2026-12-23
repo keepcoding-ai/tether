@@ -642,7 +642,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
       const openOnly = q.open_only === true
       const wanted = (stage: Stage): boolean => !(openOnly && stage === 'closed') && (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
-      const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+      const counts: Record<Stage, number> = { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }
       let hibernated = 0
       const asked = pauseAsked(q)
       const at = now().getTime()

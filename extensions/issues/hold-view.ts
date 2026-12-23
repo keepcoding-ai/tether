@@ -2,7 +2,7 @@
 // carries. The rules that write it are in hold-rules.ts. The screen may load this: no zod, from the schema types only.
 import type { PlanView } from './plan-walk.ts'
 import type { Hold, PlanItem, Question, Summary } from './schema.ts'
-import { issueNo } from './words.ts'
+import { issueNo, PAUSE_NAME } from './words.ts'
 
 /** What a blocked step with no impediment on the record says (a file older than the impediments). */
 export const NO_REASON = 'sem motivo registrado'
@@ -78,6 +78,65 @@ export const holdWords = (hold: Hold, names: HoldNames): string =>
 type SummaryHold = NonNullable<Summary['hold']>
 /** Whose turn it is, from who must act first to who acts alone: the order the summary picks by. */
 const TURNS: readonly SummaryHold['turn'][] = ['you', 'to', 'owner', 'issue', 'machine']
+
+// ---- why the issue is impeded ----------------------------------------------------------------
+
+/** `paused`: nobody's turn until it is resumed; `who` is the one who paused it. */
+export type ImpededTurn = SummaryHold['turn'] | 'paused'
+
+export interface Impeded {
+  turn: ImpededTurn
+  /** What says so: the impediment of a step, an open question, the pause, or nothing on the record. */
+  from: 'hold' | 'question' | 'pause' | 'nothing'
+  /** The slot whose turn it is, or who paused it; absent for the person, another issue, the machine, and an issue with no owner. */
+  who?: string
+  /** The id of the issue it waits for. */
+  issue?: string
+  /** "espera você", "espera a #64", "espera a máquina", "espera Nilo", "suspensa por Nilo". */
+  words: string
+  /** Why, short: the impediment's reason, what the machine lacks, the question, the pause's reason, or `NO_REASON_SHORT`. */
+  reason: string
+}
+
+export const NO_REASON_SHORT = 'sem motivo'
+const LACKS: Readonly<Record<NonNullable<SummaryHold['resource']>, string>> = { memory: 'sem memória', disk: 'sem espaço no disco', internet: 'sem internet' }
+/** The person's id, as `USER` of rules.ts, which loads this file. */
+const PERSON = 'user'
+
+/**
+ * Whose turn it is in an issue of the moment `impeded`, and why, from the summary alone; undefined in any other moment. In this order:
+ * the impediment the summary carries, an open question, the pause, nothing registered (the owner's turn). `numberOf` gives the number
+ * of the issue it waits for, which the summary has only by id; not known, the words say "outra issue".
+ */
+export function impededBy(s: Summary, numberOf?: (id: string) => number | undefined): Impeded | undefined {
+  if (s.stage !== 'impeded') return undefined
+  const agent = (id: string | undefined, name: string | undefined, none: string): Pick<Impeded, 'words' | 'who'> =>
+    (id === PERSON ? { words: 'espera você' } : id === undefined ? { words: `espera ${none}` } : { words: `espera ${name || id}`, who: id })
+  const turnWords = (turn: SummaryHold['turn'], issue?: string): Pick<Impeded, 'words' | 'who' | 'issue'> => {
+    if (turn === 'you') return { words: 'espera você' }
+    if (turn === 'machine') return { words: 'espera a máquina' }
+    if (turn === 'to') return agent(s.to, s.toName, s.to)
+    if (turn === 'owner') return agent(s.owner, s.ownerName, 'um dono')
+    const n = issue === undefined ? undefined : numberOf?.(issue)
+    return { words: n === undefined ? 'espera outra issue' : `espera a ${issueNo(n)}`, ...(issue === undefined ? {} : { issue }) }
+  }
+  if (s.hold) {
+    const { turn, issue, resource, reason } = s.hold
+    const short = turn === 'machine' && resource ? LACKS[resource] : reason === NO_REASON ? NO_REASON_SHORT : reason
+    return { turn, from: 'hold', ...turnWords(turn, issue), reason: short }
+  }
+  if (s.questions > 0) {
+    const turn = s.to === PERSON ? 'you' : 'to'
+    return { turn, from: 'question', ...turnWords(turn), reason: s.question ?? 'uma pergunta em aberto' }
+  }
+  if (s.pause) {
+    const { kind, by, byName, reason } = s.pause
+    return { turn: 'paused', from: 'pause', words: `${PAUSE_NAME[kind]} por ${by === PERSON ? 'você' : byName || by}`, ...(by === PERSON ? {} : { who: by }), reason: reason ?? NO_REASON_SHORT }
+  }
+  return { turn: 'owner', from: 'nothing', ...turnWords('owner'), reason: NO_REASON_SHORT }
+}
+
+// ---- the impediment the summary carries ------------------------------------------------------
 
 /** An answered question gives the turn back to the owner, who reviews; so does one that left the issue. */
 function turnOf(wait: Hold['wait'] | undefined, open: ReadonlySet<string>, toPerson: boolean): SummaryHold['turn'] {

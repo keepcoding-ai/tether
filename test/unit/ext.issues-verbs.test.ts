@@ -75,7 +75,7 @@ describe('the input schemas come from ARGS', () => {
 
   test('the shapes ARGS uses come out as JSON Schema; a description for an argument that does not exist is refused', () => {
     assert.deepEqual(jsonSchemaOf(ARGS.list.shape.limit), { type: 'integer', minimum: 1, maximum: 200 })
-    assert.deepEqual(jsonSchemaOf(ARGS.list.shape.stage), { type: 'array', items: { type: 'string', enum: ['planning', 'doing', 'presenting', 'closed'] } })
+    assert.deepEqual(jsonSchemaOf(ARGS.list.shape.stage), { type: 'array', items: { type: 'string', enum: ['planning', 'impeded', 'doing', 'presenting', 'closed'] } })
     assert.deepEqual(jsonSchemaOf(ARGS.read.shape.issue), { type: ['string', 'number'] })
     assert.deepEqual(jsonSchemaOf(ARGS.approve.shape.items), { type: 'array', items: { type: 'string' }, minItems: 1 })
     assert.deepEqual(jsonSchemaOf(ARGS.resolve.shape.reopen), { type: 'boolean', enum: [true] })
@@ -461,7 +461,7 @@ describe('the requests of the screen', () => {
 })
 
 describe('the text is all the agent sees (textComplete)', () => {
-  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - deixado de lado'
+  const LEGEND = 'marcas: x feito, > fazendo, ! impedido, . a fazer, - deixado de lado'
 
   test('only list and read leave the data out of the MCP door; an act keeps text and JSON', async () => {
     const b = await bench()

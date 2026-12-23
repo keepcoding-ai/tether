@@ -350,18 +350,20 @@ type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
  * 1. `closed`: it has `closedAt`;
  * 2. `presenting`: there is a deliverable, every one is `delivered` or `approved`, and no live plan leaf is planned, doing or blocked:
  *    all is ready and nothing is pending, only the owner's closing is missing (an open question does not take it out);
- * 3. `doing`: somebody is working or the issue waits for an answer: a live leaf is `doing`, a deliverable is `returned`, or a question is open;
- *    but never when the issue is paused (suspended or hibernated): nobody is working on it, so it falls to `planning`;
- * 4. `planning`: all the rest, what is yet to start or is stopped, even half done (steps done with others planned, a `blocked` leaf with no open question).
- * Parked things count for nothing. So an issue nobody is working on goes back to `planning` instead of staying in `doing` forever.
+ * 3. `doing`: somebody is working: a live leaf is `doing` or a live deliverable is `returned`; never when the issue is paused
+ *    (suspended or hibernated);
+ * 4. `impeded`: it started (`startedOf`) and nobody is working on it, whatever the reason: only blocked steps, an open question, a pause,
+ *    or steps left with nothing registered. Who has the turn, and why, is `impededBy` (hold-view.ts);
+ * 5. `planning`: it never started, or was taken back to planning. An open question leaves it here (it waits for the person all the same).
+ * Parked things count for nothing. So an issue that started never goes back to `planning` by itself, only by `takeBackToPlanning`.
  */
-export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause'>, doc: ItemsDoc, view: PlanView): Stage {
+export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause' | 'started'>, doc: ItemsDoc, view: PlanView): Stage {
   if (issue.closedAt !== undefined) return 'closed'
   const live = doc.deliverables.filter((d) => d.state !== 'parked')
   const { planned, doing, blocked } = view.counts
   if (live.length > 0 && live.every((d) => d.state === 'delivered' || d.state === 'approved') && planned + doing + blocked === 0) return 'presenting'
-  if (issue.pause === undefined && (doing > 0 || live.some((d) => d.state === 'returned') || doc.questions.some((q) => q.state === 'open'))) return 'doing'
-  return 'planning'
+  if (issue.pause === undefined && (doing > 0 || live.some((d) => d.state === 'returned'))) return 'doing'
+  return startedOf(issue, doc, view) === false ? 'planning' : 'impeded'
 }
 
 // ---- the start -------------------------------------------------------------------------------

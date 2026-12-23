@@ -37,7 +37,7 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
+  askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
   filterEntryOf, filterMenuOf, foldAllTo, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
   flipCount,
 } from './pad-rules.ts'
@@ -555,7 +555,7 @@ export class IssuesPad implements PadView {
   private sigOf(s: Summary): string {
     const sort = this.order === 'name' ? s.title : String(touchedAt(s))
     const shown = this.filtering ? passes(s, this.terms, this.filters, this.names) : true
-    return [momentOf(s, this.deps.now()), s.owner ?? '', s.desk ?? '', s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', s.counts.blocked > 0 && s.counts.doing === 0, sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
+    return [momentOf(s, this.deps.now()), s.owner ?? '', s.desk ?? '', s.tags.join('\u0002'), s.withYou > 0, s.pause?.kind ?? '', isBlocked(s), sort, this.by === 'moment' && s.withYou > 0 ? waitAt(s) : '', shown].join('\u0001')
   }
 
   /** An event of the daemon: the summary of an issue (undefined: it is gone). */
@@ -705,7 +705,7 @@ export class IssuesPad implements PadView {
       const opened = this.moreOpen.has(mkey)
       const cut = !filt ? cutOldest(g.items, TOP, opened, (s) => this.pinned(s.id), you ? waitAt : touchedAt) : { shown: g.items, extra: 0, cut: false }
       let q = 0, d = 0, blocked = 0
-      for (const s of g.items) { q += s.questions; d += s.delivered; if (s.counts.blocked > 0 && s.counts.doing === 0 && !s.pause) blocked++ }
+      for (const s of g.items) { q += s.questions; d += s.delivered; if (isBlocked(s)) blocked++ }
       const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
       const head: GroupItem = {
         kind: 'group', key: gkey, gkey, title: g.title, count: g.items.length, open: isOpened, you, asks: q + d, blocked, note, more: this.listCut,
