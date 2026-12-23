@@ -17,8 +17,9 @@ import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
 import { CardActs, type OwnRows } from './card-acts.ts'
 import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
-import type { BoardViewKind, BoardsClient, BoardView, GroupKind, LookKind, SetPatch } from './client.ts'
+import type { BoardViewKind, BoardsClient, BoardView, LookKind } from './client.ts'
 import { el, reconcile } from './dom.ts'
+import { LayoutSave, type Layout } from './layout-save.ts'
 import { BoardFeed, MORE_PER, WIDE_MAX, WIDE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, isNarrow, KN_CHOICES, KN_LABEL, knIcon, knNow, knOf, openStages, readingOrder, type KnMode } from './fit.ts'
@@ -136,9 +137,6 @@ const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | '
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
 ]
 
-/** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; kn?: KnMode; look?: LookKind }
-
 export interface BoardSnapshot {
   boardId: string
   name: string
@@ -203,10 +201,16 @@ export class BoardPane {
   private readonly reopening = new Set<string>()
   private panelV: PanelView | undefined
   private readonly flip = el('span', 'bd-flip')
+  private readonly laySave = new LayoutSave<BoardView>((patch) => this.host.client.set(this.boardId, patch), {
+    saved: (b) => { this.recordChanged(b) },
+    failed: (e) => {
+      this.host.say(e instanceof Error ? e.message : String(e))
+      this.paintFlip()
+      if (this.feed.visible && this.feed.data.loaded) this.paintBody()
+    },
+  })
   /** What the person changed in how to look, until the record has it. */
-  private lay: Layout | undefined
-  private layBusy = false
-  private layAgain = false
+  private get lay(): Layout | undefined { return this.laySave.overlay }
   /** The way of looking last drawn, to see another tab change it. */
   private drawnLay = ''
   /** The cards' look on screen ('' out of the kanban), to follow a flip once. */
@@ -1613,7 +1617,7 @@ export class BoardPane {
   /** The person changes how to look: the screen answers at once, and `set` carries it to every tab of the board. */
   private commitLayout(patch: Layout): void {
     if (this.disposed) return
-    this.lay = { ...this.lay, ...patch }
+    this.laySave.add(patch)
     this.paintFlip()
     if (patch.kn !== undefined && patch.view === undefined && patch.grp === undefined && patch.fold === undefined) {
       // Only the way the columns give way: the kanban's classes change, nothing is drawn again.
@@ -1623,28 +1627,7 @@ export class BoardPane {
       this.paintBody()
       if (was !== this.view()) this.feed.widen()
     }
-    if (this.layBusy) { this.layAgain = true; return }
-    this.saveLayout()
-  }
-
-  private saveLayout(): void {
-    const p = this.lay
-    if (!p) return
-    this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.kn ? { kn: p.kn } : {}), ...(p.look ? { look: p.look } : {}) }
-    this.host.client.set(this.boardId, patch).then((b) => {
-      this.layBusy = false
-      if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
-      this.lay = undefined
-      this.recordChanged(b)
-    }, (e: unknown) => {
-      this.layBusy = false
-      this.layAgain = false
-      this.lay = undefined
-      this.host.say(e instanceof Error ? e.message : String(e))
-      this.paintFlip()
-      if (this.feed.visible && this.feed.data.loaded) this.paintBody()
-    })
+    this.laySave.flush()
   }
 
   private openGroupMenu(a: HTMLElement, e: MouseEvent): void {
