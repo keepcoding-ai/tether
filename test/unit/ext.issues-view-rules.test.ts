@@ -286,7 +286,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(deliv.groups[3]!.label, '1 aprovada')
     assert.equal(deliv.groups[3]!.peek, 'A')
     assert.equal(deliv.summary, '1 de 4 aprovadas')
-    assert.equal(deliv.aside, '1 com Rita')
+    assert.deepEqual(deliv.aside, { text: '1 com', id: RITA.id, name: 'Rita' })
     assert.equal(deliv.count, 0, 'it is Rita who checks, not the person')
   })
 

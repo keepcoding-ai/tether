@@ -127,11 +127,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sh .ph.is-car, .is-fl .ph.is-car { width: 11px; height: 11px; color: var(--fg-dim); align-self: center; }
 .is-sh-t { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
 .is-cnt { flex: none; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); font: 700 10.5px/16px var(--ui); text-align: center; align-self: center; }
-.is-sum, .is-as { margin-left: auto; min-width: 0; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-sum { margin-left: auto; min-width: 0; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-sum { display: inline-flex; align-items: center; gap: 9px; }
 .is-sum-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .is-bl { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
-.is-sum + .is-as { margin-left: 10px; }
+.is-swho { display: inline-flex; align-items: center; gap: 4px; flex: none; padding-right: 4px; font-size: 12px; color: var(--fg-dim); }
+.is-swho .aid-view { gap: 5px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 /* A folded section's news: "2 novidades". */
 .is-nw { flex: none; margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--x-alert, var(--accent)); white-space: nowrap; }
 .is-pane .is-pl { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }

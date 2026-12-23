@@ -89,6 +89,8 @@ export interface SectionsOptions {
   vision?: VisionSection
   /** Right click on a row, at page coordinates. */
   onMenu(id: string, at: { x: number; y: number }): void
+  /** An agent's whole identity, leading to its tab; `key` changes when the badge must be redrawn. Absent: the name alone. */
+  who?(id: string, name: string): { key: string; build(): HTMLElement }
   /** Draws the plan in the body it is given. */
   mountPlan(root: HTMLElement): PlanLike
   folds?: SectionFolds
@@ -108,7 +110,7 @@ export interface SectionsOptions {
 }
 
 interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
-interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; headSig: string; plan?: PlanLike }
+interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; aside?: HTMLElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -568,9 +570,10 @@ export class Sections implements SectionsPort {
 
   /** The head: only outside the light form, and redone only when what it says changed. */
   private head(sec: Sec, view: SectionView, light: boolean, shut: boolean, news = 0): void {
-    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
+    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = sec.aside = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut, news])
+    const who = view.aside ? this.o.who?.(view.aside.id, view.aside.name) : undefined
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, who?.key, shut, news])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
@@ -582,7 +585,6 @@ export class Sections implements SectionsPort {
       icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', view.title),
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
-      ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
       ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
@@ -595,6 +597,10 @@ export class Sections implements SectionsPort {
       sec.plus = btn('is-pl', 'Nova tarefa sua', icon('plus'))
       sec.bar!.append(sec.plus)
     }
+    // Who checks sits outside the head's button: the badge is a link of its own.
+    sec.aside?.remove()
+    sec.aside = view.aside ? make('span', 'is-swho', `${view.aside.text} `, who ? who.build() : view.aside.name) : undefined
+    if (sec.aside) sec.bar!.append(sec.aside)
     sec.headSig = sig
   }
 

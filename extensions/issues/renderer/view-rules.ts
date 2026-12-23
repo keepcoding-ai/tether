@@ -330,7 +330,7 @@ export interface SectionView {
   /** The plan's head: the milestones as a bar (done, doing, blocked, of all). */
   bar?: { done: number; doing: number; blocked: number; all: number }
   /** "2 com Rita": deliveries that wait for somebody else. */
-  aside?: string
+  aside?: { text: string; id: string; name: string }
 }
 
 export interface LayoutView {
@@ -403,7 +403,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !quiet ? waiting.length : 0,
       summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
-      ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
+      ...(!mine && waiting.length > 0 ? { aside: { text: `${waiting.length} com`, id: s.to, name: nameOf(s.to, s.toName) } } : {}),
     })
   }
 

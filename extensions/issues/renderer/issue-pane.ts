@@ -114,6 +114,8 @@ export interface IssueHost {
   chip?(id: string, name: string): HTMLElement
   /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
   chipKey?(id: string, name: string): string
+  /** The same agent in its whole form (engine icon, emblem or letter, name), leading to its tab; absent, the chip. */
+  identity?(id: string, name: string): HTMLElement
   /** What the names drawn as plain text (the history) need to lead to the agent's tab; absent: they stay text. */
   agentLinks?: AgentLinkDeps
   /** Told when an agent's pane appeared, was renamed, went to sleep or ended (by slot id): the badges drawn for it are redone. */
@@ -435,6 +437,7 @@ export class IssuePane {
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
+      who: (id, name) => ({ key: this.host.chipKey?.(id, name) ?? name, build: () => this.identity(id, name) }),
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -1561,6 +1564,11 @@ export class IssuePane {
     const c = this.host.chip?.(id, name)
     if (c) return c
     return agentMark(id, name)
+  }
+
+  private identity(id: string, name: string): HTMLElement {
+    this.badged.add(id)
+    return this.host.identity?.(id, name) ?? this.chip(id, name)
   }
 
   /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */
