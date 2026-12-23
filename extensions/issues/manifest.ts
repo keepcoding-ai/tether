@@ -56,11 +56,12 @@ export const manifest: ExtensionManifest = {
   contributes: {
     paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
     commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag' }],
-    // Below the Processos' pad (order 30) on the left bar.
+    // Default order only (a dragged order is saved and wins). Left: files (10), Issues (12), Issue da guia (14), browser (20).
+    // Right: push-pin (5), Issue da mesa (7), then the rest (desk pad 10).
     pads: [
-      { id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 40 },
-      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'clipboard-text', defaultSide: 'left', scope: 'panel' },
-      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk' },
+      { id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 12 },
+      { id: TAB_ISSUE_PAD_ID, title: 'Issue da guia', icon: 'clipboard-text', defaultSide: 'left', scope: 'panel', order: 14 },
+      { id: DESK_ISSUE_PAD_ID, title: 'Issue da mesa', icon: 'clipboard-text', defaultSide: 'right', scope: 'desk', order: 7 },
     ],
   },
 }
