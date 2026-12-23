@@ -1,6 +1,7 @@
 // The news of an issue: what was seen (kept, capped), when a change is news, the tab's mark and the flip's marks.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createNewsMemory, MOST_ISSUES, NEWS_KEY, type NewsStorage } from '../../extensions/issues/renderer/news-memory.ts'
 import { FLIP_MARK, flipMarks, flipMarksSig, hasNews } from '../../extensions/issues/renderer/news-rules.ts'
 import { issueTabView } from '../../extensions/issues/renderer/tabs.ts'
@@ -149,4 +150,12 @@ test('news rules: attachments are items keyed apart; flashArrivals takes the new
   flashArrivals(flash, new Set(['q1']), new Set(['q1', 'q2', 'p1']), (id) => id[0] === 'q')
   assert.deepEqual([...flash], ['q2'])
   assert.deepEqual(newsMoves(new Set(['a', 'b']), new Set(['b', 'c'])).sort(), ['a', 'c'])
+})
+
+test('css: `is-nw` is the modal base, so only new-issue.css selects it (and the folder window, by `dialog.is-nw.is-fo`)', () => {
+  const dir = new URL('../../extensions/issues/renderer/', import.meta.url)
+  const stray = readdirSync(dir).filter((f) => f.endsWith('.css') && f !== 'new-issue.css').flatMap((f) =>
+    [...readFileSync(new URL(f, dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/[^{};]+(?=\{)/g)]
+      .flatMap((m) => m[0].split(',')).map((s) => s.trim()).filter((s) => /\.is-nw(?![\w-])/.test(s) && s !== 'dialog.is-nw.is-fo'))
+  assert.deepEqual(stray, [])
 })

@@ -666,11 +666,11 @@ describe('the attachments section: news', () => {
     t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])
     t.sec.setNews(ids('a.md', 'b.md'))
     t.sec.refold()
-    assert.equal(t.el.querySelector('.is-nw')!.textContent, '2 novidades')
+    assert.equal(t.el.querySelector('.is-news')!.textContent, '2 novidades')
     assert.deepEqual(t.sec.shown(), [])
     t.state.folded = false
     t.sec.refold()
-    assert.equal(t.el.querySelector('.is-nw') ?? undefined, undefined)
+    assert.equal(t.el.querySelector('.is-news') ?? undefined, undefined)
     assert.deepEqual(t.sec.shown().sort(), ['file:a.md', 'file:b.md'])
   })
 })

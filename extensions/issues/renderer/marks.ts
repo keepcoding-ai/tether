@@ -52,7 +52,7 @@ export function newsBadge(words: string): HTMLElement {
   ring.className = 'is-ring'
   ring.setAttribute('aria-hidden', 'true')
   const badge = document.createElement('span')
-  badge.className = 'is-nw'
+  badge.className = 'is-news'
   badge.append(ring, words)
   return badge
 }

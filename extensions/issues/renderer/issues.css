@@ -134,10 +134,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-swho { display: inline-flex; align-items: center; gap: 4px; flex: none; padding-right: 4px; font-size: 12px; color: var(--fg-dim); }
 .is-swho .aid-view { gap: 5px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 /* A folded section's news: "2 novidades". */
-.is-nw { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; font-weight: 400; color: var(--fg); white-space: nowrap; }
+.is-news { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; font-weight: 400; color: var(--fg); white-space: nowrap; }
 /* The ring of something new: hollow and neutral (marks.ts). */
 .is-ring { display: inline-block; box-sizing: border-box; flex: none; width: 8px; height: 8px; margin-right: 4px; border: 1.5px solid var(--fg-dim); border-radius: 50%; }
-.is-nw > .is-ring { margin-right: 0; }
+.is-news > .is-ring { margin-right: 0; }
 .is-at > .is-ring { margin-right: -4px; }
 .is-pane .is-pl { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .is-pl:hover { background: var(--bg-hover); color: var(--fg); }

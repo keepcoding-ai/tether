@@ -601,7 +601,7 @@ describe('unfolding is seeing', () => {
     const hasNews = (): string[] => [...itemsWithNews(newsItemsOf(doc), news.of(ISSUE_ID), 'user')]
     const head = (): FNode => (r.pane.element as unknown as FNode).querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'needs')!
     assert.equal(r.pane.snapshot().light, false)
-    assert.equal(head().querySelector('.is-nw')?.textContent, '2 novidades', 'the folded section says its news')
+    assert.equal(head().querySelector('.is-news')?.textContent, '2 novidades', 'the folded section says its news')
     for (const id of asked) assert.ok(hasNews().includes(id), id + ' keeps news while hidden')
     for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) has news')
 
@@ -609,7 +609,7 @@ describe('unfolding is seeing', () => {
     for (const id of asked) assert.equal(news.of(ISSUE_ID)!.items[id], doc.questions.find((q) => q.id === id)!.updated, id + ' written as seen')
     for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) still hidden: keeps its news')
     head().fire('click')
-    assert.equal(head().querySelector('.is-nw') ?? undefined, undefined, 'folded again: no news to say')
+    assert.equal(head().querySelector('.is-news') ?? undefined, undefined, 'folded again: no news to say')
     for (const id of asked) assert.ok(!hasNews().includes(id))
 
     r.plan.shownIds = [...planIds]
@@ -693,7 +693,7 @@ describe('unfolding is seeing', () => {
     const r = await setup(scene, { news, opened: [], params: { folds: { 's:files': true } } })
     const el = r.pane.element as unknown as FNode
     const head = (): FNode => el.querySelectorAll('.is-fh')[0]!
-    assert.equal(head().querySelector('.is-nw')?.textContent, '1 novidade', 'the folded head keeps its count')
+    assert.equal(head().querySelector('.is-news')?.textContent, '1 novidade', 'the folded head keeps its count')
     head().fire('click')
     const row = el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
     assert.equal(news.of(ISSUE_ID)!.items['file:a.md'], '2026-12-12T10:00:00.000Z', 'opened: seen')
