@@ -141,9 +141,10 @@ describe('the properties', () => {
     } finally { live.ResizeObserver = had }
   })
 
-  test('the CSS: the kept owner shrinks, its name with an ellipsis and at least 6ch', () => {
+  test('the CSS: the kept owner shrinks at every level, so its name always ends in an ellipsis', () => {
     const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
-    assert.match(css, /^\.is-pv-all\.keeps > \.is-pv\[data-pr="owner"\] \{ flex: 0 1 auto; min-width: calc\(6ch \+ 24px\); \}/m)
+    // A floor on any level is cut by the values' box, without the "…", in a pane too narrow for it.
+    assert.match(css, /^\.is-pv-all\.keeps > \.is-pv\[data-pr="owner"\] \{ flex: 0 1 auto; min-width: 0; \}/m)
     assert.match(css, /^\.is-pv-all\.keeps > \.is-pv\[data-pr="owner"\] :is\(\.aid-view, \.aid-name\) \{ flex: 0 1 auto; min-width: 0; \}/m)
   })
 
