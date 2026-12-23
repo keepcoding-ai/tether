@@ -21,8 +21,9 @@ describe('the CLI without tetherd, inside a pane', () => {
   let pipe: string
   const metaOf = (slotId: string, agent: string): SlotMeta => ({ v: 1, slotId, agent, cwd: home, args: [], createdAt: '2026-01-01T00:00:00.000Z' })
 
-  function tether(slot: string | undefined, ...args: string[]): { status: number | null; out: string; err: string } {
-    const env: Record<string, string> = { TETHER_HOME: home, TETHER_PIPE: pipe, ...(slot ? { TETHER_SLOT_ID: slot } : {}) }
+  const tether = (slot: string | undefined, ...args: string[]) => tetherIn(slot ? { TETHER_SLOT_ID: slot } : {}, ...args)
+  function tetherIn(own: Record<string, string>, ...args: string[]): { status: number | null; out: string; err: string } {
+    const env: Record<string, string> = { TETHER_HOME: home, TETHER_PIPE: pipe, ...own }
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('TETHER_')) env[k] = v
     const r = spawnSync(process.execPath, [BIN, ...args], { env, encoding: 'utf8', timeout: 60_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     return { status: r.status, out: r.stdout, err: r.stderr }
@@ -55,6 +56,20 @@ describe('the CLI without tetherd, inside a pane', () => {
       assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}${r.err}`)
       assert.match(r.err, /recusado/, args.join(' '))
     }
+  })
+
+  test('a background process of an agent of this home acts on no slot, whatever pane its environment names; of another home, it is the person', () => {
+    const before = readFileSync(slotMetaPath(home, OTHER), 'utf8')
+    const mark = process.platform === 'win32' ? home.toUpperCase() : home
+    for (const own of [{}, { TETHER_SLOT_ID: OTHER }, { TETHER_SLOT_ID: SHELL }] as Record<string, string>[]) {
+      for (const args of [['rename', OTHER, 'x'], ['stop', OTHER], ['pause', 'done', 'x', '--slot', OTHER]]) {
+        const r = tetherIn({ TETHER_AGENT_PROCESS: mark, ...own }, ...args)
+        assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}${r.err}`)
+        assert.match(r.err, /processo de fundo que um agente/, args.join(' '))
+      }
+    }
+    assert.equal(readFileSync(slotMetaPath(home, OTHER), 'utf8'), before)
+    assert.equal(tetherIn({ TETHER_AGENT_PROCESS: join(home, 'outra') }, 'rename', OTHER, 'livre').status, 0)
   })
 
   test('its own slot works, and so do the person\'s terminal, a shell pane and a pane of another home', () => {

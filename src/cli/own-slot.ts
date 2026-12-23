@@ -1,7 +1,8 @@
 // The CLI's own check for what it does without tetherd (the store on disk, `open --here`, the pause's report file): run inside
-// an agent's pane, it acts on that pane only; a shell an agent created is that agent's. Who commands whom is known to tetherd alone, so here there is no commanded pane.
+// an agent's pane, it acts on that pane only, and in a background process of an agent on none; a shell an agent created is that agent's. Who commands whom is known to tetherd alone, so here there is no commanded pane.
 import { readSlot } from '../core/store-sync.ts'
-import { askerFrom } from '../daemon/asker.ts'
+import { askerFrom, isPaneAsker } from '../daemon/asker.ts'
+import { askerRefusalMessage } from '../daemon/asker-guard.ts'
 import type { Hello } from '../daemon/client.ts'
 
 /**
@@ -9,8 +10,11 @@ import type { Hello } from '../daemon/client.ts'
  * `acts`: as whom tetherd takes this terminal, when it was asked (its hello): it knows of a shell an agent commands.
  */
 export function onlyOwnSlot(home: string, env: NodeJS.ProcessEnv, slotId: string, acts?: Hello['acts']): void {
-  const own = askerFrom(env)?.slotId
-  if (own === undefined || own === slotId) return
+  const asker = askerFrom(env, home)
+  if (!asker) return
+  if (!isPaneAsker(asker)) throw new Error(`${askerRefusalMessage('agent-process', { who: 'unproven' })}.`)
+  const own = asker.slotId
+  if (own === slotId) return
   let meta
   try { meta = readSlot(home, own) } catch { return } // not an id of this tether
   if (!meta) return // a pane of another home

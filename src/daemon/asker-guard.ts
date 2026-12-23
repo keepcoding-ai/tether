@@ -56,7 +56,7 @@ export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefin
  * `shell`: the shell pane the agent acts through (it created the shell, or commands it with the hand). `why`: what an unproven one lacks, for its message.
  */
 export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
-export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents'
+export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents' | 'agent-process'
 
 /** Whether an agent may act on a pane that is not its own: `ok`, or why not. */
 export type PaneAct = 'use' | 'open-close'
@@ -86,6 +86,7 @@ const MESSAGES: Record<AskerRefusal, string> = {
   'shell-ended': 'a sessão deste terminal acabou: nada foi feito. Abra um terminal novo e repita o comando',
   'agent-gone': 'este terminal foi aberto por um agente que não existe mais: nada foi feito. Se você é a pessoa, use um terminal aberto por você',
   'two-agents': 'este terminal foi aberto por um agente e é comandado por outro: não age por nenhum dos dois, e nada foi feito. Cada um use a própria guia; a pessoa, um terminal aberto por ela',
+  'agent-process': 'este comando vem de um processo de fundo que um agente registrou, iniciou ou reiniciou: ele não age por ninguém, e nada foi feito. O agente faz isto da própria guia; a pessoa, de um terminal dela',
   'person-only': 'só a pessoa faz isto, porque mexe com o que é de todos: nada foi feito. Peça a ela',
   'not-commanded': 'esta guia não é a sua nem uma que você comanda: nada foi feito. Peça à pessoa que dê a guia a você, ou fale com o agente dela',
   'with-user': 'a guia está com a pessoa agora: nada foi feito. Espere ela devolver a guia a você',

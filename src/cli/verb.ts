@@ -5,7 +5,7 @@
 //   --json           print the verb's structured data as JSON instead of its text
 //   --slot <id>      the slot the call is made for (default: this terminal's, TETHER_SLOT_ID)
 import { DaemonError, type DaemonClient } from '../daemon/client.ts'
-import { askerFrom } from '../daemon/asker.ts'
+import { paneAskerFrom } from '../daemon/asker.ts'
 import { ENV_SLOT_KEY } from '../daemon/door/types.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { parseArgs, UsageError } from './args.ts'
@@ -24,7 +24,7 @@ type Prop = { type?: string; items?: { type?: string } }
 
 /** The identity a pipe request carries when the CLI runs inside an agent's pane: the pane's id and key; nothing for the person's shell. */
 export function askerOf(env: NodeJS.ProcessEnv): { slotId?: string; key?: string } {
-  return askerFrom(env) ?? {}
+  return paneAskerFrom(env) ?? {}
 }
 
 function props(v: VerbInfo): Record<string, Prop> {

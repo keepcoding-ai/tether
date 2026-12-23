@@ -14,7 +14,7 @@ import '../../src/agents/load.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import { slotMetaPath } from '../../src/core/paths.ts'
 import { ASKER_RULES, askerClassOf, askerRefusal, type AskerIdentity } from '../../src/daemon/asker-guard.ts'
-import type { Asker } from '../../src/daemon/asker.ts'
+import type { Asker as AnyAsker, PaneAsker as Asker } from '../../src/daemon/asker.ts'
 import { DaemonClient, DaemonError, pingDaemon, type RequestBody } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
@@ -22,6 +22,9 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import type { ObjectKind, SlotState } from '../../src/daemon/protocol.ts'
 import { restartDaemon } from '../../src/daemon/restart.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
+import { HostClient } from '../../src/procd/client.ts'
+import { ProcHost } from '../../src/procd/host.ts'
+import { hostStore } from '../../src/procd/run-store.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const BIN = resolve(import.meta.dirname, '../../bin/tether.mjs')
@@ -63,6 +66,7 @@ class Rig {
   logs: string[] = []
   door!: DoorHost
   daemon!: Daemon
+  procHost!: ProcHost
   rec!: Recorder
   fa!: ReturnType<typeof wire>['forAgents']
   clients: DaemonClient[] = []
@@ -80,7 +84,11 @@ class Rig {
     this.door = new DoorHost({ log })
     const host = new DaemonExtensionHost({ home: this.home, log, door: this.door, extensions: [entry], profileStore: { profiles: () => [] } })
     host.activate()
+    const hostPipe = uniquePipe(this.home)
+    this.procHost = new ProcHost({ home: this.home, pipe: hostPipe, store: hostStore })
+    await this.procHost.listen()
     this.daemon = await startDaemon({
+      connectProcHost: () => HostClient.open(hostPipe),
       home: this.home, pipe: mine.TETHER_PIPE, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
       adapters: { soul: fakeAdapter(this.home) }, door: this.door, onSlot: host.emitSlot, log,
     })
@@ -93,6 +101,7 @@ class Rig {
     this.rec?.close()
     await this.daemon?.close().catch(() => {})
     await this.door?.mcp.close()
+    await this.procHost?.close()
     for (const [k, v] of Object.entries(this.envBefore)) if (v === undefined) delete process.env[k]; else process.env[k] = v
     await removeHome(this.home)
   }
@@ -129,10 +138,18 @@ class Rig {
     return { slotId, text: (await this.rec.client.request({ t: 'read-screen', slotId })).screen?.data ?? '' }
   }
 
+  /** What the process `name` printed, once its last run ended. */
+  async ranProc(name: string): Promise<string> {
+    await waitFor(async () => (await this.rec.client.request({ t: 'proc-info', name })).proc!.status !== 'running', 60_000, `${name} ended`)
+    const r = await this.cli(undefined, 'proc', 'logs', name)
+    assert.equal(r.code, 0, r.err)
+    return r.out
+  }
+
   /** The pane's identity, with a key issued now (the launch's own stays in the fake agent). */
   identity(slotId: string): Asker { return { slotId, key: this.door.slotKeys.issue(slotId) } }
 
-  async as(asker?: Asker, kind: 'cli' | 'app' = 'cli'): Promise<DaemonClient> {
+  async as(asker?: AnyAsker, kind: 'cli' | 'app' = 'cli'): Promise<DaemonClient> {
     const c = await DaemonClient.open(this.daemon.pipe, kind, { home: this.home, ...(asker ? { asker } : {}) })
     this.clients.push(c)
     return c
@@ -416,6 +433,64 @@ describe('the pipe, guarded', () => {
     const c = await rig.as(rig.identity(both))
     for (const pane of [A, B, both]) assert.equal(await answer(c, { t: 'rename-slot', slotId: pane, name: 'x' }), denied)
     assert.match(await c.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message), /comandado por outro/)
+  })
+
+  test('`tether proc start` of an agent running `tether stop B` and `daemon stop --force`: B and tetherd stand, whatever the recipe says', async () => {
+    const start = async (name: string, ...rest: string[]): Promise<string> => {
+      const r = await rig.cli(me, 'proc', 'start', name, ...rest)
+      assert.equal(r.code, 0, r.out + r.err)
+      return rig.ranProc(name)
+    }
+    const own = ['--env', `TETHER_SLOT_ID=${S}`, '--env', 'TETHER_AGENT_PROCESS=', '--env', 'tether_agent_process=x']
+    assert.match(await start('f3-stop', '--', process.execPath, BIN, 'stop', B), /processo de fundo que um agente/)
+    assert.match(await start('f3-env', ...own, '--', process.execPath, BIN, 'stop', B), /processo de fundo que um agente/)
+    assert.match(await start('f3-down', '--', process.execPath, BIN, 'daemon', 'stop', '--force'), /processo de fundo que um agente/)
+    assert.match(await start('f3-new', '--', process.execPath, BIN, 'new', 'shell', '--name', 'f3-nova'), /processo de fundo que um agente/)
+    assert.match(await start('f3-reads', '--', process.execPath, BIN, 'ls'), new RegExp(B.slice(0, 8)))
+    assert.equal((await rig.state(B))!.status, 'running')
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+  })
+
+  test("the person's process still commands; restarted by an agent, that run does not; an agent's recipe never does, also when she starts it", async () => {
+    const run = async (who: Asker | undefined, ...args: string[]): Promise<void> => { const r = await rig.cli(who, 'proc', ...args); assert.equal(r.code, 0, r.out + r.err) }
+    const D = await rig.agent('D3')
+    await run(undefined, 'start', 'dela', '--', process.execPath, BIN, 'rename', D, 'pela pessoa')
+    await rig.ranProc('dela')
+    assert.equal((await rig.state(D))!.name, 'pela pessoa')
+    await rig.rec.client.request({ t: 'rename-slot', slotId: D, name: 'D3' })
+    await run(me, 'restart', 'dela')
+    await rig.ranProc('dela')
+    assert.equal((await rig.state(D))!.name, 'D3', 'the run an agent asked for')
+    await run(undefined, 'restart', 'dela')
+    await rig.ranProc('dela')
+    assert.equal((await rig.state(D))!.name, 'pela pessoa', 'hers again')
+
+    await rig.rec.client.request({ t: 'rename-slot', slotId: D, name: 'D3' })
+    await run(me, 'start', 'dela', '--', process.execPath, BIN, 'rename', D, 'pelo agente')
+    await rig.ranProc('dela')
+    await run(undefined, 'start', 'dela')
+    await rig.ranProc('dela')
+    assert.equal((await rig.state(D))!.name, 'D3', "the agent changed the recipe: it is the agent's")
+    await run(undefined, 'start', 'dela', '--', process.execPath, BIN, 'rename', D, 'pelo agente')
+    await rig.ranProc('dela')
+    assert.equal((await rig.state(D))!.name, 'pelo agente', 'she sent the recipe herself')
+  })
+
+  test("who the agent is comes from the connection, not from `by`; and the mark outlives the agent's pane", async () => {
+    const Y = await rig.agent('Y')
+    const y = await rig.as(rig.identity(Y))
+    const recipe = { command: process.execPath, args: ['-e', 'console.log("marca=" + (process.env.TETHER_AGENT_PROCESS ?? "nenhuma"))'], cwd: rig.home }
+    await y.request({ t: 'proc-start', name: 'marca', recipe, by: { as: 'pessoa' } })
+    assert.ok((await rig.ranProc('marca')).includes(`marca=${rig.home}`))
+    await rig.rec.client.request({ t: 'forget', slotId: Y })
+    await rig.rec.client.request({ t: 'proc-start', name: 'marca' })
+    assert.ok((await rig.ranProc('marca')).includes(`marca=${rig.home}`))
+    await rig.rec.client.request({ t: 'proc-start', name: 'marca-dela', recipe })
+    assert.ok((await rig.ranProc('marca-dela')).includes('marca=nenhuma'))
+    const p = await rig.as({ agentProcess: true })
+    assert.equal(p.hello.acts, 'unproven')
+    for (const r of paneRequests(B)) assert.equal(await answer(p, r), denied, r.t)
+    assert.equal(await answer(p, { t: 'list' }), 'ok')
   })
 
   test('a shell whose agent is gone is nobody; an unproven connection creates nothing', async () => {

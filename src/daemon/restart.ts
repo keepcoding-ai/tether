@@ -25,7 +25,7 @@ export interface RestartOptions extends SpawnOptions {
 }
 
 export async function restartDaemon(opts: RestartOptions): Promise<RestartResult> {
-  const asker = askerFrom(opts.env ?? process.env)
+  const asker = askerFrom(opts.env ?? process.env, opts.home)
   const who = asker ? { asker } : {}
   const previous = await pingDaemon(opts.pipe, opts.home)
   if (previous) {

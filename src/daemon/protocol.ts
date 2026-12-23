@@ -319,8 +319,9 @@ export type Request =
    *
    * `asker`: the pane the client runs in (TETHER_SLOT_ID, TETHER_SLOT_KEY), sent by the CLI. A connection with one is limited
    * to what that pane may do (asker-guard.ts): refusals answer `door-denied`. A wrong key does not refuse the hello.
+   * `agentProcess`: the client runs in a background process of an agent (TETHER_AGENT_PROCESS): it only reads.
    */
-  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } }
+  | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } | { agentProcess: true } }
   | { t: 'list'; id: number }
   /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
   | { t: 'sessions-summary'; id: number }

@@ -28,7 +28,7 @@ export async function tryConnect(ctx: Context): Promise<DaemonClient | undefined
 
 /** Like tryConnect, but a failed attempt also reports the pipe tried and why it failed. Inside a pane, the connection says which. */
 export async function connectWithCause(ctx: Context): Promise<{ client?: DaemonClient; pipe: string; cause?: string }> {
-  const asker = askerFrom(process.env)
+  const asker = askerFrom(process.env, ctx.home)
   try {
     return { client: await DaemonClient.connect({ home: ctx.home, pipe: ctx.pipe, client: 'cli', spawn: false, ...(asker ? { asker } : {}) }), pipe: ctx.pipe }
   } catch (e) {

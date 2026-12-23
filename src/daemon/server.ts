@@ -78,7 +78,7 @@ import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from 
 import { DoorHost } from './door/host.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
-import { parseAsker, type Asker } from './asker.ts'
+import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
 import { askerRefusal, askerRefusalMessage, type AskerIdentity } from './asker-guard.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
@@ -494,7 +494,7 @@ interface Client {
   challenge?: { client: string; daemon: string }
   /** Close the connection once the reply in flight is written (a refused hello). */
   closeAfterReply?: true
-  /** From the hello: the pane of this tetherd the client runs in. Only then is the connection guarded (asker-guard.ts). */
+  /** From the hello: the pane of this tetherd (or the background process of an agent) the client runs in. Only then is the connection guarded (asker-guard.ts). */
   asker?: Asker
   /** A dropped keystroke of a guarded connection was logged: once is enough. */
   dropLogged?: true
@@ -2592,10 +2592,14 @@ class DaemonImpl implements Daemon {
    * is the person's own terminal. A pane forgotten since the hello proves nothing: it never becomes the person.
    */
   private identityOf(asker: Asker): AskerIdentity {
+    if (!isPaneAsker(asker)) return { who: 'unproven', why: 'agent-process' }
     const slot = this.slotMap.get(asker.slotId)
     if (!slot || this.door.proves?.(asker.slotId, asker.key) !== true) return { who: 'unproven', ...(slot?.meta.agent === 'shell' ? { why: 'shell-ended' as const } : {}) }
     return this.actorOf(slot)
   }
+
+  /** The connection is not the person's: what it starts in the background does not become hers. */
+  private byAgent(client: Client): boolean { return client.asker !== undefined && this.identityOf(client.asker).who !== 'person' }
 
   /**
    * Whose acts are those of a pane that proved itself: an agent's pane is that agent; a shell is the person, unless an agent
@@ -2624,7 +2628,7 @@ class DaemonImpl implements Daemon {
     if (!why) return true
     const id = (msg as { id?: unknown }).id
     const answered = typeof id === 'number'
-    if (answered || !client.dropLogged) this.log(`slot ${asker.slotId}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
+    if (answered || !client.dropLogged) this.log(`${isPaneAsker(asker) ? `slot ${asker.slotId}` : 'a process of an agent'}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
     if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why, who) })
     else client.dropLogged = true
     return false
@@ -2708,7 +2712,7 @@ class DaemonImpl implements Daemon {
           }
           await this.door.keysReady?.()
           // A pane of another tether (its environment names a slot unknown here) is the person's client, as one with no asker.
-          if (this.slotMap.has(asker.slotId)) client.asker = asker
+          if (!isPaneAsker(asker) || this.slotMap.has(asker.slotId)) client.asker = asker
         }
         if (req.direct === true) client.direct = true
         client.greeted = true
@@ -2757,7 +2761,7 @@ class DaemonImpl implements Daemon {
         if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req, undefined, who)) }
         if (req.desk !== undefined && (typeof req.desk !== 'string' || !req.desk)) throw new RequestError('bad-request', 'desk inválido')
         if (req.slotId !== undefined && (typeof req.slotId !== 'string' || !req.slotId || (req.key !== undefined && typeof req.key !== 'string'))) throw new RequestError('bad-request', 'identidade inválida')
-        const asker = client.asker ?? (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
+        const asker = isPaneAsker(client.asker) ? client.asker : (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
         const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto, who?.who === 'agent' ? who.slotId : undefined) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
         const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who)
         placed?.opened?.()
@@ -2984,13 +2988,13 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, proc, events }
       }
       case 'proc-start':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined, this.byAgent(client))) }
       case 'proc-note':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, client.kind)) }
       case 'proc-stop':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
       case 'proc-restart':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req), this.byAgent(client))) }
       case 'proc-wait':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.wait(req.name, { reason: req.reason, until: req.until }, req.by, client.kind)) }
       case 'proc-unwait':
@@ -3008,7 +3012,7 @@ class DaemonImpl implements Daemon {
       case 'proc-ports':
         return { t: 'ok', id, ports: await this.procAct(() => this.procs.ports(req.check)) }
       case 'proc-adopt':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note, this.byAgent(client))) }
       case 'proc-forget': {
         const note = await this.procAct(() => this.procs.forget(req.name, req.by, client.kind, guardOf(req)))
         return { t: 'ok', id, ...(note ? { note } : {}) }

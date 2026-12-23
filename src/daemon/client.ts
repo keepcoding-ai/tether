@@ -33,7 +33,7 @@ export interface OpenOptions {
   legacy?: boolean
   /** The remote portal's credential (64 hex), sent in the hello of a `remote` client (see the `hello` request). */
   cred?: string
-  /** The pane this process runs in (asker.ts), sent in the hello once tetherd proved itself. */
+  /** The pane (or the agent's background process) this process runs in (asker.ts), sent in the hello once tetherd proved itself. */
   asker?: Asker
 }
 export type OkReply = Extract<Reply, { t: 'ok' }>
