@@ -12,7 +12,9 @@ const PAGE = 600
 const HEAD = 30
 const body = new FNode('body')
 Object.assign(doc, { body })
-const rowHeight = (e: FNode): number => 60 + 20 * Math.ceil(e.textContent.length / 60)
+/** A line of text: a test makes it a fraction of a pixel taller, as the real ones are. */
+let LINE = 20
+const rowHeight = (e: FNode): number => 60 + LINE * Math.ceil(e.textContent.length / 60)
 /** Where each element is in its page and how tall it is, laid out once per write. */
 let place = new WeakMap<FNode, { y: number; h: number }>()
 const lay = (e: FNode, y: number): number => {
@@ -54,7 +56,8 @@ proto.getBoundingClientRect = function (this: FNode) {
 Object.defineProperty(FNode.prototype, 'scrollTop', {
   configurable: true,
   get(this: FNode) { read(); return this.matches('.is-pane') ? scrollOf(this) : 0 },
-  set(this: FNode, v: number) { top.set(this, v); top.set(this, scrollOf(this)) },
+  // Chromium's: a scroll that is written lands on a whole pixel.
+  set(this: FNode, v: number) { top.set(this, Math.round(v)); top.set(this, scrollOf(this)) },
 })
 for (const name of ['insertBefore', 'remove'] as const) {
   const own = proto[name] as (...a: unknown[]) => unknown
@@ -255,6 +258,24 @@ describe('an agent changes the issue', () => {
     r.daemon.emit(l.scene.approve(l.ids[10]!))
     assert.equal(focused(), l.ids[11])
     assert.equal(y(r, l.ids[40]!), at)
+  })
+
+  test('many rewritten above, each by a fraction of a pixel the scroll cannot take: what is left over does not add up', async (t) => {
+    LINE = 20.1
+    t.after(() => { LINE = 20 })
+    const l = long(), r = await open(l)
+    scrollTo(r, l.ids[29]!, 250)
+    const at = y(r, l.ids[29]!)
+    for (const id of l.ids.slice(0, 9)) {
+      r.daemon.emit(rewrite(l, id, LONG))
+      const moved = y(r, l.ids[29]!) - at
+      assert.ok(Math.abs(moved) <= 0.51, `moved ${moved.toFixed(2)} px with ${id}`)
+    }
+    // She scrolls: where the row is now is where it stays, nothing of before is paid.
+    scrollTo(r, l.ids[29]!, 180)
+    const then = y(r, l.ids[29]!)
+    r.daemon.emit(l.scene.set({ title: 'Outro nome' }))
+    assert.equal(y(r, l.ids[29]!), then)
   })
 
   test('at the top of the page there is nothing to hold: what comes in is seen', async () => {
