@@ -10,7 +10,6 @@ import { perf } from '../core/perf.ts'
 import { pidExists } from '../core/liveness.ts'
 import { AppendBatch } from '../exec/append-batch.ts'
 import { createExecutor } from '../exec/executor.ts'
-import { surviveKoffiExit } from '../exec/koffi-exit.ts'
 import { ContextService } from './context-service.ts'
 import { loadOpTable } from '../exec/inline.ts'
 import { PerfLog } from '../exec/perf-log.ts'
@@ -56,7 +55,6 @@ async function main(): Promise<void> {
   // The one executor of this process: the log (and the persisted ruler) are its first clients. Lines are batched in memory and
   // appended by the io worker; the loop never touches the disk for them.
   const executor = createExecutor()
-  surviveKoffiExit() // its worker loads koffi for the key files, and a tetherd launched detached has no stderr
   const emergency = (await loadOpTable()).appendText // sync writer for the fatal path only (see AppendBatch.emergencySync)
   const logBatch = new AppendBatch(executor, daemonLogPath(home), { emergency })
   const log = (msg: string): void => logBatch.write(`${new Date().toISOString()} [${process.pid}] ${msg}\n`)

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, fork, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
@@ -14,13 +14,15 @@ import { fileURLToPath } from 'node:url'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { keyDaclProblem } from '../../src/core/private-dir-core.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
+import { DaemonClient } from '../../src/daemon/client.ts'
+import { pipeKeyPath } from '../../src/daemon/pipe-key.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { PORTAL_EXIT, type FromPortal, type ToPortal } from '../../src/remoted/ipc.ts'
 import { KEY_FILES } from '../../src/remoted/keyfiles.ts'
 import { ensureKeys } from '../../extensions/remote/daemon/keys.ts'
 import { portalEnv, portalMain, type PortalChild } from '../../extensions/remote/daemon/portal.ts'
 import { RemoteService } from '../../extensions/remote/daemon/service.ts'
-import { removeHome, uniquePipe } from './daemon.helpers.ts'
+import { removeHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 import { benchHome } from './remoted.helpers.ts'
 
 const win = process.platform === 'win32'
@@ -212,15 +214,19 @@ describe('the files of <home>/remote/', () => {
   })
 })
 
-test('a tetherd with its stderr nowhere, whose worker read a key, leaves with its own exit code', async () => {
+test('a tetherd with its stderr nowhere, whose worker wrote its key, leaves with its own exit code', async () => {
   const home = openHome()
   const pipe = uniquePipe(home) // its own, named in the child's environment: the default is the person's tether
-  const daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0 })
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TETHER_')))
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../../src/daemon/main.ts', import.meta.url))], {
+    env: { ...env, TETHER_HOME: home, TETHER_PIPE: pipe, TETHER_EXECUTOR: 'worker' }, stdio: 'ignore', windowsHide: true,
+  })
+  const left = new Promise((r) => child.on('exit', r))
   try {
-    const { TETHER_EXECUTOR: _e, ...env } = process.env
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../../src/daemon/main.ts', import.meta.url))], {
-      env: { ...env, TETHER_HOME: home, TETHER_PIPE: pipe }, stdio: 'ignore', windowsHide: true,
-    })
-    assert.equal(await new Promise((r) => child.on('exit', r)), 0, 'the second tetherd finds the first and leaves')
-  } finally { await daemon.close() }
+    await waitUntil(() => existsSync(pipeKeyPath(home)), 60_000, 'tetherd wrote its key')
+    const client = await DaemonClient.open(pipe, 'cli', { home })
+    await client.request({ t: 'shutdown' })
+    client.close()
+    assert.equal(await left, 0)
+  } finally { child.kill() }
 })
