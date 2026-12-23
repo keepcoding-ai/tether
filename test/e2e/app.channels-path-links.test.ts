@@ -164,7 +164,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     await page.waitForSelector('#ctx-menu')
     const rows = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
     assert.ok(rows.includes('Copiar caminho'), `menu: ${rows.join(' | ')}`)
-    assert.ok(rows.some(r => r.startsWith('Abrir em guia') && r.includes('Ctrl+clique')), `menu: ${rows.join(' | ')}`)
+    assert.ok(rows.includes('Abrir em guia') /* no tab yet: Ctrl+click shows the quick view, so the row has no hint */, `menu: ${rows.join(' | ')}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
     await page.mouse.move(5, 5)

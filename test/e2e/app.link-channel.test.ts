@@ -2,7 +2,7 @@
 // one PowerShell pane. Nothing touches the person's tether, no LLM.
 //   1. `#name` of an existing channel printed in a terminal is a link: Ctrl+click opens the channel's pane; `#nada` and `#fff` are not
 //      links (no menu, no pane); a closed channel opens too (to be read);
-//   2. right click on it: "Abrir em guia [Ctrl+clique]", "Espiar", "Visualizar" and "Copiar link"; the copied text is tether://channel/<id>;
+//   2. right click on it: "Abrir em guia" (no tab yet, so no Ctrl+clique), "Espiar", "Visualizar" and "Copiar link"; the copied text is tether://channel/<id>;
 //   3. in a note: the address tether://channel/<id> and `#name` are links (Ctrl+click opens; the right click has the channel rows);
 //   4. the channel's tab menu has "Copiar link do canal".
 // Run alone: node --test test/e2e/app.link-channel.test.ts   (one E2E at a time: the build is remade)
@@ -44,7 +44,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const SHOTS = process.env.LINK_CHANNEL_SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/onda-3/espiar/canal-link'
-const CHANNEL_ROWS = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link']
+const CHANNEL_ROWS = ['Abrir em guia', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link']
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
