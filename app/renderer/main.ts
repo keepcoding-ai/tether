@@ -1,6 +1,7 @@
 // Renderer entry: dockview grid of terminal panels (panel id === slotId), toolbar, new-panel dialog,
 // keyboard shortcuts, layout persistence, the "closed slots" menu, and the start/resume flow of each
 // panel (auto-start of exited slots on launch, the unconfirmed choice, error actions).
+import { reportActivationFault } from './faults.ts'
 import { systemNewTabOf } from './system-new-tab-rules.ts'
 import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
@@ -8535,7 +8536,7 @@ function activateRendererExtensions(): void {
       },
     }
   }
-  rendererActivation = activateExtensions(uiExtensions, apiFor, extensionStore, runningStates)
+  rendererActivation = activateExtensions(uiExtensions, apiFor, extensionStore, runningStates, undefined, reportActivationFault)
   // A failed extension takes back what it declared (its keys, ≡ items, chooser items); a disabled or failed one leaves
   // placeholders for its saved panes.
   for (const f of rendererActivation.failed) contributionStores.get(f.id)?.dispose()

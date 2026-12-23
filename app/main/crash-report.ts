@@ -3,6 +3,7 @@
 // `ready` (the crash reporter must start early to cover the process's own startup).
 import { join } from 'node:path'
 import { app, crashReporter } from 'electron'
+import { captureFault, goneFault } from '../shared/fault-sink.ts'
 
 export function startCrashReports(home: string, processName: string, log: (msg: string) => void): void {
   try {
@@ -12,10 +13,14 @@ export function startCrashReports(home: string, processName: string, log: (msg: 
     log(`crashReporter não iniciou (${(e as Error).message})`)
   }
   app.on('child-process-gone', (_e, d) => {
-    if (d.reason === 'clean-exit') return
+    const fault = goneFault('child', d)
+    if (!fault) return
+    captureFault(fault)
     log(`processo filho parou: ${d.type}${d.name ? ` (${d.name})` : ''}, ${d.reason}, código ${d.exitCode}`)
   })
   app.on('render-process-gone', (_e, wc, d) => {
+    const fault = goneFault('renderer', d)
+    if (fault) captureFault(fault)
     log(`renderer parou: webContents ${wc.id}, ${d.reason}, código ${d.exitCode}`)
   })
 }

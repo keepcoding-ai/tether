@@ -28,6 +28,8 @@ import { ProfileStore } from '../core/profile.ts'
 import { DerivedAgentStore } from '../agents/derived-store.ts'
 import { UserSettings } from '../core/user-settings.ts'
 import { createGuard } from './guard.ts'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
+import { faultsDir, installFaultCapture, profileSecrets, type FaultCapture } from '../core/faults-capture.ts'
 import { pipePath } from './protocol.ts'
 import { startDaemon, type Daemon } from './server.ts'
 
@@ -48,8 +50,14 @@ function readPidFile(home: string): number | undefined {
   }
 }
 
+/** Set as soon as main() knows its home; a failed start waits for it before exiting. */
+let faults: FaultCapture | undefined
+
 async function main(): Promise<void> {
   const home = tetherHome()
+  let profileValues = (): string[] => []
+  let pipeKey: string | undefined
+  faults = installFaultCapture({ dir: faultsDir(home), secrets: () => [...profileValues(), ...(pipeKey ? [pipeKey] : [])] })
   const pipe = pipePath(home, userInfo().username)
   mkdirSync(home, { recursive: true })
   // The one executor of this process: the log (and the persisted ruler) are its first clients. Lines are batched in memory and
@@ -69,7 +77,7 @@ async function main(): Promise<void> {
   // Flushes both batches and stops the workers, never waiting more than 2 s (a stuck disk must not hold the exit).
   const finish = async (code: number): Promise<never> => {
     await Promise.race([
-      (external?.clear() ?? Promise.resolve()).then(() => perfLog.stop()).then(() => logBatch.close()).then(() => executor.close()),
+      Promise.all([faults?.settle(), (external?.clear() ?? Promise.resolve()).then(() => perfLog.stop()).then(() => logBatch.close()).then(() => executor.close())]),
       new Promise((r) => setTimeout(r, 2000)),
     ]).catch(() => {})
     return process.exit(code)
@@ -101,6 +109,7 @@ async function main(): Promise<void> {
   // slots are kept, listed as agent-unavailable.
   // The snapshots the extensions read (settings, profiles) are loaded by the executor (the daemon's start loads the profiles); the daemon shares them.
   const profileStore = new ProfileStore(home, executor, log)
+  profileValues = () => profileSecrets(profileStore.profiles())
   const userSettings = new UserSettings(home, executor, process.env, log)
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
   // The derived agents (src/agents/derived.ts) are read now and registered right after the extensions' agents, before the slots load.
@@ -128,7 +137,7 @@ async function main(): Promise<void> {
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: async () => { await derivedAgents.fresh() } })
+    daemon = await startDaemon({ onKey: (key) => { pipeKey = key }, home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: async () => { await derivedAgents.fresh() } })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
@@ -171,6 +180,7 @@ async function main(): Promise<void> {
   }
   const guard = createGuard({
     log, healthy: () => daemon.listening(),
+    record: (kind, e) => captureThrown(kind, 'daemon', e),
     external: external.errors(extHost, (f) => {
       door.tellPerson(EXT_FAULT_EVENT, f)
       void door.releaseInactive(extHost.activated) // what it held has no keeper now
@@ -181,7 +191,9 @@ async function main(): Promise<void> {
   process.on('exit', (code) => { log(`process exit ${code}`); logBatch.emergencySync(); perfLog.batch.emergencySync() })
 }
 
-void main().catch((e: Error) => {
+void main().catch(async (e: Error) => {
   process.stderr.write(`tetherd: ${e.stack ?? e.message}\n`)
+  captureThrown('uncaught', 'daemon', e)
+  await faults?.settle()
   process.exit(1)
 })
