@@ -54,7 +54,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
-const SHOTS = 'C:/atrium/.tmp/tether-agents/broadcast/membros-caixa'
+const SHOTS = process.env.SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/broadcast/membros-caixa'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -139,12 +139,16 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     const labels = (): Promise<string[]> => rows.locator('.pk-label').allInnerTexts()
     const chip = (tag: string) => picker.locator(`button.pk-tag[data-tag="${tag}"]`)
 
-    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
-    await pane.locator('.ch-msgs .ch-msg').first().waitFor()
-
     // ---- 1. narrow pane: the members' box starts closed, no strip; the palette's command opens the rich box over the conversation, which does not move ----
     console.log('step 1')
+    // The window narrows before the pane opens: a box already open would stay open.
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(520, 760) })
+    await page.waitForFunction(() => window.innerWidth <= 560)
+    // The dock lays out a little after the window: a pane opened before that is measured once at the old, wide width.
+    await page.waitForFunction(() => [...document.querySelectorAll('.dv-dockview')].every(d => d.clientWidth <= 560))
+    await page.waitForTimeout(500)
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await pane.locator('.ch-msgs .ch-msg').first().waitFor()
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow') === true, id)
     assert.equal(await pane.locator('.ch-members:visible').count(), 0, 'the narrow pane starts with its members\' box closed')
     assert.equal(await pane.locator('.ch-fold:visible').count(), 0, 'nor the narrow strip')
@@ -180,7 +184,8 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     console.log('step 3')
     await chip('pack:members').click()
     await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 1)
-    assert.deepEqual(await labels(), [ch.nameOf(c)], 'the members are not offered')
+    assert.deepEqual(await labels(), [`${ch.nameOf(c)} · claude`], 'the members are not offered')
+    await page.screenshot({ path: join(SHOTS, 'adicionar-so-fora.png') })
     const outside = rows.filter({ hasText: ch.nameOf(c) })
     await outside.click()
     assert.equal(await picker.locator('.pk-confirm').innerText(), 'Chamar 1')
@@ -199,6 +204,8 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await picker.locator('.pk-empty:not([hidden])').waitFor()
     assert.equal(await picker.locator('.pk-empty').innerText(), 'Nenhum agente fora do canal.')
     assert.equal(await rows.count(), 0, 'everyone is in already')
+    await page.waitForTimeout(500) // the box fades in
+    await page.screenshot({ path: join(SHOTS, 'adicionar-todos-dentro.png') })
     await page.keyboard.press('Escape')
 
     // ---- 5. Ensurdecer on several at once, from the palette's command, with "Desfazer" ----
