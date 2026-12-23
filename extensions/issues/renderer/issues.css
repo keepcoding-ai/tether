@@ -558,15 +558,17 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* Not the waiting cards: theirs is on the title alone (above). `:where` keeps the specificity. */
 .is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]))) { padding-right: calc(var(--is-sw, 58px) + 28px); }
 .pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
-.is-blk { grid-column: 1 / -1; min-width: 0; margin: 4px 0 6px 2px; padding: 4px 8px 6px 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; cursor: text; }
-.pa-t > .is-blk { margin-left: calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); }
-.is-fbd > .is-blk { margin: 2px 4px 6px 22px; }
-.pa-m > .is-blk { margin: 0; padding: 6px 12px 6px 14px; border-left: 0; border-bottom: 1px solid var(--border); }
+.is-blk { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 3px 4px 8px 0; overflow-wrap: anywhere; cursor: text; }
+.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-blk { padding-right: 6px; }
+.is-secs.light .is-it > .is-blk + .is-ac { margin-left: 0; }
+.pa-t > .is-blk { margin: 0 8px 2px calc(var(--pa-x) + 39px + 23px * var(--pa-in, 0)); }
+.pa.light .pa-t > .is-blk { margin-left: 27px; }
+.is-fbd > .is-blk { margin: 0 4px 0 36px; }
+.pa-m > .is-blk { padding: 6px 12px 6px 14px; border-bottom: 1px solid var(--border); }
 .is-blk-body { min-width: 0; }
 .is-blk-note { margin: 2px 0; font-size: 12px; color: var(--fg-dim); }
 /* The texts whose item was taken out while they were being written: on top of the body, where the description's text starts. */
 .is-left { display: grid; gap: 10px; padding: 10px 24px; border-bottom: 1px solid var(--border); }
-.is-left > .is-blk { margin: 0; }
 /* Over a text whose item or attachment was taken out while it was being written. */
 .is-blk-gone { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px; font-size: 12px; color: var(--fg); cursor: default; }
 .is-blk-gone-t { flex: 1; min-width: 0; }
@@ -574,6 +576,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-blk-shut:hover { background: var(--bg-hover); }
 .is-blk-shut:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-blk-ed, .is-desc-ed { min-width: 0; }
+/* The editor has no box of its own: this one says which text is being written. */
+.is-blk-ed { border: 1px solid var(--border); border-radius: 6px; }
 .is-desc-ed { margin: 0; }
 /* Under an editor whose text somebody else changed while she wrote: who did it, her two choices, and the new text when she asks (blocks.ts). */
 .is-taken { display: grid; gap: 6px; min-width: 0; margin: 6px 0 2px; padding: 6px 10px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); cursor: default; }

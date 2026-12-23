@@ -735,6 +735,12 @@ describe('the room of the signs and the state word (issues.css)', () => {
     assert.doesNotMatch(css, /\.is-it\.has-blk \{/)
   })
 
+  test('no rule of the open block draws a line at its side', () => {
+    const rules = [...css.matchAll(/^[^\n{]*\.is-blk(?![-\w])[^\n{]*\{[^}]*\}/gm)].map((m) => m[0])
+    assert.ok(rules.length >= 5)
+    for (const r of rules) assert.doesNotMatch(r, /border-left/)
+  })
+
   test('the state word is at the right of the title at every width; only a section under 260px puts it below', () => {
     has('.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto;')
     has('.is-it[data-w] > .is-w { grid-area: 1 / 2; }')

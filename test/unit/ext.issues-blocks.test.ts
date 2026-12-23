@@ -812,3 +812,75 @@ describe('a block new to its item, asked for in the channel', () => {
     assert.deepEqual(blockOf(f, q)!.scrolled, [], 'in a field: no scroll')
   })
 })
+
+// ---- where the open block is in its row ------------------------------------------------------------------------------------
+
+describe('the open block in a row that waits for her', () => {
+  /** The parts of a row, in DOM order (which is the reading and the keyboard order). */
+  const parts = (row: FNode): string[] => row.children.map((c) => (c.dataset.block !== undefined ? 'BLOCK' : c.dataset.own ?? c.className.split(' ')[0]!))
+  const sign = (row: FNode): FNode | undefined => row.querySelectorAll('.is-bs')[0]
+  const act = (row: FNode): FNode | undefined => row.children.find((c) => c.dataset.own === 'acts')
+
+  async function waiting(kind: 'q' | 'd') {
+    const s = every()
+    const id = idsOf(s)[kind]
+    if (kind === 'd') s.deliver(id)
+    s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
+    const t = await tab(s)
+    return { t, s, id, row: (): FNode => t.row(id)! }
+  }
+  const placed = (row: FNode, what: string): void => {
+    const p = parts(row)
+    const at = p.indexOf('BLOCK')
+    const after = p.findIndex((x) => x === 'acts' || x === 'field' || x === 'strip')
+    assert.deepEqual([at >= 0, at === after - 1, p.indexOf('is-ti') < at], [true, true, true], `${what}: ${p.join(' ')}`)
+  }
+
+  for (const [name, kind] of [['a question', 'q'], ['a delivery', 'd']] as const) {
+    test(`${name}: after the texts and before what acts, opened by click, repainted, reopened and with the form open`, async () => {
+      const { t, s, id, row } = await waiting(kind)
+      await t.press(sign(row()))
+      placed(row(), 'opened')
+      assert.equal(parts(row()).includes('acts'), true)
+      await t.emit(s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'dois' }, st)))
+      placed(row(), 'repainted')
+      await t.press(sign(row()))
+      assert.equal(parts(row()).includes('BLOCK'), false)
+      await t.press(sign(row()))
+      placed(row(), 'reopened')
+      // The form of "Resolver" and of "Devolver" (the last button of each).
+      await t.press(row().children.filter((c) => c.dataset.own === 'acts').at(-1))
+      assert.equal(parts(row()).includes('field'), true)
+      placed(row(), 'the form open')
+      await t.press(row().querySelectorAll('button').find((b) => b.dataset.fa === 'cancel'))
+      assert.equal(act(row()) !== undefined, true)
+      placed(row(), 'the form closed')
+    })
+  }
+
+  test('opened before the row is drawn', async () => {
+    const { t, row } = await waiting('q')
+    await t.press(sign(row()))
+    const head = t.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'needs')!
+    await t.press(head); await t.press(head)
+    placed(row(), 'drawn again')
+  })
+
+  test('a delivery that starts to wait while its block is written takes it before the acts, with the focus; returned, right after the title', async () => {
+    const s = every()
+    const { d } = idsOf(s)
+    const t = await tab(s)
+    const e = await t.write(d, 'meu')
+    await t.emit(s.deliver(d))
+    placed(t.row(d)!, 'delivered')
+    assert.equal(t.typing(e), true)
+    await t.emit(s.returnIt(d, 'falta'))
+    for (const what of ['returned', 'repainted']) {
+      const p = parts(t.row(d)!)
+      assert.equal(p.indexOf('BLOCK'), p.indexOf('is-ti') + 1, `${what}: ${p.join(' ')}`)
+      assert.equal(p.includes('is-p'), true)
+      await t.emit(s.item({ add: { section: 'yours', text: what } }, PERSON))
+    }
+    assert.equal(t.typing(e), true)
+  })
+})

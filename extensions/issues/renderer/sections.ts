@@ -8,6 +8,7 @@
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
+import { placeBlock } from './blocks.ts'
 import { attachGesture, attachTip } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { markVars, newsBadge, newsRing } from './marks.ts'
@@ -734,9 +735,11 @@ export class Sections implements SectionsPort {
         break
     }
     const stop = [...el.childNodes].find((c) => owned(c) && (c as HTMLElement).dataset.own !== 'box') ?? strip
-    for (const n of out) el.insertBefore(n, stop)
+    // A returned delivery's block stays right after the title (blocks.ts `placeBlock`): the rest goes past it.
+    const block = view.kind === 'deliverable' && view.state === 'returned' ? ([...el.childNodes] as HTMLElement[]).find((c) => c.dataset?.block !== undefined) : undefined
+    out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? block.nextSibling : stop))
     this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
-    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { el.append(node) } })
+    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { placeBlock(el, node) } })
   }
 
   // ---- the one listener of each kind -------------------------------------------------------
