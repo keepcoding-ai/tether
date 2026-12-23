@@ -1,6 +1,7 @@
 // The performance screen's renderer entry: the pane type (the screen in the peek card or as a tab, one at a time), the
-// command perf.show (Ferramentas in ≡), the tab menu and the test hooks. It reads only what already exists: `perf:get`
-// (the rulers) and the daemon's slot list (memory per session).
+// command perf.show (Ferramentas in ≡), the tab menu and the test hooks. It reads only what already exists: `perf:history`
+// (what the rulers wrote to disk), `perf:get` (the rulers now) and the daemon's slot list (names and memory of the tabs).
+import { engineOf } from '../../app/renderer/agent-ui.ts'
 import type { ContextMenuEntry, PaneType, TetherUi } from '../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { PERF_SCREEN_LAYOUT } from './layouts.ts'
@@ -13,11 +14,14 @@ export function activate(ui: TetherUi): IDisposable[] {
   const panels = new Map<string, PerfPanel>()
 
   const host: PerfHost = {
+    history: hours => window.tether.perfHistory(hours),
     perf: since => window.tether.perfGet(since),
     slots: async () => {
       const r = await window.tether.request({ t: 'slots' })
       return r.t === 'ok' && r.slots ? r.slots : []
     },
+    nameOf: id => { const name = ui.agents.nameOf(id); return name === id ? undefined : name },
+    kindName: kind => engineOf(kind).label,
     now: () => Date.now(),
   }
 
