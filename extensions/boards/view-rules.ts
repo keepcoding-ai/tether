@@ -3,6 +3,7 @@
 // in), so the screen and the tests run the very same code. Nothing here changes an issue or the board: these are readings.
 // Only what the issues' `Summary` carries is used: the stage, `rest` (suspended, hibernated), `counts.blocked`, `withYou`, `now`,
 // `owner`, `tags`, `updated`. Desk and folder are not in it yet (slice Q3), so no rule here speaks of them.
+import { impededBy } from '../issues/hold-view.ts'
 import type { Summary } from '../issues/schema.ts'
 import { daysAgo, fold, type Stage } from './filter-rules.ts'
 import { PAUSE_NAME, STAGE_NAME } from '../issues/words.ts'
@@ -55,7 +56,7 @@ export type NumberKey = 'me' | 'stop' | 'blk' | 'sus' | Stage
 export interface OwnerCount { slot: string; name: string; n: number; by: Partial<Record<Stage, number>> }
 
 export interface Panel {
-  /** Awake issues that wait for the person. */
+  /** Awake issues that wait for the person: something is hers to answer or check (`withYou`), or the turn is hers (`impededBy`). */
   me: Summary[]
   /** The ones with no change for STALE_DAYS (the number "paradas"). */
   stop: Summary[]
@@ -86,12 +87,14 @@ export function panelOf(items: readonly Summary[], stages: readonly Stage[], now
   for (const s of items) {
     if (stages.includes(s.stage)) p.by[s.stage].push(s)
     const live = isLive(s)
-    if (live && s.withYou > 0) p.me.push(s)
+    // The turn may be the person's with nothing of hers to answer: the owner was called and did not.
+    const mine = s.withYou > 0 || impededBy(s, now)?.turn === 'you'
+    if (live && mine) p.me.push(s)
     const stale = isStale(s, now), sus = isSuspended(s)
     if (stale) p.stop.push(s)
     if (hasBlockedStep(s)) p.blk.push(s)
     if (sus) p.sus.push(s)
-    if (isImpeded(s)) { if (s.withYou === 0) p.imp.push(s) } else if (stale || sus) p.still.push(s)
+    if (isImpeded(s)) { if (!mine) p.imp.push(s) } else if (stale || sus) p.still.push(s)
     if (live && s.stage === 'doing') p.go.push(s)
     if (live) {
       const slot = s.owner ?? ''

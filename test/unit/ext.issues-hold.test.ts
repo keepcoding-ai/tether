@@ -376,6 +376,48 @@ describe('why the issue is impeded', () => {
     assert.equal(why(asked, make({}, BIA), due(1))!.words, 'espera Nilo', 'a question that is another agent\'s')
   })
 
+  describe('the calls', () => {
+    /** The step blocked for `wait` and called `n` times, the last one for `why`. */
+    const called = (wait: HoldArgs['wait'], n: number, reason: 'issue' | 'resource' | 'due', free?: number): ItemsDoc => {
+      const doc = block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'falta algo', plan, wait, review: '1d' }).doc
+      const out = { ...doc, plan: doc.plan.map((i) => ({ ...i, hold: { ...i.hold!, woke: { why: reason, at: AT, n, ...(free === undefined ? {} : { free }) } } })) }
+      ItemsDoc.parse(out)
+      return out
+    }
+    const LATE_AT = NOW + 2 * 86_400_000
+
+    test('the first one because what it waited for came: the owner\'s turn, and the reason is what came', () => {
+      const owner = (reason: string) => ({ turn: 'owner', from: 'hold', words: 'espera Nilo', who: 's9', reason })
+      assert.deepEqual(why(called({ issue: 64 }, 1, 'issue')), owner('A #64 fechou'))
+      assert.deepEqual(why(called({ resource: 'memory', free: 4 }, 1, 'resource', 7.04)), owner('Coube: 7 GB livres'))
+      assert.deepEqual(why(called({ resource: 'internet' }, 1, 'resource')), owner('A internet voltou'))
+      assert.deepEqual(why(called({ issue: 64 }, 1, 'issue'), make(), LATE_AT), owner('A #64 fechou'), 'the deadline after it changes nothing')
+      assert.equal(why(called({ issue: 64 }, 1, 'due'), make(), LATE_AT)!.short, 'Prazo vencido')
+    })
+
+    test('from the second one on: whom the issue is for, by whatever the calls were', () => {
+      const says = { from: 'silence', reason: 'Nilo foi chamado 2 vezes e não respondeu', short: 'Nilo não respondeu' }
+      assert.deepEqual(why(called({ issue: 64 }, 2, 'due'), make(), LATE_AT), { turn: 'you', words: 'espera você', ...says })
+      assert.deepEqual(why(called({ resource: 'memory', free: 4 }, 2, 'resource', 7)), { turn: 'you', words: 'espera você', ...says })
+      assert.deepEqual(why(called({ issue: 64 }, 2, 'due'), make({}, BIA), LATE_AT), { turn: 'to', words: 'espera bia', who: 'b1', ...says })
+      assert.equal(why(called({ issue: 64 }, 5, 'due'))!.reason, 'Nilo foi chamado 5 vezes e não respondeu')
+    })
+
+    test('paused, the pause; what the person still has to answer, the question; with no agent for owner, nobody was silent', () => {
+      assert.equal(why(called({ issue: 64 }, 3, 'due'), make(paused(GUGA)))!.from, 'pause')
+      assert.deepEqual(why(called({ question: 'q2' }, 3, 'due'), make(), LATE_AT), { turn: 'you', from: 'hold', words: 'espera você', reason: 'falta algo' })
+      assert.equal(why(called({ issue: 64 }, 2, 'issue'), make({ owner: undefined, ownerName: undefined }))!.reason, 'A #64 fechou')
+    })
+
+    test('an issue that stopped, and an old step: the same rule', () => {
+      const stopped = (n: number): ItemsDoc => ({ ...planned('a'), stopped: { why: 'due', at: AT, n } })
+      assert.equal(why(stopped(1))!.from, 'nothing')
+      assert.deepEqual(why(stopped(2)), { turn: 'you', from: 'silence', words: 'espera você', reason: 'Nilo foi chamado 2 vezes e não respondeu', short: 'Nilo não respondeu' })
+      const old = stopped(2)
+      assert.equal(why({ ...old, plan: old.plan.map((i) => ({ ...i, state: 'blocked' as const })) })!.from, 'silence')
+    })
+  })
+
   test('the deadline in short words', () => {
     const now = new Date(2026, 11, 20, 14, 28).getTime()
     const says = (...at: [number, number, number, number, number]) => dueWords(new Date(...at).toISOString(), now)
@@ -439,6 +481,16 @@ describe('the one the summary shows', () => {
       doc = applyItem(doc, { ids: [s.item], state: 'done' }, LATER).doc
     }
     assert.deepEqual(order, [['p5', 'you'], ['p4', 'owner'], ['p6', 'owner'], ['p3', 'issue'], ['p2', 'machine'], ['p1', 'machine']])
+  })
+
+  test('it carries the calls with no answer, and the one whose owner does not answer comes first', () => {
+    let doc = block(planned('a\nb'), 'p1', { reason: 'r', plan: 'p', wait: { date: true }, review: '1d' }).doc
+    doc = block(doc, 'p2', { ...DISK, review: '9d' }).doc
+    doc = { ...doc, plan: doc.plan.map((i) => (i.id === 'p2' ? { ...i, hold: { ...i.hold!, woke: { why: 'resource', at: AT, n: 2, free: 31 } } } : i)) }
+    const { review: _review, ...first } = shown(doc)!
+    assert.deepEqual(first, { item: 'p2', text: 'b', reason: 'falta espaço', turn: 'machine', resource: 'disk', calls: 2, came: true, free: 31 })
+    const stopped = summaryOf(issue(), { ...planned('a'), stopped: { why: 'due', at: AT, n: 1 } }, derivePlan([]))
+    assert.deepEqual([stopped.stopped, stopped.hold], [{ calls: 1 }, undefined])
   })
 
   test('an old step with no impediment: its reason, the owner\'s turn, no deadline; inside a parked branch, nothing', () => {

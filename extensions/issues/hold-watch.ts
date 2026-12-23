@@ -132,8 +132,10 @@ export function writeCalls(doc: ItemsDoc, calls: readonly Call[], people: CallPe
   const made: MadeCall[] = []
   for (const call of calls) {
     const step = call.id === undefined ? undefined : itemAt(d, 'plan', call.id)
-    const n = ((step ? step.hold?.woke : doc.stopped)?.n ?? 0) + 1
-    const woke: Woke = { why: call.why, at: stamp.at, n }
+    const last = step ? step.hold?.woke : doc.stopped
+    const n = (last?.n ?? 0) + 1
+    const free = call.free ?? (call.again ? last?.free : undefined)
+    const woke: Woke = { why: call.why, at: stamp.at, n, ...(free === undefined ? {} : { free }) }
     const m: MadeCall = { ...call, n }
     if (step?.hold) {
       d.doc.plan[d.at.get(step.id)!] = { ...step, hold: { ...step.hold, woke } }

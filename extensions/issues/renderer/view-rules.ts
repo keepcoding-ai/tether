@@ -100,8 +100,8 @@ export interface StripView { icon: 'check-circle' | 'pause-circle' | 'moon'; tex
 const PAUSED_LINE: Record<PauseKind, string> = { suspended: 'Parada: ninguém mexe nela até voltar.', hibernated: 'Dormindo: ninguém mexe nela até voltar.' }
 const PAUSED_STRIP: Record<PauseKind, string> = { suspended: 'Suspensa. O dono parou onde estava.', hibernated: 'Hibernada. Fica na lista de hibernadas até você chamar.' }
 
-/** `answered`: what it waited for was answered, and the owner has only to read it. */
-export interface TurnView { icon: 'you' | 'question' | 'flag' | 'memory' | 'pause' | 'alarm' | 'check'; words: string; issue?: { id: string; number: number }; tip: string }
+/** The check icon: what it waited for was answered, and the owner has only to read it. `silent`: it is the person's because the owner does not answer, so the way is to what impedes the issue. */
+export interface TurnView { icon: 'you' | 'question' | 'flag' | 'memory' | 'pause' | 'alarm' | 'check'; words: string; issue?: { id: string; number: number }; tip: string; silent?: true }
 
 const TURN_ICON: Readonly<Record<ImpededTurn, TurnView['icon']>> = { you: 'you', to: 'question', owner: 'question', issue: 'flag', machine: 'memory', paused: 'pause' }
 
@@ -111,7 +111,7 @@ export function turnOf(doc: IssueDocument, now: number): TurnView | undefined {
   if (!by) return undefined
   const wait = by.from === 'hold' ? doc.summary.hold?.question : undefined
   const answered = by.turn === 'owner' && wait !== undefined && doc.questions.some((q) => q.id === wait && q.state !== 'open')
-  return { icon: by.late ? 'alarm' : answered ? 'check' : TURN_ICON[by.turn], words: by.words, ...(by.issue ? { issue: by.issue } : {}), tip: answered ? 'A pergunta já foi respondida' : by.reason }
+  return { icon: by.late ? 'alarm' : answered ? 'check' : TURN_ICON[by.turn], words: by.words, ...(by.issue ? { issue: by.issue } : {}), tip: answered ? 'A pergunta já foi respondida' : by.reason, ...(by.from === 'silence' ? { silent: true as const } : {}) }
 }
 
 /** The first thing that waits for the person, as "com você" names it: the question that impedes the issue, the oldest open one, else the first delivery she has to check. */
@@ -173,7 +173,7 @@ export function headerOf(doc: IssueDocument, now: number, light: boolean = isLig
   if (light) return head
   // The turn already says who must act and that nothing goes on: beside it only what it leaves out.
   const by = impededBy(s, now)
-  head.parts.push(...openPartsOf(s).filter((p) => !by || (p.kind === 'with-you' && by.words !== 'espera você') || (p.kind === 'checking' && by.from !== 'delivery')))
+  head.parts.push(...openPartsOf(s).filter((p) => !by || (p.kind === 'with-you' && (by.words !== 'espera você' || by.from === 'silence')) || (p.kind === 'checking' && by.from !== 'delivery')))
   return head
 }
 

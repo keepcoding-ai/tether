@@ -105,7 +105,7 @@ export function holdViewOf(doc: IssueDocument, walk: PlanView, now: number, awai
   })
   const who = owner === undefined ? 'o dono' : owner.name
 
-  const holds = holdsOf(walk, doc.questions, s.to === USER)
+  const holds = holdsOf(walk, doc.questions, s.to === USER, s.stopped?.calls)
   if (holds.length === 0) {
     if (impededBy(s, now)?.from !== 'nothing') return undefined
     const leaves = walk.nodes.filter((n) => n.kids === 0)

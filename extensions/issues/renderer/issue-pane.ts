@@ -521,7 +521,7 @@ export class IssuePane {
       else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
       else if (t.closest('[data-reopen]')) void acts.reopen()
       else if (t.closest('[data-resume]')) void acts.resume()
-      else if (t.closest('[data-mine]')) this.toMine()
+      else if (t.closest('[data-mine]')) this.toMine((t.closest('[data-mine]') as HTMLElement).dataset.mine === 'hold')
       else if (t.closest('[data-turn-issue]')) this.host.openIssue?.((t.closest('[data-turn-issue]') as HTMLElement).dataset.turnIssue!)
       else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
@@ -1671,7 +1671,7 @@ export class IssuePane {
     if (t.icon === 'you') {
       const b = make('button', 'is-part is-wy is-turn', t.words)
       b.type = 'button'
-      b.dataset.mine = '1'
+      b.dataset.mine = t.silent ? 'hold' : '1'
       b.title = `${t.tip}\nClique: ir até lá`
       return [state, b]
     }
@@ -1744,9 +1744,10 @@ export class IssuePane {
     return this.host.identity?.(id, name) ?? this.chip(id, name)
   }
 
-  /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */
-  private toMine(): void {
+  /** "com você": the issue's view at the first thing that waits for the person, opened and flashed; `hold`: at what impedes the issue, whose owner does not answer. */
+  private toMine(hold: boolean): void {
     if (this.view === 'channel') this.flipTo('issue')
+    if (hold) { this.sections?.revealSection('hold'); return }
     const doc = this.ref?.state().doc
     const id = doc && firstWaiting(doc)
     if (id !== undefined) this.reveal(id)

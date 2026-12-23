@@ -127,6 +127,14 @@ type SummaryHold = NonNullable<Summary['hold']>
 /** Whose turn it is, from who must act first to who acts alone: the order the summary picks by. */
 const TURNS: readonly SummaryHold['turn'][] = ['you', 'to', 'owner', 'issue', 'machine']
 
+/** From this call with no answer on, the turn is no longer the owner's: it passes to whom the issue is for. */
+export const SILENT_AT = 2
+/** The turn the calls gave an impediment, in place of its own: whom the issue is for once the owner let two pass, the owner once called. What the person still has to answer stays hers. */
+function calledTurn(h: Pick<SummaryHold, 'turn' | 'calls'>, toPerson: boolean): SummaryHold['turn'] {
+  if (h.turn === 'you' || !h.calls) return h.turn
+  return h.calls < SILENT_AT ? 'owner' : toPerson ? 'you' : 'to'
+}
+
 // ---- why the issue is impeded ----------------------------------------------------------------
 
 /** `paused`: nobody's turn until it is resumed; `who` is the one who paused it. */
@@ -134,8 +142,8 @@ export type ImpededTurn = SummaryHold['turn'] | 'paused'
 
 export interface Impeded {
   turn: ImpededTurn
-  /** What says so: the impediment of a step, an open question, a deliverable waiting to be checked, the pause, or nothing on the record. */
-  from: 'hold' | 'question' | 'delivery' | 'pause' | 'nothing'
+  /** What says so: the impediment of a step, an open question, a deliverable waiting to be checked, the pause, nothing on the record, or an owner who was called twice and did not answer. */
+  from: 'hold' | 'question' | 'delivery' | 'pause' | 'nothing' | 'silence'
   /** The slot whose turn it is, or who paused it; absent for the person, another issue, the machine, and an issue with no owner. */
   who?: string
   /** The issue it waits for. */
@@ -159,8 +167,9 @@ const PERSON = 'user'
 /**
  * Whose turn it is in an issue of the moment `impeded`, and why, from the summary alone; undefined in any other moment. In this order:
  * the pause (nothing else moves the issue until it is resumed), the impediment the summary carries, an open question, a deliverable
- * waiting to be checked, nothing registered (the owner's turn). Once the deadline of the impediment passes (`now`) the turn is the
- * owner's, who must review it, unless the person still has to answer.
+ * waiting to be checked, nothing registered (the owner's turn). Once the deadline of the impediment passes (`now`), or the owner was
+ * called because what it waits for came, the turn is the owner's, who must review it; from the second call with no answer on
+ * (`SILENT_AT`) it is of whom the issue is for. None of it takes from the person what she still has to answer.
  */
 export function impededBy(s: Summary, now: number): Impeded | undefined {
   if (s.stage !== 'impeded') return undefined
@@ -176,8 +185,17 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
     return turn === 'to' ? agent(s.to, s.toName, s.to) : agent(s.owner, s.ownerName, 'um dono')
   }
   const whoFor = s.to === PERSON ? 'you' : 'to'
+  /** The owner, an agent, let this many calls pass: undefined while it is still its turn. */
+  const silence = (calls = 0): Impeded | undefined => {
+    if (calls < SILENT_AT || s.owner === undefined || s.owner === PERSON) return undefined
+    const name = s.ownerName || s.owner
+    return { turn: whoFor, from: 'silence', ...turnWords(whoFor), reason: `${name} foi chamado ${calls} vezes e não respondeu`, short: `${name} não respondeu` }
+  }
   if (s.hold) {
     const { turn, issue, number, resource, review } = s.hold
+    const silent = turn === 'you' ? undefined : silence(s.hold.calls)
+    if (silent) return silent
+    if (s.hold.came) return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: cameWords(s.hold) }
     if (isLate(s.hold, now)) {
       return { turn: 'owner', from: 'hold', ...turnWords('owner'), reason: lateReason(review!, now), short: LATE_SHORT, late: true }
     }
@@ -187,7 +205,14 @@ export function impededBy(s: Summary, now: number): Impeded | undefined {
   }
   if (s.questions > 0) return { turn: whoFor, from: 'question', ...turnWords(whoFor), reason: s.question ?? 'uma pergunta em aberto' }
   if (s.delivered > 0) return { turn: whoFor, from: 'delivery', ...turnWords(whoFor), reason: toCheckCount(s.delivered) }
-  return { turn: 'owner', from: 'nothing', ...turnWords('owner'), reason: NO_REASON_SHORT }
+  return silence(s.stopped?.calls) ?? { turn: 'owner', from: 'nothing', ...turnWords('owner'), reason: NO_REASON_SHORT }
+}
+
+/** What an impediment waited for came: "A #64 fechou", "Coube: 7 GB livres", "A internet voltou". */
+export function cameWords(h: Pick<SummaryHold, 'number' | 'resource' | 'free'>): string {
+  if (h.resource === 'internet') return 'A internet voltou'
+  if (h.resource !== undefined) return h.free === undefined ? 'Coube' : `Coube: ${gb(h.free)} GB livres`
+  return h.number === undefined ? 'A outra issue fechou' : `A ${issueNo(h.number)} fechou`
 }
 
 // ---- the impediment the summary carries ------------------------------------------------------
@@ -199,8 +224,8 @@ function turnOf(wait: Hold['wait'] | undefined, open: ReadonlySet<string>, toPer
   return wait?.resource !== undefined ? 'machine' : 'owner'
 }
 
-/** Every impediment of the plan: by whose turn it is, then the nearest deadline (none comes last), then the plan's order. */
-export function holdsOf(view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold[] {
+/** Every impediment of the plan: by whose turn it is, the calls counted, then the nearest deadline (none comes last), then the plan's order. `asked`: the calls about what has no impediment on the record, which the old steps share. */
+export function holdsOf(view: PlanView, questions: readonly Question[], toPerson: boolean, asked = 0): SummaryHold[] {
   if (view.counts.blocked === 0) return []
   const open = new Set(questions.filter((q) => q.state === 'open').map((q) => q.id))
   const out: SummaryHold[] = []
@@ -208,17 +233,20 @@ export function holdsOf(view: PlanView, questions: readonly Question[], toPerson
     const held = kids === 0 && state === 'blocked' ? holdOf(item) : undefined
     if (!held) continue
     const { issue, number, question, resource } = held.hold?.wait ?? {}
+    const woke = held.hold?.woke, calls = held.hold ? woke?.n : asked
     out.push({
       item: item.id, text: item.text, reason: held.reason, turn: turnOf(held.hold?.wait, open, toPerson),
       ...(issue && number ? { issue, number } : {}), ...(question ? { question } : {}), ...(resource ? { resource } : {}), ...(held.hold ? { review: held.hold.review } : {}),
+      ...(calls ? { calls } : {}), ...(woke && woke.why !== 'due' ? { came: true as const } : {}), ...(woke?.free === undefined ? {} : { free: woke.free }),
     })
   }
+  const rank = (h: SummaryHold): number => TURNS.indexOf(calledTurn(h, toPerson))
   const due = (h: SummaryHold): number => (h.review ? Date.parse(h.review) : Number.MAX_VALUE)
-  return out.sort((a, b) => TURNS.indexOf(a.turn) - TURNS.indexOf(b.turn) || due(a) - due(b))
+  return out.sort((a, b) => rank(a) - rank(b) || due(a) - due(b))
 }
 
 /** The impediment the issue shows first. */
-export const firstHold = (view: PlanView, questions: readonly Question[], toPerson: boolean): SummaryHold | undefined => holdsOf(view, questions, toPerson)[0]
+export const firstHold = (...of: Parameters<typeof holdsOf>): SummaryHold | undefined => holdsOf(...of)[0]
 
 /** The deadline of an impediment passed and the turn is the owner's; what the person still owes stays hers. */
 export const isLate = (h: Pick<SummaryHold, 'turn' | 'review'>, now: number): boolean => h.review !== undefined && h.turn !== 'you' && isPast(h.review, now)

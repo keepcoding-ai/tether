@@ -11,7 +11,7 @@ import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
 import { buildPlan, buildWho, cardPlan, openTip, titleButton, whenWord, type CardPlan } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
-import { buildDue, buildSide, buildTurn, sideView, turnView, type SideView, type TurnView } from './turn-view.ts'
+import { buildDue, buildSide, buildTurn, saysWait, sideView, turnView, type SideView, type TurnView } from './turn-view.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -46,7 +46,9 @@ function lineOf(sec: SectionKey, s: Summary, now: number, peeks: boolean): LineV
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : toCheckCount(s.delivered)
-    return { ...base, icon: q ? 'question' : 'check', text, dim: s.withYou > 1 ? `+${s.withYou - 1}` : '', ...(turn?.turn === 'you' ? { turn } : {}) }
+    // Whatever waits for her and the line does not say.
+    const more = turn?.turn === 'you' && !saysWait(turn) ? s.withYou : s.withYou - 1
+    return { ...base, icon: q ? 'question' : 'check', text, dim: more > 0 ? `+${more}` : '', ...(turn?.turn === 'you' ? { turn } : {}) }
   }
   if (sec === 's-imp') return { ...base, icon: 'question', text: '', dim: '', ...(turn ? { turn } : {}) }
   if (sec === 's-stop') {

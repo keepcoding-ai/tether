@@ -94,6 +94,16 @@ describe('an impeded issue in the list and in the panel', () => {
     assert.deepEqual(line('i_42').slice(1), ['|medir', 'bd-mk|1 impedido', 'bd-pl|0/2'])
   })
 
+  test('the panel: an owner called twice puts the issue under "Espera por você", with that for a reason', () => {
+    const silent = { ...late, hold: { ...late.hold!, calls: 2 } }
+    const view = new PanelView()
+    view.paint(panelOf([silent, other, { ...silent, id: 'i_63', questions: 1, withYou: 1 }], ['impeded'], NOW), ['impeded'], {}, NOW)
+    assert.deepEqual([view.rowsOf()['s-me'], view.rowsOf()['s-imp'], view.numbers().me], [['i_62', 'i_63'], ['i_61'], 2])
+    const words = (id: string): string[] => (view.element as unknown as FakeElement).querySelector(`[data-open="${id}"]`)!.querySelector('.bd-pr-x')!.children.map((x) => x.textContent)
+    assert.deepEqual(words('i_62'), ['espera vocêFaísca foi chamado 2 vezes e não respondeu', 'venceu às 12:00'])
+    assert.deepEqual(words('i_63'), ['espera vocêFaísca foi chamado 2 vezes e não respondeu', '+1', 'venceu às 12:00'], 'her question is counted beside it')
+  })
+
   test('the list has the column of the deadline only while a row has one', () => {
     const view = new ListView()
     const paint = (items: Summary[]): boolean => {

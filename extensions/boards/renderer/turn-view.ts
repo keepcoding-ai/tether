@@ -20,6 +20,9 @@ export const REVIEW_BY = 'rever até'
 
 const ICON: Readonly<Record<ImpededTurn, GlyphName>> = { you: 'question', to: 'question', owner: 'question', issue: 'flag', machine: 'memory', paused: 'pause' }
 
+/** The turn says one of the things that wait for the person (`withYou`), and not that the owner does not answer. */
+export const saysWait = (v: TurnView | undefined): boolean => v?.turn === 'you' && v.from !== 'silence'
+
 /** What an issue of the moment `impeded` says of its turn; undefined in any other moment. */
 export function turnView(s: Summary, now: number): TurnView | undefined {
   const by = impededBy(s, now)

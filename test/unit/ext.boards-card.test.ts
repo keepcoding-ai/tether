@@ -85,6 +85,16 @@ describe('an impeded issue on the card', () => {
     assert.equal(cardSig(cardView(s, NOW)), cardSig(cardView(s, NOW + 60_000)))
   })
 
+  test('called and silent: the person\'s turn in orange, in full and in short; a question of hers is still said', () => {
+    const s = held({ ...ISSUE, review: at(12), calls: 2 }, { questions: 1, withYou: 1 })
+    assert.equal(turn(draw(s)), 'bd-tu you|espera você')
+    assert.equal(draw(s).querySelector('.bd-why')!.textContent, 'Nilo foi chamado 2 vezes e não respondeu')
+    assert.equal(draw(s, true).querySelector('.wy')!.textContent, 'Nilo não respondeu')
+    assert.equal(cardView(s, NOW).waits, '1 pergunta')
+    assert.equal(turn(draw(held({ ...ISSUE, calls: 1, came: true }))), 'bd-tu owner|espera Nilo')
+    assert.equal(draw(held({ ...ISSUE, calls: 1, came: true })).querySelector('.bd-why')!.textContent, 'A #64 fechou')
+  })
+
   test('what waits for the person besides the turn keeps its orange line', () => {
     const waits = (s: Summary): string | undefined => cardView(s, NOW).waits
     assert.equal(waits(held({ turn: 'machine', resource: 'disk' }, { delivered: 1, withYou: 1 })), '1 entrega')

@@ -74,6 +74,8 @@ describe('what is due', () => {
     const fits = new Map([['p1', 31.26]])
     assert.deepEqual(dueCalls(watch(doc), world(T0 + 1), fits), [{ id: 'p1', why: 'resource', free: 31.26 }])
     const told = call(doc, dueCalls(watch(doc), world(T0 + 1), fits), T0).result.doc
+    assert.deepEqual(told.plan[0]!.hold!.woke, { why: 'resource', at: iso(T0), n: 1, free: 31.26 })
+    assert.equal(callDue(told, T0 + 2 * HOUR).result.doc.plan[0]!.hold!.woke!.free, 31.26, 'the calls after it keep what was found')
     assert.deepEqual(dueCalls(watch(told), world(T0 + 1), fits), [])
     assert.deepEqual(dueCalls(watch(told), world(T0 + 2 * HOUR), fits), [{ id: 'p1', why: 'resource', again: true }])
   })

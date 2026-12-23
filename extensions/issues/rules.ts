@@ -467,7 +467,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const from = asList(doc.wf?.from)
   const delivery = oldestDelivery(issue, doc)
   const milestones = milestoneCounts(view)
-  const hold = issue.closedAt === undefined ? firstHold(view, doc.questions, issue.to === USER) : undefined
+  const hold = issue.closedAt === undefined ? firstHold(view, doc.questions, issue.to === USER, doc.stopped?.n) : undefined
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -491,6 +491,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(from.length > 0 ? { wfFrom: from } : {}),
     started: startedOf(issue, doc, view) !== false,
     ...(hold ? { hold } : {}),
+    ...(doc.stopped && issue.closedAt === undefined ? { stopped: { calls: doc.stopped.n } } : {}),
   }
 }
 

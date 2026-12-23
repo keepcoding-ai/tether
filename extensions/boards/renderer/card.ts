@@ -6,7 +6,7 @@ import type { Summary } from '../../issues/schema.ts'
 import { issueNo, issueSpoken, issueTitled, milestoneCount, planStateCount } from '../../issues/words.ts'
 import { agentPiece, whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
 import { el } from './dom.ts'
-import { buildSide, buildTurn, buildWhy, sideView, turnView, type SideView, type TurnView } from './turn-view.ts'
+import { buildSide, buildTurn, buildWhy, saysWait, sideView, turnView, type SideView, type TurnView } from './turn-view.ts'
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -71,7 +71,7 @@ export interface CardView extends Who {
 export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false, compact = false): CardView {
   const turn = turnView(s, now)
   // What the turn already says is not said twice: the one question, the deliveries.
-  const q = turn?.turn === 'you' && turn.from !== 'delivery' && s.questions === 1 ? 0 : s.questions
+  const q = saysWait(turn) && turn?.from !== 'delivery' && s.questions === 1 ? 0 : s.questions
   const d = s.to === 'user' && turn?.from !== 'delivery' ? s.delivered : 0
   const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
   const open = s.stage !== 'closed'
