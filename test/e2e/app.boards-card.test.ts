@@ -742,7 +742,7 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
               const c = document.createElement('canvas')
               c.width = a.width + gap + b.width; c.height = head + Math.max(a.height, b.height)
               const g = c.getContext('2d')
-              g.fillStyle = '#ff2d95'; g.fillRect(0, 0, c.width, c.height)
+              g.fillStyle = '#111'; g.fillRect(0, 0, c.width, c.height)
               g.fillStyle = '#000'; g.fillRect(0, 0, c.width, head)
               g.fillStyle = '#fff'; g.font = '14px sans-serif'
               g.fillText(name!, 6, 17); g.fillText('desenho', 6, 37); g.fillText('app', a.width + gap + 6, 37)
