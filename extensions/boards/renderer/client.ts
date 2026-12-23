@@ -21,6 +21,7 @@ export interface BoardsDaemon {
 
 export type BoardViewKind = 'kanban' | 'list' | 'panel'
 export type GroupKind = 'none' | 'agent' | 'tag' | 'desk' | 'tidy'
+export type LookKind = 'compact' | 'expanded'
 
 /** The record as the screen reads it (the daemon's, without the schema). */
 export interface BoardView {
@@ -33,6 +34,8 @@ export interface BoardView {
   fold?: string[]
   /** How the kanban shows its columns where they do not all fit (absent: the sanfona horizontal). */
   kn?: 'tabs' | 'vertical'
+  /** The kanban's cards in one-line form (absent: expanded). */
+  look?: 'compact'
   /** The board's own order of the list (issue ids; absent: never moved). */
   order?: string[]
   /** The lists handed to agents, with the owners each changed (absent: none). */
@@ -52,7 +55,7 @@ export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?
  * daemon had it in for this board before the event (none: it is new to the board).
  */
 export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
-export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; order?: string[]; pinDesk?: string | null; kn?: 'tabs' | 'vertical' | 'horizontal' }
+export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; order?: string[]; pinDesk?: string | null; kn?: 'tabs' | 'vertical' | 'horizontal'; look?: LookKind }
 
 /** What the person does to a request of an issue from the list (the daemon's `act`). */
 export interface ActArgs { issue: string; do: 'answer' | 'unanswer' | 'approve' | 'return'; item: string; text?: string }

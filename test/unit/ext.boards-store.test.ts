@@ -8,7 +8,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { defaultFilter } from '../../extensions/boards/filter-rules.ts'
-import { ARGS, BoardError, readBoard } from '../../extensions/boards/schema.ts'
+import { ARGS, BoardError, readBoard, VERB_ARGS }from '../../extensions/boards/schema.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -29,6 +29,22 @@ describe('boards store', () => {
     assert.equal('kn' in back, false, 'horizontal is the absence of the field')
     assert.equal(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x').kn, undefined)
     assert.throws(() => ARGS.set.parse({ id: b.id, kn: 'stack' }))
+  })
+  test('look: compact cards are kept; expanded is the default and takes the field away', async () => {
+    const h = await home()
+    const s = open(h)
+    const b = await s.create({ name: 'Cartões' })
+    assert.equal(b.look, undefined, 'a new board writes nothing: expanded')
+    assert.equal((await s.set(b.id, { look: 'expanded' })).rev, b.rev, 'the default asked of a default board writes nothing')
+    const c = await s.set(b.id, { look: 'compact' })
+    assert.equal(c.look, 'compact')
+    assert.equal(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x').look, 'compact')
+    assert.equal((await s.set(b.id, { look: 'compact' })).rev, c.rev, 'the same look writes nothing')
+    const back = await s.set(b.id, { look: 'expanded' })
+    assert.equal('look' in back, false, 'expanded is the absence of the field')
+    assert.equal(ARGS.set.safeParse({ id: b.id, look: 'compact' }).success, true)
+    assert.equal(ARGS.set.safeParse({ id: b.id, look: 'tiny' }).success, false)
+    assert.equal(VERB_ARGS.set.safeParse({ board: b.id, look: 'compact' }).success, false, 'the person\'s choice, not a verb\'s')
   })
   test('create: an id in the shape, the default filter, kanban, rev 1, a file', async () => {
     const h = await home()
