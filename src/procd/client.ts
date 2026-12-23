@@ -5,12 +5,14 @@ import { connect, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { encode, LineParser, type ParsedLine } from '../daemon/ndjson.ts'
 import { spawnDetachedNode } from '../daemon/client.ts'
+import { refusalWatch } from '../daemon/start-refusal.ts'
 import { HandshakeReader } from '../daemon/handshake.ts'
 import { clientProof, daemonProof, hostKeyPath, isNonce, newNonce, readKeyFile, sameProof, servedHome } from '../daemon/pipe-key.ts'
 import { tetherHome } from '../core/paths.ts'
 import type { ExeName } from '../core/exe.ts'
 import {
   PROCD_PROTOCOL_VERSION,
+  procdLogPath,
   type HostCap,
   type HostErrorCode,
   type HostEvent,
@@ -51,6 +53,8 @@ export interface HostTarget {
   main: string
   /** The environment variable that carries the pipe to the host. */
   pipeEnv: string
+  /** The host's log in its home, where a host that refuses to start says why. */
+  logPath: (home: string) => string
 }
 
 export const PROCD_TARGET: HostTarget = {
@@ -59,6 +63,7 @@ export const PROCD_TARGET: HostTarget = {
   // Lazy: the app bundles this module as CJS, where import.meta.url is empty and evaluating it at load would throw.
   get main() { return fileURLToPath(new URL('./main.ts', import.meta.url)) },
   pipeEnv: 'TETHER_PROCD_PIPE',
+  logPath: procdLogPath,
 }
 
 export interface HostOpenOptions {
@@ -188,7 +193,8 @@ export class HostClient extends EventEmitter<Events> {
     }
     // The host launched here runs with TETHER_HOME = opts.home: its key is there.
     const how = { home: opts.home }
-    await spawnDetachedNode({
+    const since = Date.now()
+    const pid = await spawnDetachedNode({
       name: target.exe,
       what: target.what,
       home: opts.home,
@@ -198,6 +204,7 @@ export class HostClient extends EventEmitter<Events> {
       ...(opts.log ? { log: opts.log } : {}),
     })
     const deadline = Date.now() + timeoutMs
+    const refusal = refusalWatch(target.what, target.logPath(opts.home), pid, since)
     let last: Error | undefined
     while (Date.now() < deadline) {
       try {
@@ -205,6 +212,7 @@ export class HostClient extends EventEmitter<Events> {
       } catch (e) {
         if (e instanceof HostRequestError) throw e
         last = e as Error
+        await refusal()
         await new Promise((r) => setTimeout(r, 150))
       }
     }

@@ -33,6 +33,7 @@ button.peek-open:disabled { opacity: .5; cursor: default; }
 .peek-menu .ph { width: 16px; height: 16px; }
 /* The split button: "Abrir nesta mesa" with the ▾ stuck to it ("Abrir em outra mesa"). */
 .peek-split { display: inline-flex; align-items: stretch; }
+.peek-split[hidden] { display: none; }
 .peek-split:not(.alone) > button.peek-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .peek-open-more { display: inline-grid; place-items: center; height: 30px; width: 26px; padding: 0; margin-left: 1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .peek-open-more .ph { width: 12px; height: 12px; }

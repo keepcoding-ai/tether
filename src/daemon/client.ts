@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { connect, type Socket } from 'node:net'
 import { userInfo } from 'node:os'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import { exeLog, type ExeName, type ExeResult } from '../core/exe.ts'
@@ -15,6 +15,7 @@ import { tetherHome, withoutRemoteBench } from '../core/paths.ts'
 import type { Asker } from './asker.ts'
 import { HandshakeReader } from './handshake.ts'
 import { encode, LineParser, type ParsedLine } from './ndjson.ts'
+import { refusalWatch } from './start-refusal.ts'
 import { clientProof, daemonProof, isNonce, newNonce, pipeKeyPath, readPipeKey, sameProof, servedHome } from './pipe-key.ts'
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
@@ -138,7 +139,9 @@ export class DaemonClient extends EventEmitter<Events> {
         if (!(await tolerate(e))) break // nothing listening: start one
       }
     }
-    await spawnDaemon({ home, pipe, execPath: opts.execPath, mainPath: opts.mainPath, env: opts.env })
+    const since = Date.now()
+    const pid = await spawnDaemon({ home, pipe, execPath: opts.execPath, mainPath: opts.mainPath, env: opts.env })
+    const refusal = refusalWatch('o tetherd', join(home, 'tetherd.log'), pid, since)
     const deadline = Date.now() + (opts.startTimeoutMs ?? 15_000)
     let lastError: Error | undefined
     while (Date.now() < deadline) {
@@ -147,6 +150,7 @@ export class DaemonClient extends EventEmitter<Events> {
       } catch (e) {
         if (e instanceof DaemonError) throw e
         lastError = e as Error
+        await refusal()
         if (!(await tolerate(e))) await new Promise((r) => setTimeout(r, 100))
       }
     }

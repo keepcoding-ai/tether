@@ -663,7 +663,7 @@ export function createChannelViews(host: ChannelHost) {
       items: () => [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')]
         .map(b => ({ path: b.dataset.path ?? '', name: b.dataset.name ?? '', label: b.dataset.label ?? '' })).filter(i => i.path !== ''),
       load: path => host.files.view(path),
-      open: path => host.follow({ kind: 'file', path }),
+      open: path => host.follow({ kind: 'file', path }, { navigation: true }),
       menu: (x, y, path) => { host.linkMenu(x, y, { kind: 'file', path }) },
       restore: path => { [...this.msgs.querySelectorAll<HTMLElement>('.ch-shot')].find(b => b.dataset.path === path)?.focus() },
       ...(host.files.viewer ? { texts: host.files.viewer } : {}),
@@ -3403,7 +3403,7 @@ export function createChannelViews(host: ChannelHost) {
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
-        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }) }, rowOf(e)] : [rowOf(e)]
+        return e.id === 'channelLink' ? [{ id: 'channels.open-as-tab', icon: 'arrow-square-out', label: OPEN_AS_TAB, run: () => host.follow({ kind: 'channel', id: channel }, { navigation: true }) }, rowOf(e)] : [rowOf(e)]
       })
     }
 
@@ -5672,7 +5672,7 @@ export function createChannelViews(host: ChannelHost) {
     if (!c) return false
     for (const v of live) if (v.channelId === c.id) v.flushDraft()
     wantedQuote = { channelId: c.id, quote }
-    host.follow({ kind: 'channel', id: c.id })
+    host.follow({ kind: 'channel', id: c.id }, { navigation: true })
     const born = wantedQuote === undefined
     wantedQuote = undefined
     const there = paneOf(c.id)
@@ -5701,7 +5701,7 @@ export function createChannelViews(host: ChannelHost) {
       const c = channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
       if (!c) return false
       wanted = { channelId: c.id, seq }
-      host.follow({ kind: 'channel', id: c.id })
+      host.follow({ kind: 'channel', id: c.id }, { navigation: true })
       const there = paneOf(c.id)
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
