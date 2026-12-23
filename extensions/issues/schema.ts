@@ -4,6 +4,7 @@
 // that fit and who may do what are the rules' (rules.ts, plan-rules.ts, item-rules.ts). `readStored` and `readArgs` are the two
 // doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
 import { z } from 'zod'
+import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
 import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
@@ -26,13 +27,15 @@ const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
 const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
+/** What can have a block: an item, or an attachment by the key the links use (`file:<name>`); whether the name serves is the store's to say. */
+const BlockKey = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|^${ATTACHMENT_PREFIX}`), 'id de item, como p3, ou um anexo, como file:relatorio.pdf')
 const RuleId = idOf('r', 'r3')
 const Count = z.number().int().nonnegative()
 
 // ---- items.json ------------------------------------------------------------------------------
 
 /** What every item has. `at`, `by`, `byName`: who wrote it and when; `updated`: its last change. */
-const common = { text: Text, why: Text.optional(), at: At, by: Text, byName: z.string(), updated: At, /** The item has a markdown block: blocks/<id>.md in the issue's folder, read only when asked. */ block: z.literal(true).optional() }
+const common = { text: Text, why: Text.optional(), at: At, by: Text, byName: z.string(), updated: At, /** Who made the last change (the one `updated` dates); old files have none. */ updatedBy: Text.optional(), updatedByName: z.string().optional(), /** The item has a markdown block: blocks/<id>.md in the issue's folder, read only when asked. */ block: z.literal(true).optional() }
 
 export const Question = z.object({
   id: idOf('q', 'q3'), ...common,
@@ -51,10 +54,12 @@ export const PlanItem = z.object({
 
 export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean() }).strict()
 
-/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery; the older ones stay in the activity. */
+/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
 export const Deliverable = z.object({
   id: DeliverableId, ...common,
   how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
+  /** The attachment of this issue to look at before approving, by its name as the folder spells it. */
+  file: Text.optional(),
   note: Text.optional(),
   deliveredAt: At.optional(), deliveredBy: Text.optional(), deliveredByName: z.string().optional(),
   decidedAt: At.optional(), decidedBy: Text.optional(), decidedByName: z.string().optional(),
@@ -122,7 +127,10 @@ export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
   openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
-  created: At, updated: At, closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
+  created: At, updated: At,
+  /** Who made the last change (the one `updated` dates); old files have none. */
+  updatedBy: Text.optional(), updatedByName: z.string().optional(),
+  closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
   /** What the closing said (the first line of its note, short): the outcome the list shows on a closed row. Gone when the issue reopens. */
   closedNote: Text.optional(),
   pause: Pause.optional(),
@@ -137,7 +145,7 @@ export type FrontMatter = Record<string, string | string[]>
 /** The front matter's key of each property, in the order they are written. */
 const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
-  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated',
+  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
@@ -233,13 +241,15 @@ export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
 export const Summary = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
-  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, closedAt: At.optional(),
+  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, /** Who made the last change (absent in summaries written before it, and when nobody is known). */ updatedBy: Text.optional(), updatedByName: z.string().optional(), closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */
   counts: PlanCounts,
   /** The first leaf being done, and the first open question. */
   now: z.string().optional(), question: z.string().optional(),
+  /** The delivery that has waited for the person the longest (an open issue that is for her), with the attachment to look at. */
+  delivery: z.object({ id: DeliverableId, text: z.string(), file: z.string().optional() }).optional(),
   /** Since when the oldest thing waits for the person (an open question, a delivery to check, a pause she has not seen); absent when `withYou` is 0. */
   askSince: At.optional(),
   /** What the closing said, when it said anything (closed issues only). */
@@ -258,7 +268,7 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.union([z.literal(2), z.literal(3)]).optional(),
+  shape: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
@@ -273,7 +283,7 @@ export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.opt
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
   id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
-  /** The attachments folder changed (a file came or went): the list is not in the event, read it again if it is in view. */
+  /** The attachments folder changed (a file came or went, or the block or the mark of one changed): the list is not in the event, read it again if it is in view. */
   attachments: z.literal(true).optional(),
 })
 
@@ -281,7 +291,14 @@ export const IssueEvent = z.object({
 export const WorkflowEvent = z.object({ workflow: z.string(), removed: z.literal(true).optional() })
 
 /** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
-export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional() })
+export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional(),
+  /** A word or two beside the name ("pronto"); absent when it has none. */
+  mark: z.string().optional(),
+  /** It has a markdown block, read with `read` and the item `file:<name>`. */
+  block: z.literal(true).optional(),
+  /** Which file this is, beyond its name: each `attach` gives a new one. Absent for a file put there by hand or attached before the ids. */
+  id: z.string().optional(),
+})
 
 /** What the screen's `read` answers. */
 export const IssueDocument = z.object({
@@ -347,7 +364,7 @@ export const ARGS = {
     workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
-  read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   /** `vision`: the whole vision ("" takes it away); `why`: why it changed, required of an agent that changes the vision of another. */
   set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
@@ -362,7 +379,8 @@ export const ARGS = {
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
-  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  /** `file`: an attachment of the issue to look at before approving; "" takes it out, left out it stays. */
+  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),
@@ -379,15 +397,15 @@ export const ARGS = {
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
-  /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
-  block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
+  /** The markdown block of an item or of an attachment (`file:<name>`): "" takes it out (the file is kept apart in a .removed/ folder). `fileId`: write only if the attachment is still the one with this id. */
+  block: z.object({ issue: Ref, item: BlockKey, text: z.string(), fileId: z.string().optional() }).strict(),
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */
   workflow: z.object({
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
     rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
-  /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
-  attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),
+  /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
+  attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
   /** Request only: where the issue's attachments are on disk, for the screen to open a file: the folder, or one attachment by `name`. */
   path: z.object({ issue: Ref, name: z.string().optional() }).strict(),
@@ -396,6 +414,8 @@ export const ARGS = {
 } as const
 export type ArgsName = keyof typeof ARGS
 export type ArgsOf<N extends ArgsName> = z.infer<(typeof ARGS)[N]>
+/** The list as the app may ask it. `open_only` stays out of ARGS so no tool schema shows it: open issues only, closed not counted, no disk read. */
+export type AppListArgs = ArgsOf<'list'> & { open_only?: boolean }
 
 // ---- reading, with the refusal in words ------------------------------------------------------
 

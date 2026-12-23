@@ -14,6 +14,7 @@ import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeLinkQueryString, removeLinkSuffix, winDrivePrefix } from '../shared/vscode-terminal-link-parsing.ts'
 import type { ResolvedPath } from '../shared/vscode-terminal-link-detector.ts'
+import { splitPageFragment } from '../shared/preview.ts'
 import { findGitRoot } from './note-files.ts'
 
 export type PathPlatform = 'win32' | 'posix'
@@ -25,7 +26,7 @@ export type PathPlatform = 'win32' | 'posix'
  */
 export function candidatePath(candidate: string, cwd: string | undefined, home: string | undefined, platform: PathPlatform): string | null {
   const path = platform === 'win32' ? win32 : posix
-  let link = removeLinkQueryString(removeLinkSuffix(candidate))
+  let link = removeLinkQueryString(removeLinkSuffix(splitPageFragment(candidate).path))
   if (link.length === 0) return null
   if (link.startsWith('file://')) {
     try { link = fileURLToPath(link, { windows: platform === 'win32' }) } catch { return null }

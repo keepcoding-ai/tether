@@ -238,3 +238,8 @@ export function roundSummaryText(room: string, seq: number, replies: ReadonlyArr
   if (replies.length === 0) return `Rodada !${room}#${seq} fechou: ninguém mais respondeu.`
   return `Rodada !${room}#${seq} fechou. Respostas (${replies.length}):\n${replies.map((r) => `- ${r.name}: ${r.body}`).join('\n')}`
 }
+
+/** The reactions that reached no delivery while the channel stayed quiet; `ride`: rules.ts `reactionRide`, each by the speech's seq. */
+export function reactionNotice(room: string, ride: string): string {
+  return `Reações às suas falas em #${room} (o número é o da fala): ${ride}`
+}

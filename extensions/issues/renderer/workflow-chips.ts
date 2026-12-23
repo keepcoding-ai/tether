@@ -1,4 +1,4 @@
-// `tether://workflow/<id>` in a text to read, drawn as a chip "workflow compartilhado · <name> · N regras" (the core's
+// `tether://workflow/<id>` in a text to read, drawn as the citations' card: "workflow compartilhado", <name>, "N regras" (the core's
 // `ui.links.provideBits`, the same path the issue quotes take: speech-quote.ts). Cost follows what is seen: a chip asks for its name only
 // once its slot is in view (`env.watch`), through the extension's ONE small name map (workflow-names.ts), which is read once for all the
 // chips and not once per chip; a chip out of view marks itself old and pays when it comes back. No timer, no polling, no subscription of
@@ -8,6 +8,8 @@ import { parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { QuoteEnv } from './speech-quote.ts'
 import { chipText, GONE_TEXT, rulesWord } from './swf-rules.ts'
+
+const SHARED_WORD = 'workflow compartilhado'
 import type { SharedInfo } from './wf-rules.ts'
 
 /** The part of the name map the chips read. */
@@ -112,29 +114,33 @@ export class WorkflowChips implements LinkBitProvider {
 
   // ---- drawing -----------------------------------------------------------------------------
 
+  private span(cls: string, ...kids: Array<Node | string>): HTMLElement {
+    const s = this.env.make('span')
+    s.className = cls
+    s.append(...kids)
+    return s
+  }
+
+  /** The card of the issues' citations (issues.css `.is-cit`): "workflow compartilhado" on top, the name in bold, how many rules at the right. */
   private paintFound(chip: Chip, w: SharedInfo): void {
     const b = this.env.make('button')
-    b.className = 'is-quote-btn'
+    b.className = 'is-cit'
     b.title = `${chipText(w.name, w.rules)}\nAbrir o workflow compartilhado`
     b.dataset.workflow = w.id
-    for (const [cls, text] of [['is-quote-head', 'workflow compartilhado'], ['is-quote-text', w.name], ['is-quote-state', rulesWord(w.rules)]] as const) {
-      const s = this.env.make('span')
-      s.className = cls
-      s.textContent = text
-      b.append(s)
-    }
+    b.append(
+      this.span('is-cit-src', this.env.icon('list-checks'), this.span('is-cit-ti', SHARED_WORD)),
+      this.span('is-cit-q', w.name),
+      this.span('is-cit-st', rulesWord(w.rules)),
+    )
     b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(chip.id) })
     chip.slot.dataset.state = 'found'
     chip.slot.replaceChildren(b)
   }
 
-  /** Gone: a quiet mark, never an error box. */
+  /** Gone: a quiet card that opens nothing, never an error box. */
   private paintGone(chip: Chip): void {
-    const mark = this.env.make('span')
-    mark.className = 'is-quote-miss'
-    mark.textContent = GONE_TEXT
     chip.slot.dataset.state = 'missing'
-    chip.slot.replaceChildren(mark)
+    chip.slot.replaceChildren(this.span('is-cit is-cit-gone', this.span('is-cit-q', GONE_TEXT)))
   }
 
   /** Before the reading, or when it could not be made: the link as it was written, still a way to open the tab (which says what it knows). */

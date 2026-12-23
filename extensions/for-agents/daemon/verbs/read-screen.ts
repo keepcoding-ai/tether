@@ -7,6 +7,7 @@ const PARTS = ['screen', 'history', 'both']
 
 export const readScreenVerb: VerbDef = {
   name: 'read-screen',
+  needsProof: true, // a read, but the power comes from owning the pane, and it may wake a suspended one
   description: 'Read the screen of one of your panes as text (also a pane you only see). `part`: screen (default), history or both; `lines` keeps the last N lines; `since` is the `end` of an earlier read. `state`: busy, idle, permission, question, dialog or unknown.',
   help: 'Lê a tela de uma guia como texto.',
   input: {

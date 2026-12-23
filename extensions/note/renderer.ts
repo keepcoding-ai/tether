@@ -305,19 +305,24 @@ export function activate(ui: TetherUi): IDisposable[] {
     return showPreview(path, { side: opts.side, reference })
   }
 
+  /** The params of a page born on a fragment; undefined leaves the pane's own defaults. */
+  const fragmentParams = (path: string, kind: string, fragment: string | undefined): Record<string, unknown> | undefined =>
+    fragment && kind === 'html' ? withPreview(undefined, { path, kind, fragment }) : undefined
+
   /** The preview of `path`, in the group of `reference` or beside it; an existing one is brought forward instead. */
-  function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string; front?: boolean; quiet?: boolean }): IDockviewPanel | undefined {
+  function showPreview(path: string, opts: { side: boolean; reference?: string; deskId?: string; front?: boolean; quiet?: boolean; fragment?: string }): IDockviewPanel | undefined {
     const kind = isHtmlPath(path) ? 'html' : isImagePath(path) ? 'image' : 'md'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
     if (existing) {
       const panel = ui.panes.find(existing.id)
       if (opts.quiet) return panel
+      if (opts.fragment && existing instanceof HtmlPreviewPanel) existing.showFragment(opts.fragment)
       panel?.api.setActive()
       requestAnimationFrame(() => existing.focus())
       return panel
     }
-    const options = previewPaneOptions(newPreviewPanelId(), path, kind, undefined)
+    const options = previewPaneOptions(newPreviewPanelId(), path, kind, fragmentParams(path, kind, opts.fragment))
     // An agent's link for another desk: born there, behind, with no keyboard taken.
     if (opts.deskId) {
       const born = ui.panes.openOnDesk(options, opts.deskId, opts.front ? { front: true } : undefined)
@@ -335,10 +340,10 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   /** Ctrl+P / Ctrl+click on an .html or an image: its preview or viewer, in the group of the pane that asked (or beside it). */
   function openPreviewFile(path: string, opts: OpenFileOptions): void {
-    if (opts.deskId) { showPreview(path, { side: opts.side, deskId: opts.deskId, ...(opts.front ? { front: true } : {}) }); return }
+    if (opts.deskId) { showPreview(path, { side: opts.side, deskId: opts.deskId, ...(opts.front ? { front: true } : {}), ...(opts.fragment ? { fragment: opts.fragment } : {}) }); return }
     const reference = opts.reference ?? activeId()
     if (!reference) { addNotePanel(path); return } // no pane at all: nothing to put a tab next to
-    showPreview(path, { side: opts.side, reference, ...(opts.quiet ? { quiet: true } : {}) })
+    showPreview(path, { side: opts.side, reference, ...(opts.quiet ? { quiet: true } : {}), ...(opts.fragment ? { fragment: opts.fragment } : {}) })
   }
 
   /** From a preview back to its file: the open editor is brought forward (at the preview's line), else the file is opened in the preview's group. */
@@ -362,12 +367,12 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const htmlPreviewHost: HtmlPreviewHost = {
     io,
-    openPage: (partition, path) => ipc.invoke('htmlOpen', partition, path),
+    openPage: (partition, path, fragment) => ipc.invoke('htmlOpen', partition, path, fragment),
     closePage: partition => ipc.send('htmlClose', partition),
     onParamsChange: panel => {
       const p = ui.panes.find(panel.id)
       if (!p) return
-      p.api.updateParameters(withPreview(p.params, { path: panel.path, kind: 'html', scroll: panel.scrollPosition }))
+      p.api.updateParameters(withPreview(p.params, { path: panel.path, kind: 'html', scroll: panel.scrollPosition, ...(panel.fragment ? { fragment: panel.fragment } : {}) }))
       ui.layout.scheduleSave()
     },
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
@@ -568,10 +573,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.commands.registerCommand('markdown.source', () => { const a = activeId(); if (a && previews.has(a)) openPreviewSource(a) }),
     ui.commands.registerCommand('note.save', () => { const id = activeNoteId(); if (id) void notes.get(id)?.save() }),
     ui.commands.registerCommand('note.save-as', () => { void saveNoteAs() }),
-    ui.commands.registerCommand('ui.word-wrap', () => noteHost.toggleWordWrap()),
-    ui.commands.registerCommand('ui.minimap', () => ui.settings.set('minimap', !minimap())),
     ui.commands.registerCommand('note.minimap', () => { const n = notes.get(activeNoteId() ?? ''); n?.setMinimapOverride(!n.minimapEnabled()) }),
-    ui.commands.registerCommand('ui.line-numbers', () => ui.settings.set('lineNumbers', !lineNumbers())),
     ui.commands.registerCommand('note.line-numbers', () => { const n = notes.get(activeNoteId() ?? ''); n?.setLineNumbersOverride(!n.lineNumbersEnabled()) }),
     ui.commands.registerCommand('note.line-numbers.reset', () => notes.get(activeNoteId() ?? '')?.setLineNumbersOverride(undefined)),
     ui.commands.registerCommand('note.minimap.reset', () => notes.get(activeNoteId() ?? '')?.setMinimapOverride(undefined)),
@@ -629,12 +631,14 @@ export function activate(ui: TetherUi): IDisposable[] {
   // opens as code for "ver código"); every other text file as a note.
 
   // `paneFor`: the same pane, for the quick view of a file link (an open one is lent; else the card builds a copy from the spec).
-  const previewPaneFor = (path: string): FilePane => {
+  const previewPaneFor = (path: string, { fragment }: OpenFileOptions): FilePane => {
     const kind = isHtmlPath(path) ? 'html' : 'image'
     const key = path.toLowerCase()
     const existing = [...previews.values()].find(p => p.kind === kind && p.path.toLowerCase() === key)
-    const o = previewPaneOptions(newPreviewPanelId(), path, kind, undefined)
-    return { typeId: kind === 'html' ? htmlType.id : imageType.id, ...(existing ? { existing: existing.id } : {}), id: o.id, title: o.title, params: o.params }
+    const o = previewPaneOptions(newPreviewPanelId(), path, kind, fragmentParams(path, kind, fragment))
+    // A copy is born on the fragment; an open page is taken to it.
+    const reveal = existing instanceof HtmlPreviewPanel && fragment ? { reveal: () => existing.showFragment(fragment) } : {}
+    return { typeId: kind === 'html' ? htmlType.id : imageType.id, ...(existing ? { existing: existing.id } : {}), id: o.id, title: o.title, params: o.params, ...reveal }
   }
   const notePaneFor = (path: string, opts: OpenFileOptions): FilePane => {
     const existing = noteByPath(path)

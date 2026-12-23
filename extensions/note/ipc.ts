@@ -33,7 +33,7 @@ export interface NoteChannels {
     /** "Abrir no navegador": an existing .html file with the system's program. */
     openInBrowser: (path: string) => { ok: true } | { ok: false; message: string }
     /** An HTML preview's folder is opened for its session; the webview may then be mounted with that partition and the answered address, once. */
-    htmlOpen: (partition: string, path: string) => PreviewOpened
+    htmlOpen: (partition: string, path: string, fragment?: string) => PreviewOpened
   }
   send: {
     /** That preview closed, or shows another page: its folder is taken away. */

@@ -4,8 +4,8 @@
 //   1. a narrow pane starts with its members' box closed and no strip; the palette's "Membros do canal…" opens "Membros de #obra" over
 //      the conversation, the pack "membros · 2" on, the members marked; the conversation does not move;
 //   2. the text and a state chip narrow the pages;
-//   3. the pack off lists every agent: marking the one outside calls only it; unmarking a member takes nobody out;
-//   4. "Chamar agente…" opens the same box with the pack off;
+//   3. the pack off lists only the agents outside the channel: marking one and confirming calls it;
+//   4. "Chamar agente…" opens the same box with the pack off; with everyone in, it says so;
 //   5. "Ensurdecer agente…" marks several members and acts on all, with the notice that offers "Desfazer".
 // Run alone: node --test test/e2e/app.channels-members-box.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -54,7 +54,7 @@ const root = resolve(import.meta.dirname, '..', '..')
 const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
-const SHOTS = 'C:/atrium/.tmp/tether-agents/broadcast/membros-caixa'
+const SHOTS = process.env.SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/broadcast/membros-caixa'
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = {}
@@ -139,12 +139,13 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     const labels = (): Promise<string[]> => rows.locator('.pk-label').allInnerTexts()
     const chip = (tag: string) => picker.locator(`button.pk-tag[data-tag="${tag}"]`)
 
-    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
-    await pane.locator('.ch-msgs .ch-msg').first().waitFor()
-
     // ---- 1. narrow pane: the members' box starts closed, no strip; the palette's command opens the rich box over the conversation, which does not move ----
     console.log('step 1')
+    // The pane opens right after the window narrows, the dock may still be at the old width: it starts closed all the same.
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(520, 760) })
+    await page.waitForFunction(() => window.innerWidth <= 560)
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await pane.locator('.ch-msgs .ch-msg').first().waitFor()
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow') === true, id)
     assert.equal(await pane.locator('.ch-members:visible').count(), 0, 'the narrow pane starts with its members\' box closed')
     assert.equal(await pane.locator('.ch-fold:visible').count(), 0, 'nor the narrow strip')
@@ -176,19 +177,18 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 2)
     await chip('state:live').click()
 
-    // ---- 3. the pack off lists every agent: marking the one outside and confirming calls only it ----
+    // ---- 3. the pack off lists only the agents outside: marking one and confirming calls it ----
     console.log('step 3')
     await chip('pack:members').click()
-    await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 3)
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 1)
+    assert.deepEqual(await labels(), [`${ch.nameOf(c)} · claude`], 'the members are not offered')
+    await page.screenshot({ path: join(SHOTS, 'adicionar-so-fora.png') })
     const outside = rows.filter({ hasText: ch.nameOf(c) })
     await outside.click()
     assert.equal(await picker.locator('.pk-confirm').innerText(), 'Chamar 1')
-    // Unmarking a member removes nobody.
-    await rows.filter({ hasText: ch.nameOf(a) }).click()
-    assert.equal(await picker.locator('.pk-confirm').innerText(), 'Chamar 1')
     await picker.locator('.pk-confirm').click()
     await waitUntil(() => ch.store.get(id)!.members[c] !== undefined, 15_000, 'vigia joined')
-    assert.ok(ch.store.get(id)!.members[a] !== undefined, 'unmarking a member did not take it out')
+    assert.ok(ch.store.get(id)!.members[a] !== undefined, 'calling did not take a member out')
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-sub`)?.textContent?.startsWith('3 membros ·') === true, id)
 
     // ---- 4. "Chamar agente…" opens the same box with the pack off ----
@@ -198,6 +198,11 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     assert.equal(await picker.locator('.pk-title').innerText(), 'Chamar para #obra')
     assert.equal(await chip('pack:members').getAttribute('aria-pressed'), 'false')
     assert.equal(await chip('pack:members').innerText(), 'membros · 3')
+    await picker.locator('.pk-empty:not([hidden])').waitFor()
+    assert.equal(await picker.locator('.pk-empty').innerText(), 'Nenhum agente fora do canal.')
+    assert.equal(await rows.count(), 0, 'everyone is in already')
+    await page.waitForTimeout(500) // the box fades in
+    await page.screenshot({ path: join(SHOTS, 'adicionar-todos-dentro.png') })
     await page.keyboard.press('Escape')
 
     // ---- 5. Ensurdecer on several at once, from the palette's command, with "Desfazer" ----

@@ -34,7 +34,7 @@ Se uma cobre o trabalho, leia e assuma: `efforts_read {"effort": "e_…"}`; se o
 efforts_create {
   "title": "Preparar o relatório de vendas de novembro",
   "request": "Prepare o relatório de vendas de novembro",   // o pedido, como foi feito
-  "request_from": "Guga",                                   // quem pediu, se souber
+  "request_from": "Ana",                                     // quem pediu, se souber
   "now": "levantando os números por região",
   "next": "montar o resumo e os gráficos"
 }

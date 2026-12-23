@@ -78,6 +78,10 @@ export interface OpTypes {
   procPlan: { args: [recipe: ProcPlanRecipe, base: EnvMap, platform: NodeJS.Platform]; value: ProcPlan }
   identifyProcess: { args: [pid: number]; value: { pid: number; name?: string; cmd?: string } | null }
   listeningOwner: { args: [port: number]; value: number | null }
+  /** Windows: a new key file born private; the value is its open handle, ended by placeKeyFile or dropKeyFile. */
+  createKeyFile: { args: [path: string]; value: number }
+  placeKeyFile: { args: [handle: number, path: string, text: string]; value: null }
+  dropKeyFile: { args: [handle: number]; value: null }
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
   runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
@@ -127,6 +131,9 @@ export const OP_META = {
   procPlan: { lane: 'work', idempotent: true },
   identifyProcess: { lane: 'work', idempotent: true },
   listeningOwner: { lane: 'work', idempotent: true },
+  createKeyFile: { lane: 'work', idempotent: false },
+  placeKeyFile: { lane: 'work', idempotent: false },
+  dropKeyFile: { lane: 'work', idempotent: false },
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
   runBuild: { lane: 'work', idempotent: true },

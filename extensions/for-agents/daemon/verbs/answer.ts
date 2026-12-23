@@ -7,6 +7,7 @@ const NAMED = ['yes', 'session', 'always', 'no']
 
 export const answerVerb: VerbDef = {
   name: 'answer',
+  needsProof: true,
   description: "Answer a permission request (or question) that an agent in one of your panes is showing now: choice yes, session (allow for this session, when the card offers it), always, no, or the option's number. It reads the screen first and refuses with `no-request` when there is no card. `card` in the result is the text of the option chosen.",
   help: 'Responde o pedido de permissão que está na tela de uma guia.',
   input: { type: 'object', properties: { guia: GUIA_PROP, choice: { type: 'string', description: "'yes', 'session', 'always', 'no' or an option number." } }, required: ['guia', 'choice'] },

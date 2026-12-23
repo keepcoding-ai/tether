@@ -20,6 +20,7 @@ async function closeSlotless(deps: VerbDeps, caller: VerbCaller, paneId: string,
 
 export const closeVerb: VerbDef = {
   name: 'close',
+  needsProof: true,
   description: "Close one of your panes. `mode: forget` (default) removes the pane, whatever it holds (agent, terminal, note, preview, channel…), stopping its process if it has one; a note's text is saved first and its file stays, and a channel stays open with its members. `stop` only stops the process and leaves the pane to be reused (refused when there is no process). Refuses your own pane; a pane with no process also refuses `with-user` when the person holds it and `unsaved` when what is typed in it cannot be saved.",
   help: 'Fecha uma guia: forget (padrão) tira a guia, com ou sem processo (o arquivo da nota e o canal ficam); stop só para o processo.',
   input: { type: 'object', properties: { guia: GUIA_PROP, mode: { type: 'string', enum: ['forget', 'stop'] } }, required: ['guia'] },

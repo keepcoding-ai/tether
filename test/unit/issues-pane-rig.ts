@@ -15,6 +15,8 @@ export class FNode {
   readonly dataset: Record<string, string> = {}
   readonly attrs = new Map<string, string>()
   readonly listeners = new Map<string, Set<Fn>>()
+  /** The listeners of the way down (`addEventListener(…, true)`). */
+  readonly captures = new Map<string, Set<Fn>>()
   private classes: string[] = []
   hidden = false
   value = ''
@@ -68,6 +70,8 @@ export class FNode {
       if (s.startsWith('.')) return this.classes.includes(s.slice(1))
       const data = /^\[data-([\w-]+)\]$/.exec(s)
       if (data) return camel(data[1]!) in this.dataset
+      const role = /^\[role="([\w-]+)"\]$/.exec(s)
+      if (role) return this.attrs.get('role') === role[1]
       const typed = /^([a-z]+)\.([\w-]+)$/.exec(s)
       if (typed) return this.tag === typed[1] && this.classes.includes(typed[2]!)
       return this.tag === s
@@ -84,8 +88,8 @@ export class FNode {
   after(...nodes: FNode[]): void { for (const n of [...nodes].reverse()) this.parent!.insertBefore(n, this.nextSibling) }
   get nextElementSibling(): FNode | null { const all = this.parent?.children ?? []; return all[all.indexOf(this) + 1] ?? null }
   cloneNode(): FNode { const c = new FNode(this.tag, this.isText); c.className = this.className; c.data = this.data; for (const n of this.nodes) c.append(n.cloneNode()); return c }
-  addEventListener(type: string, fn: Fn): void { let s = this.listeners.get(type); if (!s) this.listeners.set(type, (s = new Set())); s.add(fn) }
-  removeEventListener(type: string, fn: Fn): void { this.listeners.get(type)?.delete(fn) }
+  addEventListener(type: string, fn: Fn, o?: unknown): void { const m = o === true ? this.captures : this.listeners; let s = m.get(type); if (!s) m.set(type, (s = new Set())); s.add(fn) }
+  removeEventListener(type: string, fn: Fn, o?: unknown): void { (o === true ? this.captures : this.listeners).get(type)?.delete(fn) }
   /** How many listeners of each type sit on this node. */
   get listening(): Record<string, number> { return Object.fromEntries([...this.listeners].filter(([, s]) => s.size > 0).map(([t, s]) => [t, s.size])) }
   focus(_options?: { preventScroll?: boolean }): void { doc.activeElement = this }
@@ -93,8 +97,12 @@ export class FNode {
   getBoundingClientRect(): { left: number; top: number; bottom: number; height: number } { return { left: 0, top: 0, bottom: 20, height: 20 } }
   scrollIntoView(o: { block: string }): void { this.scrolled.push(o) }
   fire(type: string, init: object = {}): Ev {
-    const ev: Ev = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, ...init }
-    for (let e: FNode | undefined = this; e; e = e.parent) for (const fn of [...(e.listeners.get(type) ?? [])]) fn(ev)
+    let stopped = false
+    const ev: Ev = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { stopped = true }, ...init }
+    const path: FNode[] = []
+    for (let e: FNode | undefined = this; e; e = e.parent) path.push(e)
+    for (const e of [...path].reverse()) { if (stopped) return ev; for (const fn of [...(e.captures.get(type) ?? [])]) fn(ev) }
+    for (const e of path) { if (stopped) return ev; for (const fn of [...(e.listeners.get(type) ?? [])]) fn(ev) }
     return ev
   }
 }

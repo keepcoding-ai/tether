@@ -5,7 +5,7 @@
 //      the reader's frame; nothing is mounted for a closed block;
 //   2. the person presses the text and edits it: the agent's `read` brings the new text;
 //   3. a second editor (the ⋯ "Escrever um trecho" of another item, then the description's) closes the first: ONE live editor in the window;
-//   4. attachments: a file attached by the picker's road shows in "Anexos" (folded by default) with name, size and who; a `.env`
+//   4. attachments: a file attached by the picker's road shows in "Anexos" (open by default) with name, who and when (the size is in the name's tip); a `.env`
 //      is refused with the daemon's sentence; "Tirar da issue" moves the file to attachments/.removed (it is not deleted);
 //   5. an image pasted into the open block editor becomes an attachment and its link is in the text;
 //   6. a measure line: time and the app's memory with 1, 5 and 20 blocks OPEN in reading (printed; only the live editor count is asserted).
@@ -251,14 +251,20 @@ test('issue blocks and attachments: the block under an item, one live editor, th
     await page.evaluate(([i, f]) => window.__tether.ext!.issues!.issueAttach(i, [f]), [id, join(dir, 'relatorio.txt')] as const)
     const files = p.locator('.is-fs.files')
     await files.waitFor()
-    assert.equal(await files.locator('.is-at').count(), 0, 'folded by default: the rows are not drawn')
-    await files.locator('[data-files="head"]').click()
+    assert.equal(await files.locator('[data-files="head"]').getAttribute('aria-expanded'), 'true', 'open by default: the rows are drawn')
     const row = files.locator('.is-at', { hasText: 'relatorio.txt' })
     await row.waitFor()
-    const meta = await row.locator('.is-at-m').innerText()
-    assert.match(meta, /bytes|KB/, `size in the row: ${meta}`)
-    assert.ok(meta.includes('hoje'), `when: ${meta}`)
-    assert.ok(meta.includes('Guga') || meta.split(' · ').length >= 3 || meta.length > 0, 'who and when')
+    // The row: the size is in the name's tip, who and when are their own spans, and a file with no mark has no `.is-at-m`.
+    const tip = (await row.locator('.is-at-n').getAttribute('title')) ?? ''
+    assert.match(tip, /bytes|KB/, `size in the name's tip: ${tip}`)
+    assert.equal(await row.locator('.is-at-m').count(), 0, 'no mark: no mark span')
+    assert.equal(await row.locator('.is-at-by').count(), 1, 'who (and when) are in their span')
+    assert.ok(((await row.locator('.is-at-t').getAttribute('title')) ?? '').startsWith('hoje'), 'when: today, in the time tip')
+    // The head folds the section (the rows go) and opens it again.
+    await files.locator('[data-files="head"]').click()
+    await until(async () => (await files.locator('.is-at').count()) === 0, 10_000, 'the folded section to draw no row')
+    await files.locator('[data-files="head"]').click()
+    await row.waitFor()
     await page.evaluate(([i, f]) => window.__tether.ext!.issues!.issueAttach(i, [f]), [id, join(dir, 'sub', '.env')] as const)
     await p.locator('.is-anote').waitFor()
     const refusal = await p.locator('.is-anote .is-ne-t').innerText()

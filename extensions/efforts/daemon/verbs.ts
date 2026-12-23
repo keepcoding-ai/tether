@@ -1,14 +1,15 @@
 // The verbs of the `efforts` namespace: what any agent does with efforts. Each one is registered with the door (both exits:
 // MCP tool `mcp__tether__efforts_<name>` and CLI `tether efforts <name>`), wrapped in the shared handling of the channels' verbs:
-// an error with a `code` (the store's or a check's) is the verb's error result, the same on both exits; a caller without the
-// proof of identity runs the same and leaves marked `proven: false`. No verb refuses anyone for a role: there is no lock.
+// an error with a `code` (the store's or a check's) is the verb's error result, the same on both exits. No verb refuses anyone for a
+// role: there is no lock. But a caller without the proof of identity is refused with `not-proven` before the verb runs, unless the
+// verb is a pure read (`EffortVerbDef.needsProof`), which runs and leaves marked `proven: false`.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { VERB_NS } from '../manifest.ts'
 import type { EffortsCtx } from './ops.ts'
 import { checkVerb } from './verbs/check.ts'
 import { attachVerb, detachVerb, renameAttachmentVerb } from './verbs/attachments.ts'
-import { failOf, type EffortVerbDef } from './verbs/common.ts'
+import { fail, failOf, type EffortVerbDef } from './verbs/common.ts'
 import { codeAddVerb, codeManyVerb, codeProbeVerb, codeRemoveVerb, codeSetVerb, codeVerb } from './verbs/code.ts'
 import { closeVerb, createVerb, listVerb, ownerVerb, readVerb, reopenVerb, setVerb, tagVerb, writeVerb } from './verbs/effort.ts'
 import { pathVerb } from './verbs/path.ts'
@@ -28,6 +29,15 @@ export const INSTRUCTIONS = 'Efforts are the units of work of this tether: each 
 
 const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
 
+/** What the refused caller does next: the tools always carry the proof; a pane started again gets a new key. */
+const NOT_PROVEN_TEXT = 'este verbo só roda com prova de quem chama; use as ferramentas efforts_* do servidor tether, ou reinicie a guia para ela receber a chave de novo. Nada foi feito.'
+
+/** Fails closed: only an explicit `false` lets a call run without proof; a rule that throws counts as needing it. */
+const provingNeeded = (needs: boolean | ((args: Record<string, unknown>) => boolean), args: Record<string, unknown>): boolean => {
+  try { return (typeof needs === 'function' ? needs(args) : needs) !== false } catch { return true }
+}
+
+/** A call that came without the proof of identity leaves marked, in the data, the text and the log. */
 function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
   if (caller.proven) return r
   log(`efforts ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
@@ -43,6 +53,10 @@ export function registerEffortVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, re
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: def.input,
       ...(def.positional ? { positional: def.positional } : {}),
       run: async (caller, args) => {
+        if (!caller.proven && provingNeeded(def.needsProof, args)) {
+          api.log(`efforts ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
+          return fail('not-proven', NOT_PROVEN_TEXT, { proven: false })
+        }
         let r: VerbResult
         try {
           r = await def.run(await ready, caller, args)

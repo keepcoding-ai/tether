@@ -57,7 +57,7 @@ export interface AgentContribution {
   /**
    * The CLI takes channel messages from an MCP server (Claude Code: `notifications/claude/channel`): the args that turn them
    * on for the server named `server`. Only with `mcp.http`: the daemon's ronda channel (src/daemon/ronda-channel.ts) is an
-   * HTTP server. Absent = the agent has no channel and the ronda is unavailable to it.
+   * HTTP server. Absent (and no `rondaPlan`) = the ronda is unavailable to the agent.
    */
   channel?: (server: string) => string[]
   /**
@@ -69,9 +69,15 @@ export interface AgentContribution {
    * The plan with the agent door's channel turned on, for a CLI whose channel flag cannot simply go first or depends on the
    * rest of the command line (soul: its plan may start with the script node runs, and `--channels` is refused next to a remote
    * host). Undefined: this launch takes no channel. Without the ronda it wins over `channel`/`channels` for the door's channel;
-   * the ronda's channel still needs `channel`.
+   * the ronda's channel needs `channel`, or `rondaPlan` next to this.
    */
   channelPlan?: (plan: LaunchPlan, servers: readonly string[]) => LaunchPlan | undefined
+  /**
+   * The ronda's channel goes in through `channelPlan` too (with `mcp.http`), for a CLI with no `channel`. `channelPlan` is then
+   * called once per server on one plan (the ronda's, then the door's), so its flag must add up when repeated.
+   * `refusal`: why a launch with these args cannot take the ronda, a sentence in Portuguese for the person; undefined = it can.
+   */
+  rondaPlan?: { refusal(args: readonly string[]): string | undefined }
   /**
    * How this CLI takes a typed and submitted text (agent door delivery through the terminal): the chunks to write, each
    * after its wait. Absent: the core's default (door/typing.ts).

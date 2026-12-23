@@ -297,7 +297,7 @@ describe('nothing she writes is lost', () => {
   test('somebody changed the vision: it says who, the fields stay, and the new one may be read', async () => {
     const r = await clash()
     const note = edit(r)!.querySelector('.is-ve-n')!
-    assert.equal(note.textContent, 'mudada por kai enquanto você escrevia')
+    assert.equal(note.textContent, 'kai mudou a visão enquanto você escrevia. Se você salvar, vale a sua.')
     assert.deepEqual([phrase(r).value, values(r)], ['A minha', ['Abro de qualquer guia', 'Acho depois']])
     assert.ok(doc.activeElement === phrase(r))
     assert.equal(r.daemon.named('activity').length, 1)
@@ -435,10 +435,10 @@ describe('the rules', () => {
 
   test('who changed it, in the words of an answered question', () => {
     const [none, some] = [cleanDraft({ phrase: '', topics: [] }), cleanDraft({ phrase: 'a', topics: [] })]
-    assert.equal(takenLine(some, some, undefined), 'mudada enquanto você escrevia')
-    assert.equal(takenLine(some, some, 'nobody'), 'mudada por alguém enquanto você escrevia')
-    assert.equal(takenLine(some, none, { by: 'a1', byName: 'ana' }), 'tirada por ana enquanto você escrevia')
-    assert.equal(takenLine(none, some, { by: PERSON.id, byName: 'Guga' }), 'escrita por você noutra guia')
+    assert.equal(takenLine(some, some, undefined), 'A visão foi mudada enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(some, some, 'nobody'), 'Alguém mudou a visão enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(some, none, { by: 'a1', byName: 'ana' }), 'ana tirou a visão enquanto você escrevia. Se você salvar, vale a sua.')
+    assert.equal(takenLine(none, some, { by: PERSON.id, byName: 'Guga' }), 'Você escreveu a visão noutra guia. Se salvar aqui, vale esta.')
     assert.equal(takerOf([{ by: 'a1', byName: 'ana', act: 'set', text: 'mudou o título para visão' }]), undefined)
   })
 })
