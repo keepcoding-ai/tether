@@ -1,5 +1,6 @@
 // Codec of the agents' identity (<home>/slots/<slotId>.json): a pure projection of each SlotMeta into one entity per
-// slot (export) and back (import). Only who the agent is travels; the conversation never does. profileArgs/profileEnv
+// slot (export) and back (import). Only who the agent is travels; the conversation never does
+// (only the fact that there was one, so the other side can say it stayed behind). profileArgs/profileEnv
 // (env may hold secrets), run state and agent-door fields stay on the machine. Only slots in use on a desk travel.
 // Type-only import: the codec must not pull core modules at load time.
 import type { SlotMeta } from '../../event.ts'
@@ -13,6 +14,8 @@ export interface SyncedSlot {
   args: string[]
   createdAt: string
   profileId?: string
+  /** The guide had a conversation on the machine that wrote it. Absent: none, unknown, or a shell. */
+  hadConversation?: true
   /** `[]`: cleared. Absent: never set there (or written by an older build): the local ones stay. */
   labels?: string[]
 }
@@ -61,6 +64,7 @@ export function exportSlots(
     const s: SyncedSlot = { slotId: m.slotId, agent: m.agent, cwd: r.ref, args: [...m.args], createdAt: m.createdAt }
     if (m.name !== undefined) s.name = m.name
     if (m.profileId !== undefined) s.profileId = m.profileId
+    if (m.agent !== 'shell' && (m.hadConversation === true || m.conversationElsewhere === true)) s.hadConversation = true
     if (m.labels !== undefined) s.labels = [...m.labels]
     m.args.forEach((a, i) => { if (looksLikePath(a)) leaks.push(`${COLLECTION}/${m.slotId}/args[${i}]`) })
     out[m.slotId] = s
@@ -112,6 +116,7 @@ export function importSlots(
     const meta: SlotMeta = { v: 1, slotId: key, agent: s.agent as SlotMeta['agent'], cwd: dir, args: [...s.args], createdAt: s.createdAt }
     if (s.name !== undefined) meta.name = s.name
     if (s.profileId !== undefined) meta.profileId = s.profileId
+    if (s.hadConversation === true && s.agent !== 'shell') meta.conversationElsewhere = true
     if (s.labels !== undefined) meta.labels = [...s.labels]
     create.push(meta)
   }

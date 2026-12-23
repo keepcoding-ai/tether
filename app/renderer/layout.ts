@@ -611,21 +611,27 @@ export function nextFrameId(grid: FrameGrid): string {
 // list right now is not a change the person made: pruning is for display only and is never written back by the
 // app; an empty (or failed) list is not trusted at all.
 
+/** The slots the sync could not create here yet; null when that could not be read (then no pane is an orphan). */
+export type WaitingSlots = ReadonlySet<string> | null
+const NONE_WAITING: WaitingSlots = new Set()
+
 /**
  * Panel ids the daemon does not know, given what it answered. An empty list is never trusted: a daemon that
  * just came back (or a `list` that failed upstream) must not make the app drop every panel it is showing.
  * A note pane (app/shared/notes.ts) or an empty pane (app/shared/empty.ts) has no slot by design: never an orphan.
  * `slotless` is the pane-type registry's rule (PaneRegistry.isSlotless); the default knows the core's prefixes.
+ * `waiting`: slots the sync could not create here yet; their panes stay. It is not part of `known`: it says nothing about
+ * whether the daemon's list can be trusted.
  */
-export function orphanedPanels(panelIds: Iterable<string>, known: Set<string>, slotless: (id: string) => boolean = isSlotlessPanelId): string[] {
-  if (known.size === 0) return []
-  return [...panelIds].filter(id => !known.has(id) && !slotless(id))
+export function orphanedPanels(panelIds: Iterable<string>, known: Set<string>, slotless: (id: string) => boolean = isSlotlessPanelId, waiting: WaitingSlots = NONE_WAITING): string[] {
+  if (known.size === 0 || waiting === null) return []
+  return [...panelIds].filter(id => !known.has(id) && !waiting.has(id) && !slotless(id))
 }
 
-/** `known` plus every slotless pane (notes, empty panes) of the layout: what pruning keeps. */
-function knownWithSlotless(layout: Layout, known: Set<string>, slotless: (id: string) => boolean): Set<string> {
-  const out = new Set(known)
-  for (const id of allPanelIds(layout)) if (slotless(id)) out.add(id)
+/** Every pane of the layout that is not an orphan (known, waiting or slotless): what pruning keeps. */
+function keptPanels(layout: Layout, known: Set<string>, orphaned: readonly string[]): Set<string> {
+  const out = new Set([...known, ...allPanelIds(layout)])
+  for (const id of orphaned) out.delete(id)
   return out
 }
 
@@ -643,15 +649,15 @@ export interface RestorePlan {
 /**
  * Decides what the saved layout (v1, v2 or v3) becomes on screen. Every pane known: the layout as read (the same
  * object). Some unknown: pruned desk by desk and frame by frame (pruneLayoutV2) for display, the input left
- * untouched. No known slot at all: shown untouched (each pane says "slot desconhecido" until the daemon knows it).
+ * untouched. A pane whose slot is `waiting` (the sync could not create it here yet) stays. No known slot at all: shown untouched (each pane says "slot desconhecido" until the daemon knows it).
  */
-export function planRestore(saved: unknown, known: Set<string>, slotless: (id: string) => boolean = isSlotlessPanelId): RestorePlan {
+export function planRestore(saved: unknown, known: Set<string>, slotless: (id: string) => boolean = isSlotlessPanelId, waiting: WaitingSlots = NONE_WAITING): RestorePlan {
   const read = migrateLayout(saved)
   if (!read) return { layout: null, migrated: false, orphaned: [] }
-  const orphaned = orphanedPanels(allPanelIds(read.layout), known, slotless)
+  const orphaned = orphanedPanels(allPanelIds(read.layout), known, slotless, waiting)
   // Nothing to prune: the layout as read (a v3 file whose desks needed no reading keeps its desks and drawer objects).
   if (orphaned.length === 0) return { layout: read.layout, migrated: read.migrated, from: read.from, orphaned }
-  return { layout: pruneLayoutV2(read.layout, knownWithSlotless(read.layout, known, slotless)).layout, migrated: read.migrated, from: read.from, orphaned }
+  return { layout: pruneLayoutV2(read.layout, keptPanels(read.layout, known, orphaned)).layout, migrated: read.migrated, from: read.from, orphaned }
 }
 
 /**

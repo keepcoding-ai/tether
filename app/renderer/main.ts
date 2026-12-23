@@ -3990,20 +3990,29 @@ function migrateEmblemParams(): void {
   }
 }
 
+/** The slots the sync could not create here yet; null (nothing is pruned) when main could not tell. */
+async function waitingSlots(): Promise<ReadonlySet<string> | null> {
+  const ids = await window.tether.waitingSlots().catch(() => null)
+  return ids && new Set(ids)
+}
+
 async function restoreLayout(): Promise<void> {
   const result = await (geometry ?? paintGeometry())
   // Pruning is for display only (planRestore): a pane whose slot the daemon does not list right now is not a
   // change the person made, an empty list prunes nothing, and nothing here writes layout.json.
-  const { layout, orphaned } = planRestore(result?.layout ?? null, new Set(slots.keys()), id => paneTypes.isSlotless(id))
+  const waiting = await waitingSlots()
+  const { layout, orphaned } = planRestore(result?.layout ?? null, new Set(slots.keys()), id => paneTypes.isSlotless(id), waiting)
   if (layout) {
     layoutFile = layout
     loadWantMarks(layout.asleepPanes, layout.suspendedPanes)
+    // A pane waiting for its slot keeps its hibernation: the slot must be born asleep, like the rest of a desk that arrived.
+    for (const id of layout.asleepPanes ?? []) if (waiting?.has(id)) asleepPanes.add(id)
     suspended.loadNoSuspend(layout.noSuspendPanes, id => slots.has(id))
     // The geometry painted at startup had every pane of the file; only when the daemon does not list some is the
     // desk rebuilt from the pruned JSON (the same loss-proof path: grid refused → frames side by side, frame
     // refused → panes one by one). Nothing is attached yet, so the rebuild loses nothing.
     if (orphaned.length) { desks.load(deskSetLayout(layout)); sidebars?.load(layout.sidebars, deskPadsOf(layout)) }
-    deskSleptPanes = loadDeskSlept(layout.deskSleptPanes, id => slots.has(id))
+    deskSleptPanes = loadDeskSlept(layout.deskSleptPanes, id => slots.has(id) || !!waiting?.has(id))
     // A v1 file is copied to layout.v1.bak now; layout.json itself stays v1 until the person changes something.
     // A v2 or v3 file is copied to layout.v<n>.bak the same way: an older build reads only its own version.
     if (result?.migrated) await window.tether.backupLayout()
@@ -4093,7 +4102,8 @@ async function onConnection(state: ConnectionState): Promise<void> {
   } else {
     // Reconnected (the daemon was restarted): hide panels it no longer knows, re-attach the rest. An empty
     // list is not trusted, and hiding is not a change the person made: the saved layout stays as it was.
-    for (const id of orphanedPanels(allPanels().map(p => p.id), new Set(slots.keys()), id => paneTypes.isSlotless(id))) {
+    const waiting = await waitingSlots()
+    for (const id of orphanedPanels(allPanels().map(p => p.id), new Set(slots.keys()), id => paneTypes.isSlotless(id), waiting)) {
       const panel = findPanel(id)
       if (panel) removeAnyPanel(panel)
     }

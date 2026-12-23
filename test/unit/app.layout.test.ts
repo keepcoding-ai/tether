@@ -390,6 +390,18 @@ describe('planRestore', () => {
     assert.equal(planRestore(saved, new Set(['a', 'b', 'c'])).layout!.desks, saved.desks)
   })
 
+  test('a slot waiting for the sync keeps its pane; one that is really gone is still pruned', () => {
+    const plan = planRestore(twoFramesV2(), new Set(['a']), undefined, new Set(['c']))
+    assert.deepEqual(plan.orphaned, ['b'])
+    assert.deepEqual(allPanelIds(plan.layout!).sort(), ['a', 'c'])
+    assert.deepEqual(orphanedPanels(['a', 'b', 'c'], new Set(['a']), undefined, new Set(['c'])), ['b'])
+  })
+
+  test('waiting slots do not make an empty daemon list trusted, and an unknown waiting list prunes nothing', () => {
+    assert.deepEqual(planRestore(twoFramesV2(), new Set(), undefined, new Set(['c'])).orphaned, [])
+    assert.deepEqual(planRestore(twoFramesV2(), new Set(['a']), undefined, null).orphaned, [])
+  })
+
   test('v2, a whole frame\'s slot missing: that frame leaves the display only; the saved v2 is untouched', () => {
     const saved = twoFramesV2()
     const before = JSON.stringify(saved)
