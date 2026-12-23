@@ -54,17 +54,17 @@ Cada entregável tem:
 - um nome, que diz qual é a peça;
 - uma descrição, que diz o que ela é;
 - os pontos da visão a que serve. Todo ponto da visão tem ao menos um entregável, e todo entregável serve a ao menos um ponto;
-- uma passlist curta, de um ou poucos itens, que o agente testa antes de entregar, para garantir que o que construiu é o que foi planejado.
+- uma passlist: o conjunto de verificações, definido junto com o entregável, que o agente executa sobre a peça pronta para confirmar que ela corresponde ao que foi planejado. Ela é curta: uma ou poucas verificações, cada uma sobre algo que se vê na peça.
 
 O plano é o caminho que o agente percorre para construir os entregáveis.
 
-Nos campos da issue, `text` leva o nome e a descrição, numa linha só; `topics` leva os pontos, e `why` fica para o motivo; `how` leva a passlist, um item por linha:
+Nos campos da issue, `text` leva o nome e a descrição, numa linha só; `topics` leva os pontos, e `why` fica para o motivo; `how` leva a passlist, uma verificação por linha:
 
 ```
 issues_item {"issue": 12, "add": {"section": "deliverables", "text": "Troca sem nota no caixa: a tela em que o vendedor aceita a devolução de um produto pelo código dele", "how": "a troca termina sem pedir o número da nota\no valor devolvido é o preço do dia da compra", "topics": ["v1"]}}
 ```
 
-A passlist é sua, para antes de entregar. Depois da entrega, quem está no `to` aprova ou devolve.
+Você passa pela passlist com a peça pronta, e entrega depois de passar por todas as verificações. Então quem está no `to` aprova ou devolve.
 
 O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca sem nota?": se o PO quer responder a um freguês, o entregável é a resposta. Se ele vê uma loja em que trocar é fácil, o entregável é a troca sem nota no caixa, e "hoje não aceita" é só o ponto de partida.
 
@@ -128,7 +128,7 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 - Trabalho longo: ligue a ronda (skill `patrol`) com o link da issue no cutucão.
 
 **Ao fechar um marco:**
-1. Teste você mesmo cada item da passlist e compare o resultado com a visão e com o que o PO aprovou: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
+1. Execute você mesmo cada verificação da passlist sobre a peça pronta e compare o resultado com a visão e com o que o PO aprovou: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
 2. Entregue com `issues_deliver` o que passou na passlist inteira. Quem está no `to` aprova ou devolve. Não espere o último para entregar o primeiro.
 3. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
 
