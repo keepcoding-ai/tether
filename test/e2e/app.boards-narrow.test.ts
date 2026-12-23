@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -152,7 +152,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     assert.equal(v2.cols.filter(c => c.on).length, 1, 'still one open')
     assert.ok(!v2.cols[openAt]!.on || v2.cols[openAt]!.stage === target, 'the other closed')
     assert.ok(v2.kb.scrollH <= v2.kb.clientH + 1, 'still inside its place')
-    await page.waitForFunction(async b => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.kn === 'vertical', bid)
+    await untilTrue('the record to hold kn vertical', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.kn === 'vertical')
 
     // ---- 4. guias ----
     await choose('tabs')
@@ -171,7 +171,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     assert.equal((await look(page)).cols.find(c => c.display !== 'none')!.stage, other)
 
     // ---- 5. kept in the board: close the tab, open it again by its link ----
-    await page.waitForFunction(async b => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.kn === 'tabs', bid)
+    await untilTrue('the record to hold kn tabs', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.kn === 'tabs')
     const tab = page.locator(`.tether-tab[data-slot="board:${bid}"]`)
     await tab.hover()
     await tab.locator('.close').click()
@@ -182,7 +182,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     // horizontal takes the field away; an old record (no field) is horizontal
     await choose('horizontal')
     await until(l => !l.kb.tabs && l.cols.some(c => c.slim), 'back to the horizontal accordion')
-    await page.waitForFunction(async b => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.kn === undefined, bid)
+    await untilTrue('the record to drop kn', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.kn === undefined)
     // the agents' door sets it too
     const set = await ask<any>(page, 'boards', 'set', { id: bid, kn: 'vertical' })
     assert.equal(set.board.kn, 'vertical')

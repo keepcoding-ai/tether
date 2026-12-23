@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, stageNow, writeSettings, type Seed, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, stageNow, untilTrue, writeSettings, type Seed, type StageName } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -87,7 +87,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await waitOrder(move(own0, 0, 1))
     assert.equal(await focused(), own0[0], 'the focus stays on the row that moved')
     await page.waitForFunction(b => (window.__tether.ext.boards.board(b) as any).view === 'list', bid)
-    await page.waitForFunction(async b => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.length === 8, bid)
+    await untilTrue('the record to hold the 8 ids', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.length === 8)
     const r1 = await record()
     assert.deepEqual(r1.order, move(own0, 0, 1), 'the record holds the whole order, written once for the gesture')
     assert.equal(r1.rev, rev0 + 1)
@@ -97,7 +97,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     assert.equal(await focused(), own0[0])
     await page.keyboard.press('Control+z')
     await waitOrder(own0)
-    await page.waitForFunction(async b => { const o = (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order; return !o || o.length === 0 }, bid)
+    await untilTrue('the record to hold no order', async () => { const o = (await ask<any>(page, 'boards', 'read', { id: bid })).board.order; return !o || o.length === 0 })
     assert.equal(await pane.locator('.bd-ln:not([hidden])').count(), 0, 'the note is gone with the undo')
     assert.deepEqual(await order(), own0, 'two Alt presses within 3 s: one undo brought the order back')
 
@@ -137,7 +137,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     const o3b = await order()
 
     // ---- 4. the order is the board's: reopen, a second place, another board ----
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, o3b] as const)
+    await untilTrue('the record to hold the dragged order', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === o3b.join())
     const tab = page.locator(`.tether-tab[data-slot="${TAB}"]`)
     await tab.hover()
     await tab.locator('.close').click()
@@ -184,11 +184,11 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await pane.locator(`.bd-lr[data-key="${byTitle[0]}"] .bd-qa [data-qa="more"]`).click()
     await page.locator('#ctx-menu li[data-row-id="boards.keep-sort"]').click()
     await waitOrder(byTitle)
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, byTitle] as const)
+    await untilTrue('the record to keep the sort as the order', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === byTitle.join())
     assert.deepEqual(await says(), [], 'kept: the sort state is over')
     await pane.locator('.bd-ln [data-act="lundo"]').click()
     await page.waitForFunction(([b, w]) => Object.values(window.__tether.ext.boards.board(b).listRows).flat().join() === (w as string[]).join(), [bid, byTitle] as const)
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, o4] as const)
+    await untilTrue('the record to get the order back', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === o4.join())
     assert.match(await pane.locator('.bd-lq:not([hidden])').innerText(), /Por nome/, 'the undo gives the sort back too')
     await pane.locator('[data-act="lback"]').click()
     await waitOrder(o4)
@@ -225,7 +225,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     const o5 = await order()
 
     // ---- 6. an issue that enters goes to the end; one that leaves and comes back returns to its place ----
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, o5] as const, { timeout: 15_000 })
+    await untilTrue('the record to hold the order before the new issue', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === o5.join(), 15_000)
     await ask(page, 'issues', 'create', { title: 'Zerar o rodapé' })
     await page.waitForFunction(b => (Object.values(window.__tether.ext.boards.board(b).listRows).flat() as string[]).length === 9, bid, { timeout: 15_000 })
     const newId = (await order()).find(x => !o5.includes(x))!

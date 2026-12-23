@@ -103,6 +103,15 @@ export async function ask<T = any>(page: Page, ext: string, name: string, args?:
   return reply.result as T
 }
 
+/** `page.waitForFunction` tests the predicate's return synchronously (an async one returns a truthy Promise), so async checks are polled from node. */
+export async function untilTrue(what: string, check: () => Promise<boolean>, timeout = 20_000): Promise<void> {
+  const end = Date.now() + timeout
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out after ${timeout} ms waiting for ${what}`)
+    await sleep(100)
+  }
+}
+
 /** The link as the OS hands it to the running app (what a click on `tether://board/<id>` does). */
 export async function follow(app: ElectronApplication, url: string): Promise<void> {
   await app.evaluate(({ app }, u) => { app.emit('second-instance', {}, [process.execPath, u], process.cwd()) }, url)

@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, writeSettings, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, pastBoot, seedIssue, sleep, snap, untilTrue, writeSettings, type StageName } from './boards-kit.ts'
 import { COUNTER_SCRIPT, counted, mark } from './boards-perf-kit.ts'
 
 declare const window: any
@@ -169,7 +169,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await waitOrder(move(own0, 0, 2))
     await page.keyboard.press('Control+z')
     await waitOrder(own0)
-    await page.waitForFunction(async b => { const o = (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order; return !o || o.length === 0 }, bid)
+    await untilTrue('the record to hold no order', async () => { const o = (await ask<any>(page, 'boards', 'read', { id: bid })).board.order; return !o || o.length === 0 })
     await changed('Alt+arrows and their undo', [])
     // the row menu: put first, put last
     await pane.locator(`.bd-lr[data-key="${own0[6]}"]`).hover()
@@ -194,7 +194,7 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await page.mouse.up()
     await waitOrder(move(o1, 5, 1))
     await pane.locator('.bd-dl').first().waitFor({ state: 'detached' })
-    await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, move(o1, 5, 1)] as const)
+    await untilTrue('the record to hold the dragged order', async () => (await ask<any>(page, 'boards', 'read', { id: bid })).board.order?.join() === move(o1, 5, 1).join())
     await lundo() // the drag is undone; the row menu moves were written before it (their own undo was replaced by the next note)
     await waitOrder(o1)
     await changed('the row menu, the grip and the undo of the drag', [])
