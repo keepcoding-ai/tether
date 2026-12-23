@@ -43,7 +43,7 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
 }
 
 const REF = 'The issue: its number (`12`, `#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
-const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable), c (check of a passlist) and a number.'
+const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable) and a number.'
 const PAUSE_DOCS = {
   issue: REF, filter: 'Instead of one issue: the same filter as `issues_list` (at least one criterion). All it matches are paused and share one batch.',
   reason: 'One line: why. Required when you are an agent; optional for the person.',
@@ -203,7 +203,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
-      issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      issue: REF, item: `One item with all its fields. ${IDS} A deliverable (\`item: "d1"\`) brings its passlist with the ids of the checks. A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
@@ -265,7 +265,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`description\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. A check of a passlist changes by \`ids: ["c7"]\` with \`text\`, or goes with \`remove: true\`; \`add\` {section: "passlist", under: "d1", text} adds one, and the checks a new deliverable is born with come in \`passlist\`. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also description, passlist, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
     help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --description, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
-      issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
+      issue: REF, ids: `The items to change, one change for all. ${IDS} A check of a passlist is c and a number (c7).`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
       description: 'Deliverable: what the piece is, in a line or more; "" takes it out.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
