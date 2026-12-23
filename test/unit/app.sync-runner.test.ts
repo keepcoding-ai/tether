@@ -43,8 +43,8 @@ class FakeChild extends EventEmitter implements ChildLike {
   constructor(pid: number, args: readonly string[], detached: boolean) { super(); this.pid = pid; this.args = args; this.detached = detached }
   unref(): void { this.unrefed = true }
   /** Ends like `tether sync now --json` does. */
-  finish(applied: Record<string, boolean> = {}, ok = true): void {
-    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied } : null }))
+  finish(applied: Record<string, boolean> = {}, ok = true, born: string[] = []): void {
+    this.stdout.emit('data', JSON.stringify({ at: new Date().toISOString(), ok, ...(ok ? {} : { error: { code: 'network', message: 'falhou em https://x.test/r.git' } }), report: ok ? { applied, born } : null }))
     this.emit('close', ok ? 0 : 1)
   }
 }
@@ -81,6 +81,33 @@ function harness(opts: { configured?: boolean; flushAnswers?: boolean } = {}, ov
 }
 
 describe('sync runner: the cycle', () => {
+  test('a waiting slot that was born reloads the window without an applied arrangement; slots applied with no birth (a rename) do not', async () => {
+    const h = harness()
+    const renamed = h.runner.run('link')
+    ;(await h.childNow()).finish({ slots: true })
+    await renamed
+    assert.equal(h.reloads, 0, 'a rename leaves the window alone')
+    assert.equal(h.flushes, 1)
+    const p = h.runner.run('senha')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ n: 1 })
+    c.finish({ slots: true }, true, ['s1'])
+    await p
+    assert.equal(h.reloads, 1)
+    assert.equal(h.flushes, 3, 'the renderer saves what is pending before the page goes')
+    assert.deepEqual(h.written, [{ n: 1 }], 'the save held meanwhile is kept')
+  })
+
+  test('a birth whose held save fails to reach the disk does not reload: the page still has the arrangement', async () => {
+    const h = harness({}, () => ({ writeLayout: async () => { throw new Error('disk full') } }))
+    const p = h.runner.run('senha')
+    const c = await h.childNow()
+    await h.runner.saveLayout({ n: 1 })
+    c.finish({ slots: true }, true, ['s1'])
+    await p
+    assert.equal(h.reloads, 0)
+  })
+
   test('one cycle at a time: requests during a cycle merge into ONE next cycle', async () => {
     const h = harness()
     const first = h.runner.run('link')

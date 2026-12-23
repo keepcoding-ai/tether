@@ -125,10 +125,14 @@ export interface ExportReport {
   held: string[]
   /** What the person should know about the key (no key store, a weaker store); never the key. */
   warnings: string[]
+  /** Slots that were waiting (EngineState.waiting) and exist now: the app must refresh their panes, whatever else was applied. */
+  born: string[]
 }
 
 export interface ImportReport {
   applied: Applied
+  /** As in ExportReport: the waiting slots this import created. */
+  born: string[]
   /** Slots not created here because their place has no folder on this machine. */
   pending: { slotId: string; place: string }[]
   /** Env names a profile needs that this machine does not have, by profile id. */
@@ -407,9 +411,9 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     const base = baseOf(proj, state.base)
     for (const key of held) base[key] = HELD
-    const born = new Set(work.slots.map((m) => m.slotId))
-    writeState(home, { ...state, base, waiting: state.waiting.filter((id) => !born.has(id)) })
-    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings] }
+    const existing = new Set(work.slots.map((m) => m.slotId))
+    writeState(home, { ...state, base, waiting: state.waiting.filter((id) => !existing.has(id)) })
+    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings], born: state.waiting.filter((id) => existing.has(id)) }
   }
 
   /** The folder's entities, the sealed fields opened (or locked, see seal.ts openEntity). */
@@ -492,6 +496,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
+    const waitingBefore = new Set(readState(home).waiting)
     const waiting = uniqSorted([...sr.pending.map((p) => p.slotId), ...lockedOut])
     if (Object.keys(plan).length > 0) {
       // Before the desks land: an import cut short must not leave their panes looking like orphans.
@@ -536,6 +541,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         keybindings: se.changed.keybindings,
         habits: plan.habits !== undefined,
       },
+      born: sr.create.map((m) => m.slotId).filter((id) => waitingBefore.has(id)),
       pending: sr.pending,
       missingEnv: pr.missingEnv,
       unmappedPlaces: uniqSorted([...pr.unmappedPlaces, ...(lr?.unmappedPlaces ?? []), ...(hr?.unmappedPlaces ?? [])]),
@@ -550,7 +556,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     reread()
     const report: SyncReport = {
       pulled: [], conflicts: [], pushed: false, behind: false,
-      written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [], held: [], warnings: [],
+      written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [], held: [], warnings: [], born: [],
       applied: noneApplied(), pending: [], missingEnv: {}, unmappedPlaces: [], arrivedDesks: [], removedDesks: [], locked: [],
     }
     if (connecting) report.connect = await provider.connect()
@@ -559,6 +565,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const importInto = async (): Promise<void> => {
       const im = await importNow()
       for (const k of Object.keys(im.applied) as (keyof Applied)[]) report.applied[k] ||= im.applied[k]
+      report.born = uniqSorted([...report.born, ...im.born])
       report.pending = im.pending
       report.missingEnv = im.missingEnv
       report.unmappedPlaces = im.unmappedPlaces
