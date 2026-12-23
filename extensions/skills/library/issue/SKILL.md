@@ -124,7 +124,7 @@ issues_pass    {"issue": 12, "check": "c7"}                      # uma chamada p
 issues_deliver {"issue": 12, "item": "d1"}
 ```
 
-Faltando alguma verificação, a entrega é recusada e diz quais. `issues_read` mostra cada uma com o id e se passou; `issues_pass` com `"passed": false` tira a marca.
+Faltando alguma verificação, a entrega é recusada e diz quais. `issues_read` mostra cada uma com o id e se passou; Mudou a peça depois de marcar? Tire a marca do que a mudança alcança (`issues_pass` com `"passed": false`) e passe por essas verificações de novo.
 
 As verificações mudam enquanto o entregável está por entregar ou devolvido:
 
