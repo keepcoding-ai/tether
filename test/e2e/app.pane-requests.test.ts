@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { claim, killOwned, type Owned } from '../kill.ts'
+import { claim, findProcesses, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { stopPtyd } from './ptyd-driver.ts'
 
@@ -51,7 +51,8 @@ function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
-async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
+/** `started` gets the app before its window is waited for: a launch that fails half way is still closed by the caller. */
+async function launch(home: string, started: (app: ElectronApplication) => void): Promise<Page> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe
@@ -59,11 +60,28 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   env.TETHER_E2E_HIDDEN = '1'
   delete env.TETHER_CLAUDE_ARGS
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  started(app)
   const page = await app.firstWindow()
-  page.setDefaultTimeout(10_000)
+  page.setDefaultTimeout(30_000) // a hidden window on a busy machine paints late, and a click waits for two equal frames
   page.on('pageerror', e => console.error(`renderer error: ${e.stack}`))
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page }
+  await page.waitForSelector('#conn.on', { timeout: 60_000 })
+  return page
+}
+
+/** Closes everything of this test, found by its home when the test never got to claim it. Each step has a limit: a stuck one never keeps the rest alive. */
+async function closeAll(app: ElectronApplication | undefined, home: string, pids: number[], daemons: Owned[]): Promise<void> {
+  const step = async (what: string, ms: number, run: () => Promise<unknown>): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`no end in ${ms} ms`)), ms) })
+    await Promise.race([run(), late]).catch(e => console.error(`cleanup, ${what}: ${(e as Error).message}`)).finally(() => clearTimeout(timer))
+  }
+  if (app) await step('electron', 40_000, () => killElectron(app, root))
+  for (const pid of pids) if (pidAlive(pid)) { try { process.kill(pid) } catch { /* gone */ } }
+  await step('tetherd', 45_000, async () => {
+    for (const d of [...daemons, ...await findProcesses({ name: 'tetherd.exe', cmdIncludes: home })]) await killOwned(d, { tree: true })
+  })
+  await step('ptyd', 30_000, () => stopPtyd(home))
+  await step('home', 10_000, async () => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }))
 }
 
 async function createShell(page: Page, cwd: string): Promise<string> {
@@ -120,8 +138,7 @@ test('pane requests: docked and pushing, folded into the header, on the corner o
   const pids: number[] = []
   let app: ElectronApplication | undefined
   try {
-    let page: Page
-    ;({ app, page } = await launch(home))
+    const page = await launch(home, started => { app = started })
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const boss = await createShell(page, root)
     const a = await createShell(page, root) // in front, over boss's tab
@@ -241,10 +258,6 @@ test('pane requests: docked and pushing, folded into the header, on the corner o
     await sleep(700)
     assert.equal(await page.evaluate(s => document.querySelector(s), CORNER), null, 'what only informs never goes to the corner')
   } finally {
-    if (app) await killElectron(app, root).catch(() => {})
-    for (const pid of pids) if (pidAlive(pid)) { try { process.kill(pid) } catch { /* gone */ } }
-    for (const d of daemons) await killOwned(d, { tree: true })
-    await stopPtyd(home)
-    rmSync(home, { recursive: true, force: true })
+    await closeAll(app, home, pids, daemons)
   }
 })

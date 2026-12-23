@@ -2094,11 +2094,12 @@ function treeFactsOf(id: string): TreePaneFacts | undefined {
 /** The queue desks, the system desks and the drawer with their panes (TetherUi.desks.tree). */
 function deskTree(): DeskTree {
   const source = (d: DeskInfo, icon?: string) => ({ id: d.id, name: d.name, color: d.color, ...(d.asleep ? { asleep: true } : {}), ...(icon ? { icon } : {}), panes: deskPanes(d.id).map(p => p.id) })
-  // The drawer does not exist while the first desk is built: an extension may read the tree from its `activate`.
+  // An extension may read the tree from its `activate`, or from a reply that lands before the dock is built (`setupDock` runs after an await): no desks yet.
+  // The drawer does not exist while the first desk is built either.
   const meta = drawer?.mounted ? drawer.desk.meta : undefined
   return deskTreeOf({
-    queue: desks.desks.map(d => source(d)),
-    system: desks.systemDesks.map(d => source(d, systemIcons.get(d.id))),
+    queue: (desks?.desks ?? []).map(d => source(d)),
+    system: (desks?.systemDesks ?? []).map(d => source(d, systemIcons.get(d.id))),
     drawer: meta ? { id: meta.id, name: meta.name, color: meta.color, panes: drawer.desk.panels.map(p => p.id) } : undefined,
     pane: treeFactsOf,
   })
@@ -2312,8 +2313,9 @@ function liveSearchableTabs(): SearchTab[] {
   })
 }
 
+/** Every pane there is; none while the dock is not built yet (an extension may ask that early, as in `deskTree`). */
 function allPanels(): IDockviewPanel[] {
-  return [...desks.panels, ...[...framePads].flatMap(p => p.desk.panels)]
+  return [...(desks?.panels ?? []), ...[...framePads].flatMap(p => p.desk.panels)]
 }
 
 /** The pad whose frames hold a pane. */
