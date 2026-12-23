@@ -391,7 +391,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-wide { display: none; }
   .is-short { display: inline; }
   .is-tight .aid-name { display: none; }
-  .is-sh > .is-sum { max-width: 62%; }
+  .is-sh > .is-sum, .is-fh > .is-fh-n { max-width: 62%; }
   .is-sv { flex-direction: column; flex-wrap: nowrap; }
   .is-w { position: static; display: block; max-width: none; }
   .is-secs.light .is-w { display: inline; margin-left: 6px; }
@@ -606,7 +606,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fh-t { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
 .is-fh:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-fhd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
-.is-fh-n { font-size: 12px; color: var(--fg-dim); }
+.is-fh-n { margin-left: auto; min-width: 0; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-fs { grid-column: 1; min-width: 0; container: attach / inline-size; border-top: 1px solid var(--border); }
 /* The workflow: the line of the model it came from, a deviation's who-and-when and why, and the one field where the rules are written. */
 .is-wf-from { display: flex; align-items: flex-start; gap: 6px; margin: 0 12px 6px 26px; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
