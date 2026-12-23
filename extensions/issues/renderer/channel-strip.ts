@@ -1,6 +1,6 @@
 // The issue the channel is about, in the channel's header (the channels' `provideStrip`): the channel asks `stripOf(channel)` when a
 // view draws its header, and this answers from an index of that channel's issues. Cost follows what is seen:
-//  - a channel is read (`list {channel}`, the open ones) the first time a view asks about it, and kept until it ages out
+//  - a channel is read (the open ones: `list {channel}`, and the hibernated, which that list leaves out) the first time a view asks about it, and kept until it ages out
 //    (MOST_CHANNELS, least recently asked first); a channel nobody asked about costs nothing, and an event of its issues is dropped;
 //  - the closed ones are read only for a channel with no open issue, to find the one closed last, and again only after a closed one
 //    left it (CLOSED_PAGE a page);
@@ -9,8 +9,8 @@
 //  - an issue that moved from a channel to another leaves the first (`home` says where each held issue is, so no collection is swept).
 // Each channel has a focus that stays put while the person reads: it starts as the open issue tied to the channel last (with none,
 // the one closed last) and changes only when the person picks another in "+N" (`switchTo`), when another open issue is tied to the
-// channel or born in it, or when the focused one leaves (then the starting rule again). A change or a closing of an issue never
-// moves it.
+// channel or born in it after the channel was read, or when the focused one leaves (then the starting rule again). A change, a
+// closing, a pause or a reopening of an issue never moves it.
 import type { ChannelStrip, ChannelStripProvider } from '../../channels/renderer/embed.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
@@ -49,6 +49,9 @@ export function nowText(s: Summary): string {
 export class ChannelStrips implements ChannelStripProvider {
   private readonly client: StripClient
   private readonly host: StripHost
+  private readonly now: () => Date
+  /** Channel → when the reading of what is held started (ISO): only a tie after it takes the focus. */
+  private readonly since = new Map<string, string>()
   /** Channel → its issues by id, least recently asked first. */
   private readonly held = new Map<string, Map<string, Summary>>()
   /** Issue → the channel it is held in. */
@@ -64,9 +67,10 @@ export class ChannelStrips implements ChannelStripProvider {
   private readonly sub: IDisposable
   private disposed = false
 
-  constructor(client: StripClient, host: StripHost) {
+  constructor(client: StripClient, host: StripHost, now: () => Date = () => new Date()) {
     this.client = client
     this.host = host
+    this.now = now
     this.sub = client.onSeen((id, s) => { this.seen(id, s) })
   }
 
@@ -77,6 +81,7 @@ export class ChannelStrips implements ChannelStripProvider {
     this.home.clear()
     this.focus.clear()
     this.closedKnown.clear()
+    this.since.clear()
     this.reading.clear()
     this.meanwhile.clear()
     this.listeners.clear()
@@ -151,8 +156,13 @@ export class ChannelStrips implements ChannelStripProvider {
   private read(channel: string): void {
     this.reads(channel, async () => {
       const issues = new Map<string, Summary>()
-      const page = await this.client.list({ channel, limit: 200 })
-      for (const s of page.issues) if (s.channel === channel) issues.set(s.id, s)
+      const since = this.now().toISOString()
+      // A sleeping issue is still the channel's, and the list gives the hibernated only when asked by pause (`open_only`: no closed one read).
+      const pages = await Promise.all([
+        this.client.list({ channel, limit: 200 }),
+        this.client.list({ channel, pause: 'hibernated', open_only: true, limit: 200 }),
+      ])
+      for (const page of pages) for (const s of page.issues) if (s.channel === channel) issues.set(s.id, s)
       this.overlay(channel, issues)
       const none = ![...issues.values()].some(isOpenIssue)
       if (none) {
@@ -161,6 +171,7 @@ export class ChannelStrips implements ChannelStripProvider {
       }
       if (this.disposed) return
       if (none) this.closedKnown.add(channel)
+      this.since.set(channel, since)
       this.keep(channel, issues)
     })
   }
@@ -231,6 +242,7 @@ export class ChannelStrips implements ChannelStripProvider {
       this.held.delete(first)
       this.focus.delete(first)
       this.closedKnown.delete(first)
+      this.since.delete(first)
     }
   }
 
@@ -254,7 +266,7 @@ export class ChannelStrips implements ChannelStripProvider {
       const issues = this.held.get(into)!
       const held = issues.get(id)
       if (!held || held.updated <= s.updated) {
-        if (isNewTie(s, held, issues.values())) this.focus.set(into, id)
+        if (isNewTie(s, held, issues.values(), this.since.get(into)!)) this.focus.set(into, id)
         issues.set(id, s)
         this.home.set(id, into)
         this.settle(into)

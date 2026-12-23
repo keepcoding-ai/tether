@@ -33,11 +33,12 @@ export function startOf(issues: readonly Summary[]): Summary | undefined {
 }
 
 /**
- * Whether `s`, just seen, has been tied to the channel that holds `issues` (`was`: how it was held there): an open issue whose tie
- * is newer than every other one held. A change or a reopening keeps the old tie, so it is none.
+ * Whether `s`, just seen, has been tied to the channel that holds `issues` (`was`: how it was held there) after its reading started
+ * (`since`): an open issue whose tie is newer than that and than every other one held. A change, a reopening or a waking keeps the
+ * old tie, so it is none, held or not.
  */
-export function isNewTie(s: Summary, was: Summary | undefined, issues: Iterable<Summary>): boolean {
-  if (!isOpenIssue(s) || (was !== undefined && tiedAt(was) === tiedAt(s))) return false
+export function isNewTie(s: Summary, was: Summary | undefined, issues: Iterable<Summary>, since: string): boolean {
+  if (!isOpenIssue(s) || tiedAt(s) <= since || (was !== undefined && tiedAt(was) === tiedAt(s))) return false
   for (const o of issues) if (o.id !== s.id && tiedAt(o) >= tiedAt(s)) return false
   return true
 }

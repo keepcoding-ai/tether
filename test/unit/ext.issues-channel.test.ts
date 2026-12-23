@@ -53,10 +53,11 @@ describe('which issue the channel shows', () => {
 
   test('a new tie is an open issue whose tie is newer than every other held', () => {
     const a = sum('a', { channelAt: at(5) }), b = sum('b', { channelAt: at(7) })
-    assert.equal(isNewTie(b, undefined, [a]), true)
-    assert.equal(isNewTie(b, b, [a, b]), false, 'held with that tie: a change or a reopening')
-    assert.equal(isNewTie(sum('c', { channelAt: at(3) }), undefined, [a]), false)
-    assert.equal(isNewTie({ ...b, stage: 'closed', closedAt: at(8) }, undefined, [a]), false)
+    assert.equal(isNewTie(b, undefined, [a], at(6)), true)
+    assert.equal(isNewTie(b, b, [a, b], at(6)), false, 'held with that tie: a change or a reopening')
+    assert.equal(isNewTie(sum('c', { channelAt: at(3) }), undefined, [a], at(0)), false)
+    assert.equal(isNewTie({ ...b, stage: 'closed', closedAt: at(8) }, undefined, [a], at(6)), false)
+    assert.equal(isNewTie(b, undefined, [a], at(7)), false, 'tied before the reading: reopened or woken, held or not')
   })
 
   test('a closed one says who closed it and with whose approval', () => {
@@ -90,7 +91,7 @@ describe('the strip provider', () => {
       list: (args) => {
         asked.push(args)
         const closed = args.stage?.includes('closed') === true
-        const all = (table[args.channel ?? ''] ?? []).filter((s) => (s.closedAt !== undefined) === closed)
+        const all = (table[args.channel ?? ''] ?? []).filter((s) => (s.closedAt !== undefined) === closed && (closed || (s.pause?.kind === 'hibernated') === (args.pause === 'hibernated')))
         if (closed) all.sort((a, b) => (a.updated < b.updated ? 1 : -1))
         const from = Number(args.cursor ?? 0), to = from + (args.limit ?? 50)
         const page = { issues: all.slice(from, to), ...(all.length > to ? { next: String(to) } : {}) }
@@ -100,7 +101,7 @@ describe('the strip provider', () => {
     }
     const opened: string[] = []
     const discussed: { issue: string; channel: string }[] = []
-    const strips = new ChannelStrips(client, { open: (i) => { opened.push(i) }, discuss: (i, c) => { discussed.push({ issue: i.id, channel: c }) } })
+    const strips = new ChannelStrips(client, { open: (i) => { opened.push(i) }, discuss: (i, c) => { discussed.push({ issue: i.id, channel: c }) } }, () => new Date(at(0)))
     const told: (readonly string[] | undefined)[] = []
     strips.onDidChange((ids) => { told.push(ids) })
     return {
@@ -122,7 +123,7 @@ describe('the strip provider', () => {
     assert.deepEqual(order(), ['c1', 'c2'], 'c1 did not become the most recent')
     r.strips.stripOf('c1')!.switchTo?.('a')
     assert.equal(r.strips.focusOf('c1')?.id, 'a')
-    assert.equal(r.asked.length, 2)
+    assert.equal(r.asked.length, 4)
   })
 
   test('holds says whether the channel still has the issue, reading nothing', async () => {
@@ -135,7 +136,7 @@ describe('the strip provider', () => {
     assert.equal(r.strips.holds('c1', 'a'), false)
     assert.equal(r.strips.holds('c1', 'b'), true)
     assert.equal(r.strips.holds('c2', 'b'), false)
-    assert.equal(r.asked.length, 1)
+    assert.equal(r.asked.length, 2)
   })
 
   test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
@@ -143,7 +144,7 @@ describe('the strip provider', () => {
     const r = rig({ c1: [a, b] })
     assert.equal(r.strips.stripOf('c1'), undefined)
     assert.equal(r.strips.stripOf('c1'), undefined, 'asked again while reading: still one reading')
-    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }])
+    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }, { channel: 'c1', pause: 'hibernated', open_only: true, limit: 200 }])
     await tick()
     assert.deepEqual(r.told, [['c1']])
     const s = r.strips.stripOf('c1')!
@@ -155,7 +156,7 @@ describe('the strip provider', () => {
     s.discuss?.()
     assert.deepEqual(r.opened, ['b'])
     assert.deepEqual(r.discussed, [{ issue: 'b', channel: 'c1' }])
-    assert.equal(r.asked.length, 1, 'drawing again reads nothing')
+    assert.equal(r.asked.length, 2, 'drawing again reads nothing')
   })
 
   test('an issue with something waiting for the person is hot in the +N', async () => {
@@ -188,7 +189,7 @@ describe('the strip provider', () => {
     r.emit('z', sum('z', { updated: at(8) }))
     r.emit('gone', undefined)
     assert.deepEqual(r.told, [])
-    assert.deepEqual(r.asked.map((q) => q.channel), ['c1'], 'c2 was never asked about')
+    assert.deepEqual(r.asked.map((q) => q.channel), ['c1', 'c1'], 'c2 was never asked about')
     assert.equal(r.strips.channels, 1)
   })
 
@@ -266,7 +267,7 @@ describe('the focus of a channel', () => {
   const closed = (id: string, tied: number, when: number, o: Partial<Summary> = {}): Summary => open(id, tied, { stage: 'closed', closedAt: at(when), updated: at(when), ...o })
 
   /** A channel's strips over the daemon's two lists: the open ones, and the closed ones by last change, in pages. */
-  async function rig(issues: Summary[]) {
+  async function rig(issues: Summary[], readAt = 0) {
     const asked: ListArgs[] = []
     const kept: (boolean | undefined)[] = []
     let listener: (id: string, s: Summary | undefined) => void = () => {}
@@ -275,13 +276,13 @@ describe('the focus of a channel', () => {
       list: (args, o) => {
         asked.push(args); kept.push(o?.keep)
         const shut = args.stage?.includes('closed') === true
-        const all = table.filter((s) => s.channel === args.channel && (s.closedAt !== undefined) === shut).sort((a, b) => (a.updated < b.updated ? 1 : -1))
+        const all = table.filter((s) => s.channel === args.channel && (s.closedAt !== undefined) === shut && (shut || (s.pause?.kind === 'hibernated') === (args.pause === 'hibernated'))).sort((a, b) => (a.updated < b.updated ? 1 : -1))
         const from = Number(args.cursor ?? 0), to = from + (args.limit ?? 50)
         return Promise.resolve({ issues: all.slice(from, to), ...(all.length > to ? { next: String(to) } : {}) })
       },
       onSeen: (l) => { listener = l; return { dispose: () => {} } },
     }
-    const strips = new ChannelStrips(client, { open: () => {}, discuss: () => {} })
+    const strips = new ChannelStrips(client, { open: () => {}, discuss: () => {} }, () => new Date(at(readAt)))
     const strip = async (within?: string) => { strips.stripOf('c1', within); await tick(); return strips.stripOf('c1', within) }
     const emit = (s: Summary): void => { table = [...table.filter((o) => o.id !== s.id), s]; listener(s.id, s) }
     const gone = (id: string): void => { table = table.filter((o) => o.id !== id); listener(id, undefined) }
@@ -295,7 +296,7 @@ describe('the focus of a channel', () => {
     r.emit(open('a', 1, { updated: at(30), title: 'mudou' }))
     r.emit(open('b', 5, { updated: at(31) }))
     assert.equal(r.now(), 'b')
-    assert.equal(r.asked.length, 1, 'open ones there: the closed ones are not asked for')
+    assert.equal(r.asked.length, 2, 'open ones there: the closed ones are not asked for')
   })
 
   test('closing the focused one keeps it, with the words of who closed it', async () => {
@@ -305,7 +306,7 @@ describe('the focus of a channel', () => {
     assert.deepEqual([s.flag, s.title, s.now, s.others?.map((o) => o.id)], ['encerrada', '#2 Issue b', 'Encerrada por ana com o seu aval', ['a']])
     r.emit(closed('a', 1, 11))
     assert.equal(r.now(), 'b', 'the last open one closed: it stays where it was')
-    assert.equal(r.asked.length, 1)
+    assert.equal(r.asked.length, 2)
   })
 
   test('a new tie, or a birth in the channel, takes it over the choice of the person', async () => {
@@ -328,6 +329,50 @@ describe('the focus of a channel', () => {
     assert.equal(r.now(), 'a', 'old ties that show up by an event')
   })
 
+  const asleep = { pause: { kind: 'hibernated' as const, by: 'user', byName: 'Você', at: at(2) } }
+
+  test('tied late, closed before the reading and reopened after it: the focus stays', async () => {
+    const r = await rig([open('a', 1), closed('b', 5, 7)], 10)
+    r.emit(open('b', 5, { updated: at(15) }))
+    assert.equal(r.now(), 'a')
+  })
+
+  test('woken or changed after the reading, tied before it and not held: the focus stays', async () => {
+    const r = await rig([open('a', 1)], 10)
+    r.emit(open('b', 5, { updated: at(15) }))
+    assert.equal(r.now(), 'a')
+    r.emit(open('c', 12))
+    assert.equal(r.now(), 'c', 'tied after the reading')
+  })
+
+  test('only a hibernated one: the strip shows it, paused, and the closed ones are not read', async () => {
+    const r = await rig([open('a', 1, asleep), closed('b', 2, 9)])
+    const s = (await r.strip())!
+    assert.deepEqual([s.title, s.now], ['#1 Issue a', 'Dormindo: ninguém mexe nela até voltar.'])
+    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }, { channel: 'c1', pause: 'hibernated', open_only: true, limit: 200 }])
+  })
+
+  test('a sleeping one is behind +N with the others, and going to sleep does not move the focus', async () => {
+    const r = await rig([open('a', 1, asleep), open('b', 5)])
+    assert.deepEqual((await r.strip())!.others?.map((o) => o.id), ['a'])
+    r.emit(open('b', 5, { ...asleep, updated: at(20) }))
+    assert.equal(r.now(), 'b')
+  })
+
+  test('an issue tied while the first reading is out takes the focus', async () => {
+    let answer = (): void => {}
+    const gate = new Promise<void>((res) => { answer = res })
+    let listener: (id: string, s: Summary | undefined) => void = () => {}
+    const strips = new ChannelStrips({
+      list: (args) => gate.then(() => ({ issues: args.pause ? [] : [open('a', 1)] })),
+      onSeen: (l) => { listener = l; return { dispose: () => {} } },
+    }, { open: () => {}, discuss: () => {} }, () => new Date(at(10)))
+    strips.stripOf('c1')
+    listener('b', open('b', 12))
+    answer(); await tick()
+    assert.equal(strips.focusOf('c1')?.id, 'b')
+  })
+
   test('the focused one untied, moved or deleted: the starting rule again', async () => {
     for (const leave of ['untie', 'move', 'delete']) {
       const r = await rig([open('a', 1), open('b', 3), open('c', 5)])
@@ -341,39 +386,39 @@ describe('the focus of a channel', () => {
   test('no open one: a second reading finds the one closed last, not kept in the client', async () => {
     const r = await rig([closed('a', 1, 4), closed('b', 2, 9), closed('c', 3, 6, { updated: at(50) })])
     assert.equal(r.now(), 'b')
-    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }, { channel: 'c1', stage: ['closed'], limit: CLOSED_PAGE }])
-    assert.deepEqual(r.kept, [undefined, false])
+    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }, { channel: 'c1', pause: 'hibernated', open_only: true, limit: 200 }, { channel: 'c1', stage: ['closed'], limit: CLOSED_PAGE }])
+    assert.deepEqual(r.kept, [undefined, undefined, false])
     const s = (await r.strip())!
     assert.deepEqual([s.title, s.others], ['#2 Issue b', undefined])
-    assert.equal(r.asked.length, 2)
+    assert.equal(r.asked.length, 3)
   })
 
   test('closed ones changed after closing: it pages only while a later closing could follow', async () => {
     const many = Array.from({ length: CLOSED_PAGE * 3 }, (_, n) => sum(`i${n}`, { number: n + 1, channel: 'c1', stage: 'closed', closedAt: at(n === 0 ? 500 : 1), updated: at(n === 0 ? 500 : 600 + n) }))
     const r = await rig(many)
     assert.equal(r.now(), 'i0')
-    assert.equal(r.asked.length, 4, 'the open ones, then every page: the last closed is the oldest change')
+    assert.equal(r.asked.length, 5, 'the open ones, then every page: the last closed is the oldest change')
     const first = await rig(many.map((s, n) => ({ ...s, closedAt: at(n), updated: at(n) })))
     assert.equal(first.now(), `i${CLOSED_PAGE * 3 - 1}`)
-    assert.equal(first.asked.length, 2, 'one page of closed is enough')
+    assert.equal(first.asked.length, 3, 'one page of closed is enough')
   })
 
   test('a channel with no issue is read once, however often it is drawn', async () => {
     const r = await rig([])
     assert.equal(await r.strip(), undefined)
     assert.equal(await r.strip(), undefined)
-    assert.equal(r.asked.length, 2)
+    assert.equal(r.asked.length, 3)
   })
 
   test('the last open one leaves: the closed ones are read then; a closed one that leaves makes them be read again', async () => {
     const r = await rig([open('z', 30), closed('a', 1, 4), closed('b', 2, 9)])
-    assert.equal(r.asked.length, 1)
+    assert.equal(r.asked.length, 2)
     r.gone('z')
     assert.equal((await r.strip())?.title, '#2 Issue b')
-    assert.equal(r.asked.length, 2)
+    assert.equal(r.asked.length, 3)
     r.gone('b')
     assert.equal((await r.strip())?.title, '#1 Issue a')
-    assert.equal(r.asked.length, 3)
+    assert.equal(r.asked.length, 4)
   })
 
   test('the issue of the tab that hosts the channel is left out of that view and the focus stays', async () => {
