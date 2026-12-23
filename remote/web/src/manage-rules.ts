@@ -42,12 +42,12 @@ export const managesAny = (c: Caps): boolean => c.desks || c.agents || c.procs |
 export type ManageAct =
   | 'desk.rename' | 'desk.color' | 'desk.hibernate' | 'desk.wake' | 'desk.close'
   | 'desk.give' | 'desk.take' | 'desk.return' | 'desk.revoke'
-  | 'pane.peek' | 'pane.rename' | 'pane.move' | 'pane.hibernate' | 'pane.wake' | 'pane.suspend' | 'pane.close'
+  | 'pane.peek' | 'pane.rename' | 'pane.move' | 'pane.hibernate' | 'pane.wake' | 'pane.suspend' | 'pane.close' | 'pane.labels'
   | 'agent.restart' | 'agent.start' | 'agent.stop' | 'agent.last-answer'
   | 'pane.give' | 'pane.take' | 'pane.return' | 'pane.revoke'
   | 'closed.reopen' | 'closed.forget'
 
-export interface MenuRow { act: ManageAct; label: string; icon: string; danger?: true }
+export interface MenuRow { act: ManageAct; label: string; icon: string; danger?: true; dots?: readonly string[] }
 export type MenuLine = MenuRow | { heading: string } | 'sep'
 
 export interface OwnerFacts { id: string; name: string }
@@ -67,6 +67,8 @@ export interface DeskFacts {
 /** A pane of the tree, as its menu needs it. */
 export interface PaneFacts {
   id: string
+  /** The colours it wears, when the house sends a catalog of labels and the pane can wear them. */
+  labels?: readonly string[]
   deskId: string
   title: string
   /** 'terminal' for a slot's pane (an agent's or a shell's), else the pane type. */
@@ -93,6 +95,8 @@ const live = (p: PaneFacts): boolean => isSlot(p) && !p.asleep && !p.exited
 export const LABEL = {
   rename: 'Renomear',
   renamePane: 'Renomear…',
+  labels: 'Etiquetas',
+  newLabel: 'Nova etiqueta…',
   color: 'Cor…',
   hibernateDesk: 'Hibernar mesa',
   wakeDesk: 'Despertar mesa',
@@ -184,6 +188,7 @@ export function paneMenu(p: PaneFacts, caps: Caps, agents: number, peekRead = fa
   const pane: MenuLine[] = [{ act: 'pane.peek', label: LABEL.peek, icon: 'eye' }]
   if (isSlot(p) && caps.agents) pane.push({ act: 'pane.rename', label: LABEL.renamePane, icon: 'pencil-simple' })
   if (caps.desks) {
+    if (p.labels) pane.push({ act: 'pane.labels', label: LABEL.labels, icon: 'bookmarks-simple', dots: p.labels })
     if (p.moveTo > 0) pane.push({ act: 'pane.move', label: LABEL.move, icon: 'arrow-square-out' })
     if (isSlot(p) && p.asleep) pane.push({ act: 'pane.wake', label: LABEL.wakePane, icon: 'sun' })
     else if (live(p)) {

@@ -104,6 +104,15 @@ describe('the rows of a pane', () => {
   })
 })
 
+describe('"Etiquetas" in a pane\'s menu', () => {
+  test('there with the desks scope and a catalog, showing the colours the pane wears', () => {
+    const row = paneMenu(pane({ labels: ['red'] }), ALL, 0).find(l => typeof l === 'object' && 'act' in l && l.act === 'pane.labels')
+    assert.deepEqual(row, { act: 'pane.labels', label: 'Etiquetas', icon: 'bookmarks-simple', dots: ['red'] })
+    assert.ok(!labels(paneMenu(pane(), ALL, 0)).includes('Etiquetas'), 'a house that sends no catalog')
+    assert.ok(!labels(paneMenu(pane({ labels: [] }), { ...ALL, desks: false }, 0)).includes('Etiquetas'))
+  })
+})
+
 describe('the rows of a closed session', () => {
   test('"Reabrir em…" with an awake desk, "Esquecer…" with destructive', () => {
     assert.deepEqual(labels(closedMenu({ id: 's', name: 'migra', awakeDesks: 1 }, ALL)), ['Reabrir em…', '—', 'Esquecer…'])

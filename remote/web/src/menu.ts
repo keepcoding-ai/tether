@@ -6,9 +6,11 @@
 // Every text goes in as a text node.
 import type { ContextMenuEntry, ContextMenuHeading, ContextMenuItem } from '../../../app/renderer/ext-api.ts'
 import { icon, ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
-import { el } from './ui-lite.ts'
+import { el, emblemBadge } from './ui-lite.ts'
 
-type Row = ContextMenuEntry | ContextMenuHeading
+/** What only the web's rows draw: the colours a pane wears, and a label's own chip. */
+export type WebMenuRow = ContextMenuItem & { dots?: readonly string[] | undefined; tag?: { name: string; color: string; icon: string } | undefined }
+type Row = ContextMenuEntry | ContextMenuHeading | WebMenuRow
 
 export interface WebMenu {
   /** Shows the rows and gives back the menu's element; `onClose` runs however it closes. */
@@ -25,7 +27,7 @@ export interface WebMenuDeps {
 }
 
 const isHeading = (r: Row): r is ContextMenuHeading => typeof r === 'object' && 'heading' in r
-const isItem = (r: Row): r is ContextMenuItem => typeof r === 'object' && 'label' in r
+const isItem = (r: Row): r is WebMenuRow => typeof r === 'object' && 'label' in r
 
 export function createMenu(deps: WebMenuDeps): WebMenu {
   let box: HTMLElement | undefined
@@ -72,7 +74,19 @@ export function createMenu(deps: WebMenuDeps): WebMenu {
       mark.setAttribute('aria-hidden', 'true')
       if (r.checked) mark.append(icon('check'))
       else if ((ICON_NAMES as readonly string[]).includes(r.icon)) mark.append(icon(r.icon as IconName))
-      b.append(mark, el('span', 'rr-mi-l', r.label))
+      b.append(mark)
+      if (r.tag) b.append(emblemBadge(r.tag))
+      b.append(el('span', 'rr-mi-l', r.label))
+      if (r.dots?.length) {
+        const dots = el('span', 'rr-mi-dots')
+        dots.setAttribute('aria-hidden', 'true')
+        for (const hue of r.dots) {
+          const dot = el('i')
+          dot.style.background = `var(--x-${hue})`
+          dots.append(dot)
+        }
+        b.append(dots)
+      }
       if (r.hint) b.append(el('span', 'rr-mi-k', r.hint))
       b.addEventListener('click', () => { close(); r.run() })
       m.append(b)
