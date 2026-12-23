@@ -16,7 +16,7 @@ import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
 import { LongAnswers } from './long-answer.ts'
-import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type PasslistView, type CheckMark, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
@@ -160,7 +160,26 @@ function progress(c: { done: number; doing: number; blocked: number; all: number
   return bar
 }
 
-/** What a deliverable serves, under its name: each topic leads to its row in the vision; then the rest of its reason. */
+/** What a screen reader hears before a check: its mark is only drawn. */
+const MARK_SAYS: Record<CheckMark, string> = { pass: 'Passada: ', wait: 'Falta passar: ', none: '' }
+
+/**
+ * The passlist: how many passed, then one line per check. The marks are drawn by the CSS and are no control: it is the agent who passes
+ * a check. The light form has the count without the bar.
+ */
+function passlistPart(v: PasslistView, light: boolean, linkify: (text: string) => Node): HTMLElement {
+  const full = v.of !== undefined && v.of.passed === v.of.all
+  const head = make('p', 'is-dh', 'Passlist ', make('span', full ? 'is-dc full' : 'is-dc', v.count))
+  if (v.of && !light) {
+    const bar = make('span', 'is-dbar', ...v.checks.map((_, i) => make('i', i < v.of!.passed ? 'on' : '')))
+    bar.setAttribute('aria-hidden', 'true')
+    head.append(bar)
+  }
+  const list = make('ul', 'is-cks', ...v.checks.map((c) => make('li', `is-ck ${c.mark}`, make('span', 'is-ck-t', ...(MARK_SAYS[c.mark] ? [make('span', 'is-vh', MARK_SAYS[c.mark])] : []), linkify(c.text)))))
+  return make('div', 'is-dp', head, ...(v.hint ? [make('p', 'is-dhint', v.hint)] : []), list)
+}
+
+/** What a deliverable serves, beside its passlist (under it, narrow): each topic leads to its row in the vision; then the rest of its reason. */
 function servesLines(v: ServesView, linkify: (text: string) => Node): HTMLElement[] {
   const topics = v.topics.map((t) => {
     const b = btn('is-svb', `Serve ao tópico ${t.n}: ${t.text}`, make('span', 'is-vn sm', t.n), make('span', 'is-sv-t', t.text))
@@ -700,12 +719,17 @@ export class Sections implements SectionsPort {
 
   /**
    * What a row holds. The full form: a question and a waiting delivery are cards (title, what they say, the acts); anything else is
-   * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. A row is at most a dozen nodes.
+   * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. Such a row is at most a dozen nodes.
+   * A deliverable is more than a line in both forms: its description, its passlist and what it serves in the vision (`parts`), a fixed
+   * number of nodes and five more for each check. It is made again only when its own view changes, as when one of its checks passes.
    */
   private fillRow(row: Row, view: RowView, light: boolean): void {
     const { el, strip } = row
     row.view = view
     this.o.strips.update(strip, view.id)
+    // A topic or the file of a deliverable is made again below: the keyboard that was on it goes to the new one (an agent may be passing checks meanwhile).
+    const leadsTo = (d: DOMStringMap): string | undefined => d.go ?? d.file
+    const pressed = el.contains(document.activeElement) ? leadsTo((document.activeElement as HTMLElement).dataset) : undefined
     // What acts.ts owns in the row (`data-own`) and the block (`data-block`) stay where they are: a field with the focus is never taken out and put back.
     const owned = (c: ChildNode): boolean => { const d = (c as HTMLElement).dataset; return d?.own !== undefined || d?.block !== undefined }
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
@@ -714,15 +738,13 @@ export class Sections implements SectionsPort {
     delete el.dataset.w
     el.dataset.form = light ? 'light' : 'full'
     el.dataset.st = view.kind === 'question' ? (view.taken ? 'taken' : view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
-    el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
-    const text = (cls: string, label: string | undefined, body: string): HTMLElement => {
+    const text = (cls: string, body: string): HTMLElement => {
       const s = make('span', cls)
-      s.append(this.o.linkify(label ? `${label} ${body}` : body))
+      s.append(this.o.linkify(body))
       return s
     }
     const out: Node[] = []
     this.long.release(view.id)
-    const serves = view.kind === 'deliverable' && view.serves ? servesLines(view.serves, (t) => this.o.linkify(t)) : []
     const answer = (t: string, cls: string): HTMLElement[] => (isLongAnswer(t) ? this.long.make(view.id, t, cls, this.active === view.id ? 0 : -1) : [make('b', cls, this.o.linkify(t))])
     switch (view.kind) {
       case 'question':
@@ -738,24 +760,20 @@ export class Sections implements SectionsPort {
           out.push(line, ...(view.taken.answer ? answer(view.taken.answer, 'is-an') : []))
           break
         }
-        if (view.why) out.push(text('is-p', undefined, view.why))
-        if (view.detail) out.push(text('is-p is-dt', undefined, view.detail))
-        if (view.suggestion) out.push(text('is-p is-sg', undefined, view.suggestion))
+        if (view.why) out.push(text('is-p', view.why))
+        if (view.detail) out.push(text('is-p is-dt', view.detail))
+        if (view.suggestion) out.push(text('is-p is-sg', view.suggestion))
         break
       case 'deliverable':
         if (view.acts.length > 0) {
           if (light) el.dataset.mk = 'package'
           out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
           if (view.file && this.o.file) out.push(fileButton(view.file, this.o.file.mac))
-          out.push(...serves)
-          if (view.note) out.push(text('is-p', undefined, view.note))
-          if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
         } else if (view.state === 'returned') {
-          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
-          if (view.note) out.push(text('is-p', undefined, view.note))
+          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
         } else {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
-          out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)))
           if (view.word) {
             el.dataset.w = ''
             const w = make('span', 'is-w', view.word)
@@ -764,6 +782,7 @@ export class Sections implements SectionsPort {
             out.push(w)
           }
         }
+        out.push(...this.parts(view, light))
         break
       case 'yours':
         out.push(make('span', 'is-ti', this.o.linkify(view.text)))
@@ -780,6 +799,27 @@ export class Sections implements SectionsPort {
     out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? rest! : stop))
     this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
     this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { placeBlock(el, node) } })
+    if (pressed !== undefined) {
+      const again = [...el.querySelectorAll<HTMLElement>('[data-go], [data-file]')].find((b) => leadsTo(b.dataset) === pressed)
+      ;(again ?? el).focus({ preventScroll: true })
+    }
+  }
+
+  /** What a deliverable says under its name, the same in every state; a part it does not have leaves nothing behind. */
+  private parts(view: Extract<RowView, { kind: 'deliverable' }>, light: boolean): HTMLElement[] {
+    const linkify = (t: string): Node => this.o.linkify(t)
+    const out: HTMLElement[] = []
+    if (view.description) out.push(make('span', 'is-p is-ds', linkify(view.description)))
+    if (view.note) {
+      // "Devolvida:" and "Você pediu:" are the label, the words of who returned it are what is to be read.
+      const cut = view.note.indexOf(': ') + 1
+      out.push(make('span', 'is-p is-dnote', make('span', 'is-n', view.note.slice(0, cut)), linkify(view.note.slice(cut))))
+    }
+    const body: HTMLElement[] = []
+    if (view.passlist) body.push(passlistPart(view.passlist, light, linkify))
+    if (view.serves) body.push(make('div', 'is-dv', ...(light ? [] : [make('p', 'is-dh', 'Atende na visão')]), ...servesLines(view.serves, linkify)))
+    if (body.length > 0) out.push(make('div', 'is-db', ...body))
+    return out
   }
 
   // ---- the one listener of each kind -------------------------------------------------------

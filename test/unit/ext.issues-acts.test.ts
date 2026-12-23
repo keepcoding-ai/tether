@@ -861,7 +861,7 @@ describe('the focus after an act', () => {
 })
 
 describe('light form', () => {
-  test('with the acts in the line, no item of the light form passes 13 nodes', async () => {
+  test('with the acts in the line, no line of the light form passes 13 nodes; a deliverable has its description and passlist besides', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', description: 'abra o arquivo' }], s))
@@ -871,7 +871,8 @@ describe('light form', () => {
     assert.equal(r.pane.snapshot().light, true)
     const costs = r.rows().map(nodes)
     console.log(`  nodes per item with the acts (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
+    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 13, `${c} nodes`)
+    assert.ok(costs[1]! <= 20 + 5, `${costs[1]} nodes with one check`)
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])

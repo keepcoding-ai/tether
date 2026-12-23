@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc, FNode, nodeCount } from './issues-pane-rig.ts'
 import { NO_DAEMON } from '../../app/shared/api.ts'
-import { addDeliverables, askQuestion, deliver } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, askQuestion } from '../../extensions/issues/item-rules.ts'
 import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
 import { IssuePane, type IssueHost, type MarkdownReader } from '../../extensions/issues/renderer/issue-pane.ts'
 import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules.ts'
@@ -127,11 +127,11 @@ const did = (s: Scene, n = 0): string => s.items.deliverables[n]!.id
 const ask = (s: Scene, question: string, detail?: string): IssueEvent => s.act((d, st) => askQuestion(d, { question, ...(detail ? { detail } : {}) }, st))
 
 describe('the light form', () => {
-  test('a small issue: no heads, and no item costs more than 13 nodes, its three signs included', async () => {
+  test('a small issue: no heads; a line costs at most 13 nodes, its three signs included, and a deliverable a fixed number more and five per check', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
-    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
-    scene.act((d, s) => deliver(d, { item: did(scene), how: 'abra o arquivo' }, s))
+    scene.deliverables({ text: 'Planta lida', description: 'O arquivo da casa', passlist: ['tem escala', 'tem a cozinha'] })
+    scene.deliver(did(scene))
     scene.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
     const r = await setup(scene)
     const snap = r.pane.snapshot()
@@ -140,10 +140,12 @@ describe('the light form', () => {
     assert.deepEqual(r.rows().map((e) => e.dataset.id), [qid(scene), did(scene), yid(scene)])
     const costs = r.rows().map((e) => nodeCount(e))
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
+    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 13, `${c} nodes`)
+    assert.ok(costs[1]! <= 21 + 5 * 2, `${costs[1]} nodes`)
     // What waits for the person is first, in full text.
     assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
-    assert.match(r.row(did(scene)).textContent, /Como conferir:\s+abra o arquivo/)
+    assert.match(r.row(did(scene)).textContent, /O arquivo da casa.*Passlist 2 de 2.*tem escala.*tem a cozinha/)
+    assert.equal(r.row(did(scene)).querySelector('.is-dbar'), null, 'the count alone')
   })
 
   test('more than five things bring the heads, in place: the rows stay the same elements', async () => {
@@ -217,7 +219,7 @@ describe('an event repaints only its row, in place', () => {
 describe('the state word of a deliverable still to come', () => {
   test('says on hover that it is still to be delivered; the row keeps no title of its own', async () => {
     const scene = new Scene('a')
-    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida' }], s))
     const r = await setup(scene)
     const w = r.row(scene.items.deliverables[0]!.id).querySelector('.is-w')!
     assert.ok(w.textContent.length > 0)
@@ -225,12 +227,98 @@ describe('the state word of a deliverable still to come', () => {
   })
 })
 
+describe('what a deliverable says (sections.ts)', () => {
+  const VISION = '## Visão\n\nA frase.\n\n- v1: Acho a planta\n- v2: Leio a escala'
+  /** The full form: a deliverable with everything, and one with its name alone. */
+  const scene = (light = false): Scene => {
+    const s = new Scene(light ? 'a' : 'a\nb\nc\nd\ne')
+    s.description = VISION
+    s.act((d, st) => addDeliverables(d, [{ text: 'Planta lida', description: 'O desenho da casa', passlist: ['tem escala', 'tem a cozinha', 'cabe em A3'], why: 'v2 | a obra depende dela' }, { text: 'Orçamento' }], st))
+    return s
+  }
+  const check = (s: Scene, n: number): string => s.items.deliverables[0]!.passlist[n]!.id
+  const said = (row: FNode): string[] => row.querySelectorAll('.is-ck').map((e) => `${e.className.replace('is-ck ', '')}|${e.textContent}`)
+  const bar = (row: FNode): string | undefined => row.querySelector('.is-dbar')?.children.map((e) => (e.className === 'on' ? '#' : '-')).join('')
+
+  test('a check that passes changes its mark, the count and the bar, and only its row is made again', async () => {
+    const s = scene()
+    const r = await setup(s)
+    assert.equal(r.pane.snapshot().light, false)
+    const row = r.row(did(s)), other = r.row(did(s, 1)), title = other.querySelector('.is-ti')
+    assert.equal(row.querySelector('.is-ds')!.textContent, 'O desenho da casa')
+    assert.deepEqual(said(row), ['wait|Falta passar: tem escala', 'wait|Falta passar: tem a cozinha', 'wait|Falta passar: cabe em A3'])
+    assert.deepEqual([row.querySelector('.is-dc')!.textContent, bar(row)], ['0 de 3', '---'])
+    r.fake.emit(s.pass(check(s, 1)))
+    assert.ok(r.row(did(s)) === row, 'the same element')
+    assert.deepEqual(said(row), ['wait|Falta passar: tem escala', 'pass|Passada: tem a cozinha', 'wait|Falta passar: cabe em A3'])
+    assert.deepEqual([row.querySelector('.is-dc')!.textContent, bar(row), row.querySelector('.is-dc')!.classList.contains('full')], ['1 de 3', '#--', false])
+    assert.ok(other.querySelector('.is-ti') === title, 'the other row was not made again')
+    r.fake.emit(s.deliver(did(s)))
+    assert.deepEqual([row.querySelector('.is-dc')!.textContent, bar(row), row.querySelector('.is-dc')!.classList.contains('full')], ['3 de 3', '###', true])
+    assert.equal(row.querySelectorAll('.is-ck').some((e) => e.querySelector('button') !== null || e.querySelector('input') !== null), false, 'the marks are no control')
+  })
+
+  test('delivered with no mark: how many there are, why, no bar, and nothing said as passed or missing', async () => {
+    const s = scene()
+    s.deliver(did(s))
+    s.unmark(did(s))
+    const row = (await setup(s)).row(did(s))
+    assert.deepEqual([row.querySelector('.is-dc')!.textContent, bar(row)], ['3 verificações', undefined])
+    assert.match(row.querySelector('.is-dhint')!.textContent, /^Entregue antes de a passlist existir\./)
+    assert.deepEqual(said(row), ['none|tem escala', 'none|tem a cozinha', 'none|cabe em A3'])
+  })
+
+  test('returned: the note with its label apart, and every check to pass again', async () => {
+    const s = scene()
+    s.deliver(did(s))
+    s.returnIt(did(s), 'falta a cozinha')
+    const row = (await setup(s)).row(did(s))
+    assert.equal(row.querySelector('.is-dnote')!.textContent, 'Devolvida: “falta a cozinha”. Voltou para o plano.')
+    assert.equal(row.querySelector('.is-dnote')!.querySelector('.is-n')!.textContent, 'Devolvida:')
+    assert.equal(row.querySelector('.is-dc')!.textContent, '0 de 3')
+  })
+
+  test('without description, passlist or vision nothing is left behind: no title over nothing', async () => {
+    const s = scene()
+    const outside = (await setup(s)).row(did(s, 1))
+    assert.equal(outside.querySelector('.is-ds'), null)
+    assert.equal(outside.querySelector('.is-dp'), null)
+    assert.match(outside.querySelector('.is-dv')!.textContent, /fora dos tópicos da visão/)
+    s.description = ''
+    const bare = (await setup(s)).row(did(s, 1))
+    assert.equal(bare.querySelector('.is-db'), null)
+    assert.equal(bare.querySelector('.is-dh'), null)
+  })
+
+  for (const light of [false, true]) {
+    test(`${light ? 'light' : 'full'}: the topics lead to the vision, with the reason; the keyboard on one stays when a check passes`, async () => {
+      const s = scene(light)
+      const r = await setup(s)
+      assert.equal(r.pane.snapshot().light, light)
+      const row = r.row(did(s))
+      const topic = (): FNode => row.querySelector('.is-svb')!
+      assert.equal(row.querySelector('.is-dv')!.textContent, `${light ? '' : 'Atende na visão'}2Leio a escalaa obra depende dela`)
+      const before = topic()
+      before.focus()
+      before.fire('focusin')
+      r.fake.emit(s.pass(check(s, 0)))
+      assert.equal(topic() === before, false, 'made again')
+      assert.ok(doc.activeElement === topic(), 'the keyboard is on the new one')
+      assert.equal(topic().tabIndex, 0)
+      topic().fire('click')
+      assert.ok(r.row('v2').classList.contains('hit'))
+      assert.ok(doc.activeElement === r.row('v2'))
+    })
+  }
+})
+
 describe('a delivery\'s file', () => {
   const gesture = { button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
   const delivered = (file?: string): Scene => {
     const scene = new Scene('a')
     scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
-    scene.act((d, s) => deliver(d, { text: 'O menu medido', how: 'abra o menu', ...(file ? { file } : {}) }, s))
+    scene.deliverables({ text: 'O menu medido' })
+    scene.deliver(scene.items.deliverables[0]!.id, file)
     return scene
   }
   const did = (s: Scene): string => s.items.deliverables[0]!.id
@@ -521,7 +609,7 @@ describe('the second column', () => {
     // Enough items for the full form even without the workflow and the attachments.
     const scene = new Scene('a\nb\nc\nd\ne\nf\ng')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
-    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }, { text: 'Orçamento', how: 'leia' }], s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida' }, { text: 'Orçamento' }], s))
     if (o.yours !== false) for (const t of ['um', 'dois']) scene.item({ add: { section: 'yours', text: t } })
     if (o.rules !== false) scene.act((d, s) => setRules(d, ['Toda planta tem escala', 'Medir duas vezes'], s, { said: 'Regras' }))
     if (o.files !== false) scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
@@ -825,7 +913,8 @@ describe('the room of the signs and the state word (issues.css)', () => {
     has(`.is-it[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 6px); }`)
     has(`.is-it.has-blk[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
     has('margin: 2px 0 10px 4px; padding: 4px 0 10px 12px;')
-    has('gap: 4px 6px; padding: 5px 0 10px 4px; }')
+    has('gap: 4px 6px; }')
+    has('.is-pane .is-secs .is-it[data-form="full"][data-st="delivered"] { --is-g: 4px; padding-left: 4px; }')
     has('.is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }')
   })
 
@@ -947,7 +1036,7 @@ describe('a folded group is one sentence (sections.ts)', () => {
     scene.act((d, s) => askQuestion(d, { question: 'Primeira?' }, s))
     scene.resolve(qid(scene, 0), 'sim')
     scene.act((d, s) => addDeliverables(d, [{ text: 'Paleta' }, { text: 'Menu' }], s))
-    scene.act((d, s) => deliver(d, { item: did(scene), how: 'abra' }, s))
+    scene.deliver(did(scene))
     scene.approve(did(scene))
     const r = await setup(scene, { opened: [] })
     const lines = (): FNode[] => (r.pane.element as unknown as FNode).querySelectorAll('.is-fl')

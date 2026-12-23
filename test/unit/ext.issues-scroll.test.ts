@@ -96,7 +96,7 @@ function long(): Long {
   scene.ask('Qual planta?')
   scene.ask('Quantos andares?')
   scene.ask('Tem garagem?')
-  for (let i = 1; i <= N; i++) scene.deliverables({ text: `Entrega ${i}`, how: `abra o app e confira o ponto ${i}` })
+  for (let i = 1; i <= N; i++) scene.deliverables({ text: `Entrega ${i}`, description: `a parte do app que cuida do ponto ${i}` })
   const ids = scene.items.deliverables.map((d) => d.id)
   for (const id of ids) scene.deliver(id)
   for (const t of ['um', 'dois', 'tres']) scene.item({ add: { section: 'yours', text: t } })
@@ -138,8 +138,8 @@ async function open(l: Long): Promise<ActsRig> {
   const r = await setupActs(l.scene)
   return r
 }
-const rewrite = (l: Long, id: string, text: string): IssueEvent => l.scene.item({ ids: [id], how: text })
-const LONG = 'um jeito de conferir reescrito pelo agente, bem mais comprido do que o de antes, que ocupa várias linhas da página e empurra o que vem depois. '.repeat(2)
+const rewrite = (l: Long, id: string, text: string): IssueEvent => l.scene.item({ ids: [id], description: text })
+const LONG = 'uma descrição reescrita pelo agente, bem mais comprida do que a de antes, que ocupa várias linhas da página e empurra o que vem depois. '.repeat(2)
 
 // ---- what is proven ---------------------------------------------------------------------------
 for (const order of ['event first', 'answer first'] as const) {

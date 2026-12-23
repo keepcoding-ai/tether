@@ -1,7 +1,7 @@
 // Documents and events for the issue screen's tests, made by the daemon's own rules (no copy of them): an act runs through
 // item-rules / plan-rules, and the event is built the way the daemon builds it (summary after the act, the changed items, the
 // removed ids), so what the screen applies is what the daemon really sends.
-import { applyItem, askQuestion, addDeliverables, approve, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyItem, askQuestion, addDeliverables, approve, deliver, passCheck, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import type { ActResult } from '../../extensions/issues/plan-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -73,7 +73,12 @@ export class Scene {
   ask(question: string): IssueEvent { return this.act((d, s) => askQuestion(d, { question }, s)) }
   resolve(item: string, answer?: string): IssueEvent { return this.act((d, s) => resolveQuestion(d, { item, ...(answer ? { answer } : {}) }, s), PERSON) }
   deliverables(...texts: { text: string; description?: string; passlist?: string[]; milestone?: string }[]): IssueEvent { return this.act((d, s) => addDeliverables(d, texts, s)) }
-  deliver(item: string): IssueEvent { return this.act((d, s) => deliver(passed(d, item, s), { item }, s)) }
+  /** The agent ran one check of a passlist and the piece held (or, `passed: false`, takes the mark off). */
+  pass(check: string, passed = true): IssueEvent { return this.act((d, s) => passCheck(d, { check, passed }, s)) }
+  /** The deliverable as the reading of an old file leaves it: delivered or approved, its checks without a mark. */
+  unmark(item: string): void { this.items = { ...this.items, deliverables: this.items.deliverables.map((d) => (d.id !== item ? d : { ...d, passlist: d.passlist.map(({ id, text }) => ({ id, text })) })) } }
+  /** `file`: the attachment to look at, as `deliver` takes it. */
+  deliver(item: string, file?: string): IssueEvent { return this.act((d, s) => deliver(passed(d, item, s), { item, ...(file ? { file } : {}) }, s)) }
   approve(...items: string[]): IssueEvent { return this.act((d, s) => approve(d, { items }, s, this.issue.to), PERSON) }
   returnIt(item: string, note: string): IssueEvent { return this.act((d, s) => returnDeliverable(d, { item, note }, s, this.issue.to), PERSON) }
 
