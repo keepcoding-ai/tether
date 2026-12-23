@@ -332,17 +332,18 @@ test('talking about an issue: the title and the items, a question closed by talk
     await verbAs(god, 'item', { issue: A, ids: [planned('Clicar no tipo escreve o prefixo'), planned('Sete tipos com ícone e nome')], state: 'done' })
     await verbAs(god, 'item', { issue: A, ids: [planned('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita' })
     await verbAs(god, 'item', { issue: A, ids: [p1], state: 'doing' })
-    for (const [text, milestone, how] of [
+    for (const [text, milestone, check] of [
       ['Estudo com as três propostas', 'Barra lateral com os tipos', 'Abra o estudo e compare as três.'],
       ['Barra lateral com os sete tipos', 'Barra lateral com os tipos', 'Ctrl+T numa guia larga. Clique em cada tipo: a lista muda e o prefixo aparece no campo.'],
       ['Paleta que abre qualquer coisa pelo prefixo', 'Paleta com prefixos', 'Digite > no campo.'],
       ['Três sugestões no alto, pelo que você mais abre', 'Sugestões pelo uso', 'Abra o + depois de usar um dia.'],
-    ] as const) await verbAs(god, 'item', { issue: A, add: { section: 'deliverables', text, how, milestone: planned(milestone) } })
+    ] as const) await verbAs(god, 'item', { issue: A, add: { section: 'deliverables', text, passlist: [check], milestone: planned(milestone) } })
     // Three questions already answered, then the two this test talks about.
     for (const question of ['Ícones do tether ou do Phosphor?', 'A paleta abre com Ctrl+K?', 'Mostrar os atalhos sempre?']) await verbAs(god, 'ask', { issue: A, question })
     a0 = await doc(A)
     for (const [i, answer] of ['os do tether', 'sim', 'só no tipo marcado'].entries()) await req('issues', 'resolve', { issue: A, item: a0.questions[i]!.id, answer })
     for (const [i, act] of (['approve', undefined] as const).entries()) {
+      for (const c of a0.deliverables[i]!.passlist) await verbAs(god, 'pass', { issue: A, check: c.id })
       await verbAs(god, 'deliver', { issue: A, item: a0.deliverables[i]!.id })
       if (act !== undefined) await req('issues', act, { issue: A, items: [a0.deliverables[i]!.id] })
     }
