@@ -16,6 +16,20 @@ const BASE = Date.parse('2026-12-12T10:00:00.000Z')
 /** A stamp `n` minutes after the scene's start. */
 export const stampOf = (n: number, by: { id: string; name: string } = ANA): Stamp => ({ by: by.id, byName: by.name, at: new Date(BASE + n * 60_000).toISOString() })
 
+/**
+ * The document with every check of `item` passed, as a delivery takes it. Written straight into it: a deliverable born with no
+ * passlist gets one check numbered apart from the document's counter, so the ids a test names stay the ones of its items.
+ */
+function passed(doc: ItemsDoc, item: string, s: Stamp): ItemsDoc {
+  const mark = { at: s.at, by: s.by, byName: s.byName }
+  return {
+    ...doc,
+    deliverables: doc.deliverables.map((d) => (d.id !== item ? d : {
+      ...d, passlist: (d.passlist.length > 0 ? d.passlist : [{ id: `c900${d.id.slice(1)}`, text: 'confira' }]).map((c) => ({ ...c, passed: mark })),
+    })),
+  }
+}
+
 /** The issue and its items as the daemon holds them, and the acts that move them. */
 export class Scene {
   issue: Issue
@@ -58,8 +72,8 @@ export class Scene {
   outline(text: string, under?: string): IssueEvent { return this.act((d, s) => applyOutline(d, { outline: text, ...(under ? { under } : {}) }, s)) }
   ask(question: string): IssueEvent { return this.act((d, s) => askQuestion(d, { question }, s)) }
   resolve(item: string, answer?: string): IssueEvent { return this.act((d, s) => resolveQuestion(d, { item, ...(answer ? { answer } : {}) }, s), PERSON) }
-  deliverables(...texts: { text: string; how?: string; milestone?: string }[]): IssueEvent { return this.act((d, s) => addDeliverables(d, texts, s)) }
-  deliver(item: string): IssueEvent { return this.act((d, s) => deliver(d, { item, how: 'confira' }, s)) }
+  deliverables(...texts: { text: string; description?: string; passlist?: string[]; milestone?: string }[]): IssueEvent { return this.act((d, s) => addDeliverables(d, texts, s)) }
+  deliver(item: string): IssueEvent { return this.act((d, s) => deliver(passed(d, item, s), { item }, s)) }
   approve(...items: string[]): IssueEvent { return this.act((d, s) => approve(d, { items }, s, this.issue.to), PERSON) }
   returnIt(item: string, note: string): IssueEvent { return this.act((d, s) => returnDeliverable(d, { item, note }, s, this.issue.to), PERSON) }
 

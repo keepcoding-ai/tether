@@ -191,6 +191,12 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   /** The same document through the real CLI, as an agent reads it. */
   const docCli = (who: string, issue: number | string): Promise<Json> => agent(who, 'read', { issue, all: true })
   const listOf = (args: Json): Promise<Json> => person('list', args)
+  /** The agent passes every check of a deliverable still to be passed, one `pass` each, through the real door. */
+  async function passAll(who: string, issue: number, item: string): Promise<void> {
+    const left = (await doc(who, issue)).deliverables.find((d: Json) => d.id === item).passlist.filter((c: Json) => !c.passed)
+    assert.ok(left.length > 0, `${item} has checks to pass`)
+    for (const c of left) assert.equal((await agent(who, 'pass', { issue, check: c.id })).acted, true, `pass ${c.id}`)
+  }
   /** After a restart both panes are relaunched at once. */
   async function relaunchPanes(): Promise<void> {
     await Promise.all(['alfa', 'beta'].map(async (n) => {
@@ -248,7 +254,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   })
 
   test('1. A opens an issue with a plan and a deliverable, adds plan lines, moves one to doing; the stage follows', async () => {
-    const created = await agent('alfa', 'create', { title: 'Primeira issue', description: 'Corpo da primeira.', plan: 'Marco um\n  Passo a\n  Passo b', deliverables: [{ text: 'Relatório', how: 'abra o relatório' }] })
+    const created = await agent('alfa', 'create', { title: 'Primeira issue', description: 'Corpo da primeira.', plan: 'Marco um\n  Passo a\n  Passo b', deliverables: [{ text: 'Relatório', passlist: ['abra o relatório'] }] })
     assert.equal(created.number, 1, 'the first issue is number 1')
     assert.equal(created.stage, 'planning', 'a new issue with only planned items is in planning')
     ids.i1 = created.issue
@@ -289,6 +295,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
 
   test('3. A delivers; the person returns it with a note; A reworks, delivers again; the person approves; A closes', async () => {
     const d1 = ids.d1 as string
+    await passAll('alfa', 1, d1)
     let r = await agent('alfa', 'deliver', { issue: 1, item: d1 })
     assert.equal(r.acted, true)
     let d = await doc('alfa', 1)
@@ -305,6 +312,8 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(redo.redo, d1, 'it points at the deliverable it redoes')
     assert.equal(d.summary.stage, 'doing')
 
+    // The return took the marks off: every check is passed again.
+    await passAll('alfa', 1, d1)
     r = await agent('alfa', 'deliver', { issue: 1, item: d1 })
     assert.equal(r.acted, true)
     d = await doc('alfa', 1)
@@ -323,7 +332,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   })
 
   test('4. an issue for agent B: B is told once and approves; it closes with no act of the person; A cannot approve its own', async () => {
-    const created = await agent('alfa', 'create', { title: 'Segunda issue', to: panes.beta!.slotId, deliverables: [{ text: 'Pacote', how: 'rode o pacote' }] })
+    const created = await agent('alfa', 'create', { title: 'Segunda issue', to: panes.beta!.slotId, deliverables: [{ text: 'Pacote', passlist: ['rode o pacote'] }] })
     assert.equal(created.number, 2)
     ids.i2 = created.issue
     let d = await doc('alfa', 2)
@@ -331,6 +340,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     const d2 = d.deliverables[0].id as string
     ids.d2 = d2
 
+    await passAll('alfa', 2, d2)
     await agent('alfa', 'deliver', { issue: 2, item: d2 })
     d = await doc('alfa', 2)
     assert.equal(d.summary.withYou, 0, 'a delivery for an agent does not wait for the person')

@@ -68,8 +68,8 @@ function full(): Scene {
   s.ask('Qual planta?')
   s.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
   s.deliverables({ text: 'Planta lida' }, { text: 'Corte feito' }, { text: 'Laudo' }, { text: 'Foto' })
-  s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 1), how: 'abra o arquivo' }, st))
-  s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 2), how: 'abra' }, st))
+  s.deliver(idOf(s, 'deliverables', 1))
+  s.deliver(idOf(s, 'deliverables', 2))
   s.act((d, st) => approve(d, { items: [idOf(s, 'deliverables', 2)] }, st, s.issue.to), PERSON)
   s.issue.tags = ['obra', 'urgente']
   s.issue.channel = 'c_1'
@@ -118,7 +118,7 @@ describe('the issue tab', () => {
     const moments: [string, (s: Scene) => void][] = [
       ['planning', () => {}],
       ['doing', (s) => { s.item({ ids: ['p2'], state: 'doing' }) }],
-      ['presenting', (s) => { s.act((d, st) => addDeliverables(d, [{ text: 'Laudo' }], st)); s.act((d, st) => deliver(d, { item: idOf(s, 'deliverables', 0), how: 'abra' }, st)) }],
+      ['presenting', (s) => { s.act((d, st) => addDeliverables(d, [{ text: 'Laudo' }], st)); s.deliver(idOf(s, 'deliverables', 0)) }],
       ['closed', (s) => { s.close() }],
       ['suspended', (s) => { s.issue = pauseIssue(s.issue, 'suspended', { reason: 'espera o contrato' }, stampOf(40)).issue }],
       ['hibernated', (s) => { s.issue = pauseIssue(s.issue, 'hibernated', { reason: 'só no mês que vem' }, stampOf(40)).issue }],

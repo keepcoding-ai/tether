@@ -12,6 +12,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import type { Channel } from '../../extensions/channels/rules.ts'
 import type { Workflows } from '../../extensions/issues/daemon/workflows.ts'
+import { addAndDeliver } from './issues-pass-rig.ts'
 
 const homes: string[] = []
 const stores: ReturnType<typeof openIssuesStore>[] = []
@@ -64,7 +65,7 @@ describe('the person\'s acts leave a line in the issue\'s channel', () => {
     const r = await rig()
     await r.born('Deploy')
     await ops.addPlan(r.ctx, ANA, { issue: 1, outline: 'Marco' })
-    for (const t of ['a tela', 'o relatório', 'a conta']) await ops.deliverItem(r.ctx, ANA, { issue: 1, text: t, how: 'veja', milestone: 'p1' })
+    for (const t of ['a tela', 'o relatório', 'a conta']) await addAndDeliver(r.ctx, ANA, 1, { text: t, milestone: 'p1' })
     const ids = (await ops.readDocument(r.ctx, 1)).deliverables.map((d) => d.id)
     await ops.approveItems(r.ctx, GUGA, { issue: 1, items: [ids[0]!] })
     await ops.approveItems(r.ctx, GUGA, { issue: 1, items: [ids[1]!, ids[2]!] })
@@ -76,8 +77,8 @@ describe('the person\'s acts leave a line in the issue\'s channel', () => {
     const r = await rig()
     await r.born('Deploy')
     await ops.addPlan(r.ctx, ANA, { issue: 1, outline: 'Marco' })
-    await ops.deliverItem(r.ctx, ANA, { issue: 1, text: 'a tela', how: 'veja', milestone: 'p1' })
-    await ops.deliverItem(r.ctx, ANA, { issue: 1, text: `longa ${'x'.repeat(300)}`, how: 'veja', milestone: 'p1' })
+    await addAndDeliver(r.ctx, ANA, 1, { text: 'a tela', milestone: 'p1' })
+    await addAndDeliver(r.ctx, ANA, 1, { text: `longa ${'x'.repeat(300)}`, milestone: 'p1' })
     const ids = (await ops.readDocument(r.ctx, 1)).deliverables.map((d) => d.id)
     await ops.returnItem(r.ctx, GUGA, { issue: 1, item: ids[0]!, note: 'falta o\nrodapé' })
     await ops.returnItem(r.ctx, GUGA, { issue: 1, item: ids[1]! })

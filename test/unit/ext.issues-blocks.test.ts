@@ -44,7 +44,7 @@ async function bench() {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-blocks-'))
   homes.push(home)
   const ctx = open(home)
-  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', how: 'abrir' }] })
+  const born = await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'Marco\n  um\n  dois', deliverables: [{ text: 'a tela', description: 'abrir' }] })
   const id = born.summary.id
   return { home, ctx, id, dir: join(home, 'issues', id) }
 }
@@ -289,7 +289,7 @@ function every(): Scene {
   const s = new Scene('Marco\n  Montar a prateleira\n  Pintar')
   s.ask('Qual cor?')
   s.item({ add: { section: 'yours', text: 'Comprar tinta' } }, PERSON)
-  s.deliverables({ text: 'A foto', how: 'abrir' })
+  s.deliverables({ text: 'A foto', description: 'abrir' })
   const by = { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana', updated: '2026-12-12T10:00:00.000Z' }
   s.items = { ...s.items, workflow: [{ id: 'r1', text: 'Medir duas vezes', ...by }, { id: 'r2', text: 'Cortar uma', ...by }], dev: [{ id: 'dev1', text: 'Cortou sem medir', why: 'pressa', ...by }] } as never
   return s

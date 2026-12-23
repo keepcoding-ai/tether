@@ -13,6 +13,7 @@ import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
+import { ready } from './issues-pass-rig.ts'
 import { IssueEvent, readArgs, type ArgsOf } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -38,16 +39,23 @@ async function bench() {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-delivery-file-'))
   homes.push(home)
   const ctx = ctxOf(home)
-  const id = (await ops.createIssue(ctx, ANA, { title: 'Deploy', deliverables: [{ text: 'Relatório', how: 'abra' }, { text: 'Planilha', how: 'abra' }] })).summary.id
+  const id = (await ops.createIssue(ctx, ANA, { title: 'Deploy', deliverables: [{ text: 'Relatório' }, { text: 'Planilha' }] })).summary.id
   const events: IssueEvent[] = []
   ctx.store.onChange((e) => events.push(IssueEvent.parse(e)))
   const put = (name: string) => ops.attachAny(ctx, ANA, { issue: id, name, content: Buffer.from('abc').toString('base64') })
-  const give = (a: Omit<ArgsOf<'deliver'>, 'issue'>) => ops.deliverItem(ctx, ANA, { issue: id, ...a })
+  const passed = (item: string) => ready(ctx, ANA, id, item)
+  const give = async (a: Omit<ArgsOf<'deliver'>, 'issue'>) => { await passed(a.item); return ops.deliverItem(ctx, ANA, { issue: id, ...a }) }
+  /** A new deliverable, passed and ready to deliver; gives back its id. */
+  const added = async (text: string): Promise<string> => {
+    const item = (await ops.changeItems(ctx, ANA, { issue: id, add: { section: 'deliverables', text } })).items[0]!.id
+    await passed(item)
+    return item
+  }
   const back = (item: string) => ops.returnItem(ctx, GUGA, { issue: id, item, note: 'refaça' })
   const rec = () => ctx.store.get(id)
   const one = async (item: string) => (await rec()).doc.deliverables.find((d) => d.id === item)!
   const delivery = async () => (await rec()).summary.delivery
-  return { home, ctx, id, events, put, give, back, rec, one, delivery }
+  return { home, ctx, id, events, put, passed, added, give, back, rec, one, delivery }
 }
 
 describe('the file of a delivery', () => {
@@ -65,19 +73,20 @@ describe('the file of a delivery', () => {
     assert.deepEqual(await b.delivery(), { id: 'd1', text: 'Relatório' })
   })
 
-  test('a new one, created and delivered in the same call, by the request and by the verb; "" is none', async () => {
+  test('a new one, added, passed and delivered, by the request and by the verb; "" is none', async () => {
     const b = await bench()
     await b.put('a.pdf')
     const request = new Map(ISSUE_REQUESTS).get('deliver')!
-    await request(b.ctx, ANA, { issue: b.id, text: 'Um', how: 'olhe', file: 'a.pdf' })
+    await request(b.ctx, ANA, { issue: b.id, item: await b.added('Um'), file: 'a.pdf' })
     const verb = ISSUE_VERBS.find((v) => v.name === 'deliver')!
-    await verb.run(b.ctx, ANA, readArgs('deliver', { issue: b.id, text: 'Dois', how: 'olhe', file: 'a.pdf' }) as never)
-    await b.give({ text: 'Três', how: 'olhe', file: '' })
+    await verb.run(b.ctx, ANA, readArgs('deliver', { issue: b.id, item: await b.added('Dois'), file: 'a.pdf' }) as never)
+    await b.give({ item: await b.added('Três'), file: '' })
     assert.deepEqual((await b.rec()).doc.deliverables.slice(2).map((d) => [d.text, d.state, d.file]), [['Um', 'delivered', 'a.pdf'], ['Dois', 'delivered', 'a.pdf'], ['Três', 'delivered', undefined]])
   })
 
   test('a name that is not there, or hostile, refuses the whole delivery', async () => {
     const b = await bench()
+    await b.passed('d1')
     const before = JSON.stringify((await b.rec()).doc)
     await assert.rejects(b.give({ item: 'd1', file: 'relatorio.pdf' }), code('no-attachment', /não há anexo com esse nome.*anexe antes com `attach`/))
     for (const file of ['../items.json', '..', 'C:\\x.pdf', '/etc/passwd', '.by.json', ' ', 'a\0.pdf']) await assert.rejects(b.give({ item: 'd1', file }), code('bad-name'), JSON.stringify(file))
@@ -96,7 +105,7 @@ describe('the file of a delivery', () => {
   test('detach takes the file off every delivery that points to it, in one act and one entry', async () => {
     const b = await bench()
     await b.put('a.pdf'); await b.put('b.pdf')
-    await b.give({ item: 'd1', file: 'a.pdf' }); await b.give({ item: 'd2', file: 'b.pdf' }); await b.give({ text: 'Três', how: 'olhe', file: 'a.pdf' })
+    await b.give({ item: 'd1', file: 'a.pdf' }); await b.give({ item: 'd2', file: 'b.pdf' }); await b.give({ item: await b.added('Três'), file: 'a.pdf' })
     const { rev } = (await b.rec()).doc
     b.events.length = 0
     const r = await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'a.pdf' })
