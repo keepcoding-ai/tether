@@ -11,7 +11,7 @@
 //
 // The versioned layout under <root> (the caller says which folder): versions/<v>/ side by side, current.json saying which one
 // opens, staging/ for what is not yet a version, staging/trash/ for what was set aside, health/<v>.json the app's proof that it
-// came up (health.ts), update.lock. current.json changes only by temp file + rename, and nothing here removes a version folder.
+// came up (health.ts), update.lock. current.json changes only by temp file + rename; old version folders are removed by cleanup.ts alone.
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomicPatient } from '../exec/atomic-write-async.ts'

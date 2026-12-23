@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ApplyError, holders, Updater, type UpdaterDeps } from '../../src/update/apply.ts'
+import { removeOldVersions } from '../../src/update/cleanup.ts'
 import { requestHandoff } from '../../src/update/handoff.ts'
 import { installedVersion } from '../../src/update/health.ts'
 import { readCurrent } from '../../src/update/layout.ts'
@@ -28,6 +29,7 @@ export interface UpdateApplyDeps {
   changed?(): void
   /** Tests. */
   confirmPollMs?: number
+  commandLines?: () => Promise<string[]>
   handoff?: UpdaterDeps['handoff']
   stage?: UpdaterDeps['stage']
 }
@@ -75,13 +77,28 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
   deps.ipc.handle('update:cancel', async event => fromWindow(event.sender) && ((await updater)?.cancel() ?? false))
   deps.ipc.handle('update:apply-state', async () => (await readUpdateState(updateStatePath(home)))?.apply)
 
-  /** The launcher confirms a version after the app proved itself: waits for it, once, and says so. */
+  /** Once this version is confirmed, the old ones go (cleanup.ts). False: an update holds the lock, ask again. */
+  const cleanUp = async (root: string, version: string): Promise<boolean> => {
+    try {
+      return await removeOldVersions({ root, running: [version], log, ...(deps.commandLines ? { commandLines: deps.commandLines } : {}) }) !== undefined
+    } catch (e) {
+      log(`atualizações: não consegui remover versões antigas: ${(e as Error).message}`)
+      return true
+    }
+  }
+
+  /** The launcher confirms a version after the app proved itself: waits for it, once, says so and cleans up. */
   const awaitConfirmation = async (): Promise<void> => {
     const at = await installedVersion(deps.execPath)
     if (!at) return
+    let said = false
     for (let left = 120; left > 0; left--) {
       const state = await readCurrent(at.root).catch(() => undefined)
-      if (state?.confirmed === at.version) { deps.changed?.(); return }
+      if (state?.confirmed === at.version) {
+        if (!said) deps.changed?.()
+        said = true
+        if (await cleanUp(at.root, at.version)) return
+      }
       await new Promise<void>(done => { setTimeout(done, deps.confirmPollMs ?? 1_000).unref() })
     }
   }

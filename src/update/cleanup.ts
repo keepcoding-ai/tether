@@ -1,0 +1,100 @@
+// Removes the version folders of a versioned install (layout.ts) that nothing needs any more, once the current version is
+// confirmed. Kept: current, previous, pending, the running one, one newer than current that did not fail (downloaded and
+// waiting to be applied) and one that a process runs from (tether-ptyd of an older version outlives updates). A folder first
+// leaves versions/ by a rename, which Windows refuses while it is held, so a version is never left half removed; what cannot
+// be removed stays for the next time. current.json is not touched: `bad` keeps marking a version whose folder is gone.
+import { execFile } from 'node:child_process'
+import { mkdir, readdir, rename } from 'node:fs/promises'
+import { join, sep } from 'node:path'
+import { errorCode } from '../exec/atomic-write-async.ts'
+import { readCurrent, trashDir, versionDir, versionsDir, type Current } from './layout.ts'
+import { compareVersions, isVersion } from './manifest.ts'
+import { acquireUpdateLock, diskFs, StageError } from './stage.ts'
+
+/** What marks, in staging/trash, a version folder to be deleted. */
+const REMOVED = 'removed-'
+
+/** The executable and command line of each running process; rejects when they cannot be listed. */
+export function processCommandLines(): Promise<string[]> {
+  const [exe, args] = process.platform === 'win32'
+    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { $_.ExecutablePath; $_.CommandLine }']]
+    : ['ps', ['-A', '-o', 'command=']]
+  return new Promise((resolve, reject) => {
+    execFile(exe as string, args as string[], { windowsHide: true, timeout: 30_000, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+      if (error) reject(error)
+      else resolve(stdout.split(/\r?\n/).filter(Boolean))
+    })
+  })
+}
+
+const norm = (s: string): string => process.platform === 'win32' ? s.replaceAll('/', '\\').toLowerCase() : s
+
+export interface CleanupOptions {
+  root: string
+  /** The versions running now, as far as the caller knows. */
+  running: readonly string[]
+  commandLines?: () => Promise<string[]>
+  log?: (message: string) => void
+}
+
+function needed(version: string, state: Current, running: readonly string[]): boolean {
+  if ([state.current, state.previous, state.pending, ...running].includes(version)) return true
+  return compareVersions(version, state.current) > 0 && !state.bad.includes(version)
+}
+
+async function names(folder: string): Promise<string[]> {
+  try { return await readdir(folder) } catch (e) {
+    if (errorCode(e) === 'ENOENT') return []
+    throw e
+  }
+}
+
+/** Takes the unneeded versions out of versions/; the caller holds the update lock. */
+async function setAside({ root, running, commandLines = processCommandLines, log = () => {} }: CleanupOptions): Promise<string[]> {
+  const state = await readCurrent(root)
+  if (!state || state.confirmed !== state.current) return []
+  const old = (await names(versionsDir(root))).filter(v => isVersion(v) && !needed(v, state, running))
+  if (old.length === 0) return []
+  let lines: string[]
+  try { lines = (await commandLines()).map(norm) } catch (e) {
+    log(`atualizações: não sei quais versões estão em uso, nenhuma foi removida: ${(e as Error).message}`)
+    return []
+  }
+  await mkdir(trashDir(root), { recursive: true })
+  const gone: string[] = []
+  for (const version of old) {
+    const folder = versionDir(root, version)
+    if (lines.some(line => line.includes(norm(folder + sep)))) {
+      log(`atualizações: a ${version} fica: há um processo rodando dela`)
+      continue
+    }
+    try {
+      await rename(folder, join(trashDir(root), `${REMOVED}${version}.${Date.now()}-${process.pid}`))
+      gone.push(version)
+    } catch (e) {
+      log(`atualizações: a ${version} fica para a próxima: ${(e as Error).message}`)
+    }
+  }
+  return gone
+}
+
+/** The versions removed from versions/; undefined when an update holds the lock (try again later). */
+export async function removeOldVersions(options: CleanupOptions): Promise<string[] | undefined> {
+  const { root, log = () => {} } = options
+  let release: () => Promise<void>
+  try { release = await acquireUpdateLock(root) } catch (e) {
+    if (e instanceof StageError && e.code === 'locked') return undefined
+    throw e
+  }
+  let gone: string[]
+  try { gone = await setAside(options) } finally { await release() }
+  // Outside the lock: deleting takes long, and nothing else looks at these. Also what an earlier try could not delete.
+  const { rm } = diskFs().promises // Electron's own fs takes app.asar for a folder
+  for (const name of (await names(trashDir(root))).filter(n => n.startsWith(REMOVED))) {
+    try { await rm(join(trashDir(root), name), { recursive: true, force: true, maxRetries: 3 }) } catch (e) {
+      log(`atualizações: não consegui apagar ${name}, fica para a próxima: ${(e as Error).message}`)
+    }
+  }
+  if (gone.length) log(`atualizações: versões antigas removidas: ${gone.join(', ')}`)
+  return gone
+}
