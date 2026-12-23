@@ -13,11 +13,11 @@ O tether guarda processos de fundo para você e para os outros agentes da máqui
 
 ## Propósito e prazo
 
-Todo processo que você sobe diz para que existe (`--purpose "…"` no start) e nasce com prazo: 4 h, mesmo rodando. Se precisa de mais, peça com motivo, até 24 h a partir de agora: `tether proc start <nome> --lease 8h --lease-reason "…" -- <comando…>`, ou depois `tether proc lease <nome> 8h --reason "…"`; pedir de novo prorroga, e cada prazo fica no histórico. Perto do fim o tether avisa você (nunca a pessoa); sem resposta, ele para o processo com o motivo "prazo vencido". Se o seu painel for fechado de vez, o tether para o que você subiu ("dono sumiu"). Pare o que não precisa mais assim que terminar.
+Todo processo que você sobe diz para que existe (`--purpose "…"` no start) e nasce com prazo: 4 h, mesmo rodando. Se precisa de mais, peça com motivo, até 24 h a partir de agora: `proc start <nome> --lease 8h --lease-reason "…" -- <comando…>`, ou depois `proc lease <nome> 8h --reason "…"`; pedir de novo prorroga, e cada prazo fica no histórico. Perto do fim o tether avisa você (nunca a pessoa); sem resposta, ele para o processo com o motivo "prazo vencido". Se o seu painel for fechado de vez, o tether para o que você subiu ("dono sumiu"). Pare o que não precisa mais assim que terminar.
 
 ## Fechar ou apagar
 
-Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e vai para a lixeira da pessoa (a "Lixeira" da prancheta Processos), que pode restaurar até expirar ou esvaziar na hora. Parado ou na lixeira, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some. Na prancheta, um parado há mais de 7 dias mostra quando expira ("expira em 12 dias"), e "Liberar" no grupo de um agente manda os parados dele para a lixeira.
+Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e da prancheta Processos, e vai para a reserva da pessoa. Parado ou na reserva, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some. Na prancheta, os parados ficam no rodapé "Fechados N · somem em N dias": ali a pessoa religa um, apaga um (✕) ou usa "Limpar", que apaga todos de vez.
 
 ## Como chamar o tether
 
@@ -35,7 +35,7 @@ Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` 
 | depender dele por um tempo | `proc use <nome> 30m "para quê"` (padrão 15m, até 60m; declarar de novo renova) |
 | terminou de depender | `proc release <nome>` |
 | parar ou reiniciar | `proc stop <nome> --reason "…"`, `proc restart <nome> --reason "…"` |
-| não precisa mais | `proc rm <nome>` (parado: sai do quadro para a lixeira da pessoa) |
+| não precisa mais | `proc rm <nome>` (parado: sai do quadro para a reserva da pessoa) |
 | entender uma falha | `proc history <nome>` e `proc logs <nome> [--tail N] [--since HH:MM]` |
 | detalhes | `proc info <nome>` |
 
@@ -69,7 +69,7 @@ Porta declarada que já ouve: o start é recusado dizendo quem ocupa. Escolha ou
 Adote só quando o processo já está rodando (subido por você ou por outra pessoa, fora do tether) e você quer que o tether passe a geri-lo. A receita completa é obrigatória: comando, pasta e variáveis, porque é com ela que o tether reinicia o processo.
 
 ```
-tether proc adopt <nome> --pid N --port 3000 --cwd <pasta> --env K=V -- <comando…>
+node "$TETHER_CLI" proc adopt <nome> --pid N --port 3000 --cwd <pasta> --env K=V -- <comando…>
 ```
 
 O processo segue rodando, intocado, até alguém pedir `proc restart`: aí o tether encerra aquele pid (nunca por nome, e só se ainda for o mesmo processo) e sobe o próprio com a receita, que daí em diante tem log e histórico como qualquer outro. `proc stop` encerra o adotado pelo pid; `proc rm` o tira do quadro sem tocar nele. Se ele morrer por fora, o tether marca "pede atenção" e não o sobe sozinho. O tether recusa o pid do tetherd, de um painel ou de algo que ele já gere.

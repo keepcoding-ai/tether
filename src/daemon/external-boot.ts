@@ -6,6 +6,7 @@ import { addToCatalog, extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import { PRODUCT_EXTENSIONS } from '../../app/shared/ext-product.ts'
 import { resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { externalEntries, NO_EXTERNAL, opensWithoutExternal, ownFaults, stuckReason } from '../../app/shared/external-ext.ts'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { createExternalErrors, type ExternalErrors } from '../../app/shared/external-errors.ts'
 import type { ReportedFailure } from '../../app/shared/external-faults.ts'
 import type { ExtensionEntry } from '../../extensions/types.ts'
@@ -134,6 +135,7 @@ export async function startExternals(o: TetherdExternalsOptions): Promise<Tether
       if (!running.length) return undefined
       return createExternalErrors({
         places: running.map((x) => ({ id: x.manifest.id, at: `${pathToFileURL(x.dir).href}/` })), log, now,
+        onError: (id, error, what) => captureThrown(what === 'unhandled rejection' ? 'rejection' : 'uncaught', `ext:${id}`, error),
         onFault: (id, error) => {
           const f = fault(running.find((x) => x.manifest.id === id)!, error)
           host.discard(f)

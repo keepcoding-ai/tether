@@ -1,5 +1,5 @@
 // The extensions' marks on a pane: emblems on its tab (TetherUi.panes.setEmblem / setEmblems), a thin line under its tab
-// (setTabLine), and a line in its status bar (setHeadItem). The first half of each is pure: who put which mark on which pane,
+// (setTabLine), and a line in its header (setHeadItem). The first half of each is pure: who put which mark on which pane,
 // stable order (by extension id), everything goes with its extension. The second half is the DOM: it fills the `.ext-emblems`
 // container of every tab header (pane-tab.ts), the line of the tab, and the `.ext-head` of every terminal panel's status bar
 // (panel.ts) from the boards. A tab header is one for every pane kind, and a pane that changes desk gets a new tab element, so
@@ -138,11 +138,15 @@ export function normalizeHeadItem(item: PaneHeadItem | undefined): PaneHeadItem 
     ...(hue === undefined ? {} : { hue }),
     text: item.text.trim(),
     tooltip: typeof item.tooltip === 'string' ? item.tooltip.trim() : '',
+    ...(item.pinned === true ? { pinned: true } : {}),
     ...(typeof item.onActivate === 'function' ? { onActivate: item.onActivate } : {}),
   }
 }
 
-/** The status-bar lines by pane id, then by extension id; one per extension per pane. Every change tells `changed` the pane. */
+/** A head item with the extension that put it. */
+export interface PlacedHeadItem { ext: string; item: PaneHeadItem }
+
+/** The header lines by pane id, then by extension id; one per extension per pane. Every change tells `changed` the pane. */
 export class HeadItemBoard {
   private readonly panes = new Map<string, Map<string, PaneHeadItem>>()
   private readonly changed: (paneId: string) => void
@@ -158,7 +162,7 @@ export class HeadItemBoard {
       mine!.delete(ext)
       if (mine!.size === 0) this.panes.delete(paneId)
     } else {
-      if (prev && prev.icon === next.icon && prev.hue === next.hue && prev.text === next.text && prev.tooltip === next.tooltip && prev.onActivate === next.onActivate) return false
+      if (prev && prev.icon === next.icon && prev.hue === next.hue && prev.text === next.text && prev.tooltip === next.tooltip && prev.pinned === next.pinned && prev.onActivate === next.onActivate) return false
       const bucket = mine ?? new Map<string, PaneHeadItem>()
       bucket.set(ext, next)
       this.panes.set(paneId, bucket)
@@ -168,9 +172,14 @@ export class HeadItemBoard {
   }
 
   /** The lines of a pane, in stable order (by extension id), with who put each. */
-  placed(paneId: string): ReadonlyArray<{ ext: string; item: PaneHeadItem }> {
+  placed(paneId: string): readonly PlacedHeadItem[] {
     const mine = this.panes.get(paneId)
     return mine ? byExt(mine).map(([ext, item]) => ({ ext, item })) : []
+  }
+
+  /** The ones of one of the two places: pinned (the tab strip's end) or not (the status bar). */
+  placedIn(paneId: string, pinned: boolean): readonly PlacedHeadItem[] {
+    return this.placed(paneId).filter(p => (p.item.pinned === true) === pinned)
   }
 
   of(paneId: string): readonly PaneHeadItem[] { return this.placed(paneId).map(p => p.item) }
@@ -240,29 +249,32 @@ function paintTab(tab: HTMLElement, emblems: readonly PlacedEmblem[], line: numb
   box.hidden = nodes.length === 0
 }
 
+/** One head item as an element, the same in its two places: a button with a ▾ when it answers a click, a span otherwise. */
+export function headItemNode({ ext, item }: PlacedHeadItem, icons: MakeIcon): HTMLElement {
+  const click = item.onActivate
+  const el = document.createElement(click ? 'button' : 'span')
+  if (el instanceof HTMLButtonElement) { el.type = 'button'; el.setAttribute('aria-haspopup', 'menu') }
+  el.className = item.hue === undefined ? 'ext-head-item' : 'ext-head-item hued'
+  el.dataset.ext = ext
+  if (item.hue !== undefined) el.style.setProperty('--head-hue', String(item.hue))
+  if (item.tooltip) el.title = item.tooltip
+  const glyph = item.icon ? icons(item.icon) : undefined
+  if (glyph) el.append(glyph)
+  const text = document.createElement('span'); text.className = 'tx'; text.textContent = item.text
+  el.append(text)
+  if (click) {
+    const caret = icons('caret-down')
+    if (caret) { caret.classList.add('caret'); el.append(caret) }
+    el.addEventListener('click', ev => { ev.stopPropagation(); try { click(el) } catch (err) { console.error('panes.setHeadItem onActivate', err) } })
+  }
+  return el
+}
+
 /** Fills the `.ext-head` container of one panel's status bar with the pane's lines; hidden when there are none. */
-function paintHead(panel: HTMLElement, items: ReadonlyArray<{ ext: string; item: PaneHeadItem }>, icons: MakeIcon): void {
+function paintHead(panel: HTMLElement, items: readonly PlacedHeadItem[], icons: MakeIcon): void {
   const box = panel.querySelector<HTMLElement>('.status-bar > .ext-head')
   if (!box) return
-  const nodes = items.map(({ ext, item }) => {
-    const click = item.onActivate
-    const el = document.createElement(click ? 'button' : 'span')
-    if (el instanceof HTMLButtonElement) { el.type = 'button'; el.setAttribute('aria-haspopup', 'menu') }
-    el.className = item.hue === undefined ? 'ext-head-item' : 'ext-head-item hued'
-    el.dataset.ext = ext
-    if (item.hue !== undefined) el.style.setProperty('--head-hue', String(item.hue))
-    if (item.tooltip) el.title = item.tooltip
-    const glyph = item.icon ? icons(item.icon) : undefined
-    if (glyph) el.append(glyph)
-    const text = document.createElement('span'); text.className = 'tx'; text.textContent = item.text
-    el.append(text)
-    if (click) {
-      const caret = icons('caret-down')
-      if (caret) { caret.classList.add('caret'); el.append(caret) }
-      el.addEventListener('click', ev => { ev.stopPropagation(); try { click(el) } catch (err) { console.error('panes.setHeadItem onActivate', err) } })
-    }
-    return el
-  })
+  const nodes = items.map(p => headItemNode(p, icons))
   box.replaceChildren(...nodes)
   box.hidden = nodes.length === 0
 }
@@ -338,7 +350,7 @@ export class HeadItemPainter {
   private readonly painter: Painter
 
   constructor(board: HeadItemBoard) {
-    this.painter = new Painter(PANEL, 'data-slot-id', () => board.size > 0, (panel, id, icons) => paintHead(panel, board.placed(id), icons))
+    this.painter = new Painter(PANEL, 'data-slot-id', () => board.size > 0, (panel, id, icons) => paintHead(panel, board.placedIn(id, false), icons))
   }
 
   repaint(paneId?: string): void { this.painter.repaint(paneId) }
