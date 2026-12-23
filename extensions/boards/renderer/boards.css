@@ -247,6 +247,10 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-l-y, .bd-l-o { overflow: hidden; }
 .bd-l-p { display: flex; align-items: center; }
 .bd-l-d { overflow: hidden; min-width: 0; }
+/* "rever até": only while a row has a deadline (.bd-dues), and only where it fits beside the others; the turn's tip says it always */
+.bd-l-v { display: none; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-l-v .late { color: var(--bd-amber-text); font-weight: 600; }
+.bd-list .bd-l-v .pre { display: none; }
 .bd-l-g { display: flex; gap: 4px; overflow: hidden; align-items: center; }
 .bd-l-w { text-align: right; font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .bd-gh { position: sticky; top: 0; z-index: 2; margin: 0; background: var(--bg); border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
@@ -260,6 +264,14 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lbody > .bd-kz { padding: 14px 16px; }
 .bd-lrows + .bd-more, .bd-pane .bd-ps .bd-more { margin: 2px 0; }
 @container bd (max-width: 1100px) { .bd-lh, .bd-lr { --lc: minmax(0, 1.2fr) 64px 76px minmax(0, 1fr) 140px 56px; } .bd-l-g, .bd-l-d { display: none; } .bd-lmt { display: none; } }
+@container bd (min-width: 1241px) {
+  .bd-dues .bd-lh, .bd-dues .bd-lr { --lc: minmax(0, 1fr) 92px 78px minmax(0, 1.2fr) 104px 124px 168px 110px 56px; }
+  .bd-dues .bd-l-v { display: block; }
+}
+@container bd (min-width: 901px) and (max-width: 1100px) {
+  .bd-dues .bd-lh, .bd-dues .bd-lr { --lc: minmax(0, 1fr) 64px 76px minmax(0, 1.2fr) 104px 140px 56px; }
+  .bd-dues .bd-l-v { display: block; }
+}
 @container bd (max-width: 720px) {
   .bd-lh { display: none; }
   .bd-lr { --lc: auto auto minmax(0, 1fr) auto; grid-template-areas: "t t t y" "m o p w"; min-height: 48px; padding: 7px 12px; gap: 3px 12px; }
@@ -267,6 +279,16 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
   .bd-l-y .bd-cn { display: none; }
   .bd-lr .bd-qa.float { top: auto; bottom: 4px; margin: 0; }
   .bd-lr.bd-asked .bd-qa.float { top: 4px; bottom: auto; }
+  /* what goes on is hidden here, not the steps impeded meanwhile */
+  .bd-l-y .bd-cn.sd { display: flex; }
+  .bd-l-y .bd-cn.sd > :not(.bd-mk) { display: none; }
+  /* an impeded issue takes a third line: the turn with its reason, then the deadline */
+  .bd-lr.bd-im { --lc: 122px auto minmax(0, 1fr) auto; grid-template-areas: "t t t w" "m y y y" "o p v v"; padding-block: 8px; gap: 4px 12px; }
+  .bd-lr.bd-im .bd-lmt { display: inline; }
+  .bd-lr.bd-im > .bd-l-y { justify-self: start; max-width: 100%; }
+  .bd-lr.bd-im > .bd-l-v { display: block; grid-area: v; justify-self: end; }
+  .bd-lr.bd-im > .bd-l-v .pre { display: inline; }
+  .bd-lr.bd-im > .bd-qa.float { top: 4px; bottom: auto; }
 }
 .bd-panel { overflow-y: auto; padding: 0 0 22px; }
 .bd-pns { display: flex; border-bottom: 1px solid var(--border); }
@@ -293,6 +315,11 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pr-x svg.ph { width: 13px; height: 13px; }
 .bd-pr-x span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-pr-x .bd-pl { margin-left: auto; overflow: visible; }
+/* an impeded one: the turn and its reason, the deadline and the plan at the end; the reason is what gives way */
+.bd-pr-x .bd-tu { flex: 0 1 auto; }
+.bd-pr-x .bd-tu .tu { flex: none; overflow: visible; }
+.bd-pr-x .bd-l-v { display: inline; flex: none; margin-left: auto; }
+.bd-pr-x .bd-l-v ~ .bd-pl, .bd-pr-x .bd-mk ~ .bd-pl { margin-left: 4px; }
 .bd-po { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0 8px; font-size: 12.5px; }
 .bd-po .bd-dim { margin-left: auto; flex: none; white-space: nowrap; font-size: 12px; }
 @container bd (max-width: 640px) { .bd-pgs { grid-template-columns: minmax(0, 1fr); } .bd-pgs > div + div { border-left: 0; } }

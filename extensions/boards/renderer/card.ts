@@ -85,7 +85,7 @@ export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get'
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, turn, side: sideView(s, plan.blocked), plan, peeks, compact,
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, turn, side: doing?.kind === 'doing' ? sideView(s, plan.blocked) : undefined, plan, peeks, compact,
     ...whoOf(s.owner, s.ownerName || 'sem dono', links),
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }

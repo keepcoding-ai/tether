@@ -70,7 +70,7 @@ export function buildDue(v: TurnView | undefined): HTMLElement {
 export interface SideView { text: string; tip: string }
 /** "1 impedido": steps impeded while another goes on. `n`: what the plan's number counts, else the leaves. */
 export function sideView(s: Summary, n: number): SideView | undefined {
-  if (s.stage === 'impeded' || s.stage === 'closed' || s.now === undefined || s.counts.blocked === 0) return undefined
+  if (s.stage === 'impeded' || s.stage === 'closed' || s.counts.blocked === 0) return undefined
   const text = planStateCount('blocked', n || s.counts.blocked)
   return { text, tip: s.hold ? `${s.hold.text}: ${s.hold.reason}` : text }
 }

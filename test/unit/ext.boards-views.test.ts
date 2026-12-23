@@ -7,7 +7,7 @@ import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { OPEN_STAGES, STAGES, fold, type Stage } from '../../extensions/boards/filter-rules.ts'
 import {
-  STALE_DAYS, groupsOf, isStale, listOf, nextSort, panelOf, sortItems, tidyOf, whyStill, foldKey, type SortKey,
+  STALE_DAYS, groupsOf, isStale, listOf, nextReview, nextSort, panelOf, sortItems, tidyOf, whyStill, foldKey, type SortKey,
 } from '../../extensions/boards/view-rules.ts'
 
 interface Row {
@@ -65,28 +65,35 @@ describe('the panel against the approved page', () => {
     const p = panelOf(cut('mesa'), ['planning', 'doing', 'presenting'], NOW)
     assert.equal(p.by.closed.length, 0)
     assert.equal(listOf(p, 'doing').length, p.by.doing.length)
-    assert.ok(p.go.every((s) => s.stage === 'doing' && s.counts.blocked === 0))
+    assert.equal(p.go.length, cut('mesa').filter((s) => s.stage === 'doing' && !s.rest).length, 'with a step impeded or not')
   })
 
-  test('"Parou" says why: blocked, suspended, or the days and the moment', () => {
+  test('"Parou" says why: suspended, or the days and the moment', () => {
     const p = panelOf(all, STAGES, NOW)
     for (const s of p.still) {
       const w = whyStill(s, NOW)
       if (s.rest === 'suspended') assert.equal(w.kind, 'suspended')
-      else if (s.counts.blocked > 0) assert.equal(w.kind, 'blocked')
       else assert.ok(w.kind === 'stale' && w.days >= STALE_DAYS)
     }
-    assert.equal(p.still.length, new Set([...p.stop, ...p.blk, ...p.sus]).size)
+    assert.equal(p.still.length, new Set([...p.stop, ...p.sus]).size)
   })
 
-  test('an impeded issue is in "Parou" with whom it waits for, and in its own number; the number of blocked steps keeps counting steps', () => {
-    const base = { ...all.find((s) => s.stage === 'doing' && !s.rest)!, stage: 'impeded' as const, owner: 's9', ownerName: 'Nilo', questions: 0, withYou: 0, counts: { planned: 1, doing: 0, blocked: 0, done: 1, parked: 0 }, updated: new Date(NOW).toISOString() }
-    const p = panelOf([base], STAGES, NOW)
-    assert.deepEqual([p.by.impeded.length, p.still.length, p.blk.length, p.stop.length, p.go.length], [1, 1, 0, 0, 0])
-    const w = whyStill(base, NOW)
-    assert.deepEqual(w.kind === 'impeded' && [w.by.words, w.by.reason], ['espera Nilo', 'Sem motivo'])
-    assert.equal(whyStill({ ...base, rest: 'suspended' }, NOW).kind, 'suspended')
+  test('an impeded issue is in one section only: "Impedidas", "Espera por você" when it waits for the person, "Parou" when it rests', () => {
+    const base = { ...all.find((s) => s.stage === 'doing' && !s.rest)!, stage: 'impeded' as const, owner: 's9', ownerName: 'Nilo', questions: 0, withYou: 0, delivered: 0, counts: { planned: 1, doing: 0, blocked: 1, done: 1, parked: 0 }, updated: new Date(NOW).toISOString() }
+    const at = (s: Summary): number[] => { const p = panelOf([s], STAGES, NOW); return [p.by.impeded, p.me, p.imp, p.still, p.go].map((x) => x.length) }
+    assert.deepEqual(at(base), [1, 0, 1, 0, 0])
+    assert.deepEqual(at({ ...base, questions: 1, withYou: 1 }), [1, 1, 0, 0, 0])
+    assert.deepEqual(at({ ...base, updated: new Date(2026, 11, 1).toISOString() }), [1, 0, 1, 0, 0], 'still for days: it is impeded all the same')
+    assert.deepEqual(at({ ...base, rest: 'suspended' }), [1, 0, 0, 1, 0])
+    assert.equal(panelOf([base], STAGES, NOW).blk.length, 1, 'the number of issues with a blocked step counts it')
     assert.deepEqual(sortItems([{ ...base, id: 'i_c', stage: 'doing' }, { ...base, id: 'i_b' }, { ...base, id: 'i_a', stage: 'planning' }], { sort: 'moment', desc: false }).map((s) => s.stage), ['planning', 'impeded', 'doing'])
+  })
+
+  test('the next deadline: the nearest still to come, of impeded issues only', () => {
+    const base = { ...all[0]!, stage: 'impeded' as const }
+    const due = (ms: number, stage: Stage = 'impeded'): Summary => ({ ...base, stage, hold: { item: 'p1', text: 'a', reason: 'r', turn: 'owner', review: new Date(NOW + ms).toISOString() } })
+    assert.equal(nextReview([due(9000), due(5000), due(0), due(-1), due(1000, 'doing'), base], NOW), NOW + 5000)
+    assert.equal(nextReview([due(0), base], NOW), undefined)
   })
 
   test('who drives: the awake issues per owner, with the count per open stage', () => {
