@@ -7,6 +7,7 @@ import { soulAdapter } from '../../src/agents/soul.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { probeSoul } from '../../src/doctor.ts'
+import { registerSoulChat } from './serve/chat-service.ts'
 export { manifest } from './manifest.ts'
 
 const RESUME_REASON = 'o tether escolhe a sessão que o slot retoma'
@@ -71,5 +72,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
   return [
     api.agents.register(soulAgent),
     api.doctor.register(async () => probeSoul()),
+    // The Soul chat tabs of the app ("soul em chat"): nothing runs until the first one opens.
+    ...registerSoulChat(api).disposables,
   ]
 }

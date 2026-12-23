@@ -1,6 +1,7 @@
 // A stand-in for `soul serve`: the same banner, hosts.json, channel and HTTP routes, and its rule that matters most here: ONE
 // watcher per session, the last connection that attached or opened. The fake hands talks to it over /fake/hands. What it was
-// asked goes to <agent>/fake/calls.jsonl. Files in <agent>/fake/ change its behaviour: `no-start` (dies at the start).
+// asked goes to <agent>/fake/calls.jsonl. Files in <agent>/fake/ change its behaviour: `no-start` (dies at the start), `keep-turn` (an answered permission does not end the turn).
+// The stored messages of a session are the lines of <agent>/fake/history-<id>.jsonl, oldest first, two per page.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -61,6 +62,7 @@ function verb(send: Send, method: string, p: Record<string, any>): unknown {
     }
     case 'session/respondPermission':
       if (p.callId !== 'c1') throw new Refusal(4090, 'no such permission')
+      if (existsSync(join(notes, 'keep-turn'))) return {}
       publish(p.sessionId, { type: 'turn_end', outcome: p.decision.behavior })
       s.running = false
       return {}
@@ -69,7 +71,26 @@ function verb(send: Send, method: string, p: Record<string, any>): unknown {
   }
 }
 
-const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+const PAGE = 2
+/** The stored side (`/agentic/sessions`). */
+function stored(method: string, p: Record<string, any>): unknown {
+  if (method === 'session/list') return { items: [...sessions.keys()].filter((id) => existsSync(join(notes, `disk-${id}`))).map((id) => ({ id, title: null, firstPrompt: `first of ${id}`, updatedAt: '2026-12-22T10:00:00.000Z', running: false, lastChoice: { model: 'coding', effort: 'high', mode: 'plan' } })), nextCursor: null }
+  if (method !== 'session/messages') throw new Refusal(-32601, `unknown method: ${method}`)
+  if (!existsSync(join(notes, `disk-${p.id}`))) throw new Refusal(4040, 'session not found')
+  const file = join(notes, `history-${p.id}.jsonl`)
+  const all = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  const end = p.cursor === undefined ? all.length : Number(p.cursor)
+  const from = Math.max(0, end - PAGE)
+  return { items: all.slice(from, end), nextCursor: from > 0 ? String(from) : null }
+}
+
+async function bodyOf(req: IncomingMessage): Promise<any> {
+  let text = ''
+  for await (const b of req) text += b
+  return JSON.parse(text)
+}
+
+const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   const url = new URL(req.url!, 'http://localhost')
   const json = (status: number, body: unknown): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
   if (req.headers.authorization !== `Bearer ${key}`) return json(401, {})
@@ -91,6 +112,15 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     sessions.set(id, s)
     s.watcher = undefined
     return json(200, { id })
+  }
+  if (url.pathname === '/api/v1/agentic/sessions' && req.method === 'POST') {
+    const f = await bodyOf(req)
+    note({ what: 'stored', method: f.method, params: f.params })
+    try { return json(200, { jsonrpc: '2.0', id: f.id, result: stored(f.method, f.params) }) } catch (e) { return json(200, { jsonrpc: '2.0', id: f.id, error: { code: (e as Refusal).code, message: (e as Error).message } }) }
+  }
+  if (url.pathname === '/fake/publish' && req.method === 'POST') { // several events, one after the other
+    for (const event of await bodyOf(req)) publish(url.searchParams.get('id')!, event)
+    return json(200, {})
   }
   if (url.pathname === '/fake/publish') { publish(url.searchParams.get('id')!, { type: url.searchParams.get('type') }); return json(200, {}) }
   if (url.pathname === '/fake/drop-sockets') { for (const s of sockets) s.destroy(); return json(200, {}) }

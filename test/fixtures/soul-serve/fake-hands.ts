@@ -15,7 +15,7 @@ async function open(): Promise<void> {
   const r = await fetch(`${origin}/fake/hands?resume=${id}`, { headers: { Authorization: `Bearer ${key}` } })
   if (!r.ok) { process.stderr.write('No conversation found\n'); process.exit(1) }
   id = ((await r.json()) as { id: string }).id
-  process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: id, tools: ['HandsRead'] }) + '\n')
+  process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: id, model: 'general', permissionMode: 'default', tools: ['HandsRead'] }) + '\n')
 }
 await open()
 watch('.', (_e, name) => { if (name === 'init-again') void open() })
