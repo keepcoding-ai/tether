@@ -657,6 +657,64 @@ describe('a file busy under the rename', () => {
   })
 })
 
+describe('what the clock of the impediments follows', () => {
+  const hold = { reason: 'falta', plan: 'espero', wait: { resource: 'internet' as const }, review: '2h' }
+  const files = (calls: readonly string[]): string[] => calls.filter((c) => /^\w*[rR]ead\w*Text (items\.json|ISSUE\.md)$/.test(c))
+
+  test('is kept beside the summary, in the index and never in what leaves the store, and a restart reads no issue for it', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'A', { plan: 'um' })
+    await create(a.s, 'nada a seguir', { plan: 'um' })
+    assert.deepEqual(a.s.watches(), [])
+    const r = await a.s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state: 'blocked', hold }, stamp))
+    const { wait, review, every, at } = r.doc.plan[0]!.hold!
+    const kept = [{ id, holds: [{ id: 'p1', wait, review, every, at, since: at }] }]
+    const followed = (s: IssuesStore) => s.watches().map(({ summary, watch }) => ({ id: summary.id, ...watch }))
+    assert.deepEqual(followed(a.s), kept)
+    assert.ok(!('watch' in r.summary) && !('watch' in a.events.at(-1)!.summary!))
+    await a.s.dispose()
+    const b = open(home, { hour: 9, seed: 50 })
+    await b.s.ready
+    assert.deepEqual([followed(b.s), files(b.calls)], [kept, []])
+    assert.ok((await b.s.list()).issues.every((s) => !('watch' in s)))
+  })
+
+  test('an open issue of an index without it is read again, once; a closed one is not', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'aberta', { plan: 'um' })
+    const { issue: { id: over } } = await create(a.s, 'fechada')
+    await a.s.actOnIssue(over, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.dispose()
+    const path = join(home, 'issues', 'index.json')
+    const file = JSON.parse(await fsIo.readText(path)) as { issues: { watch?: unknown }[] }
+    for (const e of file.issues) delete e.watch
+    await fsIo.writeTextAtomic(path, JSON.stringify(file))
+    const b = open(home, { hour: 9, seed: 50 })
+    await b.s.dispose()
+    assert.deepEqual(files(b.calls).length, 2, `${id}: its two files, and none of ${over}`)
+    const c = open(home, { hour: 10, seed: 60 })
+    await c.s.ready
+    assert.deepEqual(files(c.calls), [])
+  })
+
+  test('when an issue closed is known from memory, also after a restart, and goes when it reopens', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s)
+    assert.equal(a.s.closedAt(id), undefined)
+    const { issue } = await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    assert.equal(a.s.closedAt(id), issue.closedAt)
+    await a.s.dispose()
+    const b = open(home, { hour: 9 })
+    await b.s.ready
+    assert.equal(b.s.closedAt(id), issue.closedAt)
+    await b.s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
+    assert.equal(b.s.closedAt(id), undefined)
+  })
+})
+
 describe('closed issues out of memory', () => {
   const closeIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
   const reopenIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))

@@ -4,7 +4,7 @@
 // An act opens a draft of the document, changes it and commits: any refusal on the way throws and the given document is as it
 // was. Every act costs one pass over the plan, however many items it names.
 import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, touched, USER, wantLine, type Act, type Stamp } from './rules.ts'
-import { holdOf, holdWords, type HoldNames } from './hold-view.ts'
+import { bareSteps, holdOf, holdWords, type HoldNames } from './hold-view.ts'
 import { derivePlan, PLAN_STATE_NAME, type PlanNode, type PlanView } from './plan-walk.ts'
 import { LISTS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type List } from './schema.ts'
 
@@ -72,12 +72,17 @@ export function setList<S extends List>(d: Draft, section: S, list: ItemsDoc[S])
   list.forEach((item, i) => d.at.set(item.id, i))
 }
 
-export function commit(d: Draft): ActResult {
-  if (d.touched.size === 0 && d.removed.length === 0) return { doc: d.before, changed: [], removed: [], entries: [] }
+/** `call`: the tether only wrote that it called the owner. That is no work on the issue: its last change, and who made it, stay as they were. */
+export function commit(d: Draft, call = false): ActResult {
+  if (!call && d.touched.size === 0 && d.removed.length === 0) return { doc: d.before, changed: [], removed: [], entries: [] }
   d.doc.rev++
-  d.doc.updated = d.stamp.at
-  d.doc.updatedBy = d.stamp.by
-  d.doc.updatedByName = d.stamp.byName
+  if (!call) {
+    d.doc.updated = d.stamp.at
+    d.doc.updatedBy = d.stamp.by
+    d.doc.updatedByName = d.stamp.byName
+    // Somebody worked on the items: the calls for a stopped issue start over, unless what they were for is still there.
+    if (d.doc.stopped && !(bareSteps(d.view).length > 0 && bareSteps(derivePlan(d.doc.plan)).length > 0)) delete d.doc.stopped
+  }
   const changed: ChangedItem[] = []
   for (const s of LISTS) {
     if (s === 'plan') {

@@ -157,6 +157,8 @@ export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
+  /** The tether called the owner to review an impediment (hold-watch.ts). */
+  | 'call'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })

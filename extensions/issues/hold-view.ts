@@ -16,6 +16,9 @@ export function holdOf(item: Pick<PlanItem, 'state' | 'why' | 'hold'>): { reason
   return item.hold ? { reason: item.hold.reason, hold: item.hold } : { reason: item.why ?? NO_REASON }
 }
 
+/** The blocked leaves with no impediment on the record (files older than the impediments): nothing on them says when to look again. */
+export const bareSteps = (view: PlanView): PlanItem[] => view.nodes.filter((n) => n.kids === 0 && n.state === 'blocked' && n.item.hold === undefined).map((n) => n.item)
+
 /** How the words name what an impediment points to: the number of an issue, the text of a question. */
 export interface HoldNames { issue(id: string): number | undefined; question(id: string): string | undefined }
 
