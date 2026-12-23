@@ -60,6 +60,8 @@ const OVERFLOW_KIND = '(other)'
 
 export class Perf {
   readonly intervalMs: number
+  /** Told every incident kept (not the rate-limited ones): the app's main process persists them. */
+  onIncident: ((i: PerfIncident) => void) | undefined
   private readonly cap: number
   private readonly sT: Float64Array
   private readonly sMax: Float64Array
@@ -183,8 +185,10 @@ export class Perf {
       return
     }
     last.set(k, t)
-    this.incidents[this.iCount % this.incCap] = data === undefined ? { t, kind } : { t, kind, data }
+    const inc: PerfIncident = data === undefined ? { t, kind } : { t, kind, data }
+    this.incidents[this.iCount % this.incCap] = inc
     this.iCount++
+    try { this.onIncident?.(inc) } catch { /* the sink must not break the ruler */ }
   }
 
   /** Runs `fn` and charges its synchronous time to `label`; above `slowMs` it raises `slow` ({label, ms}). A returned promise is not awaited. */

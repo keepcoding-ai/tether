@@ -1,12 +1,14 @@
 // History of the last hours for the "Desempenho" screen (`perf:history`), pure rules: the lines the rulers persist in
-// <home>/perf (tetherd.jsonl, app.jsonl, ptyd.jsonl) become a memory series per owner, resampled to a bounded number of
+// <home>/perf (tetherd.jsonl, app.jsonl, ptyd.jsonl, app-stalls.jsonl) become a memory series per owner, resampled to a bounded number of
 // points, and the list of stalls with their culprit. The disk side lives in app/main/perf-history.ts.
-// Only daemon incidents are persisted: those of the main and renderer processes live in memory (`perf:get`).
+// The daemon's incidents travel in its own lines; those of the main process and of the window are in app-stalls.jsonl.
 
 export const HISTORY_DEFAULT_HOURS = 6
 export const HISTORY_MAX_HOURS = 24
 export const HISTORY_MAX_POINTS = 180
 export const HISTORY_MAX_STALLS = 200
+/** Panes that have a memory series: the biggest of the window. */
+export const HISTORY_MAX_SLOTS = 20
 /** The rulers write once a minute: a narrower point would only leave holes. */
 const MIN_BUCKET_MS = 60_000
 
@@ -16,27 +18,35 @@ export type HistoryOwner = (typeof HISTORY_OWNERS)[number]
 export type HistoryMemory = Partial<Record<HistoryOwner, number>>
 
 /** 'lag': the loop was late; 'slow': a timed section; 'slow-io': a disk operation off the loop; 'key-echo': a slow key; 'debug-block': a requested block. */
-export type StallKind = 'loop-lag' | 'slow' | 'slow-io' | 'key-echo' | 'debug-block'
+/** The window's own: a long frame or task, a late timer, a frame never served, an unanswered heartbeat, a lost WebGL context. */
+export type WindowStallKind = 'long-frame' | 'long-task' | 'timer-lag' | 'raf-stalled' | 'heartbeat-stall' | 'webgl-lost'
+export type StallKind = 'loop-lag' | 'slow' | 'slow-io' | 'key-echo' | 'debug-block' | WindowStallKind
+export type StallWhere = 'main' | 'window' | 'tetherd'
 
 export interface HistoryStall {
   at: number
   kind: StallKind
   durationMs: number
-  /** Process that recorded it (only the daemon's incidents reach the disk). */
-  where: 'tetherd'
-  /** Label, section or disk operation carried by the incident; null when it carries none (or, in 'loop-lag', one too short to explain it). */
+  /** Process that had the stall. */
+  where: StallWhere
+  /** Label, section, disk operation or detail carried by the incident; null when it carries none (or, in 'loop-lag', one too short to explain it). */
   culprit: string | null
   /** 'slow' of an async step: the time includes waiting, the loop was not necessarily blocked. */
   wall?: boolean
   /** 'loop-lag': CPU the daemon used in that second and the whole machine's load (low cpu with a high load = starvation). */
   cpuMs?: number
   machinePct?: number
-  /** 'key-echo': the pane whose key was slow. */
+  /** 'key-echo' and 'webgl-lost': the pane. */
   slotId?: string
 }
 
 /** One point of the series: the start of its bucket and the peak MB of each owner that had data in it. */
-export interface HistoryPoint { t: number; mb: HistoryMemory }
+export interface HistoryPoint {
+  t: number
+  mb: HistoryMemory
+  /** Peak MB of each pane in the bucket, only the HISTORY_MAX_SLOTS biggest of the window. */
+  slots?: Record<string, number>
+}
 
 export interface PerfHistory {
   from: number
@@ -51,9 +61,9 @@ export interface PerfHistory {
 }
 
 /** What is kept of one persisted line. */
-export interface HistoryRecord { t: number; mb: HistoryMemory; stalls?: HistoryStall[] }
+export interface HistoryRecord { t: number; mb: HistoryMemory; slots?: Record<string, number>; stalls?: HistoryStall[] }
 
-export type HistorySource = 'app' | 'tetherd' | 'ptyd'
+export type HistorySource = 'app' | 'tetherd' | 'ptyd' | 'stalls'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : undefined)
@@ -74,12 +84,12 @@ function appMemory(procs: unknown[]): HistoryMemory {
   return mb
 }
 
-function stallOf(raw: unknown): HistoryStall | undefined {
+function stallOf(raw: unknown, where: 'main' | 'tetherd'): HistoryStall | undefined {
   const i = obj(raw)
   const at = num(i?.t)
   if (!i || at === undefined) return undefined
   const d = obj(i.data) ?? {}
-  const base = { at, where: 'tetherd' as const }
+  const base = { at, where }
   switch (i.kind) {
     case 'loop-lag': {
       const durationMs = num(d.maxMs)
@@ -107,6 +117,7 @@ function stallOf(raw: unknown): HistoryStall | undefined {
       const durationMs = num(d.ms)
       return durationMs === undefined ? undefined : { ...base, kind: 'debug-block', durationMs, culprit: 'debug-block' }
     }
+    case 'key-echo-app': // the app's own probe (main process)
     case 'key-echo': {
       const stamps = Array.isArray(d.t) ? d.t : []
       const first = num(stamps[0])
@@ -120,6 +131,28 @@ function stallOf(raw: unknown): HistoryStall | undefined {
   }
 }
 
+const WINDOW_KINDS: readonly string[] = ['long-frame', 'long-task', 'timer-lag', 'raf-stalled', 'heartbeat-stall', 'webgl-lost'] satisfies WindowStallKind[]
+
+/** A window incident ({at, kind, ms, detail}); one without duration is not a stall. */
+function windowStallOf(raw: unknown): HistoryStall | undefined {
+  const i = obj(raw)
+  const at = num(i?.at)
+  const durationMs = num(i?.ms)
+  const kind = str(i?.kind)
+  if (!i || at === undefined || durationMs === undefined || durationMs <= 0 || !kind || !WINDOW_KINDS.includes(kind)) return undefined
+  const detail = str(i.detail) ?? null
+  const s: HistoryStall = { at, kind: kind as WindowStallKind, durationMs, where: 'window', culprit: detail }
+  if (kind === 'webgl-lost' && detail) s.slotId = detail
+  return s
+}
+
+const found = (list: Array<HistoryStall | undefined>): HistoryStall[] => list.filter((s): s is HistoryStall => s !== undefined)
+
+function slotMemory(raw: unknown): Record<string, number> | undefined {
+  const entries = Object.entries(obj(raw) ?? {}).filter((e): e is [string, number] => num(e[1]) !== undefined)
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 /** One line of a ruler file; undefined when it is corrupt or of an unknown shape. */
 export function parseHistoryLine(source: HistorySource, line: string): HistoryRecord | undefined {
   let o: Obj | undefined
@@ -127,10 +160,20 @@ export function parseHistoryLine(source: HistorySource, line: string): HistoryRe
   const t = num(o?.t)
   if (!o || t === undefined) return undefined
   if (source === 'app') return Array.isArray(o.procs) ? { t, mb: appMemory(o.procs) } : undefined
+  if (source === 'stalls') {
+    const stalls = found([
+      ...(Array.isArray(o.main) ? o.main.map((i) => stallOf(i, 'main')) : []),
+      ...(Array.isArray(o.window) ? o.window.map(windowStallOf) : []),
+    ])
+    return { t, mb: {}, ...(stalls.length ? { stalls } : {}) }
+  }
   const rss = num(obj(o.mem)?.rss)
   const record: HistoryRecord = { t, mb: rss === undefined ? {} : { [source]: rss } }
-  if (source === 'tetherd' && Array.isArray(o.incidents)) {
-    const stalls = o.incidents.map(stallOf).filter((s): s is HistoryStall => s !== undefined)
+  if (source !== 'tetherd') return record
+  const slots = slotMemory(o.slotMem)
+  if (slots) record.slots = slots
+  if (Array.isArray(o.incidents)) {
+    const stalls = found(o.incidents.map((i) => stallOf(i, 'tetherd')))
     if (stalls.length) record.stalls = stalls
   }
   return record
@@ -148,6 +191,8 @@ export function buildPerfHistory(records: Iterable<HistoryRecord>, now: number, 
   const bucketMs = Math.max(MIN_BUCKET_MS, Math.ceil((now - from) / HISTORY_MAX_POINTS))
   const count = Math.ceil((now - from) / bucketMs)
   const buckets = new Map<number, HistoryMemory>()
+  const slotBuckets = new Map<number, Map<string, number>>()
+  const slotPeaks = new Map<string, number>()
   const stalls: HistoryStall[] = []
   for (const r of records) {
     // A line carries the incidents of the minute before it, so they are filtered by their own time.
@@ -161,8 +206,21 @@ export function buildPerfHistory(records: Iterable<HistoryRecord>, now: number, 
       if (!mb) buckets.set(k, mb = {})
       mb[owner] = Math.max(mb[owner] ?? 0, v) // the peak: an average would hide the spike
     }
+    if (!r.slots) continue
+    let slots = slotBuckets.get(k)
+    if (!slots) slotBuckets.set(k, slots = new Map())
+    for (const [id, v] of Object.entries(r.slots)) {
+      slots.set(id, Math.max(slots.get(id) ?? 0, v))
+      slotPeaks.set(id, Math.max(slotPeaks.get(id) ?? 0, v))
+    }
   }
   stalls.sort((a, b) => b.at - a.at)
-  const points = [...buckets].sort((a, b) => a[0] - b[0]).map(([k, mb]) => ({ t: from + k * bucketMs, mb }))
+  const biggest = new Set([...slotPeaks].sort((a, b) => b[1] - a[1]).slice(0, HISTORY_MAX_SLOTS).map(([id]) => id))
+  const points = [...new Set([...buckets.keys(), ...slotBuckets.keys()])].sort((a, b) => a - b).map((k) => {
+    const point: HistoryPoint = { t: from + k * bucketMs, mb: buckets.get(k) ?? {} }
+    const slots = [...slotBuckets.get(k) ?? []].filter(([id]) => biggest.has(id))
+    if (slots.length) point.slots = Object.fromEntries(slots)
+    return point
+  })
   return { from, to: now, bucketMs, points, stalls: stalls.slice(0, HISTORY_MAX_STALLS), stallCount: stalls.length }
 }

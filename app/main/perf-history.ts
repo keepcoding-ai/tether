@@ -7,6 +7,7 @@ import { perfLogPath } from '../../src/exec/perf-log.ts'
 import { ptydPerfPath } from '../../src/ptyd/mem-log.ts'
 import { buildPerfHistory, HISTORY_MAX_HOURS, historyHours, parseHistoryLine, type HistoryRecord, type HistorySource, type PerfHistory } from '../shared/perf-history.ts'
 import { appMemPath } from './mem-log.ts'
+import { appStallsPath } from './stall-log.ts'
 
 const MAX_READ_BYTES = 5 * 1024 * 1024
 const CHUNK_BYTES = 256 * 1024
@@ -28,7 +29,7 @@ export class PerfHistoryReader {
   bytesRead = 0
 
   constructor(home: string) {
-    const sources: Array<[HistorySource, string]> = [['tetherd', perfLogPath(home)], ['app', appMemPath(home)], ['ptyd', ptydPerfPath(home)]]
+    const sources: Array<[HistorySource, string]> = [['tetherd', perfLogPath(home)], ['app', appMemPath(home)], ['ptyd', ptydPerfPath(home)], ['stalls', appStallsPath(home)]]
     this.files = sources.flatMap(([source, path]) => [{ source, path: `${path}.1` }, { source, path }])
   }
 

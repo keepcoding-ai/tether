@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { PerfHistoryReader } from '../../app/main/perf-history.ts'
-import { buildPerfHistory, HISTORY_MAX_POINTS, HISTORY_MAX_STALLS, historyHours, parseHistoryLine, type HistoryRecord } from '../../app/shared/perf-history.ts'
+import { buildPerfHistory, HISTORY_MAX_POINTS, HISTORY_MAX_SLOTS, HISTORY_MAX_STALLS, historyHours, parseHistoryLine, type HistoryRecord } from '../../app/shared/perf-history.ts'
 
 const dirs: string[] = []
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
@@ -80,6 +80,26 @@ describe('perf history rules', () => {
     assert.equal(h.stalls.length, HISTORY_MAX_STALLS)
     assert.equal(h.stallCount, HISTORY_MAX_STALLS + 5)
     assert.equal(h.stalls[0]?.at, NOW)
+  })
+
+  test('window and main stalls say where they happened; one without duration is left out', () => {
+    const r = parseHistoryLine('stalls', JSON.stringify({ t: 10, main: [{ t: 1, kind: 'loop-lag', data: { maxMs: 200 } }, { t: 2, kind: 'store-fail' }, { t: 3, kind: 'key-echo-app', data: { slotId: 's1', t: [0, 400] } }], window: [
+      { at: 4, kind: 'long-frame', ms: 250 }, { at: 5, kind: 'webgl-lost', ms: 0, detail: 's2' }, { at: 6, kind: 'webgl-lost', ms: 40, detail: 's2' }, { at: 7, kind: 'nope', ms: 9 },
+    ] }))
+    assert.deepEqual(r?.stalls?.map((s) => [s.where, s.kind, s.durationMs, s.slotId]), [
+      ['main', 'loop-lag', 200, undefined], ['main', 'key-echo', 400, 's1'], ['window', 'long-frame', 250, undefined], ['window', 'webgl-lost', 40, 's2'],
+    ])
+  })
+
+  test('pane memory keeps the peak of the bucket, only for the biggest panes of the window', () => {
+    const line = (t: number, slotMem: Record<string, unknown>): HistoryRecord => parseHistoryLine('tetherd', JSON.stringify({ t, mem: { rss: 1 }, slotMem }))!
+    const many = Object.fromEntries(Array.from({ length: HISTORY_MAX_SLOTS + 5 }, (_, i) => [`s${i}`, i + 1]))
+    const h = buildPerfHistory([line(NOW - 30_000, many), line(NOW - 20_000, { s0: 500, s10: 2, bad: 'x' })], NOW, 1)
+    assert.equal(h.points.length, 1)
+    const slots = h.points[0]!.slots!
+    assert.equal(Object.keys(slots).length, HISTORY_MAX_SLOTS)
+    assert.deepEqual([slots.s0, slots.s10, slots.s24, slots.s5, slots.bad], [500, 11, 25, undefined, undefined])
+    assert.equal(buildPerfHistory([line(NOW - 1, {})], NOW, 1).points[0]!.slots, undefined)
   })
 
   test('the window in hours is clamped', () => {

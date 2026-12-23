@@ -1267,7 +1267,7 @@ function createMenu(): void {
 // ---------- IPC ----------
 
 ipcMain.handle('tether:request', (_e, body: RequestBody) => panelRouter.request(body))
-registerPerf(ipcMain, request, probe, () => win?.webContents)
+registerPerf(ipcMain, request, probe, () => win?.webContents, home)
 registerPerfHistory(ipcMain, home)
 app.on('will-quit', stopPerf)
 app.on('will-quit', () => panelLink.stop())
