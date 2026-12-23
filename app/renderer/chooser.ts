@@ -11,7 +11,7 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow, withoutDigits } from './chooser-rules.ts'
+import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, typeRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow, withoutDigits } from './chooser-rules.ts'
 import { SourceFeed, type FeedEntry } from './chooser-feed.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
 import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
@@ -24,7 +24,7 @@ import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
-import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, digitsAreText, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typeOf, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
 
 const iconEl = (name: string): SVGSVGElement => iconByName(name)
 const PAGE = 8
@@ -659,7 +659,10 @@ export class Chooser {
     const word = query.trim()
     const detected: Detected | undefined = detectPaste(query) ?? (scope === 'web' && word && !/\s/.test(word) ? { type: 'web', url: word } : undefined)
     this.paintDetected(detected)
-    const rows = withDetectedRow(chooserRows(all, query, recentIds), soon ? undefined : detectedItem(detected, scope))
+    // A type with things that already exist puts creating first and them last; "Tudo" and Perfis keep their own groups.
+    const type = typeOf(scope)
+    const listed = type?.existing ? typeRows(all, query, { label: type.existing, icon: type.icon }) : chooserRows(all, query, recentIds)
+    const rows = withDetectedRow(listed, soon ? undefined : detectedItem(detected, scope))
     this.rows = digitsAreText(scope) ? withoutDigits(rows) : rows
     this.items = rowItems(this.rows)
     this.list.dataset.scope = scope
@@ -1095,7 +1098,21 @@ export class Chooser {
   // ---------- opening ----------
 
   private async open(item: ChooserItem | undefined): Promise<void> {
-    if (!item || this.busy || this.disposed) return
+    if (this.busy || this.disposed) return
+    // Enter right after typing: a source asked on a pause still has the rows of an older text. In a type, unless the
+    // person picked a row that does not create, what opens is decided once the answers for this text are in.
+    const scope = this.type.scope
+    const picked = this.items.some(i => i.id === this.state.highlight) && item?.button?.verb !== 'create'
+    const waiting = !picked && typeOf(scope)?.existing ? this.feed.flush((this.host.sources?.() ?? []).filter(e => e.scope === scope)) : undefined
+    if (waiting) {
+      this.setBusy(true)
+      await waiting
+      if (this.disposed) return
+      this.setBusy(false)
+      this.render()
+      return this.open(this.highlighted())
+    }
+    if (!item) return
     let choice = choiceOf(item.id, this.host.profiles())
     if (!choice) { this.setError('Escolha um perfil.'); return }
     if (this.adjust && choice.profile && item.id === this.adjust.itemId) {

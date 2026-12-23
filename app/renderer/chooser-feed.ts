@@ -41,6 +41,10 @@ interface SourceState {
   /** The query waiting for the typing to pause, and the timer that will ask it. */
   planned: string | undefined
   timer: unknown
+  /** Asks the planned query now. */
+  fire: (() => void) | undefined
+  /** The answer in flight. */
+  pending: Promise<void> | undefined
 }
 
 const asItems = (scope: FeedEntry['scope'], rows: readonly ChooserSourceItem[]): ChooserItem[] => rows.map(r => sourceItemOf(scope, r))
@@ -64,7 +68,7 @@ export class SourceFeed {
     const out: ChooserItem[] = []
     for (const { scope, source } of entries) {
       let st = this.states.get(source)
-      if (!st) this.states.set(source, st = { shown: [], answered: undefined, asked: undefined, late: !!source.remote, planned: undefined, timer: undefined })
+      if (!st) this.states.set(source, st = { shown: [], answered: undefined, asked: undefined, late: !!source.remote, planned: undefined, timer: undefined, fire: undefined, pending: undefined })
       if (!st.late) {
         // The cheap way: asked at every draw, as before (the query is passed, a source that ignores it changes nothing).
         let r: ChooserSourceResult
@@ -82,7 +86,8 @@ export class SourceFeed {
         // Typing in a burst: the plan moves to the newest query; only the last one is asked.
         this.unplan(st)
         st.planned = query
-        st.timer = this.opts.schedule(() => { st.timer = undefined; st.planned = undefined; this.ask(scope, source, st, query) }, QUERY_WAIT_MS)
+        st.fire = () => { this.unplan(st); this.ask(scope, source, st, query) }
+        st.timer = this.opts.schedule(() => { st.timer = undefined; st.fire?.() }, QUERY_WAIT_MS)
       }
       out.push(...st.shown)
     }
@@ -93,6 +98,22 @@ export class SourceFeed {
     if (st.timer !== undefined) this.opts.cancel(st.timer)
     st.timer = undefined
     st.planned = undefined
+    st.fire = undefined
+  }
+
+  /**
+   * Asks now what waits for the typing to pause, and resolves once the answers of these entries are in. Undefined when
+   * the rows on screen already answer the typed text.
+   */
+  flush(entries: readonly FeedEntry[]): Promise<void> | undefined {
+    const waiting: Promise<void>[] = []
+    for (const { source } of entries) {
+      const st = this.states.get(source)
+      if (!st) continue
+      st.fire?.()
+      if (st.pending && st.answered !== st.asked) waiting.push(st.pending)
+    }
+    return waiting.length ? Promise.all(waiting).then(() => {}) : undefined
   }
 
   /** `inDraw`: called while the chooser is drawing, so an answer already in hand needs no new draw. */
@@ -107,7 +128,7 @@ export class SourceFeed {
   private take(scope: FeedEntry['scope'], st: SourceState, query: string, r: ChooserSourceResult, inDraw: boolean): void {
     st.asked = query
     if (Array.isArray(r)) { this.arrive(scope, st, query, r as readonly ChooserSourceItem[], inDraw); return }
-    void (r as Promise<readonly ChooserSourceItem[]>).then(rows => this.arrive(scope, st, query, rows, false), err => this.fail(scope, st, query, err, false))
+    st.pending = (r as Promise<readonly ChooserSourceItem[]>).then(rows => this.arrive(scope, st, query, rows, false), err => this.fail(scope, st, query, err, false))
   }
 
   private arrive(scope: FeedEntry['scope'], st: SourceState, query: string, rows: readonly ChooserSourceItem[], inDraw: boolean): void {

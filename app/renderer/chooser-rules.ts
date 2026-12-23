@@ -136,6 +136,8 @@ export interface ChooserItem {
   exact?: readonly string[]
   /** Shown with a dashed border: recognized from the field's text. */
   detected?: boolean
+  /** A source's row that does something (a picker) instead of naming a thing that exists: listed above the existing ones. */
+  action?: boolean
 }
 
 const fold = (s: string): string => foldChars(s).join('')
@@ -248,6 +250,42 @@ export function chooserRows(items: readonly ChooserItem[], query: string, recent
   let n = 0
   for (const r of rows) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
   return rows
+}
+
+/** The headings a type puts over its two top parts; the existing things' title is the type's own (ChooserType.existing). */
+const CREATE_HEADING = { label: 'Novo', icon: 'plus' }
+const ACTION_HEADING = { label: 'Abrir', icon: 'folder-open' }
+
+/**
+ * The rows of one chosen type: the row the text names exactly, then the rows that create (verb 'create', all of them,
+ * whatever was typed), then the other actions, then the things that already exist under `existing`. The last two are
+ * filtered and ranked by the text. The first row is the default highlight, so Enter creates unless the text names a row.
+ */
+export function typeRows(items: readonly ChooserItem[], query: string, existing: { label: string; icon: IconName }): ChooserRow[] {
+  const searched = foldQuery(query).length > 0
+  const asked = fold(query.trim())
+  const exact = searched ? items.filter(it => it.exact?.includes(asked)) : []
+  const rest = items.filter(it => !exact.includes(it))
+  const creates = (it: ChooserItem): boolean => it.button?.verb === 'create'
+  const exists = (it: ChooserItem): boolean => !creates(it) && !it.action && it.kind.startsWith(SOURCE_PREFIX)
+  const row = (item: ChooserItem, positions: number[]): ChooserRow => ({ kind: 'item', item, positions, recent: false, n: undefined })
+  const positionsOf = (item: ChooserItem): number[] => (searched ? matchItem(item, query)?.positions ?? [] : [])
+  const matched = (list: readonly ChooserItem[]): ChooserRow[] => {
+    if (!searched) return list.map(it => row(it, []))
+    const hits = list.flatMap((item, order) => { const m = matchItem(item, query); return m ? [{ item, order, m }] : [] })
+    hits.sort((a, b) => a.m.score - b.m.score || a.order - b.order)
+    return hits.map(h => row(h.item, h.m.positions))
+  }
+  const out: ChooserRow[] = exact.map(it => row(it, positionsOf(it)))
+  const part = (heading: { label: string; icon: IconName }, rows: ChooserRow[]): void => {
+    if (rows.length) out.push({ kind: 'sep', ...heading, recent: false }, ...rows)
+  }
+  part(CREATE_HEADING, rest.filter(creates).map(it => row(it, positionsOf(it))))
+  part(ACTION_HEADING, matched(rest.filter(it => !creates(it) && !exists(it))))
+  part(existing, matched(rest.filter(exists)))
+  let n = 0
+  for (const r of out) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
+  return out
 }
 
 /** The rows with a recognized paste first (it is what the person just gave), renumbered 1–9 as shown. */

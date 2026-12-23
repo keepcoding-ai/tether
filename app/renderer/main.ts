@@ -5874,7 +5874,7 @@ async function resolveRail(choice: Choice, place: ChooserPlace): Promise<ChoiceR
 
 /** The core's own rows: "Escolher arquivo…" (the OS picker) and the app's screens that open as a tab. */
 addChooserSource('file', {
-  items: () => [{ id: 'pick', name: 'Escolher arquivo…', hint: 'qualquer arquivo; o tipo decide o visualizador', icon: 'folder-open', section: { label: 'Abrir', icon: 'file' }, primary: true, keywords: ['arquivo', 'file', 'abrir', 'pdf', 'imagem', 'codigo', 'html', 'caminho'], button: { verb: 'open', name: 'arquivo…' } }],
+  items: () => [{ id: 'pick', name: 'Escolher arquivo…', hint: 'qualquer arquivo; o tipo decide o visualizador', icon: 'folder-open', section: { label: 'Abrir', icon: 'file' }, primary: true, action: true, keywords: ['arquivo', 'file', 'abrir', 'pdf', 'imagem', 'codigo', 'html', 'caminho'], button: { verb: 'open', name: 'arquivo…' } }],
   open: async (_id, place) => {
     const picked = await window.tether.pickFile(place.cwd || undefined)
     return picked ? openFileHere(picked, place) : undefined
