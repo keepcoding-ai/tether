@@ -34,7 +34,8 @@ export interface StripPorts {
   discuss(id: string): void
   /** The caret: the menu "Discutir com quem?" at the sign. */
   other(id: string, opener: HTMLElement): void
-  copy(id: string): void
+  /** Resolves true when the link was copied. */
+  copy(id: string): Promise<boolean>
   /** The strips in the page, for a change of the pins. */
   root: HTMLElement
   /** Whether they are in sight: out of sight a change is only marked. */
@@ -45,6 +46,7 @@ export class ItemStrips {
   private readonly p: StripPorts
   private ids: readonly string[] | undefined
   private stale = false
+  private disposed = false
   private readonly sub: IDisposable | undefined
   private copied: { b: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
 
@@ -80,12 +82,12 @@ export class ItemStrips {
     const row = b.dataset.do!
     if (row === DISCUSS_ROW) this.p.discuss(id)
     else if (row === OTHER_ROW) this.p.other(id, b)
-    else if (row === LINK_ROW) { this.p.copy(id); this.said(b) }
+    else if (row === LINK_ROW) void this.p.copy(id).then((copied) => { if (copied && !this.disposed) this.said(b) })
     else this.p.rows(id).find((r): r is Item => r !== 'sep' && r.id === row)?.run()
     return true
   }
 
-  dispose(): void { this.sub?.dispose(); if (this.copied) clearTimeout(this.copied.timer) }
+  dispose(): void { this.disposed = true; this.sub?.dispose(); if (this.copied) clearTimeout(this.copied.timer) }
 
   // ---- drawing -----------------------------------------------------------------------------
 

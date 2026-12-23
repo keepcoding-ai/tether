@@ -59,8 +59,8 @@ export interface IssueHost {
   client: Pick<IssuesClient, 'open' | 'activity' | 'set' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead' | 'seeVisionChange' | 'restoreVision'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
-  /** Copies the link of the issue (or of one item) and says so. */
-  copyLink(issue: string, item: string | undefined): void
+  /** Copies the link of the issue (or of one item) and says whether it did; resolves true only when the text was copied. */
+  copyLink(issue: string, item: string | undefined): Promise<boolean>
   /** The app's context menu: built when it opens. */
   menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The pins of the items' menu, which are the signs of every row; absent, the app's two. */
@@ -404,7 +404,9 @@ export class IssuePane {
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
       showAgent: (id) => { this.host.showAgent?.(id) },
-      copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
+      copyLink: (item) => {
+        void this.host.copyLink(this.issueId, item).then((copied) => { if (copied && item === undefined && !this.disposed) this.markCopied() })
+      },
       goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
       besideChannel: () => {
         const room = this.flipRoom, from = this.api?.id
@@ -431,7 +433,7 @@ export class IssuePane {
     this.strips = new ItemStrips({
       root: this.element, visible: () => this.visible, ...(this.host.itemPins ? { pins: this.host.itemPins } : {}),
       template: () => acts.itemTemplate(), rows: (id) => acts.itemRows(id),
-      discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => { this.host.copyLink(this.issueId, id) },
+      discuss: (id) => { void acts.discuss(id) }, other: (id, opener) => { acts.otherMenu(id, opener) }, copy: (id) => this.host.copyLink(this.issueId, id),
     })
     this.makeBlocks()
     this.acts = acts

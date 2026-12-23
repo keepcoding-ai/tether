@@ -65,7 +65,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
   const host: IssueHost = {
     client,
     linkify: (t) => { linkified.push(t); return doc.createTextNode(t) as never },
-    copyLink: (issue, item) => { copied.push({ issue, item }) },
+    copyLink: async (issue, item) => { copied.push({ issue, item }); return true },
     menu: (_x, _y, rows) => { menus.push(rows.flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])).join(',')) },
     bar: () => ({ element: new FNode('button') as never, dispose: () => {} }),
     pick: () => Promise.resolve(undefined),

@@ -12,6 +12,7 @@ import { IssueDocument, LISTS, type List } from '../../extensions/issues/schema.
 import type { IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
 import type { ItemPins } from '../../extensions/issues/renderer/item-strip.ts'
 import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
+import { copyAndTell } from '../../extensions/issues/renderer/copy-link.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { PlanAccordion } from '../../extensions/issues/renderer/plan-view.ts'
 import { FNode, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
@@ -480,5 +481,43 @@ describe('the flip between the issue and its channel', () => {
     r.pane.pressedCard()
     assert.deepEqual([r.pane.snapshot().flip.view, r.pane.shows('c_1')], ['issue', false])
     r.pane.dispose()
+  })
+})
+
+describe('"Link copiado" is said only when the link was copied', () => {
+  test('the toast says which of the two happened', async () => {
+    for (const [copied, text] of [[true, 'Link copiado'], [false, 'Não consegui copiar o link']] as const) {
+      const shown: string[] = []
+      const asked: string[] = []
+      const ui = { shell: { writeClipboard: async (t: string) => { asked.push(t); return copied } }, toast: { show: (o: { text: string }) => { shown.push(o.text) } } }
+      assert.equal(await copyAndTell(ui as never, 'tether://x'), copied)
+      assert.deepEqual([asked, shown], [['tether://x'], [text]])
+    }
+  })
+
+  /** The link's sign on a row and the link's row of the header, after both were used. */
+  const used = async (copied: boolean, disposeFirst = false): Promise<{ sign: [boolean, string]; head: string | undefined }> => {
+    const r = await open(sceneOf(CASES), { host: { copyLink: async () => copied } })
+    unfold(r)
+    const row = rowOf(r, CASES[0]!)!
+    const flat = (list: readonly ActMenuEntry[]): ActMenuRow[] => list.flatMap((e) => (e === 'sep' || !('id' in e) ? [] : [e, ...('children' in e && e.children ? flat(e.children) : [])]))
+    const link = (): Exclude<ActMenuRow, 'sep'> => flat(r.bars[0]!.entries).find((e) => e !== 'sep' && e.id === 'issues.copy-link') as Exclude<ActMenuRow, 'sep'>
+    press(row, 'issues.copy-link')
+    link().run!()
+    if (disposeFirst) r.pane.dispose()
+    await tick()
+    const b = strip(row).find((x) => x.dataset.do === 'issues.copy-link')!
+    const out = { sign: [b.classList.contains('ok'), b.title] as [boolean, string], head: link().icon }
+    r.pane.dispose()
+    return out
+  }
+  test('copied: the sign and the header say so', async () => {
+    assert.deepEqual(await used(true), { sign: [true, 'Link copiado'], head: 'check' })
+  })
+  test('not copied: neither does', async () => {
+    assert.deepEqual(await used(false), { sign: [false, 'Copiar link'], head: 'link-simple' })
+  })
+  test('a tab disposed before the answer is left alone', async () => {
+    assert.deepEqual((await used(true, true)).sign, [false, 'Copiar link'])
   })
 })

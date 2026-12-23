@@ -6,6 +6,7 @@ import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { barStrip } from '../../app/renderer/bar-menu-rows.ts'
 import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
 import { IS_MAC, openLink } from '../../app/renderer/link-open.ts'
+import { copyAndTell } from './renderer/copy-link.ts'
 import { everyDesk } from './renderer/desk-names.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
@@ -188,10 +189,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // The one live editor of the whole window, whichever issue's tab holds it.
   const slot = new EditorSlot()
 
-  const copy = (issue: string, item: string | undefined): void => {
-    ui.shell.writeClipboard(issueUrl(issue, item))
-    ui.toast.show({ text: 'Link copiado', ms: 2500 })
-  }
+  const copy = (issue: string, item: string | undefined): Promise<boolean> => copyAndTell(ui, issueUrl(issue, item))
   // The issue is read as its channel is: a plain click follows a link, in the tab, in the plan and in the pad.
   const linkify = (text: string): Node => ui.links.linkify(text, { plainOpens: true })
   /** What an agent's name needs to lead to its tab. */
@@ -326,7 +324,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ask: (spec) => ui.dialogs.ask(spec).then((a) => a.choice, () => undefined),
     channels: { list: () => channelEmbeds.list(), peek: (channel, quote) => channelEmbeds.peek(channel, quote) },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
-    copyLink: (id) => { ui.shell.writeClipboard(workflowUrl(id)); ui.toast.show({ text: 'Link copiado', ms: 2500 }) },
+    copyLink: (id) => { void copyAndTell(ui, workflowUrl(id)) },
     open: openWorkflow,
     openAll: openWorkflowList,
   }
