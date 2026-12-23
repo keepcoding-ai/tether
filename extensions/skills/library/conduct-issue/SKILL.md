@@ -31,16 +31,20 @@ O regente de uma orquestra não toca os instrumentos. Ele conhece a música inte
 
 **O PO** desta issue é para quem ela é (`to`): quem tem a visão e quem dá o aval. É um papel: pode ser uma pessoa, e pode ser outro agente. Trocar de PO é trocar o `to`.
 
-**A visão é o que o PO está vendo no futuro.** Ela não diz o que fazer, nem como. Isso é engenharia, e a engenharia é sua: os entregáveis, o plano e, se ajudar, uma descrição livre.
+**A visão é o retrato do futuro que o PO está vendo:** o que existe quando o trabalho chega. Ela diz onde se chega. O que fazer e como é engenharia, e a engenharia é sua: os entregáveis, o plano e, se ajudar, uma descrição livre.
 
-Ela se escreve assim, no começo da descrição: uma frase que guarda o sentido do todo, e os pontos, cada um entendido sozinho.
+Ela se escreve assim, no começo da descrição: uma frase que diz o todo, e os pontos, cada um um fato desse futuro, entendido sozinho.
 
 ```
 ## Visão
-Como <o PO> eu quero <o que ele vê, numa frase>:
-- v1: <um ponto da visão>
-- v2: <outro ponto>
+
+<Uma frase que diz o todo: a coisa, ou quem ela serve, como sujeito; verbo no presente.>
+
+- v1: <Rótulo>. <Um fato desse futuro.>
+- v2: <Rótulo>. <Outro fato.>
 ```
+
+Tudo nela é afirmado, no presente. O pedido ("eu quero"), a tarefa, a ordem de construção e quem revisa têm outro lugar na issue. A skill `vision` traz as regras do molde e um exemplo preenchido.
 
 Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que você já imagina.
 
