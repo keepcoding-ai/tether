@@ -9,7 +9,8 @@
 //   6. numbers: elements per card, row, line and strip; no request on hover, focus or a repaint;
 //   photos, dark and light, to C:/atrium/.tmp/board-card-shots/ (app-*.png, and study-*.png of the approved design, to compare).
 // Every scene runs even when an earlier one failed; the test fails at the end with the whole list.
-// The clipboard is the machine's: its text is saved at the start and put back at the end.
+// The clipboard is the machine's and is never read or written: right after the launch the app's two clipboard channels (and the
+// clipboard and shell methods behind them) are replaced in the test app's main process by ones that keep the text in a global.
 // Run alone: node --test test/e2e/app.boards-card.test.ts   (TETHER_* unset; one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -88,17 +89,29 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
   const own = new Owner()
   const failures: string[] = []
   const counts: Record<string, string | number>[] = []
-  let savedClip: string | undefined
   try {
-    const launched = await launch(home, pipe, { TETHER_SOUL_CMD: `"${process.execPath}" "${stub}"` })
+    // TETHER_NO_TRAY: no icon in the person's tray, even when the shell that runs the test asks for one.
+    const launched = await launch(home, pipe, { TETHER_SOUL_CMD: `"${process.execPath}" "${stub}"`, TETHER_NO_TRAY: '1' })
     own.app = launched.app
     const app = launched.app
+    // Before anything else: nothing of this run reaches the machine's clipboard, browser or file manager. The page writes by IPC
+    // (preload.ts `writeClipboard`/`readClipboard`), so those two channels of main.ts are taken over; the methods are replaced too.
+    await app.evaluate(({ ipcMain, clipboard, shell }) => {
+      const g = globalThis as any
+      g.__clip = ''
+      const keep = (t: unknown): void => { g.__clip = String(t) }
+      ipcMain.removeAllListeners('clipboard:write')
+      ipcMain.on('clipboard:write', (_e, t: unknown) => { keep(t) })
+      ipcMain.removeHandler('clipboard:read')
+      ipcMain.handle('clipboard:read', () => g.__clip as string)
+      Object.assign(clipboard, { writeText: keep, readText: () => g.__clip as string, write: () => {}, writeHTML: () => {}, writeRTF: () => {}, writeImage: () => {}, writeBookmark: () => {}, writeBuffer: () => {}, clear: () => {} })
+      Object.assign(shell, { openExternal: async () => {}, openPath: async () => '', showItemInFolder: () => {}, beep: () => {} })
+    })
     const page = launched.page
     const errors = launched.errors
     await own.claimDaemon(page)
     page.setDefaultTimeout(6_000)
     await page.waitForFunction(() => typeof window.__tether.ext?.boards?.board === 'function' && typeof window.__tether.ext?.boards?.boardPlaces === 'function', undefined, { timeout: 20_000 })
-    savedClip = await app.evaluate(({ clipboard }) => clipboard.readText())
 
     // ---- the tools of the scenes ----
     const check = (ok: boolean, what: string): void => { if (!ok) { failures.push(what); console.log(`FAIL ${what}`) } }
@@ -116,8 +129,9 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     const row = (n: number): Locator => pane.locator(`.bd-lr[data-open="${id(n)}"]`)
     const line = (n: number): Locator => pane.locator(`.bd-pr[data-open="${id(n)}"]`).first()
     const panelIds = (): Promise<string[]> => page.evaluate(() => window.__tether.panelIds() as string[])
-    const clipRead = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText())
-    const clipWrite = (t: string): Promise<void> => app.evaluate(({ clipboard }, x) => { clipboard.writeText(x) }, t)
+    /** What the app asked to put on the clipboard (the stand-in's text, never the machine's). */
+    const clipRead = (): Promise<string> => app.evaluate(() => (globalThis as any).__clip as string)
+    const clipWrite = (t: string): Promise<void> => app.evaluate((_e, x) => { (globalThis as any).__clip = x }, t)
     const away = (): Promise<void> => page.mouse.move(2, 2)
     /** The issues whose node holds a strip: one entry per strip on the board. */
     const strips = (): Promise<string> => page.evaluate(sel => [...(document.querySelector(sel)?.querySelectorAll('.bd-qa.float') ?? [])].map((s: any) => s.parentElement.dataset.open).join(), TAB)
@@ -583,6 +597,8 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
         }, pathToFileURL(STUDY).href)
         const study = await opened
         study.setDefaultTimeout(6_000)
+        // The study page copies by the web's own doors: both are shut in it (no scene clicks "Copiar link" there).
+        await study.evaluate(() => { const n = (globalThis as any).navigator; Object.defineProperty(n, 'clipboard', { configurable: true, value: { writeText: async () => {}, readText: async () => '' } }); document.execCommand = () => false })
         const resize = async (w: number): Promise<void> => { await app.evaluate((_e, ww) => { (globalThis as any).__study.setContentSize(ww, 900) }, w); await sleep(400) }
         try {
           for (const theme of ['dark', 'light'] as const) {
@@ -619,7 +635,6 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
     console.log(`photos in ${SHOTS}`)
     check(errors.length === 0, `the window logged errors: ${errors.slice(0, 5).map(e => e.split('\n')[0]).join(' / ')}`)
   } finally {
-    if (savedClip !== undefined) await own.app?.evaluate(({ clipboard }, t) => { clipboard.writeText(t) }, savedClip).catch(() => {})
     await own.stop()
     await killTestPtyd(home).catch(() => [])
     await removeHome(home)
