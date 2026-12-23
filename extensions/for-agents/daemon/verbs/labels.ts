@@ -1,7 +1,7 @@
 // `agents label` and `agents labels`: the labels of the panes. The catalog is in layout.json, which only the app writes, so
 // a change is asked through the bridge of hibernate.ts; reading takes the file (the app saves before it answers) and the
 // slots. No inventory line covers labels: commanding the pane (or its being the caller's own) is enough.
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { labelIdsOf, readLabels, shownLabels, type Label } from '../../../../app/shared/label-rules.ts'
 import { HUE_NAMES } from '../../../../app/shared/palette.ts'
@@ -11,10 +11,10 @@ import { askApp } from './hibernate.ts'
 import { movable } from './move.ts'
 
 /** layout.json as the app loads it: the file, else its .bak. Not disk-ports.ts: its imports load the agents, a cycle back here. */
-function readLayout(home: string): { labels?: unknown } {
+async function readLayout(home: string): Promise<{ labels?: unknown }> {
   for (const file of ['layout.json', 'layout.json.bak']) {
     try {
-      const doc: unknown = JSON.parse(readFileSync(join(home, file), 'utf8'))
+      const doc: unknown = JSON.parse(await readFile(join(home, file), 'utf8'))
       if (typeof doc === 'object' && doc !== null) return doc
     } catch { /* missing or unreadable: the next one */ }
   }
@@ -31,8 +31,8 @@ function savedParams(node: unknown, out: Map<string, unknown>): Map<string, unkn
 }
 
 /** The catalog, and the labels each pane wears, read once for a whole answer. */
-export function labelReader(deps: VerbDeps): { catalog: Label[]; of(paneId: string): Label[] } {
-  const layout = readLayout(deps.api.home)
+export async function labelReader(deps: VerbDeps): Promise<{ catalog: Label[]; of(paneId: string): Label[] }> {
+  const layout = await readLayout(deps.api.home)
   const catalog = readLabels(layout.labels, () => true)
   const params = savedParams(layout, new Map())
   return { catalog, of: (paneId) => shownLabels(catalog, labelIdsOf(deps.api.slots.get(paneId), params.get(paneId))) }
@@ -46,6 +46,7 @@ function names(args: Record<string, unknown>, key: string): string[] {
 
 export const labelVerb: VerbDef = {
   name: 'label',
+  needsProof: true,
   description: `Add (\`add\`) and remove (\`remove\`) labels of one of your panes, your own included, by label name (case-insensitive). A pane wears any number of them. Adding a name the catalog does not have creates it, with \`color\` (${HUE_NAMES.join(', ')}) and \`icon\` (a Phosphor icon name of the emblem library, e.g. bug, rocket, flag); by default the next colour and \`tag\`. Both apply only to labels created now.`,
   help: 'Põe e tira etiquetas de uma guia sua.',
   input: {
@@ -77,18 +78,19 @@ export const labelVerb: VerbDef = {
     if (answer === 'too-many') refuse('bad-request', 'etiquetas demais nesta guia; nada foi feito')
     if (answer !== 'labeled') refuse('cannot', `não foi possível etiquetar a guia ${name}`)
     touch(deps, paneId, caller.slotId, 'label')
-    const labels = labelReader(deps).of(paneId).map((l) => l.name)
+    const labels = (await labelReader(deps)).of(paneId).map((l) => l.name)
     return ok(labels.length ? `Guia ${name}: ${labels.join(', ')}.` : `Guia ${name} sem etiquetas.`, { id: paneId, labels })
   },
 }
 
 export const labelsVerb: VerbDef = {
   name: 'labels',
+  needsProof: false,
   description: 'List the label catalog of the tether (name, colour, icon) and how many panes wear each, over all the panes open in the app. `agents list` shows the labels of your panes and filters by one.',
   help: 'Lista as etiquetas e quantas guias usam cada uma.',
   input: { type: 'object', properties: {} },
   async run(deps) {
-    const reader = labelReader(deps)
+    const reader = await labelReader(deps)
     const map = deps.api.desks.map()
     const panes = new Set([...(map?.desks.flatMap((d) => d.panes) ?? []), ...(map?.drawer ?? [])].map((p) => p.id))
     const count = new Map<string, number>()

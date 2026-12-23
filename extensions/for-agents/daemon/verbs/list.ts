@@ -68,7 +68,7 @@ export const listVerb: VerbDef = {
     const onlyCommand = args.all === false
     optFlag(args, 'all')
     const wantLabel = optString(args, 'label')?.trim().toLowerCase()
-    const reader = labelReader(deps)
+    const reader = await labelReader(deps)
     const map = deps.api.desks.map()
     const keep = (e: Record<string, unknown> | undefined): e is Record<string, unknown> => !!e && (!onlyCommand || e.relation !== 'see')
       && (!wantLabel || ((e.labels ?? []) as string[]).some((n) => n.toLowerCase() === wantLabel))
