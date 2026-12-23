@@ -104,8 +104,20 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
-export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
+export type SectionKey = 'hold' | 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
+
+// ---- what impedes the issue -------------------------------------------------------------------------------------------
+
+/** The section "O que impede" and what leads to it from the plan: the names of its lines, its buttons and the menu of the deadline. */
+export const IMPEDE = {
+  step: 'Segura o passo', stopped: 'Parou no passo', who: 'Quem resolve', until: 'Destrava quando', solved: 'Resolve-se quando', due: 'Rever até',
+  /** The plan's words that lead to the block, and the block's that lead to the plan. */
+  see: 'Ver o que impede', goStep: 'Ir ao passo no plano', stoppedHere: 'parou aqui',
+  you: 'Você', withAnswer: 'com a resposta acima', nobody: 'Ninguém ainda: a issue está sem dono',
+  undo: 'Desfazer', change: 'Mudar o prazo', ask: 'Rever até quando?', pick: 'Escolher dia e hora…', current: 'é o de agora',
+  field: 'Novo prazo', save: 'Guardar', cancel: 'Cancelar', badDue: 'Escolha um dia e uma hora que ainda não passaram', farDue: 'Escolha um prazo de até 30 dias',
+} as const
 
 // ---- the vision -------------------------------------------------------------------------------------------------------
 

@@ -428,7 +428,12 @@ describe('headerOf', () => {
     scene.deliver('d4')
     scene.deliver('d5')
     const head = headerOf(scene.document(), NOW)
-    assert.deepEqual(head.parts, [{ kind: 'checking', who: 'Rita', whoId: RITA.id, text: 'Rita confere 2 entregas' }])
+    // Nobody works on it: the turn says who it waits for, once.
+    assert.deepEqual([head.turn?.words, head.parts], ['espera Rita', []])
+    scene.item({ ids: ['p2'], state: 'doing' })
+    const going = headerOf(scene.document(), NOW)
+    assert.equal(going.turn, undefined)
+    assert.deepEqual(going.parts.find((p) => p.kind === 'checking'), { kind: 'checking', who: 'Rita', whoId: RITA.id, text: 'Rita confere 2 entregas' })
   })
 
   test('nothing in course, and the light form: no line at all', () => {
@@ -451,16 +456,16 @@ describe('headerOf', () => {
     assert.equal((headerOf(other.document(), NOW).parts[0] as { aval: string }).aval, 'com o aval de Rita')
   })
 
-  test('paused: the line says nobody moves it, the strip why, since when and the way back', () => {
+  test('paused: the line says who paused it, the strip why, since when and the way back', () => {
     const at = '2026-12-09T12:00:00.000Z'
     const scene = new Scene('M\n  > a')
     scene.issue.pause = { kind: 'suspended', reason: 'espera o contrato', by: 'user', byName: 'Guga', at }
     const head = headerOf(scene.document(), NOW)
-    assert.deepEqual(head.parts, [{ kind: 'paused', text: 'Parada: ninguém mexe nela até voltar.' }])
+    assert.deepEqual([head.turn?.icon, head.turn?.words, head.parts], ['pause', 'suspensa por você', []])
     assert.deepEqual(head.strip, { icon: 'pause-circle', text: 'Suspensa. O dono parou onde estava.', more: 'espera o contrato · há 3 dias', act: { id: 'resume', label: 'Retomar' } })
     scene.issue.pause = { kind: 'hibernated', by: 'a1', byName: 'ana', at }
     const asleep = headerOf(scene.document(), NOW)
-    assert.deepEqual(asleep.parts.map((p) => p.kind), ['with-you', 'paused'], 'an agent\'s pause she has not seen still waits for her')
+    assert.deepEqual(asleep.parts.map((p) => p.kind), ['with-you'], 'an agent\'s pause she has not seen still waits for her')
     assert.equal(asleep.strip?.icon, 'moon')
     assert.equal(asleep.strip?.more, 'há 3 dias')
     const light = new Scene('a')

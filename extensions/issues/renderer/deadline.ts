@@ -7,7 +7,9 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 const WAIT_MAX = 2 ** 31 - 1
 
 export interface Timers { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void }
-const REAL: Timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => { clearTimeout(h as ReturnType<typeof setTimeout>) } }
+/** Under Node (no page) a deadline hours away does not hold the process open; a page's timer is a number and has no `unref`. */
+const start = (fn: () => void, ms: number): unknown => { const h: unknown = setTimeout(fn, ms); (h as { unref?(): void }).unref?.(); return h }
+const REAL: Timers = { set: start, clear: (h) => { clearTimeout(h as ReturnType<typeof setTimeout>) } }
 
 export class DeadlineTimer implements IDisposable {
   private readonly passed: () => void

@@ -477,6 +477,10 @@ export class IssuesClient {
   markYours(issue: string, item: string, done: boolean): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], done }) }
   editYours(issue: string, item: string, text: string): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], text }) }
   removeYours(issue: string, item: string): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], remove: true }) }
+  /** A new deadline to review a step's impediment: the one thing of the plan the person changes. */
+  setReview(issue: string, item: string, review: string): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], hold: { review } }) }
+  /** Takes a started issue back to planning (the daemon refuses it while a step is being done). */
+  backToPlanning(issue: string): Promise<ActResult> { return this.set(issue, { started: false }) }
   askQuestion(issue: string, question: string, rest: { detail?: string; suggestion?: string; options?: string[] } = {}): Promise<ActResult> {
     return this.call('ask', issue, { issue, question, ...rest })
   }

@@ -210,6 +210,8 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const host: IssueHost = {
     client,
+    // Made below; the press comes long after.
+    openIssue: (id) => { openIssue(id) },
     linkify,
     copyLink: copy,
     // The identity badge of the pad's rows (ownerChip, below), compact: one drawing of an agent in the list and in the issue's header.

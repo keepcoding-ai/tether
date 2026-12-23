@@ -92,7 +92,7 @@ describe('the table of words', () => {
     assert.deepEqual(STAGE_MANY.closed, 'encerradas')
     assert.deepEqual(STATE_WORD, { planned: 'a fazer', doing: 'fazendo', blocked: 'impedido', done: 'feito', parked: 'deixado de lado' })
     assert.deepEqual(PLAN_STATE_NAME, STATE_WORD)
-    assert.deepEqual(SECTION_TITLE, { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })
+    assert.deepEqual(SECTION_TITLE, { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })
     assert.deepEqual(DELIVERABLE_STATE_NAME, { planned: 'por entregar', delivered: 'espera aval', approved: 'aprovada', returned: 'devolvida', parked: 'deixada de lado' })
     assert.equal(PROP_LABEL.openedBy, 'aberta por')
     assert.deepEqual(PAUSE_NAME, { suspended: 'suspensa', hibernated: 'hibernada' })
