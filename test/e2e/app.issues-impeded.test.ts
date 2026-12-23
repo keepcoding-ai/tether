@@ -114,12 +114,40 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
     const panelIds = (): Promise<string[]> => page.evaluate(() => window.__tether.panelIds() as string[])
     const titleOf = (n: number): string => SEEDS.find(s => s.number === n)!.title
     const paneOf = (n: number): Locator => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: titleOf(n) }) }).first()
+    /** Opens over 6 s of the scene being run: they fail it once it is over, so its photos are still taken. */
+    const late: string[] = []
+    /** What the screen holds of an issue while its block is not drawn yet. */
+    const shown = (n: number): Promise<string> => page.evaluate(([p, title]) => {
+      const titled = [...document.querySelectorAll('.is-pane')].filter((e: any) => e.querySelector('.is-t')?.textContent.includes(title))
+      const own = document.querySelector(`.pane-shell[data-pane="${p}"] .is-pane`)
+      const e: any = titled[0] ?? own
+      return JSON.stringify({
+        panel: window.__tether.panelIds().includes(p), active: window.__tether.currentPane() === p,
+        titled: titled.length, own: own !== null, firstIsOwn: e === own, class: e?.className,
+        visible: e ? e.checkVisibility({ visibilityProperty: true }) : false, text: e?.textContent.replace(/\s+/g, ' ').slice(0, 120),
+      })
+    }, [`issue:${id(n)}`, titleOf(n)] as const)
     const open = async (n: number): Promise<Locator> => {
+      const t0 = Date.now()
       await follow(app, `tether://issue/${id(n)}`)
-      await until(async () => (await panelIds()).includes(`issue:${id(n)}`), `#${n} to open`)
+      await until(async () => (await panelIds()).includes(`issue:${id(n)}`), `#${n} to open`, 20_000)
       await page.evaluate(p => window.__tether.activatePanel(p), `issue:${id(n)}`)
       const pane = paneOf(n)
-      await pane.locator('.is-hb').first().waitFor()
+      let over = false, ms = 0
+      const drawn = pane.locator('.is-hb').first().waitFor({ timeout: 20_000 }).finally(() => { over = true; ms = Date.now() - t0 })
+      drawn.catch(() => {})
+      while (!over && Date.now() - t0 < 1_500) await sleep(50)
+      for (let last = ''; !over; await sleep(500)) {
+        const now = await shown(n)
+        if (now === last || over) continue
+        last = now
+        const at = Date.now()
+        const answer = await ask(page, 'issues', 'read', { issue: id(n) }).then(() => 'answered', e => `refused (${String(e).split('\n')[0]})`)
+        console.log(`  open #${n} at ${at - t0} ms: ${now}; daemon read ${answer} in ${Date.now() - at} ms`)
+      }
+      await drawn.catch((e: unknown) => { console.log(`open #${n}: not drawn after ${ms} ms`); throw e })
+      console.log(`open #${n}: ${ms} ms`)
+      if (ms > 6_000) late.push(`#${n} took ${ms} ms to draw`)
       return pane
     }
     /** The block's lines, by name. */
@@ -146,6 +174,7 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
         check(false, `${name}: stopped: ${(e instanceof Error ? e.message : String(e)).split('\n').slice(0, 3).join(' / ')}`)
       } finally {
         clearTimeout(timer)
+        for (const slow of late.splice(0)) check(false, `${name}: ${slow}`)
         await reset().catch(e => console.log(`reset after ${name}: ${String(e).split('\n')[0]}`))
         console.log(`${name}: ${Date.now() - t0} ms`)
       }
