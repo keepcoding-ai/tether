@@ -32,7 +32,7 @@ import type { PlanViewOptions } from './plan-view.ts'
 import { newsRing } from './marks.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
-import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
+import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
@@ -1559,7 +1559,7 @@ export class IssuePane {
       case 'paused': return make('span', 'is-part is-dim', p.text)
       case 'closed': {
         const e = make('span', 'is-part is-dim is-closed')
-        e.append(icon('check-circle'), make('span', 'is-tx', p.who === undefined ? 'Encerrada' : 'Encerrada por'), ...(p.whoId !== undefined ? [this.chip(p.whoId, p.who ?? p.whoId)] : []), make('span', 'is-wide', p.aval))
+        e.append(icon('check-circle'), make('span', 'is-tx', closedLead(p.who)), ...(p.whoId !== undefined ? [this.chip(p.whoId, p.who ?? p.whoId)] : []), make('span', 'is-wide', p.aval))
         return e
       }
     }

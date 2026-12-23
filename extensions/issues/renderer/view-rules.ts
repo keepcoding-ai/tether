@@ -126,13 +126,19 @@ export function openPartsOf(s: Summary): OpenPart[] {
   return parts
 }
 
+/** Who closed it and with whose approval: the issue's header and the channel strip both say this, after `closedLead`. No `who`: the issue had no owner. */
+export function closedPartOf(s: Summary): Extract<HeaderPart, { kind: 'closed' }> {
+  return { kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` }
+}
+export const closedLead = (who: string | undefined): string => (who === undefined ? 'Encerrada' : 'Encerrada por')
+
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
 export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
   const head: HeaderView = { title: s.title, light, hasDescription: visionOf(doc.description).body.trim() !== '', parts: [] }
   if (s.closedAt !== undefined) {
     head.strip = { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } }
-    if (!light) head.parts.push({ kind: 'closed', ...(s.owner ? { who: nameOf(s.owner, s.ownerName), whoId: s.owner } : {}), aval: s.to === USER ? 'com o seu aval' : `com o aval de ${nameOf(s.to, s.toName)}` })
+    if (!light) head.parts.push(closedPartOf(s))
     return head
   }
   const pause = s.pause

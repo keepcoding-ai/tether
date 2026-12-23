@@ -1,24 +1,31 @@
 // The issue the channel is about, in the channel's header (the channels' `provideStrip`): the channel asks `stripOf(channel)` when a
-// view draws its header, and this answers from an index of that channel's open issues. Cost follows what is seen:
-//  - a channel is read (`list {channel}`) the first time a view asks about it, and kept until it ages out (MOST_CHANNELS, least
-//    recently asked first); a channel nobody asked about costs nothing, and an event of its issues is dropped;
+// view draws its header, and this answers from an index of that channel's issues. Cost follows what is seen:
+//  - a channel is read (`list {channel}`, the open ones) the first time a view asks about it, and kept until it ages out
+//    (MOST_CHANNELS, least recently asked first); a channel nobody asked about costs nothing, and an event of its issues is dropped;
+//  - the closed ones are read only for a channel with no open issue, to find the one closed last, and again only after a closed one
+//    left it (CLOSED_PAGE a page);
 //  - an event of the daemon changes the index in memory (the issue in, out, or replaced) and tells the views of THAT channel only;
-//    there is no polling and no second reading;
+//    there is no polling;
 //  - an issue that moved from a channel to another leaves the first (`home` says where each held issue is, so no collection is swept).
-// The current issue is the open one changed most recently, unless the person chose another with "+N" (`switchTo`).
+// Each channel has a focus that stays put while the person reads: it starts as the open issue tied to the channel last (with none,
+// the one closed last) and changes only when the person picks another in "+N" (`switchTo`), when another open issue is tied to the
+// channel or born in it, or when the focused one leaves (then the starting rule again). A change or a closing of an issue never
+// moves it.
 import type { ChannelStrip, ChannelStripProvider } from '../../channels/renderer/embed.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
 import { issueTitled } from '../words.ts'
-import { currentOf } from './channel-rules.ts'
+import { currentOf, isNewTie, isOpenIssue, startOf } from './channel-rules.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
-import { openPartsOf, STAGE_NAME } from './view-rules.ts'
+import { closedLead, closedPartOf, openPartsOf, STAGE_NAME } from './view-rules.ts'
 
 /** The most channels whose issues are kept (the one asked least recently goes first). */
 export const MOST_CHANNELS = 64
+/** The page of closed issues: the list is by last change, so it goes on only while an older page could hold a later closing. */
+export const CLOSED_PAGE = 10
 
 export interface StripClient {
-  list(args: ListArgs): Promise<Pick<IssueListPage, 'issues'>>
+  list(args: ListArgs, o?: { keep?: boolean }): Promise<Pick<IssueListPage, 'issues' | 'next'>>
   /** Every event of the daemon: the issue and its summary (undefined: gone). */
   onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable
 }
@@ -30,8 +37,12 @@ export interface StripHost {
   discuss(issue: Summary, channel: string): void
 }
 
-/** What the issue's header says, on one line: the parts of `openPartsOf` joined by " · " ("com você" first). */
+/** What the issue's header says, on one line: the parts of `openPartsOf` joined by " · " ("com você" first), or who closed it. */
 export function nowText(s: Summary): string {
+  if (s.closedAt !== undefined) {
+    const { who, aval } = closedPartOf(s)
+    return [closedLead(who), ...(who === undefined ? [] : [who]), aval].join(' ')
+  }
   return openPartsOf(s).map((p) => (p.kind === 'doing' ? `${p.title}${p.more > 0 ? ` +${p.more}` : ''}` : p.text)).join(' · ')
 }
 
@@ -42,7 +53,10 @@ export class ChannelStrips implements ChannelStripProvider {
   private readonly held = new Map<string, Map<string, Summary>>()
   /** Issue → the channel it is held in. */
   private readonly home = new Map<string, string>()
-  private readonly chosen = new Map<string, string>()
+  /** Channel → the issue in focus. */
+  private readonly focus = new Map<string, string>()
+  /** The channels whose closed issues were read: the one closed last, if there is one, is held. */
+  private readonly closedKnown = new Set<string>()
   private readonly reading = new Set<string>()
   /** The events that came while some reading was out: the page may predate them. */
   private readonly meanwhile = new Map<string, Summary | undefined>()
@@ -61,7 +75,8 @@ export class ChannelStrips implements ChannelStripProvider {
     this.sub.dispose()
     this.held.clear()
     this.home.clear()
-    this.chosen.clear()
+    this.focus.clear()
+    this.closedKnown.clear()
     this.reading.clear()
     this.meanwhile.clear()
     this.listeners.clear()
@@ -80,7 +95,8 @@ export class ChannelStrips implements ChannelStripProvider {
     if (!issues) { this.read(channelId); return undefined }
     this.held.delete(channelId)
     this.held.set(channelId, issues)
-    const pick = currentOf([...issues.values()].filter((s) => s.id !== within), this.chosen.get(channelId))
+    if (this.settle(channelId)) { this.readClosed(channelId); return undefined }
+    const pick = currentOf([...issues.values()], this.focus.get(channelId), within)
     if (!pick) return undefined
     const { current, others } = pick
     const now = nowText(current)
@@ -92,7 +108,7 @@ export class ChannelStrips implements ChannelStripProvider {
       ...(others.length > 0 ? { others: others.map((o) => ({ id: o.id, title: issueTitled(o), ...(o.withYou > 0 ? { hot: true } : {}) })) } : {}),
       switchTo: (id) => {
         if (!others.some((o) => o.id === id)) return
-        this.chosen.set(channelId, id)
+        this.focus.set(channelId, id)
         this.tell([channelId])
       },
       discuss: () => { this.host.discuss(current, channelId) },
@@ -100,12 +116,12 @@ export class ChannelStrips implements ChannelStripProvider {
   }
 
   /**
-   * The issue the channel's strip shows now, or undefined (not read yet, or nothing open). Reads nothing and leaves the order of the
-   * held channels alone: a menu asks it, and a menu must not make a channel look recently used.
+   * The issue in focus in the channel's strip, open or closed, or undefined (not read yet, or no issue). Reads nothing and leaves the
+   * order of the held channels alone: a menu asks it, and a menu must not make a channel look recently used.
    */
   focusOf(channelId: string): Summary | undefined {
-    const issues = this.held.get(channelId)
-    return issues ? currentOf([...issues.values()], this.chosen.get(channelId))?.current : undefined
+    const id = this.focus.get(channelId)
+    return id === undefined ? undefined : this.held.get(channelId)?.get(id)
   }
 
   /** Whether the channel still holds the issue (by the index; reads nothing, keeps the order of the held channels). */
@@ -113,20 +129,86 @@ export class ChannelStrips implements ChannelStripProvider {
     return this.held.get(channelId)?.has(issueId) === true && this.home.get(issueId) === channelId
   }
 
+  // ---- the focus -------------------------------------------------------------------------------
+
+  /** Gives a held channel without a focus the one the starting rule says. True: the closed ones have to be read first. */
+  private settle(channel: string): boolean {
+    const issues = this.held.get(channel)
+    if (!issues) return false
+    const focus = this.focus.get(channel)
+    if (focus !== undefined && issues.has(focus)) return false
+    this.focus.delete(channel)
+    const all = [...issues.values()]
+    if (!this.closedKnown.has(channel) && !all.some(isOpenIssue)) return true
+    const start = startOf(all)
+    if (start) this.focus.set(channel, start.id)
+    return false
+  }
+
   // ---- the reading -----------------------------------------------------------------------------
 
+  /** The first reading of a channel: the open ones and, when it has none, the closed ones too. */
   private read(channel: string): void {
+    this.reads(channel, async () => {
+      const issues = new Map<string, Summary>()
+      const page = await this.client.list({ channel, limit: 200 })
+      for (const s of page.issues) if (s.channel === channel) issues.set(s.id, s)
+      this.overlay(channel, issues)
+      const none = ![...issues.values()].some(isOpenIssue)
+      if (none) {
+        await this.closedInto(channel, issues)
+        this.overlay(channel, issues)
+      }
+      if (this.disposed) return
+      if (none) this.closedKnown.add(channel)
+      this.keep(channel, issues)
+    })
+  }
+
+  /** A held channel was left with no open issue and no focus: its closed ones join what is held. */
+  private readClosed(channel: string): void {
+    this.reads(channel, async () => {
+      const issues = new Map<string, Summary>()
+      await this.closedInto(channel, issues)
+      const held = this.held.get(channel)
+      if (!held) return
+      this.overlay(channel, issues)
+      for (const [id, s] of issues) if (!held.has(id)) { held.set(id, s); this.home.set(id, channel) }
+      this.closedKnown.add(channel)
+      this.settle(channel)
+    })
+  }
+
+  /** Pages the closed issues of the channel (by last change) until no later page can hold one closed after the last closed seen. */
+  private async closedInto(channel: string, into: Map<string, Summary>): Promise<void> {
+    let cursor: string | undefined
+    let last = ''
+    do {
+      // Not kept in the client's cache, as the closed ones the pad lists.
+      const page = await this.client.list({ channel, stage: ['closed'], limit: CLOSED_PAGE, ...(cursor ? { cursor } : {}) }, { keep: false })
+      for (const s of page.issues) {
+        if (s.channel !== channel) continue
+        into.set(s.id, s)
+        if (s.closedAt !== undefined && s.closedAt > last) last = s.closedAt
+      }
+      const tail = page.issues.at(-1)
+      cursor = tail && tail.updated > last ? page.next : undefined
+    } while (cursor && !this.disposed)
+  }
+
+  /** Lays over a page what the events said while it was out. */
+  private overlay(channel: string, issues: Map<string, Summary>): void {
+    for (const [id, s] of this.meanwhile) {
+      if (s?.channel === channel) { const held = issues.get(id); if (!held || held.updated <= s.updated) issues.set(id, s) } else issues.delete(id)
+    }
+  }
+
+  /** One reading of a channel at a time; its views are told when it is in. `meanwhile` holds what comes from the start of it on. */
+  private reads(channel: string, reading: () => Promise<void>): void {
     if (this.reading.has(channel) || this.disposed) return
     this.reading.add(channel)
-    void this.client.list({ channel, limit: 200 }).then((page) => {
-      if (this.disposed) return
-      const issues = new Map<string, Summary>()
-      for (const s of page.issues) if (s.channel === channel) issues.set(s.id, s)
-      for (const [id, s] of this.meanwhile) {
-        if (s?.channel === channel) { const held = issues.get(id); if (!held || held.updated <= s.updated) issues.set(id, s) } else issues.delete(id)
-      }
-      this.keep(channel, issues)
-      this.tell([channel])
+    void reading().then(() => {
+      if (!this.disposed) this.tell([channel])
     }, (e: unknown) => {
       // Not kept: the next view that asks reads again. The header simply has no strip meanwhile.
       console.warn(`issues: could not read the issues of channel ${channel} for its strip (${e instanceof Error ? e.message : String(e)}); the strip comes back when the channel's header is drawn again`)
@@ -134,7 +216,6 @@ export class ChannelStrips implements ChannelStripProvider {
       this.reading.delete(channel)
       if (this.reading.size === 0) this.meanwhile.clear()
     })
-    // `meanwhile` is read when the answer arrives, so it must hold what comes from now on.
   }
 
   private keep(channel: string, issues: Map<string, Summary>): void {
@@ -143,11 +224,13 @@ export class ChannelStrips implements ChannelStripProvider {
     this.held.delete(channel)
     this.held.set(channel, issues)
     for (const id of issues.keys()) this.home.set(id, channel)
+    this.settle(channel)
     while (this.held.size > MOST_CHANNELS) {
       const first = this.held.keys().next().value as string
       for (const id of this.held.get(first)!.keys()) if (this.home.get(id) === first) this.home.delete(id)
       this.held.delete(first)
-      this.chosen.delete(first)
+      this.focus.delete(first)
+      this.closedKnown.delete(first)
     }
   }
 
@@ -159,17 +242,22 @@ export class ChannelStrips implements ChannelStripProvider {
     const into = s?.channel !== undefined && this.held.has(s.channel) ? s.channel : undefined
     const changed: string[] = []
     if (was !== undefined && was !== into) {
+      const left = this.held.get(was)?.get(id)
       this.held.get(was)?.delete(id)
       this.home.delete(id)
-      if (this.chosen.get(was) === id) this.chosen.delete(was)
+      // The closed one closed last may be another now, one that was never read.
+      if (left && !isOpenIssue(left)) this.closedKnown.delete(was)
+      this.settle(was)
       changed.push(was)
     }
     if (s && into !== undefined) {
       const issues = this.held.get(into)!
       const held = issues.get(id)
       if (!held || held.updated <= s.updated) {
+        if (isNewTie(s, held, issues.values())) this.focus.set(into, id)
         issues.set(id, s)
         this.home.set(id, into)
+        this.settle(into)
         changed.push(into)
       }
     }

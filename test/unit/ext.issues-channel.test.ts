@@ -1,13 +1,13 @@
-// The issue and its channel: the strip in the channel's header (which issue is current, the others behind "+N", the line "now", the
-// reading kept by events and told per channel), the bar's word, the ⋯ rows of each state and their requests, and "Discutir" taking the
+// The issue and its channel: the strip in the channel's header (which issue is in focus and what moves it, the others behind "+N", the
+// line "now", the reading kept by events and told per channel), the bar's word, the ⋯ rows of each state and their requests, and "Discutir" taking the
 // issue or an item, quoted with its link, to the channel's door (the quick view when the door says no). Counts and calls, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
-import { channelNameFor, channelRowIds, channelWord, currentOf, discussIn, issueQuote } from '../../extensions/issues/renderer/channel-rules.ts'
+import { channelNameFor, channelRowIds, channelWord, currentOf, discussIn, isNewTie, issueQuote, startOf } from '../../extensions/issues/renderer/channel-rules.ts'
 import { ChannelDirectory } from '../../extensions/issues/renderer/channel-directory.ts'
-import { ChannelStrips, MOST_CHANNELS, nowText, type StripClient } from '../../extensions/issues/renderer/channel-strip.ts'
+import { ChannelStrips, CLOSED_PAGE, MOST_CHANNELS, nowText, type StripClient } from '../../extensions/issues/renderer/channel-strip.ts'
 import type { ListArgs } from '../../extensions/issues/renderer/client.ts'
 import { propsOf } from '../../extensions/issues/renderer/view-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
@@ -23,21 +23,47 @@ function sum(id: string, o: Partial<Summary> = {}): Summary {
 const at = (m: number): string => new Date(Date.parse('2026-12-12T10:00:00.000Z') + m * 60_000).toISOString()
 
 describe('which issue the channel shows', () => {
-  test('the open one changed most recently is current; the other open ones are behind +N; closed ones are not there', () => {
-    const a = sum('a', { updated: at(1) }), b = sum('b', { updated: at(5) }), c = sum('c', { updated: at(9), stage: 'closed', closedAt: at(9) }), d = sum('d', { updated: at(3) })
+  test('it starts on the open one tied last, whatever changed since; the other open ones are behind +N, last tied first; closed ones are not there', () => {
+    const a = sum('a', { channelAt: at(1), updated: at(9) }), b = sum('b', { channelAt: at(5) }), c = sum('c', { channelAt: at(9), stage: 'closed', closedAt: at(9) }), d = sum('d', { channelAt: at(3) })
     const r = currentOf([a, b, c, d])
     assert.equal(r?.current.id, 'b')
     assert.deepEqual(r?.others.map((s) => s.id), ['d', 'a'])
-    assert.equal(currentOf([c]), undefined, 'only closed: no strip')
     assert.equal(currentOf([]), undefined)
+    assert.equal(currentOf([sum('a', { created: at(7) }), b])?.current.id, 'a', 'no tie time: counts from the creation')
+    assert.equal(startOf([a, b])?.id, 'b')
   })
 
-  test('the one the person chose wins while it is open; a closed choice falls back to the newest', () => {
-    const a = sum('a', { updated: at(1) }), b = sum('b', { updated: at(5) })
+  test('the focus wins while it is there, open or closed; with no open one, the one closed last', () => {
+    const a = sum('a', { channelAt: at(1) }), b = sum('b', { channelAt: at(5) })
     assert.equal(currentOf([a, b], 'a')?.current.id, 'a')
     assert.deepEqual(currentOf([a, b], 'a')?.others.map((s) => s.id), ['b'])
-    const closedA = { ...a, stage: 'closed' as const, closedAt: at(6) }
-    assert.equal(currentOf([closedA, b], 'a')?.current.id, 'b')
+    const closedA = { ...a, stage: 'closed' as const, closedAt: at(8), updated: at(8) }
+    const closedB = { ...b, stage: 'closed' as const, closedAt: at(6), updated: at(20) }
+    assert.deepEqual([currentOf([closedA, b], 'a')?.current.id, currentOf([closedA, b], 'a')?.others.map((s) => s.id)], ['a', ['b']])
+    assert.equal(currentOf([closedB, closedA])?.current.id, 'a', 'by the closing, not by the last change')
+    assert.deepEqual(currentOf([closedB, closedA])?.others, [])
+  })
+
+  test('`within` is left out of the view: the open one tied last stands in, and a closed one only where no issue is open', () => {
+    const a = sum('a', { channelAt: at(9) }), b = sum('b', { channelAt: at(5) }), c = sum('c', { stage: 'closed', closedAt: at(2) })
+    assert.equal(currentOf([a, b, c], 'a', 'a')?.current.id, 'b')
+    assert.equal(currentOf([a, c], 'a', 'a'), undefined, 'the channel has an open issue: no closed one stands in')
+    assert.equal(currentOf([{ ...a, stage: 'closed', closedAt: at(3) }, c], 'a', 'a')?.current.id, 'c')
+  })
+
+  test('a new tie is an open issue whose tie is newer than every other held', () => {
+    const a = sum('a', { channelAt: at(5) }), b = sum('b', { channelAt: at(7) })
+    assert.equal(isNewTie(b, undefined, [a]), true)
+    assert.equal(isNewTie(b, b, [a, b]), false, 'held with that tie: a change or a reopening')
+    assert.equal(isNewTie(sum('c', { channelAt: at(3) }), undefined, [a]), false)
+    assert.equal(isNewTie({ ...b, stage: 'closed', closedAt: at(8) }, undefined, [a]), false)
+  })
+
+  test('a closed one says who closed it and with whose approval', () => {
+    const closed = { stage: 'closed' as const, closedAt: at(1) }
+    assert.equal(nowText(sum('a', { ...closed, owner: 'a1', ownerName: 'ana' })), 'Encerrada por ana com o seu aval')
+    assert.equal(nowText(sum('a', { ...closed, owner: 'a1', ownerName: 'ana', to: 'rita', toName: 'Rita' })), 'Encerrada por ana com o aval de Rita')
+    assert.equal(nowText(sum('a', closed)), 'Encerrada com o seu aval')
   })
 
   test('"now" is the line the issue tab shows: who does what, plus how many others are being done; nothing when nothing is', () => {
@@ -63,7 +89,11 @@ describe('the strip provider', () => {
     const client: StripClient = {
       list: (args) => {
         asked.push(args)
-        const page = { issues: [...(table[args.channel ?? ''] ?? [])] }
+        const closed = args.stage?.includes('closed') === true
+        const all = (table[args.channel ?? ''] ?? []).filter((s) => (s.closedAt !== undefined) === closed)
+        if (closed) all.sort((a, b) => (a.updated < b.updated ? 1 : -1))
+        const from = Number(args.cursor ?? 0), to = from + (args.limit ?? 50)
+        const page = { issues: all.slice(from, to), ...(all.length > to ? { next: String(to) } : {}) }
         return hold ? new Promise((res) => { gates.push(() => { res(page) }) }) : Promise.resolve(page)
       },
       onSeen: (l) => { seen.add(l); return { dispose: () => { seen.delete(l) } } },
@@ -138,9 +168,9 @@ describe('the strip provider', () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
     r.strips.stripOf('c1', 'a'); await tick()
     assert.equal(r.strips.stripOf('c1', 'a'), undefined, 'the only issue of the channel: nothing to show')
-    r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
+    r.emit('b', sum('b', { channel: 'c1', channelAt: at(4) }))
     assert.deepEqual([r.strips.stripOf('c1', 'a')?.title, r.strips.stripOf('c1', 'a')?.others], ['#2 Issue b', undefined])
-    r.emit('c', sum('c', { channel: 'c1', updated: at(3) }))
+    r.emit('c', sum('c', { channel: 'c1', channelAt: at(3) }))
     assert.deepEqual(r.strips.stripOf('c1', 'a')?.others, [{ id: 'c', title: '#3 Issue c' }])
     assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'c', title: '#3 Issue c' }, { id: 'a', title: '#1 Issue a' }], 'anywhere else it is as it was')
     r.strips.stripOf('c1')!.switchTo!('a')
@@ -162,26 +192,14 @@ describe('the strip provider', () => {
     assert.equal(r.strips.channels, 1)
   })
 
-  test('a new issue tied to a held channel enters it; one closed or deleted leaves the strip', async () => {
-    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
-    r.strips.stripOf('c1'); await tick(); r.told.length = 0
-    r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
-    assert.equal(r.strips.stripOf('c1')?.title, '#2 Issue b')
-    r.emit('b', sum('b', { channel: 'c1', updated: at(6), stage: 'closed', closedAt: at(6) }))
-    assert.equal(r.strips.stripOf('c1')?.title, '#1 Issue a')
-    r.emit('a', undefined)
-    assert.equal(r.strips.stripOf('c1'), undefined, 'no open issue left')
-    assert.deepEqual(r.told, [['c1'], ['c1'], ['c1']])
-  })
-
   test('an issue moved from a channel to another leaves the first and enters the second (when held); unlinked, it only leaves', async () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })], c2: [sum('b', { channel: 'c2', updated: at(2) })] })
     r.strips.stripOf('c1'); r.strips.stripOf('c2'); await tick(); r.told.length = 0
-    r.emit('a', sum('a', { channel: 'c2', updated: at(9) }))
+    r.emit('a', sum('a', { channel: 'c2', channelAt: at(9), updated: at(9) }))
     assert.deepEqual(r.told.map((t) => [...(t ?? [])].sort()), [['c1', 'c2']])
     assert.equal(r.strips.stripOf('c1'), undefined)
     assert.equal(r.strips.stripOf('c2')?.title, '#1 Issue a')
-    r.told.length = 0
+    await tick(); r.told.length = 0
     r.emit('a', sum('a', { updated: at(10) }))
     assert.deepEqual(r.told, [['c2']])
     assert.equal(r.strips.stripOf('c2')?.title, '#2 Issue b')
@@ -191,7 +209,7 @@ describe('the strip provider', () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1), title: 'Velho' })] })
     r.hold(true)
     r.strips.stripOf('c1')
-    r.emit('a', sum('a', { channel: 'c1', updated: at(9), title: 'Novo' }))
+    r.emit('a', sum('a', { channel: 'c1', channelAt: at(9), updated: at(9), title: 'Novo' }))
     r.emit('b', sum('b', { channel: 'c1', updated: at(3) }))
     r.release(); await tick()
     const s = r.strips.stripOf('c1')!
@@ -240,6 +258,129 @@ describe('the strip provider', () => {
     fail = false
     strips.stripOf('c1'); await tick()
     assert.equal(strips.stripOf('c1')?.title, '#1 Issue a')
+  })
+})
+
+describe('the focus of a channel', () => {
+  const open = (id: string, tied: number, o: Partial<Summary> = {}): Summary => sum(id, { channel: 'c1', channelAt: at(tied), updated: at(tied), ...o })
+  const closed = (id: string, tied: number, when: number, o: Partial<Summary> = {}): Summary => open(id, tied, { stage: 'closed', closedAt: at(when), updated: at(when), ...o })
+
+  /** A channel's strips over the daemon's two lists: the open ones, and the closed ones by last change, in pages. */
+  async function rig(issues: Summary[]) {
+    const asked: ListArgs[] = []
+    const kept: (boolean | undefined)[] = []
+    let listener: (id: string, s: Summary | undefined) => void = () => {}
+    let table = issues
+    const client: StripClient = {
+      list: (args, o) => {
+        asked.push(args); kept.push(o?.keep)
+        const shut = args.stage?.includes('closed') === true
+        const all = table.filter((s) => s.channel === args.channel && (s.closedAt !== undefined) === shut).sort((a, b) => (a.updated < b.updated ? 1 : -1))
+        const from = Number(args.cursor ?? 0), to = from + (args.limit ?? 50)
+        return Promise.resolve({ issues: all.slice(from, to), ...(all.length > to ? { next: String(to) } : {}) })
+      },
+      onSeen: (l) => { listener = l; return { dispose: () => {} } },
+    }
+    const strips = new ChannelStrips(client, { open: () => {}, discuss: () => {} })
+    const strip = async (within?: string) => { strips.stripOf('c1', within); await tick(); return strips.stripOf('c1', within) }
+    const emit = (s: Summary): void => { table = [...table.filter((o) => o.id !== s.id), s]; listener(s.id, s) }
+    const gone = (id: string): void => { table = table.filter((o) => o.id !== id); listener(id, undefined) }
+    await strip()
+    return { strips, asked, kept, strip, emit, gone, now: (): string | undefined => strips.focusOf('c1')?.id }
+  }
+
+  test('a change of another issue, or of the focused one, does not move it', async () => {
+    const r = await rig([open('a', 1), open('b', 5)])
+    assert.equal(r.now(), 'b')
+    r.emit(open('a', 1, { updated: at(30), title: 'mudou' }))
+    r.emit(open('b', 5, { updated: at(31) }))
+    assert.equal(r.now(), 'b')
+    assert.equal(r.asked.length, 1, 'open ones there: the closed ones are not asked for')
+  })
+
+  test('closing the focused one keeps it, with the words of who closed it', async () => {
+    const r = await rig([open('a', 1), open('b', 5)])
+    r.emit(closed('b', 5, 10, { owner: 'a1', ownerName: 'ana' }))
+    const s = (await r.strip())!
+    assert.deepEqual([s.flag, s.title, s.now, s.others?.map((o) => o.id)], ['encerrada', '#2 Issue b', 'Encerrada por ana com o seu aval', ['a']])
+    r.emit(closed('a', 1, 11))
+    assert.equal(r.now(), 'b', 'the last open one closed: it stays where it was')
+    assert.equal(r.asked.length, 1)
+  })
+
+  test('a new tie, or a birth in the channel, takes it over the choice of the person', async () => {
+    const r = await rig([open('a', 1), open('b', 5)])
+    ;(await r.strip())!.switchTo!('a')
+    r.emit(open('b', 5, { updated: at(12) }))
+    assert.equal(r.now(), 'a', 'a change keeps the choice')
+    r.emit(open('c', 20))
+    assert.equal(r.now(), 'c')
+  })
+
+  test('a reopening or a change of an old closed one is no new tie', async () => {
+    const r = await rig([open('a', 1), open('b', 5)])
+    r.emit(closed('b', 5, 10))
+    ;(await r.strip())!.switchTo!('a')
+    r.emit(open('b', 5, { updated: at(15) }))
+    assert.equal(r.now(), 'a', 'reopened: held with its old tie')
+    r.emit(closed('c', 0, 3, { updated: at(16) }))
+    r.emit(open('d', 0, { updated: at(17) }))
+    assert.equal(r.now(), 'a', 'old ties that show up by an event')
+  })
+
+  test('the focused one untied, moved or deleted: the starting rule again', async () => {
+    for (const leave of ['untie', 'move', 'delete']) {
+      const r = await rig([open('a', 1), open('b', 3), open('c', 5)])
+      ;(await r.strip())!.switchTo!('a')
+      if (leave === 'delete') r.gone('a')
+      else r.emit(sum('a', { updated: at(40), ...(leave === 'move' ? { channel: 'c9', channelAt: at(40) } : {}) }))
+      assert.equal(r.now(), 'c', leave)
+    }
+  })
+
+  test('no open one: a second reading finds the one closed last, not kept in the client', async () => {
+    const r = await rig([closed('a', 1, 4), closed('b', 2, 9), closed('c', 3, 6, { updated: at(50) })])
+    assert.equal(r.now(), 'b')
+    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }, { channel: 'c1', stage: ['closed'], limit: CLOSED_PAGE }])
+    assert.deepEqual(r.kept, [undefined, false])
+    const s = (await r.strip())!
+    assert.deepEqual([s.title, s.others], ['#2 Issue b', undefined])
+    assert.equal(r.asked.length, 2)
+  })
+
+  test('closed ones changed after closing: it pages only while a later closing could follow', async () => {
+    const many = Array.from({ length: CLOSED_PAGE * 3 }, (_, n) => sum(`i${n}`, { number: n + 1, channel: 'c1', stage: 'closed', closedAt: at(n === 0 ? 500 : 1), updated: at(n === 0 ? 500 : 600 + n) }))
+    const r = await rig(many)
+    assert.equal(r.now(), 'i0')
+    assert.equal(r.asked.length, 4, 'the open ones, then every page: the last closed is the oldest change')
+    const first = await rig(many.map((s, n) => ({ ...s, closedAt: at(n), updated: at(n) })))
+    assert.equal(first.now(), `i${CLOSED_PAGE * 3 - 1}`)
+    assert.equal(first.asked.length, 2, 'one page of closed is enough')
+  })
+
+  test('a channel with no issue is read once, however often it is drawn', async () => {
+    const r = await rig([])
+    assert.equal(await r.strip(), undefined)
+    assert.equal(await r.strip(), undefined)
+    assert.equal(r.asked.length, 2)
+  })
+
+  test('the last open one leaves: the closed ones are read then; a closed one that leaves makes them be read again', async () => {
+    const r = await rig([open('z', 30), closed('a', 1, 4), closed('b', 2, 9)])
+    assert.equal(r.asked.length, 1)
+    r.gone('z')
+    assert.equal((await r.strip())?.title, '#2 Issue b')
+    assert.equal(r.asked.length, 2)
+    r.gone('b')
+    assert.equal((await r.strip())?.title, '#1 Issue a')
+    assert.equal(r.asked.length, 3)
+  })
+
+  test('the issue of the tab that hosts the channel is left out of that view and the focus stays', async () => {
+    const r = await rig([open('a', 1), open('b', 5)])
+    assert.equal((await r.strip('b'))?.title, '#1 Issue a')
+    assert.equal(r.now(), 'b')
+    assert.equal((await r.strip())?.title, '#2 Issue b')
   })
 })
 
