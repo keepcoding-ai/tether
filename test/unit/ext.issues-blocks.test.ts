@@ -848,8 +848,8 @@ describe('the open block in a row that waits for her', () => {
       assert.equal(parts(row()).includes('BLOCK'), false)
       await t.press(sign(row()))
       placed(row(), 'reopened')
-      // The form of "Resolver" and of "Devolver" (the last button of each).
-      await t.press(row().children.filter((c) => c.dataset.own === 'acts').at(-1))
+      // The form of "Resolver" and of "Devolver".
+      await t.press(row().children.find((c) => c.dataset.own === 'acts' && (c.dataset.act === 'resolve' || c.dataset.act === 'return')))
       assert.equal(parts(row()).includes('field'), true)
       placed(row(), 'the form open')
       await t.press(row().querySelectorAll('button').find((b) => b.dataset.fa === 'cancel'))

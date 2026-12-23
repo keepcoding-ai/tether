@@ -141,7 +141,7 @@ describe('the light form', () => {
     const costs = r.rows().map((e) => nodeCount(e))
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
     for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 13, `${c} nodes`)
-    assert.ok(costs[1]! <= 21 + 5 * 2, `${costs[1]} nodes`)
+    assert.ok(costs[1]! <= 24 + 5 * 2, `${costs[1]} nodes`)
     // What waits for the person is first, in full text.
     assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
     assert.match(r.row(did(scene)).textContent, /O arquivo da casa.*Passlist 2 de 2.*tem escala.*tem a cozinha/)

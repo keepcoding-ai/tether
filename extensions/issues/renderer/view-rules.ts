@@ -237,7 +237,7 @@ export function whenText(iso: string, now: number): string {
 
 // ---- rows ------------------------------------------------------------------------------------
 
-export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; primary?: boolean }
+export interface Act { id: 'resolve' | 'approve' | 'return' | 'talk'; label: string; primary?: boolean }
 
 /** A row; `block`: the item has a markdown block (the sign shows, the text is read only when it is opened). */
 export type RowView = RowBody & { block?: true }
@@ -332,7 +332,7 @@ export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.description ? { description: d.description } : {}), ...(passlist ? { passlist } : {}),
     ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `${d.decidedBy !== undefined && d.decidedBy !== USER ? d.decidedByName || d.decidedBy : 'Você'} pediu: ${d.note}` } : {}),
-    acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }] : [],
+    acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }, { id: 'talk', label: 'Conversar' }] : [],
   }
 }
 

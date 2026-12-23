@@ -635,6 +635,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 }
 .is-blk { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 3px 4px 8px 0; overflow-wrap: anywhere; cursor: text; }
 .is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-blk { padding-right: 6px; }
+/* Three acts do not fit a narrow section: "Conversar" takes the next line, sized to its words; narrower still, each act has its own. */
+@container sec (max-width: 299px) { .is-secs .is-it[data-form="full"][data-st="delivered"] > .is-ac[data-act="talk"] { grid-column: 1 / -1; } }
+@container sec (max-width: 199px) { .is-secs .is-it[data-form="full"][data-st="delivered"] > .is-ac { grid-column: 1 / -1; } }
 .is-secs.light .is-it > .is-blk + .is-ac { margin-left: 0; }
 .pa-t > .is-blk { margin: 0 8px 2px calc(var(--pa-x) + 39px + 23px * var(--pa-in, 0)); }
 .pa.light .pa-t > .is-blk { margin-left: 27px; }

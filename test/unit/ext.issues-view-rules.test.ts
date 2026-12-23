@@ -369,7 +369,7 @@ describe('rows', () => {
     const row = rowOf(scene.document(), 'd2')!
     assert.equal(row.kind, 'deliverable')
     if (row.kind !== 'deliverable') return
-    assert.deepEqual(row.acts, [{ id: 'approve', label: 'Aprovar', primary: true }, { id: 'return', label: 'Devolver' }])
+    assert.deepEqual(row.acts, [{ id: 'approve', label: 'Aprovar', primary: true }, { id: 'return', label: 'Devolver' }, { id: 'talk', label: 'Conversar' }])
     assert.equal(row.round, '2ª vez')
     assert.equal(row.description, 'O PDF da casa')
     assert.deepEqual(row.passlist?.of, { passed: 1, all: 1 })

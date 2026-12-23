@@ -304,7 +304,7 @@ export class Acts implements RowActs {
       own.links = acts.map((a) => {
         const b = button(`is-ac${a.primary ? ' pri' : ''}`, a.label)
         // The full form's buttons carry the glyph of what they do; the light form's are words in the line.
-        if (full) b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : 'check'), b.childNodes[0] ?? null)
+        if (full) b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : a.id === 'talk' ? 'chat-circle-dots' : 'check'), b.childNodes[0] ?? null)
         b.dataset.act = a.id
         tagged(b, 'acts')
         b.disabled = busy
@@ -542,6 +542,7 @@ export class Acts implements RowActs {
       case 'resolve': this.open('a', id); break
       case 'return': this.open('r', id); break
       case 'approve': void this.approve(id); break
+      case 'talk': void this.talk(id); break
       case 'mark': e.preventDefault(); void this.mark(id); break
       case 'dismiss': this.notes.delete(id); this.touch(id); this.sections?.relayout(); break
       default: return false
@@ -1250,6 +1251,19 @@ export class Acts implements RowActs {
     if (channel === undefined) { await this.whereToTalk(item, ask); return }
     if (this.host.converse?.(channel, quote)) return
     this.quickView(channel, quote)
+  }
+
+  /**
+   * "Conversar" of a waiting deliverable: the same as discussing it, but an issue with no channel gets one on the click, with no menu.
+   * A second click while the channel is being made does nothing (`createChannel` is under the issue's own lock).
+   */
+  private async talk(item: string): Promise<void> {
+    const doc = this.host.doc()
+    if (!doc || this.disposed) return
+    if (doc.summary.channel !== undefined) { await this.discuss(item); return }
+    // No channel is made for an item that already left the issue (`quoted` says so).
+    if (!this.quoted(item)) return
+    await this.goOn(item, () => this.createChannel())
   }
 
   /** The quote in the channel's quick view; a refusal says what to do. */
