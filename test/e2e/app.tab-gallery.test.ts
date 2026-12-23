@@ -465,6 +465,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     await web('navegador do agente', () => page.evaluate(a => window.__tether.browserNewTabFor(a.slot, a.desk), { slot: marked, desk }))
     await open('canal', 'channel', () => page.evaluate(c => window.__tether.ext.channels.open(c, 'conferencia'), toMe))
     await open('canal avisos', 'channel', () => page.evaluate(c => window.__tether.ext.channels.open(c, 'avisos'), toAll))
+    await open('soul em chat', 'soul-chat', () => page.evaluate(() => { window.__tether.ext.soul.openChat('C:\\') }))
     const makeEffort = async (title: string): Promise<string> => (await page.evaluate(a => window.__tether.ext.efforts.request('create', a), { title, owner: marked })).id
     const e1 = await makeEffort('Levantar a planta')
     const e2 = await makeEffort('Cobrir a laje')
