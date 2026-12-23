@@ -2599,15 +2599,23 @@ class DaemonImpl implements Daemon {
 
   /**
    * Whose acts are those of a pane that proved itself: an agent's pane is that agent; a shell is the person, unless an agent
-   * created it (whoever types there): then it is that agent, or nobody once its pane is gone.
+   * created it (whoever types there) or commands it now with the hand: then it is that agent. Nobody, once the agent's pane is
+   * gone, or when the one that created it and the one that commands it differ (each would borrow the other's panes).
    */
   private actorOf(slot: Slot, depth = 0): AskerIdentity {
     const { slotId, agent, creator } = slot.meta
     if (agent !== 'shell') return { who: 'agent', slotId }
-    if (creator?.kind !== 'agent') return { who: 'person' }
-    const parent = creator.slotId && depth < 8 ? this.slotMap.get(creator.slotId) : undefined
-    const by = parent ? this.actorOf(parent, depth + 1) : undefined
-    return by?.who === 'agent' ? { who: 'agent', slotId: by.slotId, shell: slotId } : { who: 'unproven', why: 'agent-gone' }
+    const agentOf = (id: string | undefined): string | undefined => {
+      const from = id !== undefined && depth < 8 ? this.slotMap.get(id) : undefined
+      const by = from ? this.actorOf(from, depth + 1) : undefined
+      return by?.who === 'agent' ? by.slotId : undefined
+    }
+    const commander = this.door.commanderOf?.(slotId)
+    const made = creator?.kind === 'agent'
+    if (!made && commander === undefined) return { who: 'person' }
+    const by = [...new Set([...(made ? [agentOf(creator.slotId)] : []), ...(commander !== undefined ? [agentOf(commander)] : [])])]
+    if (by.includes(undefined)) return { who: 'unproven', why: 'agent-gone' }
+    return by.length === 1 ? { who: 'agent', slotId: by[0]!, shell: slotId } : { who: 'unproven', why: 'two-agents' }
   }
 
   /** The one guard of what a pane asks through the pipe: a refusal answers `door-denied` to a request and drops a keystroke. Logs the type and the slot alone. */
@@ -2705,7 +2713,7 @@ class DaemonImpl implements Daemon {
         if (req.direct === true) client.direct = true
         client.greeted = true
         clearTimeout(client.helloTimer)
-        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
+        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.asker ? { acts: this.identityOf(client.asker).who } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':

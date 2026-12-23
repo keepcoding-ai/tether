@@ -169,11 +169,13 @@ export class DoorHost implements DoorSeams {
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
 
-  keysReady(): Promise<void> { return this.slotKeys.ready }
+  async keysReady(): Promise<void> { await Promise.all([this.slotKeys.ready, this.objects.ready.catch(() => {}), this.desks.ready]) }
 
   proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }
 
   actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.desks.actOn(slotId, paneId, act) }
+
+  commanderOf(paneId: string): string | undefined { return this.desks.commanderOf(paneId) }
 
   noteHabit(deskId: string, what: { folder?: string; profileId?: string }): void { this.desks.noteHabit(deskId, what) }
 

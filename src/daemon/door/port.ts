@@ -153,12 +153,14 @@ export interface DoorSeams {
   /** A pane was born in `deskId` (the desk it was asked into): its folder and profile are remembered as that desk's habit and the overall one. */
   noteHabit?(deskId: string, what: { folder?: string; profileId?: string }): void
   deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean, agent?: string): { paneRequest: { deskId: string }; opened?: () => void } | undefined
-  /** Resolves once the keys of the panes a previous tetherd launched were read, so `proves` answers for them. */
+  /** Resolves once the keys of the panes a previous tetherd launched, the owners and the desks were read, so `proves` and `commanderOf` answer for them. */
   keysReady?(): Promise<void>
   /** The key is the one of the slot's current run. Absent: nobody proves anything. */
   proves?(slotId: string, key: string | undefined): boolean
   /** Whether agent `slotId` may act on another pane, as the extension that gives panes to agents says. Absent, or no such extension: it may not. */
   actOn?(slotId: string, paneId: string, act: PaneAct): PaneVerdict
+  /** The agent that commands the pane and has the hand on it now. */
+  commanderOf?(paneId: string): string | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean
   /** A claim of the core's own on the slot's window (DoorDelivery.claim): the daemon types first, the queue goes after the settle. */

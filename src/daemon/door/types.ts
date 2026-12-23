@@ -108,6 +108,8 @@ export interface DoorAgentDesks {
    * hand is not with the person and, for `open-close`, that capability is on. Absent: agents act on their own panes only.
    */
   actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
+  /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
+  commanderOf?(paneId: string): string | undefined
 }
 
 export interface DoorDesks {

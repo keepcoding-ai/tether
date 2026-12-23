@@ -1,5 +1,6 @@
 // What the core asks this extension when it places a pane an agent opens (`DoorDesks.placeForAgent`): the desks the agent commands,
-// the last one it opened something in, whether a desk lets an agent open panes, and whether the agent may act on a pane (the pipe's guard). The map and the rule are the core's; the
+// the last one it opened something in, whether a desk lets an agent open panes, and, for the pipe's guard, whether the agent may act
+// on a pane and which agent has the hand on it. The map and the rule are the core's; the
 // ownership and the inventory are this extension's, so the core is handed these answers, never the stores.
 // Also the person's "Retomar" of an agent desk (`resume-panes`): the renderer cannot start a slot, so it asks here.
 import type { DoorAgentDesks, DoorObjects, TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -20,6 +21,7 @@ export function agentDesks(store: OwnershipStore, objects: DoorObjects, gate: Wr
     mayOpen: (deskId) => capabilityOn('open-close', objects.get<Inventory>('desk', deskId, OBJECT_KEYS.inventory)),
     // The person's typing silence is the gate's rule for a raw write of the door; here only who commands and who has the hand count.
     actOn: (slotId, paneId, act) => gate.check(paneId, slotId, { presence: false }) ?? (act === 'open-close' && !capOn({ store }, 'open-close', paneId) ? 'off' : 'ok'),
+    commanderOf: (paneId) => { const e = store.effectiveOf(paneId); return e.hand === 'owner' && e.via !== 'self' ? e.commander : undefined },
   }
 }
 

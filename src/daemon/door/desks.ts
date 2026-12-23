@@ -260,6 +260,8 @@ export class DeskService implements DoorDesks {
   /** Whether the agent may act on another's pane: the extension's answer; without one no agent commands anything. */
   actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.agents?.actOn?.(slotId, paneId, act) ?? 'not-commanded' }
 
+  commanderOf(paneId: string): string | undefined { return this.agents?.commanderOf?.(paneId) }
+
   useAgentDesks(provider: DoorAgentDesks): IDisposable {
     if (this.agents) throw new Error('as mesas dos agentes já têm quem responda')
     this.agents = provider

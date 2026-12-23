@@ -502,12 +502,12 @@ async function cmdOpen(args: string[]): Promise<number> {
   }
   client?.close()
   if (!client && !here) err('tetherd parado: rodando neste terminal\n')
-  return openHere(ctx, slot, slots, choice)
+  return openHere(ctx, slot, slots, choice, client?.hello.acts)
 }
 
 /** `open --here`: the daemon's trust rules, applied by the CLI before running in this terminal. */
-async function openHere(ctx: Context, slot: SlotState, slots: SlotState[], choice: 'new' | 'resume' | undefined): Promise<number> {
-  onlyOwnSlot(ctx.home, process.env, slot.slotId)
+async function openHere(ctx: Context, slot: SlotState, slots: SlotState[], choice: 'new' | 'resume' | undefined, acts?: DaemonClient['hello']['acts']): Promise<number> {
+  onlyOwnSlot(ctx.home, process.env, slot.slotId, acts)
   const meta = readSlot(ctx.home, slot.slotId)
   if (!meta) throw new Error(`slot sem metadados no disco: ${slot.slotId}`)
   if (slot.status === 'running' || slot.status === 'starting' || slot.status === 'queued') {

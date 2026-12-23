@@ -377,6 +377,47 @@ describe('the pipe, guarded', () => {
     assert.match(message, /não é a sua.*se você é a pessoa, use um terminal aberto por você/)
   })
 
+  test("the person's shell, commanded by an agent with the hand: what is typed there acts as the agent; hers again once she takes it", async () => {
+    const type = (line: string): string => `"${process.execPath}" "${BIN}" ${line}\r`
+    const K = (await rig.rec.client.request({ t: 'create', kind: 'shell', cwd: rig.home, args: process.platform === 'win32' ? [process.env.ComSpec!] : ['/bin/sh'], start: true })).slot!.slotId
+    const D = await rig.agent('D2')
+    await rig.rec.client.request({ t: 'attach', slotId: K, cols: 200, rows: 40 })
+    await rig.appSet('pane', K, 'owner', { owner: A, since: new Date().toISOString(), givenBy: 'user' })
+    const screen = async (): Promise<string> => (await rig.rec.client.request({ t: 'read-screen', slotId: K })).screen!.data.replace(/\x1b\[\d*C/g, ' ').replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ')
+    await waitFor(async () => (await rig.state(K))!.status === 'running', 15_000, 'the shell runs')
+    a.input(K, type(`stop ${D}`))
+    await waitFor(async () => /não é a sua/.test(await screen()), 40_000, 'the refusal on its screen').catch(async (e: Error) => { throw new Error(`${e.message}: ${await screen()}`) })
+    a.input(K, type('daemon stop --force'))
+    await waitFor(async () => /só a pessoa/.test(await screen()), 60_000, 'the refusal of the shutdown')
+    assert.equal((await rig.state(D))!.status, 'running')
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+
+    await rig.appSet('pane', K, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
+    rig.rec.client.input(K, type(`stop ${D}`))
+    await waitFor(async () => (await rig.state(D))!.status !== 'running', 60_000, 'the person stopped D')
+  })
+
+  test("what a commanded shell opens is the agent's, and `open --here` there runs no other pane", async () => {
+    const K = await rig.shell()
+    const who = rig.identity(K)
+    const k = await rig.as(who)
+    assert.equal(k.hello.acts, 'person')
+    await rig.appSet('pane', K, 'owner', { owner: A, since: new Date().toISOString(), givenBy: 'user' })
+    assert.equal((await rig.as(who)).hello.acts, 'agent')
+    assert.equal((await k.request({ t: 'create', kind: 'shell', cwd: rig.home })).slot!.creator?.slotId, A, 'on the connection already open too')
+    const here = await rig.cli(who, 'open', S, '--here', '--new')
+    assert.equal(here.code, 1)
+    assert.match(here.err, /recusado/)
+  })
+
+  test('a shell of one agent commanded by another acts for neither', async () => {
+    const both = (await a.request({ t: 'create', kind: 'shell', cwd: rig.home })).slot!.slotId
+    await rig.appSet('pane', both, 'owner', { owner: B, since: new Date().toISOString(), givenBy: 'user' })
+    const c = await rig.as(rig.identity(both))
+    for (const pane of [A, B, both]) assert.equal(await answer(c, { t: 'rename-slot', slotId: pane, name: 'x' }), denied)
+    assert.match(await c.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message), /comandado por outro/)
+  })
+
   test('a shell whose agent is gone is nobody; an unproven connection creates nothing', async () => {
     const X = await rig.agent('X')
     const x = await rig.as(rig.identity(X))
