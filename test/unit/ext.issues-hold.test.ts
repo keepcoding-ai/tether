@@ -308,7 +308,9 @@ describe('the one the summary shows', () => {
     const doc = block(askQuestion(planned('a'), { question: 'Qual?' }, ANA).doc, 'p1', { reason: 'r', wait: { question: 'q2' } }).doc
     assert.deepEqual(shown(doc), { item: 'p1', text: 'a', reason: 'r', turn: 'you', question: 'q2', review: '2026-12-13T10:00:00.000Z' })
     assert.equal(shown(doc, issue({ id: 'b1', name: 'bia' }))!.turn, 'to')
-    assert.equal(shown(resolveQuestion(doc, { item: 'q2' }, GUGA).doc)!.turn, 'owner')
+    const answered = resolveQuestion(doc, { item: 'q2' }, GUGA).doc
+    assert.equal(shown(answered)!.turn, 'owner')
+    assert.equal(shown(resolveQuestion(answered, { item: 'q2', reopen: true }, ANA).doc)!.turn, 'you', 'opened again, it is waited for again')
     assert.equal(shown(doc, closeIssue(issue(), undefined, GUGA).issue), undefined)
     assert.equal(shown(planned('a')), undefined)
   })
