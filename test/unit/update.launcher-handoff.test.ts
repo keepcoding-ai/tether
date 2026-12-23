@@ -1,14 +1,12 @@
 // The launcher going back to the previous version hands tetherd back too: after the failed app is gone and before the
-// previous one opens. handBackDaemon touches only the tetherd of a home whose apply is of this install.
+// previous one opens.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { handBackDaemon, handoffPath } from '../../src/update/handoff.ts'
 import { writeCurrent, type Current } from '../../src/update/layout.ts'
 import { launch, type LauncherDeps } from '../../src/update/launcher.ts'
-import { updateStatePath, writeUpdateState } from '../../src/update/state.ts'
 
 const folders: string[] = []
 after(() => { for (const f of folders) rmSync(f, { recursive: true, force: true }) })
@@ -62,15 +60,4 @@ describe('update launcher handoff', () => {
     assert.deepEqual(w.events, ['open 0.2.0'])
   })
 
-  test('a launcher of another folder leaves the tetherd of this home alone', async () => {
-    const root = await install()
-    const home = join(root, 'home')
-    await handBackDaemon(home, root, '0.1.0')
-    await writeUpdateState(updateStatePath(home), {
-      v: 1, channel: 'stable', url: 'u', current: '0.1.0', result: { kind: 'unknown' },
-      apply: { root: join(root, 'other'), from: '0.1.0', version: '0.2.0', asset: { name: 'a', url: 'u', size: 1, sha256: 'c'.repeat(64) }, mode: 'now', step: 'relaunching', at: '' },
-    })
-    await handBackDaemon(home, root, '0.1.0')
-    assert.equal(existsSync(handoffPath(home)), false)
-  })
 })

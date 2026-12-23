@@ -2,21 +2,17 @@
 // version that comes, asks the running tetherd for `handoff` (it saves its state and leaves, the panes stay in tether-ptyd)
 // and waits for its process to end: a new tetherd adopts no pane of one still alive. While the note is fresh, a tetherd of any
 // other installed version refuses to start (daemon/main.ts), so a command from an old pane does not bring the old one back.
-import { readFileSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
-import { userInfo } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pidExists } from '../core/liveness.ts'
 import { DaemonClient } from '../daemon/client.ts'
-import { pipePath } from '../daemon/protocol.ts'
 import { errorCode, writeAtomic } from '../exec/atomic-write-async.ts'
 import { isVersion } from './manifest.ts'
-import { readUpdateState, updateStatePath } from './state.ts'
 
 /** How long the note holds: far more than the new version takes to start its tetherd, short if the requester died. */
 export const HANDOFF_TTL_MS = 60_000
-/** How long the old tetherd has to end after accepting. */
+/** How long the old tetherd has to answer, accept and end. */
 export const HANDOFF_EXIT_MS = 30_000
 
 export const handoffPath = (home: string): string => join(home, 'update', 'handoff.json')
@@ -38,12 +34,12 @@ export function codeVersion(path: string): string | undefined {
   return isVersion(version) ? version : undefined
 }
 
-/** The version a tetherd running the code at `codeDir` must give way to; undefined when it may start. Sync: the boot's path. */
-export function refusedByHandoff(home: string, codeDir: string, now = Date.now()): string | undefined {
+/** The version a tetherd running the code at `codeDir` must give way to; undefined when it may start. */
+export async function refusedByHandoff(home: string, codeDir: string, now = Date.now()): Promise<string | undefined> {
   const mine = codeVersion(codeDir)
   if (mine === undefined) return undefined
   try {
-    const { to, at } = JSON.parse(readFileSync(handoffPath(home), 'utf8')) as { to?: unknown; at?: unknown }
+    const { to, at } = JSON.parse(await readFile(handoffPath(home), 'utf8')) as { to?: unknown; at?: unknown }
     const age = now - Date.parse(String(at))
     return isVersion(to) && to !== mine && age < HANDOFF_TTL_MS ? to : undefined
   } catch { return undefined }
@@ -56,43 +52,44 @@ export interface HandoffOptions {
   to: string
   /** Whether the old tetherd's process still lives (tests run it in their own process). */
   alive?: (pid: number) => boolean | Promise<boolean>
-  exitMs?: number
+  timeoutMs?: number
 }
 
-/** `none`: no tetherd answers, there is nothing to hand over. A refusal or a tetherd that does not end throws, and the note goes. */
-export async function requestHandoff({ home, pipe, to, alive = pidExists, exitMs = HANDOFF_EXIT_MS }: HandoffOptions): Promise<'handed' | 'none'> {
+/**
+ * `none`: no tetherd answers, there is nothing to hand over. A refusal (DaemonError), a tetherd that does not answer or one
+ * that does not end in time throws, and the note goes.
+ */
+export async function requestHandoff({ home, pipe, to, alive = pidExists, timeoutMs = HANDOFF_EXIT_MS }: HandoffOptions): Promise<'handed' | 'none'> {
   await writeHandoff(home, to)
+  const deadline = Date.now() + timeoutMs
+  const slow = (): Error => new Error(`o tetherd não passou o bastão em ${timeoutMs / 1000} s`)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(slow()), timeoutMs) })
+  late.catch(() => {})
+  let client: DaemonClient | undefined
+  let over = false
   try {
-    let client: DaemonClient
-    try { client = await DaemonClient.open(pipe, 'cli', { home }) } catch (e) {
+    const opening = DaemonClient.open(pipe, 'cli', { home })
+    opening.then((c) => { if (over) c.close() }, () => {})
+    try { client = await Promise.race([opening, late]) } catch (e) {
       const code = errorCode(e)
       if (code === 'ENOENT' || code === 'ECONNREFUSED') return 'none'
       throw e
     }
     const { pid } = client.hello
-    try { await client.request({ t: 'handoff', to }) } finally { client.close() }
-    const deadline = Date.now() + exitMs
+    await Promise.race([client.request({ t: 'handoff', to }), late])
+    client.close()
     while (await alive(pid)) {
-      if (Date.now() >= deadline) throw new Error(`o tetherd (pid ${pid}) aceitou a troca mas não encerrou em ${exitMs / 1000} s`)
+      if (Date.now() >= deadline) throw slow()
       await sleep(100)
     }
     return 'handed'
   } catch (e) {
     await clearHandoff(home)
     throw e
+  } finally {
+    over = true
+    clearTimeout(timer)
+    client?.close()
   }
-}
-
-const samePath = (a: string, b: string): boolean => process.platform === 'win32'
-  ? resolve(a).toLowerCase() === resolve(b).toLowerCase()
-  : resolve(a) === resolve(b)
-
-/**
- * The launcher going back to `to`: hands the tetherd back, but only when the apply recorded in this home is of the install at
- * `root` (a launcher over another folder, as a test's, never touches the tetherd of this home).
- */
-export async function handBackDaemon(home: string, root: string, to: string): Promise<void> {
-  const apply = (await readUpdateState(updateStatePath(home)))?.apply
-  if (!apply || !samePath(apply.root, root)) return
-  await requestHandoff({ home, pipe: pipePath(home, userInfo().username), to })
 }

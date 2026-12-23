@@ -92,7 +92,7 @@ async function main(): Promise<void> {
     process.stdout.write(`tetherd já está em execução (pid ${running.pid}) em ${pipe}\n`)
     return void await finish(0)
   }
-  const awaited = refusedByHandoff(home, import.meta.dirname)
+  const awaited = await refusedByHandoff(home, import.meta.dirname)
   if (awaited !== undefined) {
     log(`the panes are being handed to the tetherd of version ${awaited}; this one is of another version and leaves`)
     process.stderr.write(`tetherd: o tether está trocando para a versão ${awaited}; tente de novo em instantes\n`)

@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tetherHome } from '../core/paths.ts'
-import { handBackDaemon } from './handoff.ts'
 import { launch } from './launcher.ts'
+import { handBackDaemon } from './rollback.ts'
 
 const [root, ...args] = process.argv.slice(2)
 
@@ -22,7 +22,7 @@ if (!root) {
   launch({
     root,
     log,
-    handoff: (_failed, to) => handBackDaemon(tetherHome(), root, to),
+    handoff: (failed, to) => handBackDaemon({ home: tetherHome(), root, failed, to, log }),
     spawn: folder => {
       const child = spawn(join(folder, exe), args, { cwd: folder, detached: true, stdio: 'ignore' })
       const exited = new Promise<number | null>(resolve => {
