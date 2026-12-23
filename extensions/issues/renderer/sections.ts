@@ -737,7 +737,9 @@ export class Sections implements SectionsPort {
     const stop = [...el.childNodes].find((c) => owned(c) && (c as HTMLElement).dataset.own !== 'box') ?? strip
     // A returned delivery's block stays right after the title (blocks.ts `placeBlock`): the rest goes past it.
     const block = view.kind === 'deliverable' && view.state === 'returned' ? ([...el.childNodes] as HTMLElement[]).find((c) => c.dataset?.block !== undefined) : undefined
-    out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? block.nextSibling : stop))
+    // Read once: what follows the block, so the rest keeps its order. A block elsewhere in the row is placed by `placeBlock` afterwards.
+    const rest = block && stop === block ? block.nextSibling : stop
+    out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? rest! : stop))
     this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
     this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { placeBlock(el, node) } })
   }

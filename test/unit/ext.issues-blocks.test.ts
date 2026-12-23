@@ -13,7 +13,7 @@ import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
-import { applyBlock } from '../../extensions/issues/item-rules.ts'
+import { addDeliverables, applyBlock } from '../../extensions/issues/item-rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { ItemsDoc, type IssueEvent } from '../../extensions/issues/schema.ts'
 import { EditorSlot, type EditorOptions } from '../../extensions/issues/renderer/blocks.ts'
@@ -864,6 +864,27 @@ describe('the open block in a row that waits for her', () => {
     const head = t.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'needs')!
     await t.press(head); await t.press(head)
     placed(row(), 'drawn again')
+  })
+
+  test('returned with serves lines and a note: title, block, the lines in their order, the note; repainted and coming from waiting', async () => {
+    const s = new Scene()
+    s.description = '## Visão\n\nA frase.\n\n- v1: um'
+    s.act((d, st) => addDeliverables(d, [{ text: 'A foto', why: 'v1 | porque sim' }], st))
+    const id = s.items.deliverables[0]!.id
+    s.deliver(id)
+    s.act((d, st) => applyBlock(d, { item: id, on: true, text: 'um' }, st))
+    const t = await tab(s)
+    await t.press(sign(t.row(id)!))
+    const order = ['is-ti', 'BLOCK', 'is-sv', 'is-sv-w', 'is-p', 'strip']
+    await t.emit(s.returnIt(id, 'falta'))
+    assert.deepEqual(parts(t.row(id)!), order, 'from waiting')
+    // A topic of the vision reworded: the serves line changes, so the row is filled again with the block already in its place.
+    const before = t.row(id)!.querySelector('.is-sv')
+    const ev = s.set({ description: 'mudou a visão' }, PERSON)
+    s.description = '## Visão\n\nA frase.\n\n- v1: outro'
+    await t.emit({ ...ev, description: true })
+    assert.equal(t.row(id)!.querySelector('.is-sv') === before, false, 'filled again')
+    assert.deepEqual(parts(t.row(id)!), order, 'repainted')
   })
 
   test('a delivery that starts to wait while its block is written takes it before the acts, with the focus; returned, right after the title', async () => {
