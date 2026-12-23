@@ -171,7 +171,8 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-qa svg.ph { width: 15px; height: 15px; }
 .bd-qa.float { position: absolute; top: 5px; right: 5px; background: var(--qa-bg, var(--bg-3, var(--bg-hover))); border-radius: 5px; }
 .bd-qa.float::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--qa-bg, var(--bg-3, var(--bg-hover)))); pointer-events: none; }
-.bd-card.held { background: var(--bg-3, var(--bg-hover)); }
+/* lit while its own menu is up, or the owner's (the app says so on the opener) */
+.bd-card.held, .bd-card:has(.bd-who[aria-expanded="true"]) { background: var(--bg-3, var(--bg-hover)); }
 @container bdkc (max-width: 220px) { .bd-card .bd-cf { gap: 6px; } .bd-pl .pa-bar { width: 16px; } }
 
 /* the empty words */
@@ -373,7 +374,18 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-dr-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bd-dr-main > span { overflow: hidden; text-overflow: ellipsis; }
 .bd-pane .bd-dr .bd-btn { flex: none; margin: 0; }
-/* The owner's name leads to the agent's tab (issues/renderer/agent-link.ts). */
-.bd-who.is-agent-link { cursor: pointer; border-radius: 4px; }
-.bd-who.is-agent-link:hover > span { text-decoration: underline; }
-.bd-who.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* An agent owner as one piece (agent-piece.ts), in the looks of a channel's speaker; the channels' sheet may not be loaded. */
+.bd-who.ag { gap: 0; position: relative; z-index: 1; }
+.bd-pane .bd-who.ag { color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); }
+.bd-pane button.bd-who.ag { min-width: 0; max-width: 100%; padding: 0 2px; margin: 0 -2px; border: 0; border-radius: 4px; background: none; font: inherit; text-align: left; cursor: pointer; }
+.bd-pane button.bd-who.ag:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.bd-pane button.bd-who.ag:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.bd-pane .bd-who.ag.gone { opacity: .55; }
+/* 16 px cells, never taller than the line's own text */
+.bd-who.ag > .ch-em, .bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-block: -1px; flex: none; }
+.bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-inline: 3px 4px; }
+.bd-who.ag > .ch-em { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-bg-a)); border: 1px solid hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-line-a)); }
+.bd-who.ag .ch-em .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
+.bd-who.ag .ch-em svg.ph { width: 10px; height: 10px; }
+.bd-who.ag .emb-chip svg.ph { width: 11px; height: 11px; }
+.bd-who.ag .ch-agent { min-width: 0; font-weight: 600; white-space: nowrap; }

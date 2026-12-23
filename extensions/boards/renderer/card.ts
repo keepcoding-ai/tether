@@ -2,9 +2,9 @@
 // under way, the owner, up to two tags and the day. Two cards with the same signature are the same card, so the reconcile leaves
 // the node as it is. No requests: the pane gives the click.
 import { icon } from '../../../app/renderer/icons.ts'
-import { agentLinkKind, linkAgent, type AgentLinkDeps, type AgentLinkKind } from '../../issues/renderer/agent-link.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNo, issueSpoken, issueTitled, milestoneCount, planStateCount } from '../../issues/words.ts'
+import { agentPiece, whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
 import { el } from './dom.ts'
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -44,7 +44,7 @@ export function planWords(p: CardPlan): string {
   return `${of} ${milestoneCount(p.all)} ${p.all === 1 ? 'feito' : 'feitos'}${blocked}`
 }
 
-export interface CardView {
+export interface CardView extends Who {
   id: string
   number: number
   title: string
@@ -52,11 +52,8 @@ export interface CardView {
   waits: string | undefined
   now: { kind: NowKind; text: string } | undefined
   plan: CardPlan
-  owner: string
-  /** The owner's id, when it has one; with `ownerLink`, what the name leads to. */
-  ownerId: string | undefined
-  /** What the name of the owner is (link, gone, person); undefined: drawn as plain text. */
-  ownerLink: AgentLinkKind | undefined
+  /** Alt+click peeks the issue (the issues' acts are on). */
+  peeks: boolean
   tags: string[]
   moreTags: number
   when: string
@@ -64,7 +61,7 @@ export interface CardView {
 }
 
 /** What a card says of an issue. The summary's counts decide, the words are the daemon's (`now`, `toName`). */
-export function cardView(s: Summary, now: number, links?: Pick<AgentLinkDeps, 'get'>): CardView {
+export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): CardView {
   const q = s.questions
   const d = s.to === 'user' ? s.delivered : 0
   const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
@@ -79,15 +76,15 @@ export function cardView(s: Summary, now: number, links?: Pick<AgentLinkDeps, 'g
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, plan, owner: s.ownerName || 'sem dono', ownerId: s.owner || undefined,
-    ownerLink: links && s.owner ? agentLinkKind(s.owner, links) : undefined,
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, plan, peeks,
+    ...whoOf(s.owner, s.ownerName || 'sem dono', links),
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
 }
 
 const OPEN_TIP = 'Clique: abrir a issue'
-/** The card peeks too (card-acts.ts). */
-const CARD_TIP = `${OPEN_TIP}\nAlt+clique: espiar`
+/** The card peeks too (card-acts.ts), while the issues' acts are on. */
+const PEEK_TIP = `${OPEN_TIP}\nAlt+clique: espiar`
 
 /**
  * The button that opens an issue: the number first (grey, never cut), a space, the title. One inline run, so the clamp and the
@@ -125,20 +122,21 @@ function buildPlan(p: CardPlan): HTMLElement | undefined {
   return box
 }
 
-/** The card's DOM. The title is the button (Enter opens it); the whole card is the click (data-open on the card, one listener on the pane). */
-/** The owner's mark and name; a link to the agent's tab when the card was given the means (it stops the click, so the card does not open). */
-export function buildWho(v: CardView, links: AgentLinkDeps | undefined): HTMLElement {
+/** An agent owner is its identity, one piece (it stops the click, so the card does not open); else plain words. */
+export function buildWho(v: Who, links: OwnerLinks | undefined): HTMLElement {
+  if (links && v.ownerId && v.face && (v.ownerLink === 'link' || v.ownerLink === 'gone')) return agentPiece(v.ownerId, v.face, v.ownerLink, links)
   const who = el('span', 'bd-who')
-  who.append(icon('robot'), el('span', '', v.owner))
-  if (links && v.ownerId && v.ownerLink) linkAgent(who, v.ownerId, v.owner, links)
+  if (v.ownerLink === 'person') who.append(icon('robot'))
+  who.append(el('span', '', v.owner))
   return who
 }
 
-export function buildCard(v: CardView, links?: AgentLinkDeps): HTMLElement {
+/** The card's DOM. The title is the button (Enter opens it); the whole card is the click (data-open on the card, one listener on the pane). */
+export function buildCard(v: CardView, links?: OwnerLinks): HTMLElement {
   const card = el('article', 'bd-card')
   card.dataset.open = v.id
   const h = el('h4')
-  const t = titleButton('bd-t', v, CARD_TIP)
+  const t = titleButton('bd-t', v, v.peeks ? PEEK_TIP : OPEN_TIP)
   h.append(t)
   card.append(h)
   if (v.waits) {

@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { ContextMenuItem, ContextMenuRow, TetherUi } from '../../app/renderer/ext-api.ts'
-import { agentPiece, ownerLinks, whoOf, type OwnerLinks } from '../../extensions/boards/renderer/agent-piece.ts'
+import { identityOf } from '../../app/renderer/agent-identity-rules.ts'
+import { agentPiece, DrawnOwners, ownerLinks, whoOf, type OwnerLinks } from '../../extensions/boards/renderer/agent-piece.ts'
+import { buildCard, cardSig, cardView } from '../../extensions/boards/renderer/card.ts'
+import { reconcile } from '../../extensions/boards/renderer/dom.ts'
+import type { Summary } from '../../extensions/issues/schema.ts'
 import { FakeElement, page } from './support/channel-dom.ts'
 
 page.body = new FakeElement('body')
@@ -96,6 +100,36 @@ describe('the composition', () => {
     assert.equal(whoOf(undefined, 'sem dono', links).face, undefined)
     assert.equal(whoOf('user', 'Você', links).face, undefined)
     assert.equal(whoOf('s_a', 'Ana', undefined).face, undefined)
+  })
+})
+
+describe('an identity that changes while drawn', () => {
+  const sum = (n: number, owner: string): Summary => ({
+    id: `i_${n}`, number: n, title: `Issue ${n}`, stage: 'doing', owner, ownerName: owner, to: 'user', toName: 'Você', openedBy: 's', openedByName: 'S', tags: [],
+    created: '2026-12-01T10:00:00.000Z', updated: '2026-12-02T10:00:00.000Z', withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0,
+    counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 },
+  })
+
+  test('only that agent\'s cards are rebuilt; a change of state alone rebuilds nothing', () => {
+    const names: Record<string, string> = { s_a: 'Ana', s_b: 'Bia' }
+    const drawn = new DrawnOwners()
+    const links: OwnerLinks = {
+      get: () => ({ alive: true }), focus: () => true,
+      identity: (s) => identityOf({ kind: 'claude', name: names[s]!, seed: s }),
+    }
+    const noting: OwnerLinks = { ...links, drew: (s, k) => { drawn.note(s, k) } }
+    const column = new FakeElement('div')
+    const items = [sum(1, 's_a'), sum(2, 's_b'), sum(3, 's_a')]
+    const paint = (): number => reconcile(column as unknown as HTMLElement, items.map((s) => cardView(s, 0, noting)), (v) => v.id, cardSig, (v) => buildCard(v, noting)).length
+    assert.equal(paint(), 3)
+    assert.equal(drawn.stale('s_a', links), false)
+    assert.equal(drawn.stale(undefined, links), false)
+    assert.equal(drawn.has('s_zz'), false)
+    names.s_a = 'Alice'
+    assert.equal(drawn.stale('s_b', links), false)
+    assert.equal(drawn.stale(undefined, links), true)
+    assert.equal(paint(), 2)
+    assert.equal(drawn.stale(undefined, links), false)
   })
 })
 

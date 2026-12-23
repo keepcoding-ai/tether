@@ -39,6 +39,10 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   // A card's menu with the issues' acts off (card-acts.ts); with them on, the rows are the issue's own
   'boards.card-open': 'action',
   'boards.card-copy': 'action',
+  // The menu of an owner's piece (agent-piece.ts); the identity rows between them are the core's
+  'boards.agent-go': 'action',
+  'boards.agent-peek': 'action',
+  'boards.agent-copy': 'action',
   // "Só as issues…": who and what, where, when
   'boards.add.me': 'who',
   'boards.add.agent': 'who',

@@ -17,7 +17,7 @@ import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
 import { buildWho, cardView, titleButton, type CardView } from './card.ts'
 import { createDoneBox } from './done-box.ts'
 import type { ClosedView } from '../closed-rules.ts'
-import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
+import type { OwnerLinks } from './agent-piece.ts'
 import { drawersLast } from './desk-names.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
@@ -34,7 +34,7 @@ export interface RowView extends CardView {
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<AgentLinkDeps, 'get'>): RowView {
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>): RowView {
   return { ...cardView(s, now, links), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
@@ -53,7 +53,7 @@ export interface ListInput {
   /** The closed issues' view; `items` then holds only the closed ones shown as rows. */
   closed?: ClosedView
   /** What an owner's name needs to lead to the agent's tab; absent: plain text. */
-  agentLinks?: AgentLinkDeps
+  agentLinks?: OwnerLinks
   items: readonly Summary[]
   now: number
   grouping: Grouping
@@ -78,7 +78,7 @@ export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por 
 
 interface GroupEl { key: string; section: HTMLElement; head: HTMLButtonElement | undefined; label: HTMLElement | undefined; count: HTMLElement | undefined; rows: HTMLElement; more: HTMLButtonElement; sig: string }
 
-export function buildRow(v: RowView, links?: AgentLinkDeps): HTMLElement {
+export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   const row = el('div', 'bd-lr')
   row.dataset.open = v.id
   const grip = el('span', 'bd-gr')

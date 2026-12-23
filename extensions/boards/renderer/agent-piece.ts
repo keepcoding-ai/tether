@@ -43,6 +43,28 @@ export function whoOf(slot: string | undefined, name: string, links: Pick<OwnerL
   return { ...who, owner: face.name, face }
 }
 
+/** What each agent's piece shows on screen, to tell a real change from an agent merely changing state. */
+export class DrawnOwners {
+  private readonly keys = new Map<string, string>()
+
+  note(slot: string, key: string): void { this.keys.set(slot, key) }
+  has(slot: string): boolean { return this.keys.has(slot) }
+
+  /**
+   * True when a piece of this agent (undefined: of any) would read differently now. Those are forgotten: the repaint notes
+   * again the ones still drawn. `links` without `drew`, so asking records nothing.
+   */
+  stale(slot: string | undefined, links: Pick<OwnerLinks, 'get' | 'identity'> | undefined): boolean {
+    let any = false
+    for (const s of slot === undefined ? [...this.keys.keys()] : [slot]) {
+      const who = whoOf(s, '', links)
+      if (who.face && who.ownerLink && faceKey(who.ownerLink, who.face) === this.keys.get(s)) continue
+      any = this.keys.delete(s) || any
+    }
+    return any
+  }
+}
+
 /** The engine's cell (`.ch-em`) with the core's engine seal in it; the cell speaks for the seal. */
 function engineCell(id: Identity): HTMLElement {
   const cell = el('span', 'ch-em')

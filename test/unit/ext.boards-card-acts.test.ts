@@ -54,7 +54,7 @@ function rig(o: { active?: boolean; menuRows?: (id: string) => Promise<ContextMe
     visible: () => state.visible, busy: () => state.busy,
   })
   const paint = (column: number, items: Summary[]): void => {
-    reconcile(columns[column]! as unknown as HTMLElement, items.map((s) => cardView(s, NOW)), (v) => v.id, cardSig, (v) => buildCard(v))
+    reconcile(columns[column]! as unknown as HTMLElement, items.map((s) => cardView(s, NOW, undefined, state.active)), (v) => v.id, cardSig, (v) => buildCard(v))
   }
   const card = (id: string): FakeElement => root.querySelector(`[data-open="${id}"]`)!
   const strips = (): FakeElement[] => root.querySelectorAll('.bd-qa')
@@ -71,6 +71,25 @@ const settled = (): Promise<void> => new Promise((r) => { setImmediate(r) })
 const idsOf = (rows: readonly ContextMenuRow[]): (string | undefined)[] => rows.map((r) => (r as ContextMenuItem).id)
 
 beforeEach(() => { watchers.length = 0 })
+
+describe('the owner\'s piece on a card', () => {
+  test('its Alt+click and right click stop there: the card neither peeks the issue nor opens its menu; M with the focus on it still does', async () => {
+    const r = rig()
+    const log: string[] = []
+    const links = { get: () => ({ alive: true }), focus: () => true, peek: (s: string) => { log.push(`peek ${s}`) }, menu: (s: string) => { log.push(`menu ${s}`) } }
+    const card = buildCard(cardView({ ...sum(3), owner: 's_a' }, NOW, links, true), links) as unknown as FakeElement
+    r.root.children[0]!.append(card)
+    const who = card.querySelector('.bd-who')!
+    who.fire('click', { altKey: true })
+    who.fire('contextmenu', { clientX: 3, clientY: 3 })
+    assert.deepEqual(log, ['peek s_a', 'menu s_a'])
+    assert.deepEqual(r.log, [])
+    who.focus()
+    assert.equal(r.press('m', who), true)
+    await settled()
+    assert.deepEqual(r.log, ['menu:i_3'])
+  })
+})
 
 describe('where the strip is', () => {
   test('one strip, in the card under the pointer, gone when the pointer leaves; nothing is read', () => {
@@ -226,6 +245,7 @@ describe('the buttons and Alt+click', () => {
     const r = rig({ active: false })
     r.over('i_1')
     assert.equal(r.button('talk').hidden, true)
+    assert.equal(r.card('i_1').querySelector('.bd-t')!.title.includes('Alt+clique'), false)
     assert.equal(click(r.card('i_1'), { altKey: true }), false)
     r.button('more').fire('click')
     await settled()

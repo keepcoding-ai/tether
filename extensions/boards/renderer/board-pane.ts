@@ -13,10 +13,10 @@ import { conds, lineOf, onlyThisDesk, type Cond, type Filter, type Stage } from 
 import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
+import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
 import { CardActs } from './card-acts.ts'
 import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
-import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, WIDE_MAX, WIDE_PER, type FeedChange } from './feed.ts'
@@ -58,8 +58,10 @@ export interface BoardHost {
   /** The agents of the window, by slot id. */
   agents(): readonly { slot: string; name: string }[]
   nameOf(slot: string): string
-  /** What an owner's name on a card or a row needs to lead to the agent's tab; absent: plain text. */
-  agentLinks?: AgentLinkDeps
+  /** What an owner on a card or a row needs to be drawn as the agent and to lead to it; absent: plain text. */
+  agentLinks?: OwnerLinks
+  /** An agent's state, name or marks may have changed: its slot, or undefined for any of them. */
+  onOwnerChange?(listener: (slot: string | undefined) => void): IDisposable
   say(text: string): void
   /** The issues' acts on one issue (the card's strip, menu and peek); absent or inactive: Abrir and Copiar link. */
   issueActs?: IssueActsFeed
@@ -171,6 +173,11 @@ export class BoardPane {
   private readonly host: BoardHost
   private readonly boardId: string
   private readonly feed: BoardFeed
+  /** The host's links, noting what each owner's piece shows in `drawn`. */
+  private readonly links: OwnerLinks | undefined
+  private readonly drawn = new DrawnOwners()
+  /** An owner may have changed while the pane was out of sight. */
+  private ownersOld = false
   private readonly subs: IDisposable[] = []
   private api: GroupPanelPartInitParameters['api'] | undefined
   private headBar: ActionBar | undefined
@@ -271,6 +278,7 @@ export class BoardPane {
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
+    this.links = host.agentLinks && { ...host.agentLinks, drew: (slot, key) => { this.drawn.note(slot, key) } }
     this.many = new ManyFlow({
       client: host.client, say: (t) => { host.say(t) }, changed: () => { this.manyChanged() }, restore: (set) => { this.choose(set) },
     })
@@ -363,7 +371,10 @@ export class BoardPane {
       if (v && this.kanban && this.view() === 'kanban') this.applyFit() // a change of the way made while it was out of sight is drawn now (classes, and only if it differs)
       // The desk changed while the board was out of sight: it was only marked old, and pays now.
       if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
+      if (v && this.ownersOld) { this.ownersOld = false; this.ownersChanged(undefined) }
     }))
+    const owners = this.host.onOwnerChange?.((slot) => { this.ownersChanged(slot) })
+    if (owners) this.subs.push(owners)
     this.api.setTitle?.(boardTitle(client.board(this.boardId)?.name ?? this.api.title))
     this.paintName()
     this.paintBar()
@@ -514,6 +525,17 @@ export class BoardPane {
       case 'state': this.paintNotice(); this.paintBody(); break
       case 'stages': this.paintStages(c.touched); break
     }
+  }
+
+  /**
+   * The app's agents or marks changed. Agents change state all the time: one that owns nothing drawn costs a lookup, and a
+   * repaint happens only when a piece would read differently (the reconcile then rebuilds only that agent's cards).
+   */
+  private ownersChanged(slot: string | undefined): void {
+    if (this.disposed || (slot !== undefined && !this.drawn.has(slot))) return
+    if (!this.feed.visible) { this.ownersOld = true; return }
+    if (!this.feed.data.loaded || !this.drawn.stale(slot, this.host.agentLinks)) return
+    this.paintStages({ stages: new Set(this.feed.data.stages), ids: new Set() })
   }
 
   private paintName(): void {
@@ -742,7 +764,7 @@ export class BoardPane {
     this.listV.paint({
       items, closed, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
-      ...(this.host.agentLinks ? { agentLinks: this.host.agentLinks } : {}),
+      ...(this.links ? { agentLinks: this.links } : {}),
       empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -1527,7 +1549,7 @@ export class BoardPane {
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.host.agentLinks)
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.links)
     this.drawnLay = this.layKey()
   }
 
@@ -1740,8 +1762,8 @@ export class BoardPane {
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
     c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
-    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.host.agentLinks))
-    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.host.agentLinks)).length
+    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.links, this.host.issueActs?.active))
+    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.links)).length
     c.done?.update(closed, now)
     c.empty.hidden = views.length > 0 || (c.done !== undefined && !c.done.element.hidden)
     // The closed column pages through its own box, and asks by itself for what the latest five and the numbers need.
