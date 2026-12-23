@@ -399,8 +399,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs.two > .is-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; grid-column: 2; grid-row: 1 / span 4; border-left: 1px solid var(--border); padding: 2px 0 22px; }
   .is-secs.two > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ *) { border-top: 0; }
   .is-secs.two:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 0; }
-  /* The vision takes the first row, which keeps its own height when the columns stretch. */
-  .is-secs.two.has-vision { grid-template-rows: max-content; }
+  /* Each section at the left keeps its own height; what the side column or the tab has beyond them goes to a last row. */
+  .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }
+  /* The vision takes one more row, the first. */
+  .is-secs.two.has-vision { grid-template-rows: repeat(4, max-content) 1fr; }
   .is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }
   .is-secs.two.has-vision > .is-sec.vision { border-bottom: 1px solid var(--border); }
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }

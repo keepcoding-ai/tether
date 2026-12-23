@@ -580,6 +580,12 @@ describe('the second column', () => {
     assert.match(wide, /\.is-secs\.two > \.is-side \{[^}]*grid-column: 2;/)
     assert.match(wide, /\.is-secs\.two\.has-vision > \.is-side \{ grid-row: 2/)
     assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
+    // The side column spans them and may be the taller: the left sections keep their height and the rest goes to a last row.
+    // At most three sections stand at the left (needs, deliverables, plan), or the empty line and its form; the vision adds one row.
+    const lf = wide.replace(/\r\n/g, '\n')
+    assert.ok(lf.includes('  .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }'))
+    assert.ok(lf.includes('  .is-secs.two.has-vision { grid-template-rows: repeat(4, max-content) 1fr; }'))
+    assert.ok(lf.includes('grid-row: 1 / span 4;') && lf.includes('.is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }'))
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })
