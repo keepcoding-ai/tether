@@ -233,7 +233,7 @@ describe('the acts answer briefly and refuse with a code', () => {
     const ok = await call('item', { issue: 1, ids: ['p2'], state: 'blocked', hold: { ...hold, wait: { issue: '#2' } } })
     assert.match(ok.text, /marcou "um" como \S+: depende da B; espera a #2 fechar; rever até/)
     assert.match(ok.text, /Prazo para rever: .* \(sugerido: 1 dia\)/)
-    assert.deepEqual([data(ok).hold.wait, data(ok).hold.review], [{ issue: 'i_0000001' }, '2026-12-21T10:00:00.000Z'], 'by id, even when given as #N')
+    assert.deepEqual([data(ok).hold.wait, data(ok).hold.review], [{ issue: 'i_0000001', number: 2 }, '2026-12-21T10:00:00.000Z'], 'by id, even when given as #N')
     for (const args of [{}, { item: 'p2' }, { section: 'plan' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /motivo: depende da B; espera a #2 fechar; rever até .*\n +saída: o agente resolve: sigo quando ela fechar/, JSON.stringify(args))
     assert.equal(data(await call('read', { issue: 1 })).summary.hold.turn, 'issue')
 

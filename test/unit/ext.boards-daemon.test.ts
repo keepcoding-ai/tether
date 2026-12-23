@@ -49,7 +49,7 @@ class FakeDoor implements Pick<IssuesDoor, 'list' | 'onChange'> {
     const after = q.cursor === undefined ? hits : hits.filter((s) => key(s) < q.cursor!)
     const issues = after.slice(0, q.limit ?? 50)
     const last = issues.at(-1)
-    return { issues, total: hits.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, ...(last && after.length > issues.length ? { next: key(last) } : {}), broken: 0 }
+    return { issues, total: hits.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, ...(last && after.length > issues.length ? { next: key(last) } : {}), broken: 0 }
   }
 }
 

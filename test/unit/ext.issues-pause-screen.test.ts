@@ -89,7 +89,7 @@ describe('the list marks', () => {
     const lists: unknown[] = []
     const picks: { title: string; rows: unknown[] }[] = []
     const host: ChooserHost = {
-      list: async (a) => { lists.push(a); const rows = a.pause === 'hibernated' ? [hib] : a.canReturn ? [back] : [back]; return { issues: rows, total: rows.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0, hibernated: a.pause || a.canReturn ? 0 : 2 } },
+      list: async (a) => { lists.push(a); const rows = a.pause === 'hibernated' ? [hib] : a.canReturn ? [back] : [back]; return { issues: rows, total: rows.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0, hibernated: a.pause || a.canReturn ? 0 : 2 } },
       create: async () => { throw new Error('no') }, agentOf: () => undefined, groupOf: () => [], reveal: () => false,
       pickIssue: async (title, rows) => { picks.push({ title, rows: [...rows] }); return 'i_h' }, now: () => NOW,
     }

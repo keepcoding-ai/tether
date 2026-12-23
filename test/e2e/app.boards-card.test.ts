@@ -59,7 +59,7 @@ interface SeedHold { text: string; reason: string; wait?: NonNullable<HoldArgs['
 
 /** The impeded issues of the approved drawing, the one whose deadline passed, and the two under way. They sleep until their own scene. */
 const TAG = 'cena'
-const IMPEDED: Seed[] = [
+const IMPEDED: Seed[] = ([
   { number: 157, title: T57, tags: [TAG], owner: { id: 'seed-compasso', name: 'Compasso' }, asks: ['O aviso some sozinho ou espera você fechar?'], outline: 'x Saber quando o trabalho acabou\nx Juntar avisos iguais\nx Guardar os avisos perdidos\nAviso que não rouba o foco\nUsar por um dia', hold: { text: 'Aviso que não rouba o foco', reason: 'O aviso some sozinho ou espera você fechar?', review: '4h' } },
   { number: 161, title: T61, tags: [TAG], owner: { id: 'seed-faisca', name: 'Faísca' }, outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote\nTestar em três máquinas', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', wait: { issue: '#164' }, review: '1d' } },
   { number: 162, title: `${T61}, prazo vencido`, tags: [TAG], owner: { id: 'seed-faisca', name: 'Faísca' }, outline: 'x Repetir o erro numa máquina limpa\nLevar os arquivos dentro do instalador\nAssinar o pacote', hold: { text: 'Levar os arquivos dentro do instalador', reason: 'Falta o ícone novo da bandeja', wait: { issue: '#164' }, review: '30m', ago: 60 } },
@@ -67,7 +67,7 @@ const IMPEDED: Seed[] = [
   { number: 166, title: 'Exportar uma conversa em PDF', tags: [TAG], owner: { id: 'seed-compasso', name: 'Compasso' }, outline: 'x Escolher o formato da página\nMontar as páginas\nGuardar as imagens junto\nConferir impresso' },
   { number: 142, title: T42, tags: [TAG], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: 'x Guardar o assunto de cada conversa\nx Achar por palavra inteira\n> Pôr os achados mais recentes em cima\nAchar palavras parecidas\nFiltrar por agente', hold: { text: 'Achar palavras parecidas', reason: 'Sem internet para baixar o índice', wait: { resource: 'internet' }, review: '2h' } },
   { number: 164, title: T64, tags: [TAG], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: 'x Desenhar o ícone escuro\nx Trocar junto com o tema\n> Conferir em tela de alta definição' },
-].map((s) => ({ ...s, asleep: true as const }))
+] satisfies Seed[]).map((s) => ({ ...s, asleep: true as const }))
 
 const SEEDS: Seed[] = [
   { number: 42, title: T42, tags: ['busca', 'produto'], owner: { id: 'seed-nilo', name: 'Nilo' }, outline: milestones(['x Guardar o assunto de cada conversa', 'x Achar por palavra inteira', 'x Mostrar o trecho achado', '> Pôr os achados mais recentes em cima', '! Achar palavras parecidas | falta o índice', 'Filtrar por agente', 'Medir com mil conversas']) },

@@ -348,7 +348,7 @@ describe('why the issue is impeded', () => {
   const make = (over: Partial<Issue> = {}, to = { id: 'user', name: 'Guga' }): Issue => ({ ...openIssue({ id: SELF, number: 12, title: 'Deploy', person: { id: 'user', name: 'Guga' }, owner: NILO, to }, ANA).issue, started: AT, ...over })
   const NOW = Date.parse(AT)
   const why = (doc: ItemsDoc, i = make(), now = NOW) => impededBy(summaryOf(i, doc, derivePlan(doc.plan)), now)
-  const paused = (by: Stamp, reason?: string): Partial<Issue> => ({ pause: { kind: 'suspended', by: by.by, byName: by.byName, at: AT, ...(reason ? { reason } : {}) } })
+  const paused = (by: Stamp, reason?: string): Pick<Issue, 'pause'> =>({ pause: { kind: 'suspended', by: by.by, byName: by.byName, at: AT, ...(reason ? { reason } : {}) } })
   const plan = 'p'
 
   test('the impediment comes first: another issue by its number, the machine by what it lacks, the owner, whom the issue is for', () => {

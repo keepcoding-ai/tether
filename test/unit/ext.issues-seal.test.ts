@@ -30,7 +30,7 @@ class Rig {
 }
 
 const asks = (scene: Scene): IssueEvent => scene.ask(`Pergunta ${scene.items.questions.length + 1}?`)
-const page = (issues: Summary[], next?: string): IssueListPage => ({ issues, total: issues.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0, ...(next ? { next } : {}) })
+const page = (issues: Summary[], next?: string): IssueListPage => ({ issues, total: issues.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0, ...(next ? { next } : {}) })
 
 describe('raising and withdrawing', () => {
   test('one seal on the owner when something starts to wait; later events with the same words add nothing', () => {

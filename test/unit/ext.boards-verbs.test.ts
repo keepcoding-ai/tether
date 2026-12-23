@@ -32,7 +32,7 @@ const door = (items: Summary[]): Pick<IssuesDoor, 'list' | 'onChange'> => ({
   onChange: () => () => {},
   async list(q: ListQuery = {}): Promise<ListPage> {
     const hits = items.filter((s) => (q.stage?.length ? q.stage.includes(s.stage) : q.closed === true || s.stage !== 'closed'))
-    return { issues: hits.slice(0, q.limit ?? 50), total: hits.length, counts: { planning: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
+    return { issues: hits.slice(0, q.limit ?? 50), total: hits.length, counts: { planning: 0, impeded: 0, doing: 0, presenting: 0, closed: 0 }, broken: 0 }
   },
 })
 
