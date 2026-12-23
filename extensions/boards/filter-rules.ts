@@ -13,8 +13,6 @@ export type Stage = Summary['stage']
 export const STAGES = ['planning', 'impeded', 'doing', 'presenting', 'closed'] as const
 /** What "em aberto" means. */
 export const OPEN_STAGES = ['planning', 'impeded', 'doing', 'presenting'] as const
-/** What "em aberto" was in a record written before `impeded` (schema.ts `readBoard`). */
-const OPEN_BEFORE_IMPEDED: readonly Stage[] = ['planning', 'doing', 'presenting']
 /**
  * The two rests an issue can be in besides its stage (the issues' pauses). A rest is a moment of the filter too: `suspended` lets
  * the suspended ones in whatever their stage (they stay in their column), `hibernated` lets the hibernated in (the issues' list
@@ -65,13 +63,13 @@ export const defaultFilter = (): Filter => ({ mom: [...OPEN_STAGES] })
 /** The stages are exactly the open ones: "em aberto". */
 const isOpenSet = (stages: readonly Stage[]): boolean => stages.length === OPEN_STAGES.length && OPEN_STAGES.every((s) => stages.includes(s))
 /**
- * The filter of a record written before `impeded`: one whose stages were exactly the open ones of then ("em aberto", with a rest named or
- * not) takes `impeded` in; any other stays as it is.
+ * The filter of a record written before `impeded`, when such an issue read as `planning` or `doing`: one that showed both takes `impeded`
+ * in, whatever else it shows; any other stays as it is.
  */
 export function withImpeded(f: Filter): Filter {
-  if (!f.mom) return f
-  const stages = STAGES.filter((s) => f.mom!.includes(s))
-  return stages.length === OPEN_BEFORE_IMPEDED.length && OPEN_BEFORE_IMPEDED.every((s) => stages.includes(s)) ? { ...f, mom: [...OPEN_STAGES, ...momRests(f)] } : f
+  const mom = f.mom
+  if (!mom?.includes('planning') || !mom.includes('doing')) return f
+  return { ...f, mom: [...STAGES.filter((s) => s === 'impeded' || mom.includes(s)), ...momRests(f)] }
 }
 /** The filter of a new board at birth: "desta mesa" alone when it is born in a desk (not "em aberto" too), "em aberto" outside one. Only birth reads it: a stored board never changes. */
 export const newBoardFilter = (inDesk: boolean): Filter => (inDesk ? { desk: [HERE] } : defaultFilter())

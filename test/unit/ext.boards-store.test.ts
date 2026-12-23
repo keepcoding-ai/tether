@@ -132,7 +132,7 @@ describe('boards store', () => {
     assert.equal(reads, 0)
   })
 
-  test('a board saved before "impedida" shows it when it said "em aberto"; any other choice, and who unticks it later, is respected', async () => {
+  test('a board saved before "impedida" shows it when it showed both "planejando" and "andando"; any other choice, and who unticks it later, is respected', async () => {
     const h = await home()
     const dir = join(h, 'boards')
     await mkdir(dir, { recursive: true })
@@ -143,12 +143,15 @@ describe('boards store', () => {
     await put('b_ccccccc', { mom: ['planning', 'doing'] })
     await put('b_ddddddd', { text: 'y' })
     await put('b_eeeeeee', { mom: ['planning', 'doing', 'presenting', 'closed'] })
+    await put('b_fffffff', { mom: ['doing', 'presenting'] })
+    await put('b_ggggggg', { mom: ['planning', 'presenting', 'closed', 'hibernated'] })
     const s = open(h)
     await s.ready
     const mom = (id: string) => s.get(id)!.filter.mom
     assert.deepEqual(s.get('b_aaaaaaa')!.filter, { mom: ['planning', 'impeded', 'doing', 'presenting'], text: 'x' })
     assert.deepEqual(mom('b_bbbbbbb'), ['planning', 'impeded', 'doing', 'presenting', 'suspended'])
-    assert.deepEqual([mom('b_ccccccc'), mom('b_ddddddd'), mom('b_eeeeeee')], [['planning', 'doing'], undefined, ['planning', 'doing', 'presenting', 'closed']])
+    assert.deepEqual([mom('b_ccccccc'), mom('b_eeeeeee')], [['planning', 'impeded', 'doing'], ['planning', 'impeded', 'doing', 'presenting', 'closed']])
+    assert.deepEqual([mom('b_ddddddd'), mom('b_fffffff'), mom('b_ggggggg')], [undefined, ['doing', 'presenting'], ['planning', 'presenting', 'closed', 'hibernated']])
     assert.equal((await onDisk('b_aaaaaaa')).moments, undefined, 'reading writes nothing')
     await s.set('b_aaaaaaa', { name: 'Novo nome' })
     const saved = await onDisk('b_aaaaaaa')

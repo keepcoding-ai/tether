@@ -85,7 +85,7 @@ export const Board = z.object({
   kn: z.enum(KN_MODES).optional(),
   /** The cards of the kanban in one-line form; absent is the expanded card. */
   look: z.literal('compact').optional(),
-  /** Which moments the filter was written knowing: 2 is with `impeded`. Absent: a record from before it, whose "em aberto" takes `impeded` in when read (`readBoard`). */
+  /** Which moments the filter was written knowing: 2 is with `impeded`. Absent: a record from before it, which takes `impeded` in when read if it showed both `planning` and `doing` (`readBoard`). */
   moments: z.number().int().min(2).optional(),
   created: At,
   updated: At,
