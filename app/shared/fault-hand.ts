@@ -31,5 +31,5 @@ export type FaultHandResult =
 
 export function faultHandResult(reply: Reply): FaultHandResult {
   if (reply.t === 'error') return { ok: false, message: reply.message }
-  return (reply.result as FaultHandResult | undefined) ?? { ok: false, message: 'o tetherd não respondeu à entrega' }
+  return (reply.result as FaultHandResult | undefined) ?? { ok: false, message: 'O tetherd não respondeu à entrega' }
 }

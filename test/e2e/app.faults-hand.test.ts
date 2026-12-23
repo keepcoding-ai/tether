@@ -198,7 +198,7 @@ test('a recorded fault is listed redacted and handed to an agent, or refused', {
     await choose('outro jeito', 'Alfa')
     rewrite('relogio', () => undefined)
     await confirm()
-    await page.getByText('esta falha não está mais no registro. Nada foi enviado.').waitFor()
+    await page.getByText('Esta falha não está mais no registro. Nada foi enviado.').waitFor()
     await row('relogio').waitFor({ state: 'detached' })
     await shot('e2e-recusa-sumiu')
     assert.equal(allDelivered().length, 2, 'a refusal sends nothing')

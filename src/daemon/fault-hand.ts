@@ -27,7 +27,7 @@ export interface FaultHandDeps {
   desk(ref: string): string
 }
 
-const NO_PATH = 'o tether não consegue entregar a este agente: o programa dele não recebe mensagens por dentro. Nada foi enviado.'
+const NO_PATH = 'O tether não consegue entregar a este agente: o programa dele não recebe mensagens por dentro. Nada foi enviado.'
 
 const fail = (message: string, slotId?: string): FaultHandResult => ({ ok: false, message, ...(slotId ? { slotId } : {}) })
 
@@ -41,7 +41,7 @@ function targetOf(raw: unknown): FaultTarget | undefined {
   return { new: { kind: n.kind, cwd: n.cwd, desk: n.desk, ...(isText(n.profileId) ? { profileId: n.profileId } : {}) } }
 }
 
-const CHANGED = 'o texto que você viu não está mais no registro. Nada foi enviado. A lista foi atualizada: confira o texto e mande de novo.'
+const CHANGED = 'O texto que você viu não está mais no registro. Nada foi enviado. A lista foi atualizada: confira o texto e mande de novo.'
 
 /** The numbers go into the text: only a count and dates pass. */
 function seenOf(raw: unknown): FaultSeen | undefined {
@@ -75,32 +75,32 @@ export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise
 
   async function toOpen(fault: Fault, slotId: string): Promise<FaultHandResult> {
     const before = slots.get(slotId)
-    if (!before) return fail('a guia escolhida não existe mais. Nada foi enviado.')
-    if (before.kind === 'shell') return fail('a guia escolhida é um terminal, não um agente. Nada foi enviado.')
+    if (!before) return fail('A guia escolhida não existe mais. Nada foi enviado.')
+    if (before.kind === 'shell') return fail('A guia escolhida é um terminal, não um agente. Nada foi enviado.')
     const resumed = !isUp(before)
     if (resumed) await slots.awake(slotId, 'entrega de uma falha')
     const channel = deps.takesChannel(before.kind)
     if (resumed && channel && delivery.routeOf(slotId) === 'wait') await deps.channelOpen(slotId, RESUME_CHANNEL_MS)
     const state = slots.get(slotId)
-    if (!state) return fail('a guia escolhida não existe mais. Nada foi enviado.')
-    if (!isUp(state)) return fail('o agente desta guia não está rodando. Nada foi enviado.')
+    if (!state) return fail('A guia escolhida não existe mais. Nada foi enviado.')
+    if (!isUp(state)) return fail('O agente desta guia não está rodando. Nada foi enviado.')
     const reachable = (): boolean => channel ? delivery.routeOf(slotId) !== 'wait' : !!slots.get(slotId)?.held
-    if (!reachable()) return fail(channel ? 'o agente desta guia não está ouvindo agora; tente de novo em instantes. Nada foi enviado.' : NO_PATH)
+    if (!reachable()) return fail(channel ? 'O agente desta guia não está ouvindo agora; tente de novo em instantes. Nada foi enviado.' : NO_PATH)
     const r = await delivery.deliver(slotId, messageOf(fault), { until: expiry(), ...(channel ? {} : { paths: ['terminal'] as const }) })
-    if (r.state === 'dropped') return fail('a guia escolhida não existe mais. Nada foi enviado.')
-    if (r.unsent) return fail('o texto ficou na caixa do agente sem ser enviado: confira a guia antes de tentar de novo.', slotId)
+    if (r.state === 'dropped') return fail('A guia escolhida não existe mais. Nada foi enviado.')
+    if (r.unsent) return fail('O texto ficou na caixa do agente sem ser enviado: confira a guia antes de tentar de novo.', slotId)
     if (r.state !== 'queued') return { ok: true, slotId, state: 'sent' }
     if (reachable()) return { ok: true, slotId, state: 'queued' }
     delivery.cancel(r.id)
-    return fail('o agente deixou de ouvir antes de receber. Nada foi enviado.')
+    return fail('O agente deixou de ouvir antes de receber. Nada foi enviado.')
   }
 
   async function toNew(fault: Fault, spec: Extract<FaultTarget, { new: unknown }>['new']): Promise<FaultHandResult> {
-    if (!deps.takesChannel(spec.kind)) return fail('um agente novo deste tipo não recebe mensagens por dentro: escolha outro. Nada foi aberto nem enviado.')
+    if (!deps.takesChannel(spec.kind)) return fail('Um agente novo deste tipo não recebe mensagens por dentro: escolha outro. Nada foi aberto nem enviado.')
     const slot = await slots.create({ kind: spec.kind, cwd: spec.cwd, desk: deps.desk(spec.desk), ...(spec.profileId ? { profileId: spec.profileId } : {}) })
-    if (slot.status === 'error' || slot.status === 'exited') return fail(`o agente novo não abriu${slot.error ? `: ${slot.error}` : ''}. Nada foi enviado.`, slot.slotId)
+    if (slot.status === 'error' || slot.status === 'exited') return fail(`O agente novo não abriu${slot.error ? `: ${slot.error}` : ''}. Nada foi enviado.`, slot.slotId)
     const r = await delivery.deliver(slot.slotId, messageOf(fault), { paths: ['inside'], until: expiry() })
-    if (r.state === 'dropped') return fail('o agente novo foi fechado antes de receber. Nada foi enviado.')
+    if (r.state === 'dropped') return fail('O agente novo foi fechado antes de receber. Nada foi enviado.')
     return { ok: true, slotId: slot.slotId, state: r.state === 'queued' ? 'queued' : 'sent' }
   }
 
@@ -108,15 +108,15 @@ export function createFaultHand(deps: FaultHandDeps): (args: unknown) => Promise
     const { sig, target: raw, seen: rawSeen } = (args ?? {}) as { sig?: unknown; target?: unknown; seen?: unknown }
     const target = targetOf(raw)
     const seen = seenOf(rawSeen)
-    if (!isText(sig) || !target || !seen) return fail('pedido de entrega inválido. Nada foi enviado.')
+    if (!isText(sig) || !target || !seen) return fail('Pedido de entrega inválido. Nada foi enviado.')
     try {
       const lines = await deps.faultLines(sig)
-      if (!lines.length) return fail('esta falha não está mais no registro. Nada foi enviado.')
+      if (!lines.length) return fail('Esta falha não está mais no registro. Nada foi enviado.')
       const fault = await shownFault(lines, seen)
       if (!fault) return fail(CHANGED)
       return 'slotId' in target ? await toOpen(fault, target.slotId) : await toNew(fault, target.new)
     } catch (e) {
-      return fail(`não foi possível entregar: ${(e as Error).message}`)
+      return fail(`Não foi possível entregar: ${(e as Error).message}`)
     }
   }
 }
