@@ -266,7 +266,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
       issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
-      how: 'Deliverable: its passlist, one check per line, which the agent runs on the finished piece before delivering.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
+      description: 'Deliverable: what the piece is, in a line or more; "" takes it out.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
     },
@@ -299,7 +299,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Deliver a finished piece that passed every check of its passlist (`how`): an existing deliverable (`item`: d…, planned or returned) or a new one (`text`, with its `how`). Whom the issue is for then approves it or gives it back. When what you deliver is a file, attach it first (`issues_attach`) and name it in `file`: the person looks at it from the list before approving. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
     help: 'Entrega: <issue> (--item d3 | --text "…") --how "passlist, uma verificação por linha" (--file relatorio.pdf, um anexo da issue; --milestone, --topics).',
     docs: {
-      issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`): `Name: description`.', how: 'The passlist the piece passed, one check per line. Required for a new one; left out, an existing one keeps its own.',
+      issue: REF, item: 'A deliverable already in the issue: d1, d2…',
       file: 'The attachment of this issue to look at before approving, by its name as `issues_read` lists it. Left out, what it had stays; "" takes it out.',
       milestone: 'The plan item it belongs to.', topics: TOPICS,
     },

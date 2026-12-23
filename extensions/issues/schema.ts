@@ -5,7 +5,7 @@
 // doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
 import { z } from 'zod'
 import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
-import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
+import { CHECK_ID_RE, cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
 /** The issue's workflow: its rules (ids r1, r2…) and the deviations from them (dev1…). Lists of items like the sections, but written only by the verb `workflow`. */
@@ -26,6 +26,10 @@ const IssueId = z.string().regex(ISSUE_ID_RE, 'id de issue, como i_ab12cd3')
 const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*$`), `id de item, como ${example}`)
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
+/** A check of a passlist: numbered by the document's counter, but not an item of any list (the core's ITEM_ID_RE does not know it). */
+const CheckId = idOf('c', 'c7')
+/** What the verb `item` changes: items, and checks of a passlist. */
+const ItemOrCheckId = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|${CHECK_ID_RE.source}`), 'id de item, como p3, ou de verificação, como c7')
 const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
 /** What can have a block: an item, or an attachment by the key the links use (`file:<name>`); whether the name serves is the store's to say. */
 const BlockKey = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|^${ATTACHMENT_PREFIX}`), 'id de item, como p3, ou um anexo, como file:relatorio.pdf')
@@ -54,10 +58,13 @@ export const PlanItem = z.object({
 
 export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean() }).strict()
 
-/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
+/** One check of a passlist; `passed`: the agent ran it on the finished piece and it held. */
+export const Check = z.object({ id: CheckId, text: Text, passed: z.object({ at: At, by: Text, byName: z.string() }).strict().optional() }).strict()
+
+/** `text` is the deliverable's name; `passlist`: what the agent verifies on the finished piece before delivering it. The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery, but a redelivery keeps the `note` and `decidedBy*` of the return it answers; approving clears `note`. */
 export const Deliverable = z.object({
   id: DeliverableId, ...common,
-  how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
+  description: Text.optional(), passlist: z.array(Check).default([]), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
   /** The attachment of this issue to look at before approving, by its name as the folder spells it. */
   file: Text.optional(),
   note: Text.optional(),
@@ -79,11 +86,43 @@ export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.opt
 export const SharedWorkflow = z.object({ id: z.string().regex(/^w_[0-9a-z]{7}$/), name: Text, line: z.string(), rules: z.array(Text), by: z.string(), at: At }).strict()
 export type SharedWorkflow = z.infer<typeof SharedWorkflow>
 
+/** An old name in the `Name: description` form splits at its first ": ", when the name is short and both sides say something. */
+const OLD_NAME_MAX = 80
+const LIST_MARKER = /^(?:[-*]|\d+[.)])(?:\s+|$)/
+
+/**
+ * items.json of before the passlist, brought to today's shape as it is read (pure and deterministic; written only when something
+ * else writes the file). A deliverable with no `passlist` is old: each line of its `how` becomes a check, without a mark, and its
+ * text may split into name and description. Nothing is cut; what does not look like the old shape goes on to be refused.
+ */
+function migrateItems(raw: unknown): unknown {
+  const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObject(raw) || !Array.isArray(raw.deliverables) || !Number.isInteger(raw.next)) return raw
+  if (!raw.deliverables.some((d) => isObject(d) && d.passlist === undefined)) return raw
+  let next = raw.next as number
+  const deliverables = raw.deliverables.map((d: unknown) => {
+    if (!isObject(d) || d.passlist !== undefined) return d
+    const { how, ...out } = d
+    // A `how` that is no text is left where it is, for the refusal to name it.
+    if (how !== undefined && (typeof how !== 'string' || how === '')) return d
+    const lines = (how ?? '').split(/\r?\n/).map((l) => l.trim().replace(LIST_MARKER, '').trim()).filter((l) => l !== '')
+    const at = typeof out.text === 'string' ? out.text.indexOf(': ') : -1
+    if (at > 0 && out.description === undefined) {
+      const text = out.text as string
+      const name = text.slice(0, at).trim()
+      const description = text.slice(at + 2).trim()
+      if (name !== '' && name.length <= OLD_NAME_MAX && description !== '') Object.assign(out, { text: name, description })
+    }
+    return { ...out, passlist: lines.map((text) => ({ id: `c${next++}`, text })) }
+  })
+  return { ...raw, next, deliverables }
+}
+
 /**
  * items.json. Strict at every level: a key this version does not know is refused, never dropped by the next write. `next` is
  * the number of the next item of any section. The plan is flat, in the order it reads: a parent, then its whole branch.
  */
-export const ItemsDoc = z.object({
+export const ItemsDoc = z.preprocess(migrateItems, z.object({
   version: z.literal(1), rev: Count, next: z.number().int().min(1), updated: At, updatedBy: Text, updatedByName: z.string(),
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** Absent in the files older than workflows: read as empty. */
@@ -98,6 +137,12 @@ export const ItemsDoc = z.object({
       seen.add(item.id)
     })
   }
+  doc.deliverables.forEach((d, i) => d.passlist.forEach((check, j) => {
+    const path = ['deliverables', i, 'passlist', j, 'id']
+    if (seen.has(check.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhuma outra verificação tenha' })
+    if (Number(check.id.slice(1)) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+    seen.add(check.id)
+  }))
   // The branch being read, from the first level down: a parent that is not in it is missing, comes later, or had its branch broken.
   const branch: string[] = []
   doc.plan.forEach((item, i) => {
@@ -105,7 +150,7 @@ export const ItemsDoc = z.object({
     if (item.parent !== undefined && branch.length === 0) ctx.addIssue({ code: 'custom', path: ['plan', i, 'parent'], message: 'o id de um item que venha antes, com este dentro do ramo dele' })
     branch.push(item.id)
   })
-})
+}))
 
 // ---- ISSUE.md --------------------------------------------------------------------------------
 
@@ -327,14 +372,15 @@ const ItemState = z.enum(PLAN_STATES)
 /** The topics of the vision a deliverable serves; they are kept at the start of its `why`, never in a field of their own. */
 const Topics = z.array(z.string().regex(/^v[1-9]\d*$/, 'id de tópico da visão, como v1')).optional()
 
+/** `section: "passlist"` adds one check to the deliverable `under`; `passlist` is the checks a new deliverable is born with. */
 const AddItem = z.object({
-  section: z.enum(SECTIONS), text: z.string(), why: z.string().optional(),
-  how: z.string().optional(), milestone: z.string().optional(), topics: Topics,
+  section: z.enum([...SECTIONS, 'passlist']), text: z.string(), why: z.string().optional(),
+  description: z.string().optional(), passlist: z.array(z.string()).optional(), milestone: z.string().optional(), topics: Topics,
   state: ItemState.optional(), ...place,
   detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
 }).strict()
 
-const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict()
+const NewDeliverable = z.object({ text: z.string(), description: z.string().optional(), passlist: z.array(z.string()).optional(), why: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict()
 
 /**
  * What narrows a list; the acts that take a filter take exactly these. `pause`: a hibernated issue is out of sight unless asked for,
@@ -373,14 +419,16 @@ export const ARGS = {
   desk: z.object({ issue: Ref, desk: z.string() }).strict(),
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
-    issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
+    issue: Ref, ids: z.array(ItemOrCheckId).min(1).optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), description: z.string().optional(),
     milestone: z.string().optional(), topics: Topics, done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
   /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
   /** `file`: an attachment of the issue to look at before approving; "" takes it out, left out it stays. */
-  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  deliver: z.object({ issue: Ref, item: ItemId, file: z.string().optional(), milestone: z.string().optional(), topics: Topics }).strict(),
+  /** The agent ran one check of a passlist on the finished piece; `passed: false` takes the mark off. */
+  pass: z.object({ issue: Ref, check: CheckId, passed: z.boolean().optional() }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),
@@ -499,6 +547,7 @@ export type Question = z.infer<typeof Question>
 export type PlanItem = z.infer<typeof PlanItem>
 export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
+export type Check = z.infer<typeof Check>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
 export type Issue = z.infer<typeof Issue>
 export type SummaryPause = z.infer<typeof SummaryPause>

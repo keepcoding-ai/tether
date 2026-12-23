@@ -5,7 +5,7 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, checkState, deliveryState, issueNo, planStateCount } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
 import { bodyOf } from '../vision-acts.ts'
@@ -67,10 +67,11 @@ const yoursLine = (y: Yours): string => `${y.id}${blk(y)} [${y.done ? 'feita' : 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
   const text = full ? d.text : cut(d.text, TEXT_MAX)
-  const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
+  const description = d.description ? [`    descrição: ${full ? d.description : cut(oneLine(d.description), TEXT_MAX)}`] : []
+  const checks = d.passlist.map((c) => `    ${c.id} [${checkState(c.passed !== undefined)}] ${full ? c.text : cut(c.text, TEXT_MAX)}`)
   const note = d.note ? [`    devolvida: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
-  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}${d.file ? ` · ver ${d.file}` : ''}`, ...servesLines(d, full), ...how, ...note, ...decided]
+  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}${d.file ? ` · ver ${d.file}` : ''}`, ...servesLines(d, full), ...description, ...checks, ...note, ...decided]
 }
 
 const ruleLine = (r: WfRule): string => `${r.id}${blk(r)} ${r.text}`

@@ -22,6 +22,8 @@ export const LIMITS = {
   /** Items of each of the other three lists. */
   list: 500,
   options: 8,
+  /** Checks in one deliverable's passlist. */
+  checks: 20,
 } as const
 
 export type IssueErrorCode =
@@ -90,6 +92,8 @@ export function longText(raw: string | undefined, what: string): string | undefi
 // The id shapes and the link's text live in app/shared/tether-url.ts (the core parses the link too); one source, re-exported here.
 export { ISSUE_ID_RE, ITEM_ID_RE, issueUrl }
 const ID_CHARS = 7
+/** A check of a passlist: an id of the extension alone, from the same counter as the items. */
+export const CHECK_ID_RE = /^c[1-9]\d*$/
 
 /** `i_` + 7 base36 characters from `random()` chunks. */
 export const newIssueId = (random: () => string): string => `i_${base36(random, ID_CHARS)}`
@@ -150,7 +154,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
-  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
+  | 'resolve' | 'reopen-question' | 'pass' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })

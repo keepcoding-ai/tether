@@ -13,7 +13,7 @@ import type { Channels } from '../../channels/daemon/fanout.ts'
 import type { Channel } from '../../channels/rules.ts'
 import { ATTACH_MAX_BYTES, contentRefusal } from '../../efforts/paste-rules.ts'
 import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
-import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
+import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, passCheck, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
@@ -433,6 +433,10 @@ export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolv
 
 export const deliverItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'deliver'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, _issue, description, file) => checked(deliver(doc, { ...a, file }, stamp), description, a.topics), undefined, a.file)
+
+/** One check of a passlist, passed (or unmarked) by the agent. */
+export const passItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'pass'>): Promise<ActOutcome> =>
+  actOnItems(ctx, by, issue, (doc, stamp) => passCheck(doc, a, stamp))
 
 export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'approve'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => approve(doc, a, stamp, to))
