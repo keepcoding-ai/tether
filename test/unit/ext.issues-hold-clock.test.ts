@@ -9,7 +9,7 @@ import { basename, join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { CHECK_MS, createHoldClock, RAISE_MS, type HoldClock } from '../../extensions/issues/daemon/hold-clock.ts'
+import { CHECK_MS, createHoldClock, diskOf, RAISE_MS, type HoldClock } from '../../extensions/issues/daemon/hold-clock.ts'
 import { createNotifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
@@ -40,10 +40,11 @@ function fakeTime() {
   return t
 }
 
-type Pane = { status: string; want?: string; typing?: boolean }
+type Pane = { status: string; want?: string; typing?: boolean; cwd?: string }
 interface World {
   home: string; time: ReturnType<typeof fakeTime>; panes: Record<string, Pane>
-  machine: { memory: number; disk: number; internet: boolean; looks: string[] }
+  /** `disks`: the GB free of each disk by its path; one that is not there has `disk`. */
+  machine: { memory: number; disk: number; disks: Record<string, number>; internet: boolean; looks: string[]; paths: string[] }
   sent: { slot: string; body: string }[]; started: [string, string | undefined, number][]
   /** Runs before each delivery; one that throws is a delivery that never happened. */
   onSend?: () => Promise<void>
@@ -69,7 +70,7 @@ function memoryIo(): DaemonIo {
 async function world(): Promise<World> {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-clock-'))
   homes.push(home)
-  return { home, time: fakeTime(), panes: { a1: { status: 'running' }, b1: { status: 'running' } }, machine: { memory: 1, disk: 1, internet: false, looks: [] }, sent: [], started: [] }
+  return { home, time: fakeTime(), panes: { a1: { status: 'running' }, b1: { status: 'running' } }, machine: { memory: 1, disk: 1, disks: {}, internet: false, looks: [], paths: [] }, sent: [], started: [] }
 }
 
 let seed = 0
@@ -103,7 +104,7 @@ async function boot(w: World, o: { io?: Partial<DaemonIo> } = {}): Promise<Bench
   const look = <T>(what: string, v: () => T) => async (): Promise<T> => { w.machine.looks.push(what); return v() }
   const hold = createHoldClock({
     store, slots, notifier, io, home: w.home, log: (m) => logs.push(m), author: ops.TETHER_AUTHOR, clock: w.time.clock,
-    machine: { memory: look('memory', () => w.machine.memory), disk: look('disk', () => w.machine.disk), internet: look('internet', () => w.machine.internet) },
+    machine: { memory: look('memory', () => w.machine.memory), disk: async (path) => { w.machine.looks.push('disk'); w.machine.paths.push(path); return w.machine.disks[path] ?? w.machine.disk },internet: look('internet', () => w.machine.internet) },
   })
   const ctx: ops.IssuesCtx = { store, slots, channels: () => undefined, notifier, clock: hold }
   await store.ready
@@ -300,8 +301,9 @@ describe('a resource', () => {
     const id = await impeded(b, 'A', [DISK])
     await b.advance(3 * CHECK_MS)
     assert.deepEqual([b.machine.looks, b.sent.length], [['disk', 'disk', 'disk'], 0])
-    assert.deepEqual(b.hold.lastCheck('disk'), { resource: 'disk', at: new Date(b.time.now).toISOString(), free: 1 })
-    assert.deepEqual((await ops.readDocument(b.ctx, id)).checks, [b.hold.lastCheck('disk')])
+    const last = b.hold.lastCheck({ owner: 'a1' }, 'disk')
+    assert.deepEqual(last, { resource: 'disk', at: new Date(b.time.now).toISOString(), free: 1 })
+    assert.deepEqual((await ops.readDocument(b.ctx, id)).checks, [last])
     b.machine.disk = 25
     await b.advance(CHECK_MS)
     assert.match(b.sent[0]!.body, /o espaço livre no disco chegou a 25 GB, e este passo esperava 20/)
@@ -310,6 +312,33 @@ describe('a resource', () => {
     b.machine.disk = 25
     await b.advance(HOUR)
     assert.deepEqual([b.sent.length, b.machine.looks.length], [1, 4])
+    await b.stop()
+  })
+
+  test('the disk is the one of the owner\'s folder: two disks are two checks, each issue with its own reading; one disk is one', async () => {
+    const w = await world()
+    w.panes = { a1: { status: 'running', cwd: 'C:/casa' }, b1: { status: 'running', cwd: 'D:/obra' }, c1: { status: 'running', cwd: 'C:/casa' } }
+    const [c, d] = [diskOf('C:/casa'), diskOf('D:/obra')]
+    w.machine.disks = { [c]: 3, [d]: 40 }
+    const b = await boot(w)
+    const short = await impeded(b, 'A', [DISK])
+    const fits = await impeded(b, 'B', [DISK], 'b1')
+    await impeded(b, 'C', [DISK], 'c1')
+    await b.advance(CHECK_MS)
+    assert.deepEqual(b.machine.paths, [c, d])
+    assert.deepEqual(b.sent.map((s) => s.slot), ['b1'])
+    assert.deepEqual([(await ops.readDocument(b.ctx, short)).checks!.map((x) => x.free), (await ops.readDocument(b.ctx, fits)).checks!.map((x) => x.free)], [[3], [40]])
+    await b.stop()
+  })
+
+  test('with no owner to look at, the disk is the one of the tether\'s home', async () => {
+    const w = await world()
+    w.panes.a1 = { status: 'running', cwd: 'Q:/obra' }
+    const b = await boot(w)
+    await impeded(b, 'A', [DISK])
+    delete b.panes.a1
+    await b.advance(CHECK_MS)
+    assert.deepEqual(b.machine.paths, [diskOf(w.home)])
     await b.stop()
   })
 
@@ -333,7 +362,7 @@ describe('a resource', () => {
     await impeded(b, 'A', [{ ...DISK, wait: { resource: 'internet' } }, DISK])
     Object.defineProperty(b.machine, 'disk', { get: () => { throw new Error('sem disco') } })
     await b.advance(CHECK_MS)
-    assert.ok(b.logs.some((l) => /a checagem de disk falhou: sem disco/.test(l)), b.logs.join('\n'))
+    assert.ok(b.logs.some((l) => /a checagem de disk \S+ falhou: sem disco/.test(l)), b.logs.join('\n'))
     b.machine.internet = true
     await b.advance(CHECK_MS)
     assert.match(b.sent[0]!.body, /p1: a internet voltou/)
@@ -413,6 +442,24 @@ describe('waking the owner', () => {
 })
 
 describe('no owner, or one that does not answer', () => {
+  test('a pane that ended by itself is started by nothing: the notice is sent and waits there', async () => {
+    const b = await boot(await world())
+    await impeded(b, 'A', [DATE('1h')])
+    b.panes.a1 = { status: 'exited' }
+    await b.advance(HOUR)
+    assert.deepEqual([b.sent.map((s) => s.slot), b.started], [['a1'], []])
+    await b.stop()
+  })
+
+  test('a deadline of minutes: called at it exactly, and again only half an hour later', async () => {
+    const b = await boot(await world())
+    const id = await impeded(b, 'A', [DATE('10m')])
+    const start = Date.parse((await planOf(b, id))[0]!.hold!.at)
+    await b.advance(75 * MIN)
+    assert.deepEqual((await callsIn(b, id)).map((e) => Date.parse(e.at) - start).sort((x, y) => x - y), [10 * MIN, 40 * MIN, 70 * MIN])
+    await b.stop()
+  })
+
   test('the pane is gone: the agent it is for is told at once, the record says it, and there is no second time', async () => {
     const b = await boot(await world())
     const id = await impeded(b, 'A', [DATE('1h')], 'a1', 'b1')

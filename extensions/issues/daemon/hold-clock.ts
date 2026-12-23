@@ -12,10 +12,11 @@
 import { connect } from 'node:net'
 import { statfs } from 'node:fs/promises'
 import { freemem } from 'node:os'
-import { join } from 'node:path'
+import { join, parse, resolve } from 'node:path'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { PollClock } from '../../channels/daemon/fanout.ts'
+import { CHECK_MINUTES } from '../hold-view.ts'
 import { dueCalls, hearsEvent, nextCallAt, ownerLine, tellsTo, toLine, watchOf, writeCalls, type Call, type CallWorld, type MadeCall } from '../hold-watch.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { USER, type Who } from '../rules.ts'
@@ -24,7 +25,7 @@ import type { Notifier } from './notify.ts'
 import type { IssuesStore, Watched } from './store.ts'
 
 /** How often a resource is looked at, while something waits for it. */
-export const CHECK_MS = 2 * 60_000
+export const CHECK_MS = CHECK_MINUTES * 60_000
 /** At most one pane is raised in this time, and what could not go out is tried again after it. */
 export const RAISE_MS = 60_000
 /** How long an issue whose record refused the call is left alone. */
@@ -43,7 +44,8 @@ const PROCESS_CLOCK: PollClock = {
 export interface Machine {
   /** GB free. */
   memory(): number | Promise<number>
-  disk(): number | Promise<number>
+  /** GB free in the disk that holds `path`. */
+  disk(path: string): number | Promise<number>
   internet(): Promise<boolean>
 }
 
@@ -60,12 +62,14 @@ const opens = (host: string): Promise<boolean> => new Promise((resolve) => {
   s.once('error', () => done(false))
 })
 
-/** This machine; `disk` is the one of the tether's home. */
-export const thisMachine = (home: string): Machine => ({
+const THIS_MACHINE: Machine = {
   memory: () => freemem() / GB,
-  disk: async () => { const s = await statfs(home); return s.bavail * s.bsize / GB },
+  disk: async (path) => { const s = await statfs(path); return s.bavail * s.bsize / GB },
   internet: async () => (await Promise.all(NET_HOSTS.map(opens))).some(Boolean),
-})
+}
+
+/** Where the disk of a folder is looked at: its drive or share on Windows, so folders of one disk are one check; elsewhere the folder itself, which may be a mount of its own. */
+export const diskOf = (folder: string): string => (process.platform === 'win32' ? parse(resolve(folder)).root.toUpperCase() : resolve(folder))
 
 export interface HoldClockOptions {
   store: Pick<IssuesStore, 'ready' | 'watches' | 'closedAt' | 'actOnItems' | 'onChange'>
@@ -85,8 +89,8 @@ export interface HoldClockOptions {
 export interface HoldClock {
   /** The owner was told something of a held step by another way: if its pane is hibernated it is started, at the clock's pace. */
   wake(slotId: string): void
-  /** The last check of a resource since the tether started. */
-  lastCheck(resource: Resource): ResourceCheck | undefined
+  /** The last check, since the tether started, of a resource as this issue waits for it: of the disk, the one of its owner's folder. An issue has one owner, so one reading per resource says it all. */
+  lastCheck(issue: Pick<Issue, 'owner'>, resource: Resource): ResourceCheck | undefined
   /** For tests: resolves when nothing is being done. */
   settled(): Promise<void>
   /** Stops the timer; resolves when what was being written is written. */
@@ -98,7 +102,7 @@ type Sleep = 'asleep' | 'suspended'
 export function createHoldClock(o: HoldClockOptions): HoldClock {
   const { store, slots } = o
   const clock = o.clock ?? PROCESS_CLOCK
-  const machine = o.machine ?? thisMachine(o.home)
+  const machine = o.machine ?? THIS_MACHINE
   const bornPath = join(o.home, 'issues', 'clock.json')
   let timer: unknown
   let disposed = false
@@ -116,7 +120,8 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   const waiting = new Map<string, { lines: string[]; issue: Pick<Issue, 'id' | 'number'> | undefined }>()
   /** Issues whose record refused the call, until when. */
   const refused = new Map<string, number>()
-  const checks = new Map<Resource, ResourceCheck>()
+  /** The last check of each place (`placeOf`). */
+  const checks = new Map<string, ResourceCheck>()
   let checkAt: number | undefined
 
   const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
@@ -128,7 +133,10 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
     const s = issue.owner === undefined || issue.owner === USER ? undefined : slots.get(issue.owner)
     return s && s.kind !== 'shell' ? s.slotId : undefined
   }
-  /** How a pane sleeps; undefined when it runs, was just raised, or only stopped (what it is told waits for it). */
+  /**
+   * How a pane sleeps; undefined when it runs, was just raised, or ended by itself. One that ended by itself is not a sleep of the
+   * tether's: nothing starts it, and what it is told waits for whoever opens it again. Only the hibernated and the suspended are raised.
+   */
   function sleepOf(slotId: string): Sleep | undefined {
     const s = slots.get(slotId)
     if (!s || slotIsLive(s) || fresh(slotId)) return undefined
@@ -179,26 +187,32 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
   // ---- the machine ---------------------------------------------------------------------------
 
   /** The holds that wait for a resource and were not told of it yet, oldest first. */
-  function wanting(open: readonly Watched[]): { x: Watched; id: string; at: string; resource: Resource; free: number }[] {
-    return open.flatMap((x) => x.watch.holds.flatMap((h) => (h.wait.resource !== undefined && hearsEvent(h) && (!h.woke || ownerOf(x.summary)) ? [{ x, id: h.id, at: h.at, resource: h.wait.resource, free: h.wait.free ?? 0 }] : [])))
+  function wanting(open: readonly Watched[]): { x: Watched; id: string; at: string; resource: Resource; place: string; free: number }[] {
+    return open.flatMap((x) => x.watch.holds.flatMap((h) => (h.wait.resource !== undefined && hearsEvent(h) && (!h.woke || ownerOf(x.summary)) ? [{ x, id: h.id, at: h.at, resource: h.wait.resource, place: placeOf(x.summary, h.wait.resource), free: h.wait.free ?? 0 }] : [])))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   }
 
-  async function look(resource: Resource): Promise<ResourceCheck | undefined> {
+  /** The disk an issue's agent works in: the one of its owner's folder, the tether's home with no owner or no folder. */
+  const diskFor = (issue: Pick<Issue, 'owner'>): string => { const owner = ownerOf(issue); return diskOf((owner === undefined ? undefined : slots.get(owner)?.cwd) || o.home) }
+  /** What one check looks at: a resource of the machine, or one of its disks. */
+  const placeOf = (issue: Pick<Issue, 'owner'>, resource: Resource): string => (resource === 'disk' ? `disk ${diskFor(issue)}` : resource)
+
+  async function look(resource: Resource, place: string): Promise<ResourceCheck | undefined> {
     try {
-      const found = resource === 'internet' ? { up: await machine.internet() } : { free: Math.max(0, await machine[resource]()) }
+      const found = resource === 'internet' ? { up: await machine.internet() }
+        : { free: Math.max(0, await (resource === 'disk' ? machine.disk(place.slice('disk '.length)) : machine.memory())) }
       const check: ResourceCheck = { resource, at: new Date(clock.now()).toISOString(), ...found }
-      checks.set(resource, check)
+      checks.set(place, check)
       return check
     } catch (e) {
-      o.log(`issues: a checagem de ${resource} falhou: ${reasonOf(e)}; tento de novo em ${CHECK_MS / 60_000} minutos`)
+      o.log(`issues: a checagem de ${place} falhou: ${reasonOf(e)}; tento de novo em ${CHECK_MS / 60_000} minutos`)
       return undefined
     }
   }
 
   /**
-   * One look at each resource somebody waits for, when its time comes, and the hold each one is found for: only the oldest that fits,
-   * so that those waiting for the same thing do not come back together and use it up. By issue, the hold and the GB free.
+   * One look at each resource somebody waits for (each disk apart), when its time comes, and the hold each one is found for: only the
+   * oldest that fits, so that those waiting for the same thing do not come back together and use it up. By issue, the hold and the GB free.
    */
   async function checkMachine(open: readonly Watched[]): Promise<Map<string, Map<string, number | undefined>>> {
     const hits = new Map<string, Map<string, number | undefined>>()
@@ -209,12 +223,12 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
     checkAt = Math.min(checkAt ?? Infinity, now + CHECK_MS)
     if (now < checkAt) return hits
     checkAt = now + CHECK_MS
-    for (const resource of new Set(wants.map((w) => w.resource))) {
-      const check = await look(resource)
+    for (const [place, resource] of new Map(wants.map((w) => [w.place, w.resource]))) {
+      const check = await look(resource, place)
       const fits = (free: number): boolean => check !== undefined && (resource === 'internet' ? check.up === true : check.free! >= free)
       const first = wants.find((w) => {
         const owner = ownerOf(w.x.summary)
-        return w.resource === resource && fits(w.free) && !(refused.has(w.x.summary.id)) && (owner === undefined || reachable(owner))
+        return w.place === place && fits(w.free) && !(refused.has(w.x.summary.id)) && (owner === undefined || reachable(owner))
       })
       if (first) hits.set(first.x.summary.id, (hits.get(first.x.summary.id) ?? new Map<string, number | undefined>()).set(first.id, check!.free))
     }
@@ -340,7 +354,7 @@ export function createHoldClock(o: HoldClockOptions): HoldClock {
       if (!waiting.has(slotId)) waiting.set(slotId, { lines: [], issue: undefined })
       trigger()
     },
-    lastCheck: (resource) => checks.get(resource),
+    lastCheck: (issue, resource) => checks.get(placeOf(issue, resource)),
     async settled() { await store.ready; while (running) await running },
     async dispose() {
       disposed = true

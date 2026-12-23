@@ -364,7 +364,7 @@ export const IssueDocument = z.object({
   modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
   attachments: z.array(IssueAttachment).optional(),
-  /** The last check of each resource the issue's impediments wait for; absent when it waits for none, or none was checked since the tether started. */
+  /** The last check of each resource the issue's impediments wait for, one per `resource` (the disk is the one of the owner's folder), so an impediment finds its own by `wait.resource`; absent when it waits for none, or none was checked since the tether started. */
   checks: z.array(ResourceCheck).optional(),
 })
 

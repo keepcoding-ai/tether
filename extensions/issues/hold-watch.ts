@@ -2,7 +2,7 @@
 // (daemon/hold-clock.ts) brings the moment, what the machine has and who can be called. `watchOf` takes from an issue the little the
 // clock needs; `dueCalls` says what is to be called now and `nextCallAt` when to look again; `writeCalls` puts the calls on the
 // record, before anybody is told; `ownerLine` and `toLine` are what the agents read. A call never changes the state of a step.
-import { bareSteps, gb, whenWords } from './hold-view.ts'
+import { againEvery, bareSteps, gb, whenWords } from './hold-view.ts'
 import { holdExample } from './hold-rules.ts'
 import { commit, itemAt, openDraft, record, type ActResult } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
@@ -71,11 +71,11 @@ function againAt(woke: Woke, everyMs: number, now: number): number {
   return at - now > everyMs ? now : at + everyMs
 }
 
-/** When the hold is next to be called for, `now` or earlier when it already is; undefined: never, as things are. */
+/** When the hold is next to be called for, `now` or earlier when it already is; undefined: never, as things are. The first call is at the deadline as it was written; the ones after it are spaced by `againEvery`. */
 function holdAt(h: WatchedHold, w: CallWorld): number | undefined {
   if (issueClosed(h, w)) return w.now
   if (!h.woke) return Date.parse(h.review)
-  return w.reachable ? againAt(h.woke, h.every * MINUTE_MS, w.now) : undefined
+  return w.reachable ? againAt(h.woke, againEvery(h.every) * MINUTE_MS, w.now) : undefined
 }
 
 function stoppedAt(s: NonNullable<Watch['stopped']>, w: CallWorld): number | undefined {

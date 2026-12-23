@@ -60,6 +60,12 @@ export function everyWords(minutes: number): string {
   return minutes % 60 === 0 ? say(minutes / 60, 'hora') : say(minutes, 'minuto')
 }
 
+/** How often the tether looks at a resource something waits for, in minutes. */
+export const CHECK_MINUTES = 2
+const AGAIN_MINUTES = 30
+/** The minutes between two calls that had no answer: the interval of the deadline, and never under half an hour. */
+export const againEvery = (every: number): number => Math.max(every, AGAIN_MINUTES)
+
 /** A text inside a phrase, cut and between quotes. */
 const said = (text: string): string => `"${text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text}"`
 
@@ -106,10 +112,10 @@ export function reviewedBy(hold: Hold, names: HoldNames, check?: ResourceCheck):
   const { wait, woke } = hold
   const seen = check === undefined ? '' : ` (última checagem ${whenWords(check.at)}: ${check.resource === 'internet' ? (check.up ? 'com internet' : 'sem internet') : `${gb(check.free ?? 0)} GB livres`})`
   const when = wait.date ? 'no prazo'
-    : wait.resource !== undefined ? `quando ${wait.resource === 'internet' ? 'a internet voltar' : `houver ${wait.free} GB livres`}, que ele mesmo checa a cada 2 minutos${seen}, ou no prazo`
+    : wait.resource !== undefined ? `quando ${wait.resource === 'internet' ? 'a internet voltar' : `houver ${wait.free} GB livres`}, que ele mesmo checa a cada ${CHECK_MINUTES} minutos${seen}, ou no prazo`
     : wait.question !== undefined ? `quando ${wait.question} for respondida, ou no prazo`
     : `quando ${waitWords(wait, names)}, ou no prazo`
-  const called = woke === undefined ? '' : `; já chamou ${woke.n === 1 ? 'uma vez' : `${woke.n} vezes, a última`} em ${whenWords(woke.at)}, e chama de novo a cada ${everyWords(hold.every)}`
+  const called = woke === undefined ? '' : `; já chamou ${woke.n === 1 ? 'uma vez' : `${woke.n} vezes, a última`} em ${whenWords(woke.at)}, e chama de novo a cada ${everyWords(againEvery(hold.every))}`
   return `o tether chama o dono ${when}${called}`
 }
 

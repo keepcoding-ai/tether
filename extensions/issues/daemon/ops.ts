@@ -135,7 +135,7 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const origins = asList(wf?.from)
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
   const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
-  const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(r) ?? [])
+  const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(summary, r) ?? [])
   return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(item === undefined ? {} : { item }) }
 }
 
