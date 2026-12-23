@@ -184,12 +184,17 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.equal(data(await call('ask', { issue: 1 })).error, 'bad-arg')
   })
 
-  test('a caller without the proof of identity runs the same and leaves marked', async () => {
-    const { call, logs } = await bench()
-    const r = await call('create', { title: 'A' }, caller(SLOTS[0]!, false))
+  test('a caller without the proof of identity is refused on a write; a read runs and leaves marked', async () => {
+    const { call, logs, ctx } = await bench()
+    const refused = await call('create', { title: 'A' }, caller(SLOTS[0]!, false))
+    assert.deepEqual([refused.isError, data(refused).error, data(refused).proven], [true, 'not-proven', false])
+    assert.match(logs.at(-1)!, /issues create recusado a a1: sem prova de identidade/)
+    assert.equal((await ctx.store.list({ closed: true })).total, 0)
+    const r = await call('list', {}, caller(SLOTS[0]!, false))
+    assert.equal(r.isError, undefined, r.text)
     assert.match(r.text, /\(chamador sem prova de identidade\)$/)
     assert.equal(data(r).proven, false)
-    assert.match(logs.at(-1)!, /issues create chamado por a1 sem prova de identidade/)
+    assert.match(logs.at(-1)!, /issues list chamado por a1 sem prova de identidade/)
   })
 
   test('the owner and whom the issue is for are told by the notifier, and the verb answers at once', async () => {

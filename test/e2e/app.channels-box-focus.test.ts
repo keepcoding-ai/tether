@@ -191,7 +191,7 @@ test('the writing box: no line, a background that tells the focus', { timeout: 5
     })
     const blur = (): Promise<void> => page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur() })
     const theme = async (name: 'light' | 'dark'): Promise<void> => {
-      await page.evaluate(n => window.__tether.runCommand(`theme.${n}`), name)
+      await page.evaluate(n => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(n), name)
       await page.waitForFunction(n => document.documentElement.dataset.theme === n, name)
     }
     /** At rest and focused: the same size, no line, two backgrounds; a photo of each. */

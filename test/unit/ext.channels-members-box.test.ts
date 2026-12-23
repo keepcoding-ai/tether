@@ -2,7 +2,7 @@
 // `members` request, and the local pages of every agent (the pack off). Pure.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MEMBERS_PACK, agentBoxItem, agentsPage, boxTags, chipsOf, membersArgs, membersDesks, packLabel, type BoxAgent } from '../../extensions/channels/renderer/members-box.ts'
+import { MEMBERS_PACK, agentBoxItem, agentsPage, boxTags, chipsOf, membersArgs, membersDesks, outsideAgents, packLabel, type BoxAgent } from '../../extensions/channels/renderer/members-box.ts'
 import { memberItems } from '../../extensions/channels/renderer/texts.ts'
 
 test('the chips: the members\' desks, the four states and, for the count and the join, the pack "membros · N"', () => {
@@ -45,11 +45,18 @@ test('the local pages of every agent: same filters and order, a cursor that walk
   assert.deepEqual(agentsPage(all, { query: 'BI', tags: [] }).items.map(a => a.id), ['s2'])
 })
 
-test('a row of the box: the identity and the state; who is in says so, an ended one says "parado" and shows no state', () => {
-  const r = agentBoxItem({ id: 's1', name: 'ana', kind: 'codex', state: 'busy' }, true)
-  assert.deepEqual([r.value, r.label, r.engine, r.letter, r.state, r.detail], ['s1', 'ana · codex', 'codex', 'A', 'busy', 'no canal'])
-  const e = agentBoxItem({ id: 's2', name: 'bia', kind: 'claude', state: 'idle', ended: true }, false)
+test('a row of the box: the identity and the state; an ended one says "parado" and shows no state', () => {
+  const r = agentBoxItem({ id: 's1', name: 'ana', kind: 'codex', state: 'busy' })
+  assert.deepEqual([r.value, r.label, r.engine, r.letter, r.state, r.detail], ['s1', 'ana · codex', 'codex', 'A', 'busy', undefined])
+  const e = agentBoxItem({ id: 's2', name: 'bia', kind: 'claude', state: 'idle', ended: true })
   assert.deepEqual([e.state, e.detail], [undefined, 'parado'])
+})
+
+test('calling offers only the agents outside the channel, and none when all are in', () => {
+  const all = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+  assert.deepEqual(outsideAgents(all, new Set(['a', 'c'])), [{ id: 'b' }])
+  assert.deepEqual(outsideAgents(all, new Set()), all)
+  assert.deepEqual(outsideAgents(all, new Set(['a', 'b', 'c'])), [])
 })
 
 test('the members a gesture offers: Ensurdecer the ones that hear, Devolver a audição the deafened', () => {
@@ -75,9 +82,9 @@ test('the box with every agent groups by desk as the join did, and marks who the
   const order = { active: 'd1', desks: ['d1', 'd3', 'd2'] }
   const page = agentsPage(all, { query: '', tags: [] }, 50, order)
   assert.deepEqual(page.items.map(a => a.id), ['a', 'o', 'b', 'g', 'n', 'p', 'z'])
-  const items = page.items.map(a => agentBoxItem(a, a.id === 'a', undefined, order))
+  const items = page.items.map(a => agentBoxItem(a, undefined, order))
   assert.deepEqual(items.map(i => i.group), ['Nesta mesa · Obra', 'Mesa · Tres', 'Mesa · Dois', 'Gaveta e blocos', 'Sem mesa', 'Parados', 'Parados'])
-  assert.equal(items[0]!.detail, 'no canal')
+  assert.equal(items[0]!.detail, undefined)
   assert.equal(items[1]!.detail, 'tirado deste canal')
   assert.equal(items[4]!.detail, 'sem mesa')
   assert.equal(items[5]!.detail, 'parado')

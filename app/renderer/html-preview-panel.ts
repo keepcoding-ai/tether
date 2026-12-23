@@ -42,7 +42,7 @@ interface WebviewElement extends HTMLElement {
 export interface HtmlPreviewHost {
   io: NoteIo
   /** Main opens the page's folder for this partition and answers the internal address the webview must be given. */
-  openPage(partition: string, path: string): Promise<PreviewOpened>
+  openPage(partition: string, path: string, fragment?: string): Promise<PreviewOpened>
   /** Main takes that folder away (also while it is still being opened). */
   closePage(partition: string): void
   /** The path or the scroll changed: persist the pane params with the layout. */
@@ -94,6 +94,8 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   readonly element: HTMLElement
   id = ''
   path = ''
+  /** What followed `#` in the link that opened the page. */
+  fragment: string | undefined
   private api: DockviewPanelApi | undefined
   private readonly host: HtmlPreviewHost
   private readonly strip: { root: HTMLElement; name: HTMLElement; blocked: HTMLElement; blockedText: HTMLElement }
@@ -190,7 +192,9 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     }
     this.path = preview.path
     this.currentPath = preview.path
-    if (preview.scroll) { this.scroll = preview.scroll; this.pendingScroll = preview.scroll }
+    this.fragment = preview.fragment
+    // A scroll still at the top must not take the page away from its fragment.
+    if (preview.scroll && !(preview.fragment && preview.scroll.x === 0 && preview.scroll.y === 0)) { this.scroll = preview.scroll; this.pendingScroll = preview.scroll }
     this.disposers.push(followActive(params.api, () => this.focus()))
     this.paintStrip()
     void this.mount()
@@ -208,7 +212,7 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     const partition = this.partition = previewPartition(this.id, ++this.generation)
     this.currentPath = this.path
     let opened: PreviewOpened
-    try { opened = await this.host.openPage(partition, this.path) } catch (err) {
+    try { opened = await this.host.openPage(partition, this.path, this.fragment) } catch (err) {
       opened = { ok: false, problem: { kind: 'failed', title: 'Não foi possível abrir a página', text: err instanceof Error ? err.message : String(err) } }
     }
     if (this.disposed || this.partition !== partition) return
@@ -265,6 +269,19 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   onGone(): void {
     if (this.disposed) return
     this.pendingScroll = this.scroll
+    void this.mount()
+  }
+
+  /**
+   * A link with a `#` was followed to this page while it was open: a fresh load on that address, since a page may read
+   * its fragment only as it loads.
+   */
+  showFragment(fragment: string): void {
+    if (this.disposed) return
+    this.fragment = fragment
+    this.scroll = { x: 0, y: 0 }
+    this.pendingScroll = undefined
+    this.host.onParamsChange(this)
     void this.mount()
   }
 

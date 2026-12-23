@@ -380,6 +380,7 @@ export interface DoorPerson {
   /**
    * Asks the person on behalf of `slotId` (the card draws that agent's identity) and resolves with what she did. Nothing is
    * delivered to the agent's channel: the caller tells the agent. The question never expires; the caller bounds its own wait.
+   * Only `answered` may grant something. `replied` is her own `text` instead of a choice: grant nothing and give the agent the text.
    * Rejects when the door has no queue (a satellite, a door without `ask`) or the agent already has too many items open.
    */
   ask(slotId: string, question: PersonQuestion): Promise<AskAnswer>

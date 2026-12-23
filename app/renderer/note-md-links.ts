@@ -16,6 +16,8 @@ import { IS_MAC, isModifierDown, type LinkOrigin, openLink } from './link-open.t
 import type { MdFoundLink, MdLinks, MdLinkTarget } from './md-editor/editor.ts'
 import { type ChannelRef, detectChannelRefs, detectUrlLinks, type LinkTarget, linkTargetOfUrl } from '../shared/links.ts'
 import { noteDirOf } from '../shared/notes.ts'
+import { splitPageFragment } from '../shared/preview.ts'
+import { pathTarget } from '../shared/text-paths.ts'
 import { detectLinks, getLinkSuffix, type LinkOs } from '../shared/vscode-terminal-link-parsing.ts'
 
 /** Lines longer than this are not scanned for links; at most this many path candidates per line and per scan of the note. */
@@ -88,14 +90,14 @@ export async function findNoteLinks(text: string, facts: NoteLinkFacts, cancelle
       if (cancelled()) return
       const hit = await facts.resolve(facts.baseDir, c.path).catch(() => null)
       if (!hit || cancelled()) return
-      found.push({ from: c.from, to: c.to, ref: fileTarget(hit, c.path) })
+      found.push({ from: c.from, to: c.to, ref: pathTarget(c.path, hit) })
     })())
   }
   await Promise.all(jobs)
   return found
 }
 
-/** The file link of a path as written (its `:line:col` becomes the position) once the disk has confirmed it. */
+/** The file link of a markdown destination (its `:line:col` becomes the position) once the disk has confirmed it. */
 function fileTarget(hit: ResolvedFile, written: string): LinkTarget {
   const suffix = getLinkSuffix(written)
   const position = suffix?.row !== undefined ? { line: suffix.row, ...(suffix.col !== undefined ? { column: suffix.col } : {}) } : undefined
@@ -157,7 +159,10 @@ export async function resolveMarkdownLink(target: MdLinkTarget, notePath: string
   if (candidate === undefined) return undefined
   const hit = await window.tether.resolveTerminalLink(baseDir, [candidate], { gitRoot: true }).catch(() => null)
   if (!hit || (target.kind === 'wikilink' && hit.isDirectory)) return undefined
-  return target.kind === 'path' ? fileTarget(hit, candidate) : { kind: 'file', path: hit.path, isDirectory: hit.isDirectory }
+  if (target.kind !== 'path') return { kind: 'file', path: hit.path, isDirectory: hit.isDirectory }
+  // `candidate` has no `#` any more: a web page's fragment is read from the destination as written.
+  const { fragment } = splitPageFragment(target.value.trim().replace(/^<|>$/g, ''))
+  return fragment !== undefined && !hit.isDirectory ? { kind: 'file', path: hit.path, isDirectory: false, fragment } : fileTarget(hit, candidate)
 }
 
 /** Where a gesture happened: the pointer (for the menu) and the pane area the note is in (for a quick view). */

@@ -42,8 +42,8 @@ A regra de entrada é a mesma: só o que existe com zero extensões ligadas. O t
 
 ## 7. Guia (aba, tipo de guia)
 
-- **Onde mora:** `app/renderer/pane-registry.ts`, `app/renderer/pane-tab.ts`, `app/renderer/pane-tab-rules.ts`, `app/renderer/core-pane-layouts.ts`, `app/renderer/chooser.ts`, `app/renderer/disabled-pane.ts` (o lugar guardado de um tipo cuja extensão está desligada).
-- **Doc:** [guia.md](./guia.md).
+- **Onde mora:** `app/renderer/pane-registry.ts`, `app/renderer/pane-tab.ts`, `app/renderer/pane-tab-rules.ts`, `app/renderer/core-pane-layouts.ts`, `app/renderer/chooser.ts`, `app/renderer/session-search.ts` e `app/renderer/session-search-rules.ts` (a busca do alto), `app/renderer/disabled-pane.ts` (o lugar guardado de um tipo cuja extensão está desligada).
+- **Doc:** [guia.md](./guia.md). O teste `arch.pane-tab` barra o resto.
 
 ## 8. Quadro
 

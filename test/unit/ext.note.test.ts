@@ -20,7 +20,7 @@ describe('note extension manifest', () => {
   test('every default key and ≡ item names a declared command; ids are the ones keybindings.json already names', () => {
     for (const k of c.keybindings!) assert.ok(declared.has(k.command), k.command)
     for (const m of c.menus!.app!) assert.ok(declared.has(m.command), m.command)
-    for (const id of ['note.new', 'note.open', 'note.save', 'note.save-as', 'markdown.preview', 'markdown.preview.side', 'markdown.source', 'ui.word-wrap']) assert.ok(declared.has(id), id)
+    for (const id of ['note.new', 'note.open', 'note.save', 'note.save-as', 'markdown.preview', 'markdown.preview.side', 'markdown.source']) assert.ok(declared.has(id), id)
   })
 
   test('a toggled ≡ item names a boolean setting of the extension', () => {

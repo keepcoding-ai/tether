@@ -258,7 +258,7 @@ test('app keybindings: Ctrl+K Ctrl+S opens the screen, Ctrl+W recorded with its 
     assert.deepEqual(await keysOf(page, 'pane.close'), ['ctrl+f4'])
 
     // 8a. Dark screenshot of the screen.
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
     await sleep(300)
     await shot(app, 'keybindings-dark')
@@ -275,7 +275,7 @@ test('app keybindings: Ctrl+K Ctrl+S opens the screen, Ctrl+W recorded with its 
     assert.ok(rows.some(r => r.command === 'desk.close' && r.keys === 'Ctrl+W' && r.user))
 
     // 8b. Light screenshot, the record dialog open with a chord typed.
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await page.evaluate(id => window.__tether.activate(id), (await screen(page))!.id)
     await page.click('.kb-pane .kb-list') // restored as the active pane already: a click gives it the keyboard

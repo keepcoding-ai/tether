@@ -2,10 +2,11 @@
 // the filter chips with their suggestions, the cut of a long group, the words of a row, the months of the closed view and the strip.
 // No DOM, no clock (`now` comes in), no requests; the names and words are the ones of the validated page (tether-issue-concept).
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
+import { EXTERNAL_HINT, openHint, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import type { Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import { waitingPause } from './view-rules.ts'
-import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
+import { BLOCKED_ISSUES, PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -135,6 +136,13 @@ export function passes(s: Summary, terms: readonly Term[], filters: readonly Fil
   return true
 }
 
+/** How many of the items pass the search alone, with the filter chips left out (what "Sem os filtros aparecem N" offers). */
+export function withoutChips(items: Iterable<Summary>, terms: readonly Term[], names: Names): number {
+  let n = 0
+  for (const s of items) if (passes(s, terms, [], names)) n++
+  return n
+}
+
 /** The issue a `#16` search names, after a reading or an event brought `got`: whatever its moment, unless it is another issue or an older state than the held one. */
 export function namedNext(held: Summary | undefined, number: number | undefined, got: Summary): Summary | undefined {
   if (got.number !== number) return held
@@ -161,6 +169,36 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'blocked') return 'travadas'
   return f.v
 }
+
+/** A row of the "Filtrar" block of the ⋯ menu: the filter it turns on or off, its words, how many of the open issues it holds, and whether it is on. */
+export interface FilterRow { k: FilterKind; v: string; label: string; count: number; on: boolean }
+export interface FilterMenu { quick: FilterRow[]; tags: FilterRow[]; owners: FilterRow[]; desks: FilterRow[] }
+
+/**
+ * The rows of "Filtrar": the two quick ones ("espera você", "travadas"), then the tags, owners and desks of the open issues, each with its
+ * count. A tag, owner or desk no open issue holds is left out unless it is already a filter (so it can be taken off).
+ */
+export function filterMenuOf(items: readonly Summary[], filters: readonly Filter[], pool: { owners: ReadonlyMap<string, string>; desks: ReadonlyMap<string, string>; tags: readonly string[] }, deskNone = 'fora de mesa'): FilterMenu {
+  const row = (k: FilterKind, v: string, label: string): FilterRow => ({ k, v, label, count: items.reduce((n, s) => n + (filterHolds(s, { k, v }) ? 1 : 0), 0), on: filters.some((f) => f.k === k && f.v === v) })
+  const keep = (rows: FilterRow[]): FilterRow[] => rows.filter((r) => r.count > 0 || r.on)
+  return {
+    quick: [row('ask', '', 'Só o que espera você'), row('blocked', '', `Só as ${BLOCKED_ISSUES[1]}`)],
+    tags: keep(pool.tags.map((t) => row('tag', t, t))),
+    owners: keep([...pool.owners].map(([id, name]) => row('owner', id, name))),
+    desks: keep([...[...pool.desks].map(([id, name]) => row('desk', id, name)), row('desk', '', deskNone)]),
+  }
+}
+
+/** How a kind of the "Filtrar" block shows in the ⋯: a submenu of its values, or, with exactly one value (the core turns a one-item submenu into the item), that one row named for its kind. */
+export type FilterEntry = { shape: 'submenu'; id: string; icon: string; label: string; rows: FilterRow[] } | { shape: 'row'; id: string; icon: string; label: string; row: FilterRow }
+export function filterEntryOf(id: string, icon: string, label: string, rows: readonly FilterRow[]): FilterEntry {
+  const only = rows.length === 1 ? rows[0] : undefined
+  if (only) return { shape: 'row', id, icon, label: `${label}: ${only.label} (${only.count})`, row: only }
+  return { shape: 'submenu', id, icon, label, rows: [...rows] }
+}
+
+/** The one toggle of the group row: shut them all when any is open, open them all when none is. */
+export const foldAllTo = (open: readonly boolean[]): { label: 'Recolher os grupos' | 'Abrir os grupos'; open: boolean } => open.some(Boolean) ? { label: 'Recolher os grupos', open: false } : { label: 'Abrir os grupos', open: true }
 
 export interface Suggestion { k: TermKind; v: string; c: number; name: string }
 /** The owners, desks and tags the last word of the search starts (a prefix of any of its words), with how many issues each would leave. At most 3. */
@@ -278,18 +316,36 @@ export function askWords(a: Asks): string {
   return [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : ''].filter(Boolean).join(' e ')
 }
 
-export interface Say { lead: string; text: string }
-/** What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty. */
+export interface Say {
+  lead: string; text: string
+  /** The attachment a waiting delivery points to (the row draws it as a button). */
+  file?: string
+  /** A waiting delivery with no attachment: its item, the row's button "entrega" that opens the issue at it. */
+  item?: string
+}
+/**
+ * What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty.
+ * A delivery says its title, and its file when it has one (the daemon takes the file off when the attachment leaves the issue), else its item.
+ */
 export function sayOf(s: Summary, now: number): Say {
   if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
   if (s.withYou > 0) {
     if (s.questions > 0 && s.question) return { lead: 'Pergunta', text: s.question }
+    if (s.delivered > 0 && s.delivery) return { lead: 'Entrega', text: s.delivery.text, ...(s.delivery.file ? { file: s.delivery.file } : { item: s.delivery.id }) }
     if (s.delivered > 0) return { lead: 'Entrega', text: s.delivered === 1 ? 'uma para conferir' : `${s.delivered} para conferir` }
     const wait = waitingPause(s)
     if (wait) return { lead: '', text: wait }
   }
   return { lead: '', text: nowOf(s) }
 }
+
+/** The tooltip of a delivery's own button (no attachment): its title, then one line per gesture. */
+export function deliveryTip(text: string, mac: boolean): string {
+  return [`Entrega: ${text}`, 'Clique: espiar', `${openHint(mac)}: abrir em guia`, `${EXTERNAL_HINT}: abrir em guia`].join('\n')
+}
+
+/** What a gesture on a delivery's own button asks: the issue at the item in a tab (the gestures that open a file in a tab), else in the quick view. */
+export const deliveryHow = (how: LinkHow): 'peek' | 'open' => (how === 'open' || how === 'external' ? 'open' : 'peek')
 
 /** What goes on: the pause, else the task being done, else who checks the deliveries, else what is left. */
 export function nowOf(s: Summary): string {
@@ -364,11 +420,13 @@ export function rowAt(tops: readonly number[], px: number): number {
 
 // ---- the strip and the bar ------------------------------------------------------------------
 
+/** The issue counts as "waits for you" for the pad's strip and the rail's number: open, not hibernated, something for the person. One rule for both. */
+export const waitsForYou = (s: Summary): boolean => s.withYou > 0 && s.stage !== 'closed' && s.pause?.kind !== 'hibernated'
 export interface Strip { n: number; q: number; d: number; text: string }
 /** "3 esperam você · 2 perguntas · 1 entrega"; empty when nobody waits. */
 export function stripOf(items: Iterable<Summary>): Strip {
   let n = 0, q = 0, d = 0
-  for (const s of items) { if (s.withYou > 0) n++; q += s.questions; d += s.delivered }
+  for (const s of items) { if (waitsForYou(s)) n++; q += s.questions; d += s.delivered }
   return { n, q, d, text: stripWords(n, q, d) }
 }
 /** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */
@@ -381,3 +439,28 @@ export const contextOf = (n: number): string => (n > 0 ? `${n} ${n === 1 ? 'espe
 
 /** "N à vista, M de fora" (`all`: the open issues there are). */
 export const outWords = (shown: number, all: number): string => `${shown} à vista, ${all - shown} de fora`
+
+// ---- keys of the list --------------------------------------------------------------------
+
+/** Only Shift may ride along: the pad never takes a key chorded with Ctrl, Alt or Meta. */
+export const plainKey = (m: { ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean => !m.ctrlKey && !m.altKey && !m.metaKey
+
+/** What a key does in the search field: down goes to the first row, Enter opens it, Backspace in an empty field takes the last chip off. */
+export type SearchKey = 'first-focus' | 'first-open' | 'chip-pop'
+export function searchKeyOf(key: string, empty: boolean, chips: number): SearchKey | undefined {
+  if (key === 'ArrowDown') return 'first-focus'
+  if (key === 'Enter') return 'first-open'
+  if (key === 'Backspace' && empty && chips > 0) return 'chip-pop'
+  return undefined
+}
+
+/** The "Agrupar por" radios as a radio group: left and right move to the neighbour (round the ring) and select it. */
+export function byStep(key: string, by: By): By | undefined {
+  const d = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0
+  if (d === 0) return undefined
+  const at = BYS.findIndex((b) => b[0] === by)
+  return BYS[(at + d + BYS.length) % BYS.length]![0]
+}
+
+/** The number on the "issues" switch button: how many wait for the person, shown only while the workflows side is up. */
+export const flipCount = (side: 'issues' | 'workflows', waiting: number): number => (side === 'workflows' && waiting > 0 ? waiting : 0)

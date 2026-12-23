@@ -8,6 +8,8 @@
 import type { IBufferRange, ILink, ILinkDecorations, ILinkProvider, Terminal } from '@xterm/xterm'
 import type { LinkTarget } from '../shared/links.ts'
 import { detectChannelRefs, detectUrlLinks, linkTargetOfUrl } from '../shared/links.ts'
+import { pathTarget } from '../shared/text-paths.ts'
+import { splitLoosePageFragment } from '../shared/preview.ts'
 import { channelRefs } from './channel-links.ts'
 import {
   convertLinkRangeToBuffer, getXtermLineContent, type LinkBufferLine, provideLocalLinks,
@@ -174,7 +176,9 @@ export function terminalLinkProvider(term: Terminal, host: TerminalLinkHost): IL
           // A URL wins over a path read inside it (`https://x/a.ts` is the URL, not `a.ts`).
           const paths = found
             .filter(l => !web.some(w => overlaps(w.range, l.bufferRange)))
-            .map(l => follow(l.bufferRange, l.text, { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }))
+            .map(l => follow(l.bufferRange, l.text, splitLoosePageFragment(l.text).fragment !== undefined
+              ? pathTarget(l.text, l)
+              : { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }))
           const all = [...web, ...paths]
           callback(all.length > 0 ? all : undefined)
         },

@@ -138,3 +138,15 @@ test('every agents_<verb> cited by conduct and conduct-desk is a real verb, with
   }
   for (const p of ['brief', 'model', 'effort']) assert.ok(verbs.get('open')!.includes(p), `open ${p}`)
   for (const p of ['guia', 'file']) assert.ok(verbs.get('compact')!.includes(p), `compact ${p}`)})
+
+test('no skill of the library names someone of this house', () => {
+  // Names of the people of this house must not reach the customer through a skill's text.
+  const HOUSE = /\b(guga|francine|atrium|souless)\b/i
+  assert.ok(HOUSE.test('a Guga'), 'the rule catches a name that is there')
+  for (const s of skillsOf()) {
+    for (const f of mdFiles(join(libraryDir(), s.name))) {
+      const m = readFileSync(f, 'utf8').match(HOUSE)
+      assert.equal(m, null, `${s.name}/${relative(libraryDir(), f)} names "${m?.[0]}"`)
+    }
+  }
+})

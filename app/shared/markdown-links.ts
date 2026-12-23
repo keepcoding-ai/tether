@@ -7,11 +7,12 @@
 // Paths are handled lexically with both separators, so a Windows note path works the same in a unit test on any OS.
 
 import { isExternalUrl, linkTargetOfUrl } from './links.ts'
+import { isHtmlPath } from './preview.ts'
 
 export type LinkTarget =
   | { kind: 'external'; url: string }
   | { kind: 'anchor'; id: string }
-  | { kind: 'file'; path: string; line?: number }
+  | { kind: 'file'; path: string; line?: number; fragment?: string }
   | { kind: 'tether'; url: string }
   | { kind: 'channel'; id: string }
   | { kind: 'issue'; id: string; item?: string }
@@ -100,6 +101,7 @@ export function classifyLink(href: string, noteDir: string): LinkTarget {
   // A path starting with a separator is the root of the note's folder, as a repository's README reads it.
   const resolved = resolveAgainst(noteDir, path.replace(/^[\\/]+/, ''))
   if (!resolved) return { kind: 'ignore' }
+  if (isHtmlPath(resolved)) return { kind: 'file', path: resolved, ...(fragment ? { fragment } : {}) }
   const line = /^L(\d+)(?:C\d+)?$/i.exec(fragment) ?? /^(\d+)$/.exec(fragment)
   return { kind: 'file', path: resolved, ...(line ? { line: Number(line[1]) } : {}) }
 }

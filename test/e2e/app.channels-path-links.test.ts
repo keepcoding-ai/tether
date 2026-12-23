@@ -59,6 +59,13 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
+/** A followed link to what has no tab yet is seen in the quick view first: "Abrir nesta mesa" makes it the tab, as the link did. */
+async function keep(page: Page): Promise<void> {
+  await page.waitForSelector('#peek[data-open="true"]')
+  await page.locator('#peek button.peek-open:visible').click()
+  await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' })
+}
+
 test('channel speech: absolute paths that exist become file links; the rest stays text', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
@@ -157,7 +164,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     await page.waitForSelector('#ctx-menu')
     const rows = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
     assert.ok(rows.includes('Copiar caminho'), `menu: ${rows.join(' | ')}`)
-    assert.ok(rows.some(r => r.startsWith('Abrir em guia') && r.includes('Ctrl+clique')), `menu: ${rows.join(' | ')}`)
+    assert.ok(rows.includes('Abrir em guia') /* no tab yet: Ctrl+click shows the quick view, so the row has no hint */, `menu: ${rows.join(' | ')}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
     await page.mouse.move(5, 5)
@@ -168,6 +175,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     const notesOf = (): Promise<{ path: string; cursor?: { lineNumber: number } }[]> => page.evaluate(() => window.__tether.notes())
     const same = (a: string, b: string): boolean => slash(a).toLowerCase() === slash(b).toLowerCase()
     await links(sPlain).first().click()
+    await keep(page)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     assert.ok(same((await notesOf())[0]!.path, file), 'the click opened the file')
 
@@ -182,6 +190,7 @@ test('channel speech: absolute paths that exist become file links; the rest stay
     await pane.waitFor({ state: 'visible' })
     await links(sOther).first().waitFor()
     await links(sOther).first().click({ modifiers: ['Control'] })
+    await keep(page)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
     assert.ok((await notesOf()).some(n => same(n.path, other)), 'Ctrl+click opened the other file')
   } finally {

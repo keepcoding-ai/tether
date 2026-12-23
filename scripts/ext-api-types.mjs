@@ -33,7 +33,7 @@ const OMIT = {
   'app/renderer/ext-api.ts#TetherUi': { 'agents.register': 'it describes an agent engine, which only the tether\'s own extensions register' },
   'src/daemon/ext-api.ts#TetherDaemon': { 'agents.register': PRODUCT, doctor: PRODUCT, traces: PRODUCT },
   'src/agents/registry.ts#AgentContribution': {
-    adapter: 'internal', attention: 'internal', defaultProfiles: 'internal', skills: 'internal', channelConfirm: 'internal',
+    adapter: 'internal', attention: 'internal', defaultProfiles: 'internal', skills: 'internal', channelConfirm: 'internal', rondaPlan: 'internal',
   },
 }
 /**

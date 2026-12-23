@@ -3,11 +3,11 @@
 //   1. the clip brings two images, a PDF and a code file: the images' chips have a thumbnail (A1's gap), the speech goes;
 //   2. the conversation shows the images as thumbnails in a grid (a small data: picture, never the file) and the others as
 //      cards with icon, name and size; a click opens the file as a file link does (the system's program, spied);
-//   3. the right button on a file opens the app's menu of a file link;
+//   3. the right button on a file, an image too, opens the app's menu of a file link;
 //   4. the agent attaches by the CLI's road (the pipe's `verb` request, the same exit `tether channels say --files` uses): the
 //      speech shows the same way; a secret's name is refused by that road with the reason;
-//   5. files deleted by hand from the channel's folder: after a reload their cards are dimmed and say so, open nothing, and the
-//      others keep working;
+//   5. files deleted by hand from the channel's folder: after a reload their cards are dimmed and say so, a click warns that the
+//      file no longer exists, and the others keep working;
 //   6. the channel closed: the files stay visible and open; no box, no clip.
 // Run alone: node --test test/e2e/app.channels-attach-view.test.ts   (one E2E at a time: the build is remade)
 // Every kill goes through test/kill.ts (pid + creation time); the daemon here is closed in-process.
@@ -249,8 +249,10 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     await page.waitForSelector('#ctx-menu', { state: 'detached' })
     await shots.first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    assert.ok((await menuRows()).some(r => r.startsWith('Abrir')), 'the thumbnail has the same menu')
+    assert.deepEqual(await menuRows(), rows, 'the thumbnail has the same menu as the card')
+    for (const label of ['Abrir fora do tether', 'Mostrar na pasta do sistema']) assert.ok(rows.some(r => r.startsWith(label)), `${label} in ${JSON.stringify(rows)}`)
     await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu', { state: 'detached' })
 
     // ---- 4. the agent attaches by the CLI's road ----
     console.log('step 4: the agent attaches')
@@ -284,10 +286,19 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.equal(await row(theirs.seq).locator('.ch-fcard.gone').first().innerText(), `1\nrelatorio.pdf\n${GONE_TEXT}`)
     assert.equal(await row(mine.seq).locator('.ch-shot').count(), 1, 'the image that is still there keeps its thumbnail')
     await row(mine.seq).locator('.ch-shot img').waitFor()
-    await row(theirs.seq).locator('.ch-fcard.gone').first().click()
+    // A gone card, a file's or an image's, goes the way of opening any file: the app says it no longer exists.
+    for (const [seq, name] of [[theirs.seq, 'relatorio.pdf'], [mine.seq, 'outro.png']] as const) {
+      await row(seq).locator(`.ch-fcard.gone[data-name="${name}"]`).click()
+      const warning = page.locator('dialog[data-dialog="file-open-failed"]')
+      await warning.getByText(`O arquivo não existe mais: ${join(filesDir, name)}`).waitFor()
+      await page.keyboard.press('Escape')
+      await warning.waitFor({ state: 'detached' })
+      assert.equal(await row(seq).locator(`.ch-fcard.gone[data-name="${name}"]`).count(), 1, 'the card stays dimmed')
+    }
+    assert.equal(await pane.locator('.ch-viewer').count(), 0, 'a gone image opens no viewer')
     await row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]').click()
     await until(async () => (await opened()).length === 1, 10_000, 'only the file that is there opened')
-    assert.deepEqual(await opened(), [join(filesDir, 'contrato-v3.pdf')], 'a gone card opens nothing')
+    assert.deepEqual(await opened(), [join(filesDir, 'contrato-v3.pdf')], 'a gone card hands nothing to the system')
     await pane.screenshot({ path: join(SHOTS, '9-arquivo-apagado.png') })
 
     // ---- 6. the channel closed: the files stay and open; no box ----

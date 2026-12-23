@@ -22,7 +22,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { isHtmlPath } from '../shared/preview.ts'
 import { EXTERNAL_EXT_SCHEME } from '../shared/external-ext.ts'
 import { EXTERNAL_EXT_PRIVILEGES } from './external-ext-scheme.ts'
-import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, pathOfAddress } from './local-page/address.ts'
+import { addressOfPath, LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME, pathOfAddress, withFragment } from './local-page/address.ts'
 import { openLocalRoot, type LocalFileDeps, type LocalRoot } from './local-page/files.ts'
 import { createLocalPageHandler, type LocalPageHandler } from './local-page/handler.ts'
 import { nameRefusal, realNamesUnder } from './local-page/path-rules.ts'
@@ -131,7 +131,7 @@ export class HtmlPreviews {
   }
 
   /** Opens the folder of the page `path` for `partition`, taking away what the partition had. */
-  async open(partition: unknown, path: unknown): Promise<PreviewOpened> {
+  async open(partition: unknown, path: unknown, fragment?: unknown): Promise<PreviewOpened> {
     const host = this.host
     if (!host || host.isDestroyed() || !isPreviewPartition(partition)) return { ok: false, cancelled: true }
     this.end(partition)
@@ -154,12 +154,13 @@ export class HtmlPreviews {
     }
     // Closed, or opened again, while the folder was being opened: nobody would take this one away later.
     if (!this.isCurrent(preview)) { root.revoke(); return { ok: false, cancelled: true } }
-    const url = addressOfPath(root, path)
-    if (!url) {
+    const address = addressOfPath(root, path)
+    if (!address) {
       root.revoke()
       this.end(partition)
       return { ok: false, problem: pageProblem(nameRefusal(basename(path)) ?? 'address', path) }
     }
+    const url = withFragment(address, fragment)
     const ses = session.fromPartition(partition)
     let proxy: PreviewProxy
     try {
@@ -185,7 +186,7 @@ export class HtmlPreviews {
       ses.protocol.handle(LOCAL_PAGE_SCHEME, handler)
       preview.ready = { root, url, session: ses, handler }
       // The guest's first load starts before its listeners exist (adopt): it is this one.
-      preview.loading = { url, refusal: undefined }
+      preview.loading = { url: address, refusal: undefined }
     } catch {
       root.revoke()
       this.end(partition)

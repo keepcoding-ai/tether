@@ -176,8 +176,8 @@ describe('the ride: the fan-out over the real store', () => {
 })
 
 describe('the ride: what the agents are taught', () => {
-  test('the five meanings, free emoji, no turn, the rule of use, where they come; inside [channels]; short', () => {
-    for (const s of ['👀 `seen`', '👍 `agree`', '✅ `done`', '❌ `disagree`', '❓ `question`', '`channels_react`', 'opens no turn in anyone',
+  test('the five meanings, free emoji, the rule of use, where they come; inside [channels]; short', () => {
+    for (const s of ['👀 `seen`', '👍 `agree`', '✅ `done`', '❌ `disagree`', '❓ `question`', '`channels_react`', 'alone in a notice if it stays quiet',
       'any other emoji has no agreed meaning', 'React when a signal is enough and nobody owes you an answer; speak when you need one',
       '`reactions` attribute']) assert.ok(REACTIONS_TEXT.includes(s), s)
     assert.ok(INSTRUCTIONS.includes(REACTIONS_TEXT))

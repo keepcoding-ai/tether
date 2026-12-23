@@ -4,10 +4,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+  filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
+import { everyDesk } from '../../extensions/issues/renderer/desk-names.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
 const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString()
@@ -172,6 +173,13 @@ test('the words of a row: the ask first, else what is stuck or goes on', () => {
   assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?' }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2 }), NOW), { lead: 'Entrega', text: '2 para conferir' })
   assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1 }), NOW), { lead: 'Entrega', text: 'uma para conferir' })
+  // The delivery that waits the longest: its title, and its file when it points to one.
+  const delivery = { id: 'd1', text: 'O menu medido', file: 'menu.png' }
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2, delivery }), NOW), { lead: 'Entrega', text: 'O menu medido', file: 'menu.png' })
+  // With no attachment, the delivery itself is the button: its item.
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1, delivery: { id: 'd1', text: 'O menu medido' } }), NOW), { lead: 'Entrega', text: 'O menu medido', item: 'd1' })
+  assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?', delivered: 1, delivery }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' }, 'the question goes first')
+  assert.equal(sayOf(issue({ withYou: 0, delivered: 1, delivery, now: 'Medir o menu', pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } }), NOW).file, undefined, 'a paused issue that waits for nobody says no delivery')
   assert.equal(sayOf(issue({ withYou: 1, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), reason: 'sem dados' } }), NOW).text, 'Ana suspendeu: sem dados')
   assert.equal(sayOf(issue({ now: 'Medir o menu' }), NOW).text, 'Medir o menu')
   assert.equal(nowOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } })), 'dormindo até você chamar')
@@ -271,4 +279,89 @@ test('"#16" live: hibernated, resumed and closed, the issue stays in sight once;
   assert.equal(namedNext(named, 16, at(35))?.stage, 'closed', 'a late reading does not undo the event')
   assert.equal(namedNext(named, 16, issue({ number: 7 }))?.id, 'x')
   assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
+})
+
+test('the two quick filters: "espera você" holds what waits for her, "travadas" what is all blocked; both are removable chips', () => {
+  const waits = issue({ withYou: 2, questions: 2 }), stuck = issue({ counts: { ...counts, blocked: 1 } }), busy = issue({ counts: { ...counts, blocked: 1, doing: 1 } })
+  const f = (...fs: Filter[]): string[] => [waits, stuck, busy].filter((s) => passes(s, [], fs, names)).map((s) => s.id)
+  assert.deepEqual(f({ k: 'blocked', v: '' }), [stuck.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }), [waits.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }, { k: 'blocked', v: '' }), [], 'two kinds are both')
+  assert.equal(isFiltering('', [{ k: 'blocked', v: '' }]), true)
+  assert.equal(chipName({ k: 'blocked', v: '' }, names), 'travadas')
+})
+
+test('the ⋯ "Filtrar" rows: counts, what is on, nothing empty unless it is already a filter; the group toggle says the other way', () => {
+  const a = issue({ owner: 'a1', ownerName: 'Ana', tags: ['x'], withYou: 1, questions: 1, desk: 'd1' }), b = issue({ owner: 'a2', ownerName: 'Beto', tags: ['x', 'y'], counts: { ...counts, blocked: 1 } })
+  const pool = { owners: new Map([['a1', 'Ana'], ['a2', 'Beto'], ['a3', 'Caio']]), desks: new Map([['d1', 'Atrium'], ['d2', 'Tether']]), tags: ['x', 'y', 'z'] }
+  const m = filterMenuOf([a, b], [{ k: 'tag', v: 'z' }], pool)
+  assert.deepEqual(m.quick.map((r) => `${r.label}:${r.count}:${r.on}`), ['Só o que espera você:1:false', 'Só as travadas:1:false'])
+  assert.deepEqual(m.tags.map((r) => `${r.v}:${r.count}:${r.on}`), ['x:2:false', 'y:1:false', 'z:0:true'])
+  assert.deepEqual(m.owners.map((r) => `${r.v}:${r.count}`), ['a1:1', 'a2:1'])
+  assert.deepEqual(m.desks.map((r) => `${r.v}:${r.label}:${r.count}`), ['d1:Atrium:1', ':fora de mesa:1'])
+  assert.deepEqual(foldAllTo([true, false]), { label: 'Recolher os grupos', open: false })
+  assert.deepEqual(foldAllTo([false, false]), { label: 'Abrir os grupos', open: true })
+})
+
+test('a drawer counts under its name in the filter and heads its group; one with no issue is not offered', () => {
+  const desks = everyDesk({ list: () => [{ id: 'd1', name: 'Atrium' }], drawers: () => [{ id: 'drawer', name: 'Gaveta' }, { id: 'drawer-2', name: 'Recados' }, { id: 'drawer-3', name: 'Gaveta 3' }] })
+  const items = [issue({ desk: 'drawer' }), issue({ desk: 'drawer-2' }), issue({ desk: 'drawer-2' })]
+  const pool = { owners: new Map<string, string>(), desks: new Map(desks.map((d) => [d.id, d.name])), tags: [] }
+  assert.deepEqual(filterMenuOf(items, [], pool).desks.map((r) => `${r.label}:${r.count}`), ['Gaveta:1', 'Recados:2'])
+  assert.deepEqual(suggest('reca', items, pool, []).map((s) => `${s.v}:${s.c}`), ['drawer-2:2'])
+  const named: Names = { desk: (id) => pool.desks.get(id ?? '') ?? '' }
+  assert.deepEqual(groupsOf('desk', items, NOW, named).map((g) => g.title), ['Recados', 'Gaveta'])
+})
+
+test('the ⋯ kinds of "Filtrar": one value is one row that says its kind, with the kind\'s icon; two or more stay a submenu', () => {
+  const row = (v: string, count: number, on = false): FilterRow => ({ k: 'tag', v, label: v, count, on })
+  const one = filterEntryOf('tag', 'tag', 'Por tag', [row('obra', 1)])
+  assert.equal(one.shape, 'row')
+  assert.equal(one.label, 'Por tag: obra (1)')
+  assert.equal(one.icon, 'tag')
+  if (one.shape === 'row') assert.equal(one.row.v, 'obra')
+  const many = filterEntryOf('tag', 'tag', 'Por tag', [row('obra', 1), row('x', 2)])
+  assert.equal(many.shape, 'submenu')
+  assert.equal(many.label, 'Por tag')
+  assert.equal(many.icon, 'tag')
+  if (many.shape === 'submenu') assert.deepEqual(many.rows.map((r) => r.v), ['obra', 'x'])
+  assert.equal(filterEntryOf('owner', 'robot', 'Por dono', []).shape, 'submenu', 'none stays the disabled submenu')
+})
+
+test('without the chips: how many pass the search alone, so the empty search can offer them', () => {
+  const a = issue({ title: 'Zeta um', tags: ['x'] }), b = issue({ title: 'Zeta dois', tags: ['y'] }), c = issue({ title: 'Outra' })
+  const terms = parseTerms('zeta')
+  assert.equal([a, b, c].filter((s) => passes(s, terms, [{ k: 'tag', v: 'z' }], names)).length, 0)
+  assert.equal(withoutChips([a, b, c], terms, names), 2)
+  assert.equal(withoutChips([c], terms, names), 0)
+})
+
+test('the search field keys: down, Enter, and Backspace only on an empty field with chips', () => {
+  assert.equal(searchKeyOf('ArrowDown', false, 0), 'first-focus')
+  assert.equal(searchKeyOf('Enter', false, 0), 'first-open')
+  assert.equal(searchKeyOf('Backspace', true, 2), 'chip-pop')
+  assert.equal(searchKeyOf('Backspace', false, 2), undefined)
+  assert.equal(searchKeyOf('Backspace', true, 0), undefined)
+  assert.equal(searchKeyOf('a', true, 1), undefined)
+})
+
+test('the "Agrupar por" radios step round the ring with left and right only', () => {
+  assert.equal(byStep('ArrowRight', 'moment'), 'desk')
+  assert.equal(byStep('ArrowRight', 'tag'), 'moment')
+  assert.equal(byStep('ArrowLeft', 'moment'), 'tag')
+  assert.equal(byStep('ArrowLeft', 'owner'), 'desk')
+  assert.equal(byStep('ArrowDown', 'moment'), undefined)
+})
+
+test('a chorded key is not the pad\'s: only Shift may ride along', () => {
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: false }), true)
+  assert.equal(plainKey({ ctrlKey: true, altKey: false, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: true, metaKey: false }), false)
+  assert.equal(plainKey({ ctrlKey: false, altKey: false, metaKey: true }), false)
+})
+
+test('flipCount: the issues button counts the waiting ones only on the workflows side', () => {
+  assert.equal(flipCount('workflows', 3), 3)
+  assert.equal(flipCount('workflows', 0), 0)
+  assert.equal(flipCount('issues', 3), 0)
 })

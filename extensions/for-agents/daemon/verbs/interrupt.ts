@@ -8,6 +8,7 @@ import { commanded, conductorFor, GUIA_PROP, ok, refuse, touch, wantString, type
 
 export const interruptVerb: VerbDef = {
   name: 'interrupt',
+  needsProof: true,
   description: 'Interrupt what the agent in one of your panes is doing (Esc; Ctrl+C in a shell). It refuses with `not-busy` when the agent is idle and with `with-user` when the person is typing there.',
   help: 'Interrompe o que o agente de uma guia está fazendo.',
   input: { type: 'object', properties: { guia: GUIA_PROP }, required: ['guia'] },
