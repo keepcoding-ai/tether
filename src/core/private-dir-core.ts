@@ -24,43 +24,30 @@ export interface DaclCheck { protected: boolean; others: string[] }
 interface Ace { type: string; who: string }
 
 /** Access control entries that take access away; every other kind of a DACL may grant it. */
-const DENY_ACES = new Set(['D', 'OD', 'XD'])
-/** Who holds access when the DACL is absent or cannot be understood: everyone. */
+const DENY_ACES = new Set(['D', 'OD'])
+/** Conditional entries: their expression is free text, which Windows prints as it is, quotes and parentheses included. */
+const CONDITIONAL_ACES = new Set(['XA', 'XD', 'ZA'])
+/** Who holds access when the DACL is absent or is not understood: everyone. */
 const EVERYONE = 'WD'
+/** `D:`, the flags, and entries of exactly six fields without a quote or a parenthesis inside; then the SACL or the end. */
+const PLAIN_DACL = /^D:((?:P|AR|AI)*)((?:\([^()";]*(?:;[^()";]*){5}\))*)(?:S:.*|\s*)$/
 
 /**
- * The flags and the entries of an SDDL DACL (`D:PAI(...)(...)`); undefined when it is not a plain list of entries: an absent (NULL)
- * DACL, which Windows writes `D:NO_ACCESS_CONTROL` and which grants everyone everything, a volume without ACLs, a cut text. A
- * conditional entry carries an expression with parentheses and quoted text of its own: `(XA;;FA;;;WD;((a == 1) && (b == ")")))`. Pure.
+ * The flags and the entries of an SDDL DACL (`D:PAI(...)(...)`); undefined for anything but a plain list of entries: an absent
+ * (NULL) DACL, which Windows writes `D:NO_ACCESS_CONTROL` and which grants everyone everything, a volume without ACLs, a cut text,
+ * and any conditional entry or quote. The text of a condition is not escaped, so an entry between two of them can pass for part of
+ * a string: nothing of such a DACL is believed. Pure.
  */
 function parseDacl(sddl: string): { flags: string; aces: Ace[] } | undefined {
-  const flags = /^D:((?:P|AR|AI)*)(?=\(|S:|\s*$)/.exec(sddl)?.[1]
-  if (flags === undefined) return undefined
-  const aces: Ace[] = []
-  let i = 2 + flags.length
-  while (sddl[i] === '(') {
-    const start = i + 1
-    let depth = 0
-    let quoted = false
-    for (; i < sddl.length; i++) {
-      const c = sddl[i]
-      if (c === '"') quoted = !quoted
-      else if (!quoted && c === '(') depth++
-      else if (!quoted && c === ')' && --depth === 0) break
-    }
-    if (i >= sddl.length) return undefined
-    const parts = sddl.slice(start, i).split(';')
-    if (parts.length < 6) return undefined
-    aces.push({ type: parts[0]!, who: parts[5]! })
-    i++
-  }
-  return /^(S:|\s*$)/.test(sddl.slice(i)) ? { flags, aces } : undefined
+  const m = sddl.includes('"') ? null : PLAIN_DACL.exec(sddl)
+  if (!m) return undefined
+  const aces = [...m[2]!.matchAll(/\(([^)]*)\)/g)].map((a) => { const f = a[1]!.split(';'); return { type: f[0]!, who: f[5]! } })
+  return aces.some((a) => CONDITIONAL_ACES.has(a.type)) ? undefined : { flags: m[1]!, aces }
 }
 
 /**
  * Whether the DACL is protected and which SIDs other than `owner` it allows anything to. Every entry that is not a deny counts as
- * an allow, a conditional one (XA) included: who meets its condition is not known here. An absent DACL, or one that cannot be
- * understood, is open to everyone. Pure.
+ * an allow. An absent DACL, or one that is not a plain list of entries (parseDacl), is open to everyone. Pure.
  */
 export function checkDacl(sddl: string, owner: string): DaclCheck {
   const dacl = parseDacl(sddl)
