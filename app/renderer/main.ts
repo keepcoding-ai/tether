@@ -29,6 +29,8 @@ import { CHOOSER_SCREENS, presentTypes } from './chooser-types.ts'
 import { dirName } from './chooser-detect.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
+import { YourAgents } from './your-agents.ts'
+import { ACCOUNT_ENGINE, ACCOUNT_KIND, turnOnText } from './your-agents-rules.ts'
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
@@ -5918,6 +5920,15 @@ async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserD
     if (cwd) await noteHabit(deskId, cwd)
     return { options: emptyPanelOptions(cwd || undefined) }
   }
+  if (choice.kind === ACCOUNT_KIND) {
+    const agent = await yourAgents.launch(choice.ref)
+    if ('error' in agent) return agent
+    const reply = await window.tether.request({ t: 'create', kind: agent.kind, cwd, start: true, name: agent.name, args: agent.args, ...(ext ? { ext } : {}), ...gridFields(grid) })
+    if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
+    await noteHabit(deskId, cwd)
+    slots.set(reply.slot.slotId, reply.slot)
+    return { options: slotPanelOptions(reply.slot) }
+  }
   // An item an extension contributes (the note's "Nova nota", "Abrir nota…"): its own resolver.
   const resolve = chooserResolvers.get(choice.kind)
   if (!resolve) return { error: 'Este item vem de uma extensão que não está ligada.' }
@@ -6061,6 +6072,13 @@ addChooserSource('screen', {
   },
 })
 
+/** "Seus agentes": one account for every chooser. What its conversations run on is turned on by the person's own click. */
+const yourAgents = new YourAgents(window.tether, async () => {
+  const error = await turnOnHere(ACCOUNT_ENGINE)
+  for (const p of extensionsPanels.values()) void p.refresh()
+  return error
+})
+
 /** What every chooser (inside a pane, in the popup) needs from the renderer. */
 const chooserHost: ChooserHost = {
   profiles: () => profiles,
@@ -6071,6 +6089,7 @@ const chooserHost: ChooserHost = {
   destinations: kind => chooserDestinations.get(kind),
   types: () => presentTypes(scope => (chooserSources.get(scope as ChooserSourceScope)?.length ?? 0) > 0),
   sources: () => [...chooserSources].flatMap(([scope, list]) => list.map(source => ({ scope, source }))),
+  account: yourAgents,
 }
 
 /** What the empty panes need from the renderer. */
@@ -7131,7 +7150,11 @@ const extensionsHost: ExtensionsHost = {
     const next = resolveExtensions(nextCatalog(extensionCatalog(), outside), main.choices, PRODUCT_EXTENSIONS)
     return extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside)
   },
-  setEnabled: (id, on) => window.tether.setExtensionEnabled(id, on),
+  setEnabled: async (id, on) => {
+    // One that turns on with no restart does it here; when it could not, the choice is written for the next start, as the others.
+    if (on && uiExtensions.some(e => e.manifest.id === id && e.manifest.live) && !(await turnOnHere(id))) return {}
+    return window.tether.setExtensionEnabled(id, on)
+  },
   relaunch: () => window.tether.command('relaunch-app'),
   install: { api: window.tether.outsideExtensions, pickFolder: initial => window.tether.pickFolder(initial), ask: spec => askDialog(spec) },
   menu: (x, y, rows, opener, strip) => { showContextMenu(x, y, fromExtMenu(rows), opener, undefined, { ...OUTSIDE_SURFACE, strip, preset: true }) },
@@ -8040,6 +8063,8 @@ const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveE
 /** The states this window activated with. */
 let runningStates: ExtensionStates = new Map()
 let rendererActivation: ActivationResult = { active: [], disabled: [], failed: [] }
+/** The API an extension gets in this window; set when they activate. */
+let extensionApi: ((id: string) => TetherUi) | undefined
 // Declared before the extensions activate (a handler is registered during activation); a toast's click reads it (onOpenTarget below).
 const toastHandlers = new Map<ToastTarget['kind'], (target: ToastTarget) => boolean | void>()
 
@@ -8187,6 +8212,34 @@ function logExternalErrors(): void {
   })
   window.addEventListener('error', e => { errors.take(e.error, 'uncaught exception') })
   window.addEventListener('unhandledrejection', e => { errors.take(e.reason, 'unhandled rejection') })
+}
+
+/**
+ * Turns on, with no restart, an extension of the house marked `live` (ExtensionManifest.live): main writes the choice and has
+ * tetherd activate it, then this window does. Answers why not, for the person; undefined once it is on everywhere.
+ */
+async function turnOnHere(id: string): Promise<string | undefined> {
+  const r = await window.tether.turnOnExtension(id)
+  if (!r.ok) return turnOnText(r.why)
+  const on = new Set([id, ...r.ids])
+  const states = new Map(runningStates)
+  for (const x of on) { const was = states.get(x); states.set(x, { level: was?.level ?? 'none', wanted: true, state: 'on' }) }
+  const waiting = uiExtensions.filter(e => on.has(e.manifest.id) && e.manifest.live && !rendererActivation.active.includes(e.manifest.id))
+  if (extensionApi && waiting.length) {
+    const now = activateExtensions(waiting, extensionApi, extensionStore, states, undefined, reportActivationFault)
+    for (const f of now.failed) contributionStores.get(f.id)?.dispose()
+    const tried = (x: string): boolean => waiting.some(e => e.manifest.id === x)
+    rendererActivation = {
+      active: [...rendererActivation.active, ...now.active],
+      disabled: rendererActivation.disabled.filter(x => !tried(x)),
+      failed: [...rendererActivation.failed.filter(f => !tried(f.id)), ...now.failed],
+    }
+  }
+  runningStates = states
+  if (!rendererActivation.active.includes(id)) return turnOnText('window')
+  // tetherd has a default profile for the agent now.
+  if (waiting.length || r.ids.length) await loadProfiles()
+  return undefined
 }
 
 function activateRendererExtensions(): void {
@@ -8670,6 +8723,7 @@ function activateRendererExtensions(): void {
       },
     }
   }
+  extensionApi = apiFor
   rendererActivation = activateExtensions(uiExtensions, apiFor, extensionStore, runningStates, undefined, reportActivationFault)
   // A failed extension takes back what it declared (its keys, ≡ items, chooser items); a disabled or failed one leaves
   // placeholders for its saved panes.
