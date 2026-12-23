@@ -104,9 +104,11 @@ export function makeHold(was: Hold | undefined, a: HoldArgs, by: Pick<Hold, 'by'
   if (plan === undefined && !asks && !given(a.plan)) faults.missing.push(MISSING.plan)
   const wait = a.wait === undefined ? was?.wait : readWait(a.wait, world, faults)
   if (a.wait === undefined && wait === undefined) faults.missing.push(MISSING.wait)
-  let due: Pick<Hold, 'review' | 'every'> | undefined = was && { review: was.review, every: was.every }
+  // The deadline already on the record stays, unless it has passed and the wait is now another one: a new wait gets a new suggestion.
+  const overdue = was !== undefined && wait !== undefined && Date.parse(was.review) <= Date.parse(world.at) && JSON.stringify(wait) !== JSON.stringify(was.wait)
+  let due: Pick<Hold, 'review' | 'every'> | undefined = was && !overdue ? { review: was.review, every: was.every } : undefined
   if (a.review !== undefined) due = readReview(a.review, world.at, faults)
-  else if (was === undefined && (wait !== undefined || a.wait?.date)) {
+  else if (due === undefined && (wait !== undefined || a.wait?.date)) {
     const every = wait && suggestedEvery(wait)
     if (every === undefined) faults.missing.push(MISSING.review)
     else due = { review: new Date(Date.parse(world.at) + every * MINUTE_MS).toISOString(), every }
@@ -120,6 +122,9 @@ const EXAMPLE = { reason: 'falta espaço no disco', plan: 'apago os builds velho
 /** How blocking is written, for the refusals. */
 export const holdExample = (id: string, issue = '#12'): string => `issues_item ${JSON.stringify({ issue, ids: [id], state: 'blocked', hold: EXAMPLE })}`
 
+/** Why a finished step takes no impediment, said the same by `issues_item` and `issues_ask`. */
+const DONE_STAYS = 'não segura o que já terminou; diga outro passo'
+
 /** Blocks a leaf with its impediment, or changes the one it has. `blocking`: the act says `state: blocked`. `self`: the id of the issue. `example`: how the act is written, for a refusal. */
 export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, blocking: boolean, self?: string, example = holdExample): void {
   const item = itemAt(d, 'plan', id)
@@ -127,6 +132,7 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
     if (blocking) return setPlanState(d, id, 'blocked')
     throw new IssueError('group-state', `${id} ${quoted(item.text)} é um grupo e não tem impedimento próprio; mande o passo de dentro dele que está impedido`)
   }
+  if (blocking && item.state === 'done') throw new IssueError('bad-state', `${id} ${quoted(item.text)} está ${PLAN_STATE_NAME.done}, e um impedimento ${DONE_STAYS}. Nada foi gravado.`)
   const held = item.state === 'blocked'
   if (!blocking && !held) throw new IssueError('bad-state', `${id} ${quoted(item.text)} está ${PLAN_STATE_NAME[item.state]}, sem impedimento a mudar; para impedi-lo mande também state blocked`)
   const was = held ? item.hold : undefined
@@ -156,7 +162,7 @@ export function holdStep(d: Draft, id: string, args: HoldArgs | undefined, block
 export function holdForQuestion(d: Draft, id: string, q: Pick<Question, 'id' | 'text'>, a: Pick<HoldArgs, 'reason' | 'review'>, self?: string): void {
   guardPlan(d.stamp)
   const item = itemAt(d, 'plan', id)
-  if (item.state === 'done') throw new IssueError('bad-state', `holds: ${id} ${quoted(item.text)} está ${PLAN_STATE_NAME.done}, e uma pergunta não segura o que já terminou; diga outro passo ou pergunte sem holds. Nada foi gravado.`)
+  if (item.state === 'done') throw new IssueError('bad-state', `holds: ${id} ${quoted(item.text)} está ${PLAN_STATE_NAME.done}, e uma pergunta ${DONE_STAYS} ou pergunte sem holds. Nada foi gravado.`)
   const example = (step: string, issue = '#12'): string => `issues_ask ${JSON.stringify({ issue, question: cut(q.text, 80), holds: step, reason: 'este passo depende da resposta', review: '1d' })}`
   // An empty plan takes away the one the agent had: the way out is now the answer.
   holdStep(d, id, { reason: a.reason ?? q.text, plan: '', wait: { question: q.id }, ...(a.review === undefined ? {} : { review: a.review }) }, true, self, example)

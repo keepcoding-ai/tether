@@ -222,6 +222,27 @@ describe('changing an impediment', () => {
     assert.equal(step(block(doc, 'p1', { plan: 'outro' }, LATER).doc).hold!.plan, 'outro')
   })
 
+  test('a new wait keeps a deadline still to come, and gets a new suggestion when the kept one has passed', () => {
+    const doc = held() // review 12:00, 2 h
+    const late: Stamp = { ...LATER, at: '2026-12-12T15:00:00.000Z' }
+    const due = (hold: HoldArgs, stamp: Stamp): [string, number] => { const h = step(change(doc, 'p1', hold, stamp).doc).hold!; return [h.review, h.every] }
+    assert.deepEqual(due({ wait: { issue: 64 } }, LATER), ['2026-12-12T12:00:00.000Z', 120], 'still to come')
+    assert.deepEqual(due({ wait: { issue: 64 } }, late), ['2026-12-13T15:00:00.000Z', 1440], 'passed: the suggestion of the new wait')
+    assert.deepEqual(due({ wait: { issue: 64 }, review: '3h' }, late), ['2026-12-12T18:00:00.000Z', 180], 'what is said wins')
+    assert.deepEqual(due({ reason: 'outro' }, late), ['2026-12-12T12:00:00.000Z', 120], 'the wait is the same')
+    assert.equal(change(doc, 'p1', { wait: DISK.wait }, late).doc, doc, 'the same wait again is no act')
+    assert.match(refusal(() => change(doc, 'p1', { wait: { date: true } }, late)), /Falta: review \(/, 'a date has none to suggest')
+    const asked = askQuestion(doc, { question: 'Qual?', holds: 'p1' }, late, SELF).doc
+    assert.equal(step(asked).hold!.review, '2026-12-13T15:00:00.000Z', 'a question asked over it too')
+  })
+
+  test('a finished step takes no impediment, in the words of issues_ask', () => {
+    const doc = planned('x a')
+    assert.equal(refusal(() => block(doc, 'p1', DISK), 'bad-state'), 'p1 "a" está feito, e um impedimento não segura o que já terminou; diga outro passo. Nada foi gravado.')
+    assert.equal(refusal(() => block(doc, 'p1'), 'bad-state'), refusal(() => block(doc, 'p1', DISK), 'bad-state'))
+    assert.equal(refusal(() => askQuestion(doc, { question: 'Qual?', holds: 'p1' }, ANA, SELF), 'bad-state'), 'holds: p1 "a" está feito, e uma pergunta não segura o que já terminou; diga outro passo ou pergunte sem holds. Nada foi gravado.')
+  })
+
   test('what would leave it incomplete is refused: the deadline, the reason, the plan of what the agent solves', () => {
     const doc = held()
     assert.match(refusal(() => change(doc, 'p1', { review: ' ' })), /^o impedimento de p1 "a" não mudou\. Não serve: review: o prazo se muda, não se tira/)
