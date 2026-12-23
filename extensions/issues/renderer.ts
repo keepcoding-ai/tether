@@ -464,7 +464,7 @@ export function activate(ui: TetherUi): Disposable[] {
     try {
       const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'
       if (!ready()) await new Promise<void>((resolve) => { const sub = ref.onDidChange(() => { if (ready()) { sub.dispose(); resolve() } }) })
-      return then(ref.state().doc !== undefined)
+      return await then(ref.state().doc !== undefined)
     } finally { ref.dispose() }
   }
   /** The acts the pad's batch bar also does go through the batch path with this one issue (the note and the undo come with it); the rest run as they were. */
