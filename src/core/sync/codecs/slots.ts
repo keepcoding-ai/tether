@@ -16,6 +16,8 @@ export interface SyncedSlot {
   profileId?: string
   /** The guide had a conversation on the machine that wrote it. Absent: none, unknown, or a shell. */
   hadConversation?: true
+  /** `[]`: cleared. Absent: never set there (or written by an older build): the local ones stay. */
+  labels?: string[]
 }
 
 /** collection → id → value */
@@ -63,6 +65,7 @@ export function exportSlots(
     if (m.name !== undefined) s.name = m.name
     if (m.profileId !== undefined) s.profileId = m.profileId
     if (m.agent !== 'shell' && (m.hadConversation === true || m.conversationElsewhere === true)) s.hadConversation = true
+    if (m.labels !== undefined) s.labels = [...m.labels]
     m.args.forEach((a, i) => { if (looksLikePath(a)) leaks.push(`${COLLECTION}/${m.slotId}/args[${i}]`) })
     out[m.slotId] = s
   }
@@ -75,6 +78,7 @@ function asSynced(key: string, x: unknown): SyncedSlot | undefined {
   if (!(isObject(x.cwd) && (isPlaceName(x.cwd.place) || x.cwd.place === HOME_PLACE) && typeof x.cwd.rel === 'string')) return undefined
   if (x.name !== undefined && typeof x.name !== 'string') return undefined
   if (x.profileId !== undefined && typeof x.profileId !== 'string') return undefined
+  if (x.labels !== undefined && !isStringArray(x.labels)) return undefined
   return x as unknown as SyncedSlot
 }
 
@@ -86,6 +90,7 @@ export function importSlots(
 ): {
   create: SlotMeta[]
   rename: { slotId: string; name: string | undefined }[]
+  labels: { slotId: string; labels: string[] }[]
   pending: { slotId: string; place: string }[]
   skipped: string[]
 } {
@@ -93,6 +98,7 @@ export function importSlots(
   const local = new Map(current.map((m) => [m.slotId, m]))
   const create: SlotMeta[] = []
   const rename: { slotId: string; name: string | undefined }[] = []
+  const labels: { slotId: string; labels: string[] }[] = []
   const pending: { slotId: string; place: string }[] = []
   const skipped: string[] = []
 
@@ -102,6 +108,7 @@ export function importSlots(
     const mine = local.get(key)
     if (mine) {
       if (mine.name !== s.name) rename.push({ slotId: key, name: s.name })
+      if (s.labels !== undefined && JSON.stringify(mine.labels) !== JSON.stringify(s.labels)) labels.push({ slotId: key, labels: [...s.labels] })
       continue
     }
     const dir = fromRef(s.cwd, map, opts)
@@ -110,7 +117,8 @@ export function importSlots(
     if (s.name !== undefined) meta.name = s.name
     if (s.profileId !== undefined) meta.profileId = s.profileId
     if (s.hadConversation === true && s.agent !== 'shell') meta.conversationElsewhere = true
+    if (s.labels !== undefined) meta.labels = [...s.labels]
     create.push(meta)
   }
-  return { create, rename, pending, skipped }
+  return { create, rename, labels, pending, skipped }
 }

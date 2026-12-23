@@ -4,8 +4,9 @@
 // nothing brought forward, and answers with the request `hibernated { ask, state, panes? }`. The daemon already checked the
 // ownership and chose what to spare.
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { HueName } from '../../../app/shared/palette.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, MOVE_PANE_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type MovePaneEvent, type SuspendEvent } from '../sleep-names.ts'
+import { CLOSE_PANE_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATE_DESK_EVENT, HIBERNATE_EVENT, HIBERNATED_REQUEST, LABEL_PANE_EVENT, MOVE_PANE_EVENT, SUSPEND_EVENT, WAKE_DESK_EVENT, type ClosePaneEvent, type CreateAgentDeskEvent, type DeskSleepEvent, type HibernatedArgs, type HibernateEvent, type LabelPaneEvent, type MovePaneEvent, type SuspendEvent } from '../sleep-names.ts'
 
 export function sleepBridge(ui: TetherUi): IDisposable[] {
   const answer = (ask: string, what: string, work: () => Promise<{ state: string; panes?: string[]; desk?: string }>): void => {
@@ -31,6 +32,10 @@ export function sleepBridge(ui: TetherUi): IDisposable[] {
     ui.daemon.onEvent<MovePaneEvent>(MOVE_PANE_EVENT, (ev) => {
       if (typeof ev?.ask !== 'string' || typeof ev.pane !== 'string' || typeof ev.from !== 'string' || typeof ev.desk !== 'string') return
       answer(ev.ask, `mover ${ev.pane}`, async () => ({ state: await ui.panes.moveQuiet(ev.pane, ev.from, ev.desk) }))
+    }),
+    ui.daemon.onEvent<LabelPaneEvent>(LABEL_PANE_EVENT, (ev) => {
+      if (typeof ev?.ask !== 'string' || typeof ev.pane !== 'string' || !Array.isArray(ev.add) || !Array.isArray(ev.remove)) return
+      answer(ev.ask, `etiquetar ${ev.pane}`, async () => ({ state: await ui.panes.relabel(ev.pane, { add: ev.add, remove: ev.remove, ...(ev.color ? { color: ev.color as HueName } : {}), ...(ev.icon ? { icon: ev.icon } : {}) }) }))
     }),
     ui.daemon.onEvent<DeskSleepEvent>(HIBERNATE_DESK_EVENT, (ev) => {
       if (!deskEvent(ev)) return

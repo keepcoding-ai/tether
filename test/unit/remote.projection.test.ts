@@ -608,3 +608,15 @@ test('canary: a marker in the env of a process and of a profile, in secret-looki
   for (const w of wire) assert.equal(bytesHave(w), false, 'nor any frame on the wire')
   house.linkDown()
 })
+
+describe('pane labels reach the phone', () => {
+  test('the catalog and the ids each pane wears survive the publication and the projection, field by field', () => {
+    const tree = publishedTreeOf({
+      desks: { desks: [{ id: 'd1', name: 'Obra', color: 'blue', kind: 'queue', asleep: false, panes: [{ id: 's_1', type: 'terminal', icon: 'robot', title: 'a', labels: ['l-1'] }] }], labels: [{ id: 'l-1', name: 'urgente', color: 'red', icon: 'fire', extra: 'x' }] },
+      owners: { desk: {}, pane: {} }, channels: [], channelMarks: {}, agents: [], since: {}, collapsed: [],
+    } as unknown as RegencyInput)
+    const out = regencyTree({ view: { input: tree, live: true }, channels: false })
+    assert.deepEqual(out.input.desks.labels, [{ id: 'l-1', name: 'urgente', color: 'red', icon: 'fire' }])
+    assert.deepEqual(out.input.desks.desks[0]!.panes[0]!.labels, ['l-1'])
+  })
+})

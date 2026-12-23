@@ -17,11 +17,14 @@ import { AgentDesks } from './agent-desks.ts'
 import { ExtRequests, type ExtDaemon, type ExtEventBody } from './ext-requests.ts'
 import { Picker, type PickRowMenus } from './picker.ts'
 import { AttentionStamps, slotFactsOf } from './slot-facts.ts'
+import type { Relabel } from '../../shared/label-rules.ts'
 import { applyPaneRequests, type PaneRequestPort } from './pane-requests.ts'
-import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter } from './tab-emblem-rules.ts'
+import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter, type PlacedHeadItem } from './tab-emblem-rules.ts'
 
 /** What main.ts gives the host so the daemon's pane requests and the desk map work (absent: both are inert). */
 export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
+  /** A pane's head items changed: the tab strip that shows its pinned ones draws them again. */
+  headsChanged?(paneId: string): void
   /** The layout as it would be saved now. */
   layout(): Layout
   /** The type a pane of that component reports in the desk map ('terminal' for a slot's pane). */
@@ -56,6 +59,8 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
    * hibernated on its own. Absent: 'no-pane'.
    */
   moveQuiet?(paneId: string, from: string, to: string): Promise<PaneMove>
+  /** Adds and removes labels of a pane by name (`agents label`). Absent: 'cannot'. */
+  relabel?(paneId: string, change: Relabel): Promise<PaneRelabel>
   /** "Suspender guia" with no question (an owner asked through the door). Absent: 'no-pane'. */
   suspend?(slotId: string): Promise<PaneSuspend>
   /**
@@ -71,6 +76,7 @@ export type DeskSleep = 'asleep' | 'partial' | 'already' | 'last-desk' | 'in-vie
 export type SlotlessClose = 'closed' | 'no-pane' | 'unsaved'
 export type PaneMove = 'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'
 export type DeskWake = 'woke' | 'already' | 'no-desk'
+export type PaneRelabel = 'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'
 
 /** What hibernating a pane from an extension did. */
 export type PaneSleep = 'asleep' | 'already' | 'no-pane'
@@ -104,7 +110,7 @@ export class DoorHost {
     this.habits = new HabitClient(ask)
     this.emblems = new TabEmblemBoard(paneId => { this.emblemPainter.repaint(paneId); this.marksChanged(paneId) })
     this.emblemPainter = new TabEmblemPainter(this.emblems)
-    this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); this.marksChanged(paneId) })
+    this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); port?.headsChanged?.(paneId); this.marksChanged(paneId) })
     this.headPainter = new HeadItemPainter(this.heads)
     this.mapSender = port && new DeskMapSender(map => { this.mapReply = port.sendDeskMap(map) as Promise<Reply> | undefined })
   }
@@ -337,6 +343,11 @@ export class DoorHost {
     return this.port?.moveQuiet ? this.port.moveQuiet(paneId, from, to) : Promise.resolve('no-pane')
   }
 
+  /** Puts on and takes off labels of a pane (`agents label`). */
+  relabel(paneId: string, change: Relabel): Promise<PaneRelabel> {
+    return this.port?.relabel ? this.port.relabel(paneId, change) : Promise.resolve('cannot')
+  }
+
   /** Suspends the pane of a slot with no question (an owner asked through the door). */
   suspend(paneId: string): Promise<PaneSuspend> {
     return this.port?.suspend ? this.port.suspend(paneId) : Promise.resolve('no-pane')
@@ -357,6 +368,9 @@ export class DoorHost {
 
   /** Every extension's status-bar line of a pane. */
   headItems(paneId: string): readonly PaneHeadItem[] { return this.heads.of(paneId) }
+
+  /** The pane's pinned head items, for the tab strip's end. */
+  pinnedHeads(paneId: string): readonly PlacedHeadItem[] { return this.heads.placedIn(paneId, true) }
 
   private readonly emblemPainter: TabEmblemPainter
   private readonly emblems: TabEmblemBoard

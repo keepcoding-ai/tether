@@ -32,7 +32,7 @@ export function fakeHouse(o: FakeOptions = {}): FakeHouse {
       desks: [
         {
           id: 'desk-obra', name: 'Obra', color: 'blue', kind: 'queue', asleep: false, panes: [
-            { id: 'p1', type: 'terminal', icon: 'sparkle', title: 'conferente', busy: true, lines: ['Rodando a bateria de paginação <i>10 mil</i>'] },
+            { id: 'p1', type: 'terminal', icon: 'sparkle', title: 'conferente', busy: true, labels: ['rev', 'urg'], lines: ['Rodando a bateria de paginação <i>10 mil</i>'] },
             { id: 'p2', type: 'terminal', icon: 'lightning', title: 'bancada', attention: 'done' },
             { id: 'channel:obra', type: 'channel', icon: 'chats-circle', title: '#obra' },
             { id: 'p4', type: 'terminal', icon: 'terminal-window', title: 'web · npm run dev' },
@@ -51,6 +51,10 @@ export function fakeHouse(o: FakeOptions = {}): FakeHouse {
             { id: 'note:p9', type: 'note', icon: 'note-pencil', title: 'achados.md' },
           ],
         },
+      ],
+      labels: [
+        { id: 'rev', name: 'revisão', color: 'purple', icon: 'eye' }, { id: 'urg', name: 'urgente', color: 'red', icon: 'fire' },
+        { id: 'cli', name: 'cliente', color: 'teal', icon: 'briefcase' }, { id: 'wait', name: 'aguardando', color: 'yellow', icon: 'hourglass' },
       ],
     },
     owners: { desk: { 'desk-migr': { id: 'p5', name: 'migra' } }, pane: {} },

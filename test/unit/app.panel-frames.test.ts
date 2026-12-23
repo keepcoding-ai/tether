@@ -8,11 +8,11 @@ import {
   visibleRows, whenLabel, type FrameSource, type FrameStore, type PanelFrameTreeInput,
 } from '../../app/renderer/panel-frames.ts'
 
-type P = { id: string; component?: string; title?: string; path?: string; url?: string }
+type P = { id: string; component?: string; title?: string; path?: string; url?: string; labels?: string[] }
 
 /** A pad's frame state (the drawer's shape): one frame, one group with these panes as tabs. */
 function frame(...panes: P[]): unknown {
-  const panels = Object.fromEntries(panes.map(p => [p.id, { id: p.id, contentComponent: p.component ?? 'note', title: p.title ?? p.id, params: p.path ? { note: { path: p.path } } : p.url ? { url: p.url } : {} }]))
+  const panels = Object.fromEntries(panes.map(p => [p.id, { id: p.id, contentComponent: p.component ?? 'note', title: p.title ?? p.id, params: p.path ? { note: { path: p.path } } : p.url ? { url: p.url } : p.labels ? { labels: p.labels } : {} }]))
   const view = { grid: { root: { type: 'branch', data: [{ type: 'leaf', data: { views: panes.map(p => p.id), activeView: panes[0]?.id, id: '1' } }] }, width: 100, height: 100, orientation: 'HORIZONTAL' }, panels }
   return { frames: { grid: { root: { type: 'branch', data: [{ type: 'leaf', data: { id: 'f1', component: 'frame' } }] } }, views: { f1: view } } }
 }
@@ -41,6 +41,9 @@ function input(over: Partial<PanelFrameTreeInput> = {}): PanelFrameTreeInput {
 }
 
 describe('panel frames: reading a frame', () => {
+  test('a pane with no slot brings the label ids of its params', () => {
+    assert.deepEqual(panesOf(frame({ id: 'e1', labels: ['l-1'] }))[0]?.labels, ['l-1'])
+  })
   test('panes in order with their file or address; content = a pane of any kind that is not an empty pane', () => {
     assert.deepEqual(panesOf(frame({ id: 'note:1', title: 'x', path: 'C:/a.md' }, blank(), { id: 'web-1', component: 'browser-web', title: 'Docs', url: 'https://x.test' })), [
       { id: 'note:1', title: 'x', component: 'note', file: 'C:/a.md' },

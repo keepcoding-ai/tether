@@ -1,6 +1,6 @@
-# Extensão de fora: criar, instalar e atualizar sem o código do tether
+# Extensão de fora: criar, instalar e atualizar
 
-> Os tipos citados aqui moram em [api/tether-ext.d.ts](./api/tether-ext.d.ts). Os caminhos de código que aparecem nos comentários deles são do repositório do tether: só com o clone. Sem ele, use os tipos e não procure os arquivos.
+> Os tipos citados aqui moram em [api/tether-ext.d.ts](./api/tether-ext.d.ts). O arquivo é longo: procure pelo nome da peça.
 
 Uma extensão de fora é uma pasta com arquivos prontos. A pessoa a instala em ≡ › Extensões, e dali em diante ela é como as do próprio tether: aparece na lista, na paleta, nas barras e nas pranchetas; liga, desliga, atualiza e sai.
 
@@ -135,6 +135,8 @@ Copie `api/tether-ext.d.ts` para o lado do `renderer.js`: o editor passa a confe
 
 **Falar com as outras metades.** Com o app: `ui.ipc().invoke('canal')` na janela e `api.ipc().handle('canal', fn)` em `main.js`. Com o tetherd: `ui.daemon.request('verbo', args)` na janela e `api.requests.handle('verbo', fn)` em `daemon.js`; `ui.daemon.retrier(again)` pede de novo quando a conexão volta.
 
+**Uma guia sua** (um painel com aba, em vez de prancheta): [como-fazer-uma-guia.md](./como-fazer-uma-guia.md) traz o manifesto e o registro, prontos para copiar.
+
 **As peças da interface** vêm em `ui.kit`: `icon` e `setIcon` (os ícones do app), `actionBar` (a barra com o "⋮", que a pessoa personaliza como as outras), `select` (no lugar do `<select>`), `sumWork` (para não perder o que foi digitado numa guia) e `disposable`. Use-as em vez de refazer: ficam iguais às do app e acompanham o tema.
 
 ## Conferir antes de entregar
@@ -144,7 +146,7 @@ Você não roda a extensão dentro do tether; quem a vê funcionar primeiro é a
 1. `node --check` em cada `.js`, que acusa erro de escrita sem executar nada.
 2. O `manifest.json` contra a tabela acima e os tipos. Se algo escapar, o tether recusa ao escolher a pasta e mostra todos os problemas de uma vez, cada um com o campo e a causa.
 3. Toda regra pura (contas, textos, datas) num arquivo à parte, com um teste seu rodado pelo Node.
-4. `references/janela-leve.md` e as regras de barra e menu, linha a linha.
+4. As listas de conferência de [janela-leve.md](./janela-leve.md) e de [menu-e-barra-conceito.md](./menu-e-barra-conceito.md), linha a linha.
 
 ## Entregar
 

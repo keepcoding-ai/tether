@@ -32,6 +32,9 @@ const OMIT = {
   'extensions/types.ts#PaneTypeContribution': { owns: IN_MANIFEST, optionsOf: IN_MANIFEST, fileOfParams: IN_MANIFEST },
   'app/renderer/ext-api.ts#TetherUi': { 'agents.register': 'it describes an agent engine, which only the tether\'s own extensions register' },
   'src/daemon/ext-api.ts#TetherDaemon': { 'agents.register': PRODUCT, doctor: PRODUCT, traces: PRODUCT },
+  'src/daemon/door/types.ts#DoorAgentDesks': { actOn: 'internal', commanderOf: 'internal' },
+  'src/core/event.ts#SlotMeta': { usedByAgents: 'internal' },
+  'src/daemon/procs.ts#ProcCard': { recipeBy: 'internal' },
   'src/agents/registry.ts#AgentContribution': {
     adapter: 'internal', attention: 'internal', defaultProfiles: 'internal', skills: 'internal', channelConfirm: 'internal', rondaPlan: 'internal',
   },
@@ -160,6 +163,41 @@ const GLOBALS = new Set([
 const FORBIDDEN = /\bmind\/|\.systems\/|atrium|core-ui/i
 /** An agent's name in the examples of the comments. */
 const EXAMPLE_NAMES = [[/\bAtrium\b/g, 'Ana']]
+
+/** A source file of the tether, as a comment names it: with its folder ('app/shared/links.ts', 'door/keys.ts') or alone ('icons.ts'). */
+const PLACE = String.raw`(?:(?:[\w<>-]+\/)+[\w.-]+\.(?:ts|mjs|css)|[\w-]+(?:\.[\w-]+)*\.(?:ts|mjs))\b`
+/** The space between two words of a comment, a new line and its `*` included. */
+const GAP = String.raw`(?:\s|\n[ \t]*\*(?!\/))`
+/**
+ * The comments speak to who has only the installed tether, so none sends the reader to a source file. What a sentence said through
+ * one is said through the API here; a parenthesis that only names places goes by ONLY_PLACES. Whatever is left is an error (HOUSE).
+ */
+const REWORDS = [
+  [/\b([Aa]n|[Aa] Phosphor) icon name of app\/renderer\/icons\.ts/g, '$1 icon name (`IconName`)'],
+  [/ of icons\.ts \(IconName\)\. Not imported:.*?(?=\s*\*\/)/gs, ' (`IconName`)'],
+  [/\(an IconName of icons\.ts\)/g, '(an `IconName`)'],
+  [/\(emblem-rules\.ts `Emblem`, /g, '('],
+  [/ The pure rule is app\/shared\/linkify\.ts\./g, ''],
+  [/ See link-bits\.ts\./g, ''],
+  [/: src\/daemon\/proc-problems\.ts\)/g, ')'],
+  [/: userDir\(\) of src\/core\/paths\.ts/g, ''],
+  [/^\/\*\* app\/dist \(/g, '/** The folder of the app\'s own built files ('],
+  [/\(agent door, door\/types\.ts\)/g, '(the agent door)'],
+  [/\(app\/shared\/agent-info\.ts slotTitle: /g, '('],
+  [/\(extensions\/types\.ts RemoteUse\)/g, '(`RemoteUse`)'],
+  [new RegExp(String.raw`[,;] ${PLACE}(?: \x60?\w+\x60?)?\)`, 'g'), ')'],
+  [/as main\.ts finds it/g, 'as the window finds it'],
+  [/What an extension declares: `extensions\/<id>\/ipc\.ts` exports one, both sides import it\./g, 'The channels between the window half and the app half of an extension: one type, that both halves name.'],
+  [/\(app\/renderer\/link-kinds\.ts registerLinkKind\('effort', …\)\)/g, '(`links.registerKind(\'effort\', …)`)'],
+  [/ \(RR\d+ [A-Z]-\d+\)/g, ''],
+  [/\(structurally the same as ext-api\.ts ContextMenuEntry, [^)]*\)/g, '(the same shape as `ContextMenuEntry`)'],
+  [/ \(pure table in door\/keys\.ts\)/g, ''],
+  [/ as agent-identity-rules\.ts `IdentityInput` takes it \([^)]*\)/g, ', from which its emblem or its letter is drawn'],
+  [/ \(arch\.remote-use\)/g, ''],
+]
+const ONLY_PLACES = new RegExp(String.raw`${GAP}*\(${PLACE}(?:(?:,|${GAP})+(?:${PLACE}|\x60?\w+\x60?))*\)`, 'g')
+/** What no line of the file may say: a source file, a folder of the repository, one of its scripts or its tests. */
+const HOUSE = new RegExp(String.raw`(?<![\w/.-])(?:app|src|extensions|test|docs|scripts)\/|(?<![\w.-])(?!tether-ext\.d\.ts)${PLACE}|\bnpm run\b|\barch\.[a-z]`)
 
 const fail = message => { throw new Error(`ext-api:types: ${message}`) }
 
@@ -361,9 +399,9 @@ const isComment = kind => kind === ts.SyntaxKind.SingleLineCommentTrivia || kind
 /** What does not tell one surface from another: comments, space, and a separator, which may be a comma, a semicolon or the end of a line. */
 const isNoise = kind => isComment(kind) || [ts.SyntaxKind.WhitespaceTrivia, ts.SyntaxKind.NewLineTrivia, ts.SyntaxKind.SemicolonToken, ts.SyntaxKind.CommaToken].includes(kind)
 
-/** A comment without what the skill may not say: an example's name is another, a sentence about the author's tree goes. */
+/** A comment without what the skill may not say: an example's name is another, a source file is not named, a sentence about the author's tree goes. */
 function cleanComment(comment) {
-  const text = EXAMPLE_NAMES.reduce((t, [from, to]) => t.replace(from, to), comment)
+  const text = [...EXAMPLE_NAMES, ...REWORDS, [ONLY_PLACES, '']].reduce((t, [from, to]) => t.replace(from, to), comment)
   if (!FORBIDDEN.test(text)) return text
   const [, open, body, close] = /^(\/\*+[ \t]*(?:\n[ \t]*\*[ \t]?)?)([\s\S]*?)(\s*\*\/)$/.exec(text) ?? /^(\/\/\s*)(.*)()$/.exec(text)
   // Each sentence comes with the space, and the line's `*`, before it.
@@ -514,7 +552,7 @@ export function generate(sourceOf = file => readFileSync(join(ROOT, file), 'utf8
     const name = nameOf.get(key)
     for (const piece of r.pieces) {
       const text = cleanComments([...commentsOf(piece.m.text, piece.node, piece.m.source), copy(piece, name, false)].join('\n')).trim()
-      files.set(r.file, [...(files.get(r.file) ?? []), { at: piece.node.pos, text }])
+      files.set(r.file, [...(files.get(r.file) ?? []), { at: piece.node.pos, name, text }])
       surfaces.push([name, copy(piece, name, true)])
     }
   }
@@ -524,21 +562,32 @@ export function generate(sourceOf = file => readFileSync(join(ROOT, file), 'utf8
   const version = `${EXTENSION_API.major}.${EXTENSION_API.minor}`
 
   const head = [
-    `// Generated by \`${COMMAND}\` in a clone of the tether: never edit it. What an extension from outside gets: \`ExtensionManifest\` (manifest.json),`,
+    `// Generated from the tether: never edit it. What an extension from outside gets: \`ExtensionManifest\` (manifest.json),`,
     '// `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.',
     `// Extension API ${version} (manifest.json: "engines": { "tether": "^${version}" }), surface ${surface}.`,
-    '// The code paths in the comments (`app/`, `src/`, `extensions/`, `test/`, `docs/`) are of the tether\'s repository: "só com o clone" (only with the clone). Without it, go by the types and do not look for the files.',
     '// In a .js that starts with `// @ts-check`: `/** @param {import(\'./tether-ext\').TetherUi} ui */`.',
   ]
   const part = (title, texts) => `// ---------- ${title} ----------\n\n${texts.join('\n\n')}`
   const text = `${[
     head.join('\n'),
     ...external.map(e => part(`of the package ${e.from}: only what an extension meets of it`, [e.text])),
-    ...[...files].map(([file, pieces]) => part(file, pieces.sort((a, b) => a.at - b.at).map(p => p.text))),
+    ...[...files.values()].map(pieces => {
+      pieces.sort((a, b) => a.at - b.at)
+      return part(titleOf([...new Set(pieces.map(p => p.name))]), pieces.map(p => p.text))
+    }),
   ].join('\n\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n')}\n`
   const said = text.split('\n').find(line => FORBIDDEN.test(line))
   if (said !== undefined) fail(`uma linha fala da árvore do autor: ${said.trim()}`)
+  const cited = text.split('\n').find(line => HOUSE.test(line))
+  if (cited !== undefined) fail(`uma linha cita o código do tether, que quem lê não tem: diga pela API, no comentário ou em REWORDS: ${cited.trim()}`)
   return { text, surface, version }
+}
+
+/** The title of a part: the types it brings, a root first, a few by name. */
+function titleOf(names) {
+  const isRoot = name => ROOTS.some(([, root]) => root === name)
+  const list = [...names.filter(isRoot), ...names.filter(name => !isRoot(name))]
+  return list.length > 4 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ')
 }
 
 /**

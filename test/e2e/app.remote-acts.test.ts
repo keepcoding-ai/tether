@@ -8,7 +8,8 @@
 //   3. a desk is created at the end of the queue and renamed, the desk in view unchanged;
 //   4. a pane moves to the new desk (the device names the desk it saw it in; the old desk then says unknown-pane);
 //   5. a desk is given to an agent (with the elevation window) and taken from it;
-//   6. a pane closes only with a proof of this very act;
+//   6. a pane closes only with a proof of this very act; panes are labelled (new, existing, removed) and refused when the
+//      session is locked or the device lacks manage:desks;
 //   7. every act in the audit with the device, the op, the target id and the result; the machine said "Feito de longe";
 //   8. with the app closed: `no-app`, nothing kept for when it opens.
 // Run: npm run app:build && TETHER_BENCH_DIR=C:/atrium/.tmp/.tmp env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 --test-timeout=180000 test/e2e/app.remote-acts.test.ts
@@ -231,6 +232,66 @@ test('remote acts: the app does from afar what only it knows, with no screen on 
     assert.equal(await active(), first)
     assert.deepEqual(await call(OP['create.note'], { deskId: second, folder: '0123456789abcdef' }), { status: RES_STATUS.notFound, body: { error: 'unknown-folder' } })
 
+    // ---- 6c. labels from afar (#49): the app writes the catalog, the pane wears it, the tree says so back to the device ----
+    console.log('step 6c')
+    type Tree = { desks: { desks: { panes: { id: string; labels?: string[] }[] }[]; labels?: { id: string; name: string; color: string; icon: string }[] } }
+    const published = async (): Promise<{ catalog: NonNullable<Tree['desks']['labels']>; worn: (id: string) => string[] }> => {
+      const r = await s!.request(OP['regency.tree'], {})
+      assert.equal(r.status, RES_STATUS.ok, JSON.stringify(r.body))
+      const t = (r.body as { input: Tree }).input.desks
+      const names = new Map((t.labels ?? []).map((l) => [l.id, l.name]))
+      return { catalog: t.labels ?? [], worn: (id) => (t.desks.flatMap((d) => d.panes).find((p) => p.id === id)?.labels ?? []).map((l) => names.get(l) ?? `?${l}`) }
+    }
+    const slotLabels = async (id: string): Promise<string[]> => ((await cli.request({ t: 'list' })).slots ?? []).find((x) => x.slotId === id)?.labels ?? []
+    const notePane = String(note.paneId)
+    const onAgent = { deskId: first, paneId: conferente }
+    const onNote = { deskId: second, paneId: notePane }
+
+    // a new name: the app writes it in the catalog with the colour and icon asked, and the pane (a slot's) wears it
+    assert.deepEqual(await ok(OP['panes.label'], { ...onAgent, name: 'Revisar', mode: 'add', color: 'teal', icon: 'bug' }), { state: 'done' })
+    await until('the new label worn, as the device reads it', async () => (await published()).worn(conferente).join() === 'Revisar')
+    const made1 = (await published()).catalog
+    assert.deepEqual(made1.map((l) => [l.name, l.color, l.icon]), [['Revisar', 'teal', 'bug']])
+    assert.deepEqual(await slotLabels(conferente), [made1[0]!.id], 'tetherd keeps the id on the slot')
+
+    // an existing one, on a pane with no slot (the note), asked in another case: no second label
+    assert.deepEqual(await ok(OP['panes.label'], { ...onNote, name: 'revisar', mode: 'add' }), { state: 'done' })
+    await until('the existing label worn by the note', async () => (await published()).worn(notePane).join() === 'Revisar')
+    assert.equal((await published()).catalog.length, 1, 'applied, not created again')
+
+    // removed from each; the label stays in the catalog
+    assert.deepEqual(await ok(OP['panes.label'], { ...onAgent, name: 'Revisar', mode: 'remove' }), { state: 'done' })
+    await until('gone from the agent', async () => (await published()).worn(conferente).length === 0)
+    assert.deepEqual(await slotLabels(conferente), [])
+    assert.equal((await published()).worn(notePane).join(), 'Revisar', 'the note keeps its own')
+    assert.deepEqual(await ok(OP['panes.label'], { ...onNote, name: 'Revisar', mode: 'remove' }), { state: 'done' })
+    await until('gone from the note', async () => (await published()).worn(notePane).length === 0)
+    assert.equal((await published()).catalog.length, 1)
+
+    // refusals: an icon the library lacks, a session not unlocked, a device without manage:desks
+    const refused = { ...onAgent, name: 'Proibida', mode: 'add' }
+    assert.notEqual((await call(OP['panes.label'], { ...refused, icon: 'no-such-icon' })).status, RES_STATUS.ok)
+    assert.equal((await call(OP['session.lock'], {})).status, RES_STATUS.ok)
+    assert.equal((await call(OP['panes.label'], refused)).status, RES_STATUS.locked, 'not unlocked')
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    const hex = toHex(device.result!.deviceId)
+    const scopes = ((await ext(pairer, 'device.list')).devices as { id: string; scopes: string[] }[]).find((d) => d.id === hex)!.scopes
+    await ext(pairer, 'device.scopes', { device: hex, scopes: scopes.filter((x) => x !== 'manage:desks') })
+    s.leg.close()
+    const narrowed = await device.connect()
+    assert.ok(!('failed' in narrowed), `session: ${JSON.stringify(narrowed)}`)
+    s = narrowed as DeviceSession
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    assert.equal((await call(OP['panes.label'], refused)).status, RES_STATUS.noScope, 'without manage:desks')
+    await ext(pairer, 'device.scopes', { device: hex, scopes })
+    assert.deepEqual(await slotLabels(conferente), [], 'nothing was done')
+    s.leg.close()
+    const again = await device.connect()
+    assert.ok(!('failed' in again), `session: ${JSON.stringify(again)}`)
+    s = again as DeviceSession
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    assert.equal((await published()).catalog.some((l) => l.name === 'Proibida'), false)
+
     // ---- 7. the audit, and what the machine said ----
     console.log('step 7')
     const said = await page.evaluate(() => window.__tether.ext.regency.remoteSaid())
@@ -250,6 +311,8 @@ test('remote acts: the app does from afar what only it knows, with no screen on 
     assert.ok(has('panes.move', 'ok', bancada))
     assert.ok(has('owners.give', 'ok', third))
     assert.ok(has('owners.revoke', 'ok', third))
+    assert.ok(has('panes.label', 'ok', conferente))
+    assert.ok(has('panes.label', 'ok', notePane))
     assert.ok(has('panes.close', 'ok', bancada))
     await untilSync(() => { lines = read(); return lines.some((l) => l.act === 'create.agent' && /^ok:\S+$/.test(l.result) && l.device === dev && l.target === second) || undefined }, 10_000, 'the creation in the audit')
     assert.ok(has('create.note', 'ok', second))
@@ -257,7 +320,7 @@ test('remote acts: the app does from afar what only it knows, with no screen on 
     const secondName = (await desks()).find((d) => d.id === second)?.name
     assert.ok(said.includes(`Feito de longe: nota criada na mesa ${secondName}.`), JSON.stringify(said))
     const text = JSON.stringify(lines)
-    for (const t of ['Obra nova', 'Obra da casa']) assert.equal(text.includes(t), false, `${t}: never in the audit`)
+    for (const t of ['Obra nova', 'Obra da casa', 'Revisar', 'Proibida']) assert.equal(text.includes(t), false, `${t}: never in the audit`)
 
     // ---- 8. the app closed: no-app, nothing kept ----
     console.log('step 8')

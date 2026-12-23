@@ -15,15 +15,17 @@ export interface Guard {
   unhandled(reason: unknown): void
 }
 
-export function createGuard(opts: { log: (msg: string) => void; healthy: () => boolean; now?: () => number; external?: ExternalErrors }): Guard {
+export function createGuard(opts: { log: (msg: string) => void; healthy: () => boolean; now?: () => number; external?: ExternalErrors; record?: (kind: 'uncaught' | 'rejection', e: unknown) => void }): Guard {
   const now = opts.now ?? Date.now
   const recent: number[] = []
   const describe = (e: unknown): string => (e instanceof Error ? e.stack ?? e.message : String(e))
+  // An extension's error is filed by its own path (external.onError); the registry never takes the daemon down.
+  const record = (kind: 'uncaught' | 'rejection', e: unknown): void => { try { opts.record?.(kind, e) } catch { /* see above */ } }
   return {
     uncaught(e) {
       const external = opts.external?.take(e, 'uncaught exception') === true
       if (external && opts.healthy()) return false
-      if (!external) opts.log(`uncaught exception: ${describe(e)}`)
+      if (!external) { opts.log(`uncaught exception: ${describe(e)}`); record('uncaught', e) }
       const t = now()
       recent.push(t)
       while (recent.length && recent[0]! < t - UNCAUGHT_WINDOW_MS) recent.shift()
@@ -41,6 +43,7 @@ export function createGuard(opts: { log: (msg: string) => void; healthy: () => b
     unhandled(reason) {
       if (opts.external?.take(reason, 'unhandled rejection')) return
       opts.log(`unhandled rejection: ${describe(reason)}`)
+      record('rejection', reason)
     },
   }
 }

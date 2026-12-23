@@ -103,6 +103,13 @@ export interface DoorAgentDesks {
   opened(slotId: string, deskId: string): void
   /** Whether the desk lets an agent open and close panes in it. */
   mayOpen(deskId: string): boolean
+  /**
+   * Whether the agent may act now on a pane that is not its own (the pipe's guard, asker-guard.ts): it commands the pane, the
+   * hand is not with the person and, for `open-close`, that capability is on. Absent: agents act on their own panes only.
+   */
+  actOn?(slotId: string, paneId: string, act: 'use' | 'open-close'): 'ok' | 'not-commanded' | 'with-user' | 'off'
+  /** The agent that commands the pane while the hand is not with the person: what is typed in it may be that agent's. */
+  commanderOf?(paneId: string): string | undefined
 }
 
 export interface DoorDesks {

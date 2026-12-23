@@ -65,3 +65,21 @@ test('set-slot-identity: emblem and hue land in the meta and the state, reach ot
   assert.equal(Object.hasOwn(meta(slotId), 'hue'), false)
   c.client.close()
 })
+
+test('set-slot-labels: replaces the labels in the meta and the state, survives a restart, [] clears', async () => {
+  const a = await Recorder.connect(daemon.pipe)
+  const slotId = (await a.client.request({ t: 'create', kind: 'shell', cwd })).slot!.slotId
+  const set = await a.client.request({ t: 'set-slot-labels', slotId, labels: ['l-1', 'l-2', 'l-1'] })
+  assert.deepEqual(set.slot!.labels, ['l-1', 'l-2'])
+  await assert.rejects(a.client.request({ t: 'set-slot-labels', slotId, labels: [''] }), { code: 'bad-request' })
+
+  a.client.close()
+  await daemon.close()
+  daemon = await startDaemon({ home, pipe: uniquePipe(home) })
+  const b = await Recorder.connect(daemon.pipe)
+  assert.deepEqual((await b.client.request({ t: 'list' })).slots!.find((s) => s.slotId === slotId)?.labels, ['l-1', 'l-2'])
+  const cleared = await b.client.request({ t: 'set-slot-labels', slotId, labels: [] })
+  assert.equal(cleared.slot!.labels, undefined)
+  assert.deepEqual(meta(slotId).labels, [])
+  b.client.close()
+})

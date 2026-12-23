@@ -24,13 +24,18 @@ import {
   agentChoices, ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
   forgetProcQuestion, hibernateQuestion, isDeskColor, neighbourOf, paneMenu, PROVING, rondaCheck, refusalWords, slotNameCheck,
   stopAgentQuestion, type DeskFacts, type ManageAct, type MenuLine, type PaneFacts,
+  LABEL,
 } from './manage-rules.ts'
-import type { WebMenu } from './menu.ts'
+import type { WebMenu, WebMenuRow } from './menu.ts'
 import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
 import { CreateAfar } from './create-afar.ts'
 import { NewProcAfar } from './new-proc-afar.ts'
 import { showLastAnswer } from './last-answer.ts'
 import { ask, deskForm, pick, watchFocus } from './sheet.ts'
+import { LABEL_ICON_CHOICES } from '../../../app/renderer/label-menu-rules.ts'
+import { LABEL_NAME_MAX } from '../../../app/shared/label-rules.ts'
+import { HUE_NAMES } from '../../../app/shared/palette.ts'
+import type { RemoteLabel as Label } from '../../../src/remote/projection.ts'
 import { el } from './ui-lite.ts'
 
 /** "Segurar" from afar is the app's: 15 minutes, said as the person's (extensions/processes/proc-rules.ts). */
@@ -119,7 +124,12 @@ export class ManageUi {
       ...(owners.pane[pane.id] ? { owner: owners.pane[pane.id] } : {}),
       ...(owners.desk[desk.id] ? { deskOwner: owners.desk[desk.id] } : {}),
       moveTo: this.queue().filter(x => x.id !== desk.id && !x.asleep).length,
+      ...(this.input().desks.labels && desk.kind === 'queue' ? { labels: this.wornHues(pane.labels ?? []) } : {}),
     }
+  }
+
+  private wornHues(ids: readonly string[]): string[] {
+    return (this.input().desks.labels ?? []).filter(l => ids.includes(l.id)).map(l => l.color)
   }
 
   private engine(paneId: string): string | undefined {
@@ -151,7 +161,10 @@ export class ManageUi {
       const at2 = this.paneAt(target.id)
       if (!at2) return
       lines = paneMenu(this.paneFacts(at2.pane, at2.desk), caps, agents, this.d.manager.peek.read)
-      run = a => { void this.paneAct(a, at2.pane, at2.desk, key, target) }
+      run = a => {
+        if (a === 'pane.labels') this.labelSheet({ x, y, anchor }, at2.pane, at2.desk, target, at2.pane.labels ?? [], this.input().desks.labels ?? [])
+        else void this.paneAct(a, at2.pane, at2.desk, key, target)
+      }
     } else if (target.kind === 'session') {
       const c = this.input().closed?.find(s => s.slotId === target.id)
       if (!c) return
@@ -162,9 +175,55 @@ export class ManageUi {
     const rows: (ContextMenuEntry | ContextMenuHeading)[] = lines.map(l => {
       if (l === 'sep') return 'sep'
       if ('heading' in l) return { heading: l.heading }
-      return { icon: l.icon, label: l.label, ...(l.danger ? { danger: true } : {}), run: () => run(l.act) }
+      return { icon: l.icon, label: l.label, ...(l.danger ? { danger: true } : {}), ...(l.dots ? { dots: l.dots } : {}), run: () => run(l.act) }
     })
     this.d.menu.open(x, y, rows)
+  }
+
+  /**
+   * The pane's labels, in the place of its menu (on the phone, the same sheet): back, one checkbox per label of the catalog,
+   * "Nova etiqueta…". A toggle asks the house and, once it said yes, the sheet comes back with the new marks.
+   */
+  private labelSheet(at: { x: number; y: number; anchor: HTMLElement }, pane: Pane, desk: Desk, target: Target, worn: readonly string[], catalog: readonly Label[]): void {
+    const where = { deskId: desk.id, paneId: pane.id }
+    const t = `${target.kind}:${pane.id}`
+    const name = this.nameOf(pane.id)
+    const again = (ids: readonly string[], list: readonly Label[]): void => {
+      if (!this.d.menu.isOpen()) this.labelSheet(at, pane, desk, target, ids, list)
+    }
+    const rows: (WebMenuRow | ContextMenuHeading | 'sep')[] = [
+      { icon: 'arrow-left', label: `Etiquetas de ${name}`, run: () => this.rowMenu(target, at.anchor, at) },
+      'sep',
+      ...catalog.map((l): WebMenuRow => {
+        const on = worn.includes(l.id)
+        return {
+          icon: '', label: l.name, checked: on, tag: { name: l.name, color: l.color, icon: l.icon },
+          run: () => {
+            void this.run(t, 'panes.label', { ...where, name: l.name, mode: on ? 'remove' : 'add' }, on ? `${name}: sem ${l.name}.` : `${name}: ${l.name}.`)
+              .then(r => { again(r.ok ? (on ? worn.filter(x => x !== l.id) : [...worn, l.id]) : worn, catalog) })
+          },
+        }
+      }),
+      'sep',
+      { icon: 'plus', label: LABEL.newLabel, run: () => { void this.newLabel(t, where, name, worn, catalog, again) } },
+    ]
+    this.d.menu.open(at.x, at.y, rows)
+  }
+
+  private async newLabel(t: string, where: { deskId: string; paneId: string }, pane: string, worn: readonly string[], catalog: readonly Label[], again: (ids: readonly string[], list: readonly Label[]) => void): Promise<void> {
+    const draft = await deskForm(this.d.tier(), {
+      title: 'Nova etiqueta', submit: 'Criar e aplicar', withName: true, placeholder: 'Nome da etiqueta',
+      color: HUE_NAMES[catalog.length % HUE_NAMES.length]!, icons: ['tag', ...LABEL_ICON_CHOICES],
+      check: n => (n.trim() ? undefined : 'Escreva um nome.'),
+    })
+    if (!draft) { again(worn, catalog); return }
+    const name = draft.name.trim().slice(0, LABEL_NAME_MAX)
+    const r = await this.run(t, 'panes.label', { ...where, name, mode: 'add', color: draft.color, ...(draft.icon ? { icon: draft.icon } : {}) }, `${pane}: ${name}.`)
+    if (!r.ok) { again(worn, catalog); return }
+    // The house's own catalog may not be back yet: the label just made stands in until the tree comes.
+    const known = [...(this.input().desks.labels ?? []), ...catalog].find(l => l.name.toLowerCase() === name.toLowerCase())
+    const label = known ?? { id: `new:${name}`, name, color: draft.color, icon: draft.icon ?? 'tag' }
+    again([...worn, label.id], catalog.some(l => l.id === label.id) ? catalog : [...catalog, label])
   }
 
   /** The desk's moon or sun on its row: the same as the menu's row. */

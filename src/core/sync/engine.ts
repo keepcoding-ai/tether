@@ -51,7 +51,7 @@ export interface ApplyPlan {
   /** The whole new layout.json. */
   layout?: LayoutJson
   /** Slots to create (with their local cwd) and to rename (`name: undefined` clears the name). */
-  slots?: { create: SlotMeta[]; rename: { slotId: string; name: string | undefined }[] }
+  slots?: { create: SlotMeta[]; rename: { slotId: string; name: string | undefined }[]; labels?: { slotId: string; labels: string[] }[] }
   /** The whole new settings.json. */
   settings?: Record<string, unknown>
   /** The whole new keybindings.json (present only when it changed). */
@@ -492,7 +492,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const plan: ApplyPlan = {}
     if (!same(pr.profiles, work.profiles)) plan.profiles = pr.profiles
     if (lr && !same(lr.layout, work.layout)) plan.layout = lr.layout
-    if (sr.create.length > 0 || sr.rename.length > 0) plan.slots = { create: sr.create, rename: sr.rename }
+    if (sr.create.length > 0 || sr.rename.length > 0 || sr.labels.length > 0) plan.slots = { create: sr.create, rename: sr.rename, labels: sr.labels }
     if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
@@ -507,7 +507,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
     // The working files as they are now, by construction: the base becomes their projection.
     const renames = new Map(sr.rename.map((r) => [r.slotId, r.name]))
-    const slots = work.slots.map((m) => {
+    const relabels = new Map(sr.labels.map((r) => [r.slotId, r.labels]))
+    const slots = work.slots.map((old) => {
+      const labels = relabels.get(old.slotId)
+      const m = labels ? { ...old, labels } : old
       if (!renames.has(m.slotId)) return m
       const { name: _old, ...rest } = m
       const name = renames.get(m.slotId)

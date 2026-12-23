@@ -17,6 +17,7 @@ import { manifest as conductorTerminal } from './conductor-terminal/manifest.ts'
 import { manifest as context } from './context/manifest.ts'
 import { manifest as efforts } from './efforts/manifest.ts'
 import { manifest as explorer } from './explorer/manifest.ts'
+import { manifest as faultsScreen } from './faults-screen/manifest.ts'
 import { manifest as forAgents } from './for-agents/manifest.ts'
 import { manifest as framePads } from './frame-pads/manifest.ts'
 import { manifest as hands } from './hands/manifest.ts'
@@ -65,6 +66,7 @@ export const manifests: readonly ExtensionManifest[] = [
   context,
   efforts,
   explorer,
+  faultsScreen,
   forAgents,
   framePads,
   hands,

@@ -17,6 +17,8 @@ export interface TreePaneFacts {
   asleep?: boolean
   suspended?: boolean
   exited?: boolean
+  /** Ids of the labels the pane wears. */
+  labels?: readonly string[]
 }
 
 /** One desk with the ids of the panes it holds, in the order the tree shows them. */
@@ -35,6 +37,8 @@ export interface DeskTreeInput {
   drawer?: TreeDeskSource
   /** The facts of a pane by id; `undefined` leaves the pane out (it is gone). */
   pane(id: string): TreePaneFacts | undefined
+  /** The catalog of pane labels. */
+  labels?: DeskTree['labels']
   /** Desks to leave out (the caller's own: a desk shows what it holds, not itself). */
   skip?: readonly string[]
 }
@@ -48,6 +52,7 @@ export function treePaneOf(id: string, f: TreePaneFacts): TreePane {
   if (f.asleep) out.asleep = true
   if (f.suspended) out.suspended = true
   if (f.exited) out.exited = true
+  if (f.labels?.length) out.labels = [...f.labels]
   return out
 }
 
@@ -67,7 +72,7 @@ export function deskTreeOf(input: DeskTreeInput): DeskTree {
   for (const d of input.queue) if (!skip.has(d.id)) desks.push(deskOf(d, 'queue', input))
   for (const d of input.system) if (!skip.has(d.id)) desks.push(deskOf(d, 'system', input))
   if (input.drawer && !skip.has(input.drawer.id)) desks.push(deskOf(input.drawer, 'drawer', input))
-  return { desks }
+  return { desks, ...(input.labels ? { labels: input.labels } : {}) }
 }
 
 /** Equal trees have equal signatures (the objects are built in a fixed key order). */

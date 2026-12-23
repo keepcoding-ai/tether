@@ -26,6 +26,7 @@ import * as keybindingsScreen from './keybindings-screen/renderer.ts'
 import * as settingsScreen from './settings-screen/renderer.ts'
 import * as quickActions from './quick-actions/renderer.ts'
 import * as perfScreen from './perf-screen/renderer.ts'
+import * as faultsScreen from './faults-screen/renderer.ts'
 import * as webBridge from './web-bridge/renderer.ts'
 import * as browser from './browser/renderer.ts'
 import * as computer from './computer/renderer.ts'
@@ -73,6 +74,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: settingsScreen.manifest, activate: settingsScreen.activate },
   { manifest: quickActions.manifest, activate: quickActions.activate },
   { manifest: perfScreen.manifest, activate: perfScreen.activate },
+  { manifest: faultsScreen.manifest, activate: faultsScreen.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },
   { manifest: computer.manifest, activate: computer.activate },

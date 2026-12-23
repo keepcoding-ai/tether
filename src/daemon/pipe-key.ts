@@ -10,12 +10,16 @@
 //   client checks Sd, then
 //   client -> { t:'hello', ..., proof: Sc }               Sc = HMAC(key, "tetherd-client\n" + sn + "\n" + cn)
 //
+// A client uses the key only when the FILE is the user's and nobody else can read or write it (readKeyFile): in a folder open to
+// other accounts, one of them could have left a key of its own there and answered on the pipe with it.
+//
 // The two labels keep one side's answer from ever serving as the other's. The key is a secret: it never goes into a log
 // line, an error message, a reply or stdout; only its path does.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { open, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { agentExecutor } from '../agents/agent-exec.ts'
+import { readPrivateFile } from '../core/private-file.ts'
 
 export const PIPE_KEY_FILE = 'tetherd.key'
 const NONCE_BYTES = 32
@@ -84,14 +88,23 @@ export function hostKeyPath(home: string, pipe: string): string {
   return join(home, `host-${createHash('sha256').update(pipe).digest('hex').slice(0, 16)}.key`)
 }
 
-/** Reads a key file (64 hex); undefined when missing or malformed. */
-export async function readKeyFile(path: string): Promise<Buffer | undefined> {
-  try {
-    const text = (await readFile(path, 'utf8')).trim()
-    return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, 'hex') : undefined
-  } catch {
-    return undefined
+/** A key file that is there but that another account may have read or planted: the client does not use it. */
+export class KeyRefusedError extends Error {
+  constructor(path: string, why: string) {
+    super(`recusei a chave em ${path}: ${why}. Outra conta da máquina pode ter lido ou trocado essa chave`)
+    this.name = 'KeyRefusedError'
   }
+}
+
+/**
+ * Reads a key file (64 hex); undefined when missing or malformed, KeyRefusedError when the file is not private to the user
+ * (readPrivateFile). A key the previous versions wrote passes: the user's or Administrators', with or without inherited entries.
+ */
+export async function readKeyFile(path: string): Promise<Buffer | undefined> {
+  const r = await readPrivateFile(path)
+  if ('refused' in r) throw new KeyRefusedError(path, r.refused)
+  const text = 'text' in r ? r.text.trim() : ''
+  return NONCE_RE.test(text) ? Buffer.from(text, 'hex') : undefined
 }
 
 /** Constant-time comparison of a proof from the wire with the expected one. */
@@ -100,7 +113,7 @@ export function sameProof(got: unknown, want: string): boolean {
   return timingSafeEqual(Buffer.from(got, 'utf8'), Buffer.from(want, 'utf8'))
 }
 
-/** The key a client presents: read fresh at every connection (a restarted tetherd draws a new one). */
+/** The key a client presents: read fresh at every connection (a restarted tetherd draws a new one). Throws like readKeyFile. */
 export function readPipeKey(home: string): Promise<Buffer | undefined> {
   return readKeyFile(pipeKeyPath(home))
 }

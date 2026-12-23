@@ -1,6 +1,7 @@
 // tetherd: owns one PTY per slot, keeps each slot's scrollback, launches agents through the adapters and
 // watches <home>/slots/*.jsonl so every client sees the current binding. Speaks protocol.ts over a named
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
+import { PANE_LABELS_MAX } from '../../app/shared/label-rules.ts'
 import { withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
 import type { AgentNames } from '../core/agent-names.ts'
@@ -78,6 +79,9 @@ import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from 
 import { DoorHost } from './door/host.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
+import { countsAsTyping } from './door/user-presence.ts'
+import { isPaneAsker, parseAsker, type Asker } from './asker.ts'
+import { askerRefusal, askerRefusalMessage, madeByAgent, type AskerIdentity } from './asker-guard.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
 /** The largest page of a `context` batch. */
@@ -87,6 +91,9 @@ const CONTEXT_PAGE_MAX = 500
 const PERSON_INPUT_SAVE_MS = 60_000
 /** Longest emblem id a slot keeps (the app's ids are short: built-in names or `u-<time in base 36>`). */
 const EMBLEM_ID_MAX = 64
+/** Bounds of a slot's labels: how many, and the longest id (label-rules.ts ids are `l-<time in base 36>`). */
+const LABELS_MAX = PANE_LABELS_MAX
+const LABEL_ID_MAX = 64
 
 export const DAEMON_VERSION = '0.3.8'
 
@@ -177,6 +184,8 @@ export function denyPermissionPromptsEnabled(settings: Record<string, unknown>):
 }
 
 export interface DaemonOptions {
+  /** The pipe's key, once drawn, as written to its file: for whoever must keep it out of what it writes. */
+  onKey?: (key: string) => void
   home: string
   pipe: string
   log?: (msg: string) => void
@@ -492,6 +501,10 @@ interface Client {
   challenge?: { client: string; daemon: string }
   /** Close the connection once the reply in flight is written (a refused hello). */
   closeAfterReply?: true
+  /** From the hello: the pane of this tetherd (or the background process of an agent) the client runs in. Only then is the connection guarded (asker-guard.ts). */
+  asker?: Asker
+  /** A dropped keystroke of a guarded connection was logged: once is enough. */
+  dropLogged?: true
   /** Drops the connection when the hello does not come (cleared by it). */
   helloTimer?: NodeJS.Timeout
 }
@@ -563,6 +576,7 @@ class DaemonImpl implements Daemon {
   private memoryKick: NodeJS.Timeout | undefined
   /** <home>/profiles.json, re-read when it changes on disk (the CLI edits it while tetherd runs). */
   private readonly profileStore: ProfileStore
+  private readonly onKey: DaemonOptions['onKey']
   /** settings.json, in memory like the profiles: reloaded by the executor, awaited fresh at every launch. */
   private readonly userSettings: UserSettings
   /** Slots waiting for a 'starting' seat, in request order. */
@@ -644,6 +658,7 @@ class DaemonImpl implements Daemon {
         this.broadcastState(slot)
       },
     })
+    this.onKey = opts.onKey
     this.profileStore = opts.profileStore ?? new ProfileStore(opts.home, this.executor, this.log)
     this.profileStore.attachWriter({ put: (p, t) => this.store.put(p, t), flush: (p) => this.store.flush(p) })
     this.userSettings = opts.userSettings ?? new UserSettings(opts.home, this.executor, process.env, this.log)
@@ -657,7 +672,7 @@ class DaemonImpl implements Daemon {
       const keyHome = servedHome(pipe) ?? ptydKeyHome(opts.home)
       return launch
         ? HostClient.ensure({ home: opts.home, keyHome, pipe, node: process.env.TETHER_NODE?.trim() || process.execPath, env: process.env, log: this.log }, PANEL_HOST_ENSURE_MS, PTYD_TARGET)
-        : HostClient.tryOpen(pipe, 5_000, { home: keyHome })
+        : HostClient.tryOpen(pipe, 5_000, { home: keyHome, log: this.log })
     })
     this.server = createServer((socket) => this.onConnection(socket))
     this.afarCaps = opts.afarCaps ?? new AfarCaps()
@@ -710,6 +725,8 @@ class DaemonImpl implements Daemon {
       create: async ({ meta, ...input }) => this.stateOf(await this.createSlot(input, meta)),
       start: async (slotId, choice) => {
         const slot = this.slot(slotId)
+        const agent = this.door.commanderOf?.(slotId) // the door does not say for whom it starts
+        if (agent !== undefined) await this.noteStarter(slot, { who: 'agent', slotId: agent })
         await this.manualStart(slot, choice)
         return this.stateOf(slot)
       },
@@ -721,6 +738,7 @@ class DaemonImpl implements Daemon {
       write: (slotId, data, origin, mark) => {
         const slot = this.slot(slotId)
         if (!isAlive(slot) && !this.awaitsPty(slot)) throw new DoorError('door-no-pty', `o slot ${slotId} não tem processo rodando`)
+        if (origin === 'agent') this.agentUsed(slot, this.door.commanderOf?.(slotId))
         this.typeInto(slot, data, undefined, 0, origin, mark)
       },
       readScreen: (slotId, since) => {
@@ -849,7 +867,8 @@ class DaemonImpl implements Daemon {
       if (process.platform !== 'win32') await chmod(this.pipe, 0o600)
       // Only the owner of the pipe draws the key: a tetherd that lost the race never replaces the winner's.
       this.pipeKey = fillKeyFile(pipeKeyPath(this.home), staged)
-      await this.pipeKey
+      const key = await this.pipeKey
+      this.onKey?.(key.toString('hex'))
       servePipeHome(this.pipe, this.home)
       // The pause deadlines run only in the tetherd that won the pipe: a loser never interrupts anyone.
       this.armPause()
@@ -980,6 +999,7 @@ class DaemonImpl implements Daemon {
     if (typeof slot.meta.emblem === 'string' && slot.meta.emblem) s.emblem = slot.meta.emblem
     const hue = chosenHue(slot.meta.hue)
     if (hue !== undefined) s.hue = hue
+    if (slot.meta.labels?.length) s.labels = slot.meta.labels
     this.door.decorate(slot.meta, s)
     return s
   }
@@ -1060,9 +1080,9 @@ class DaemonImpl implements Daemon {
    * agent may be killed (awaitKillable: never kill a young Claude), requires the running agent to have
    * reported its session (else `unconfirmed`: the restart would have to guess, and a guess can lose the
    * conversation), kills the PTY tree, then starts the slot with its confirmed binding. A slot that exits by
-   * itself meanwhile is left exited: its next start already uses the new profile.
+   * itself meanwhile is left exited: its next start already uses the new profile. `by`: who asked, when the connection said.
    */
-  private async restartSlot(slot: Slot): Promise<void> {
+  private async restartSlot(slot: Slot, by?: AskerIdentity): Promise<void> {
     const pty = slot.pty
     if (!pty || pty.exit) return
     if (slot.restarting) throw new RequestError('bad-request', `o slot ${slot.meta.slotId} já está reiniciando`)
@@ -1077,7 +1097,9 @@ class DaemonImpl implements Daemon {
         }
       }
       this.log(`slot ${slot.meta.slotId}: restarting pid ${pty.pid ?? '?'} (profile ${slot.meta.profileId ?? '(none)'})`)
+      if (by?.who === 'agent') await this.noteStarter(slot, by) // before the stop: the old run still acts meanwhile
       await this.stopSlot(slot)
+      if (by?.who !== 'agent') await this.noteStarter(slot, by)
       await this.startSlot(slot, slot.meta.agent === 'shell' ? undefined : 'resume')
     } finally {
       slot.restarting = undefined
@@ -2389,6 +2411,35 @@ class DaemonImpl implements Daemon {
     this.door.input(slot.meta.slotId, data, origin, mark)
   }
 
+  /** Keys came through the pipe: whose they are, for the slot's last person input and for who used the shell. */
+  private noteTypist(slot: Slot, data: string, asker: AskerIdentity | undefined): void {
+    if (asker?.who === 'agent') { this.agentUsed(slot, asker.slotId); return }
+    this.notePersonInput(slot)
+    if (countsAsTyping(data)) this.personUsed(slot) // an answer of the person's terminal emulator is not her typing
+  }
+
+  /** An agent's act is about to reach the shell's run. In memory at once (and queued for the disk, only when it changes). */
+  private agentUsed(slot: Slot, agent: string | undefined): void {
+    const used = slot.meta.usedByAgents ?? []
+    if (slot.meta.agent !== 'shell' || agent === undefined || used.includes(agent)) return
+    slot.meta.usedByAgents = [...used, agent]
+    this.saveMeta(slot.meta)
+  }
+
+  private personUsed(slot: Slot): void {
+    if (!slot.meta.usedByAgents) return
+    delete slot.meta.usedByAgents
+    this.saveMeta(slot.meta)
+  }
+
+  /** The same for a start: an agent's is on disk before the process is; the person's clears it, once no older run is alive. */
+  private async noteStarter(slot: Slot, by: AskerIdentity | undefined): Promise<void> {
+    if (by?.who === 'agent') {
+      this.agentUsed(slot, by.slotId)
+      await this.store.flush(slotMetaPath(this.home, slot.meta.slotId))
+    } else if (!isAlive(slot) && !this.awaitsPty(slot)) this.personUsed(slot)
+  }
+
   /** Keys typed by a person's client: the slot's last-person-input moves in memory at once, to disk (and the clients) at most once a minute. */
   private notePersonInput(slot: Slot): void {
     const now = Date.now()
@@ -2541,6 +2592,9 @@ class DaemonImpl implements Daemon {
       return
     }
     if (client.kind === 'remote' && !this.withinRemoteReach(client, msg)) return
+    const asker = client.asker ? this.identityOf(client.asker) : undefined
+    if (client.asker && asker && !this.withinAskerReach(client, client.asker, asker, msg)) return
+    const byAgent = asker?.who === 'agent'
     if (msg.t === 'input') {
       const arrive = msg.probe ? stamp() : 0 // line received: the first daemon stamp
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
@@ -2548,8 +2602,8 @@ class DaemonImpl implements Daemon {
         // Keys from afar are the person's (origin `user`, like the app's); the slot's state says when they last came.
         const afar = client.kind === 'remote'
         if (afar) { slot.afarTypedAt = Date.now(); this.afarBurstAdd(slot, Buffer.byteLength(msg.data, 'utf8'), slot.afarTypedAt) }
-        this.notePersonInput(slot)
-        this.typeInto(slot, msg.data, msg.probe, arrive, 'user')
+        this.noteTypist(slot, msg.data, asker)
+        this.typeInto(slot, msg.data, msg.probe, arrive, byAgent ? 'agent' : 'user')
         if (afar) this.afarTyped(slot)
       }
       return
@@ -2558,10 +2612,10 @@ class DaemonImpl implements Daemon {
       // Already written to the pane in the host by a direct client: only the attention hears it, the PTY is not touched.
       const slot = typeof msg.slotId === 'string' ? this.slotMap.get(msg.slotId) : undefined
       if (slot && typeof msg.data === 'string') {
-        this.notePersonInput(slot)
+        this.noteTypist(slot, msg.data, asker)
         this.noteSubmission(slot, msg.data)
         if (slot.attention.input(msg.data)) this.broadcastState(slot)
-        this.door.input(slot.meta.slotId, msg.data, 'user')
+        this.door.input(slot.meta.slotId, msg.data, byAgent ? 'agent' : 'user')
       }
       return
     }
@@ -2578,6 +2632,53 @@ class DaemonImpl implements Daemon {
     }
     this.send(client, reply)
     if (client.closeAfterReply) client.socket.end()
+  }
+
+  /**
+   * Who a connection with an `asker` is now: the key is checked every time (its run may have ended since the hello). A shell pane
+   * is the person's own terminal. A pane forgotten since the hello proves nothing: it never becomes the person.
+   */
+  private identityOf(asker: Asker): AskerIdentity {
+    if (!isPaneAsker(asker)) return { who: 'unproven', why: 'agent-process' }
+    const slot = this.slotMap.get(asker.slotId)
+    if (!slot || this.door.proves?.(asker.slotId, asker.key) !== true) return { who: 'unproven', ...(slot?.meta.agent === 'shell' ? { why: 'shell-ended' as const } : {}) }
+    return this.actorOf(slot)
+  }
+
+  /** The connection is not the person's: what it starts in the background does not become hers. */
+  private byAgent(client: Client): boolean { return client.asker !== undefined && this.identityOf(client.asker).who !== 'person' }
+
+  /**
+   * Whose acts are those of a pane that proved itself: an agent's pane is that agent; a shell is the person, unless an agent
+   * created it (whoever types there), used it since the person last did, or commands it now with the hand: then it is that agent.
+   * Nobody, once that agent's pane is gone, or when they are more than one (each would borrow the other's panes).
+   */
+  private actorOf(slot: Slot, depth = 0): AskerIdentity {
+    const { slotId, agent, creator } = slot.meta
+    if (agent !== 'shell') return { who: 'agent', slotId }
+    const agentOf = (id: string | undefined): string | undefined => {
+      const from = id !== undefined && depth < 8 ? this.slotMap.get(id) : undefined
+      const by = from ? this.actorOf(from, depth + 1) : undefined
+      return by?.who === 'agent' ? by.slotId : undefined
+    }
+    const commander = this.door.commanderOf?.(slotId)
+    const ids = [...(madeByAgent(creator) ? [creator.slotId] : []), ...(slot.meta.usedByAgents ?? []), ...(commander !== undefined ? [commander] : [])]
+    if (ids.length === 0) return { who: 'person' }
+    const by = [...new Set(ids.map(agentOf))]
+    if (by.includes(undefined)) return { who: 'unproven', why: 'agent-gone' }
+    return by.length === 1 ? { who: 'agent', slotId: by[0]!, shell: slotId } : { who: 'unproven', why: 'two-agents' }
+  }
+
+  /** The one guard of what a pane asks through the pipe: a refusal answers `door-denied` to a request and drops a keystroke. Logs the type and the slot alone. */
+  private withinAskerReach(client: Client, asker: Asker, who: AskerIdentity, msg: Partial<ClientMessage>): boolean {
+    const why = askerRefusal(who, msg as Record<string, unknown>, (slotId, paneId, act) => this.door.actOn?.(slotId, paneId, act) ?? 'not-commanded')
+    if (!why) return true
+    const id = (msg as { id?: unknown }).id
+    const answered = typeof id === 'number'
+    if (answered || !client.dropLogged) this.log(`${isPaneAsker(asker) ? `slot ${asker.slotId}` : 'a process of an agent'}: ${why === 'unknown-type' ? 'a message of unknown type' : msg.t} refused to its pane (${why})`)
+    if (answered) this.send(client, { t: 'error', id, code: 'door-denied', message: askerRefusalMessage(why, who) })
+    else client.dropLogged = true
+    return false
   }
 
   /**
@@ -2650,10 +2751,20 @@ class DaemonImpl implements Daemon {
           client.kind = req.client === 'remote' && !isPortalCredential(this.home, req.cred) ? 'cli' : req.client
           if (req.client === 'remote' && client.kind !== 'remote') this.log('client: a hello as remote without the portal credential; treated as cli')
         }
+        if (req.asker !== undefined) {
+          const asker = parseAsker(req.asker)
+          if (!asker) {
+            client.closeAfterReply = true
+            throw new RequestError('bad-request', 'identidade do painel inválida')
+          }
+          await this.door.keysReady?.()
+          // A pane of another tether (its environment names a slot unknown here) is the person's client, as one with no asker.
+          if (!isPaneAsker(asker) || this.slotMap.has(asker.slotId)) client.asker = asker
+        }
         if (req.direct === true) client.direct = true
         client.greeted = true
         clearTimeout(client.helloTimer)
-        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
+        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.asker ? { acts: this.identityOf(client.asker).who } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':
@@ -2691,13 +2802,15 @@ class DaemonImpl implements Daemon {
       case 'create': {
         // `desk` (optional): the pane is asked into that desk. The CLI (`tether new`) without it lets the affinity rule choose
         // (the desk of the agent that asks, or the person's screen); any other client without it is exactly as before.
+        // A connection that said its pane creates as who it is; the message's own `slotId` counts only for one that did not.
+        const who = client.asker ? this.identityOf(client.asker) : undefined
         const auto = req.desk === undefined && client.kind === 'cli'
-        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req)) }
+        if (req.desk === undefined && !auto) return { t: 'ok', id, slot: this.stateOf(await this.createSlot(req, undefined, who)) }
         if (req.desk !== undefined && (typeof req.desk !== 'string' || !req.desk)) throw new RequestError('bad-request', 'desk inválido')
         if (req.slotId !== undefined && (typeof req.slotId !== 'string' || !req.slotId || (req.key !== undefined && typeof req.key !== 'string'))) throw new RequestError('bad-request', 'identidade inválida')
-        const asker = req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined
-        const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
-        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined)
+        const asker = isPaneAsker(client.asker) ? client.asker : (req.slotId !== undefined ? { slotId: req.slotId, ...(req.key !== undefined ? { key: req.key } : {}) } : undefined)
+        const placed = this.door.deskRequest ? this.door.deskRequest(req.desk, asker, auto, who?.who === 'agent' ? who.slotId : undefined) : req.desk !== undefined ? { paneRequest: { deskId: req.desk } } : undefined
+        const slot = await this.createSlot(req, placed ? { paneRequest: placed.paneRequest } : undefined, who)
         placed?.opened?.()
         if (placed) this.door.noteHabit?.(placed.paneRequest.deskId, { folder: req.cwd, ...(req.profileId ? { profileId: req.profileId } : {}) })
         return { t: 'ok', id, slot: this.stateOf(slot) }
@@ -2709,6 +2822,7 @@ class DaemonImpl implements Daemon {
         const held = client.kind === 'remote' ? this.afarCaps.wakeSlots([this.stateOf(slot)], () => this.slots()) : undefined
         if (client.kind === 'remote' && !held) throw new RequestError('too-many', 'agentes de longe demais rodando agora')
         try {
+          await this.noteStarter(slot, client.asker && this.identityOf(client.asker))
           await this.manualStart(slot, req.choice === 'new' || req.choice === 'resume' ? req.choice : undefined)
         } finally { held?.() }
         return { t: 'ok', id, slot: this.stateOf(slot) }
@@ -2789,6 +2903,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, slot: await this.renameById(req.slotId, req.name) }
       case 'set-slot-identity':
         return { t: 'ok', id, slot: await this.setIdentityById(req.slotId, req.emblem, req.hue) }
+      case 'set-slot-labels':
+        return { t: 'ok', id, slot: await this.setLabelsById(req.slotId, req.labels) }
       case 'shutdown': {
         this.log('shutdown requested')
         setImmediate(() => void this.close().then(() => this.onShutdown?.()))
@@ -2899,7 +3015,7 @@ class DaemonImpl implements Daemon {
         this.log(`slot ${slot.meta.slotId}: profile ${profile ? profile.id : '(none)'}${changed ? '' : ' (unchanged)'}${req.restart && live ? ', restarting' : ''}`)
         if (req.restart && live) {
           try {
-            await this.restartSlot(slot)
+            await this.restartSlot(slot, client.asker && this.identityOf(client.asker))
           } catch (e) {
             // A refusal (the agent turned out not to have reported) leaves the slot as it was, like the pre-flight one.
             if (e instanceof RequestError && e.code === 'unconfirmed' && changed) this.restoreProfileFields(slot, before)
@@ -2922,13 +3038,13 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, proc, events }
       }
       case 'proc-start':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.start(req.name, req.recipe, req.by, client.kind, req.force === true, client.kind === 'remote' ? req.device : undefined, client.kind === 'remote' ? undefined : req.note, client.kind !== 'remote' && typeof req.lease === 'string' ? { duration: req.lease, reason: typeof req.leaseReason === 'string' ? req.leaseReason : '' } : undefined, this.byAgent(client))) }
       case 'proc-note':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.note(String(req.name), req.note, req.by, client.kind)) }
       case 'proc-stop':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.stop(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
       case 'proc-restart':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req))) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restart(req.name, optText(req.reason), req.by, client.kind, guardOf(req), this.byAgent(client))) }
       case 'proc-wait':
         return { t: 'ok', id, proc: await this.procAct(() => this.procs.wait(req.name, { reason: req.reason, until: req.until }, req.by, client.kind)) }
       case 'proc-unwait':
@@ -2946,7 +3062,7 @@ class DaemonImpl implements Daemon {
       case 'proc-ports':
         return { t: 'ok', id, ports: await this.procAct(() => this.procs.ports(req.check)) }
       case 'proc-adopt':
-        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note)) }
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.adoptExternal(String(req.name), Number(req.pid), req.recipe, req.by, client.kind, client.kind === 'remote' ? undefined : req.note, this.byAgent(client))) }
       case 'proc-forget': {
         const note = await this.procAct(() => this.procs.forget(req.name, req.by, client.kind, guardOf(req)))
         return { t: 'ok', id, ...(note ? { note } : {}) }
@@ -3014,8 +3130,8 @@ class DaemonImpl implements Daemon {
 
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
-  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
+  /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). `who`: the asker's identity, when the connection has one. */
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta'], who?: AskerIdentity): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -3031,7 +3147,7 @@ class DaemonImpl implements Daemon {
       cwd,
       args: Array.isArray(req.args) ? req.args.filter((a): a is string => typeof a === 'string') : [],
       createdAt: new Date().toISOString(),
-      creator: this.creatorOf(req.slotId, door),
+      creator: this.creatorOf(req.slotId, door, who),
       hadConversation: false,
     }
     if (typeof req.name === 'string' && req.name) meta.name = req.name
@@ -3062,16 +3178,18 @@ class DaemonImpl implements Daemon {
 
   /**
    * Who is creating a slot. The agent door (`door.createdBy`) is an agent: its extension, the slot it acted for and that slot's
-   * name. A pipe request is the person (app, portal, CLI) unless it names, as `slotId`, a live agent slot of ours (the CLI run
-   * from an agent's shell): then that agent.
+   * name. A pipe request is who its connection is (`who`); one that did not say is the person (app, portal, an older CLI) unless it
+   * names, as `slotId`, a live agent slot of ours: then that agent.
    */
-  private creatorOf(askerId: unknown, door: SlotCreateInput['meta']): SlotCreator {
+  private creatorOf(askerId: unknown, door: SlotCreateInput['meta'], who?: AskerIdentity): SlotCreator {
     const acting = door?.createdBy
     const id = acting ? acting.slotId : typeof askerId === 'string' ? askerId : undefined
     const asker = id ? this.slotMap.get(id) : undefined
     if (acting) return { kind: 'agent', ext: acting.ext, ...(id ? { slotId: id } : {}), ...(asker?.meta.name ? { name: asker.meta.name } : {}) }
-    if (asker && asker.meta.agent !== 'shell') return { kind: 'agent', ext: 'cli', slotId: asker.meta.slotId, ...(asker.meta.name ? { name: asker.meta.name } : {}) }
-    return { kind: 'person' }
+    const by = who ?? (asker ? this.actorOf(asker) : undefined)
+    if (!by || by.who === 'person') return { kind: 'person' }
+    const agent = by.who === 'agent' ? this.slotMap.get(by.slotId) : undefined
+    return { kind: 'agent', ext: 'cli', ...(agent ? { slotId: agent.meta.slotId, ...(agent.meta.name ? { name: agent.meta.name } : {}) } : {}) }
   }
 
   /** A stop asked by a client or the door: the intent `why` leaves is on disk before the kill (a crash meanwhile keeps it). */
@@ -3153,6 +3271,22 @@ class DaemonImpl implements Daemon {
     if (typeof hue === 'number') meta.hue = hue
     else if (hue === null) delete meta.hue
     if (`${meta.emblem}|${meta.hue}` !== before) {
+      this.saveMeta(meta)
+      this.broadcastState(slot)
+      await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply
+    }
+    return this.stateOf(slot)
+  }
+
+  /** Replaces the labels on the pane; repeated ids count once. */
+  private async setLabelsById(slotId: unknown, labels: unknown): Promise<SlotState> {
+    const slot = this.slot(slotId)
+    if (!(Array.isArray(labels) && labels.every((l): l is string => typeof l === 'string' && l.length > 0 && l.length <= LABEL_ID_MAX))) throw new RequestError('bad-request', 'etiquetas inválidas')
+    const next = [...new Set(labels)]
+    if (next.length > LABELS_MAX) throw new RequestError('bad-request', `no máximo ${LABELS_MAX} etiquetas por guia`)
+    const meta = slot.meta
+    if (JSON.stringify(meta.labels) !== JSON.stringify(next)) {
+      meta.labels = next
       this.saveMeta(meta)
       this.broadcastState(slot)
       await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply

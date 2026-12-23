@@ -289,6 +289,7 @@ export function exportLayout(
   })
   const meta: Obj = { order: { ids: order } }
   if (Array.isArray(layout.emblems)) meta.emblems = { emblems: structuredClone(layout.emblems) }
+  if (Array.isArray(layout.labels)) meta.labels = { labels: structuredClone(layout.labels) }
   if (isObject(layout.workspace)) {
     const folders: Walk = { map: w.map, opts, unmapped: w.unmapped, fileKeys: [] } // pinned `path`s are folders
     meta.workspace = toPlaces(layout.workspace, folders)
@@ -407,6 +408,8 @@ export function importLayout(
   if (isObject(meta)) {
     const emblems = meta.emblems
     if (isObject(emblems) && Array.isArray(emblems.emblems)) out.emblems = inOrderOf(structuredClone(emblems.emblems), out.emblems) // verbatim: emblems hold no machine paths
+    const labels = meta.labels
+    if (isObject(labels) && Array.isArray(labels.labels)) out.labels = inOrderOf(structuredClone(labels.labels), out.labels) // verbatim: labels hold no machine paths
     if (isObject(meta.workspace)) out.workspace = inOrderOf(fromPlaces(meta.workspace, w), out.workspace)
   }
   return { layout: out, ids: finalIds, arrived, removed, unmappedPlaces: [...w.unmapped].sort(), skipped }

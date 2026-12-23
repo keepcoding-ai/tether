@@ -111,7 +111,7 @@ async function run(): Promise<void> {
     }
     await settle(300)
     // `&sistema=processos|ronda`: "Sistema" open on that section. `&menu=<desk:x|pane:y|agent:y|session:z>`: the row's menu
-    // (as a right click on it), then `&acao=<label>`: that row of the menu (its question, its sheet). `&fazendo=<label>`: the
+    // (as a right click on it), then `&acao=<label>[><label>]`: that row of the menu (its question, its sheet). `&fazendo=<label>`: the
     // row run and caught while its act is on its way.
     const sys = q.get('sistema')
     if (sys) {
@@ -128,8 +128,9 @@ async function run(): Promise<void> {
       row?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: (r?.left ?? 0) + 60, clientY: (r?.top ?? 0) + 10 }))
       await settle(200)
       const label = q.get('acao') ?? q.get('fazendo')
-      if (label) {
-        const item = [...document.querySelectorAll<HTMLElement>('#ctx-menu .rr-mi')].find(b => b.textContent?.includes(label))
+      // `a>b` runs a row, then a row of the sheet it opened (Etiquetas > Nova etiqueta).
+      for (const step of label?.split('>') ?? []) {
+        const item = [...document.querySelectorAll<HTMLElement>('#ctx-menu .rr-mi')].find(b => b.textContent?.includes(step))
         item?.click()
         await settle(q.get('fazendo') ? 150 : 300)
       }
