@@ -215,10 +215,22 @@ describe('the status bar line', () => {
     assert.equal(marksOf(kaiAware({ panes: [inDesk('p')], paneLast: { p: last('wiggle') } }), 'p')!.head!.text, 'Atrium pela mesa · wiggle 14:02')
   })
 
-  test('with the person: "com você", with no hue', () => {
-    const h = marksOf(kaiAware({ panes: [inDesk('p')], paneHand: { p: hand('taken') }, paneLast: { p: last('send') } }), 'p')!.head!
-    assert.equal(h.text, 'com você')
-    assert.equal(h.hue, undefined)
+  test('with the person: the pinned seal "Com você · Atrium", with no hue, and what its menu acts on; a lock once she keeps it', () => {
+    const headWith = (h: Hand) => marksOf(kaiAware({ panes: [inDesk('p')], paneHand: { p: h }, paneLast: { p: last('send') } }), 'p')!.head!
+    const taken = hand('taken')
+    const h = headWith(taken)
+    assert.deepEqual([h.icon, h.text, h.pinned, h.hue], ['hand-grabbing', 'Com você · Atrium', true, undefined])
+    assert.deepEqual(h.held, { owner: 'A', since: taken.since, keep: false })
+    const kept = headWith({ ...taken, keep: true })
+    assert.deepEqual([kept.icon, kept.text, kept.held?.keep], ['lock-simple', 'Com você · Atrium', true])
+    assert.equal(headWith(hand('paused')).pinned, undefined, 'a pause is not a hold she may forget by typing')
+  })
+
+  test('held through the desk, or the agent\'s own pane: the same seal, with the tab\'s menu', () => {
+    const desk = marksOf(kaiAware({ panes: [inDesk('p')], deskHand: { 'kai-aware': hand('taken') } }), 'p')!.head!
+    const self = marksOf(kaiAware({ panes: [inDesk('K')], paneOwner: { K: own('K') }, paneHand: { K: hand('taken') } }), 'K')!.head!
+    assert.deepEqual([desk.text, desk.pinned, desk.held], ['Com você · Atrium', true, undefined])
+    assert.deepEqual([self.text, self.pinned, self.held], ['Com você · Kai', true, undefined])
   })
 
   test('only a terminal has a status bar', () => {

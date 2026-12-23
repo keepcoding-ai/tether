@@ -1,5 +1,6 @@
 // The command registry (app/renderer/commands.ts) and the app's command list (app/renderer/app-commands.ts):
 // stable ids, one command per chord, availability rules, recents, and the ≡ menu naming only commands that exist.
+import { rankCommands } from '../../app/renderer/palette-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -15,13 +16,13 @@ function stubHost(calls: string[]): CommandHost {
   const log = (name: string) => (...args: unknown[]): void => { calls.push([name, ...args.map(a => JSON.stringify(a))].join(' ')) }
   return {
     newPanel: log('newPanel'), newTab: log('newTab'), duplicateActive: log('duplicateActive'), activePane: () => 'slot-1',
-    renamePane: log('renamePane'), switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'),
+    renamePane: log('renamePane'), switchProfile: log('switchProfile'), restartAgent: log('restartAgent'), suspendPane: log('suspendPane'), toggleNoSuspend: log('toggleNoSuspend'), hibernatePane: log('hibernatePane'), toggleUnread: log('toggleUnread'), toggleDetails: log('toggleDetails'), openRequest: log('openRequest'),
     copyLink: log('copyLink'), copyFolder: log('copyFolder'), openFolder: log('openFolder'), movePane: log('movePane'), toggleBoard: log('toggleBoard'), setGroupView: log('setGroupView'), closePane: log('closePane'),
     createDesk: log('createDesk'), cycleDesk: log('cycleDesk'), goToDesk: log('goToDesk'), moveActiveDesk: log('moveActiveDesk'), deskActions: log('deskActions'), toggleBuilder: log('toggleBuilder'), closeDesk: log('closeDesk'),
     toggleDrawer: log('toggleDrawer'), toggleDrawerNumber: log('toggleDrawerNumber'), quickShell: log('quickShell'), convertDrawer: log('convertDrawer'), closePeek: log('closePeek'), pickPeek: log('pickPeek'), asleepMenu: log('asleepMenu'),
-    setTheme: log('setTheme'), toggleDeskLine: log('toggleDeskLine'), toggleTabBorder: log('toggleTabBorder'), toggleDimUnfocused: log('toggleDimUnfocused'), toggleTabClose: log('toggleTabClose'), zoom: log('zoom'), chatTextScale: log('chatTextScale'), setDimLevel: log('setDimLevel'), openTerminalTheme: log('openTerminalTheme'), fontSize: log('fontSize'),
+    zoom: log('zoom'), chatTextScale: log('chatTextScale'), openTerminalTheme: log('openTerminalTheme'), fontSize: log('fontSize'),
     openProfiles: log('openProfiles'), sessionsManage: log('sessionsManage'), sessionSearch: log('sessionSearch'), sessionsMenu: log('sessionsMenu'), restoreConfirmations: log('restoreConfirmations'), associateLinks: log('associateLinks'), closeWindow: log('closeWindow'), quitAll: log('quitAll'),
-    restartDaemon: log('restartDaemon'), reloadAll: log('reloadAll'), relaunchApp: log('relaunchApp'), toggleDevTools: log('toggleDevTools'), toggleFullscreen: log('toggleFullscreen'), showPalette: log('showPalette'),
+    restartDaemon: log('restartDaemon'), reloadAll: log('reloadAll'), relaunchApp: log('relaunchApp'), toggleDevTools: log('toggleDevTools'), toggleFullscreen: log('toggleFullscreen'), showPalette: log('showPalette'), editSetting: log('editSetting'),
     splitEmpty: log('splitEmpty'), newEmptyDesk: log('newEmptyDesk'),
     reopenClosed: log('reopenClosed'), cycleTab: log('cycleTab'), goToTab: log('goToTab'), focusNeighbour: log('focusNeighbour'),
     closeFrameTabs: log('closeFrameTabs'), showExtensions: log('showExtensions'),
@@ -127,8 +128,19 @@ describe('the app commands', () => {
     }
   })
 
+  test('theme.pick opens the value box of the theme setting, not a filtered palette', () => {
+    calls.length = 0
+    void byId.get('theme.pick')!.run('key')
+    assert.deepEqual(calls, ['editSetting "theme"'])
+  })
+
+  test('the theme commands stay out of the palette list (setting rows cover them)', () => {
+    assert.deepEqual([...byId.values()].filter(c => c.hideFromPalette).map(c => c.id).sort(), ['terminal.theme', 'theme.pick'])
+    assert.deepEqual(rankCommands([byId.get('theme.pick')!, byId.get('terminal.theme')!], 'tema', ['theme.pick']), [])
+  })
+
   test('the key commands exist with the ids the CLI and the palette will use', () => {
-    for (const id of ['pane.new', 'pane.duplicate.pane.right', 'pane.close', 'desk.new', 'desk.next', 'desk.previous', 'desk.go.1', 'desk.go.9', 'drawer.toggle', 'theme.dark', 'theme.light', 'theme.auto', 'font.increase', 'palette.show', 'app.quit-all', 'window.close']) {
+    for (const id of ['pane.new', 'pane.duplicate.pane.right', 'pane.close', 'desk.new', 'desk.next', 'desk.previous', 'desk.go.1', 'desk.go.9', 'drawer.toggle', 'theme.pick', 'font.increase', 'palette.show', 'app.quit-all', 'window.close']) {
       assert.ok(byId.has(id), id)
     }
     assert.equal(shortcutHint('palette.show', false), 'Ctrl+Shift+P')
@@ -195,15 +207,15 @@ describe('the app commands', () => {
     assert.equal(await live.run('pane.mark-unread'), 'unavailable')
   })
 
-  test('running goes to the host with the payload (duplicate target, desk position, theme)', async () => {
+  test('running goes to the host with the payload (duplicate target, desk position, zoom)', async () => {
     calls.length = 0
     const r = new CommandRegistry(() => CTX)
     r.register(...list)
     await r.run('pane.duplicate.frame.below')
     await r.run('desk.go.3')
-    await r.run('theme.dark')
+    await r.run('ui.zoom-in')
     await r.run('pane.close')
-    assert.deepEqual(calls, ['duplicateActive {"level":"frame","placement":"below"}', 'goToDesk 3', 'setTheme "dark"', 'closePane "slot-1"'])
+    assert.deepEqual(calls, ['duplicateActive {"level":"frame","placement":"below"}', 'goToDesk 3', 'zoom 1', 'closePane "slot-1"'])
   })
 
   test('the ≡ menu (app/renderer/app-menu.ts) names only commands that exist', () => {
@@ -225,6 +237,7 @@ describe('the app commands and the icon set', () => {
 
 describe('the native menu (app/main/main.ts) and the registry', () => {
   // Every native menu item with an id maps to the command that does the same; a new item fails here until it is mapped.
+  // The theme items are not here: they write the `theme` setting, which Ctrl+P changes without a command of its own.
   const MENU_TO_COMMAND: Record<string, string> = {
     'quit-all': 'app.quit-all',
     'terminal-theme': 'terminal.theme',
@@ -235,9 +248,6 @@ describe('the native menu (app/main/main.ts) and the registry', () => {
     'font-size-increase': 'font.increase',
     'font-size-decrease': 'font.decrease',
     'font-size-reset': 'font.reset',
-    'theme-light': 'theme.light',
-    'theme-auto': 'theme.auto',
-    'theme-dark': 'theme.dark',
   }
   // Items without an id: the window close (a click) and the Electron roles, which act on webContents/the window in main.
   const WITHOUT_ID: Record<string, string> = {

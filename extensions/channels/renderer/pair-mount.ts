@@ -4,11 +4,14 @@
 import { createChannelViews, type PaneSnapshot } from './channel-pane.ts'
 import { pairHost, type PairHostOptions, type PairPlace } from './pair-host.ts'
 import type { PairSource } from './pair.ts'
+import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 
 export interface MountedPair {
   readonly element: HTMLElement
   /** The keyboard in the speaking box. */
   focus(): void
+  /** What this view would lose, for an owner that is a pane (pane-work.ts). */
+  readonly work: PaneWork
   /** What the view shows now (the tests). */
   snapshot(): PaneSnapshot | undefined
   /** Takes the view out and closes the conversation (the source). */
@@ -32,6 +35,7 @@ export function createPairMount(place: PairPlace, opts: PairHostOptions = {}): P
       let gone = false
       return {
         element: embedded.element,
+        work: embedded.work,
         // The person opened the conversation to write in it: the box takes the keyboard as soon as it is drawn.
         focus: () => { v.embedOf(source.id)?.focusBox({ asked: true }) },
         snapshot: () => v.embedOf(source.id)?.snapshot(),

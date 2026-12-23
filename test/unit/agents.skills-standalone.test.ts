@@ -95,16 +95,14 @@ test('the rule itself bites: bad samples are refused, good ones accepted', () =>
   }
 })
 
-test('the library (but tether-dev) has no machine path and no link out of its folder', () => {
+test('the library has no machine path and no link out of its folder', () => {
   // Made-up examples of an argument, not real places. Exact pieces, by skill.
   const EXAMPLES: Record<string, string[]> = {
     efforts: ['C:\\\\caminho\\\\absoluto\\\\relatorio.pdf', 'C:\\\\repos\\\\app'],
     issue: ['C:/…/relatorio.pdf'],
     todo: ['d:/my-note.md'],
   }
-  // tether-dev is skipped: it is about the tether's own source, so source paths are its subject.
   for (const s of skillsOf()) {
-    if (s.name === 'tether-dev') continue
     const dir = join(libraryDir(), s.name)
     const allowed = new Set(EXAMPLES[s.name] ?? [])
     for (const f of mdFiles(dir)) {

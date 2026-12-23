@@ -130,6 +130,7 @@ export const OP_CODES = {
   'panes.suspend': 0x0442,
   'panes.move': 0x0443,
   'panes.close': 0x0444,
+  'panes.label': 0x0445,
   'closed.reopen': 0x0448,
   'closed.forget': 0x0449,
   'owners.give': 0x0450,
@@ -341,6 +342,7 @@ export const OP_TABLE = {
   'panes.wake': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId'], pipe: ['ext-request'] },
   'panes.suspend': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId'], pipe: ['ext-request'] },
   'panes.move': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId', 'to'], pipe: ['ext-request'] },
+  'panes.label': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['deskId', 'paneId', 'name', 'mode', 'color', 'icon'], pipe: ['ext-request'] },
   'panes.close': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['deskId', 'seen', 'paneId', 'process'], pipe: ['ext-request'] },
   // "Fechadas": a closed session reopened on a desk; forgetting it is destructive.
   'closed.reopen': { scope: 'manage:desks', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'deskId'], pipe: ['ext-request'] },
@@ -415,8 +417,8 @@ export const OP_TABLE = {
   // The person's text, typed as she would type it, never over what she is typing on the machine (`with-user`); the
   // extension's refusals come back as the result (`{ ok: false, reason }`), unchanged.
   'direct.send': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'text'], pipe: ['ext-request'] },
-  // Her answer to the card on the screen now (`no-request` with none).
-  'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice'], pipe: ['ext-request'] },
+  // Her answer to the question `id` (`no-request` with none on the screen now, `changed` with another).
+  'direct.answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'choice', 'id'], pipe: ['ext-request'] },
   // Issues, boards and efforts from afar (tether de bolso, item 5). Each line reaches the pipe as the ONE `ext-request` its
   // pair names in src/remoted/reach.ts (the extensions' own requests, whose gate takes `app` and `remote`); the arguments are
   // rebuilt field by field by src/remote/items.ts and the answers projected field by field (projection.ts), the machine's

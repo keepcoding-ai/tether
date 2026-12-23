@@ -17,6 +17,7 @@ import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
 import { NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { DIRECT_ASK_RE } from './direct.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -823,7 +824,9 @@ function uploaded(s: UploadedSource): Uploaded {
  * `lines`: what the pane's seal says (the terminal's line, the extensions' messages; the app shows the first that is not
  * "Esperando você" as what the agent is doing). Only while the app publishes (`live`); each one line, as a title is.
  */
-export interface RemotePane { id: string; type: string; icon: string; title: string; attention?: 'done' | 'waiting'; busy?: true; asleep?: true; exited?: true; lines?: string[] }
+export interface RemotePane { id: string; type: string; icon: string; title: string; attention?: 'done' | 'waiting'; busy?: true; asleep?: true; exited?: true; lines?: string[]; labels?: string[] }
+/** A label of the person's catalog; a pane names the ones it wears by id. */
+export interface RemoteLabel { id: string; name: string; color: string; icon: string }
 export interface RemoteDesk { id: string; name: string; color: string; kind: 'queue' | 'system' | 'drawer'; asleep: boolean; icon?: string; panes: RemotePane[] }
 export interface RemoteOwner { id: string; name: string }
 export interface RemoteChannel {
@@ -845,7 +848,7 @@ export interface RemoteAgent { id: string; kind: string; name: string; emblem?: 
 export interface RemoteClosed { slotId: string; kind: string; name: string; title?: string; endedAt?: string }
 /** The entry of the Regency's model as a device gets it: the shape of RegencyInput (extensions/regency/model.ts), field by field. */
 export interface RemoteRegencyInput {
-  desks: { desks: RemoteDesk[] }
+  desks: { desks: RemoteDesk[]; labels?: RemoteLabel[] }
   owners: { desk: Record<string, RemoteOwner>; pane: Record<string, RemoteOwner> }
   channels: RemoteChannel[]
   channelMarks: Record<string, RemoteChannelMarks>
@@ -866,6 +869,8 @@ export interface RegencyTreeSource {
 }
 
 const TREE_DESKS_MAX = 256
+const TREE_LABELS_MAX = 128
+const TREE_PANE_LABELS_MAX = 32
 const TREE_PANES_MAX = 512
 const TREE_CHANNELS_MAX = 512
 const TREE_AGENTS_MAX = 1024
@@ -884,8 +889,14 @@ function remotePane(v: unknown, home: string | undefined, live: boolean): Remote
     {
       attention: oneOf(p.attention, ['done', 'waiting'] as const), busy: p.busy === true ? true : undefined, asleep: p.asleep === true ? true : undefined, exited: p.exited === true ? true : undefined,
       lines: lines.length > 0 ? lines : undefined,
+      labels: Array.isArray(p.labels) && p.labels.length > 0 ? arr(p.labels, TREE_PANE_LABELS_MAX).map(x => idOf(x)) : undefined,
     },
   )
+}
+
+function remoteLabel(v: unknown, home: string | undefined): RemoteLabel {
+  const l = rec(v)
+  return { id: idOf(l.id), name: label(l.name, 32, home), color: short(l.color), icon: short(l.icon) }
 }
 
 function remoteDesk(v: unknown, home: string | undefined, live: boolean): RemoteDesk {
@@ -970,7 +981,10 @@ export function regencyTree(s: RegencyTreeSource): RegencyTree {
   const owner = (x: unknown): RemoteOwner => ({ id: idOf(rec(x).id), name: label(rec(x).name, 64, home) })
   const input = opt<RemoteRegencyInput>(
     {
-      desks: { desks: arr(rec(i.desks).desks, TREE_DESKS_MAX).map(d => remoteDesk(d, home, live)) },
+      desks: opt<RemoteRegencyInput['desks']>(
+        { desks: arr(rec(i.desks).desks, TREE_DESKS_MAX).map(d => remoteDesk(d, home, live)) },
+        { labels: Array.isArray(rec(i.desks).labels) ? arr(rec(i.desks).labels, TREE_LABELS_MAX).map(l => remoteLabel(l, home)) : undefined },
+      ),
       owners: { desk: byId(owners.desk, owner), pane: byId(owners.pane, owner) },
       channels: arr(i.channels, TREE_CHANNELS_MAX).map(c => remoteChannel(c, home)),
       channelMarks: byId(i.channelMarks, x => remoteMarks(x, s.channels === true)),
@@ -1125,7 +1139,14 @@ export interface DirectEventBody {
   pos?: number
 }
 /** The card on the screen (extensions/for-agents/conductor-api.ts Detected). */
-export interface DirectCardBody { state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'; card?: { title: string; text: string; options: { id: string; label: string }[] } }
+export interface DirectCardBody {
+  state: 'busy' | 'idle' | 'unknown' | 'permission' | 'question' | 'dialog'
+  /** The question's name: what `direct.answer` gives back. */
+  id?: string
+  /** `said`: the same question in the person's language. The rows of a question answered with keys do not go (the app only). */
+  card?: { title: string; text: string; options: DirectOptionBody[]; said?: { title: string; text?: string; options: DirectOptionBody[] } }
+}
+export interface DirectOptionBody { id: string; label: string }
 export interface DirectAnswerSource { answer: unknown; home?: string }
 
 /** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
@@ -1169,8 +1190,11 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
   const state = oneOf(d.state, CARD_STATES) ?? 'unknown'
   if (state !== 'permission' && state !== 'question' && state !== 'dialog') return { state: state === 'busy' || state === 'idle' ? state : 'unknown' }
   const c = rec(d.card)
-  const options = arr(c.options, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
-  return { state, card: { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options } }
+  const optionsOf = (v: unknown): DirectOptionBody[] => arr(v, 16).map(rec).filter((o) => typeof o.id === 'string' && OPTION_ID_RE.test(o.id)).map((o) => ({ id: o.id as string, label: label(o.label, 200, home) }))
+  const s = c.said === undefined ? undefined : rec(c.said)
+  const said = s && { title: label(s.title, 200, home), ...(s.text !== undefined ? { text: convText(s.text, DIRECT_DETAIL_MAX, home).text } : {}), options: optionsOf(s.options) }
+  const card = { title: label(c.title, 200, home), text: convText(c.text, DIRECT_DETAIL_MAX, home).text, options: optionsOf(c.options), ...(said ? { said } : {}) }
+  return { state, ...(typeof d.id === 'string' && DIRECT_ASK_RE.test(d.id) ? { id: d.id } : {}), card }
 }
 
 const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>
@@ -1446,7 +1470,7 @@ export interface EffortSummaryBody {
   id: string; title: string; status: (typeof EFFORT_STATUS_NAMES)[number]; owner?: string; ownerName?: string; desk?: string; deskName?: string
   labels: string[]; now?: string; next?: string; link?: string; channel?: string; openDecisions: number
   question?: { id: string; text: string; askedByName?: string }; attachments: number
-  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string
+  checklist?: { agent: { done: number; total: number }; user: { done: number; total: number } }; updated?: string; closedAt?: string
 }
 
 const checkCount = (v: unknown): EffortSummaryBody['checklist'] | undefined => {
@@ -1466,7 +1490,7 @@ function effortSummary(v: unknown, home: string | undefined): EffortSummaryBody 
     owner: itemId(e.owner), ownerName: tline(e.ownerName, NAME_MAX, home), desk: itemId(e.desk), deskName: tline(e.deskName, NAME_MAX, home),
     now: tline(e.now, ITEM_TITLE_MAX, home), next: tline(e.next, ITEM_TITLE_MAX, home), link: tline(e.link, ITEM_TITLE_MAX, home), channel: itemId(e.channel),
     question: qid ? optx({ id: qid, text: label(q.text, ITEM_TITLE_MAX, home) }, { askedByName: tline(q.askedByName, NAME_MAX, home) }) : undefined,
-    checklist: checkCount(e.checklist), updated: when(e.updated),
+    checklist: checkCount(e.checklist), updated: when(e.updated), closedAt: when(e.closedAt),
   })
 }
 
@@ -1529,7 +1553,7 @@ function effortRead(s: ItemsAnswerSource): Record<string, unknown> {
 }
 /** The effort's own fields a summary reads (never `code`, `extra`, or the rest of the record). */
 const pickEffort = (e: Record<string, unknown>): Record<string, unknown> =>
-  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated })
+  ({ id: e.id, title: e.title, status: e.status, owner: e.owner, ownerName: e.ownerName, desk: e.desk, deskName: e.deskName, labels: e.labels, now: e.now, next: e.next, link: e.link, channel: e.channel, updated: e.updated, closedAt: e.closedAt })
 
 const effortActivity = (s: ItemsAnswerSource): { entries: EffortActivityBody[] } => ({ entries: effortEntries(s.answer, s.home) })
 /** `efforts.answer`: the decision as it is now. */
@@ -1880,6 +1904,7 @@ export const RESULTS = {
   'panes.suspend': appActed,
   'panes.move': appActed,
   'panes.close': appActed,
+  'panes.label': appActed,
   'closed.reopen': appActed,
   'closed.forget': appActed,
   'owners.give': appActed,

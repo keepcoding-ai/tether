@@ -1,4 +1,6 @@
-// Ratchet: the numbered sections of extensions/skills/library/tether-dev/references/core.md describe the core only and never name an extension.
+// Ratchet: the numbered sections of the core's inventory describe the core only and never name an extension. It is in two files with
+// the same sections: extensions/skills/library/tether-dev/references/core.md (what each piece is and its API, shipped with the app)
+// and .claude/skills/tether-core/references/mapa-do-nucleo.md (where each piece lives, for whoever has the source).
 // The "Fora do núcleo" section is free. Extension ids are the folder names under extensions/.
 // A line is a violation when it (1) has an `extensions/<id>` path with a real id, (2) has a backticked token equal to an id,
 // or (3) has a loose word equal to a "distinctive" id (every id not in ORDINARY_WORDS, so a new extension is distinctive by default).
@@ -9,7 +11,10 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
-const CORE_DOC = join(ROOT, 'extensions', 'skills', 'library', 'tether-dev', 'references', 'core.md')
+const DOCS = {
+  'core.md': join(ROOT, 'extensions', 'skills', 'library', 'tether-dev', 'references', 'core.md'),
+  'mapa-do-nucleo.md': join(ROOT, '.claude', 'skills', 'tether-core', 'references', 'mapa-do-nucleo.md'),
+}
 const FREE_HEADING = /^## Fora do núcleo\b/
 const NUMBERED_HEADING = /^## \d+\./
 
@@ -58,6 +63,11 @@ function numberedLines(text: string): { n: number; line: string }[] {
   return out
 }
 
+test('the map has the sections of core.md, with the same numbers and titles', () => {
+  const headings = (path: string): string[] => readFileSync(path, 'utf8').split(/\r?\n/).filter(l => NUMBERED_HEADING.test(l))
+  assert.deepEqual(headings(DOCS['mapa-do-nucleo.md']), headings(DOCS['core.md']))
+})
+
 test('the detector catches extension mentions', () => {
   const ids = ['hermes', 'opencode', 'codewhale', 'claude', 'browser']
   assert.ok(violation('veja `extensions/hermes/daemon.ts`', ids))
@@ -74,8 +84,8 @@ test('the detector accepts core wording', () => {
   assert.ok(violation('escopo `hermes`', ids))
 })
 
-test('extensions/skills/library/tether-dev/references/core.md numbered sections name no extension', () => {
-  const text = readFileSync(CORE_DOC, 'utf8')
+for (const [name, path] of Object.entries(DOCS)) test(`${name}: the numbered sections name no extension`, () => {
+  const text = readFileSync(path, 'utf8')
   const lines = numberedLines(text)
   const headings = lines.filter((l) => NUMBERED_HEADING.test(l.line))
   assert.ok(headings.length >= 20, `expected >= 20 numbered sections, read ${headings.length}`)
@@ -83,7 +93,7 @@ test('extensions/skills/library/tether-dev/references/core.md numbered sections 
   const ids = extensionIds(ROOT)
   const found = lines.flatMap(({ n, line }) => {
     const why = violation(line, ids)
-    return why ? [`core.md:${n} (${why}): ${line.trim()}`] : []
+    return why ? [`${name}:${n} (${why}): ${line.trim()}`] : []
   })
   assert.deepEqual(found, [], `the core names extensions:\n${found.join('\n')}`)
 })

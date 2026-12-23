@@ -19,6 +19,9 @@ import { loanStep, type LoanState } from './pane-loan-rules.ts'
 
 type UpdateEvent = Parameters<NonNullable<IContentRenderer['update']>>[0]
 
+/** A content with a header of its own puts the pane's request under it (the terminal's status bar); without it, the shell docks it on top. */
+export interface DocksRequest { dockRequest(request: HTMLElement): void }
+
 /** A type's own lending (plan `custom`): it moves a part of itself and puts `notice` in its place; `lost` if it is disposed meanwhile. */
 export interface PaneLendHooks {
   lend(notice: HTMLElement, lost: () => void): HTMLElement
@@ -99,6 +102,10 @@ export class PaneShell implements IContentRenderer {
   private told: boolean | undefined
   /** Who hears the pane go away without holding its content (a `fresh` copy shown elsewhere). */
   private readonly goneL = new Set<() => void>()
+  /** The pane's request docked over the content (pane-requests.ts), unless the content docked it itself. */
+  private docked: HTMLElement | undefined
+  /** Runs when the pane is born, lent, given back or disposed. */
+  onChange: (() => void) | undefined
 
   constructor(content: IContentRenderer) {
     this.content = content
@@ -115,7 +122,21 @@ export class PaneShell implements IContentRenderer {
     this.paneId = params.api.id
     this.element.dataset.pane = this.paneId
     this.content.init(params)
+    this.onChange?.()
   }
+
+  /** Puts the pane's request between its header and its content, in the flow: the content gives it the room. `undefined` takes it out. */
+  dock(request: HTMLElement | undefined): void {
+    this.docked?.remove()
+    this.docked = undefined
+    const own = this.content as Partial<DocksRequest>
+    if (request && own.dockRequest) own.dockRequest(request)
+    else if (request) { this.docked = request; this.element.prepend(request) }
+    this.element.classList.toggle('docked', this.docked !== undefined)
+  }
+
+  /** What stands in the content's place, under the docked request. */
+  private place(part: HTMLElement): void { this.element.replaceChildren(...(this.docked ? [this.docked] : []), part) }
 
   update(event: UpdateEvent): void { this.content.update?.(event) }
   focus(): void { this.content.focus?.() }
@@ -149,12 +170,13 @@ export class PaneShell implements IContentRenderer {
       part = req.hooks.lend(req.notice, () => this.lost())
     } else {
       part = this.content.element
-      this.element.replaceChildren(req.notice)
+      this.place(req.notice)
     }
     this.state = step.state
     const loan: Loan = { host: req.host, part, notice: req.notice, lost: req.lost, hooks: req.hooks, observer: undefined }
     this.loan = loan
     req.host.append(part)
+    this.onChange?.()
     if (!req.hooks) {
       try {
         this.tell(true)
@@ -186,6 +208,7 @@ export class PaneShell implements IContentRenderer {
     const loan = this.loan
     this.loan = undefined
     loan?.observer?.disconnect()
+    this.onChange?.()
     const gone = [...this.goneL]
     this.goneL.clear()
     for (const g of gone) letGoStep('pane-shell: a listener of the pane going', g)
@@ -208,6 +231,7 @@ export class PaneShell implements IContentRenderer {
     this.state = step.state
     this.loan = undefined
     loan.observer?.disconnect()
+    this.onChange?.()
     const { hooks, part, notice, host } = loan
     if (hooks) {
       const taken = letGoStep('pane-shell: taking the part back', () => { hooks.takeBack() })
@@ -215,7 +239,7 @@ export class PaneShell implements IContentRenderer {
       if (!taken && part.parentNode === host && notice.parentNode) notice.replaceWith(part)
       return
     }
-    this.element.replaceChildren(this.content.element)
+    this.place(this.content.element)
     const { size } = this
     if (size) letGoStep('pane-shell: sizing the content', () => { this.content.layout?.(size.width, size.height) })
     letGoStep('pane-shell: telling the content', () => { this.tell(this.shown ?? false) })
@@ -230,6 +254,7 @@ export class PaneShell implements IContentRenderer {
     this.loan = undefined
     loan.observer?.disconnect()
     loan.part.remove()
+    this.onChange?.()
     loan.lost()
   }
 

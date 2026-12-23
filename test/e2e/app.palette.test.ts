@@ -125,7 +125,7 @@ test('app palette: Ctrl+Shift+P / Ctrl+P, word filter (no letters apart), Enter 
     assert.equal(st.input, '>')
     const all = await page.evaluate(() => window.__tether.commands())
     const available = all.filter(c => c.available).map(c => c.id)
-    assert.deepEqual([...st.shown].sort(), [...available].sort(), 'every available command (no recents yet)')
+    assert.deepEqual([...st.shown].sort(), [...available].filter(id => id !== 'theme.pick' && id !== 'terminal.theme').sort(), 'every available command but the ones a setting row covers (no recents yet)')
     const titles = all.filter(c => st.shown.includes(c.id)).sort((a, b) => st.shown.indexOf(a.id) - st.shown.indexOf(b.id)).map(c => c.title)
     assert.deepEqual(titles, [...titles].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })), 'by title')
     assert.ok(available.includes('pane.close') && available.includes('desk.new') && !available.includes('desk.close'), `availability with one pane and one desk: ${available.join(' ')}`)
@@ -160,7 +160,7 @@ test('app palette: Ctrl+Shift+P / Ctrl+P, word filter (no letters apart), Enter 
     await paletteOpen(page, false)
     assert.ok(await focusInTerminal(page), 'focus back in the terminal after Esc')
 
-    // 4. Ctrl+P: quick-open mode (empty field, the hint); ">" switches to commands; "tema escuro" + Enter.
+    // 4. Ctrl+P: quick-open mode (empty field, the hint); ">" switches to commands; "tema" finds the setting, its box takes "Escuro".
     await page.keyboard.press('Control+P')
     await paletteOpen(page, true)
     st = await paletteState(page)
@@ -168,10 +168,10 @@ test('app palette: Ctrl+Shift+P / Ctrl+P, word filter (no letters apart), Enter 
     assert.equal(st.input, '')
     assert.deepEqual(st.shown, [])
     assert.match(await page.locator('#palette .pal-empty').innerText(), /Digite > para procurar um comando/)
-    await page.keyboard.type('>tema escuro')
-    await page.waitForFunction(() => window.__tether.palette().shown[0] === 'theme.dark')
-    await page.keyboard.press('Enter')
+    await page.keyboard.type('>tema')
+    await page.click('#palette-list .pal-item[data-setting="theme"]')
     await paletteOpen(page, false)
+    await page.click('.picker .pk-item:has(.pk-label:text-is("Escuro"))')
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
     // The palette chord while open switches the mode instead of stacking.
     await page.keyboard.press('Control+P')
@@ -225,7 +225,7 @@ test('app palette: Ctrl+Shift+P / Ctrl+P, word filter (no letters apart), Enter 
     // 7. Run by id (the CLI's path): a known id runs, an unknown one is refused, an unavailable one too.
     assert.equal(await page.evaluate(() => window.__tether.runCommand('desk.go.9')), 'unavailable')
     assert.equal(await page.evaluate(() => window.__tether.runCommand('nao.existe')), 'unknown')
-    assert.equal(await page.evaluate(() => window.__tether.runCommand('theme.light')), 'ran')
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
 
     // 8. Light screenshot, with a query typed.

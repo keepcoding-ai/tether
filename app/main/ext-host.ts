@@ -15,6 +15,7 @@
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
 import { summaryOf, type ExtensionEntry, type ExtensionManifest } from '../../extensions/types.ts'
+import { captureThrown } from '../shared/fault-sink.ts'
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, wokenWith, type ExtensionChoices } from '../shared/ext-state.ts'
@@ -176,7 +177,7 @@ export class MainExtensionHost {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: plainName(e.manifest.displayName, e.manifest.id), properties: settings }))
     }
-    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned)
+    this.result = activateExtensions(this.list, id => this.apiFor(id), this.store, states, this.owned, (id, err) => captureThrown('load', `ext:${id}`, err))
     for (const [id, subs] of this.subscriptions) {
       const own = this.owned.get(id)
       if (own) own.add(subs); else subs.dispose()

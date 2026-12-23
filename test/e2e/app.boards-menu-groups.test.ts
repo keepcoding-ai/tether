@@ -57,7 +57,7 @@ test('boards menus in groups: the ⋯, the right click and the row read in block
     const close = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.locator('#ctx-menu').waitFor({ state: 'hidden' }) }
 
     for (const theme of ['dark', 'light'] as const) {
-      await page.evaluate((t) => window.__tether.runCommand(`theme.${t}`), theme)
+      await page.evaluate((t) => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme(t), theme)
       await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
 
       // ---- 1. the board's ⋯ and the tab's right click: one reading ----

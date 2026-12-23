@@ -64,6 +64,9 @@ export function statusLineArgs(spec: Pick<ClaudeLikeSpec, 'configDir' | 'project
   return [env, isAbsolute(dir) ? `"${dir.replace(/\\/g, '/')}"` : dir, spec.projectDirName]
 }
 
+/** The tools whose dialog the chat may answer (claude-hook.mjs `Ask`). */
+const ASKING_TOOLS = 'AskUserQuestion|ExitPlanMode'
+
 /**
  * Settings injected with `--settings`: every hook runs the reporter. Forward slashes: the hook runs under Git Bash on Windows.
  * The hook stays on the plain `node` (not on <home>/bin/tetherd.exe like the daemon): it lives ~150 ms per session
@@ -77,15 +80,20 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
   const hook = (event: 'SessionStart' | 'SessionEnd' | 'Stop' | 'Notification' | 'UserPromptSubmit' | 'SubagentStart' | 'SubagentStop') => [
     { hooks: [{ type: 'command', command: `node "${script}" ${event}` }] },
   ]
-  // PostToolUse fires per tool call: a shell guard keeps Node from spawning unless a polite-pause request or a notice is pending for this slot.
+  // PostToolUse fires per tool call: a shell guard keeps Node from spawning unless a polite-pause request, a notice or a wait of
+  // the chat (a plan or questions, claude-hook.mjs) is pending for this slot.
   const postToolUse = [
     {
       matcher: '*',
-      hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl"; } && node "${script}" PostToolUse || true` }],
+      hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl" || { set -- "$TETHER_HOME/slots/$TETHER_SLOT_ID".ask.*.json; test -e "$1"; }; } && node "${script}" PostToolUse || true` }],
     },
     // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep).
     { matcher: 'TaskStop', hooks: [{ type: 'command', command: `node "${script}" SubagentKill` }] },
+    // A question or a plan answered in the terminal ends the hook that waited for its answer (claude-hook.mjs askStep).
+    { matcher: ASKING_TOOLS, hooks: [{ type: 'command', command: `node "${script}" AskDone` }] },
   ]
+  // The dialogs of AskUserQuestion and ExitPlanMode: the hook waits beside them for an answer from the chat (12 h; the dialog stays usable).
+  const permissionRequest: object[] = [{ matcher: ASKING_TOOLS, hooks: [{ type: 'command', command: `node "${script}" Ask`, timeout: 43200 }] }]
   // Stop / Notification feed the attention badge (turn finished / waiting for the user); UserPromptSubmit marks the turn start.
   const settings: Record<string, unknown> = {
     hooks: {
@@ -95,13 +103,14 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
       Notification: hook('Notification'),
       UserPromptSubmit: hook('UserPromptSubmit'),
       PostToolUse: postToolUse,
+      PermissionRequest: permissionRequest,
       // A subagent's life (background ones keep the agent "working" after its Stop; see claude-hook.mjs backgroundStep).
       SubagentStart: hook('SubagentStart'),
       SubagentStop: hook('SubagentStop'),
     },
   }
   // Setting `agents.claude.denyPermissionPrompts` (default on): in bypass mode, tether answers every permission card with a refusal, so no pane waits on a person.
-  if (denyPermissionPrompts) (settings.hooks as Record<string, unknown>).PermissionRequest = [{ matcher: '*', hooks: [{ type: 'command', command: `node "${script}" PermissionRequest` }] }]
+  if (denyPermissionPrompts) permissionRequest.push({ matcher: '*', hooks: [{ type: 'command', command: `node "${script}" PermissionRequest` }] })
   // Model (loud when it is Fable), effort and cwd. Left out (null) only by callers that want hooks alone.
   if (statusLinePath !== null) settings.statusLine = { type: 'command', command: [`node "${statusLinePath.replace(/\\/g, '/')}"`, ...statusArgs].join(' ') }
   return settings

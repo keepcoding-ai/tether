@@ -4,7 +4,7 @@ import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadLayoutFile, saveLayoutFile } from '../../app/main/layout-file.ts'
+import { loadLayoutFile, loadWaitingSlots, saveLayoutFile } from '../../app/main/layout-file.ts'
 import { Executor } from '../../src/exec/executor.ts'
 import { tempDirs } from './tmp.helpers.ts'
 
@@ -13,6 +13,18 @@ const ex = new Executor({ mode: 'inline' })
 after(async () => { await ex.close(); tmp.cleanup() })
 
 describe('layout file', () => {
+  test('waiting slots: none without a file or field, the ids when present, null when the file cannot be read', async () => {
+    const home = tmp.make()
+    assert.deepEqual(await loadWaitingSlots(ex, home), [])
+    const path = join(home, 'sync-state.json')
+    writeFileSync(path, JSON.stringify({ v: 1, base: {} }))
+    assert.deepEqual(await loadWaitingSlots(ex, home), [])
+    writeFileSync(path, JSON.stringify({ v: 1, base: {}, waiting: ['s2', 3] }))
+    assert.deepEqual(await loadWaitingSlots(ex, home), ['s2'])
+    writeFileSync(path, '{"waiting": [')
+    assert.equal(await loadWaitingSlots(ex, home), null)
+  })
+
   test('first save: no backup yet, the file is written whole', async () => {
     const path = join(tmp.make(), 'layout.json')
     await saveLayoutFile(ex, path, { panels: { a: 1 } })

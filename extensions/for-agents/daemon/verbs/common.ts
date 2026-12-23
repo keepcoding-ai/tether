@@ -137,7 +137,7 @@ export function relation(deps: VerbDeps, owner: OwnerId, paneId: string): { eff:
   return { eff, rel: relationOf(eff, owner) }
 }
 
-export function capOn(deps: VerbDeps, cap: CapabilityId, paneId: string): boolean {
+export function capOn(deps: Pick<VerbDeps, 'store'>, cap: CapabilityId, paneId: string): boolean {
   const inv = deps.store.inventoryOf(paneId)
   return capabilityOn(cap, inv.desk, inv.pane, deps.store.effectiveOf(paneId).via)
 }

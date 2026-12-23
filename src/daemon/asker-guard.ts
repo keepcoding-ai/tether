@@ -1,0 +1,112 @@
+// What a pipe connection that says in which pane it runs (the hello's `asker`, asker.ts) may ask of tetherd. An agent acts on
+// its own pane and on the panes it commands; what belongs to the person stays hers; a pane that does not prove itself acts on
+// none. A connection with no asker (the app, the portal, the person's terminal outside the tether) never gets here.
+//
+// Accepted limit: this separates the agents from each other. It is no fence against a hostile process of the same OS user,
+// which can clear its environment and connect as the person's terminal does. A shell of the person is hers again once she
+// types in it or starts it again, with whatever an agent left running there. A program left behind by a pane already
+// forgotten names a slot unknown here when it connects, as a pane of another tether does, and counts as the person's client.
+// An agent run in the person's own terminal by `open --here` was given no key: its slot is unproven, and it only reads.
+//
+// Naming this same home by another path in a recipe or an environment is deliberate forging, as clearing it is. Launch profiles are
+// free to agents: what a profile runs in a pane the person starts counts as hers.
+import type { SlotCreator } from '../core/event.ts'
+import type { ClientMessage } from './protocol.ts'
+
+/**
+ * An agent made the pane. An extension that names no agent acted by itself for the person who installed it (the portal does);
+ * the CLI without one had an agent that no longer exists.
+ */
+export const madeByAgent = (creator: SlotCreator | undefined): creator is SlotCreator => creator?.kind === 'agent' && (creator.slotId !== undefined || creator.ext === 'cli')
+
+/**
+ * free: reads, the handshake, and what has a check of its own (verb, ext-request) or signs its author (proc-*).
+ * proven: anyone who proves who it is; the new pane is signed with that identity.
+ * pane: acts on the pane `slotId`. pane-open-close: the same, and needs the `open-close` capability on a pane one commands.
+ * person: never an agent.
+ */
+export type AskerClass = 'free' | 'proven' | 'pane' | 'pane-open-close' | 'person'
+type Rule = AskerClass | ((msg: Record<string, unknown>) => AskerClass)
+
+/** Every message type of the pipe, classified. Total: a new type of protocol.ts does not compile until it has its line here. */
+export const ASKER_RULES: Readonly<Record<ClientMessage['t'], Rule>> = {
+  'auth': 'free', 'hello': 'free',
+  'list': 'free', 'sessions-summary': 'free', 'sessions-query': 'free', 'context': 'free', 'perf': 'free', 'agent-names': 'free',
+  'read-screen': 'free', 'detach': 'free', 'object-get': 'free', 'habits': 'free', 'place-for-agent': 'free', 'pause-get': 'free', 'ronda-get': 'free',
+  'create': 'proven', 'verb': 'free', 'verb-list': 'free', 'ext-request': 'free',
+  'profiles-list': 'free', 'profile-save': 'free', 'profile-delete': 'free', 'agents-reload': 'free',
+
+  'attach': 'pane', 'resize': 'pane', 'input': 'pane', 'typed': 'pane',
+  'rename-slot': 'pane', 'set-slot-identity': 'pane', 'seen': 'pane', 'unseen': 'pane', 'ronda-set': 'pane', 'ronda-off': 'pane',
+  'start': 'pane-open-close', 'stop': 'pane-open-close', 'forget': 'pane-open-close', 'restart': 'pane-open-close', 'set-want': 'pane-open-close',
+  'set-profile': (msg) => (msg.restart ? 'pane-open-close' : 'pane'),
+
+  'shutdown': 'person', 'debug-block': 'person', 'handoff': 'person',
+  'probe': 'person',
+  'pause-start': 'person', 'pause-remove': 'person', 'pause-cancel': 'person', 'pause-resume': 'person', 'pause-more-answer': 'person',
+  'desk-map': 'person', 'object-set': 'person', 'habit': 'person', 'habits-apply': 'person', 'agent-opened': 'person',
+  'decision-hold': 'person', 'decision-release': 'person',
+
+  'proc-list': 'free', 'proc-info': 'free', 'proc-start': 'free', 'proc-stop': 'free', 'proc-restart': 'free', 'proc-adopt': 'free',
+  'proc-note': 'free', 'proc-forget': 'free', 'proc-resources': 'free', 'proc-reserved': 'free', 'proc-restore': 'free', 'proc-empty': 'free',
+  'proc-wait': 'free', 'proc-unwait': 'free', 'proc-use': 'free', 'proc-release': 'free', 'proc-lease': 'free', 'proc-ports': 'free',
+  'proc-memory': 'free', 'proc-problems': 'free', 'proc-problem': 'free', 'proc-seen': 'free', 'proc-attach': 'free', 'proc-detach': 'free',
+  'proc-host': 'free',
+  // Forced, it stops the processes of everyone; without force the host refuses while anything runs.
+  'proc-host-stop': (msg) => (msg.force ? 'person' : 'free'),
+}
+
+/** The class of a message; undefined for a type the pipe does not know. */
+export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefined {
+  const t = msg.t
+  if (typeof t !== 'string' || !Object.hasOwn(ASKER_RULES, t)) return undefined
+  const rule = ASKER_RULES[t as ClientMessage['t']]
+  return typeof rule === 'function' ? rule(msg) : rule
+}
+
+/**
+ * Who the connection is right now: asked again at every message, since a key can be revoked and a pane given in between.
+ * `shell`: the shell pane the agent acts through (it created the shell, used it, or commands it with the hand). `why`: what an unproven one lacks, for its message.
+ */
+export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
+export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents' | 'agent-process'
+
+/** Whether an agent may act on a pane that is not its own: `ok`, or why not. */
+export type PaneAct = 'use' | 'open-close'
+export type PaneVerdict = 'ok' | 'not-commanded' | 'with-user' | 'off'
+
+export type AskerRefusal = 'unknown-type' | 'unproven' | UnprovenWhy | 'person-only' | Exclude<PaneVerdict, 'ok'>
+
+/** Why this identity may not send this message; undefined when it may. */
+export function askerRefusal(id: AskerIdentity, msg: Record<string, unknown>, actOn: (slotId: string, paneId: string, act: PaneAct) => PaneVerdict): AskerRefusal | undefined {
+  if (id.who === 'person') return undefined
+  const cls = askerClassOf(msg)
+  if (cls === undefined) return 'unknown-type'
+  if (cls === 'free') return undefined
+  if (id.who === 'unproven') return id.why ?? 'unproven'
+  if (cls === 'proven') return undefined
+  if (cls === 'person') return 'person-only'
+  const pane = msg.slotId
+  if (typeof pane !== 'string' || !pane) return 'not-commanded'
+  if (pane === id.slotId || pane === id.shell) return undefined
+  const verdict = actOn(id.slotId, pane, cls === 'pane-open-close' ? 'open-close' : 'use')
+  return verdict === 'ok' ? undefined : verdict
+}
+
+const MESSAGES: Record<AskerRefusal, string> = {
+  'unknown-type': 'este tetherd não conhece este pedido: nada foi feito. Se o tether foi atualizado, peça à pessoa que reinicie o tetherd',
+  'unproven': 'este painel não provou quem é (a chave dele falta ou não confere): nada foi feito. Peça à pessoa que reinicie esta guia e tente de novo',
+  'shell-ended': 'a sessão deste terminal acabou: nada foi feito. Abra um terminal novo e repita o comando',
+  'agent-gone': 'este terminal foi aberto ou usado por um agente que não existe mais: nada foi feito. Se você é a pessoa, use um terminal aberto por você',
+  'two-agents': 'este terminal passou por mais de um agente: não age por nenhum deles, e nada foi feito. Cada um use a própria guia; a pessoa, um terminal aberto por ela',
+  'agent-process': 'este comando vem de um processo de fundo que um agente registrou, iniciou ou reiniciou: ele não age por ninguém, e nada foi feito. O agente faz isto da própria guia; a pessoa, de um terminal dela',
+  'person-only': 'só a pessoa faz isto, porque mexe com o que é de todos: nada foi feito. Peça a ela',
+  'not-commanded': 'esta guia não é a sua nem uma que você comanda: nada foi feito. Peça à pessoa que dê a guia a você, ou fale com o agente dela',
+  'with-user': 'a guia está com a pessoa agora: nada foi feito. Espere ela devolver a guia a você',
+  'off': 'abrir e fechar guias está desligado para você nesta mesa: nada foi feito. Peça à pessoa que ligue',
+}
+
+/** The refusal in words. In a shell pane that acts as an agent the person may be the one reading: it says where to go. */
+export function askerRefusalMessage(why: AskerRefusal, id: AskerIdentity): string {
+  return MESSAGES[why] + (id.who === 'agent' && id.shell ? '. Este terminal age como um agente; se você é a pessoa, use um terminal aberto por você' : '')
+}

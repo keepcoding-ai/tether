@@ -27,13 +27,25 @@ export const realAsyncAtomicFs: AsyncAtomicFs = {
   sleep: (ms) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }),
 }
 
+/**
+ * Longer pauses, ~6 s more in all, for the files of the update (current.json, update/state.json, the health proof): Windows
+ * refuses the rename while anyone has the file open (an antivirus on a loaded machine, a reader in a busy thread pool), and
+ * a write given up there leaves no app open, a record never closed or a good version reverted.
+ */
+export const LONG_BUSY_PAUSES_MS: readonly number[] = [200, 400, 800, 1600, 3200]
+
+/** `writeAtomic`, tried again as a whole after each of the longer pauses. */
+export function writeAtomicPatient(tmp: string, path: string, text: string, fs: AsyncAtomicFs = realAsyncAtomicFs): Promise<void> {
+  return retryBusy(() => writeAtomic(tmp, path, text, fs), fs.sleep, LONG_BUSY_PAUSES_MS)
+}
+
 /** Runs `op`, tried again after each pause while it fails with a busy code; any other error and the last failure are thrown. */
-export async function retryBusy<T>(op: () => Promise<T>, sleep: (ms: number) => Promise<void> = realAsyncAtomicFs.sleep): Promise<T> {
+export async function retryBusy<T>(op: () => Promise<T>, sleep: (ms: number) => Promise<void> = realAsyncAtomicFs.sleep, pauses: readonly number[] = BUSY_PAUSES_MS): Promise<T> {
   for (let tried = 0; ; tried++) {
     try { return await op() } catch (e) {
       const code = errorCode(e)
-      if (tried >= BUSY_PAUSES_MS.length || code === undefined || !BUSY_CODES.has(code)) throw e
-      await sleep(BUSY_PAUSES_MS[tried]!)
+      if (tried >= pauses.length || code === undefined || !BUSY_CODES.has(code)) throw e
+      await sleep(pauses[tried]!)
     }
   }
 }

@@ -6,6 +6,7 @@ import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { RondaChannelAgent } from '../ronda-channel.ts'
 import type { ErrorCode, Event, Reply, ScreenRead, SlotKind, SlotState } from '../protocol.ts'
+import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import type { DeliveryClaim } from './types.ts'
 
 /** A refusal from door code; the server answers it with its own code (an unknown error is `bad-request`). */
@@ -132,6 +133,8 @@ export interface DoorSeams {
   connClosed(conn: number): void
   /** A slot's state went to the clients. */
   stateChanged(state: SlotState): void
+  /** Output reached the slot's screen (no data: who cares reads the screen). Absent: nobody can listen. */
+  output?(slotId: string): void
   /** Keystrokes reached the slot, with who typed them. */
   input(slotId: string, data: string, origin: InputOrigin, mark?: InputMark): void
   /** After the ronda's offer in `launch`: the door may add to the plan. A promise is awaited; a plain value is not. */
@@ -140,6 +143,10 @@ export interface DoorSeams {
   exited(slotId: string): void
   /** tetherd starts closing, before the slots stop: what the door owes its agents goes out (best effort, awaited). */
   closing?(): Promise<void>
+  /** The boot adopted these agents, alive since the previous tetherd: what the door gave them works again. Never rejects. */
+  adopted?(slotIds: readonly string[]): Promise<void>
+  /** An adopted agent was left without the MCP server `server` (`true`), or got it back (`false`). */
+  mcpLost?(slotId: string, server: string, lost: boolean): void
   /** The slot was forgotten (`forget`), before its files go; a promise is awaited before the reply. */
   forgotten(slotId: string): void | Promise<void>
   /** Resumes the slot when the app suspended its pane (door/suspend.ts); false when it is not suspended. */
@@ -151,7 +158,15 @@ export interface DoorSeams {
    */
   /** A pane was born in `deskId` (the desk it was asked into): its folder and profile are remembered as that desk's habit and the overall one. */
   noteHabit?(deskId: string, what: { folder?: string; profileId?: string }): void
-  deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean): { paneRequest: { deskId: string }; opened?: () => void } | undefined
+  deskRequest?(ref: string | undefined, asker?: { slotId: string; key?: string }, auto?: boolean, agent?: string): { paneRequest: { deskId: string }; opened?: () => void } | undefined
+  /** Resolves once the keys of the panes a previous tetherd launched, the owners and the desks were read, so `proves` and `commanderOf` answer for them. */
+  keysReady?(): Promise<void>
+  /** The key is the one of the slot's current run. Absent: nobody proves anything. */
+  proves?(slotId: string, key: string | undefined): boolean
+  /** Whether agent `slotId` may act on another pane, as the extension that gives panes to agents says. Absent, or no such extension: it may not. */
+  actOn?(slotId: string, paneId: string, act: PaneAct): PaneVerdict
+  /** The agent that commands the pane and has the hand on it now. */
+  commanderOf?(paneId: string): string | undefined
   /** A typist of an extension reserved the slot's window (DoorDelivery.claim), or it is settling after one: the ronda waits. */
   claimed?(slotId: string): boolean
   /** A claim of the core's own on the slot's window (DoorDelivery.claim): the daemon types first, the queue goes after the settle. */

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { extensions as daemonIndex } from '../../extensions/index.daemon.ts'
 import {
-  ENV_BROWSER_MCP_KEY, MCP_SERVER_NAME, createBrowserLaunchMiddleware, type BrowserBackendInput, type BrowserHttpHost, endpointFileOf, keyFileOf, keysDirOf, mcpConfigOf, mcpDirOf, mcpFileOf, newKey, releaseSlot, sweepStale,
+  BROWSER_ENV, ENV_BROWSER_MCP_KEY, MCP_SERVER_NAME, restoreBrowser, createBrowserLaunchMiddleware, type BrowserBackendInput, type BrowserHttpHost, endpointFileOf, keyFileOf, keysDirOf, mcpConfigOf, mcpDirOf, mcpFileOf, newKey, releaseSlot, sweepStale,
 } from '../../extensions/browser/agents.ts'
 import { KeyStore } from '../../extensions/browser/gate-keys.ts'
 import { validKeyShape } from '../../extensions/browser/gate-rules.ts'
@@ -251,6 +251,21 @@ describe('the key: born at launch, new at every launch, gone at exit', () => {
     } finally { t.done() }
   })
 
+  test('sweepStale spares the files of the agents adopted from the previous tetherd', async () => {
+    const t = setup()
+    try {
+      mkdirSync(join(t.home, 'slots'), { recursive: true })
+      for (const id of ['alive', 'dead']) {
+        writeFileSync(join(t.home, 'slots', id + '.json'), '{}')
+        await t.mw(base(), slotOf('claude', id))
+      }
+      await new Promise(r => setTimeout(r, 20)) // the files above are older than the sweep
+      assert.equal(await sweepStale(t.home, undefined, ['alive']), 2)
+      assert.deepEqual(readdirSync(keysDirOf(t.home)), ['alive.key'])
+      assert.deepEqual(readdirSync(mcpDirOf(t.home)), ['alive.json'])
+    } finally { t.done() }
+  })
+
   test('sweepStale clears the keys and MCP files a killed tetherd left for the slots of this home, and nothing else', async () => {
     const t = setup()
     try {
@@ -339,6 +354,28 @@ describe('the browser over HTTP (agents with mcp.http)', () => {
         assert.equal(h.grants.size, 0)
       } finally { t.done() }
     }
+  })
+
+  test('a swap of tetherd: what is kept of a launch is the evaluate flag and the variables the server reads, and the server is made again from them', async () => {
+    const h = fakeHost()
+    const t = setup({ http: h.http, evaluate: true })
+    try {
+      await t.mw({ ...base(), env: { PATH: 'p', API_TOKEN: 'segredo', ATRIUM_BROWSER_UPLOAD_DIRS: 'D:/envios' } }, slotOf('claude'))
+      const data = h.grants.get('abc123')!.spec.data!
+      assert.deepEqual(data, { evaluate: true, env: { ATRIUM_BROWSER_UPLOAD_DIRS: 'D:/envios' } })
+      const backend = (input: BrowserBackendInput) => { t.made.push(input); return { connect: async () => undefined, close: async () => undefined } }
+      void restoreBrowser(t, backend, 'abc123', { ...data, env: { ...(data.env as object), PATH: 'planted' } }).create()
+      assert.deepEqual(t.made[0], { endpointFile: endpointFileOf(t.home), keyFile: keyFileOf(t.home, 'abc123'), evaluate: true, env: { ATRIUM_BROWSER_UPLOAD_DIRS: 'D:/envios' } })
+      void restoreBrowser(t, backend, 'abc123', {}).create()
+      assert.equal(t.made[1]!.evaluate, false)
+    } finally { t.done() }
+  })
+
+  test('BROWSER_ENV is every variable the vendored server reads of the env it is given', () => {
+    const bundle = readFileSync(join(import.meta.dirname, '..', '..', 'extensions', 'browser', 'vendor', 'tether-browser', 'server.mjs'), 'utf8')
+    // Read from tetherd's own environment, never from the agent's: the local browser's GPU and its command line's --headless.
+    const own = ['ATRIUM_BROWSER_GPU', 'ATRIUM_BROWSER_HEADLESS']
+    assert.deepEqual([...new Set(bundle.match(/ATRIUM_BROWSER_[A-Z_]+/g))].sort(), [...BROWSER_ENV, ...own].sort())
   })
 
   test('a failed write revokes the grant and leaves the plan untouched', async () => {

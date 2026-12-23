@@ -5,7 +5,8 @@
 //   a. the renderer writes its arrangement now (`tether:flush-layout`, bounded: the cycle goes on without an answer);
 //   b. the renderer's `layout:save` calls are HELD while the child runs (only the last one is kept);
 //   c. the child runs (bounded; its process tree is killed by pid when it overruns);
-//   d. released: the child applied the arrangement -> the held save is dropped and the window reloads; else the held save is written;
+//   d. released: the child applied the arrangement -> the held save is dropped and the window reloads; else the held save is written,
+//      and the window reloads only when a slot whose pane was waiting for it was born (its terminal attaches on the reload);
 //   e. the result stays in memory (getSyncState) and one line goes to the app log (never a URL).
 // When: at open (the window waits at most OPEN_WAIT_MS), CHANGE_DEBOUNCE_MS after the last change, every PERIODIC_MS, on
 // `tether://sync/now`, and at exit (a detached child, only when something changed since the last good cycle). Nothing runs without
@@ -16,6 +17,7 @@
 import { spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withoutAsker } from '../../src/daemon/asker.ts'
 import type { Executor } from '../../src/exec/executor.ts'
 import { saveLayoutFile } from './layout-file.ts'
 
@@ -54,7 +56,7 @@ export interface SyncResult {
   ok: boolean
   error?: { code: string; message: string }
   /** The engine's report as the CLI printed it (src/core/sync/engine.ts SyncReport); null when there is none. */
-  report: { applied?: Partial<Record<string, boolean>> } & Record<string, unknown> | null
+  report: { applied?: Partial<Record<string, boolean>>; born?: string[] } & Record<string, unknown> | null
   /** What started the cycle (abertura, mudança, periódico, link). */
   reason: string
   ms: number
@@ -262,14 +264,19 @@ export class SyncRunner {
     } finally {
       // d. release: always, even when something above threw.
       const applied = result?.report?.applied ?? {}
+      const born = !applied.layout && (result?.report?.born?.length ?? 0) > 0
+      // Still holding: what the renderer has not saved yet joins the held save, so the reload below loses nothing.
+      if (born && !this.stopped) await this.bounded(this.deps.flushLayout().catch(() => undefined), FLUSH_WAIT_MS)
       const held = this.held
       this.held = undefined
       this.phase = 'idle'
       if (applied.layout) {
         if (held) this.deps.log('sync: o arranjo veio de outra máquina; a gravação feita durante a sincronização foi descartada')
         this.deps.reload()
-      } else if (held) {
-        try { await this.deps.writeLayout(held.layout) } catch (err) { this.deps.log(`sync: gravar o arranjo segurado falhou: ${err instanceof Error ? err.message : String(err)}`) }
+      } else {
+        let kept = true
+        if (held) try { await this.deps.writeLayout(held.layout) } catch (err) { kept = false; this.deps.log(`sync: gravar o arranjo segurado falhou: ${err instanceof Error ? err.message : String(err)}`) }
+        if (born && kept) this.deps.reload()
       }
       this.running = false
       const appliedKinds = new Set(Object.entries(applied).filter(([, v]) => v).map(([k]) => k))
@@ -501,7 +508,8 @@ export function rendererLayoutFlusher(
 
 /**
  * `node <bin/tether.mjs> ...args`, as tetherd is started (main.ts daemonSpawnOptions): the system Node ≥ 24 (Electron's cannot
- * load the .ts sources), the app's env without ELECTRON_* (TETHER_HOME / TETHER_USER_DIR go through as they are). The node is
+ * load the .ts sources), the app's env without ELECTRON_* (TETHER_HOME / TETHER_USER_DIR go through as they are) and without the
+ * pane or process it may have been opened from: the app is the person, and an agent's CLI is refused the sync. The node is
  * looked up once (the lookup stats PATH entries synchronously).
  */
 export function cliSpawner(o: { node: () => string | undefined; cli: string; cwd: string; env: NodeJS.ProcessEnv }): SyncRunnerDeps['spawnChild'] {
@@ -510,7 +518,7 @@ export function cliSpawner(o: { node: () => string | undefined; cli: string; cwd
     node ??= o.node()
     if (!node) throw new Error('não encontrei o node (≥ 24) para rodar o tether sync: ele precisa estar no PATH, ou em TETHER_NODE')
     const env: NodeJS.ProcessEnv = {}
-    for (const [k, v] of Object.entries(o.env)) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
+    for (const [k, v] of Object.entries(withoutAsker(o.env))) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
     return spawn(node, [o.cli, ...args], {
       cwd: o.cwd, env, windowsHide: true,
       ...(detached ? { detached: true, stdio: 'ignore' as const } : { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] as ['ignore' | 'pipe', 'pipe', 'pipe'] }),

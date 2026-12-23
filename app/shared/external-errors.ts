@@ -27,6 +27,8 @@ export function ownerOf(error: unknown, places: readonly CodePlace[]): string | 
 export interface ExternalErrorsOptions {
   places: readonly CodePlace[]
   log(msg: string): void
+  /** Every error taken, those after the fault too (the fault registry has its own limits). */
+  onError?(id: string, error: unknown, what: string): void
   /** The errors of `id` passed the limit: once per extension. */
   onFault?(id: string, error: string): void
   now?(): number
@@ -45,6 +47,7 @@ export function createExternalErrors(opts: ExternalErrorsOptions): ExternalError
     take(error, what) {
       const id = ownerOf(error, opts.places)
       if (id === undefined) return false
+      try { opts.onError?.(id, error, what) } catch { /* reporting never changes who handles the error */ }
       let s = seen.get(id)
       if (!s) { s = { recent: [] }; seen.set(id, s) }
       if (s.after !== undefined) {

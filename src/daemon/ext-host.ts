@@ -7,6 +7,7 @@
 // unsatisfiable extension is logged and skipped, never taking tetherd down. An extension from outside gets the same API, minus
 // what the CLI and Electron main also read by activating this list (agent engines, doctor checks, trace logs): its code does not run there.
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
@@ -97,6 +98,8 @@ export class DaemonExtensionHost implements IDisposable {
   private readonly slotListeners = new Set<SlotListener>()
   private readonly startListeners = new Set<() => void>()
   private started = false
+  /** The agents adopted by the boot (`emitStarted`). */
+  private adopted: readonly string[] = []
   readonly checks: Array<() => Promise<DaemonCheck>> = []
   readonly traceSources: TraceSource[] = []
   readonly activated: string[] = []
@@ -145,6 +148,7 @@ export class DaemonExtensionHost implements IDisposable {
         if (e.deactivate) { const deactivate = e.deactivate; own.add(toDisposable(() => deactivate())) }
       } catch (err) {
         own.dispose()
+        captureThrown('load', `ext:${id}`, err)
         fail(id, `falhou ao ativar: ${(err as Error).message}`)
         continue
       }
@@ -190,9 +194,10 @@ export class DaemonExtensionHost implements IDisposable {
   }
 
   /** tetherd owns its pipe and pid file (src/daemon/main.ts): the extensions' `onStarted` listeners run, once. Never called by the satellites. */
-  readonly emitStarted = (): void => {
+  readonly emitStarted = (adopted: readonly string[] = []): void => {
     if (this.started) return
     this.started = true
+    this.adopted = [...adopted]
     void this.names.load()
     for (const l of [...this.startListeners]) {
       try { l() } catch (e) { this.opts.log(`onStarted listener failed: ${(e as Error).message}`) }
@@ -259,6 +264,7 @@ export class DaemonExtensionHost implements IDisposable {
       io,
       log: (msg) => log(`[${id}] ${msg}`),
       context: this.opts.context ?? INERT_CONTEXT,
+      mcpSwap: { adopted: () => this.adopted, lost: (slotId, server, lost) => this.door.mcpLost(slotId, server, lost) },
       onSlot: (l) => {
         const timed: SlotListener = perf.wrap(`ext:${id}:slot`, l)
         this.slotListeners.add(timed)

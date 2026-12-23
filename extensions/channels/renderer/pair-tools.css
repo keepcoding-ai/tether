@@ -1,0 +1,36 @@
+/* What a tool of the other one did (pair-tools.ts): a line that opens into the change it made or what it answered. */
+.ch-tool { flex: none; min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); overflow: hidden; }
+.ch-tool > summary { display: flex; align-items: center; gap: 7px; min-height: 28px; box-sizing: border-box; padding: 3px 9px; font-size: 12px; color: var(--fg-dim); cursor: pointer; list-style: none; }
+.ch-tool > summary::-webkit-details-marker { display: none; }
+.ch-tool > summary:hover { background: var(--bg-hover); }
+.ch-tool > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+.ch-tool > summary svg.ph { flex: none; width: 14px; height: 14px; }
+.ch-tool > summary > .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.ch-tool > summary > .r { display: inline-flex; gap: 5px; margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+.ch-tool > summary > svg.ph:last-child { width: 11px; height: 11px; transition: transform var(--motion-fast) ease-out; }
+.ch-tool[open] > summary > svg.ph:last-child { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .ch-tool > summary > svg.ph:last-child { transition: none; } }
+.ch-add { color: var(--ok); }
+.ch-del { color: var(--err); }
+/* A change keeps its columns: a long row scrolls sideways, and a long change inside itself. */
+.ch-diff { margin: 0; padding: 4px 0; max-height: 340px; overflow: auto; border-top: 1px solid var(--border); font: 12px/1.55 var(--mono); color: var(--fg); }
+.ch-diff:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ch-diff > div { display: flex; box-sizing: border-box; width: max-content; min-width: 100%; min-height: 1.55em; padding: 0 10px; white-space: pre; }
+.ch-diff b { flex: none; width: 18px; font-weight: 400; user-select: none; }
+.ch-diff > .a { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.ch-diff > .a b { color: var(--ok); }
+.ch-diff > .m { background: color-mix(in srgb, var(--err) 15%, transparent); }
+.ch-diff > .m b { color: var(--err); }
+.ch-diff > .n { padding-left: 28px; color: var(--fg-dim); font-family: var(--ui); }
+.ch-tool-out { margin: 0; padding: 6px 10px; max-height: 340px; overflow: auto; border-top: 1px solid var(--border); font: 12px/1.45 var(--mono); color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* In the card that asks for it. */
+.ch-pcard-diff > .ch-diff { max-height: none; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+
+/* What the owner of the conversation draws around it (pair.ts PairPlaces). */
+.ch-pair-actions { display: inline-flex; align-items: center; gap: 2px; }
+.ch-pair-facts { display: flex; align-items: center; margin-left: auto; min-width: 0; }
+/* The "/" list of the other one's own commands: as wide as the box, each with what it does. */
+.ch-mention-list.commands { left: 14px !important; right: 14px; max-width: none; max-height: 238px; }
+.ch-mention-list.commands .ch-mention-opt { justify-content: flex-start; }
+.ch-mention-list.commands .ch-mention-name { flex: none; min-width: 116px; font-weight: 600; }
+.ch-mention-list.commands .ch-mention-mark { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }

@@ -13,7 +13,9 @@ import type { ExtSettingChange } from '../shared/api.ts'
 import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
+import type { UpdateView } from '../shared/update-notice.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
+import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -26,6 +28,9 @@ function on<T>(channel: string, listener: (value: T) => void): () => void {
 ipcRenderer.on('perf:ping', (_e, seq: number) => ipcRenderer.send('perf:pong', seq))
 
 const api: TetherApi = {
+  reportFault: fault => ipcRenderer.send('faults:record', fault),
+  listFaults: () => ipcRenderer.invoke('faults:list'),
+  handFault: (sig, target, seen) => ipcRenderer.invoke('tether:request', { t: 'ext-request', ext: 'core', name: FAULT_HAND_REQUEST, args: { sig, target, seen } }).then(faultHandResult),
   request: body => ipcRenderer.invoke('tether:request', body),
   notice: (notice: Notice) => ipcRenderer.send('tether:notice', notice),
   onEvent: listener => on<DaemonEvent>('tether:event', listener),
@@ -34,6 +39,7 @@ const api: TetherApi = {
   panelVisible: (slotId, visible) => ipcRenderer.send('panel:visible', slotId, visible),
   reconnect: () => ipcRenderer.send('tether:reconnect'),
   loadLayout: () => ipcRenderer.invoke('layout:load'),
+  waitingSlots: () => ipcRenderer.invoke('layout:waiting-slots'),
   saveLayout: layout => ipcRenderer.invoke('layout:save', layout),
   onFlushLayout: listener => on<number>('tether:flush-layout', id => { void Promise.resolve().then(listener).catch(() => {}).finally(() => ipcRenderer.send('tether:layout-flushed', id)) }),
   backupLayout: (version?: 1 | 2 | 3) => ipcRenderer.invoke('layout:backup', version ?? 1),
@@ -127,6 +133,7 @@ const api: TetherApi = {
   settingsOpen: () => ipcRenderer.invoke('settings:open'),
   attentionGet: () => ipcRenderer.invoke('attention:get'),
   perfGet: since => ipcRenderer.invoke('perf:get', since),
+  perfHistory: hours => ipcRenderer.invoke('perf:history', hours),
   perfReport: report => ipcRenderer.send('perf:renderer', report),
   attentionSeen: (slotId?: string) => ipcRenderer.send('attention:seen', slotId),
   attentionMute: choice => ipcRenderer.send('attention:mute', choice),
@@ -136,6 +143,15 @@ const api: TetherApi = {
   toastReport: line => ipcRenderer.send('toast:result', line),
   setActiveDesk: desk => ipcRenderer.send('desk:active', desk),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
+  updateGet: () => ipcRenderer.invoke('update:get'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateClaim: key => ipcRenderer.invoke('update:claim', key),
+  onUpdate: listener => on<UpdateView>('tether:update', listener),
+  updateApply: (mode, rollback) => ipcRenderer.invoke(rollback ? 'update:rollback' : 'update:apply', mode),
+  updateCancel: () => ipcRenderer.invoke('update:cancel'),
+  updateClose: key => ipcRenderer.invoke('update:close', key),
+  updateAskPending: () => ipcRenderer.invoke('update:ask-pending'),
+  onUpdateAsk: listener => on<'apply' | 'rollback'>('tether:update-ask', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),
   onSettingsWriteFailed: listener => on<string>('tether:settings-write-failed', listener),

@@ -19,6 +19,7 @@ import { conductorRegistry, type ConductorTarget, type Detected } from '../condu
 import { OBJECT_KEYS } from '../rules.ts'
 import { createScreenReaders, type ScreenReaders } from '../screen/index.ts'
 import { buildContext } from './context.ts'
+import { contentOf } from './direct-screen.ts'
 import type { WriteGate } from './guard.ts'
 import type { OwnershipStore } from './ownership.ts'
 import type { Reconciler } from './reconcile.ts'
@@ -168,7 +169,8 @@ export class ScreenWatch {
       if (this.cards.has(paneId)) this.forgetCard(paneId)
       return
     }
-    const fingerprint = `${seen.card.title}\n${seen.card.text}`
+    // Moving through the same request (its cursor, the rows of a picker) is not another one to tell about.
+    const fingerprint = seen.card.view ? `${seen.state}\n${seen.card.title}` : contentOf(seen)!
     if (this.cards.get(paneId) === fingerprint) return
     this.cards.set(paneId, fingerprint)
     this.wiring.reconciler.setCard(paneId, true)

@@ -390,7 +390,7 @@ describe('remote web client, skeleton end to end (RR1.5)', () => {
     assert.equal((r.device as { state: string }).state, 'revoked')
     await view('pair', 5_000)
     const fell = Date.now() - t0
-    assert.match((await page.textContent('.notice--err'))!, /desconectado na máquina/)
+    assert.match((await page.textContent('.notice--err'))!, /desconectado no computador/)
     assert.ok(fell < 3_000, `the page fell in ${fell} ms`)
     await shot('revogado-390')
     const left = await page.evaluate(async () => {

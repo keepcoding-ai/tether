@@ -4,7 +4,7 @@
 // renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
 // keeps every slot running whatever the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -12,9 +12,11 @@ import { Executor } from '../../src/exec/executor.ts'
 import type { OpTable } from '../../src/exec/table.ts'
 import { setMainExecutor } from './main-executor.ts'
 import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
-import { loadLayoutFile } from './layout-file.ts'
+import { surviveKoffiExit } from '../../src/exec/koffi-exit.ts'
+import { loadLayoutFile, loadWaitingSlots } from './layout-file.ts'
 import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
+import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
@@ -48,6 +50,7 @@ import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
 import { startPriorityKeeper } from './priority.ts'
 import { startAppMemLog } from './mem-log.ts'
+import { registerPerfHistory } from './perf-history.ts'
 import { normalizeUi, type UiSettings } from '../shared/ui-settings.ts'
 import { isValidSetting, readExtensionsSettings, settingPath, valueAt, writeExtensionsSettings } from '../shared/vscode-configuration-registry.ts'
 import { EXTENSION_STATE_KEY } from '../shared/ext-migrations.ts'
@@ -69,6 +72,16 @@ import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
 import { SurfaceBridge } from './surface-bridge.ts'
 import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
+import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChannelUrl } from '../shared/update-settings.ts'
+import { UpdateChecker } from '../../src/update/checker.ts'
+import { updatePublicKeys } from '../../src/update/manifest.ts'
+import { UpdateNotifier } from './update-notice.ts'
+import { HealthProof, installedVersion, type HealthChecks } from '../../src/update/health.ts'
+import { readCurrent } from '../../src/update/layout.ts'
+import { wireUpdateApply } from './update-apply.ts'
+import { commandInside, lastingCommand, routeShortcuts, startCommand } from './launcher-links.ts'
+import { OWN_SHORTCUT_NAME } from '../shared/shortcut-heal.ts'
+import { HostClient } from '../../src/procd/client.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
@@ -91,7 +104,7 @@ import { isProbeResultNotice, probeEnabled } from '../shared/probe-app.ts'
 
 // Key->echo probe (TETHER_PROBE=1): off by default; every use below sits behind this flag.
 const probe = probeEnabled(process.env)
-import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
+import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv, updateAskOf, type UpdateAsk } from '../shared/tether-url.ts'
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { NO_DAEMON } from '../shared/api.ts'
@@ -147,11 +160,13 @@ setMainExecutor(mainExec)
 // The adapters and spawnDetachedNode (tetherd, procd, ptyd) run their ops through agentExecutor(): without this they fall back to an
 // inline executor with no tableUrl, which cannot load its table in this CJS bundle and never answers (the app hung on "reiniciando o tetherd…").
 setAgentExecutor(mainExec)
+surviveKoffiExit() // the executor's worker loads koffi to read the tetherd's key
 const appLog = createAppLog(join(home, 'tether-app.log'), mainExec, {
   // The fatal-exit writer only: loaded when needed, synchronously (the table bundle is CJS).
   emergency: (path, text) => (require(join(__dirname, 'exec-table.cjs')) as { table: OpTable }).table.appendText(path, text),
 })
 installStdioGuard(appLog)
+const faults = installMainFaults(home)
 process.on('exit', () => appLog.emergencySync())
 appLog(`executor: ${mainExec.mode}`)
 appLog(`start: ppid ${process.ppid}, exec ${process.execPath}, cwd ${process.cwd()}, args ${JSON.stringify(process.argv.slice(1))}${replacedPid ? `, replaces pid ${replacedPid} (Reiniciar o app)` : ''}`)
@@ -171,6 +186,81 @@ let connecting: Promise<void> | undefined
 let win: BrowserWindow | undefined
 /** `tether sync` from the app (app/main/sync-runner.ts): the CLI runs the engine as a child; main times it and guards the arrangement. */
 const syncRunner = wireSyncRunner({ home, cli: join(__dirname, '..', '..', 'bin', 'tether.mjs'), node: findNode, exec: mainExec, layoutPath, ipc: ipcMain, window: () => win, log: appLog })
+/** Tells when the signed channel has a newer version (src/update/checker.ts); applying one is wireUpdateApply's, on request. */
+const updateChannel = (): string => normalizeUpdateChannel(valueAt(settingsStore.value, UPDATE_CHANNEL_KEY))
+const updateChecker = new UpdateChecker({
+  home,
+  current: app.getVersion(),
+  channel: updateChannel,
+  url: () => updateChannelUrl(valueAt(settingsStore.value, UPDATE_URL_KEY), updateChannel()),
+  bad: async () => {
+    const at = await installedVersion(process.execPath)
+    return at ? (await readCurrent(at.root))?.bad ?? [] : []
+  },
+  publicKeys: updatePublicKeys(),
+  fromSource: runsFromSource(__dirname),
+  fetch: (url, init) => net.fetch(url, init), // Chromium's stack: the system's proxy and certificates
+  log: msg => appLog(msg),
+})
+const updateNotifier = new UpdateNotifier({
+  home,
+  current: app.getVersion(),
+  send: view => win?.webContents.send('tether:update', view),
+  addToBell: (id, label) => { attentionHistory.addUpdate(id, label, Date.now()); sendAttention() },
+  windowInFront: () => windowInFront(),
+  quiet: () => isMuted(mutedUntil, Date.now()) || normalizeOsNotify(settings().notifications?.os) === 'off',
+  osNotify: (title, body) => displayToast('update', title, body, () => { void openWindow() }),
+  log: msg => appLog(msg),
+  install: () => installedVersion(process.execPath),
+})
+updateChecker.onResult(state => { void updateNotifier.publish(state) })
+/** Another channel or address: check it at once. A check already in flight may be of the old one, so it is followed by another. */
+function recheckUpdates(): void {
+  void updateChecker.checkNow().then(state => {
+    if (state && (state.channel !== updateChannel() || state.url !== updateChannelUrl(valueAt(settingsStore.value, UPDATE_URL_KEY), updateChannel()))) void updateChecker.checkNow()
+  })
+}
+ipcMain.handle('update:get', () => updateNotifier.view())
+ipcMain.handle('update:check', async () => updateNotifier.view(await updateChecker.checkNow()))
+ipcMain.handle('update:claim', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 && updateNotifier.claim(key))
+ipcMain.handle('update:close', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 ? updateNotifier.close(key) : undefined)
+/** In a versioned install, the proof the launcher waits for (src/update/health.ts); anywhere else it does nothing. */
+const health = new HealthProof(process.execPath, msg => appLog(msg))
+async function listSlots(): Promise<SlotState[]> {
+  const r = await request({ t: 'list' })
+  if (r.t !== 'ok') throw new Error(r.message)
+  return r.slots ?? []
+}
+/** The update the person asked for (app/main/update-apply.ts). */
+const updateApply = wireUpdateApply({
+  home,
+  pipe,
+  execPath: process.execPath,
+  resourcesPath: process.resourcesPath,
+  ipc: ipcMain,
+  window: () => win?.webContents,
+  slots: listSlots,
+  holdDaemon,
+  restart: async () => {
+    const failure = await restartApp()
+    if (failure !== undefined) throw new Error(failure)
+  },
+  fetch: (url, init) => net.fetch(url as string, init),
+  changed: () => { void updateNotifier.publish().catch(() => {}) },
+  log: msg => appLog(msg),
+})
+const healthChecks: HealthChecks = {
+  hostRuns: async () => {
+    const host = await HostClient.tryOpen(ptydPipePath(pipe, home), 5_000, { home: ptydKeyHome(home) })
+    if (!host) return []
+    try { return (await host.request({ t: 'list' })).runs ?? [] } finally { host.close() }
+  },
+  slots: listSlots,
+  probe: async () => {
+    const r = await request({ t: 'probe' })
+    if (r.t !== 'ok') throw new Error(r.message)
+  },
+}
 let quittingAll = false
 /** Set when the daemon connection was lost: the next connection reloads the renderer so every panel restarts its slot. */
 let reloadOnReconnect = false
@@ -183,6 +273,8 @@ const RECOVER_MAX_MS = 5000
 let quitting = false
 /** The daemon is being restarted from the tray: its connection closing is expected, not a crash. */
 let restartingDaemon = false
+/** The update is passing tetherd's baton: until it lets go, this app brings no tetherd back. */
+let handingOff = false
 let tray: TrayController | undefined
 /** What the tray shows: the daemon's slots, kept up to date from the list at connect time and the state events. */
 const slotStates = new Map<string, SlotState>()
@@ -239,11 +331,11 @@ async function readJsonAsync<T>(path: string, fallback: T): Promise<T> {
 
 /** Waits (at most ms) for the log, the settings file and every executor request in flight: before the process leaves. */
 async function drainDisk(ms = 2000): Promise<void> {
-  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain()])
+  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain(), faults.settle(ms)])
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); externalBoot.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -322,12 +414,22 @@ async function forwardProfiles(client: DaemonClient): Promise<void> {
   } catch { /* the connection went away: the reconnect reloads the list */ }
 }
 
+/** While held, no tetherd is started nor joined: the one this app would bring back is the old version's. */
+async function holdDaemon(held: boolean): Promise<void> {
+  handingOff = held
+  if (held) await connecting
+  else if (!daemon) { recovering = true; recoverDelay = 500; scheduleRecover(0) }
+}
+
 function connectDaemon(): Promise<void> {
   if (connecting) return connecting
+  if (handingOff) return Promise.resolve()
   connecting = (async () => {
     try {
       const client = await connectOnce()
       daemon = client
+      void health.mark('daemon')
+      void health.verify(healthChecks)
       client.on('state', slot => { slotStates.set(slot.slotId, slot); panelRouter.onState(slot); noteAttention(slot); if (attentionHistory.settle(slot.slotId, slot.attention)) sendAttention(); agentTracker.apply(slot); updateTray(); win?.webContents.send('tether:event', { t: 'state', slot }) })
       client.on('data', (slotId, data, p) => { perfEchoData(slotId); win?.webContents.send('tether:event', probe && p ? { t: 'data', slotId, data, probe: extendProbe(p) } : { t: 'data', slotId, data }) }) // probe: main-out stamp
       client.on('removed', slotId => { slotStates.delete(slotId); panelRouter.onRemoved(slotId); osNotifyRules.remove(slotId); attentionHistory.remove(slotId); sendAttention(); agentTracker.remove(slotId); updateTray(); win?.webContents.send('tether:event', { t: 'removed', slotId }) })
@@ -358,6 +460,7 @@ function connectDaemon(): Promise<void> {
         // loss (a crash, "Reiniciar tudo…", `tether daemon restart`) reloads the page on the next connection.
         if (restartingDaemon) return
         reloadOnReconnect = true
+        if (handingOff) { sendConnection({ connected: false, pipe, error: 'atualizando o tether…' }); return }
         recovering = true
         recoverDelay = 500
         sendConnection({ connected: false, pipe, error: 'conexão com o tetherd fechada' })
@@ -563,21 +666,29 @@ let relaunching = false
  * "Reiniciar o app": a fresh main process (new main.cjs) with the same executable, arguments and cwd; the daemon
  * and its agents are left alone. The next process is started from here, detached, after the single-instance
  * lock is released and before this one leaves, and it is told which pid it replaces (app/main/relaunch.ts says
- * why app.relaunch() is not used). A spawn failure keeps this instance up and says so in the in-app dialog.
+ * why app.relaunch() is not used). In an installed tether it starts through the launcher (launcher-links.ts).
  */
 async function relaunchApp(): Promise<void> {
   if (relaunching) return
+  const failure = await restartApp()
+  // A spawn failure keeps this instance up and says so in the in-app dialog.
+  if (failure !== undefined) void ask('relaunch-failed', `Não consegui iniciar o próximo processo do app (${failure}).`)
+}
+
+/** Resolves with why the next process did not start; undefined once it did, with this one leaving. */
+async function restartApp(): Promise<string | undefined> {
+  if (relaunching) return 'o app já está reiniciando'
   relaunching = true
   flushWindowState()
-  const args = relaunchArgs(process.argv, process.pid)
+  const { exe, args } = await startCommand(process.execPath, relaunchArgs(process.argv, process.pid))
   const cwd = process.cwd()
-  appLog(`relaunch: starting ${process.execPath} ${args.map(a => JSON.stringify(a)).join(' ')} (cwd ${cwd})`)
+  appLog(`relaunch: starting ${exe} ${args.map(a => JSON.stringify(a)).join(' ')} (cwd ${cwd})`)
   // From here on this process answers no second launch: an ack written now would make the next instance leave.
   app.removeListener('second-instance', bringToFront)
   app.releaseSingleInstanceLock()
   const failure = await new Promise<string | undefined>(resolve => {
     try {
-      const child = spawn(process.execPath, args, { cwd, env: process.env, detached: true, stdio: 'ignore', windowsHide: true })
+      const child = spawn(exe, args, { cwd, env: process.env, detached: true, stdio: 'ignore', windowsHide: true })
       child.once('spawn', () => { appLog(`relaunch: next instance is pid ${child.pid}; leaving`); child.unref(); resolve(undefined) })
       child.once('error', err => resolve(err.message))
     } catch (err) {
@@ -589,8 +700,7 @@ async function relaunchApp(): Promise<void> {
     if (!app.requestSingleInstanceLock()) appLog('relaunch: could not take the single-instance lock back')
     app.on('second-instance', bringToFront)
     relaunching = false
-    void ask('relaunch-failed', `Não consegui iniciar o próximo processo do app (${failure}).`)
-    return
+    return failure
   }
   // Going down for real: no reconnect attempt, and closing the window must not turn into "hide to the tray".
   quittingAll = true
@@ -598,6 +708,7 @@ async function relaunchApp(): Promise<void> {
   tray?.destroy() // app.exit skips before-quit, where the tray is normally removed
   tray = undefined
   exitApp()
+  return undefined
 }
 
 /** "Sair e encerrar tudo": stops every slot, shuts the daemon down and quits (after the in-app dialog). */
@@ -675,6 +786,7 @@ function saveSetting(key: string, value: unknown): boolean {
 function onSettingsChanged(keys: string[], source: 'self' | 'disk'): void {
   win?.webContents.send('tether:settings-changed', keys)
   syncRunner.settingsChanged(keys)
+  if (keys.includes(UPDATE_CHANNEL_KEY) || keys.includes(UPDATE_URL_KEY)) recheckUpdates()
   if (source === 'disk') replaySettings(keys)
 }
 
@@ -1037,6 +1149,7 @@ function createWindow(): void {
   if (start.maximized) created.maximize()
   if (start.fullscreen) created.setFullScreen(true)
   if (!hidden) created.once('ready-to-show', () => created.show())
+  created.once('ready-to-show', () => void health.mark('window'))
   trackWindowState(created)
   created.on('focus', () => created.flashFrame(false))
   // A <webview> is only ever an extension's isolated page (the note's HTML preview): with no extension guarding, none attaches.
@@ -1266,7 +1379,8 @@ function createMenu(): void {
 // ---------- IPC ----------
 
 ipcMain.handle('tether:request', (_e, body: RequestBody) => panelRouter.request(body))
-registerPerf(ipcMain, request, probe, () => win?.webContents)
+registerPerf(ipcMain, request, probe, () => win?.webContents, home)
+registerPerfHistory(ipcMain, home)
 app.on('will-quit', stopPerf)
 app.on('will-quit', () => panelLink.stop())
 // Last chance for the disk work still in flight (the log, a settings or layout write queued while the windows closed): quit is held
@@ -1291,6 +1405,7 @@ ipcMain.handle('tether:connection', (): ConnectionState => connectionState())
 
 // layout.json keeps its previous content in layout.json.bak on every save and falls back to it (layout-file.ts).
 ipcMain.handle('layout:load', () => loadLayoutFile(mainExec, layoutPath))
+ipcMain.handle('layout:waiting-slots', () => loadWaitingSlots(mainExec, home))
 ipcMain.handle('layout:save', (_e, layout: unknown) => syncRunner.saveLayout(layout)) // held while a sync child runs
 // The renderer asks for this when it reads an older file (v1, v2, v3): layout.json.bak rotates on every save, layout.v<n>.bak
 // keeps the last content of that version for good (a copy: layout.json itself is not touched until the person changes
@@ -1533,6 +1648,8 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
   void writeJson(ackPath, { at: Date.now(), pid: process.pid })
   const link = argv ? tetherUrlInArgv(argv) : undefined
   if (link && isSyncNowUrl(link)) { void syncRunner.run('link'); return } // `tether sync now` from a terminal: no window comes up
+  const ask = link ? updateAskOf(link) : undefined
+  if (ask) { pendingUpdateAsk = ask; if (extensionsActive) void openWindow().then(deliverUpdateAsk); return }
   if (link) queueTetherLink(link)
   if (!extensionsActive) return // the start opens the window, and the link waits for it
   // An agent's link that names its slot and does not ask for `--front` opens in the background: the window is not put in front (it is
@@ -1549,6 +1666,23 @@ function bringToFront(_event?: unknown, argv?: string[]): void {
 
 let pendingTetherLink: string | undefined = tetherUrlInArgv(process.argv)
 let tetherLinkListening = false
+/** `tether update apply|rollback`, waiting for the window to show its card. */
+let pendingUpdateAsk: UpdateAsk | undefined = pendingTetherLink ? updateAskOf(pendingTetherLink) : undefined
+if (pendingUpdateAsk) pendingTetherLink = undefined
+let updateAskListening = false
+
+function deliverUpdateAsk(): void {
+  if (!updateAskListening || !win || pendingUpdateAsk === undefined) return
+  win.webContents.send('tether:update-ask', pendingUpdateAsk)
+  pendingUpdateAsk = undefined
+}
+
+ipcMain.handle('update:ask-pending', () => {
+  updateAskListening = true
+  const ask = pendingUpdateAsk
+  pendingUpdateAsk = undefined
+  return ask
+})
 
 function queueTetherLink(url: string): void {
   pendingTetherLink = url
@@ -1567,13 +1701,16 @@ ipcMain.handle('tether-link:pending', () => {
   return url
 })
 
-/** What the OS runs to give this app a link: the electron binary plus this bundle while not packaged. */
-const schemeArgs = (): string[] => (process.defaultApp ? [__filename] : [])
+/** What the OS runs to give this app a link: an installed tether's launcher; else the electron binary, plus this bundle while not packaged. */
+async function schemeCommand(): Promise<{ exe: string; args: string[] }> {
+  return await lastingCommand(process.execPath) ?? { exe: process.execPath, args: process.defaultApp ? [__filename] : [] }
+}
 
 async function tetherAssociation(): Promise<Association> {
-  const mine = commandLineFor(process.execPath, schemeArgs())
+  const { exe, args } = await schemeCommand()
+  const mine = commandLineFor(exe, args)
   if (process.platform !== 'win32') {
-    const isMine = app.isDefaultProtocolClient(TETHER_SCHEME, process.execPath, schemeArgs())
+    const isMine = app.isDefaultProtocolClient(TETHER_SCHEME, exe, args)
     return { current: isMine ? mine : undefined, mine, isMine }
   }
   const current = await readAssociatedCommand()
@@ -1583,7 +1720,8 @@ async function tetherAssociation(): Promise<Association> {
 /** "Associar links tether:// a este tether": whatever answered before is removed, this app is written, and the result read back. */
 async function associateTetherScheme(): Promise<Association> {
   await removeAssociation()
-  const ok = app.setAsDefaultProtocolClient(TETHER_SCHEME, process.execPath, schemeArgs())
+  const { exe, args } = await schemeCommand()
+  const ok = app.setAsDefaultProtocolClient(TETHER_SCHEME, exe, args)
   const state = await tetherAssociation()
   appLog(`tether:// links: associated to this app ${ok && state.isMine ? 'ok' : `FAILED (now: ${state.current ?? 'nothing'})`}`)
   return state
@@ -1603,8 +1741,20 @@ async function registerTetherScheme(): Promise<void> {
   if (process.env.TETHER_PIPE || process.env.TETHER_E2E_HIDDEN) return
   const state = await tetherAssociation()
   if (state.isMine) return
-  if (state.current) { appLog(`tether:// links answered by another program (${state.current}); left as is`); return }
+  // A command of this same install (an earlier version's, or its bare executable) is not another program: it is brought up to date.
+  const installed = await lastingCommand(process.execPath)
+  if (state.current && !(installed && commandInside(state.current, installed.root))) { appLog(`tether:// links answered by another program (${state.current}); left as is`); return }
   await associateTetherScheme()
+}
+
+/** The installer's shortcuts point at one version's executable: in an installed tether they go through the launcher. */
+async function routeInstalledShortcuts(): Promise<void> {
+  if (process.platform !== 'win32' || process.env.TETHER_PIPE || process.env.TETHER_E2E_HIDDEN || process.env.TETHER_NO_SHORTCUT_HEAL === '1') return
+  const command = await lastingCommand(process.execPath)
+  if (!command) return
+  const menu = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  const paths = [menu, app.getPath('desktop')].map(folder => join(folder, OWN_SHORTCUT_NAME))
+  routeShortcuts(paths, shell, command.root, command, APP_USER_MODEL_ID, msg => appLog(msg))
 }
 
 // ---------- standalone dialog window ----------
@@ -1751,6 +1901,9 @@ async function start(): Promise<void> {
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()
+  updateChecker.start()
+  void updateApply.resume()
+  void routeInstalledShortcuts()
   startAppMemLog({ home, getMetrics: () => app.getAppMetrics(), getViews: appPerfViews, everyMs: APP_PERF_EVERY_MS })
   setupTray()
   closeStandalone?.() // only now: with the main window up, closing it does not quit the app

@@ -170,7 +170,16 @@ const LEGACY_IDLE_MS = 15 * 60_000
 
 export function activate(api: TetherDaemon): IDisposable[] {
   const log = (msg: string): void => api.log(`computer: ${msg}`)
-  const http = new McpHttpHost({ name: MCP_SERVER_NAME, log })
+  const http = new McpHttpHost({
+    name: MCP_SERVER_NAME, log,
+    persist: {
+      home: () => api.home,
+      restore: slotId => ({ create: () => mcp.backendFor(slotId) }),
+      // The key file of the stdio relay too: it is the same key the old port may have been sent.
+      onDiscard: slotId => { void releaseSlot(api.home, slotId, api.io) },
+      onLost: (slotId, lost) => api.mcpSwap.lost(slotId, MCP_SERVER_NAME, lost),
+    },
+  })
   let executor: ExecutorHost | undefined
   // The person's hands ask her leave through the core's corner card; a use window ends with the session it was used in.
   const control = new ComputerControl({
@@ -221,7 +230,10 @@ export function activate(api: TetherDaemon): IDisposable[] {
   })
   return [
     api.onStarted(() => {
-      void sweepStale(api.home, api.io).then(
+      // First, the adopted agents' way back: they try to reconnect for about 30 s.
+      const adopted = api.mcpSwap.adopted()
+      listening = http.start(adopted)
+      void sweepStale(api.home, api.io, adopted).then(
         n => { if (n) log(`${n} arquivo(s) de chave/MCP de um tetherd anterior removidos`) },
         e => log(`limpeza de chaves falhou: ${e instanceof Error ? e.message : String(e)}`),
       )
@@ -244,7 +256,6 @@ export function activate(api: TetherDaemon): IDisposable[] {
         }
       }, LEASE_SWEEP_MS)
       leaseTimer.unref()
-      listening = http.listen()
       listening.then(
         port => log(`servido aos agentes por HTTP em localhost:${port}`),
         e => log(`servidor HTTP não subiu (${e instanceof Error ? e.message : String(e)}); agentes lançados sem o computer use`),

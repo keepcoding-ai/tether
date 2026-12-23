@@ -1,6 +1,7 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
 import type { AttentionState, MuteChoice } from './os-notify.ts'
+import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
@@ -15,6 +16,7 @@ import type { FileTarget } from './file-open.ts'
 import type { PerfSnapshot } from '../../src/core/perf.ts'
 import type { ProbeSummary } from './probe-app.ts'
 import type { RendererPerf, RendererReport } from './perf-renderer.ts'
+import type { PerfHistory } from './perf-history.ts'
 import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
@@ -149,6 +151,12 @@ export type NoteWritten = { ok: true; mtimeMs: number } | { ok: false; message: 
 export type NoteRenamed = { ok: true } | { ok: false; message: string }
 
 export interface TetherApi {
+  /** Hands an error of this page to main's fault registry. */
+  reportFault(fault: import('./fault-page.ts').PageFault): void
+  /** The recorded faults of every process, the most recently seen first; already redacted. */
+  listFaults(): Promise<import('../../src/core/faults.ts').Fault[]>
+  /** Hands the fault of signature `sig` to an agent, on the person's act; the text is composed by tetherd. */
+  handFault(sig: string, target: import('./fault-hand.ts').FaultTarget, seen: import('./fault-hand.ts').FaultSeen): Promise<import('./fault-hand.ts').FaultHandResult>
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */
@@ -162,6 +170,8 @@ export interface TetherApi {
   panelVisible(slotId: string, visible: boolean): void
   reconnect(): void
   loadLayout(): Promise<unknown | null>
+  /** Slots the sync could not create here yet: their panes are kept without a slot. null: unknown (the file could not be read). */
+  waitingSlots(): Promise<string[] | null>
   saveLayout(layout: unknown): Promise<void>
   /** Main is about to sync (app/main/sync-runner.ts): the renderer writes its arrangement now; main hears back once the listener's promise settles. */
   onFlushLayout(listener: () => Promise<void> | void): () => void
@@ -306,6 +316,8 @@ export interface TetherApi {
   toastReport(line: string): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
+  /** Memory per owner and the stalls of the last `hours` (default 6, at most 24), read from the rulers' files on each call. */
+  perfHistory(hours?: number): Promise<PerfHistory>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */
   perfReport(report: RendererReport): void
   /** Without a slot: every notice (the menu opened). With one: that slot's notice (its pane was visited). */
@@ -313,6 +325,21 @@ export interface TetherApi {
   /** Mutes the toasts for a while; null lifts the mute. `notifications.os` is never touched. */
   attentionMute(choice: MuteChoice | null): void
   onAttention(listener: (state: AttentionState) => void): () => void
+  /** What the last check of the update channel found (app/shared/update-notice.ts). */
+  updateGet(): Promise<UpdateView>
+  /** "Procurar agora": checks and answers what was found. */
+  updateCheck(): Promise<UpdateView>
+  /** True the first time a notice's key is asked for, across restarts. */
+  updateClaim(key: string): Promise<boolean>
+  onUpdate(listener: (view: UpdateView) => void): () => void
+  /** The person's click only (app/main/update-apply.ts); resolves when the apply or the rollback ends. */
+  updateApply(mode: 'now' | 'when-idle', rollback: boolean): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  updateCancel(): Promise<boolean>
+  /** A card that does not come back was closed. */
+  updateClose(key: string): Promise<void>
+  /** `tether update apply|rollback` asked for the card: the one waiting at start, then each as it comes. */
+  updateAskPending(): Promise<'apply' | 'rollback' | undefined>
+  onUpdateAsk(listener: (ask: 'apply' | 'rollback') => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */

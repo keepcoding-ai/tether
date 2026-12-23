@@ -172,8 +172,16 @@ describe('daemon: hot paths read the disk once', () => {
     await rec.state(id, (s) => s.background === 1, 5_000, 'one subagent left')
     assert.equal(p.count('markers:list'), 0, 'the marker count came from memory')
 
+    // The question files of the slot go with its process too; those of a slot whose id only starts the same stay.
+    const ask = join(slotsDir(home), `${id}.ask.abc.json`)
+    const other = join(slotsDir(home), `${id}9.ask.abc.json`)
+    writeFileSync(ask, '{}')
+    writeFileSync(other, '{}')
+
     await rec.client.request({ t: 'stop', slotId: id })
     await waitUntil(() => !existsSync(join(slotsDir(home), `${id}.bg.agent-2`)), 5_000, 'markers cleared by the stop')
+    await waitUntil(() => !existsSync(ask), 5_000, 'question files cleared by the stop')
+    assert.ok(existsSync(other), 'the other slot keeps its own')
     assert.equal(p.count('markers:list'), 0, 'clearing used the remembered names')
     rec.close()
   })

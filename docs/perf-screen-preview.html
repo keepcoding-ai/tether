@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desempenho: conceito da nova tela (#52)</title>
+<style>
+/* Concept only. Tokens copied from app/renderer/tokens.css; --s-* are the chart hues, checked for colour blindness on both frame backgrounds. */
+:root {
+  --bg-2: #232329; --bg-3: #2c2c34; --bg-hover: #363640; --fg: #d8d8dc; --fg-dim: #9a9aa3; --accent: #6aa6ff; --border: #35353d;
+  --desk-bg: #141418; --frame-bg: #1e1e23; --frame-border: rgba(255,255,255,.08); --shadow: 0 6px 20px rgba(0,0,0,.5);
+  --ui: "Segoe UI", system-ui, sans-serif; --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  --s-window: #338ced; --s-service: #e76624; --s-gpu: #00a888; --s-rest: #7c7c86;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg-2: #f1f2f5; --bg-3: #e6e7ec; --bg-hover: #dcdde3; --fg: #24292f; --fg-dim: #5f6368; --accent: #1f6fe0; --border: #cfd1d8;
+  --desk-bg: #e7e9ed; --frame-bg: #fbfbfd; --frame-border: rgba(0,0,0,.09); --shadow: 0 6px 20px rgba(0,0,0,.18);
+  --s-window: #1f6fe0; --s-service: #e8772e; --s-gpu: #00a888; --s-rest: #8b8e96;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; background: var(--desk-bg); color: var(--fg); font: 13px/1.45 var(--ui); }
+button { font: inherit; color: inherit; }
+button:focus-visible, summary:focus-visible, .chart:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- around the screen: belongs to the concept, not to the app ---- */
+.concept { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 auto 12px; max-width: 1180px; color: var(--fg-dim); font-size: 12px; }
+.concept strong { color: var(--fg); font-weight: 600; }
+.concept .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.seg { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--bg-3); }
+.seg button { border: 0; background: none; padding: 3px 10px; border-radius: 5px; color: var(--fg-dim); font-size: 12px; cursor: pointer; }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-pressed="true"] { background: var(--frame-bg); color: var(--fg); font-weight: 600; }
+.need { display: inline-block; padding: 0 6px; border: 1px dashed var(--fg-dim); border-radius: 4px; color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
+.notes { max-width: 1180px; margin: 14px auto 0; padding: 12px 16px; border: 1px dashed var(--fg-dim); border-radius: 10px; font-size: 12.5px; }
+.notes h2 { margin: 0 0 6px; font-size: 13px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes li + li { margin-top: 4px; }
+
+/* ---- the frame of the app ---- */
+.frame { max-width: 1180px; margin: 0 auto; background: var(--frame-bg); border: 1px solid var(--frame-border); border-radius: 10px; overflow: hidden; }
+body[data-w="narrow"] .frame, body[data-w="narrow"] .notes, body[data-w="narrow"] .concept { max-width: 600px; }
+.tabbar { display: flex; height: 32px; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.tab { display: flex; align-items: center; gap: 7px; padding: 0 12px; background: var(--frame-bg); border-right: 1px solid var(--border); margin-bottom: -1px; }
+.tab svg { width: 13px; height: 13px; }
+
+/* ---- the screen ---- */
+.pf { container-type: inline-size; }
+.in { padding: 16px 18px 20px; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.sub { color: var(--fg-dim); font-size: 12px; }
+.top { display: grid; grid-template-columns: auto 1fr 1fr; gap: 14px 32px; align-items: end; }
+.fact .l { color: var(--fg-dim); font-size: 12px; }
+.fact .v { font-size: 20px; font-weight: 600; line-height: 1.25; }
+.fact .hero { font-size: 48px; line-height: 1.05; letter-spacing: -.02em; white-space: nowrap; }
+.row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.mem { margin-top: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 3px 16px; margin: 8px 0 4px; font-size: 12px; color: var(--fg-dim); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.chart { position: relative; border-radius: 6px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart text { font: 11px var(--ui); fill: var(--fg-dim); }
+.chart text.peak { fill: var(--fg); font-weight: 600; }
+.tip { position: absolute; top: 0; z-index: 2; pointer-events: none; min-width: 168px; padding: 8px 10px; background: var(--bg-3); border: 1px solid var(--border); border-radius: 7px; box-shadow: var(--shadow); font-size: 12px; }
+.tip div { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.tip .t { font-weight: 600; padding-bottom: 3px; }
+.cols { display: grid; gap: 26px 36px; margin-top: 26px; }
+.list { list-style: none; margin: 8px 0 0; padding: 0; }
+.list li { padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent); }
+.part { display: grid; grid-template-columns: minmax(0, 1fr) 68px 74px; gap: 2px 12px; align-items: baseline; }
+.part .n, .g .n { min-width: 0; overflow-wrap: anywhere; }
+.part b, .g b, .fr b { font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar { grid-column: 1 / -1; height: 5px; border-radius: 0 3px 3px 0; background: var(--c); min-width: 2px; margin-top: 3px; }
+.colhead { display: grid; grid-template-columns: minmax(0, 1fr) 68px 74px; gap: 12px; margin-top: 8px; font-size: 11px; color: var(--fg-dim); }
+.colhead + .list { margin-top: 3px; }
+.g { display: grid; grid-template-columns: minmax(0, 1fr) 68px; gap: 12px; align-items: baseline; }
+.fr { display: grid; grid-template-columns: 52px 48px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.fr .when, .fr .dur { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fr .dur { font-weight: 600; }
+.fr:hover { background: color-mix(in srgb, var(--bg-hover) 35%, transparent); }
+.more { margin-top: 6px; padding: 4px 0; border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12px; }
+.more:hover { text-decoration: underline; }
+details { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 12px; }
+summary { cursor: pointer; font-weight: 600; width: fit-content; }
+summary .sub { font-weight: 400; margin-left: 6px; }
+details h4 { margin: 16px 0 4px; font-size: 12px; font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 0 4px 14px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); white-space: nowrap; }
+th { color: var(--fg-dim); font-weight: 600; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+td.code { font-family: var(--mono); font-size: 11.5px; }
+.foot { margin: 18px 0 0; color: var(--fg-dim); font-size: 12px; }
+@container (min-width: 860px) {
+  .in { padding: 20px 26px 24px; }
+  .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cols .freezes { grid-column: 2; grid-row: 1 / span 2; }
+}
+@container (max-width: 700px) {
+  .top { grid-template-columns: 1fr 1fr; align-items: start; }
+  .top .first { grid-column: 1 / -1; }
+  .fact .v { font-size: 17px; }
+}
+@container (max-width: 400px) { .top { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="concept">
+  <span><strong>Conceito da tela Desempenho</strong> · todos os números e nomes de guia são <strong>dados de exemplo</strong></span>
+  <span class="right">
+    <span class="seg" data-ctl="theme" role="group" aria-label="Tema"><button data-v="light">Claro</button><button data-v="dark">Escuro</button></span>
+    <span class="seg" data-ctl="w" role="group" aria-label="Largura do painel"><button data-v="narrow">Estreito</button><button data-v="wide">Largo</button></span>
+  </span>
+</div>
+
+<div class="frame">
+  <div class="tabbar"><div class="tab"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.5V8l2.4 1.6"/></svg>Desempenho</div></div>
+  <div class="pf"><div class="in">
+
+    <div class="top">
+      <div class="fact first"><div class="l">O tether usa agora</div><div class="hero" id="now"></div><div class="sub" id="nowSub"></div></div>
+      <div class="fact"><div class="l">Quem mais gasta</div><div class="v" id="who"></div><div class="sub" id="whoSub"></div></div>
+      <div class="fact"><div class="l">Última travada</div><div class="v" id="last"></div><div class="sub" id="lastSub"></div></div>
+    </div>
+
+    <section class="mem">
+      <div class="row-head"><h3>Memória e travadas</h3>
+        <span class="seg" data-ctl="range" role="group" aria-label="Período"><button data-v="1">1 hora</button><button data-v="6">6 horas</button><button data-v="24">24 horas</button></span></div>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="chart" tabindex="0" role="img"></div>
+    </section>
+
+    <div class="cols">
+      <section>
+        <h3>Partes do tether</h3>
+        <div class="colhead"><span></span><span class="num">Agora</span><span class="num" id="deltaHead"></span></div>
+        <ul class="list" id="parts"></ul>
+      </section>
+
+      <section class="freezes">
+        <h3>Travadas</h3>
+        <div class="sub" id="frSub"></div>
+        <ul class="list" id="freezes"></ul>
+        <button class="more" id="frMore"></button>
+      </section>
+
+      <section>
+        <h3>Programas nas suas guias</h3>
+        <div class="sub" id="gSub"></div>
+        <ul class="list" id="tabs"></ul>
+        <button class="more" id="gMore"></button>
+      </section>
+    </div>
+
+    <details id="tech">
+      <summary>Detalhes técnicos<span class="sub">para investigar um problema</span></summary>
+      <h4>Memória no período</h4>
+      <div class="scroll"><table id="memTable"></table></div>
+      <h4>Processos agora</h4>
+      <div class="scroll"><table>
+        <tr><th>Processo</th><th>Memória</th><th>Processador</th></tr>
+        <tr><td>Janela (renderer)</td><td>994 MB</td><td>45,1%</td></tr>
+        <tr><td>GPU</td><td>208 MB</td><td>10,4%</td></tr>
+        <tr><td>Núcleo do app (main)</td><td>139 MB</td><td>10,3%</td></tr>
+        <tr><td>Páginas (webview)</td><td>27 MB</td><td>0%</td></tr>
+        <tr><td>Auxiliar (utility)</td><td>12 MB</td><td>0%</td></tr>
+      </table></div>
+      <h4>Atraso do laço, últimos 5 min</h4>
+      <div class="scroll"><table>
+        <tr><th>Onde</th><th>Último</th><th>Máx</th><th>p99</th></tr>
+        <tr><td>tetherd</td><td>18 ms</td><td>171 ms</td><td>34 ms</td></tr>
+        <tr><td>main</td><td>12 ms</td><td>48 ms</td><td>21 ms</td></tr>
+      </table></div>
+      <h4>Rótulos por tempo total</h4>
+      <div class="scroll"><table>
+        <tr><th>Rótulo</th><th>Onde</th><th>Vezes</th><th>Total</th><th>Médio</th><th>Máx</th></tr>
+        <tr><td class="code">host:data</td><td>tetherd</td><td>48210</td><td>61,4 s</td><td>1,3 ms</td><td>2,6 s</td></tr>
+        <tr><td class="code">net:client-data</td><td>tetherd</td><td>9120</td><td>8,2 s</td><td>0,9 ms</td><td>640 ms</td></tr>
+        <tr><td class="code">timer:ronda</td><td>tetherd</td><td>720</td><td>4,1 s</td><td>5,7 ms</td><td>610 ms</td></tr>
+      </table></div>
+    </details>
+
+    <p class="foot">O tether anota a própria memória uma vez por minuto. Esta tela só lê essas anotações, e só enquanto está aberta.</p>
+  </div></div>
+</div>
+
+<aside class="notes">
+  <h2>O que ainda precisa ser coletado</h2>
+  <ul>
+    <li><b>Qual guia causou a travada.</b> Hoje se sabe a atividade (texto dos terminais), mas não a guia.</li>
+    <li><b>Travadas da janela de antes de reabrir o app.</b> Hoje só as 50 mais recentes ficam na memória e somem ao fechar.</li>
+    <li><b>Memória de cada guia ao longo do tempo.</b> Hoje só existe o valor atual; por isso as guias não entram no gráfico.</li>
+  </ul>
+</aside>
+
+<script>
+'use strict'
+// ---------- example data (shapes follow perf/app.jsonl, perf/tetherd.jsonl and perf/ptyd.jsonl) ----------
+const NOW = 18 * 60 + 40 // 18:40, minutes of the day
+// Anchors: [minutes ago, MB]. The app is closed between 02:10 and 08:00: only the service and the terminals stay.
+const CLOSED = [990, 641]
+const PARTS = [
+  { id: 'window', name: 'Janela', about: 'tudo o que você vê: mesas, guias e terminais', c: 'window', app: true, a: [[1440, 820], [990, 900], [640, 420], [600, 640], [360, 760], [215, 900], [205, 1240], [185, 980], [90, 930], [0, 994]] },
+  { id: 'service', name: 'Serviço do tether', tech: 'tetherd', about: 'cuida das guias, mesmo com a janela fechada', c: 'service', a: [[1440, 430], [990, 450], [640, 440], [360, 480], [210, 640], [185, 560], [0, 605]] },
+  { id: 'gpu', name: 'Placa de vídeo', tech: 'GPU', about: 'desenha a janela', c: 'gpu', app: true, a: [[1440, 200], [990, 210], [640, 150], [360, 190], [205, 262], [185, 214], [0, 208]] },
+  { id: 'main', name: 'Núcleo do app', about: 'abre a janela e fala com o Windows', c: 'rest', app: true, a: [[1440, 140], [990, 144], [640, 120], [360, 131], [0, 139]] },
+  { id: 'ptyd', name: 'Terminais', tech: 'ptyd', about: 'mantém os terminais vivos', c: 'rest', a: [[1440, 92], [640, 96], [360, 104], [0, 120]] },
+  { id: 'web', name: 'Páginas abertas', about: 'guias do navegador', c: 'rest', app: true, a: [[1440, 30], [360, 36], [0, 27]] },
+  { id: 'aux', name: 'Auxiliares', about: 'rede e outros serviços pequenos', c: 'rest', app: true, a: [[1440, 12], [0, 12]] },
+]
+const BANDS = [['window', 'Janela'], ['service', 'Serviço do tether'], ['gpu', 'Placa de vídeo'], ['rest', 'Demais partes']]
+const TERM = 'Muito texto chegando dos terminais'
+const FREEZES = [ // [minutes ago, ms, who, cause, missing data]
+  [12, 1400, 'Serviço do tether', TERM, 'qual guia: precisa coletar'],
+  [47, 600, 'Computador ocupado', 'Outros programas usavam todo o processador'],
+  [128, 900, 'Janela', 'Demorou a desenhar a tela', 'histórico: precisa coletar'],
+  [203, 2600, 'Serviço do tether', TERM, 'qual guia: precisa coletar'],
+  [206, 1100, 'Serviço do tether', TERM, 'qual guia: precisa coletar'],
+  [251, 700, 'Causa desconhecida', 'A medição não apontou ninguém'],
+  [318, 800, 'Computador ocupado', 'Outros programas usavam todo o processador'],
+  [452, 600, 'Serviço do tether', 'Conferência das rondas dos agentes'],
+  [596, 1200, 'Serviço do tether', TERM, 'qual guia: precisa coletar'],
+  [1105, 900, 'Computador ocupado', 'Outros programas usavam todo o processador'],
+  [1290, 700, 'Serviço do tether', TERM, 'qual guia: precisa coletar'],
+]
+const TABS = [['Regente do site', 'Claude Code', 1480], ['Testes da loja', 'Claude Code', 1210], ['Revisão do contrato', 'Codex', 960], ['Servidor local', 'PowerShell', 740], ['Pesquisa de preços', 'Claude Code', 690], ['Textos do blog', 'Claude Code', 520], ['Banco de dados', 'PowerShell', 310], ['Rascunhos', 'PowerShell', 90]]
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id)
+const mem = mb => mb < 1024 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
+const secs = ms => `${(ms / 1000).toFixed(1).replace('.', ',')} s`
+const clock = ago => { const m = ((NOW - ago) % 1440 + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
+const whenAt = ago => (ago > NOW ? 'ontem, ' : '') + clock(ago)
+const agoText = m => m < 60 ? `há ${m} min` : `há ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+const key = c => `<i class="key" style="--c:var(--s-${c})"></i>`
+const jitter = n => { const r = Math.sin(n * 127.1) * 43758.5453; return r - Math.floor(r) }
+function at(p, ago) {
+  if (p.app && ago <= CLOSED[0] && ago >= CLOSED[1]) return 0
+  let i = p.a.findIndex(([m]) => m <= ago); if (i < 1) i = 1
+  const [m1, v1] = p.a[i - 1], [m0, v0] = p.a[i]
+  const v = v0 + (v1 - v0) * (ago - m0) / (m1 - m0)
+  return Math.round(v + (ago ? v * (.03 * (jitter(ago) - .5) + .035 * (jitter(1e4 + Math.floor(ago / 9)) - .5)) : 0))
+}
+const total = ago => PARTS.reduce((s, p) => s + at(p, ago), 0)
+const band = (c, ago) => PARTS.reduce((s, p) => p.c === c ? s + at(p, ago) : s, 0)
+
+// ---------- state ----------
+const q = new URLSearchParams(location.search)
+const state = { theme: q.get('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), w: q.get('w') || 'wide', range: q.get('range') || '6', allFr: false, allTabs: false }
+let hover = null
+
+function chart() {
+  const el = $('chart'), W = el.clientWidth, H = 190, L = 40, R = 6, T = 20, LANE = 30, B = 20
+  const span = state.range * 60, x = ago => L + (W - L - R) * (1 - ago / span)
+  let peak = 0; for (let m = 0; m <= span; m++) if (total(m) > total(peak)) peak = m
+  const top = Math.ceil(total(peak) / 1024) * 1024, y = v => T + H * (1 - v / top)
+  const base = T + H, laneTop = base + 8, laneBase = laneTop + LANE, bottom = laneBase + B
+  let s = `<svg height="${bottom}" viewBox="0 0 ${W} ${bottom}" aria-hidden="true">`
+  for (let g = 0; g <= top; g += 1024) s += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="var(--border)"/><text x="${L - 7}" y="${y(g) + 4}" text-anchor="end">${g ? g / 1024 + ' GB' : '0'}</text>`
+  const low = new Array(span + 1).fill(0)
+  for (const [c] of BANDS) {
+    let up = '', down = ''
+    for (let m = span; m >= 0; m--) { const v = low[m] + band(c, m); up += `${up ? 'L' : 'M'}${x(m).toFixed(1)} ${y(v).toFixed(1)}`; down = `L${x(m).toFixed(1)} ${y(low[m]).toFixed(1)}` + down; low[m] = v }
+    s += `<path d="${up}${down}Z" fill="var(--s-${c})" stroke="var(--frame-bg)" stroke-width="1.5" stroke-linejoin="round"/>`
+  }
+  const px = x(peak), anchor = px > W - 90 ? 'end' : px < L + 70 ? 'start' : 'middle'
+  if (hover === null) s += `<text class="peak" x="${px}" y="${y(total(peak)) - 7}" text-anchor="${anchor}">pico ${mem(total(peak))}</text>`
+  if (span > CLOSED[0]) s += `<text x="${(x(CLOSED[0]) + x(CLOSED[1])) / 2}" y="${y(620)}" text-anchor="middle">janela fechada</text>`
+  s += `<line x1="${L}" x2="${W - R}" y1="${laneBase}" y2="${laneBase}" stroke="var(--border)"/><text x="${L}" y="${laneTop + 9}">travadas</text>`
+  for (const [m, ms] of FREEZES) if (m <= span) { const h = Math.max(6, Math.min(1, ms / 2600) * (LANE - 4)); s += `<rect x="${x(m) - 1.5}" y="${laneBase - h}" width="3" height="${h}" rx="1.5" fill="var(--fg)"/>` }
+  const step = state.range === '1' ? 15 : W < 700 ? span / 4 : span / 6
+  for (let m = span; m >= 0; m -= step) s += `<text x="${x(m)}" y="${bottom - 4}" text-anchor="${m === span ? 'start' : m === 0 ? 'end' : 'middle'}">${m ? clock(m) : 'agora'}</text>`
+  if (hover !== null) s += `<line x1="${x(hover)}" x2="${x(hover)}" y1="${T}" y2="${laneBase}" stroke="var(--fg)" stroke-width="1"/>`
+  s += '</svg>'
+  if (hover !== null) {
+    const near = FREEZES.find(f => Math.abs(f[0] - hover) <= span / 120)
+    const left = x(hover) > W / 2 ? `right:${W - x(hover) + 10}px` : `left:${x(hover) + 10}px`
+    s += `<div class="tip" style="${left}"><div class="t"><span>${hover ? whenAt(hover) : 'agora'}</span><span>${mem(total(hover))}</span></div>` +
+      BANDS.map(([c, n]) => `<div><span>${key(c)}${n}</span><span>${mem(band(c, hover))}</span></div>`).join('') +
+      (near ? `<div style="margin-top:4px"><span>Travada, ${near[2]}</span><span>${secs(near[1])}</span></div>` : '') + '</div>'
+  }
+  el.innerHTML = s
+  el.setAttribute('aria-label', `Memória do tether nas últimas ${state.range} h: ${mem(total(span))} no começo, pico de ${mem(total(peak))} às ${clock(peak)}, ${mem(total(0))} agora. Use as setas para percorrer.`)
+  el._ago = clientX => Math.max(0, Math.min(span, Math.round(span * (1 - (clientX - el.getBoundingClientRect().left - L) / (W - L - R)))))
+  el._span = span
+  return peak
+}
+
+function render() {
+  document.documentElement.dataset.theme = state.theme
+  document.body.dataset.w = state.w
+  for (const seg of document.querySelectorAll('[data-ctl]')) for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.v === state[seg.dataset.ctl]))
+  const span = state.range * 60, all = total(0), period = state.range === '1' ? 'na última hora' : `nas últimas ${state.range} horas`
+  const peak = chart(), first = [...PARTS].sort((a, b) => at(b, 0) - at(a, 0))[0]
+  $('now').textContent = mem(all)
+  $('nowSub').textContent = `${agoText(span)}: ${mem(total(span))} · pico: ${mem(total(peak))}, ${whenAt(peak)}`
+  $('who').textContent = first.name
+  $('whoSub').textContent = `${mem(at(first, 0))}, ${Math.round(at(first, 0) / all * 100)}% do total`
+  const f = FREEZES[0]
+  $('last').textContent = `${agoText(f[0])}, por ${secs(f[1])}`
+  $('lastSub').textContent = `${f[2]}: ${f[3].toLowerCase()}`
+  $('legend').innerHTML = BANDS.map(([c, n]) => `<span>${key(c)}${n}</span>`).join('')
+  $('deltaHead').textContent = `em ${state.range} h`
+  $('parts').innerHTML = PARTS.map(p => {
+    const v = at(p, 0), d = v - at(p, span)
+    return `<li class="part"><span class="n"><b>${p.name}</b>${p.tech ? ` <span class="sub">(${p.tech})</span>` : ''}<br><span class="sub">${p.about}</span></span><span class="num"><b>${mem(v)}</b></span><span class="num sub">${d ? (d > 0 ? '+' : '−') + mem(Math.abs(d)) : 'igual'}</span><span class="bar" style="--c:var(--s-${p.c});width:${v / at(first, 0) * 100}%"></span></li>`
+  }).join('')
+  const fr = FREEZES.filter(z => z[0] <= span), by = {}
+  for (const z of fr) by[z[2]] = (by[z[2]] || 0) + 1
+  $('frSub').textContent = fr.length ? `${fr.length} de meio segundo ou mais ${period}. ` + Object.entries(by).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${n}: ${k}`).join(' · ') : `Nenhuma ${period}.`
+  $('freezes').innerHTML = (state.allFr ? fr : fr.slice(0, 7)).map(z => `<li class="fr"><span class="when">${z[0] > NOW ? '<span class="sub">ontem</span><br>' : ''}${clock(z[0])}</span><span class="dur">${secs(z[1])}</span><span><b>${z[2]}</b><br><span class="sub">${z[3]}</span>${z[4] ? ` <span class="need">${z[4]}</span>` : ''}</span></li>`).join('')
+  $('frMore').hidden = fr.length <= 7; $('frMore').textContent = state.allFr ? 'Mostrar menos' : `Ver todas as ${fr.length}`
+  $('gSub').textContent = `${mem(TABS.reduce((s, t) => s + t[2], 0))} agora, fora dos ${mem(all)} do tether: é o que os agentes e programas gastam.`
+  $('tabs').innerHTML = (state.allTabs ? TABS : TABS.slice(0, 5)).map(t => `<li class="g"><span class="n"><b>${t[0]}</b> <span class="sub">${t[1]}</span></span><span class="num"><b>${mem(t[2])}</b></span></li>`).join('')
+  $('gMore').textContent = state.allTabs ? 'Mostrar menos' : `Ver as ${TABS.length} guias`
+  $('memTable').innerHTML = `<tr><th>Hora</th>${BANDS.map(b => `<th>${b[1]}</th>`).join('')}<th>Total</th></tr>` + Array.from({ length: 7 }, (_, i) => Math.round(span * i / 6)).map(m => `<tr><td>${m ? whenAt(m) : 'agora'}</td>${BANDS.map(b => `<td>${mem(band(b[0], m))}</td>`).join('')}<td>${mem(total(m))}</td></tr>`).join('')
+}
+
+// ---------- events ----------
+document.addEventListener('click', e => { const b = e.target.closest('[data-ctl] button'); if (b) { state[b.parentElement.dataset.ctl] = b.dataset.v; hover = null; render() } })
+$('frMore').onclick = () => { state.allFr = !state.allFr; render() }
+$('gMore').onclick = () => { state.allTabs = !state.allTabs; render() }
+const ch = $('chart')
+ch.addEventListener('pointermove', e => { hover = ch._ago(e.clientX); chart() })
+ch.addEventListener('pointerleave', () => { hover = null; chart() })
+ch.addEventListener('blur', () => { hover = null; chart() })
+ch.addEventListener('keydown', e => {
+  const d = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0
+  if (!d) return
+  e.preventDefault(); hover = Math.max(0, Math.min(ch._span, (hover ?? 0) + d * Math.max(1, ch._span / 60))); chart()
+})
+if (q.has('tech')) $('tech').open = true
+render()
+let lastW = ch.clientWidth
+new ResizeObserver(() => { if (ch.clientWidth !== lastW) { lastW = ch.clientWidth; chart() } }).observe(ch)
+</script>
+</body>
+</html>

@@ -36,6 +36,8 @@ export interface CommandContext {
   unread?: boolean
   /** The active pane is an agent slot: whether the person marked it "Não suspender". Absent for a shell or any other pane. */
   noSuspend?: boolean
+  /** The active pane has an open request (pane-requests.ts). */
+  request?: boolean
   /** How many pads the side bars have. */
   pads?: number
   /** The current pad: the open one most recently opened or focused. */
@@ -62,6 +64,8 @@ export interface Command {
   keepKeyWhenUnavailable?: boolean
   /** Destructive: painted in the error colour, like the ≡ menu's "Sair e encerrar tudo…". */
   danger?: boolean
+  /** Left out of the palette's list (a setting row covers it); its chord and menu entries keep working. */
+  hideFromPalette?: boolean
   /**
    * `source`: where the run came from (a chord, the palette, the menu, the CLI); most commands ignore it. `arg`: what a caller
    * that knows the target passes (a menu item, another command, a tether:// link); absent from the palette and from chords.

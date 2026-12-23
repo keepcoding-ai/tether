@@ -283,7 +283,7 @@ describe('the Direto from afar end to end, through the real relay', () => {
     assert.deepEqual(sent, { status: RES_STATUS.ok, body: { ok: true, proven: true } }, logs.slice(-20).join('\n'))
     await until(() => fedEvents(from).some((e) => e.kind === 'me' && e.text === 'olá de longe') || undefined, 15_000, 'the sent text on the feed')
 
-    assert.deepEqual(await s.request(OP('direct.answer'), { slotId, choice: 'yes' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'no-request' } })
+    assert.deepEqual(await s.request(OP('direct.answer'), { slotId, choice: 'yes', id: '00000000-1' }, { actId: actId() }), { status: RES_STATUS.ok, body: { ok: false, reason: 'no-request' } })
 
     const mark = s.events.length
     // The pane just drew the last answer: the extension says `busy` (its own refusal, carried unchanged) until it is quiet.
@@ -295,10 +295,10 @@ describe('the Direto from afar end to end, through the real relay', () => {
     assert.deepEqual(asking, { ok: true, proven: true })
     // The card reaches the device by the feed (the Direto detects again when the transcript grows).
     const fed = await until(() => s.events.slice(mark).find((e) => e.evt === EVT.directCard.code && e.body.slot === slotId && (e.body.card as { state: string }).state === 'question'), 15_000, `the question card on the feed\n${JSON.stringify(s.events.slice(mark))}`)
-    const asked = fed.body.card as { card: { title: string; options: { id: string; label: string }[] } }
+    const asked = fed.body.card as { id: string; card: { title: string; options: { id: string; label: string }[] } }
     assert.equal(asked.card.title.includes('Qual cor'), true, JSON.stringify(asked))
     const verde = asked.card.options.find((o) => o.label.includes('Verde'))!
-    const answered = await s.request(OP('direct.answer'), { slotId, choice: verde.id }, { actId: actId() })
+    const answered = await s.request(OP('direct.answer'), { slotId, choice: verde.id, id: asked.id }, { actId: actId() })
     assert.equal(answered.status, RES_STATUS.ok, JSON.stringify(answered.body))
     assert.equal(answered.body.ok, true, JSON.stringify(answered.body))
     await until(() => fedEvents(mark).some((e) => e.kind === 'agent' && e.text.includes('Verde')) || undefined, 15_000, 'the choice on the feed')
@@ -334,7 +334,7 @@ describe('the Direto from afar end to end, through the real relay', () => {
     await ext(app, 'device.scopes', { device: deviceId, scopes: scopes.filter((x) => x !== 'direct' && x !== 'direct:write') })
     await eventually(async () => (await s.request(OP('direct.read'), { slotId })).status === RES_STATUS.noScope, 5_000, 'the read refused')
     for (const n of ['direct.open', 'direct.close', 'direct.card'] as const) assert.equal((await s.request(OP(n), { slotId })).status, RES_STATUS.noScope, n)
-    assert.equal((await s.request(OP('direct.answer'), { slotId, choice: '1' }, { actId: actId() })).status, RES_STATUS.noScope)
+    assert.equal((await s.request(OP('direct.answer'), { slotId, choice: '1', id: '00000000-1' }, { actId: actId() })).status, RES_STATUS.noScope)
     await eventually(async () => (await readersAtTetherd()) === 0, 5_000, 'the scope gone, the reader gone')
   })
 })

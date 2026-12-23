@@ -1711,6 +1711,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   let sidePlacement: 'right' | 'within' = 'right'
   /** The pane id of a tab asked for on a given desk -> that desk, until main answered. */
   const wantDesk = new Map<string, string>()
+  /** Those of them that are born as their desk's tab in front (a followed link). */
+  const wantFront = new Set<string>()
   const openTab = (info: TabInfo): void => {
     const paneId = paneIdOf(info.tabId)
     if (ui.panes.find(paneId)) return
@@ -1730,7 +1732,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // Asked for a given desk (the Regency's "+ Novo"): drawn there, behind, the person where she is.
     const wanted = wantDesk.get(paneId)
     if (wanted) {
-      ui.panes.openOnDesk({ id: paneId, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) } }, wanted)
+      ui.panes.openOnDesk({ id: paneId, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) } }, wanted, wantFront.has(paneId) ? { front: true } : undefined)
       return
     }
     // "Abrir ao lado" of a link: the person's new tab goes beside the pane the link was clicked in, not to the Browser desk.
@@ -1903,14 +1905,15 @@ export function activate(ui: TetherUi): IDisposable[] {
    * The Regency's gestures: a tab on `deskId` with no desk switch, no reveal and no keyboard move. Hers (the address optional), or
    * born an agent's (main raises its shield before anything navigates; refused or failed, nothing is left open).
    */
-  const newTabOnDesk = async (url: string | undefined, deskId: string): Promise<NewTabOutcome> => {
+  const newTabOnDesk = async (url: string | undefined, deskId: string, front = false): Promise<NewTabOutcome> => {
     const tabId = newTabId()
     wantDesk.set(paneIdOf(tabId), deskId)
+    if (front) wantFront.add(paneIdOf(tabId))
     try {
       const info = await ipc.invoke('openForPerson', url, tabId).catch(() => null)
       if (!info) return { ok: false, why: 'failed' }
       return await settleOnDesk(info.tabId)
-    } finally { wantDesk.delete(paneIdOf(tabId)) }
+    } finally { wantDesk.delete(paneIdOf(tabId)); wantFront.delete(paneIdOf(tabId)) }
   }
   const newTabForAgent = async (slotId: string, deskId: string): Promise<NewTabOutcome> => {
     const tabId = newTabId()
@@ -2230,7 +2233,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     // The chooser's Navegador (@): a blank tab or an address, as a tab of the chooser's place; her open tabs, brought forward.
     ui.chooser.source('web', {
       items: () => [
-        { id: 'blank', name: 'Nova guia em branco', hint: 'navegador do tether, sem endereço ainda', icon: 'globe-simple', section: { label: 'Abrir', icon: 'globe-simple' }, primary: true, keywords: ['navegador', 'browser', 'site', 'web', 'internet', 'guia'], button: { verb: 'open', name: 'guia' } },
+        { id: 'blank', name: 'Nova guia em branco', hint: 'navegador do tether, sem endereço ainda', icon: 'globe-simple', section: { label: 'Abrir', icon: 'globe-simple' }, primary: true, keywords: ['navegador', 'browser', 'site', 'web', 'internet', 'guia'], button: { verb: 'create', name: 'guia' } },
         ...padTabs().filter(t => isPersonOwned(t.ownerSlotId)).map(t => ({
           id: `tab:${t.tabId}`, name: t.title || t.url || 'Guia', hint: t.url, icon: 'globe-simple',
           section: { label: 'Suas guias abertas', icon: 'clock-counter-clockwise' }, keywords: [t.url], button: { verb: 'open' as const, name: t.title || 'guia' },
@@ -2247,6 +2250,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     }),
     ui.links.provideBrowser({
       open: (url, opts) => {
+        if (opts.deskId) { void newTabOnDesk(url, opts.deskId, true); return }
         sideOrigin = opts.side || opts.here ? opts.originPane : undefined
         sidePlacement = opts.here && !opts.side ? 'within' : 'right'
         void newTab(url)

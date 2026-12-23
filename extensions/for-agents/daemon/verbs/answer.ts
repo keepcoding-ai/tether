@@ -1,6 +1,7 @@
 // `agents answer`: answers the permission card (or question) that is on the pane's screen NOW. The card is read at the moment
 // of the call (`detect`); with none on the screen the answer is `no-request`, so a late answer never lands as typing in the box.
 import { buildContext } from '../context.ts'
+import { contentOf } from '../direct-screen.ts'
 import { commanded, conductorFor, GUIA_PROP, ok, refuse, touch, wantString, type VerbDef } from './common.ts'
 
 const NAMED = ['yes', 'session', 'always', 'no']
@@ -24,7 +25,8 @@ export const answerVerb: VerbDef = {
     if (why) refuse(why, 'a guia está com a pessoa agora; nada foi enviado')
     const seen = await detector.detect!(ctx)
     if (seen.state !== 'permission' && seen.state !== 'question' && seen.state !== 'dialog') refuse('no-request', 'não há pedido na tela desta guia')
-    const r = await conductor.answer!(ctx, choice)
+    const asked = contentOf(seen)
+    const r = await conductor.answer!(ctx, choice, (now) => contentOf(now) === asked)
     touch(deps, paneId, caller.slotId, 'answer')
     const option = seen.card.options.find((o) => o.id === choice)
     const card = option?.label ?? seen.card.title

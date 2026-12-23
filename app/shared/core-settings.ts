@@ -13,6 +13,7 @@ import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
 import { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, PLAIN_CLICK_KEY, PLAIN_CLICK_LABELS } from './link-settings.ts'
 import { DRAWER_COUNT, DRAWER_DEFAULT_KEY, DRAWER_MODE_DEFAULT, DRAWER_MODE_KEY, DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NUMBERS, defaultDrawerName, drawerNameKey } from './drawer-settings.ts'
+import { UPDATE_CHANNEL_DEFAULT, UPDATE_CHANNEL_KEY, UPDATE_URL_DEFAULT, UPDATE_URL_KEY } from './update-settings.ts'
 import { RETENTION_DEFAULT_DAYS, RETENTION_KEY, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './resource-life.ts'
 
 export const CORE_SETTINGS: ConfigurationNode = {
@@ -78,7 +79,7 @@ export const CORE_SETTINGS: ConfigurationNode = {
     },
     [PLAIN_CLICK_KEY]: {
       type: 'string', default: PLAIN_CLICK_DEFAULT, enum: [...PLAIN_CLICK_CHOICES], enumLabels: [...PLAIN_CLICK_LABELS],
-      title: 'Clique simples num endereço', description: 'O que um clique simples faz num endereço (http) dentro das falas de um canal. Também se escolhe com a estrela no menu do link (botão direito). Em notas e terminais o clique simples é do texto.', section: 'Links', order: 25,
+      title: 'Clique simples num endereço', description: 'O que um clique simples faz num endereço (http) dentro das falas de um canal. Também se escolhe com a estrela no menu do link (botão direito). Sem escolha sua, o clique simples abre na visão rápida. Em notas e terminais o clique simples é do texto.', section: 'Links', order: 25,
     },
     [SUSPEND_ENABLED_KEY]: {
       type: 'boolean', default: DEFAULT_SUSPEND.enabled, title: 'Suspender guias ociosas',
@@ -93,6 +94,14 @@ export const CORE_SETTINGS: ConfigurationNode = {
       type: 'integer', default: RETENTION_DEFAULT_DAYS, min: RETENTION_MIN_DAYS, max: RETENTION_MAX_DAYS, title: 'Guardar o que os agentes fecham ou apagam (dias)',
       description: 'Guias do navegador, sessões de uso do computador e processos de fundo que os agentes fecharam, ou mandaram para a sua reserva ao apagar, somem sozinhos depois desses dias.',
       section: 'Recursos dos agentes', order: 40,
+    },
+    [UPDATE_CHANNEL_KEY]: {
+      type: 'string', default: UPDATE_CHANNEL_DEFAULT, title: 'Canal de atualizações',
+      description: 'De qual canal vem o aviso de versão nova: stable (o padrão) ou beta.', section: 'Atualizações', order: 45,
+    },
+    [UPDATE_URL_KEY]: {
+      type: 'string', default: UPDATE_URL_DEFAULT, title: 'Endereço do canal',
+      description: 'Onde está o manifesto assinado do canal; <channel> vira o nome do canal.', section: 'Atualizações', order: 46,
     },
   },
 }

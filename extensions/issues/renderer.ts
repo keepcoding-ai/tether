@@ -278,7 +278,7 @@ export function activate(ui: TetherUi): Disposable[] {
       pickFile: () => window.tether.pickFile(),
       pathOf: (file) => window.tether.pathForFile(file),
       mac: IS_MAC,
-      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how }) },
+      open: (path, how) => { openLink({ kind: 'file', path, isDirectory: false }, { how, navigation: true }) },
       openFolder: (path) => ui.shell.openPath(path),
     },
     freeze: () => ui.surfaces.freezeWhile('issue-folder'),

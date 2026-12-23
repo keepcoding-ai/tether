@@ -21,6 +21,7 @@ const NOTHING_TO_LOSE = [
   `${NOTE} imagePreviewLayout`,
   `${NOTE} mdPreviewLayout`,
   'extensions/computer/replay-pane.ts REPLAY_LAYOUT',
+  'extensions/faults-screen/renderer.ts FAULTS_SCREEN_LAYOUT',
   'extensions/perf-screen/renderer.ts PERF_SCREEN_LAYOUT',
   'extensions/processes/renderer.ts process',
   'extensions/quick-actions/renderer.ts QUICK_ACTIONS_LAYOUT',

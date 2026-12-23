@@ -8,6 +8,7 @@
 import { identityView, type IdentityInput } from './agent-identity.ts'
 import { hueOf } from './agent-hue.ts'
 import { icon } from './icons.ts'
+import { deadlineText } from './pane-request-rules.ts'
 import { createSelect } from './select-button.ts'
 import {
   addItem, ASK_REPLY_MAX, canExpand, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, replyTextOf, spentFraction,
@@ -80,7 +81,7 @@ export function createAskCarousel(): AskCarousel {
   let timer: ReturnType<typeof setTimeout> | undefined
   let host: HTMLElement | undefined
   /** The parts of the card in view that the clock repaints without redrawing the card. */
-  let clock: { ring?: HTMLElement; left?: HTMLElement; age?: HTMLElement } = {}
+  let clock: { ring?: HTMLElement; left?: HTMLElement; age?: HTMLElement; until?: HTMLElement } = {}
 
   const held = (): boolean => expanded || hover || focus
 
@@ -111,6 +112,8 @@ export function createAskCarousel(): AskCarousel {
     if (isRunning(state, held())) {
       runningSince = performance.now()
       timer = setTimeout(onTimer, Math.max(16, Math.min(1000, v.leftMs ?? 1000)))
+    } else if (v.item.until !== undefined) {
+      timer = setTimeout(onTimer, 1000)
     } else if (v.item.kind === 'question') {
       const age = performance.now() - (arrived.get(v.item.id) ?? performance.now())
       timer = setTimeout(onTimer, age < 60_000 ? 1000 - (age % 1000) : 60_000 - (age % 60_000))
@@ -148,6 +151,7 @@ export function createAskCarousel(): AskCarousel {
     const p = pickOf(item)
     const answer = outcomeOf(item, outcome, { actionId, optionId: optionId ?? p.optionId, values: p.values, text: p.text })
     if (!answer) return
+    if (item.mirror) { emit(answer); return }
     change(() => { state = removeItem(state, item.id); forget(item.id) })
     emit(answer)
   }
@@ -188,6 +192,10 @@ export function createAskCarousel(): AskCarousel {
   }
 
   const timerView = (entry: AskEntry): HTMLElement => {
+    if (entry.item.until !== undefined) {
+      clock.until = el('span', 'ask-tm', deadlineText(entry.item.until, Date.now()))
+      return clock.until
+    }
     if (entry.item.kind === 'question') {
       const t = el('span', 'ask-tm ask-tm-wait', 'sem prazo · ')
       t.title = 'Pergunta não expira'
@@ -216,6 +224,7 @@ export function createAskCarousel(): AskCarousel {
       clock.ring.style.setProperty('--p', String(spentFraction({ ...v, leftMs: Math.max(0, left) })))
       if (clock.left) clock.left.textContent = String(Math.max(0, Math.ceil(left / 1000)))
     }
+    if (clock.until && v.item.until !== undefined) clock.until.textContent = deadlineText(v.item.until, Date.now())
     if (clock.age) clock.age.textContent = ageText(performance.now() - (arrived.get(v.item.id) ?? performance.now()))
   }
 
@@ -359,7 +368,7 @@ export function createAskCarousel(): AskCarousel {
       b.addEventListener('click', () => finish(item, 'answered', a.id))
       bar.append(b)
     }
-    if (item.kind === 'question') {
+    if (item.kind === 'question' && !item.mirror) {
       const no = button('ask-action ask-decline', 'Recusar')
       no.addEventListener('click', () => finish(item, 'declined'))
       bar.append(no)

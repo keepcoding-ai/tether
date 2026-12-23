@@ -44,10 +44,10 @@ export const bridgeOpener = (): BridgeOpener | undefined => bridge
 /**
  * The browser extension's way to open an http(s) address in a tab of the person's own: `side` false brings it to the front in
  * the Browser desk; `side` true opens it beside the pane the link was clicked in (`originPane`); `here` true opens it as a tab in
- * the group of `originPane`, in this desk.
+ * the group of `originPane`, in this desk; `deskId` (the default desk) wins over both: born there, the person stays.
  */
 export interface BrowserOpener {
-  open(url: string, opts: { side: boolean; here?: boolean; originPane?: string }): void
+  open(url: string, opts: { side: boolean; here?: boolean; originPane?: string; deskId?: string }): void
   /**
    * The quick view of an address: a tab of the person's own, drawn behind (in the Browser desk, nothing comes to the front);
    * resolves with its pane id once the pane exists, for the card to lend it (undefined: it did not open). Absent: no preview.

@@ -4,9 +4,15 @@
 // SlotPort, so its door stays inert for good. Reads that find nothing answer empty rather than throw, except readScreen,
 // which has no honest empty answer.
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { agentRegistry } from '../../agents/registry.ts'
+import { faultsDir } from '../../core/faults-capture.ts'
+import { createFaultStore } from '../../core/faults-store.ts'
+import { FAULT_HAND_REQUEST } from '../../../app/shared/fault-hand.ts'
+import { createFaultHand } from '../fault-hand.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { SlotState } from '../protocol.ts'
+import type { PaneAct, PaneVerdict } from '../asker-guard.ts'
 import { DoorError, type DoorRequestHandler, type DoorSeams, type InputMark, type InputOrigin, type LaunchContext, type LaunchGrant, type SlotPort } from './port.ts'
 import { DecisionHolds } from './decision.ts'
 import { DeliveryService } from './delivery.ts'
@@ -18,7 +24,7 @@ import { ObjectService } from './objects.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { DOOR_MCP_SERVER, ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 
@@ -57,6 +63,9 @@ export class DoorHost implements DoorSeams {
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
   private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
 
+  /** Per adopted agent, the MCP servers it was left without (SlotState.lostMcp). Emptied when its run ends. */
+  private readonly lostMcp = new Map<string, Set<string>>()
+
   /** The core's notices and questions to the person (`person notify`, `person ask`); only in tetherd's own door. */
   readonly ask: AskQueue | undefined
   /** What the core itself registers (the ask queue's verbs, requests and delivery). */
@@ -86,9 +95,10 @@ export class DoorHost implements DoorSeams {
     this.decisions = new DecisionHolds({ log: (msg) => this.log(msg), ...(opts.decisionSettleMs !== undefined ? { settleMs: opts.decisionSettleMs } : {}) })
     this.requests.register('decision-hold', this.decisions.handleHold)
     this.requests.register('decision-release', this.decisions.handleRelease)
-    this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef })
+    this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef, onLost: (slotId, lost) => this.mcpLost(slotId, DOOR_MCP_SERVER, lost) })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
+    if (opts.ask) this.coreFaultHand()
   }
 
   /** The ask queue on the core's own parts of the door: verbs and delivery as an extension gets them, under `core`. */
@@ -104,6 +114,32 @@ export class DoorHost implements DoorSeams {
     })
     ask.register(own)
     return ask
+  }
+
+  /** The app's request that hands a recorded fault to an agent (../fault-hand.ts). It turns nothing on: launches go as the ask queue left them. */
+  private coreFaultHand(): void {
+    const own = this.coreOwn
+    const hand = createFaultHand({
+      faultLines: async (sig) => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).lines(sig) : [],
+      slots: this.slotsService.apiFor(ASK_OWNER, own),
+      delivery: this.delivery.apiFor(ASK_OWNER, own),
+      takesChannel: (kind) => { const a = agentRegistry.get(kind); return !!a?.mcp?.http && !!(a.channel || a.channelPlan) },
+      channelOpen: (slotId, ms) => new Promise((resolve) => {
+        const done = (): void => { clearTimeout(timer); sub.dispose(); resolve() }
+        const sub = this.mcp.onDidStream((id, open) => { if (id === slotId && open) done() })
+        const timer = setTimeout(done, ms)
+        if (this.mcp.connected(slotId)) done()
+      }),
+      desk: (ref) => {
+        const desk = this.desks.pointed(ref)
+        if (desk.kind === 'system') throw new DoorError('bad-request', `a mesa "${desk.name}" é de sistema`)
+        return desk.id
+      },
+    })
+    this.extRequests.requestsFor(ASK_OWNER, own).handle(FAULT_HAND_REQUEST, (args, ctx) => {
+      if (ctx.client !== 'app') throw new DoorError('door-denied', 'só o app entrega uma falha a um agente')
+      return hand(args)
+    })
   }
 
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */
@@ -144,12 +180,25 @@ export class DoorHost implements DoorSeams {
     return this.handlers.get(t)
   }
 
-  decorate(meta: SlotMeta, state: SlotState): void { this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
+  adopted(slotIds: readonly string[]): Promise<void> { return this.mcp.restore(slotIds) }
+
+  mcpLost(slotId: string, server: string, lost: boolean): void {
+    const of = this.lostMcp.get(slotId) ?? new Set<string>()
+    if (lost) of.add(server)
+    else of.delete(server)
+    if (of.size > 0) this.lostMcp.set(slotId, of)
+    else this.lostMcp.delete(slotId)
+    this.portRef?.broadcastState(slotId)
+  }
+
+  decorate(meta: SlotMeta, state: SlotState): void { const lost = this.lostMcp.get(meta.slotId); if (lost) state.lostMcp = [...lost]; this.attentionService.decorate(meta, state); this.desks.decorate(meta, state) }
 
   /** What a slot born now records as its origin (see DeskService.originFor). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'> { return this.desks.originFor(deskId) }
 
   stateChanged(state: SlotState): void { this.suspend.stateChanged(state); this.attentionService.stateChanged(state); this.slotsService.stateChanged(state); this.delivery.stateChanged(state) }
+
+  output(slotId: string): void { this.slotsService.output(slotId) }
 
   userFree(slotId: string): boolean { return this.delivery.presence.isFree(slotId, Date.now(), 'user') }
 
@@ -159,13 +208,22 @@ export class DoorHost implements DoorSeams {
    * Where a pane born through the pipe's `create` goes: `ref` is the desk pointed at; without it, `auto` lets the affinity rule
    * decide (the agent's own, or the person's screen). `asker`: the slot's identity the request came with; it must prove itself
    * (its key). A shell pane is the person's own terminal inside the tether (it carries the same environment): she counts as the person.
+   * `agent`: the agent the asker acts as, when the core already resolved it (a shell an agent created).
    * `opened` runs once the pane is born.
    */
-  deskRequest(ref: string | undefined, asker?: { slotId: string; key?: string }, auto = false): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
+  deskRequest(ref: string | undefined, asker?: { slotId: string; key?: string }, auto = false, agent?: string): { paneRequest: { deskId: string }; opened?: () => void } | undefined {
     if (asker && !this.slotKeys.verify(asker.slotId, asker.key)) throw new DoorError('door-denied', 'a identidade do painel não confere')
-    const agentSlot = asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined
+    const agentSlot = agent ?? (asker && this.portRef?.stateOf(asker.slotId)?.kind !== 'shell' ? asker.slotId : undefined)
     return this.desks.requestForTarget(ref, agentSlot, auto)
   }
+
+  async keysReady(): Promise<void> { await Promise.all([this.slotKeys.ready, this.objects.ready.catch(() => {}), this.desks.ready]) }
+
+  proves(slotId: string, key: string | undefined): boolean { return this.slotKeys.verify(slotId, key) }
+
+  actOn(slotId: string, paneId: string, act: PaneAct): PaneVerdict { return this.desks.actOn(slotId, paneId, act) }
+
+  commanderOf(paneId: string): string | undefined { return this.desks.commanderOf(paneId) }
 
   noteHabit(deskId: string, what: { folder?: string; profileId?: string }): void { this.desks.noteHabit(deskId, what) }
 
@@ -195,9 +253,9 @@ export class DoorHost implements DoorSeams {
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
   connClosed(conn: number): void { this.decisions.connClosed(conn); this.extRequests.connClosed(conn) }
-  exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
+  exited(slotId: string): void { this.lostMcp.delete(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
-  forgotten(slotId: string): Promise<void> { this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
+  forgotten(slotId: string): Promise<void> { this.lostMcp.delete(slotId); this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
 
   /**
    * The start, after the extensions activated: a hold whose extension is not active (turned off, failed, gone) is a hold

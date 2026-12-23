@@ -17,8 +17,10 @@ import { processStartTime, type StartTimeMethod } from './core/liveness.ts'
 import { parseEventLine } from './core/store-model.ts'
 import { tetherHome } from './core/paths.ts'
 import { DaemonClient, pingDaemon, type Hello } from './daemon/client.ts'
-import { pipePath } from './daemon/protocol.ts'
+import { pipePath, type SlotState } from './daemon/protocol.ts'
+import { slotTitle } from '../app/shared/agent-info.ts'
 import { procdPipePath } from './procd/protocol.ts'
+import { readUpdateState, updateStatePath, type UpdateState } from './update/state.ts'
 
 export type Level = 'OK' | 'AVISO' | 'ERRO'
 
@@ -141,6 +143,26 @@ async function probeProcHost(pipe: string, home: string, daemonUp: boolean): Pro
   return facts
 }
 
+/** The adopted agents that did not get their MCP servers back after a swap of tetherd (SlotState.lostMcp). */
+export function checkAgentTools(slots: readonly Pick<SlotState, 'slotId' | 'name' | 'title' | 'cwd' | 'lostMcp'>[]): CheckResult {
+  const name = 'ferramentas dos agentes'
+  const lost = slots.filter((s) => s.lostMcp?.length)
+  if (lost.length === 0) return { level: 'OK', name, detail: 'nenhum agente perdeu as ferramentas do tether' }
+  return {
+    level: 'AVISO', name,
+    detail: `sem ferramentas depois da troca do tetherd: ${lost.map((s) => `${slotTitle(s)} (${s.slotId}): ${s.lostMcp!.join(', ')}`).join('; ')}`,
+    hint: 'reinicie esses agentes (a conversa é retomada)',
+  }
+}
+
+/** Asks the running tetherd; undefined when it does not answer. */
+async function probeAgentTools(pipe: string, home: string): Promise<CheckResult | undefined> {
+  try {
+    const d = await DaemonClient.open(pipe, 'cli', { home })
+    try { return checkAgentTools((await d.request({ t: 'list' })).slots ?? []) } finally { d.close() }
+  } catch { return undefined }
+}
+
 export interface SoulProbe {
   command: string
   found: boolean
@@ -254,6 +276,24 @@ export function checkTerminal(f: TerminalFacts): CheckResult {
   if (!isMintty(f)) return { level: 'OK', name: 'terminal', detail: f.env.WT_SESSION ? 'Windows Terminal' : f.env.TERM_PROGRAM || 'console' }
   if (f.winptyOnPath) return { level: 'OK', name: 'terminal', detail: 'mintty com winpty disponível' }
   return { level: 'AVISO', name: 'terminal', detail: 'mintty sem winpty: claude e soul não terão console', hint: 'use o Windows Terminal, ou instale o winpty e lance com `winpty claude`' }
+}
+
+/** What the app's last check of the update channel recorded (src/update/state.ts); the doctor makes no request. */
+export function checkUpdates(state: UpdateState | undefined): CheckResult {
+  const name = 'atualizações'
+  if (!state) return { level: 'OK', name, detail: 'ok (o app ainda não checou)' }
+  if (state.disabled) return { level: 'OK', name, detail: `desligadas: ${state.disabled}` }
+  const e = state.lastError
+  if (e?.security) return { level: 'AVISO', name, detail: `falha de segurança na última checagem: ${e.message}`, hint: 'confira "update.url" nas configurações; o manifesto recusado não muda nada no app' }
+  if (e) return { level: 'OK', name, detail: `ok (a última checagem não alcançou o canal: ${e.message})` }
+  const { kind, version } = state.result
+  return { level: 'OK', name, detail: kind === 'none' || kind === 'unknown' ? 'ok' : `ok (versão ${version} disponível: rode de novo a linha de instalação)` }
+}
+
+async function probeUpdates(home: string): Promise<CheckResult> {
+  try { return checkUpdates(await readUpdateState(updateStatePath(home))) } catch (e) {
+    return { level: 'AVISO', name: 'atualizações', detail: `o estado não pôde ser lido: ${(e as Error).message}` }
+  }
 }
 
 export function formatReport(results: CheckResult[]): string {
@@ -412,11 +452,14 @@ export async function runDoctor(): Promise<CheckResult[]> {
 
   const home = tetherHome()
   results.push(probeHome(home))
+  results.push(await probeUpdates(home))
 
   const pipe = pipePath(home, userInfo().username)
   const hello = await pingDaemon(pipe, home)
   results.push(checkDaemon(pipe, hello))
   results.push(checkProcHost(await probeProcHost(pipe, home, hello !== undefined)))
+  const tools = hello ? await probeAgentTools(pipe, home) : undefined
+  if (tools) results.push(tools)
 
   let soulIsNode = false
   try { soulIsNode = isNodeExecutable((await resolveSoulCommand()).command) } catch { /* reported by probeSoul */ }

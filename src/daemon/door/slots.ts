@@ -37,6 +37,8 @@ export class SlotsService {
   private readonly log: (msg: string) => void
   private readonly desks: () => PaneRequester | undefined
   private readonly listeners = new Set<(slot: SlotState) => void>()
+  /** Who listens to the output of one slot; a slot nobody listens to has no entry. */
+  private readonly outputListeners = new Map<string, Set<() => void>>()
   private readonly typedListeners = new Set<(slotId: string) => void>()
   /** Held slots whose first user typing of the current held period was already told. `setHeld` takes the slot out. */
   private readonly typedTold = new Set<string>()
@@ -63,7 +65,16 @@ export class SlotsService {
   }
 
   /** The slot was forgotten: nothing of it stays here. */
-  forgotten(slotId: string): void { this.typedTold.delete(slotId) }
+  forgotten(slotId: string): void { this.typedTold.delete(slotId); this.outputListeners.delete(slotId) }
+
+  /** The server's `output` hook, on every chunk of every slot: one lookup when nobody listens to this one. */
+  output(slotId: string): void {
+    const listeners = this.outputListeners.get(slotId)
+    if (!listeners) return
+    for (const listener of [...listeners]) {
+      try { listener() } catch (e) { this.log(`door: ouvinte de saída falhou: ${e instanceof Error ? e.message : String(e)}`) }
+    }
+  }
 
   /** The server's `stateChanged` hook: every listener hears it; one that throws does not silence the others. */
   stateChanged(state: SlotState): void {
@@ -121,6 +132,18 @@ export class SlotsService {
       userFree: (slotId) => this.presence()?.isFree(slotId) ?? true,
       userTypedAt: (slotId) => this.presence()?.typedAt?.(slotId),
       paintedAt: (slotId) => this.port()?.paintedAt(slotId),
+      onOutput: (slotId, listener) => {
+        // An object of its own per call: the same function given twice is two subscriptions.
+        const entry = (): void => listener()
+        const set = this.outputListeners.get(slotId) ?? new Set<() => void>()
+        this.outputListeners.set(slotId, set.add(entry))
+        const off = toDisposable(() => {
+          own.delete(off)
+          set.delete(entry)
+          if (set.size === 0 && this.outputListeners.get(slotId) === set) this.outputListeners.delete(slotId)
+        })
+        return own.add(off)
+      },
       awake: (slotId, why) => {
         const waker = this.waker()
         return waker ? waker.awake(slotId, why) : Promise.resolve(this.port()?.stateOf(slotId))
