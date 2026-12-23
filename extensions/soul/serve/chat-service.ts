@@ -21,7 +21,7 @@ import {
   type ConversationsPage, type SoulChatView,
 } from '../chat-protocol.ts'
 import type { SoulEventEnvelope } from './channel.ts'
-import { soulChoice, soulReply, type SoulAnswer, type SoulChoice } from './chat-card.ts'
+import { soulChoice, soulReply, TALK, type SoulAnswer, type SoulChoice } from './chat-card.ts'
 import type { SoulLine } from './chat-lines.ts'
 import { SoulChats, WORKSPACE, type SoulAttached, type SoulChat, type SoulChatSink, type SoulChatsOptions, type SoulChatState } from './chat.ts'
 import { messageOf, SoulChatError } from './errors.ts'
@@ -450,6 +450,7 @@ export class SoulChatService {
     if (!('card' in card) || card.id !== cardId) return noRequest()
     const reply = answers ? soulReply(card, answers)
       : card.state === 'permission' ? soulChoice(card, choice ?? '')
+        : choice === TALK ? soulChoice(card, choice)
         : card.card.options.some((o) => o.id === choice) ? soulReply(card, [{ choices: [Number(choice) - 1] }]) : undefined
     if (!reply) return { ok: false, reason: 'bad-value', message: 'a resposta não serve para este pedido' }
     try {

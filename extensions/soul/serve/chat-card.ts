@@ -70,8 +70,17 @@ function questionCard(id: string, raw: readonly unknown[]): SoulCard {
   }
 }
 
-/** What an option of a permission (or of a plan) means; undefined for an option the card does not have. */
+/** The choice every question takes besides its options: the person would rather talk about it before answering. */
+export const TALK = 'talk'
+/** What the agent reads then (soul-cli's own terminal sends it these words, "Chat about this"). */
+const talkWords = (questions: readonly SoulQuestion[]): string => [
+  'The user wants to clarify these questions. They may have additional information, context or questions for you: take their response into account and reformulate the questions if appropriate. Start by asking what they would like to clarify.',
+  '', 'Questions asked:', ...questions.map((q) => `- ${q.question}`),
+].join('\n')
+
+/** What an option of a permission (or of a plan) means, or `TALK` of a question; undefined for an option the card does not have. */
 export function soulChoice(card: SoulCard, option: string): SoulChoice | undefined {
+  if (card.state === 'question' && option === TALK) return { decision: { behavior: 'deny', message: talkWords(card.card.ask?.questions ?? []) } }
   if (card.state !== 'permission' || !('card' in card) || !card.card.options.some((o) => o.id === option)) return undefined
   if (option === 'no') return { decision: { behavior: 'deny' } }
   if (option === 'session') return { decision: { behavior: 'allow' }, mode: 'acceptEdits' }
@@ -80,15 +89,15 @@ export function soulChoice(card: SoulCard, option: string): SoulChoice | undefin
 
 /**
  * The answers to `card.ask`: what `answerQuestion` takes (each question's words to the labels and text joined by ', '), or, for
- * a plan, the refusal that carries what to change. Undefined when they do not fit the card.
+ * a plan and for any other permission, the refusal that carries what to do instead. Undefined when they do not fit the card.
  */
 export function soulReply(card: SoulCard, answers: readonly SoulAnswer[]): { answers: Record<string, string> } | SoulChoice | undefined {
   const ask = 'card' in card ? card.card.ask : undefined
-  if (!ask) return undefined
-  if (ask.changes !== undefined) {
+  if (card.state === 'permission') {
     const message = answers[0]?.text?.trim()
     return answers.length === 1 && answers[0]!.choices.length === 0 && message ? { decision: { behavior: 'deny', message } } : undefined
   }
+  if (!ask) return undefined
   if (answers.length !== ask.questions.length) return undefined
   const out: [string, string][] = []
   for (const [i, q] of ask.questions.entries()) {

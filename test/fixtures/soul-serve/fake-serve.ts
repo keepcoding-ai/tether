@@ -61,7 +61,8 @@ function verb(send: Send, method: string, p: Record<string, any>): unknown {
       return { accepted: 'started', interactionId: 't1', queueDepth: 0 }
     }
     case 'session/respondPermission':
-      if (p.callId !== 'c1') throw new Refusal(4090, 'no such permission')
+      // q3: a question, refused by the same method.
+      if (p.callId !== 'c1' && p.callId !== 'q3') throw new Refusal(4090, 'no such permission')
       if (existsSync(join(notes, 'keep-turn'))) return {}
       publish(p.sessionId, { type: 'turn_end', outcome: p.decision.behavior })
       s.running = false

@@ -166,6 +166,9 @@ test('a permission: only the card that waits is answered, a refusal is hers, and
   assert.equal((await k.ask('chat.answer', { id: 'c0', choice: 'yes' })).reason, 'no-request')
   assert.equal((await k.ask('chat.answer', { id: 'c1', choice: 'session' })).reason, 'bad-value') // the card does not offer it
   await k.publish(id, message({ type: 'assistant', uuid: 'w', message: { content: [{ type: 'tool_use', id: 'c1', name: 'Write', input: { path: 'a.txt', content: 'x' } }] } }))
+  assert.equal((await k.ask('chat.answer', { id: 'c1', choice: 'talk' })).reason, 'bad-value') // only a question is talked about
+  assert.deepEqual(await k.ask('chat.answer', { id: 'c1', answers: [{ choices: [], text: 'in b.txt' }] }), { ok: true })
+  assert.deepEqual(k.calls('session/respondPermission').at(-1).params.decision, { behavior: 'deny', message: 'in b.txt' })
   assert.deepEqual(await k.ask('chat.answer', { id: 'c1', choice: 'no' }), { ok: true })
   await k.publish(id, message({ type: 'user', uuid: 'r', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', is_error: true, content: 'denied' }] } }), status({ runState: 'idle' }))
   await until('refused', () => k.of('chat.lines').some((e) => e.events.some((l: SoulLine) => l.tool?.state === 'refused')))
@@ -194,6 +197,11 @@ test('questions: one by its option, several by their answers', async () => {
   assert.deepEqual(await k.ask('chat.answer', { id: 'q2', answers: [{ choices: [0] }, { choices: [0, 1], text: 'C' }] }), { ok: true })
   assert.deepEqual(k.calls('session/answerQuestion')[1].params.answers, { 'One?': 'A', 'Many?': 'A, B, C' })
   await assert.rejects(k.ask('chat.answer', { id: 'q2', answers: 'A' }), { code: 'bad-request' })
+  await k.publish(id, pending('q3', q('One?', false), q('Many?', true)))
+  await until('asked again', () => (k.view().card as { id?: string }).id === 'q3')
+  assert.deepEqual(await k.ask('chat.answer', { id: 'q3', choice: 'talk' }), { ok: true })
+  const talk = k.calls('session/respondPermission').at(-1).params
+  assert.deepEqual([talk.callId, talk.decision.behavior, /One\?[^]*Many\?/.test(talk.decision.message)], ['q3', 'deny', true])
 })
 
 test('settings are checked and kept, and refused while the tab is not up', async () => {

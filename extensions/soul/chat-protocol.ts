@@ -15,8 +15,9 @@
 //   chat.send      { text }              -> ChatSent        nothing is ever sent twice by the tether: on a refusal keep the text
 //   chat.interrupt {}                    -> { state: 'sent' | 'not-busy' | 'refused', reason?, message? }
 //   chat.answer    { id, choice } | { id, answers }  -> ChatResult   `id`: the card's. `choice`: an option's id (a permission,
-//                                           a plan, a single question); `answers`: one per question of `card.ask`, or, for a
-//                                           plan, one with the text of what to change
+//                                           a plan, a single question), or 'talk' for any question (nothing is answered: the
+//                                           agent asks what to clear up); `answers`: one per question of `card.ask`, or, for a
+//                                           plan or a permission, one with the text of what to do instead (a refusal)
 //   chat.control   { id, value }         -> ChatResult      'model' | 'effort' | 'mode'
 // A `chat` tetherd does not have (it restarted) is `bad-request`: open it again, with the `sessionId` kept.
 // Events, each with `chat`:
