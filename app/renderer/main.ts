@@ -2066,6 +2066,7 @@ function treeFactsOf(id: string): TreePaneFacts | undefined {
     asleep: asleepPanes.has(id),
     suspended: suspended.has(id),
     exited: !!s && effectiveStatus(s) === 'exited',
+    labels: wornLabels(id).map(l => l.id),
   }
 }
 
@@ -2079,6 +2080,7 @@ function deskTree(): DeskTree {
     system: desks.systemDesks.map(d => source(d, systemIcons.get(d.id))),
     drawer: meta ? { id: meta.id, name: meta.name, color: meta.color, panes: drawer.desk.panels.map(p => p.id) } : undefined,
     pane: treeFactsOf,
+    labels: allLabels(),
   })
 }
 

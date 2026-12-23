@@ -21,7 +21,7 @@ import { peekShotArgs, SHOT_EVENT, type ShotDoneArgs, type ShotEvent } from '../
 /** The seams of the app this half uses (a subset of TetherUi, so a test can hand a fake one). */
 export interface RemoteActsUi {
   desks: Pick<TetherUi['desks'], 'list' | 'activeId' | 'tree' | 'hibernate' | 'wake' | 'create' | 'rename' | 'recolor' | 'close'>
-  panes: Pick<TetherUi['panes'], 'find' | 'describe' | 'hibernate' | 'suspend' | 'moveToDesk' | 'closeGuide'>
+  panes: Pick<TetherUi['panes'], 'find' | 'describe' | 'hibernate' | 'suspend' | 'moveToDesk' | 'closeGuide' | 'relabel'>
   sessions: Pick<TetherUi['sessions'], 'closed' | 'reopen' | 'forget'>
   agents: Pick<TetherUi['agents'], 'get' | 'nameOf'>
   commands: Pick<TetherUi['commands'], 'run'>
@@ -138,6 +138,17 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
         if (a.to === a.deskId) return no('same-desk')
         const name = title(a.paneId)
         return ui.panes.moveToDesk(a.paneId, a.to) ? done(`guia ${name} movida para a mesa ${deskName(a.to)}`) : no('refused')
+      }
+      case 'panes.label': {
+        if (!inDesk(a.deskId, a.paneId)) return no('unknown-pane')
+        const name = title(a.paneId)
+        const change = a.mode === 'add'
+          ? { add: [a.name], remove: [], ...(a.color ? { color: a.color } : {}), ...(a.icon ? { icon: a.icon } : {}) }
+          : { add: [], remove: [a.name] }
+        const r = await ui.panes.relabel(a.paneId, change)
+        if (r === 'no-pane') return no('unknown-pane')
+        if (r !== 'labeled') return no('cannot')
+        return done(a.mode === 'add' ? `etiqueta ${a.name} posta na guia ${name}` : `etiqueta ${a.name} tirada da guia ${name}`)
       }
       case 'panes.close': {
         if (!inDesk(a.deskId, a.paneId)) return no('unknown-pane')

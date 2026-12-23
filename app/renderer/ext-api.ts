@@ -570,6 +570,8 @@ export interface AgentDesks {
 /** The tree of desks and panes (`desks.tree`): the queue desks, the system desks and the drawer, in that order. */
 export interface DeskTree {
   desks: TreeDesk[]
+  /** The catalog of pane labels. */
+  labels?: { id: string; name: string; color: string; icon: string }[]
 }
 
 /** A desk of the tree. `kind` tells the queue's desks from the system desks (a pill beside the drawer's) and the drawer. */
@@ -587,6 +589,8 @@ export interface TreeDesk {
 /** A pane of the tree, with the flags that are set (the others are absent). */
 export interface TreePane {
   id: string
+  /** Ids of the labels it wears (DeskTree.labels). */
+  labels?: string[]
   /** The pane type's id ('agent', 'note', 'browser', ...), 'unknown' when no type holds it. */
   type: string
   icon: string
