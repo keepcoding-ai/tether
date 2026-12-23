@@ -34,9 +34,11 @@ test('nothing is written without an incident; a burst shares one line and reache
   store.incident({ at: now, kind: 'heartbeat-stall', ms: 1500 })
   await log.flush()
   assert.equal(lines(appStallsPath(dir)), 1)
+  // The short one is on disk too; only the history leaves it out.
+  assert.match(readFileSync(appStallsPath(dir), 'utf8'), /"long-task","ms":300/)
 
   const h = await new PerfHistoryReader(dir).read(1, now + 1000)
-  assert.deepEqual(h.stalls.map((s) => `${s.where}:${s.kind}:${s.durationMs}`).sort(), ['main:slow-io:700', 'window:heartbeat-stall:1500', 'window:long-task:300'])
+  assert.deepEqual(h.stalls.map((s) => `${s.where}:${s.kind}:${s.durationMs}`).sort(), ['main:slow-io:700', 'window:heartbeat-stall:1500'])
   assert.deepEqual(h.points, [])
 })
 
