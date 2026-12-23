@@ -255,6 +255,16 @@ function guardFields(args: object, section: Section, allowed: readonly string[],
   }
 }
 
+/**
+ * The one thing of the plan the person changes herself: the deadline of an impediment on the record, of one step, and nothing else in
+ * the call. It moves and never goes away (hold-rules.ts refuses an empty one); an old blocked step has no deadline to move.
+ */
+function movesDeadline(d: Draft, named: ReadonlySet<string>, f: ItemFields, given: readonly string[], remove: true | undefined): boolean {
+  if (remove || named.size !== 1 || given.length !== 1 || !f.hold) return false
+  const said = Object.entries(f.hold).filter(([, v]) => v !== undefined)
+  return said.length === 1 && said[0]![0] === 'review' && itemAt(d, 'plan', [...named][0]!).hold !== undefined
+}
+
 /** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. `self`: the id of the issue, which an impediment cannot wait for. */
 export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp, self?: string): ActResult {
   const { add, remove, ids, ...fields } = args
@@ -267,7 +277,7 @@ export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp, self?: st
   }
   if (!ids || ids.length === 0) throw new IssueError('bad-arg', 'item: faltam ids (os itens a mudar, como ["p3"]) ou add (um item novo)')
   const named = new Set(ids)
-  if ([...named].some((id) => sectionOf(id) === 'plan')) guardPlan(stamp)
+  if ([...named].some((id) => sectionOf(id) === 'plan') && !movesDeadline(d, named, fields, given, remove)) guardPlan(stamp)
   if (remove) {
     if (given.length > 0) throw new IssueError('bad-arg', `item: remove vem só com ids; tire ${given.join(', ')}`)
     removeItems(d, named)

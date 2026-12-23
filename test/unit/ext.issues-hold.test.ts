@@ -7,7 +7,7 @@ import { dueWords, everyWords, holdOf, holdWords, impededBy, NO_REASON, stepsByQ
 import { applyItem, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
-import { closeIssue, IssueError, openIssue, parseIssueRef, summaryOf, type IssueFinder, type Stamp } from '../../extensions/issues/rules.ts'
+import { closeIssue, IssueError, noticesOf, openIssue, parseIssueRef, summaryOf, type IssueFinder, type Stamp } from '../../extensions/issues/rules.ts'
 import { emptyItems, ItemsDoc, Summary, type HoldArgs, type Issue } from '../../extensions/issues/schema.ts'
 
 const SELF = 'i_ab12cd3'
@@ -220,6 +220,28 @@ describe('changing an impediment', () => {
     assert.equal(change(doc, 'p1', { reason: ' falta  espaço ' }).doc, doc, 'the same again is no act')
     assert.equal(block(doc, 'p1').doc, doc, 'blocked again, with nothing to say')
     assert.equal(step(block(doc, 'p1', { plan: 'outro' }, LATER).doc).hold!.plan, 'outro')
+  })
+
+  test('the person moves the deadline of one step, and nothing else: the owner is told', () => {
+    const doc = held(), person: Stamp = { ...GUGA, at: LATER.at }
+    const r = change(doc, 'p1', { review: '3h' }, person)
+    assert.deepEqual(step(r.doc).hold, { ...step(doc).hold, review: '2026-12-12T14:00:00.000Z', every: 180 })
+    const told = noticesOf({ number: 12, title: 'Deploy', owner: 'a1', to: 'user' }, r.entries)
+    assert.deepEqual(told.map((n) => n.slot), ['a1'])
+    assert.match(told[0]!.line, /^#12 "Deploy" p1: Guga mudou o impedimento de "a" \(prazo\): falta espaço; .*; rever até 12\/12\/2026 \d\d:00 → issues_read/)
+    assert.deepEqual(noticesOf({ number: 12, title: 'Deploy', owner: 'a1', to: 'user' }, change(doc, 'p1', { review: '3h' }).entries), [], 'an agent\'s own change is told to nobody')
+    assert.match(refusal(() => change(doc, 'p1', { review: ' ' }, person)), /o prazo se muda, não se tira/)
+
+    const two = block(planned('a\nb'), 'p1', DISK).doc
+    const no = (args: Parameters<typeof applyItem>[1], d = two): string => refusal(() => applyItem(d, args, person, SELF), 'agent-only')
+    for (const hold of [{ reason: 'x' }, { plan: 'x' }, { wait: { resource: 'internet' } }, { review: '3h', reason: 'x' }, {}] satisfies HoldArgs[]) no({ ids: ['p1'], hold })
+    no({ ids: ['p1'], hold: { review: '3h' }, text: 'x' })
+    no({ ids: ['p1'], hold: { review: '3h' }, state: 'blocked' })
+    no({ ids: ['p1'], hold: { review: '3h' }, move: { to: 'end' } as never })
+    no({ ids: ['p1'], hold: { review: '3h' }, remove: true })
+    no({ ids: ['p1', 'p2'], hold: { review: '3h' } })
+    no({ ids: ['p2'], hold: { review: '3h' } })
+    no({ ids: ['p1'], hold: { review: '3h' } }, { ...two, plan: two.plan.map(({ hold: _, ...i }) => i) })
   })
 
   test('a new wait keeps a deadline still to come, and gets a new suggestion when the kept one has passed', () => {

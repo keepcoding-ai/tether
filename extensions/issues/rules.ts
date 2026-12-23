@@ -524,6 +524,9 @@ export const NOTICE_WORDS_MAX = 600
 const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
+/** The person edits one thing of the plan, the deadline of an impediment (`movesDeadline` of item-rules.ts), and the owner works by it. */
+const movedDeadline = (e: ActivityEntry): boolean => e.by === USER && e.act === 'edit' && e.item !== undefined && sectionOf(e.item) === 'plan'
+
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
@@ -563,7 +566,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
-    const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
+    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
     if (e.waits !== undefined) {
       const asked = askedWords(issueNo(issue.number), e, facts?.doc)
