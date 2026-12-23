@@ -97,24 +97,27 @@ async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
   await sleep(300)
 }
 
-type Command = 'ui.desk-line' | 'ui.tab-border' | 'ui.dim-unfocused'
+type Toggle = 'ui.deskLine' | 'ui.tabBorder' | 'ui.dimUnfocused'
 
-/** Toggles a setting through its command (the ≡ menu no longer carries them) and waits for the renderer to apply it. */
-async function toggle(page: Page, command: Command, want: boolean): Promise<void> {
-  await page.evaluate(c => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand(c), command)
+const setSetting = (page: Page, key: string, value: unknown): Promise<unknown> =>
+  page.evaluate(([k, v]) => (globalThis as unknown as { tether: { settingsSet(key: string, value: unknown): Promise<unknown> } }).tether.settingsSet(k as string, v), [key, value] as const)
+
+/** Writes an on/off setting (the ≡ menu no longer carries them) and waits for the renderer to apply it. */
+async function toggle(page: Page, key: Toggle, want: boolean): Promise<void> {
+  await setSetting(page, key, want)
   await page.waitForFunction(([c, w]) => {
     const s = window.__tether.signals()
-    return (c === 'ui.desk-line' ? window.__tether.deskLine() : c === 'ui.tab-border' ? s.tabBorder : s.dimUnfocused) === w
-  }, [command, want] as const)
+    return (c === 'ui.deskLine' ? window.__tether.deskLine() : c === 'ui.tabBorder' ? s.tabBorder : s.dimUnfocused) === w
+  }, [key, want] as const)
   await page.mouse.move(640, 400)
   await sleep(350) // the dim veil fades over --motion-fast
 }
 
 async function setModes(page: Page, modes: { line: boolean; border: boolean; dim: boolean }): Promise<void> {
-  if ((await page.evaluate(() => window.__tether.deskLine())) !== modes.line) await toggle(page, 'ui.desk-line', modes.line)
+  if ((await page.evaluate(() => window.__tether.deskLine())) !== modes.line) await toggle(page, 'ui.deskLine', modes.line)
   const s = await page.evaluate(() => window.__tether.signals())
-  if (s.tabBorder !== modes.border) await toggle(page, 'ui.tab-border', modes.border)
-  if (s.dimUnfocused !== modes.dim) await toggle(page, 'ui.dim-unfocused', modes.dim)
+  if (s.tabBorder !== modes.border) await toggle(page, 'ui.tabBorder', modes.border)
+  if (s.dimUnfocused !== modes.dim) await toggle(page, 'ui.dimUnfocused', modes.dim)
 }
 
 async function shot(app: ElectronApplication, name: string): Promise<string> {
@@ -289,8 +292,9 @@ test('app signals: line, folder border and dim are independent and combinable (F
     await setModes(page, { line: true, border: false, dim: false })
 
     // 4b. Three dim levels.
-    const level = async (cmd: 'ui.dim-weak' | 'ui.dim-medium' | 'ui.dim-strong', want: string): Promise<void> => {
-      await page.evaluate(c => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand(c), cmd)
+    const level = async (want: 'weak' | 'medium' | 'strong'): Promise<void> => {
+      await setSetting(page, 'ui.dimUnfocused', true)
+      await setSetting(page, 'ui.dimLevel', want)
       await page.waitForFunction(w => window.__tether.signals().dimLevel === w, want)
       await page.mouse.move(640, 400)
       await sleep(350)
@@ -302,26 +306,19 @@ test('app signals: line, folder border and dim are independent and combinable (F
     }, fLone)
     await focusFrame(page, fCrowd)
     assert.equal((await page.evaluate(() => window.__tether.signals())).dimUnfocused, false, 'dim is off before the levels')
-    await level('ui.dim-weak', 'weak') // picking a level also turns the dim on
-    assert.equal((await page.evaluate(() => window.__tether.signals())).dimUnfocused, true, 'picking a level turns the dim on')
+    await level('weak')
     const weak = await veilOf()
     assert.ok(Math.abs(weak.opacity - 0.2) < 0.01, `fraco is .20: ${weak.opacity}`)
-    await level('ui.dim-medium', 'medium')
+    await level('medium')
     const medium = await veilOf()
     assert.ok(Math.abs(medium.opacity - 0.32) < 0.01, `médio is .32: ${medium.opacity}`)
-    await level('ui.dim-strong', 'strong')
+    await level('strong')
     const strong = await veilOf()
     assert.ok(Math.abs(strong.opacity - 0.45) < 0.01, `forte is .45: ${strong.opacity}`)
     assert.equal(weak.color, strong.color, 'the veil colour does not change with the level')
     assert.notEqual(strong.color, 'rgb(0, 0, 0)', 'the veil is the desk background, not black')
     assert.equal((savedSettings(home).ui as Record<string, unknown>).dimLevel, 'strong', 'settings.json ui.dimLevel')
-    // Palette: "Esmaecer: fraco" picks the level too.
-    await page.keyboard.press('Control+Shift+P')
-    await page.waitForFunction(() => (window.__tether as unknown as { palette(): { open: boolean } }).palette().open)
-    await page.keyboard.type('Esmaecer: fraco')
-    await sleep(300)
-    await page.keyboard.press('Enter')
-    await page.waitForFunction(() => window.__tether.signals().dimLevel === 'weak')
+    await level('weak')
     // Turning the dim off keeps the level; turning it on again brings it back.
     await setModes(page, { line: true, border: false, dim: false })
     assert.equal((await page.evaluate(() => window.__tether.signals())).dimLevel, 'weak', 'the level survives the toggle')
@@ -330,8 +327,8 @@ test('app signals: line, folder border and dim are independent and combinable (F
     const dim3: string[] = []
     for (const scheme of ['light', 'dark'] as const) {
       await setTheme(page, scheme)
-      for (const [cmd, name] of [['ui.dim-weak', 'weak'], ['ui.dim-medium', 'medium'], ['ui.dim-strong', 'strong']] as const) {
-        await level(cmd, name)
+      for (const name of ['weak', 'medium', 'strong'] as const) {
+        await level(name)
         await page.mouse.move(900, 20)
         await sleep(300)
         const b64 = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()).toPNG().toString('base64'))
@@ -390,7 +387,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
 
     // 7. A frame with two groups: the dim is per group, so only the active group of the frame with the focus stays clear.
     await setModes(page, { line: true, border: false, dim: true })
-    await level('ui.dim-medium', 'medium')
+    await level('medium')
     await focusFrame(page, fLone)
     const loneId = (await page.evaluate(() => window.__tether.activeId()))!
     page.evaluate(id => window.__tether.duplicate(id, 'right'), loneId).catch(() => {})

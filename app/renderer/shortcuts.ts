@@ -284,7 +284,7 @@ export const DEFAULT_KEYBINDINGS: readonly DefaultEntry[] = [
   { key: 'ctrl+alt+b', command: 'sidebar.right.toggle' },
   // (the notes' defaults come from the note extension's manifest: extensions/note/manifest.ts)
   // ----- look -----
-  { key: 'ctrl+k ctrl+t', command: 'theme.pick' },                  // "color theme": the palette filtered on "Tema"
+  { key: 'ctrl+k ctrl+t', command: 'theme.pick' },                  // "color theme": the value box of the theme setting
   { key: 'ctrl+=', command: 'font.increase' },                      // "zoom in" (VS Code and Windows Terminal take Ctrl+= / Ctrl+- from the shell too)
   { key: 'ctrl+numpad_add', command: 'font.increase' },
   { key: 'ctrl+shift+=', command: 'font.increase' },

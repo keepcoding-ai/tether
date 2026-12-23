@@ -6,7 +6,7 @@ import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
-import type { ConnectionState, RequestBody } from '../shared/api.ts'
+import type { ConnectionState, RequestBody, SettingEntry } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import { stepFontSize, type FontSizeCommand } from '../shared/font.ts'
 import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -32,6 +32,7 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
+import { editSetting, TERMINAL_FONT_KEY, TERMINAL_THEME_KEY, terminalEntries } from './palette-settings.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
@@ -720,9 +721,6 @@ function applyUi(next: UiSettings): void {
   for (const level of DIM_LEVELS) document.body.classList.toggle(`dim-${level}`, ui.dimLevel === level)
   // The radios show the level only while the dim is on.
   for (const li of document.querySelectorAll<HTMLElement>('#app-menu li[data-dim]')) li.setAttribute('aria-checked', String(ui.dimUnfocused && li.dataset.dim === ui.dimLevel))
-  document.querySelector('#app-menu li[data-command="ui.tab-border"]')?.setAttribute('aria-checked', String(ui.tabBorder))
-  document.querySelector('#app-menu li[data-command="ui.dim-unfocused"]')?.setAttribute('aria-checked', String(ui.dimUnfocused))
-  document.querySelector('#app-menu li[data-command="ui.desk-line"]')?.setAttribute('aria-checked', String(ui.deskLine))
 }
 
 // ---------- terminal appearance ----------
@@ -6685,14 +6683,8 @@ const commandHost: CommandHost = {
   convertDrawer: () => { void convertDrawerGesture(drawer.id) },
   closePeek,
   pickPeek,
-  setTheme: setting => window.tether.setTheme(normalizeTheme(setting)),
-  toggleDeskLine: () => window.tether.setUi({ ...ui, deskLine: !ui.deskLine }),
-  toggleTabBorder: () => window.tether.setUi({ ...ui, tabBorder: !ui.tabBorder }),
-  toggleDimUnfocused: () => window.tether.setUi({ ...ui, dimUnfocused: !ui.dimUnfocused }),
-  toggleTabClose: () => window.tether.setUi({ ...ui, tabClose: !ui.tabClose }),
   zoom: step => window.tether.setUi({ ...ui, zoom: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.zoom, step) }),
   chatTextScale: step => window.tether.setUi({ ...ui, chatTextScale: step === 'reset' ? TEXT_SCALE_DEFAULT : stepTextScale(ui.chatTextScale, step) }),
-  setDimLevel: level => window.tether.setUi({ ...ui, dimUnfocused: true, dimLevel: level }),
   openTerminalTheme: () => themeDialog.show(),
   fontSize: command => runFontSizeCommand(command),
   openProfiles: () => openProfiles(),
@@ -6708,7 +6700,8 @@ const commandHost: CommandHost = {
   relaunchApp: () => window.tether.command('relaunch-app'),
   toggleDevTools: () => window.tether.command('toggle-devtools'),
   toggleFullscreen: () => window.tether.command('toggle-fullscreen'),
-  showPalette: (mode, query) => palette.show(mode, query),
+  showPalette: mode => palette.show(mode),
+  editSetting: key => { void changeSettingByKey(key) },
   reopenClosed: () => reopenClosed(),
   cycleTab: step => {
     const active = currentDesk().activePanel
@@ -6946,6 +6939,27 @@ let themeMenu: SelectMenu | undefined
 
 function closeThemeMenu(): void { themeMenu?.close(); themeMenu = undefined }
 
+/** Every setting Ctrl+P shows: the registry's and the terminal's look. */
+async function listSettings(): Promise<SettingEntry[]> {
+  return [...(await window.tether.settingsList()).entries, ...terminalEntries(appearance)]
+}
+
+async function changeSetting(entry: SettingEntry): Promise<void> {
+  if (entry.key === TERMINAL_THEME_KEY) { themeDialog.show(); return }
+  if (entry.key === TERMINAL_FONT_KEY) { themeDialog.show('font'); return }
+  await editSetting(entry, {
+    pick: spec => door.pickList(spec),
+    set: (key, value) => window.tether.settingsSet(key, value),
+    reset: key => window.tether.settingsReset(key),
+    fail: message => showToast({ text: message, ms: 8000 }),
+  })
+}
+
+async function changeSettingByKey(key: string): Promise<void> {
+  const entry = (await listSettings()).find(e => e.key === key)
+  if (entry) await changeSetting(entry)
+}
+
 function setupThemeMenu(): void {
   const btn = $('btn-theme')
   const rows: { id: string; setting: ThemeState['setting']; icon: IconName }[] = [
@@ -7074,7 +7088,10 @@ function setupUi(): void {
     toggleTarget: () => folderOf(projectFolders, paneCwdOf(currentDesk().activePanel?.id), CASE_INSENSITIVE) ?? projectFolders.find(f => f.path === currentProject),
     togglePin: path => setWorkspace(togglePin(workspaceState, path, CASE_INSENSITIVE)),
   }))
-  palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode)
+  palette = new CommandPalette($<HTMLDialogElement>('palette'), commands, () => paletteMode, {
+    list: listSettings,
+    edit: changeSetting,
+  })
   setupMenu()
   setupBuilder()
   setupTopBar()

@@ -88,7 +88,7 @@ async function focusEditor(page: Page, id: string): Promise<void> {
   await page.waitForFunction(id => window.__tether.activeId() === id, id)
 }
 async function appMenuToggle(page: Page): Promise<void> {
-  await page.evaluate(() => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand('ui.minimap'))
+  await page.evaluate(async key => { const t = (globalThis as unknown as { tether: { settingsList(): Promise<{ entries: { key: string; value: unknown }[] }>; settingsSet(key: string, value: unknown): Promise<unknown> } }).tether; await t.settingsSet(key, !(await t.settingsList()).entries.find(e => e.key === key)!.value) }, 'extensions.note.minimap')
 }
 async function tabMenu(page: Page, id: string, label: string): Promise<void> {
   await page.locator(`.tether-tab[data-slot="${id}"]`).click({ button: 'right' })
