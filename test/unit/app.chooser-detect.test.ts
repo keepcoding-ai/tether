@@ -37,9 +37,9 @@ describe('the viewer of a file', () => {
     for (const p of ['a.png', 'b.JPG', 'c.svg']) assert.equal(viewerOf(p).id, 'image', p)
   })
 
-  test('an .html to its preview; a .pdf and the rest to the system (the person\'s browser tabs open http(s) only)', () => {
+  test('an .html and a .pdf to the preview; the rest to the system (the person\'s browser tabs open http(s) only)', () => {
     assert.deepEqual([viewerOf('x.html').id, viewerOf('x.htm').short], ['preview', 'Prévia'])
-    assert.equal(viewerOf('x.pdf').id, 'system')
+    assert.deepEqual([viewerOf('x.pdf').id, viewerOf('x.pdf').short], ['preview', 'Prévia'])
     for (const p of ['a.xlsx', 'b.docx', 'c.zip']) assert.deepEqual([viewerOf(p).id, viewerOf(p).short], ['system', 'Sistema'], p)
   })
 
@@ -59,7 +59,7 @@ describe('the recognized row and chip', () => {
   test('a path: "Abrir <nome>" with the viewer tag, in Tudo and in Arquivos only', () => {
     const it = detectedItem(file, 'all')!
     assert.equal(it.name, 'Abrir relatorio.pdf')
-    assert.equal(it.tag, 'Sistema')
+    assert.equal(it.tag, 'Prévia')
     assert.equal(it.detected, true)
     assert.equal(scopeOfItem(it), 'file')
     assert.ok(detectedItem(file, 'file'))
