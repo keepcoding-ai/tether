@@ -112,10 +112,9 @@ export class DoorHost implements DoorSeams {
     return ask
   }
 
-  /** The app's request that hands a recorded fault to an agent (../fault-hand.ts); only in tetherd's own door. */
+  /** The app's request that hands a recorded fault to an agent (../fault-hand.ts). It turns nothing on: launches go as the ask queue left them. */
   private coreFaultHand(): void {
     const own = this.coreOwn
-    own.add(this.mcp.enableDelivery())
     const hand = createFaultHand({
       faults: async () => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).list() : [],
       slots: this.slotsService.apiFor(ASK_OWNER, own),
