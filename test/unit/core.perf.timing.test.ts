@@ -207,3 +207,82 @@ test('the default slow threshold is 50 ms', () => {
   perf.timed('b', () => { hr.t += 60 })
   assert.equal(perf.snapshot().incidents.length, 1)
 })
+
+/** One lag of `lagMs` after `work`, with `cpuMs` burned by the process: the slotId the incident carries. */
+function lagSlot(lagMs: number, cpuMs: number, work: (perf: Perf, spend: (ms: number) => void) => void): unknown {
+  const cpu = { micros: 0 }
+  const { perf, source, clock, hr } = timedRig({ cpuMicros: () => cpu.micros })
+  work(perf, (ms) => { hr.t += ms })
+  cpu.micros += cpuMs * 1000
+  clock.t += 1000; source.maxNs = lagMs * 1e6; perf.sample()
+  const lag = perf.snapshot().incidents.find((i) => i.kind === 'loop-lag')
+  assert.ok(lag)
+  return (lag.data as { slotId?: string }).slotId
+}
+
+test('loop-lag names the pane that used at least two thirds of it', () => {
+  const run = (ms: number) => lagSlot(300, 300, (p, spend) => p.timed('pane:data', () => spend(ms), 'a'))
+  assert.equal(run(290), 'a')
+  assert.equal(run(200), 'a')
+  assert.equal(run(199), undefined)
+})
+
+test('many small outputs of one pane add up inside one stretch, even interleaved with another pane', () => {
+  assert.equal(lagSlot(200, 200, (p, spend) => p.timed('host:data:chunk', () => {
+    for (let i = 0; i < 40; i++) {
+      p.timed('pane:data', () => spend(4), 'a')
+      if (i % 4 === 0) p.timed('pane:data', () => spend(2), 'b')
+    }
+  })), 'a')
+})
+
+test('two panes sharing the lag, or outputs of separate turns, name no pane', () => {
+  assert.equal(lagSlot(200, 200, (p, spend) => p.timed('host:data:chunk', () => {
+    p.timed('pane:data', () => spend(110), 'a')
+    p.timed('pane:data', () => spend(90), 'b')
+  })), undefined)
+  assert.equal(lagSlot(200, 400, (p, spend) => { for (let i = 0; i < 50; i++) p.timed('pane:data', () => spend(5), 'a') }), undefined)
+})
+
+test('a pane is not blamed when the process barely had CPU, nor for work of nobody', () => {
+  assert.equal(lagSlot(300, 40, (p, spend) => p.timed('pane:data', () => spend(290), 'a')), undefined)
+  assert.equal(lagSlot(300, 300, (p, spend) => { p.timed('store', () => spend(290)); p.timed('pane:data', () => spend(20), 'a') }), undefined)
+})
+
+test('nested sections of a pane are charged once, to the outermost pane; the cause does not leak into the next second', () => {
+  const nested = (outer: string, inner: string) => lagSlot(300, 300, (p, spend) => p.timed('x', () => { spend(80); p.timed('y', () => spend(110), inner) }, outer))
+  assert.equal(nested('a', 'a'), undefined, '190 of 300 ms, not 300')
+  assert.equal(lagSlot(200, 200, (p, spend) => p.timed('x', () => p.timed('y', () => spend(190), 'b'), 'a')), 'a')
+  const cpu = { micros: 0 }
+  const { perf, source, clock, hr } = timedRig({ cpuMicros: () => cpu.micros })
+  perf.timed('pane:data', () => { hr.t += 200 }, 'a')
+  clock.t += 1000; perf.sample()
+  cpu.micros += 1e6; clock.t += 1000; source.maxNs = 200e6; perf.sample()
+  assert.equal((perf.snapshot().incidents.find((i) => i.kind === 'loop-lag')!.data as { slotId?: string }).slotId, undefined)
+})
+
+test('panes past the per-stretch table are ignored and a throwing section keeps the books straight', () => {
+  assert.equal(lagSlot(200, 200, (p, spend) => p.timed('host:data:chunk', () => {
+    for (let i = 0; i < 40; i++) p.timed('pane:data', () => spend(1), `s${i}`)
+  })), undefined)
+  assert.equal(lagSlot(200, 200, (p, spend) => {
+    assert.throws(() => p.timed('x', () => { throw new Error('boom') }, 'a'))
+    p.timed('pane:data', () => spend(190), 'b')
+  }), 'b')
+})
+
+test('real loop: a pane that blocks 300 ms is named', async () => {
+  let cpu = 0 // a loaded machine may starve this process: the CPU rule has its own test
+  const perf = new Perf({ intervalMs: 400, cpuMicros: () => (cpu += 1e6) })
+  const named = () => perf.snapshot().incidents.some((i) => i.kind === 'loop-lag' && (i.data as { slotId?: string }).slotId === 'a')
+  perf.start()
+  try {
+    // The histogram misses a stall that begins right at its reset: more than one try.
+    for (let n = 0; n < 6 && !named(); n++) {
+      await new Promise((r) => setTimeout(r, 130 + n * 37))
+      perf.timed('pane:data', () => { const end = Date.now() + 300; while (Date.now() < end) { /* busy */ } }, 'a')
+      await new Promise((r) => setTimeout(r, 450))
+    }
+  } finally { perf.stop() }
+  assert.ok(named(), JSON.stringify(perf.snapshot().incidents))
+})

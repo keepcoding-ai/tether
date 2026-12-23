@@ -225,6 +225,7 @@ export class PanelHost {
     if (!c) return undefined
     if (this.conn && !this.conn.isClosed) { c.close(); return this.conn }
     this.conn = c
+    c.meter = { enter: () => perf.enter('host:data:chunk'), exit: () => perf.exit() } // many small outputs of one pane add up
     c.on('data', perf.wrap('host:data', (name: string, data: string, off: number | undefined) => this.onData(name, data, off)))
     c.on('lag', (name) => void this.resync(c, name))
     c.on('exit', perf.wrap('host:exit', (name: string, run: number, exit: { code: number }) => this.onExit(name, run, exit.code)))
