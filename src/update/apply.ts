@@ -133,7 +133,13 @@ export class Updater {
       return this.write(record, 'failed', { code: 'reverted', message: `a ${record.version} não confirmou que subiu; voltei para a ${this.deps.current}` })
     }
     if (this.deps.current !== record.from) return this.write(record, 'failed', { code: 'stale', message: `a atualização era da ${record.from}, e roda a ${this.deps.current}` })
-    return this.begin(record.kind, record.mode, () => this.run(record))
+    return this.begin(record.kind, record.mode, async () => {
+      // Nothing was switched, so a baton note on disk is of an apply that died: under it this version's tetherd refuses to
+      // start, and the wait below would ask a tetherd that never comes.
+      await clearHandoff(this.deps.home)
+      await this.deps.holdDaemon(false)
+      return this.run(record)
+    })
   }
 
   private begin(kind: UpdateApply['kind'], mode: ApplyMode, run: () => Promise<UpdateApply>): Promise<UpdateApply> {

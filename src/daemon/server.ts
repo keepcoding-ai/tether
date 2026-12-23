@@ -2199,7 +2199,10 @@ class DaemonImpl implements Daemon {
   private probe(): Promise<void> {
     this.probing ??= runProbe(async (plan, onData, onExit) => {
       const opts = { cols: 80, rows: 24, onData, onExit }
-      return this.panelHostOn ? this.panels().spawn(PROBE_NAME, plan, opts) : spawnPty(plan, opts)
+      if (!this.panelHostOn) return spawnPty(plan, opts)
+      // A tetherd that ended mid-probe left its shell in the host, which refuses a second run of the name.
+      await this.panels().stopRun(PROBE_NAME)
+      return this.panels().spawn(PROBE_NAME, plan, opts)
     }, this.home).finally(() => { this.probing = undefined })
     return this.probing
   }

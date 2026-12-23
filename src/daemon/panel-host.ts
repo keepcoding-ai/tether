@@ -166,6 +166,12 @@ export class PanelHost {
     return this.handle(sub)
   }
 
+  /** Ends the run of `name`, whoever started it; with no host or no such run there is nothing to end. */
+  async stopRun(name: string): Promise<void> {
+    const conn = await this.connection(false)
+    await conn?.request({ t: 'stop', name, graceMs: 0 }).catch(() => {})
+  }
+
   /** A pane already alive in the host (after tetherd restarted). undefined when it is not there or has ended. */
   async adopt(name: string, opts: PanelCallbacks): Promise<AdoptedPanel | undefined> {
     const conn = await this.connection(false)

@@ -14,7 +14,7 @@
 // came up (health.ts), update.lock. current.json changes only by temp file + rename, and nothing here removes a version folder.
 import { mkdir, open, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
-import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomic } from '../exec/atomic-write-async.ts'
+import { errorCode, realAsyncAtomicFs, retryBusy, writeAtomicPatient } from '../exec/atomic-write-async.ts'
 import { isVersion } from './manifest.ts'
 
 /** current.json. Fields this version does not know are kept when it is rewritten. */
@@ -118,7 +118,7 @@ export async function writeCurrent(root: string, value: Current): Promise<void> 
   asCurrent(value)
   await mkdir(root, { recursive: true })
   const path = currentPath(root)
-  await writeAtomic(`${path}.${process.pid}.tmp`, path, JSON.stringify(value, null, 2) + '\n', { ...realAsyncAtomicFs, write: writeDurable })
+  await writeAtomicPatient(`${path}.${process.pid}.tmp`, path, JSON.stringify(value, null, 2) + '\n', { ...realAsyncAtomicFs, write: writeDurable })
 }
 
 /**

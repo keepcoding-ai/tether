@@ -1,6 +1,6 @@
 // The versioned layout of an install in a temp folder: current.json, the switch and what it refuses.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -28,6 +28,19 @@ describe('update layout', () => {
     assert.equal(await readCurrent(root), undefined)
     await writeCurrent(root, { current: '0.1.0', bad: [] })
     assert.deepEqual(await readCurrent(root), { current: '0.1.0', bad: [] })
+    assert.deepEqual(readdirSync(root), ['current.json'])
+  })
+
+  // Windows refuses a rename over a file somebody has open (an antivirus reading it, under load): seen killing the launcher.
+  test('current.json held open for longer than the usual retries is still written', async () => {
+    const root = setup()
+    await writeCurrent(root, { current: '0.1.0', bad: [] })
+    const held = openSync(currentPath(root), 'r')
+    const release = setTimeout(() => closeSync(held), 1_500)
+    try {
+      await writeCurrent(root, { current: '0.2.0', bad: [] })
+    } finally { clearTimeout(release); try { closeSync(held) } catch { /* already */ } }
+    assert.equal((await readCurrent(root))?.current, '0.2.0')
     assert.deepEqual(readdirSync(root), ['current.json'])
   })
 
