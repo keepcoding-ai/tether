@@ -23,6 +23,8 @@ import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
+import { stepsByQuestion } from '../hold-view.ts'
+import type { HoldClock } from './hold-clock.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { ruleChanges } from '../wf-origin.ts'
@@ -47,6 +49,8 @@ export interface IssuesCtx {
   now?: () => number
   /** The shared workflows' folder; absent where workflows are not wired (a ctx of a test that does not use them). */
   workflows?: Workflows
+  /** The clock of the impediments; absent in a ctx that has none. */
+  clock?: Pick<HoldClock, 'wake' | 'lastCheck'>
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -130,7 +134,9 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const attachments = await ctx.store.attachments(id)
   const origins = asList(wf?.from)
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
-  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
+  const waited = new Set(plan.flatMap((i) => i.hold?.wait.resource ?? []))
+  const checks = [...waited].flatMap((r) => ctx.clock?.lastCheck(r) ?? [])
+  return { summary, description, ...(visionChange ? { visionChange } : {}), rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(checks.length > 0 ? { checks } : {}), ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -156,6 +162,9 @@ export interface ActOutcome { acted: boolean; summary: Summary; rev: number; ite
 /** Tells whoever must know of an act, and gives its outcome. */
 function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
   ctx.notifier.tell(r.issue, r.entries, approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)))
+  // The answer a step was waiting for: a hibernated owner comes back to it, as for any review of an impediment.
+  const { owner, pause } = r.issue
+  if (owner !== undefined && owner !== USER && !pause && r.entries.some((e) => e.act === 'resolve' && e.by !== owner && e.item !== undefined && stepsByQuestion(r.doc.plan).has(e.item))) ctx.clock?.wake(owner)
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
 }
 
@@ -234,8 +243,8 @@ export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel,
 
 // ---- the channel -------------------------------------------------------------------------------
 
-/** Who signs what the tether itself writes in an issue (a failed gesture in the channel). */
-const TETHER_AUTHOR: Who = { id: USER, name: 'tether' }
+/** Who signs what the tether itself writes in an issue (a failed gesture in the channel, a call to review an impediment). */
+export const TETHER_AUTHOR: Who = { id: USER, name: 'tether' }
 
 /** The open channel `ref` names (a room name, `#name` or an id), or the refusal that says why not and what to do. */
 async function channelOfRef(ctx: IssuesCtx, ref: string): Promise<Channel> {
