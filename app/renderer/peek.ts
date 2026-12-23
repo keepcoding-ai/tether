@@ -53,7 +53,7 @@ import { emblemNode, type MakeIcon } from './door/tab-emblem-rules.ts'
 import type { TerminalPanel } from './panel.ts'
 import type { LendRefusal } from './pane-loan-rules.ts'
 import {
-  backButton, cardMutesChord, closeTip, dockedBox, lentNotice, paneCardFoot, paneCardHead, paneRefusalText, peekDismiss, peekFoot, peekHeader, peekLabel, peekMenuPlan, peekOpenButton,
+  backButton, cardMutesChord, closeTip, dockedBox, lentNotice, linkOpenButton, paneCardFoot, paneCardHead, paneRefusalText, peekDismiss, peekFoot, peekHeader, peekLabel, peekMenuPlan, peekOpenButton,
   quickEscCloses, screenFoot, screenMenuPlan, screenOpenButton, screenOpenPlan, type Box, type PaneCardFacts, type PeekMenuItem, type PeekOpenButton, type PeekTop, type QuickEscPlace,
 } from './peek-rules.ts'
 import { terminalLayout } from './core-pane-layouts.ts'
@@ -179,12 +179,32 @@ export interface PeekPaneOptions {
 const NO_ABILITIES: QuickAbilities = { expand: false, move: false }
 const DRAG_HINT = 'Arraste o cabeçalho para mover o cartão; duplo clique o devolve ao lugar'
 
+/**
+ * What a followed link adds to the card that shows it (main.ts offerLink): with a default desk, the button that turns it into
+ * a tab goes there; a tab born for the card (an address) also hears when the card lets go of it without it being kept.
+ */
+export interface PeekLink {
+  /** The pane id the card shows for the link (a pane, a screen or a slot). */
+  readonly id: string
+  /** The default desk now; undefined: the card's buttons are the usual ones. */
+  desk(): { id: string; name: string } | undefined
+  /** "Abrir em <desk>": the card is closed already. */
+  open(deskId: string): void
+  /** With no default desk, what "Abrir nesta mesa" does instead of the card's usual: as following the link did (at its line or speech). */
+  here?(): void
+  /** Only a tab born for the card: the desks of its ▾, and `gone` once the card let go of it unkept. */
+  tab?: { places: PlaceHost; gone(): void }
+}
+
 /** A slot shown: `lent` when the panel is the slot's tab's terminal, borrowed (else the card's own); `el` is what sits in the body. */
 interface SlotView { kind: 'slot'; slotId: string; panel: TerminalPanel; lent: boolean; el: HTMLElement }
 /** A screen shown: `released` once the card starts letting it go. */
 interface ScreenView { kind: 'screen'; screen: PeekScreen; wrap: HTMLElement; released: boolean }
 /** A pane shown: `loan` while its content is here, `refusal` when it could not come; `holder` is what sits in the body; `note` a wake's refusal. */
 interface PaneView { kind: 'pane'; paneId: string; loan: ShellLoan | undefined; refusal: LendRefusal | undefined; holder: HTMLElement; note?: string | undefined }
+
+/** The pane id of what the card shows. */
+const viewId = (v: SlotView | ScreenView | PaneView): string => (v.kind === 'slot' ? v.slotId : v.kind === 'screen' ? v.screen.paneId : v.paneId)
 
 /** What a read answers, or `otherwise` when it fails: told to no one, as `views` is asked often and must always answer. */
 function readOr<T>(read: () => T, otherwise: T): T {
@@ -291,6 +311,12 @@ export class PeekCard {
   private readonly qvBand = make('div', 'qv-band')
   private readonly qvBandText = make('span', 'qv-band-t')
   private readonly qvGo = make('button', 'qv-go')
+  /** A followed link's "Abrir em <desk>" with its ▾, in the place of "Ir até a guia". */
+  private readonly qvKeep = make('div', 'peek-split')
+  private readonly qvKeepBtn = make('button', 'peek-open')
+  private readonly qvKeepMore = make('button', 'peek-open-more')
+  /** The followed link the card shows, while it does (`setLink`). */
+  private link: PeekLink | undefined
   /** What the card shows on top. */
   private current: SlotView | ScreenView | PaneView | undefined
   /** The agent under a screen (one level), kept as it was: its terminal attached or still lent. */
@@ -338,6 +364,7 @@ export class PeekCard {
     this.openLabel = el('span', 'label')
     this.openBtn.addEventListener('click', () => {
       const cur = this.current
+      if (cur && this.keepLink(viewId(cur))) return
       if (cur?.kind === 'screen') this.openScreenHere()
       else if (cur?.kind === 'slot' && cur.lent) this.goToTab()
       else this.openHere()
@@ -447,7 +474,71 @@ export class PeekCard {
     this.qvWake.addEventListener('click', () => this.wake())
     this.qvGo.type = 'button'
     this.qvGo.addEventListener('click', () => this.goToPane())
-    this.qvFoot.append(this.qvMenuBar, this.qvHint, this.qvNote, make('span', 'qv-sp'), this.qvGo)
+    this.qvKeepBtn.type = 'button'
+    this.qvKeepBtn.addEventListener('click', () => { if (this.paneId) this.keepLink(this.paneId) })
+    this.qvKeepMore.type = 'button'
+    this.qvKeepMore.title = OPEN_ELSEWHERE_LABEL
+    this.qvKeepMore.setAttribute('aria-label', OPEN_ELSEWHERE_LABEL)
+    this.qvKeepMore.setAttribute('aria-haspopup', 'menu')
+    this.qvKeepMore.append(icon('caret-down'))
+    this.qvKeepMore.addEventListener('click', () => this.showLinkPlaces())
+    this.qvKeep.hidden = true
+    this.qvKeep.append(this.qvKeepBtn, this.qvKeepMore)
+    this.qvFoot.append(this.qvMenuBar, this.qvHint, this.qvNote, make('span', 'qv-sp'), this.qvKeep, this.qvGo)
+  }
+
+  /** Whether the card shows `id`, on top or under a screen. */
+  private shows(id: string): boolean {
+    return [this.current, this.under].some(v => v !== undefined && viewId(v) === id)
+  }
+
+  /** Tells the card that what it shows as `link.id` came from a followed link; one that never came to the card is let go at once. */
+  setLink(link: PeekLink): void {
+    if (!this.shows(link.id)) { link.tab?.gone(); return }
+    this.link = link
+    this.render()
+  }
+
+  /** The default desk the card's button sends `id` to; undefined when it is no followed link, or there is none. */
+  private linkDesk(id: string): { id: string; name: string } | undefined {
+    return this.link?.id === id ? this.link.desk() : undefined
+  }
+
+  /** The link's own "Abrir nesta mesa" for `id`, while there is no default desk (with one, that row means this desk). */
+  private linkHere(id: string): (() => void) | undefined {
+    const link = this.link
+    if (link?.id !== id || !link.here || link.desk()) return undefined
+    return () => link.here!()
+  }
+
+  /** "Abrir em <desk>": the card closes and the link's target becomes a tab there. False when `id` has no such button. */
+  private keepLink(id: string): boolean {
+    const desk = this.linkDesk(id)
+    const link = this.link
+    if (!desk || !link) return false
+    // Kept: the card letting go of it says nothing.
+    this.link = undefined
+    this.close()
+    link.open(desk.id)
+    return true
+  }
+
+  /** The ▾ of a link's tab: "Abrir em outra mesa", as the other cards have it. */
+  private showLinkPlaces(): void {
+    const link = this.link
+    if (!link?.tab) return
+    const r = this.qvKeepMore.getBoundingClientRect()
+    const entries = placeEntries(link.tab.places, link.id, () => { this.link = undefined; this.close() })
+    this.host.contextMenu(r.left, r.bottom + 2, [{ heading: OPEN_ELSEWHERE_LABEL }, ...entries], this.qvKeepMore)
+  }
+
+  /** The card let go of `view`: a followed link it showed, and nothing else in the card still shows, is over. */
+  private dropLink(view: SlotView | ScreenView | PaneView): void {
+    const link = this.link
+    const id = viewId(view)
+    if (!link || link.id !== id || [this.current, this.under].some(v => v !== undefined && v !== view && viewId(v) === id)) return
+    this.link = undefined
+    letGoStep('peek: telling a link was let go', () => { link.tab?.gone() })
   }
 
   get isOpen(): boolean { return this.current !== undefined }
@@ -844,6 +935,8 @@ export class PeekCard {
   private goToPane(): void {
     const id = this.paneId
     if (!id) return
+    // Going to the tab keeps it.
+    if (this.link?.id === id) this.link = undefined
     this.close({ restoreFocus: false })
     this.host.goToPane(id)
   }
@@ -1082,7 +1175,8 @@ export class PeekCard {
       this.paintSeals(this.sealBox, 'sealKey', [])
       this.card.setAttribute('aria-label', s.title)
       this.card.dataset.lent = 'false'
-      this.paintOpenButton(screenOpenButton())
+      const keep = this.linkDesk(s.paneId)
+      this.paintOpenButton(keep ? linkOpenButton(keep.name) : screenOpenButton())
       this.openBtn.disabled = false
       this.moreBtn.disabled = false
       const foot = screenFoot(hints, underName)
@@ -1104,7 +1198,8 @@ export class PeekCard {
     this.card.setAttribute('aria-label', peekLabel(h.title))
     this.card.dataset.lent = String(cur.lent)
     // The drawer's key closes the card too (main.ts toggleDrawer): both chords as the person has them bound.
-    this.paintOpenButton(peekOpenButton(cur.lent))
+    const keep = cur.lent ? undefined : this.linkDesk(cur.slotId)
+    this.paintOpenButton(keep ? linkOpenButton(keep.name) : peekOpenButton(cur.lent))
     this.openBtn.disabled = !cur.lent && h.state === 'ended'
     this.moreBtn.disabled = h.state === 'ended'
     const foot = peekFoot(s?.kind, [], h.state === 'ended')
@@ -1191,6 +1286,19 @@ export class PeekCard {
       this.qvWake.title = foot.wake.title
       if (this.qvWake.textContent !== foot.wake.label) this.qvWake.replaceChildren(icon('sun'), make('span', 'label'))
       setText(this.qvWake.lastElementChild as HTMLElement, foot.wake.label)
+    }
+    const keep = v.loan ? this.linkDesk(v.paneId) : undefined
+    this.qvKeep.hidden = !keep
+    this.qvGo.hidden = !!keep
+    if (keep) {
+      const b = linkOpenButton(keep.name)
+      if (this.qvKeepBtn.title !== b.title) {
+        const label = make('span', 'label')
+        label.textContent = b.label
+        this.qvKeepBtn.title = b.title
+        this.qvKeepBtn.setAttribute('aria-label', b.label)
+        this.qvKeepBtn.replaceChildren(icon(b.icon), label)
+      }
     }
     this.qvGo.title = foot.go.title
     if (this.qvGo.textContent !== foot.go.label) {
@@ -1291,6 +1399,7 @@ export class PeekCard {
     v.released = true
     v.wrap.remove()
     letGoStep('peek: screen dispose', () => { v.screen.dispose() })
+    this.dropLink(v)
   }
 
   /** Gives a pane's content back to its tab (with its size and visibility told again: pane-shell.ts), and empties the holder. */
@@ -1302,11 +1411,13 @@ export class PeekCard {
       if (!loan.fresh) letGoStep('peek: telling a pane is back', () => { this.host.onPaneLendChange(v.paneId, false) })
     }
     v.holder.remove()
+    this.dropLink(v)
   }
 
   /** Gives back a slot view: a lent terminal to its tab, the card's own terminal to the host (disposed). */
   private releaseSlot(v: SlotView, detach: boolean): void {
     v.el.classList.remove('peek-under')
+    this.dropLink(v)
     if (!v.lent) { letGoStep('peek: terminal release', () => { this.host.releasePanel(v.panel, detach) }); return }
     letGoStep('peek: terminal take back', () => { v.panel.takeBack() })
     letGoStep('peek: telling a terminal is back', () => { this.host.onLendChange(v.slotId, false) })
@@ -1322,16 +1433,20 @@ export class PeekCard {
     const slotId = this.slotId
     if (!slotId) return
     // Closed (detached) before the tab is born: the tab's own attach comes after, so nothing cuts its output.
+    const here = this.linkHere(slotId)
     this.close({ restoreFocus: false })
-    this.host.openHere(slotId)
+    if (here) here()
+    else this.host.openHere(slotId)
   }
 
   /** "Abrir nesta mesa" of a screen: the card closes (an agent under it goes back too) and the screen becomes a tab here. */
   private openScreenHere(): void {
     const typeId = this.screenType
     if (!typeId) return
+    const here = this.screenId ? this.linkHere(this.screenId) : undefined
     this.close({ restoreFocus: false })
-    this.host.openScreenHere(typeId)
+    if (here) here()
+    else this.host.openScreenHere(typeId)
   }
 
   /** "Ir para a guia": the terminal goes back to the tab first, then the tab comes forward with the keyboard. */

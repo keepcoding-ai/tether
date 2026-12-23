@@ -35,7 +35,7 @@ export interface ChannelPanes {
   /** The channel pane's options (the chooser puts it in an empty pane's place). */
   optionsOf(channelId: string, name?: string): AddPanelOptions
   /** Opens the channel as a tab on a desk out of view, without switching desks or taking the keyboard; false when refused (desk unknown, or the channel already has a tab). */
-  openOn(channelId: string, deskId: string, name?: string): boolean
+  openOn(channelId: string, deskId: string, name?: string, front?: boolean): boolean
   /** "Abrir o canal da mesa X": born in X (here when X is gone) and the person goes there; an open channel is brought forward. */
   openAtDesk(channelId: string, deskId: string, name?: string): void
   snapshot(channelId: string): PaneSnapshot | undefined
@@ -192,9 +192,9 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     if (ui.panes.find(id)) { ui.panes.reveal(id); return }
     ui.panes.open(paneOptions(channelId, name))
   }
-  const openOn = (channelId: string, deskId: string, name?: string): boolean => {
+  const openOn = (channelId: string, deskId: string, name?: string, front?: boolean): boolean => {
     if (ui.panes.find(channelPaneId(channelId))) return false
-    return ui.panes.openOnDesk(paneOptions(channelId, name), deskId) !== undefined
+    return ui.panes.openOnDesk(paneOptions(channelId, name), deskId, front ? { front: true } : undefined) !== undefined
   }
 
   const openAtDesk = (channelId: string, deskId: string, name?: string): void => {
