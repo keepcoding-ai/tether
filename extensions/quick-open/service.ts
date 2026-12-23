@@ -6,6 +6,7 @@
 // core's (app/main/file-open-main.ts).
 import { statSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
+import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { failedResult, type ProjectRef, type QuickOpenItem, type QuickOpenResult } from '../../app/shared/quick-open.ts'
 import { MAX_RESULTS } from '../../app/main/file-index.ts'
 import type { WorkerNote, WorkerRequest, WorkerSearch } from '../../app/main/file-index-worker.ts'
@@ -52,6 +53,7 @@ class IndexWorker {
     })
     w.on('error', err => {
       console.error('quick open: o índice parou', err)
+      captureThrown('error', 'ext:quick-open', err)
       if (this.worker === w) this.reset(`o índice de arquivos parou: ${err.message}`)
     })
     w.on('exit', code => { if (this.worker === w) this.reset(`o índice de arquivos saiu (código ${code})`) })

@@ -65,7 +65,7 @@ export function failedRequirement(requires: readonly string[] = [], failed: read
  * Activates the entries of `list` that are on, with the api `apiFor` builds per extension; everything registered goes into
  * `store`, in a store per extension that `owned` (when given) keeps by id.
  */
-export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor: (id: string) => A, store: DisposableStore, states: ExtensionStates, owned?: Map<string, DisposableStore>): ActivationResult {
+export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor: (id: string) => A, store: DisposableStore, states: ExtensionStates, owned?: Map<string, DisposableStore>, onError?: (id: string, error: unknown) => void): ActivationResult {
   const { ordered, disabled, failed } = activationOrder(list, states)
   const active: string[] = []
   for (const e of ordered) {
@@ -83,6 +83,7 @@ export function activateExtensions<A>(list: readonly ExtensionEntry<A>[], apiFor
       const error = err instanceof Error ? err.message : String(err)
       console.error(`extensão ${e.manifest.id}: falha ao ativar: ${error}`)
       failed.push({ id: e.manifest.id, error })
+      try { onError?.(e.manifest.id, err) } catch { /* reporting never changes the outcome */ }
     }
   }
   return { active, disabled, failed }

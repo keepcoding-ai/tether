@@ -107,6 +107,11 @@ export interface ProcCard extends ProcNote {
   description?: string
   info: Record<string, string>
   registeredBy: ProcAuthor
+  /**
+   * Whose the recipe is, by the identity of the connection that sent it (`registeredBy` is only what the client said). Absent:
+   * what `registeredBy` says. An agent's recipe always runs marked (asker.ts ENV_AGENT_PROCESS), whoever starts it.
+   */
+  recipeBy?: 'agent' | 'person'
   createdAt: string
   /** Registered by the remote portal ("Novo processo" from afar): counts against the live ceiling (src/daemon/afar-caps.ts). */
   fromAfar?: true

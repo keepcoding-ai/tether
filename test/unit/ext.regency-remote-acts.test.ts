@@ -42,6 +42,7 @@ function fakeApp() {
       suspend: async (id) => { calls.push(['pane-suspend', id]); return 'cannot' },
       moveToDesk: (id, to) => { calls.push(['move', id, to]); return true },
       closeGuide: async (id, opts) => { calls.push(['closeGuide', id, opts]) },
+      relabel: async (id, change) => { calls.push(['relabel', id, change]); return change.icon === 'nope' ? 'bad-icon' : 'labeled' },
     },
     sessions: {
       closed: () => [{ slotId: 's_9', kind: 'claude', name: 'antigo' }] as never,
@@ -118,6 +119,18 @@ describe('the app does an act from afar with its own rules', () => {
     assert.equal((await run({ act: 'desks.rename', deskId: 'desk-1', name: 'Obra 2' })).ok, true)
     assert.deepEqual(await run({ act: 'desks.rename', deskId: 'nao-ha', name: 'x' }), { ok: false, code: 'unknown-desk' })
     assert.equal((await run({ act: 'desks.color', deskId: 'desk-2', color: 'green' })).ok && 'already', 'already')
+  })
+
+  test('a label from afar goes through the app (the one writer of the catalog), only on a pane of that desk', async () => {
+    const f = fakeApp()
+    const run = remoteActRunner(f.ui, { owners: f.board, notice: () => {} })
+    const at = { act: 'panes.label', deskId: 'desk-1', paneId: 's_1', name: 'urgente' } as const
+    assert.equal((await run({ ...at, mode: 'add', color: 'red', icon: 'fire' })).ok, true)
+    assert.deepEqual(f.calls.at(-1), ['relabel', 's_1', { add: ['urgente'], remove: [], color: 'red', icon: 'fire' }])
+    assert.equal((await run({ ...at, mode: 'remove' })).ok, true)
+    assert.deepEqual(f.calls.at(-1), ['relabel', 's_1', { add: [], remove: ['urgente'] }])
+    assert.deepEqual(await run({ ...at, mode: 'add', icon: 'nope' }), { ok: false, code: 'cannot' })
+    assert.deepEqual(await run({ ...at, deskId: 'desk-2', mode: 'add' }), { ok: false, code: 'unknown-pane' })
   })
 
   test('a pane is checked in the desk the device named; a pane that cannot suspend says so', async () => {

@@ -3,7 +3,9 @@
 // link; an agent by slot id or name) and whoever must know of the act is told. The rules are in the pure files, the disk in
 // store.ts.
 import { randomBytes } from 'node:crypto'
+import { oneLine } from '../../../app/shared/records/ids.ts'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
 import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
@@ -14,9 +16,9 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
-import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
-import { issueNo } from '../words.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
+import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
 import { bornDescription, changeBody, wantTopics } from '../vision-acts.ts'
 import { restoreVision, seeVisionChange, visionChangeAfter, withVisionChange } from '../vision-change.ts'
@@ -97,7 +99,7 @@ export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: stri
 
 // ---- reading -----------------------------------------------------------------------------------
 
-export async function listIssues(ctx: IssuesCtx, a: ArgsOf<'list'>): Promise<ListPage> {
+export async function listIssues(ctx: IssuesCtx, a: AppListArgs): Promise<ListPage> {
   return ctx.store.list({
     ...a, ...(a.owner === undefined ? {} : { owner: agentFilter(ctx, a.owner) }), ...(a.to === undefined ? {} : { to: agentFilter(ctx, a.to) }),
     ...(a.channel === undefined ? {} : { channel: await channelFilter(ctx, a.channel) }),
@@ -156,8 +158,10 @@ function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
 }
 
-async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): Promise<ActOutcome> {
-  return finish(ctx, await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule))
+async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule, detail?: Detail, file?: string): Promise<ActOutcome> {
+  const r = await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule, file)
+  await personSays(ctx, by, r, detail)
+  return finish(ctx, r)
 }
 
 // ---- the desk ----------------------------------------------------------------------------------
@@ -247,7 +251,7 @@ const reasonOf = (e: unknown): string => (e as { code?: string } | null)?.code ?
 
 /** A note of the tether in the issue's activity: what the channel did not do. Never throws; the act it follows stays. */
 async function noteFailure(ctx: IssuesCtx, id: string, text: string): Promise<void> {
-  await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, updated: stamp.at }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
+  await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, ...touched(stamp) }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
 }
 
 /** The agent that carries the issue, when there is one (the person is no member of a channel by joining). */
@@ -279,8 +283,8 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
     const joined = await ownerJoins(ctx, channels, s, channelId)
     const owner = agentOwnerOf(s)
     const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
-    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}. Leia com issues_read.`
-    const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to }), by: by.id })
+    const body = `${issueNo(s.number)} ligada a este canal por ${by.name}.`
+    const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to, forAgent: 'Leia com issues_read.' }), by: by.id })
     // An owner that cannot hear now (muted, deaf): the line stays in the record.
     if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })
   } catch (e) {
@@ -291,10 +295,83 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
 /** The issue left `channelId`: one line there, delivered to nobody. A channel that is gone or closed has nobody to tell. */
 async function leaveChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
   try {
-    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal`, by: by.id })
+    await (await ctx.channels())?.system.say(channelId, { body: `${issueNo(s.number)} saiu deste canal.`, by: by.id })
   } catch (e) {
     await noteFailure(ctx, s.id, `a linha da saída não foi dita no canal: ${reasonOf(e)}`)
   }
+}
+
+// ---- what the person did, said in the issue's channel ---------------------------------------------
+
+/** What the line says besides the act: what the entries of the act do not carry. */
+interface Detail { note?: string; model?: string; attached?: string; rules?: true }
+type VerbAct = 'close' | 'reopen' | 'suspend' | 'hibernate' | 'resume'
+
+/** A text for a line: one line, cut. */
+const lineText = (s: string): string => cut(oneLine(s), 120)
+const tail = (note?: string): string => (note !== undefined && oneLine(note) !== '' ? `: ${lineText(note)}` : '')
+
+/** "Guga fechou a #12", "Guga suspendeu #12, #14 e #15", "Guga suspendeu 8 issues deste canal": one verb over the issues of one channel. */
+function verbLine(name: string, act: VerbAct, numbers: readonly number[], note?: string): string {
+  const nos = [...numbers].sort((a, b) => a - b).map(issueNo)
+  const what = nos.length === 1 ? `a ${nos[0]}` : nos.length <= 5 ? `${nos.slice(0, -1).join(', ')} e ${nos.at(-1)}` : channelIssues(nos.length)
+  return `${name} ${PERSON_DID[act]} ${what}${tail(note)}`
+}
+
+/** The line of what the person did in `r`, from its entries; nothing for an agent's act, an act that changed nothing or one with no line. */
+function personLine(by: Who, r: Acted, d: Detail = {}): string | undefined {
+  const first = r.entries[0]
+  if (by.id !== USER || first === undefined) return undefined
+  const no = issueNo(r.summary.number)
+  switch (first.act) {
+    case 'close': case 'reopen': case 'suspend': case 'hibernate': case 'resume': return verbLine(by.name, first.act, [r.summary.number], d.note)
+    case 'approve': {
+      const n = r.entries.filter((e) => e.act === 'approve').length
+      const text = r.doc.deliverables.find((i) => i.id === first.item)?.text
+      if (n === 1 && text === undefined) return undefined
+      return `${by.name} ${PERSON_DID.approve} ${n === 1 ? lineQuote(lineText(text!)) : approvedMany(n)} na ${no}`
+    }
+    case 'return': {
+      const item = r.doc.deliverables.find((i) => i.id === first.item)
+      return item && `${by.name} ${PERSON_DID.return} ${lineQuote(lineText(item.text))} na ${no}${tail(item.note)}`
+    }
+    case 'resolve': {
+      const q = r.doc.questions.find((i) => i.id === first.item)
+      return q && `${by.name} ${PERSON_DID.resolve} ${lineQuote(lineText(q.text))} na ${no}${tail(q.answer)}`
+    }
+    case 'workflow':
+      if (d.model !== undefined) return `${by.name} ${PERSON_DID.apply} ${lineQuote(lineText(d.model))} na ${no}`
+      return d.rules ? `${by.name} ${PERSON_DID.workflow} da ${no}` : undefined
+    case 'attach': return d.attached === undefined ? undefined : `${by.name} ${PERSON_DID.attach} ${lineQuote(lineText(d.attached))} na ${no}`
+    default: return undefined
+  }
+}
+
+/**
+ * The one door of those lines: says `body` in the channel the issue is tied to, delivered to nobody (`say` with no `to` appends and
+ * wakes no one: channels/daemon/fanout.ts, system.say). A closed channel or no channels: silence. Never undoes the act: a thrown
+ * failure goes to the activity.
+ */
+async function tellChannel(ctx: IssuesCtx, by: Who, s: Pick<Summary, 'id' | 'channel'>, body: string | undefined): Promise<void> {
+  if (body === undefined || s.channel === undefined) return
+  try {
+    const channels = await ctx.channels()
+    if (!channels || channels.store.get(s.channel)?.closed) return
+    await channels.system.say(s.channel, { body, by: by.id })
+  } catch (e) {
+    await noteFailure(ctx, s.id, `a linha do tether não foi dita no canal: ${reasonOf(e)}`)
+  }
+}
+
+/** What the person did in `r`, said in the issue's channel. */
+const personSays = (ctx: IssuesCtx, by: Who, r: Acted, d?: Detail): Promise<void> => tellChannel(ctx, by, r.summary, personLine(by, r, d))
+
+/** A pause or a resume over many issues: one line per channel, naming the issues it took there. */
+async function personSaysPause(ctx: IssuesCtx, by: Who, act: VerbAct, taken: readonly Acted[], note?: string): Promise<void> {
+  if (by.id !== USER) return
+  const byChannel = new Map<string, Acted[]>()
+  for (const r of taken) if (r.summary.channel !== undefined) byChannel.set(r.summary.channel, [...byChannel.get(r.summary.channel) ?? [], r])
+  for (const group of byChannel.values()) await tellChannel(ctx, by, group[0]!.summary, verbLine(by.name, act, group.map((r) => r.summary.number), note))
 }
 
 /** Ties the issue to a channel, moves it to another, or unties it (`channel: ""`). One issue is in one channel at a time. */
@@ -355,7 +432,7 @@ export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolv
   actOnItems(ctx, by, issue, (doc, stamp) => resolveQuestion(doc, a, stamp))
 
 export const deliverItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'deliver'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp, _issue, description) => checked(deliver(doc, a, stamp), description, a.topics))
+  actOnItems(ctx, by, issue, (doc, stamp, _issue, description, file) => checked(deliver(doc, { ...a, file }, stamp), description, a.topics), undefined, a.file)
 
 export const approveItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'approve'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp, { to }) => approve(doc, a, stamp, to))
@@ -367,12 +444,15 @@ export const returnItem = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'ret
 export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promise<ActOutcome & { open: OpenWork }> {
   const { id } = await resolveIssue(ctx, a.issue)
   const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => closeIssue(issue, a.note, stamp))
+  await personSays(ctx, by, r, { ...(a.note === undefined ? {} : { note: a.note }) })
   return { ...finish(ctx, r), open: openWork(r.doc, derivePlan(r.doc.plan)) }
 }
 
 export async function reopen(ctx: IssuesCtx, by: Who, a: ArgsOf<'reopen'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
-  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => reopenIssue(issue, a.note, stamp)))
+  const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => reopenIssue(issue, a.note, stamp))
+  await personSays(ctx, by, r, { ...(a.note === undefined ? {} : { note: a.note }) })
+  return finish(ctx, r)
 }
 
 // ---- pauses ------------------------------------------------------------------------------------
@@ -418,15 +498,21 @@ async function backOf(ctx: IssuesCtx, back: ArgsOf<'suspend'>['back']): Promise<
 }
 
 /** Runs one act over the targets. One issue: its refusal is the answer. A filter: a refusal on one issue (it closed meanwhile) is counted and the others go on. */
-async function pausing(ctx: IssuesCtx, targets: { ids: string[]; viaFilter: boolean }, act: (id: string) => Promise<Acted>): Promise<PauseOutcome> {
+async function pausing(ctx: IssuesCtx, by: Who, verb: { act: VerbAct; note?: string }, targets: { ids: string[]; viaFilter: boolean }, act: (id: string) => Promise<Acted>): Promise<PauseOutcome> {
   const outcomes: ActOutcome[] = []
   const refused: PauseOutcome['refused'] = []
+  const taken: Acted[] = []
   for (const id of targets.ids) {
-    try { outcomes.push(finish(ctx, await act(id))) } catch (e) {
+    try {
+      const r = await act(id)
+      if (r.entries.length > 0) taken.push(r)
+      outcomes.push(finish(ctx, r))
+    } catch (e) {
       if (!targets.viaFilter || !(e instanceof IssueError)) throw e
       refused.push({ number: ctx.store.numberOf(id) ?? 0, why: e.message })
     }
   }
+  await personSaysPause(ctx, by, verb.act, taken, verb.note)
   const took = outcomes.filter((o) => o.acted).length
   return { took, skipped: outcomes.length - took, refused, outcomes }
 }
@@ -439,7 +525,7 @@ export async function pauseIssues(ctx: IssuesCtx, by: Who, kind: PauseKind, a: A
   const targets = await pauseTargets(ctx, verb, a, false)
   const back = await backOf(ctx, a.back)
   const batch = targets.viaFilter ? `b_${randomBytes(4).toString('hex')}` : undefined
-  const r = await pausing(ctx, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) =>
+  const r = await pausing(ctx, by, { act: kind === 'suspended' ? 'suspend' : 'hibernate', ...(a.reason === undefined ? {} : { note: a.reason }) }, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) =>
     // Of a filter, what already is in this kind of pause is left as it is: it keeps its own reason and batch.
     (targets.viaFilter && issue.pause?.kind === kind ? { issue, entries: [] } : pauseIssue(issue, kind, { ...(a.reason === undefined ? {} : { reason: a.reason }), ...(back ? { back } : {}), ...(batch ? { batch } : {}) }, stamp))))
   return { ...r, ...(batch && r.took > 0 ? { batch } : {}) }
@@ -448,7 +534,7 @@ export async function pauseIssues(ctx: IssuesCtx, by: Who, kind: PauseKind, a: A
 /** Takes the pause off one issue, all a filter matches, or all still paused in a batch. */
 export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>): Promise<PauseOutcome> {
   const targets = await pauseTargets(ctx, 'resume', a, true)
-  return pausing(ctx, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) => (targets.viaFilter && issue.pause === undefined ? { issue, entries: [] } : resumeIssue(issue, a.note, stamp))))
+  return pausing(ctx, by, { act: 'resume', ...(a.note === undefined ? {} : { note: a.note }) }, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) => (targets.viaFilter && issue.pause === undefined ? { issue, entries: [] } : resumeIssue(issue, a.note, stamp))))
 }
 
 /** The number of the issue a pause waits for, for the words of a read; the id when it is not known any more. */
@@ -490,18 +576,36 @@ export async function restoreVisionOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'vision
 const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
 const SECRET_NAME = 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado; guarde-o fora da issue e diga onde ele está, sem o conteúdo'
 
-/** Writes the markdown block of an item, replaces it, or takes it out (`text: ""`: the file is kept apart in blocks/.removed/). */
+/** The most a mark has: a word or two beside the attachment's name. */
+const MARK_MAX = 24
+
+/** The mark as it is kept ("" for none), or the refusal of one that is not a word or two. */
+function markText(raw: string): string {
+  const mark = raw.trim()
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(mark)) throw new IssueError('bad-line', 'mark: a marca é uma linha só; o que não cabe nela vai no bloco do anexo, com `block` e o item file:<nome>')
+  if (mark.length > MARK_MAX) throw new IssueError('long-text', `mark: tem ${mark.length} caracteres e o máximo é ${MARK_MAX}; use uma ou duas palavras ("pronto", "6 decisões") e ponha o resto no bloco do anexo, com \`block\` e o item file:<nome>`)
+  return mark
+}
+
+/** Writes the markdown block of an item or of an attachment (`file:<name>`), replaces it, or takes it out (`text: ""`: the file is kept apart in a .removed/ folder). */
 export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Promise<ActOutcome> {
   if (a.text.length > BLOCK_MAX) throw new IssueError('long-text', `block: tem ${a.text.length} caracteres e o máximo é ${BLOCK_MAX}; divida o texto em arquivos e anexe-os com \`attach\``)
+  if (a.fileId !== undefined && attachmentName(a.item) === undefined) throw new IssueError('bad-arg', 'block: fileId só vale com um anexo em item (file:<nome>); tire o fileId')
   const { id } = await resolveIssue(ctx, a.issue)
-  return finish(ctx, await ctx.store.setBlock(id, by, a.item, a.text))
+  return finish(ctx, await ctx.store.setBlock(id, by, a.item, a.text, a.fileId))
 }
 
 
-/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. */
+/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. A `mark` with only the `name` marks an attachment that is there, and says nothing in the channel. */
 export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): Promise<ActOutcome & { name: string }> {
   if (a.content !== undefined && a.path !== undefined) throw new IssueError('bad-arg', 'attach: passe path ou content, não os dois')
-  if (a.content === undefined && a.path === undefined) throw new IssueError('bad-arg', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name')
+  const mark = a.mark === undefined ? undefined : markText(a.mark)
+  if (a.content === undefined && a.path === undefined) {
+    if (mark === undefined || a.name === undefined) throw new IssueError('bad-arg', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name; para marcar um anexo que já existe, passe name e mark')
+    const r = await ctx.store.markAttachment((await resolveIssue(ctx, a.issue)).id, by, a.name, mark)
+    return { ...finish(ctx, r), name: r.name }
+  }
   if ((a.path !== undefined && isSecretName(baseName(a.path))) || (a.name !== undefined && isSecretName(a.name))) throw new IssueError('secret-file', SECRET_NAME)
   let bytes: Buffer | undefined
   if (a.content !== undefined) {
@@ -513,11 +617,12 @@ export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): P
     bytes = Buffer.from(a.content, 'base64')
   }
   const { id } = await resolveIssue(ctx, a.issue)
-  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {} })
+  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {}, ...mark ? { mark } : {} })
+  await personSays(ctx, by, r, { attached: r.name })
   return { ...finish(ctx, r), name: r.name }
 }
 
-/** Moves an attachment to attachments/.removed/ (never deletes). */
+/** Moves an attachment to attachments/.removed/, with its block and its mark (never deletes). */
 export async function detachFile(ctx: IssuesCtx, by: Who, a: ArgsOf<'detach'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.detach(id, by, a.name))
@@ -530,8 +635,10 @@ export async function attachmentPath(ctx: IssuesCtx, a: ArgsOf<'path'>): Promise
 }
 
 /** The text of the block of `item`, read now and only because it was asked for (`read` with an item); undefined when the item has none. */
-export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | SectionKey>, item: string | undefined): Promise<string | undefined> {
+export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | 'attachments' | SectionKey>, item: string | undefined): Promise<string | undefined> {
   if (item === undefined) return undefined
+  const file = attachmentName(item)
+  if (file !== undefined) return doc.attachments?.find((x) => x.name === file)?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
   const found = LISTS.flatMap((s) => (doc[s] ?? []) as ReadonlyArray<{ id: string; block?: true }>).find((i) => i.id === item)
   return found?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
 }
@@ -632,7 +739,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
       forbid('set', 'shared', 'name', 'line', 'rule', 'why')
       const texts = parseRules(a.text!)
       const { id } = await resolveIssue(ctx, a.issue!)
-      return { act: await actOnItems(ctx, by, id, (doc, stamp) => setRules(doc, texts, stamp, { said: 'mudou o workflow' })), data: {} }
+      return { act: await actOnItems(ctx, by, id, (doc, stamp) => setRules(doc, texts, stamp, { said: 'mudou o workflow' }), { rules: true }), data: {} }
     }
     case 'apply': {
       need('apply', 'issue', a.issue); need('apply', 'shared (o nome ou o id do modelo)', a.shared)
@@ -656,7 +763,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
         replaced = doc.workflow.length
         const said = replaced > 0 ? `aplicou o workflow ${JSON.stringify(w.name)} no lugar das ${replaced} regras que a issue tinha` : `aplicou o workflow ${JSON.stringify(w.name)}`
         return setRules(doc, w.rules, stamp, { wf: wfOf(w, by, stamp.at), said })
-      })
+      }, { model: w.name })
       return { act, data: { workflow: w.id, replaced, ...merge ? { added: missing.length } : {} } }
     }
     case 'deviate': {

@@ -7,13 +7,25 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkDacl, currentUserSid, daclOf, ensurePrivateDir } from '../../src/core/private-dir.ts'
+import { checkDacl, currentUserSid, daclOf, ensurePrivateDir, keyDaclProblem } from '../../src/core/private-dir.ts'
 
 test('private dir: the SDDL check (pure)', () => {
   const me = 'S-1-5-21-1-2-3-1001'
   assert.deepEqual(checkDacl(`D:PAI(A;OICI;FA;;;${me})`, me), { protected: true, others: [] })
   assert.deepEqual(checkDacl(`D:AI(A;OICI;FA;;;${me})(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)`, me), { protected: false, others: ['BU', 'AU'] })
   assert.deepEqual(checkDacl(`D:P(D;;FA;;;WD)(A;OICI;FA;;;${me})`, me), { protected: true, others: [] }, 'a deny entry takes nothing from the owner')
+  assert.deepEqual(checkDacl(`D:P(OD;;FA;;;AU)(A;;FA;;;${me})(OA;;FR;;;BU)(ZZ;;FR;;;AU)`, me).others, ['BU', 'AU'], 'every entry that is not a deny grants')
+  // Windows prints a quote inside a condition's text as it is: the plain entry between these two must not pass for a string.
+  const strayQuote = `D:P(A;OICI;FA;;;${me})(XA;OICI;FR;;;SY;(@User.x == "a"b"))(A;OICI;FA;;;WD)(XA;OICI;FR;;;SY;(@User.x == "a"b"))`
+  const conditional = ['XA', 'XD', 'ZA'].flatMap((type) => [`D:P(A;;FA;;;${me})(${type};;FA;;;SY;(1 == 1))`, `D:P(A;;FA;;;${me})(${type};;FA;;;SY)`])
+  for (const open of [strayQuote, ...conditional, `D:P(A;;FA;;;${me})(A;;FA;;;S"Y)`]) {
+    assert.deepEqual(checkDacl(open, me), { protected: false, others: ['WD'] }, `open to everyone: ${open}`)
+    assert.ok(keyDaclProblem(open, me), `no key file either: ${open}`)
+  }
+  for (const open of ['D:NO_ACCESS_CONTROL', 'D:PNO_ACCESS_CONTROL', '', 'D:P(A;;FA;;;' + me, 'D:P(A;;FA)', 'D:P(A;;FA;;;SY)junk']) {
+    assert.deepEqual(checkDacl(open, me), { protected: false, others: ['WD'] }, `open to everyone: ${open}`)
+  }
+  assert.deepEqual(checkDacl(`D:P(A;;FA;;;${me})S:AI(ML;;NW;;;LW)`, me), { protected: true, others: [] }, 'the SACL is not the DACL')
 })
 
 test('private dir: <home>/browser and keys/ end protected, owner only, outside the profile too', { skip: process.platform !== 'win32' }, () => {

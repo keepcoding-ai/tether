@@ -353,3 +353,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-dr-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bd-dr-main > span { overflow: hidden; text-overflow: ellipsis; }
 .bd-pane .bd-dr .bd-btn { flex: none; margin: 0; }
+/* The owner's name leads to the agent's tab (issues/renderer/agent-link.ts). */
+.bd-who.is-agent-link { cursor: pointer; border-radius: 4px; }
+.bd-who.is-agent-link:hover > span { text-decoration: underline; }
+.bd-who.is-agent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

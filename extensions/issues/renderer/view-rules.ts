@@ -65,6 +65,9 @@ export function formOf(doc: IssueDocument, held: boolean | undefined, editing: b
 
 // ---- header ----------------------------------------------------------------------------------
 
+/** A header part of an open issue: every HeaderPart but the closed one. */
+export type OpenPart = Exclude<HeaderPart, { kind: 'closed' }>
+
 export type HeaderPart =
   /** "com você: 2 perguntas, 1 entrega"; `count` is the short form for a narrow tab. */
   | { kind: 'with-you'; text: string; count: number }
@@ -104,6 +107,25 @@ export function nowOf(s: Summary): { who: string; text: string; more: number } |
   return { who: s.owner ? nameOf(s.owner, s.ownerName) : '', text: s.now, more: s.counts.doing - 1 }
 }
 
+/** The parts of an open issue's header, from its Summary alone ("com você", what is done or the pause, who checks, or "Nada em curso."); the header and the channel strip both say this. */
+export function openPartsOf(s: Summary): OpenPart[] {
+  const parts: OpenPart[] = []
+  const deliveries = s.to === USER ? s.delivered : 0
+  if (s.withYou > 0) {
+    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
+    parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
+  }
+  if (s.pause) { parts.push({ kind: 'paused', text: PAUSED_LINE[s.pause.kind] }); return parts }
+  const doing = nowOf(s)
+  if (doing) parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
+  if (s.to !== USER && s.delivered > 0) {
+    const who = nameOf(s.to, s.toName)
+    parts.push({ kind: 'checking', who, whoId: s.to, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
+  }
+  if (parts.length === 0) parts.push({ kind: 'idle', text: 'Nada em curso.' })
+  return parts
+}
+
 /** `now`: the moment, for the age of a pause (it comes from the caller). */
 export function headerOf(doc: IssueDocument, now: number, light: boolean = isLight(doc)): HeaderView {
   const s = doc.summary
@@ -121,19 +143,7 @@ export function headerOf(doc: IssueDocument, now: number, light: boolean = isLig
     }
   }
   if (light) return head
-  const deliveries = s.to === USER ? s.delivered : 0
-  if (s.withYou > 0) {
-    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
-    head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
-  }
-  if (pause) { head.parts.push({ kind: 'paused', text: PAUSED_LINE[pause.kind] }); return head }
-  const doing = nowOf(s)
-  if (doing) head.parts.push({ kind: 'doing', who: doing.who, ...(s.owner ? { whoId: s.owner } : {}), text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
-  if (s.to !== USER && s.delivered > 0) {
-    const who = nameOf(s.to, s.toName)
-    head.parts.push({ kind: 'checking', who, whoId: s.to, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
-  }
-  if (head.parts.length === 0) head.parts.push({ kind: 'idle', text: 'Nada em curso.' })
+  head.parts.push(...openPartsOf(s))
   return head
 }
 
@@ -226,7 +236,7 @@ export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; prim
 export type RowView = RowBody & { block?: true }
 type RowBody =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; /** Answered while the person still has her own text in the field. */ taken?: TakenView; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; /** The topics of the vision it serves; absent when the vision has none. */ serves?: ServesView; /** The attachment to look at before approving: a waiting delivery's, while it is still an attachment of the issue. */ file?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
 
@@ -281,7 +291,8 @@ export function deliverableState(d: Deliverable, walk: PlanView): { state: Deliv
   return { state, word: d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state] }
 }
 
-export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean, serves?: ServesView): RowView {
+/** `files`: the names of the issue's attachments; a `file` not among them was taken out, and the row shows no button for it. */
+export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean, serves?: ServesView, files?: readonly { name: string }[]): RowView {
   const { state, word: said } = deliverableState(d, walk)
   const waiting = d.state === 'delivered'
   // What is not waiting is one line: its state word (a returned one says it in its note) and the way to check, in the tooltip.
@@ -289,9 +300,10 @@ export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean
   const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
     kind: 'deliverable', id: d.id, text: d.text, state, word, ...(serves ? { serves } : {}),
+    ...(waiting && d.file !== undefined && files?.some((f) => f.name === d.file) ? { file: d.file } : {}),
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
     ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
-    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `Devolvida antes: “${d.note}”${stop(d.note)}` } : {}),
+    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `${d.decidedBy !== undefined && d.decidedBy !== USER ? d.decidedByName || d.decidedBy : 'Você'} pediu: ${d.note}` } : {}),
     acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }] : [],
   }
 }
@@ -363,6 +375,7 @@ export function withHeld(layout: LayoutView, questions: readonly Question[], hel
 export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan), light: boolean = isLight(doc)): LayoutView {
   const s = doc.summary
   const closed = s.closedAt !== undefined
+  const quiet = closed || s.pause !== undefined // closed or paused: no counts beside the titles, as in the drawing
   const sections: SectionView[] = []
   const add = (section: SectionView): void => {
     if (light) { delete section.count; delete section.summary; delete section.aside }
@@ -371,7 +384,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
 
   if (doc.questions.length > 0) {
     const open = doc.questions.filter((q) => q.state === 'open').length
-    add({ key: 'needs', title: SECTION_TITLE.needs, groups: questionGroups(doc.questions, NONE_HELD), count: closed ? 0 : open, summary: open > 0 ? '' : 'tudo respondido' })
+    add({ key: 'needs', title: SECTION_TITLE.needs, groups: questionGroups(doc.questions, NONE_HELD), count: quiet ? 0 : open, summary: open > 0 ? '' : 'tudo respondido' })
   }
 
   if (doc.deliverables.length > 0) {
@@ -388,7 +401,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     const mine = s.to === USER
     add({
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
-      count: mine && !closed ? waiting.length : 0,
+      count: mine && !quiet ? waiting.length : 0,
       summary: withOutside(s.deliverables > 0 ? `${s.approved} de ${s.deliverables} ${deliveryState('approved', s.deliverables)}` : '', visionOf(doc.description), doc.deliverables),
       ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
     })
@@ -450,7 +463,7 @@ function bodyOf(doc: IssueDocument, id: string, walk?: PlanView): RowBody | unde
     case 'd': {
       const d = doc.deliverables.find((x) => x.id === id)
       // Only a deliverable still to be made reads the plan, and only through its milestone.
-      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER, servesOf(visionOf(doc.description), d.why))
+      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER, servesOf(visionOf(doc.description), d.why), doc.attachments)
     }
     default: return undefined
   }

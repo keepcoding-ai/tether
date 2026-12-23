@@ -22,6 +22,7 @@ export function agentNamed(deps: VerbDeps, to: string): string | undefined {
 
 export const giveVerb: VerbDef = {
   name: 'give',
+  needsProof: true,
   description: "Give one of the panes of your desks to an agent (a live agent, by slot id or name), or to itself with `to: self`: it then commands that pane, and you only see it. The person can take it back at any time.",
   help: 'Dá uma guia da sua mesa a um agente (ou a ela mesma: self).',
   input: { type: 'object', properties: { guia: GUIA_PROP, to: { type: 'string', description: "The agent (slot id or name), or 'self' to make the pane the agent's own." } }, required: ['guia', 'to'] },

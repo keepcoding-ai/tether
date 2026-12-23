@@ -65,12 +65,12 @@ export const askDraftText = (to: string, name: string): string =>
   `Escreva um rascunho da visão desta issue, do que você já sabe dela: uma frase com o que ${to === USER ? 'eu quero' : `${name} quer`} ver quando estiver pronta, e os tópicos. Depois eu leio e mudo o que precisar.`
 
 export interface Taker { by: string; byName: string }
-/** What somebody did to the vision while the person wrote: the words of an answered question (`takenOf`). No `who`: not known yet. */
+/** What somebody did to the vision while the person wrote, and which text wins on save. No `who`: not known yet. Not the words of an answered question (`takenOf`). */
 export function takenLine(was: VisionDraft, now: VisionDraft, who: Taker | 'nobody' | undefined): string {
-  const did = isBlankDraft(now) ? 'tirada' : isBlankDraft(was) ? 'escrita' : 'mudada'
-  if (who === undefined) return `${did} enquanto você escrevia`
-  if (who !== 'nobody' && who.by === USER) return `${did} por você noutra guia`
-  return `${did} por ${(who !== 'nobody' && who.byName) || 'alguém'} enquanto você escrevia`
+  const did = isBlankDraft(now) ? 'tirou' : isBlankDraft(was) ? 'escreveu' : 'mudou'
+  if (who === undefined) return `A visão foi ${isBlankDraft(now) ? 'tirada' : isBlankDraft(was) ? 'escrita' : 'mudada'} enquanto você escrevia. Se você salvar, vale a sua.`
+  if (who !== 'nobody' && who.by === USER) return `Você ${did} a visão noutra guia. Se salvar aqui, vale esta.`
+  return `${(who !== 'nobody' && who.byName) || 'Alguém'} ${did} a visão enquanto você escrevia. Se você salvar, vale a sua.`
 }
 
 /** The newest change of the vision in the activity: who did it. */

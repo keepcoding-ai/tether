@@ -194,9 +194,10 @@ test('issue workflows: the section and its origin, a shared edit that does not r
       await scope.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
       const row = page.locator(`#ctx-menu li[data-row-id="${rowId}"]`)
-      if ((await row.count()) === 0 || !(await row.first().isVisible())) {
-        const subs = page.locator('#ctx-menu li.sub')
-        for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if ((await row.count()) > 0 && await row.first().isVisible()) break }
+      if ((await row.count()) > 0 && !(await row.first().isVisible())) {
+        // The submenu that holds the row opens SUBMENU_SHOW_DELAY after the hover: hover that one and wait, as a person would.
+        await page.locator('#ctx-menu > li.sub', { has: page.locator(`li[data-row-id="${rowId}"]`) }).first().hover()
+        await row.first().waitFor({ state: 'visible', timeout: 5_000 })
       }
       if ((await row.count()) === 0) throw new Error(`the ⋯ menu has no row ${rowId}; rows seen: ${(await page.locator('#ctx-menu li[data-row-id]').evaluateAll(es => es.map(e => (e as any).dataset.rowId))).join(', ')}`)
       await row.first().click()
@@ -237,7 +238,7 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     assert.deepEqual(await rulesOnScreen(p), DEPLOY_RULES, 'the rules are the shared ones, in order')
     const origin1 = await originOf(p)
     assert.match(origin1, /^modelo deploy\b/, `the origin line names the model: ${origin1}`)
-    assert.ok(origin1.includes('Igual ao modelo'), `no change yet: ${origin1}`)
+    assert.doesNotMatch(origin1, /Mudou aqui/, `no change yet: ${origin1}`)
 
     // ---- 2. the person edits the shared "deploy" in its tab: the issue does not change ---------------------------------------------
     await follow(`tether://workflow/${deployId}`)
@@ -331,7 +332,7 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     const tabPane = page.locator(`.ch-pane[data-channel="${hz}"]:not(.is-pane *)`)
     await tabPane.waitFor()
     await activate(`channel:${hz}`)
-    const chip = tabPane.locator(`.is-quote-btn[data-workflow="${deployId}"]`)
+    const chip = tabPane.locator(`.is-cit[data-workflow="${deployId}"]`)
     await chip.waitFor()
     const chipText = (await chip.innerText()).replace(/\s+/g, ' ')
     assert.ok(chipText.includes('workflow compartilhado') && chipText.includes('deploy') && chipText.includes('5 regras'), `the chip: ${chipText}`)
@@ -353,11 +354,11 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     await wfPane(deployId).locator('.sw-gone').waitFor()
     assert.match(await wfPane(deployId).locator('.sw-gone').innerText(), /Esse workflow não existe mais/)
     await activate(`channel:${hz}`)
-    await tabPane.locator('.is-quote-miss').waitFor().catch(async (e: unknown) => {
-      const seen = await tabPane.locator('[data-workflow], .is-quote-miss').evaluateAll(es => es.map(x => `${(x as any).className}|${(x as any).hidden}|${(x as any).innerText.replace(/\s+/g, ' ').slice(0, 80)}`)).catch(() => ['(unreadable)'])
+    await tabPane.locator('.is-cit-gone').waitFor().catch(async (e: unknown) => {
+      const seen = await tabPane.locator('[data-workflow], .is-cit-gone').evaluateAll(es => es.map(x => `${(x as any).className}|${(x as any).hidden}|${(x as any).innerText.replace(/\s+/g, ' ').slice(0, 80)}`)).catch(() => ['(unreadable)'])
       throw new Error(`no "workflow gone" chip in the channel tab after Apagar in the pad; chips seen: ${seen.join(' // ') || 'none'}; active ${await page.evaluate(() => window.__tether.activeId())}; ${String(e).slice(0, 80)}`)
     })
-    assert.match(await tabPane.locator('.is-quote-miss').first().innerText(), /Esse workflow não existe mais/, 'the chip says the workflow is gone')
+    assert.match(await tabPane.locator('.is-cit-gone').first().innerText(), /Esse workflow não existe mais/, 'the chip says the workflow is gone')
     await openIssue(second.issue)
     const p2 = pane('Segundo chamado')
     await ensureOpen(p2)

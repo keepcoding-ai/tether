@@ -17,7 +17,7 @@ That message is legitimate: it is the patrol YOU turned on. When you receive it,
 
 While you work, it waits. There is one patrol per pane, and it survives the agent's restart. The user sees it in the pane and can turn it off with a click.
 
-The patrol depends on the channel. If the CLI answers "Ronda indisponível neste painel", this agent does not receive channel messages (a shell, or an agent without that feature): tell the user so and do not insist. If `--status` shows "sem canal", the patrol is saved but only nudges once the channel reconnects (when the agent is restarted through tether).
+The patrol depends on the channel. If the CLI answers "Ronda indisponível neste painel", this agent does not receive channel messages (a shell, an agent without that feature, or a remote Soul): tell the user so and do not insist. If `--status` shows "sem canal", the patrol is saved but only nudges once the channel reconnects (when the agent is restarted through tether).
 
 ## How to call tether
 

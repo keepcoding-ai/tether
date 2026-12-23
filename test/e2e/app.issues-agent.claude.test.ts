@@ -418,7 +418,7 @@ test('issue with a real agent: the person drives on screen, the agent plans, ask
           await row(d.id).waitFor({ state: 'attached', timeout: 20_000 })
           await page.evaluate(id => document.querySelector(`.is-pane .is-it[data-id="${id}"]`)?.scrollIntoView({ block: 'center' }), d.id)
           await row(d.id).getByRole('button', { name: 'Aprovar' }).click()
-          await taken(`approve ${d.id}`, d.id, 'approved')
+          await taken(`approve ${d.id}`, d.id, undefined) // the approved group is folded: the row leaves the page
           approved.add(`${d.id}:${d.round}`)
           mark('pessoa', `aprova ${d.id} (rodada ${d.round}) na tela`)
         }

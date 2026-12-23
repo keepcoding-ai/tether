@@ -6,6 +6,7 @@ import { commanded, GUIA_PROP, ok, paneName, refuse, touch, wantString, type Ver
 
 export const computerVerb: VerbDef = {
   name: 'computer',
+  needsProof: true,
   description: "Turn computer use (the screen, the mouse and the keyboard of the person's computer) on or off for one of your agent panes. It takes effect at the pane's next start; `agents restart` applies it now (it resumes the session).",
   help: 'Liga ou desliga o computer use de uma guia (vale no próximo início).',
   input: { type: 'object', properties: { guia: GUIA_PROP, on: { type: 'boolean', description: 'true: on; false: off.' } }, required: ['guia', 'on'] },

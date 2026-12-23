@@ -113,6 +113,8 @@ issues_deliver {"issue": 12, "item": "d1", "how": "Abra relatorio.pdf; o total d
 issues_deliver {"issue": 12, "text": "Planilha de apoio", "how": "Aba Regiões", "milestone": "p2"}   # um entregável novo, já entregue
 ```
 
+Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "how": "O total de novembro está na primeira página", "file": "relatorio.pdf"}`.
+
 Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
@@ -129,14 +131,14 @@ Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). 
 
 ## 6. A issue e a mesa
 
-Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora de todas. Ao abrir, a issue toma sozinha a mesa em que o seu painel está, uma vez só: ela não acompanha o painel depois, e trocar o dono nunca troca a mesa. Para outra mesa na criação, passe o id em `desk` de `issues_create`; a pessoa, sem mesa, abre issue sem mesa. "Leve a issue x para a mesa y" é `issues_desk {"issue": 12, "desk": "<id da mesa>"}`; "tira essa issue das mesas" é `"desk": ""`. O id vem de `agents_list`; id que não existe é recusado, com o id na mensagem. `issues_list` filtra por `desk` (o id); `issues_read` diz em que mesa ela está.
+Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora de todas. Ao abrir, a issue toma sozinha a mesa em que o seu painel está, uma vez só: ela não acompanha o painel depois, e trocar o dono nunca troca a mesa. Para outra mesa na criação, passe o id em `desk` de `issues_create`; a pessoa, sem mesa, abre issue sem mesa. "Leve a issue x para a mesa y" é `issues_desk {"issue": 12, "desk": "<id da mesa>"}`; "tira essa issue das mesas" é `"desk": ""`. O id vem de `agents_list` (se você tem as ferramentas `agents_*`; senão, peça à pessoa); id que não existe é recusado, com o id na mensagem. `issues_list` filtra por `desk` (o id); `issues_read` diz em que mesa ela está.
 
 ## 7. Pausar a issue
 
 Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_suspend`** é para o que continua à vista: um impedimento (falta acesso, falta uma resposta de fora), uma urgência que passou na frente, ou simplesmente nada a fazer agora. A issue segue na lista e nas contagens de "em aberto", marcada como suspensa, e nada dela é cobrado da pessoa. **`issues_hibernate`** é para o que saiu de vista: não há demanda de verdade, ou uma parte foi entregue e o resto ninguém quer agora. A hibernada some da lista e das contagens padrão; `issues_list` com `pause: "hibernated"` (ou `"any"`) a mostra. Hibernar uma suspensa troca a pausa.
 
 - **Diga o motivo, sempre.** `reason` é uma linha. Para a pessoa é opcional; **para você, agente, é obrigatório**: sem ele a pausa é recusada. E a pessoa é avisada de que você pausou (a linha vai na atividade, marcada para ela), então escreva o motivo de modo que ela entenda sem abrir mais nada.
-- **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando o Guga voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.
+- **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando a pessoa voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.
 - **Em lote, por filtro.** Em vez de `issue`, passe `filter` (o mesmo de `issues_list`, com ao menos um critério: `tag`, `owner`, `desk`…). A resposta diz quantas tomou e todas dividem um mesmo `batch`. Quem já estava nesse tipo de pausa fica como estava.
 - **Retomar.** `issues_resume` com uma `issue`, um `filter` ou um `batch`. O lote devolve só o que ainda está pausado com aquele lote: a issue que alguém pausou de novo, por outro motivo, mantém a pausa dela. Issue fechada ou que não está pausada é recusada, com o próximo passo (`issues_reopen`).
 - Se a issue é de outro agente, ele é avisado (um aviso só por lote) e nunca é parado: a pausa é da issue, não do painel dele.
@@ -145,7 +147,7 @@ Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_s
 
 O texto de um item cabe numa linha. O que não cabe (um desenho, uma tabela, um passo a passo, um relatório longo) vai num **bloco** de markdown do item: `issues_block {"issue": 12, "item": "p3", "text": "# …"}`. Escrever de novo troca o bloco; `"text": ""` tira (o arquivo fica guardado à parte, nada é apagado). `issues_read` só marca o item com `[bloco]`; o texto vem quando você pede o item: `issues_read {"issue": 12, "item": "p3"}`.
 
-Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
+Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. O anexo também pode ter um **trecho**, o mesmo bloco de markdown, pela chave `file:<nome>`: `issues_block {"issue": 12, "item": "file:relatorio.pdf", "text": "# …"}` escreve, e `issues_read` com esse `item` traz o texto. E pode ter uma **marca** curta ao lado do nome (uma ou duas palavras, até 24 caracteres): `"mark": "pronto"` ao anexar, ou depois com `issues_attach {"issue": 12, "name": "relatorio.pdf", "mark": "revisado"}` (`""` tira). **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
 
 ## 9. Workflow
 

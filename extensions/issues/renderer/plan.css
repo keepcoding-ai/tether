@@ -86,7 +86,16 @@
   0%, 60% { background: color-mix(in srgb, var(--accent) 16%, var(--frame-bg)); box-shadow: inset 0 0 0 1.5px var(--accent); }
   100% { box-shadow: inset 0 0 0 1.5px transparent; }
 }
+/* News: a dot at the row's start (the item changed since she saw it; a folded group or run, something inside it). It flashes once when it arrives while the plan is on show. */
+.pa .pa-r.news > .pa-main, .pa .pa-f.news > .pa-main { position: relative; }
+.pa .pa-r.news > .pa-main::before, .pa .pa-f.news > .pa-main::before { content: ''; position: absolute; left: 2px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--x-alert, var(--accent)); }
+.pa .pa-r.flash, .pa .pa-f.flash { animation: pa-flash 1.6s ease-out; }
+@keyframes pa-flash {
+  0% { background: color-mix(in srgb, var(--accent) 14%, var(--frame-bg)); }
+  100% { background: transparent; }
+}
 @media (prefers-reduced-motion: reduce) {
+  .pa .pa-r.flash, .pa .pa-f.flash { animation: none; }
   .pa-b.in { animation: none; }
   .pa .pa-r.hit { animation-timing-function: step-end; }
 }

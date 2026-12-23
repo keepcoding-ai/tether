@@ -78,7 +78,7 @@ export const CORE_SETTINGS: ConfigurationNode = {
     },
     [PLAIN_CLICK_KEY]: {
       type: 'string', default: PLAIN_CLICK_DEFAULT, enum: [...PLAIN_CLICK_CHOICES], enumLabels: [...PLAIN_CLICK_LABELS],
-      title: 'Clique simples num endereço', description: 'O que um clique simples faz num endereço (http) dentro das falas de um canal. Também se escolhe com a estrela no menu do link (botão direito). Em notas e terminais o clique simples é do texto.', section: 'Links', order: 25,
+      title: 'Clique simples num endereço', description: 'O que um clique simples faz num endereço (http) dentro das falas de um canal. Também se escolhe com a estrela no menu do link (botão direito). Sem escolha sua, o clique simples abre na visão rápida. Em notas e terminais o clique simples é do texto.', section: 'Links', order: 25,
     },
     [SUSPEND_ENABLED_KEY]: {
       type: 'boolean', default: DEFAULT_SUSPEND.enabled, title: 'Suspender guias ociosas',

@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withoutAsker } from '../../src/daemon/asker.ts'
 import type { Executor } from '../../src/exec/executor.ts'
 import { saveLayoutFile } from './layout-file.ts'
 
@@ -501,7 +502,8 @@ export function rendererLayoutFlusher(
 
 /**
  * `node <bin/tether.mjs> ...args`, as tetherd is started (main.ts daemonSpawnOptions): the system Node ≥ 24 (Electron's cannot
- * load the .ts sources), the app's env without ELECTRON_* (TETHER_HOME / TETHER_USER_DIR go through as they are). The node is
+ * load the .ts sources), the app's env without ELECTRON_* (TETHER_HOME / TETHER_USER_DIR go through as they are) and without the
+ * pane or process it may have been opened from: the app is the person, and an agent's CLI is refused the sync. The node is
  * looked up once (the lookup stats PATH entries synchronously).
  */
 export function cliSpawner(o: { node: () => string | undefined; cli: string; cwd: string; env: NodeJS.ProcessEnv }): SyncRunnerDeps['spawnChild'] {
@@ -510,7 +512,7 @@ export function cliSpawner(o: { node: () => string | undefined; cli: string; cwd
     node ??= o.node()
     if (!node) throw new Error('não encontrei o node (≥ 24) para rodar o tether sync: ele precisa estar no PATH, ou em TETHER_NODE')
     const env: NodeJS.ProcessEnv = {}
-    for (const [k, v] of Object.entries(o.env)) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
+    for (const [k, v] of Object.entries(withoutAsker(o.env))) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
     return spawn(node, [o.cli, ...args], {
       cwd: o.cwd, env, windowsHide: true,
       ...(detached ? { detached: true, stdio: 'ignore' as const } : { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] as ['ignore' | 'pipe', 'pipe', 'pipe'] }),

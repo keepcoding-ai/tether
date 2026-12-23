@@ -104,3 +104,10 @@ describe('the door announces the tree on its own signature', () => {
     assert.equal(desks, 1)
   })
 })
+
+test('the tree carries the catalog of labels and the ids each pane wears', () => {
+  const labels = [{ id: 'l-1', name: 'urgente', color: 'red', icon: 'fire' }]
+  const t = deskTreeOf({ queue: [{ id: 'd', name: 'D', color: 'blue', panes: ['p'] }], system: [], labels, pane: () => ({ type: 'agent', icon: 'robot', title: 'a', labels: ['l-1'] }) })
+  assert.deepEqual(t.labels, labels)
+  assert.deepEqual(t.desks[0]!.panes[0]!.labels, ['l-1'])
+})

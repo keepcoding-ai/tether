@@ -18,7 +18,7 @@ describe('questions', () => {
   test('asked with detail, suggestion and options; resolved with the answer; reopened without it', () => {
     const asked = askQuestion(empty, { question: ' Qual\nbanco? ', detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'] }, ANA).doc
     assert.deepEqual(asked.questions[0], {
-      id: 'q1', text: 'Qual banco?', at: ANA.at, by: 'a1', byName: 'ana', updated: ANA.at, detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'], state: 'open',
+      id: 'q1', text: 'Qual banco?', at: ANA.at, by: 'a1', byName: 'ana', updated: ANA.at, updatedBy: 'a1', updatedByName: 'ana', detail: 'a\nb', suggestion: 'sqlite', options: ['sqlite', 'pg'], state: 'open',
     })
     const done = resolveQuestion(asked, { item: 'q1', answer: 'pg' }, GUGA).doc
     assert.deepEqual([done.questions[0]!.state, done.questions[0]!.answer, done.questions[0]!.resolvedByName], ['resolved', 'pg', 'Guga'])
@@ -107,12 +107,15 @@ describe('deliver, approve, return', () => {
     assert.deepEqual([r.doc.plan.at(-1)!.text, r.doc.plan.at(-1)!.parent, 'why' in r.doc.plan.at(-1)!], ['Refazer: Deck', undefined, false])
   })
 
-  test('delivering again finishes the rework and raises the round; the old decision is gone from the item', () => {
+  test('delivering again finishes the rework and raises the round; keeps what the person asked, and approving clears it', () => {
     const returned = returnDeliverable(delivered, { item: 'd5', note: 'x' }, GUGA, 'user').doc
     const second = deliver(returned, { item: 'd5' }, BIA).doc
     ItemsDoc.parse(second)
     const d = second.deliverables[0]!
-    assert.deepEqual([d.state, d.round, d.how, d.deliveredByName, 'note' in d, 'decidedAt' in d], ['delivered', 2, 'abra', 'bia', false, false])
+    assert.deepEqual([d.state, d.round, d.how, d.deliveredByName, 'note' in d, 'decidedAt' in d], ['delivered', 2, 'abra', 'bia', true, false])
+    assert.deepEqual([d.note, d.decidedBy, d.decidedByName], ['x', 'user', 'Guga'])
+    const ok = approve(second, { items: ['d5'] }, GUGA, 'user').doc.deliverables[0]!
+    assert.deepEqual(['note' in ok, ok.decidedByName], [false, 'Guga'])
     assert.equal(second.plan[3]!.state, 'done')
     assert.equal(derivePlan(second.plan).nodes[0]!.state, 'done')
     const third = deliver(returnDeliverable(second, { item: 'd5' }, GUGA, 'user').doc, { item: 'd5' }, ANA).doc

@@ -11,6 +11,7 @@ import { Action, Separator } from 'monaco-editor/base/common/actions.js'
 import { channelRefs } from './channel-links.ts'
 import { detectChannelRefs, detectUrlLinks, isExternalUrl, type LinkTarget, linkTargetOfUrl, parsePositionFragment, positionFragment } from '../shared/links.ts'
 import { detectLinks, getLinkSuffix, type LinkOs } from '../shared/vscode-terminal-link-parsing.ts'
+import { isHtmlPath, splitLoosePageFragment } from '../shared/preview.ts'
 import { type LinkMenuAct, linkMenuRows } from './link-menu.ts'
 import { openLink } from './link-open.ts'
 import { monaco } from './monaco.ts'
@@ -20,6 +21,8 @@ const MAX_LINE = 2000
 const MAX_PER_LINE = 10
 /** Query flag a path link carries when it names a folder. */
 const DIR_QUERY = 'dir=1'
+/** Query flag of a path link whose URI fragment is a web page's own, not a position. */
+const PAGE_QUERY = 'page=1'
 
 let installed = false
 
@@ -58,7 +61,10 @@ export function installMonacoLinks(): void {
             if (!hit || token.isCancellationRequested) return
             const suffix = getLinkSuffix(text)
             const position = suffix?.row !== undefined ? { line: suffix.row, ...(suffix.col !== undefined ? { column: suffix.col } : {}) } : undefined
-            const url = monaco.Uri.file(hit.path).with({ fragment: positionFragment(position), query: hit.isDirectory ? DIR_QUERY : '' })
+            const page = hit.isDirectory ? undefined : splitLoosePageFragment(text).fragment
+            const url = monaco.Uri.file(hit.path).with(page !== undefined
+              ? { fragment: page, query: PAGE_QUERY }
+              : { fragment: positionFragment(position), query: hit.isDirectory ? DIR_QUERY : '' })
             links.push({ range: new monaco.Range(n, start + 1, n, end + 1), url })
           })())
         }
@@ -80,7 +86,9 @@ export function installMonacoLinks(): void {
 /** What a link of the editor (a path, a tether:// link, an http(s) URL) is for the app; undefined for what is not followed. The one rule of Ctrl+click and of the menu. */
 function targetOfResource(resource: monaco.Uri): LinkTarget | undefined {
   if (resource.scheme === 'file') {
-    const position = parsePositionFragment(resource.fragment)
+    const position = resource.query === PAGE_QUERY ? undefined : parsePositionFragment(resource.fragment)
+    // A web page's fragment (ours, or a file: address Monaco found by itself) goes to the preview.
+    if (!position && resource.fragment && isHtmlPath(resource.fsPath)) return { kind: 'file', path: resource.fsPath, isDirectory: false, fragment: resource.fragment }
     return { kind: 'file', path: resource.fsPath, isDirectory: resource.query === DIR_QUERY, ...(position ? { position } : {}) }
   }
   const url = resource.toString(true)

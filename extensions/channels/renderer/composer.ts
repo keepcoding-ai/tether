@@ -176,10 +176,10 @@ export interface Composer {
   /** Whether the poll form is open. */
   pollOpen(): boolean
   /**
-   * A broadcast (P8b): the row of the target (seals, type, mode) stands above the field in place of "para [todos]", and the field
-   * speaks to the target. Undefined: the common box.
+   * A broadcast (P8b): the row of the target (packs, type, mode) stands above the field in place of "para [todos]", and the field
+   * speaks to the target. Undefined: the common box. `nobody`: the target reaches no agent, so nothing goes (speech or poll).
    */
-  setTarget(row: HTMLElement | undefined): void
+  setTarget(row: HTMLElement | undefined, nobody?: boolean): void
   /** Files dropped on the pane (A3): chips by the paste's road; 'off' while nobody hears (the box is off), 'no-file' when nothing dropped is a file on disk. */
   drop(dt: DataTransfer): 'added' | 'off' | 'no-file'
   /**
@@ -360,14 +360,17 @@ export function createComposer(opts: ComposerOptions): Composer {
   pollBtn.type = 'button'
   pollBtn.append(glyph('chart-bar'), document.createTextNode('Enquete'))
   pollBtn.title = 'Abrir enquete (/enquete)'
+  /** The broadcast's target reaches no agent (the form reads it as it is made). */
+  let nobody = false
   const form = createPollForm({
     members: () => opts.poll?.members() ?? [],
     open: args => opts.poll!.open(args),
     closed: () => { opts.pollClosed?.(); if (enabled) field.focus() },
     targeted: () => targetRow !== undefined,
+    nobody: () => nobody,
     work,
   })
-  /** A broadcast's target row (the seals, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
+  /** A broadcast's target row (the packs, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
   let targetRow: HTMLElement | undefined
   // The files (A1): the clip at the left of the row (the menu path of pasting) and the chips above the head.
   const clipBtn = el('button', 'ch-act ch-clip')
@@ -610,8 +613,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
-  /** The box's send button stays off while there is nothing to send (no text, no file). */
-  const emptySend = (): boolean => !editing && field.value.trim() === '' && !quoting && !(box && box.count() > 0)
+  /** The box's send button stays off while there is nothing to send (no text, no file) or nobody to receive it. */
+  const emptySend = (): boolean => !editing && (nobody || field.value.trim() === '' && !quoting && !(box && box.count() > 0))
   /** The field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
   function grow(): void {
     // What there is to send needs no measure: it holds also while the box is hidden.
@@ -724,6 +727,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
     if (asked) { setText(''); error.hidden = true; close(); form.show(asked.question); return }
+    // The target row says why; the text stays.
+    if (nobody) return
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
@@ -1147,12 +1152,14 @@ export function createComposer(opts: ComposerOptions): Composer {
     },
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
     pollOpen: () => form.isOpen(),
-    setTarget(row) {
-      if (row === targetRow) return
+    setTarget(row, none = false) {
+      if (row === targetRow && none === nobody) return
+      nobody = none
       targetRow?.remove()
       targetRow = row
       if (row) head.before(row)
       element.classList.toggle('bcast', row !== undefined)
+      form.targetChanged()
       paintTo()
       paintEnabled()
     },

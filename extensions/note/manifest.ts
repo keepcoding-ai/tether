@@ -8,7 +8,6 @@ import { NOTE_PANE_LAYOUTS } from './layouts.ts'
 import { NOTE_PREF_DEFAULTS, NOTE_PREF_GROUP_TITLES, notePrefChoices } from '../../app/shared/note-prefs.ts'
 
 const NOTE = 'Nota'
-const LOOK = 'Aparência'
 // The settings screen's sections of the note's settings (app/shared/note-prefs.ts names the groups) and each setting's place in them.
 const GENERAL = NOTE_PREF_GROUP_TITLES.general
 const MARKDOWN = NOTE_PREF_GROUP_TITLES.markdown
@@ -49,11 +48,8 @@ export const manifest: ExtensionManifest = {
       { command: 'markdown.source', title: 'Markdown: abrir o arquivo-fonte', category: NOTE, icon: 'note-pencil', when: 'markdown.preview' },
       { command: 'note.save', title: 'Salvar a nota agora', category: NOTE, icon: 'floppy-disk', when: 'focus == editor' },
       { command: 'note.save-as', title: 'Salvar nota como…', category: NOTE, icon: 'floppy-disk', when: 'focus == editor' },
-      { command: 'ui.word-wrap', title: 'Quebra de linha no editor', category: LOOK, icon: 'text-aa' },
-      { command: 'ui.minimap', title: 'Minimapa: ligar/desligar', category: LOOK, icon: 'map-trifold' },
       { command: 'note.minimap', title: 'Minimapa deste editor: ligar/desligar', category: NOTE, icon: 'map-trifold', when: 'focus == editor' },
       { command: 'note.minimap.reset', title: 'Minimapa deste editor: usar o padrão', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
-      { command: 'ui.line-numbers', title: 'Números de linha: ligar/desligar', category: LOOK, icon: 'list-numbers' },
       { command: 'note.line-numbers', title: 'Números de linha deste editor: ligar/desligar', category: NOTE, icon: 'list-numbers', when: 'focus == editor' },
       { command: 'note.line-numbers.reset', title: 'Números de linha deste editor: usar o padrão', category: NOTE, icon: 'arrow-counter-clockwise', when: 'focus == editor' },
       { command: 'note.word-wrap', title: 'Quebra de linha deste editor: ligar/desligar', category: NOTE, icon: 'arrow-elbow-down-left', when: 'focus == editor' },

@@ -7,6 +7,7 @@ import { isUnsafe, slotProfile, type Profile } from '../core/profile.ts'
 import { listSlots, readEvents, readRun, readSlot } from '../core/store-sync.ts'
 import { currentBinding } from '../core/store-model.ts'
 import type { SlotMeta } from '../core/event.ts'
+import { askerFrom } from '../daemon/asker.ts'
 import { DaemonClient } from '../daemon/client.ts'
 import { pipePath, type SlotState } from '../daemon/protocol.ts'
 
@@ -25,10 +26,11 @@ export async function tryConnect(ctx: Context): Promise<DaemonClient | undefined
   return (await connectWithCause(ctx)).client
 }
 
-/** Like tryConnect, but a failed attempt also reports the pipe tried and why it failed. */
+/** Like tryConnect, but a failed attempt also reports the pipe tried and why it failed. Inside a pane, the connection says which. */
 export async function connectWithCause(ctx: Context): Promise<{ client?: DaemonClient; pipe: string; cause?: string }> {
+  const asker = askerFrom(process.env, ctx.home)
   try {
-    return { client: await DaemonClient.connect({ home: ctx.home, pipe: ctx.pipe, client: 'cli', spawn: false }), pipe: ctx.pipe }
+    return { client: await DaemonClient.connect({ home: ctx.home, pipe: ctx.pipe, client: 'cli', spawn: false, ...(asker ? { asker } : {}) }), pipe: ctx.pipe }
   } catch (e) {
     return { pipe: ctx.pipe, cause: e instanceof Error ? e.message : String(e) }
   }

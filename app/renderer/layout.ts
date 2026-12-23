@@ -39,6 +39,8 @@ export interface DeskLayout {
    * so a file from before it reads the same.
    */
   agent?: boolean
+  /** Additive (no version bump): the default desk (DeskInfo.default), where the person's links open. At most one. */
+  default?: boolean
   frames: { grid: FrameGrid; views: Record<string, SerializedDockview> }
   activeFrame?: string
   /** v3: the saved state of this desk's per-desk pads (pad id → what its view serialized). */
@@ -107,6 +109,8 @@ export interface LayoutV3 extends Omit<LayoutV2, 'v'> {
   workspace?: WorkspaceState
   /** Additive (no version bump): the tab emblems' library (emblem-rules.ts readEmblems). Absent = the built-ins. */
   emblems?: unknown[]
+  /** Additive (no version bump): the pane labels' catalog (app/shared/label-rules.ts readLabels). Absent = none. */
+  labels?: unknown[]
 }
 
 /**

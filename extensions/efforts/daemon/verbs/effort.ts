@@ -13,6 +13,7 @@ const STATUS_PROP = { type: 'string', enum: ['queued', 'doing', 'stalled', 'revi
 
 export const createVerb: EffortVerbDef = {
   name: 'create',
+  needsProof: true,
   description: 'Create an effort (a unit of work) and its channel. `owner`: the agent that owns it (slot id or pane name); without it you own it. The owner owns the channel too. `labels`: ids or texts of the catalog.',
   help: 'Cria um effort e o canal dele (--owner, --now, --next, --labels...).',
   input: {
@@ -43,6 +44,7 @@ function pick<T extends Record<string, string | undefined>>(o: T): { [K in keyof
 
 export const listVerb: EffortVerbDef = {
   name: 'list',
+  needsProof: false,
   description: 'List efforts, newest change first. Filters: `status`, `owner` (agent), `desk`, `labels` (any of). Paged: pass `next` back as `cursor`.',
   help: 'Lista os efforts (--status, --owner, --desk, --labels, --limit, --cursor).',
   input: {
@@ -63,6 +65,7 @@ export const listVerb: EffortVerbDef = {
 
 export const readVerb: EffortVerbDef = {
   name: 'read',
+  needsProof: false,
   description: "Read an effort: its properties, body, decisions, attachments, the latest 20 entries of its Activity (who did what) and its channel's name.",
   help: 'Lê um effort inteiro (propriedades, corpo, decisões, anexos, atividade, canal).',
   input: { type: 'object', properties: { effort: EFFORT_PROP }, required: ['effort'] },
@@ -87,6 +90,7 @@ export const readVerb: EffortVerbDef = {
 
 export const setVerb: EffortVerbDef = {
   name: 'set',
+  needsProof: true,
   description: 'Change properties of an effort: any of `title`, `status` (queued, doing, stalled, review, done), `now`, `next`, `link`, `desk`, `labels` (ids or texts; replaces the list), `request`, `request_from`. "" clears one. A new title renames the channel.',
   help: 'Muda propriedades de um effort (--status, --now, --next...); "" limpa.',
   input: {
@@ -111,6 +115,7 @@ export const setVerb: EffortVerbDef = {
 
 export const writeVerb: EffortVerbDef = {
   name: 'write',
+  needsProof: true,
   description: "Replace an effort's whole markdown body.",
   help: 'Troca o corpo inteiro de um effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, body: { type: 'string' } }, required: ['effort', 'body'] },
@@ -125,6 +130,7 @@ export const writeVerb: EffortVerbDef = {
 
 export const ownerVerb: EffortVerbDef = {
   name: 'owner',
+  needsProof: true,
   description: 'Give an effort to another owner agent; the channel goes with it (the old owner stays a member).',
   help: 'Troca o dono de um effort (e do canal dele).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, agent: AGENT_PROP }, required: ['effort', 'agent'] },
@@ -137,6 +143,7 @@ export const ownerVerb: EffortVerbDef = {
 
 export const closeVerb: EffortVerbDef = {
   name: 'close',
+  needsProof: true,
   description: 'Say an effort is finished. From an agent it goes to `review` (the person still looks); from the person, to `done`.',
   help: 'Fecha um effort (de agente vai a "Para conferir").',
   input: { type: 'object', properties: { effort: EFFORT_PROP }, required: ['effort'] },
@@ -149,6 +156,7 @@ export const closeVerb: EffortVerbDef = {
 
 export const reopenVerb: EffortVerbDef = {
   name: 'reopen',
+  needsProof: true,
   description: 'Reopen an effort: it goes back to `doing`.',
   help: 'Reabre um effort (volta a "Andando").',
   input: { type: 'object', properties: { effort: EFFORT_PROP }, required: ['effort'] },
@@ -161,6 +169,7 @@ export const reopenVerb: EffortVerbDef = {
 
 export const tagVerb: EffortVerbDef = {
   name: 'tag',
+  needsProof: true,
   description: 'Add and/or remove labels of an effort (`add`, `remove`: ids or texts of labels in the catalog).',
   help: 'Põe e tira labels de um effort (--add, --remove).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, add: LABELS_PROP, remove: LABELS_PROP }, required: ['effort'] },

@@ -3,7 +3,7 @@
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
 import { boardUrl, channelUrl, issueUrl, parseTetherUrl, tabUrl, workflowUrl } from '../shared/tether-url.ts'
-import { PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
+import { normalizePlainClick } from '../shared/link-settings.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
 /**
@@ -28,6 +28,8 @@ export { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, normalizePlainClick } from '.
 
 /** The footer of the menu: what the plain click does, in the words of the starred row. */
 export const plainClickNote = (long: string): string => `Clique simples: ${long}`
+/** The footer's words while the person starred nothing and the plain click opens in the quick view: no row is that click. */
+export const QUICK_VIEW_LONG = 'Abrir na visão rápida'
 
 export interface LinkMenuFacts {
   /** The link has a quick view (link-preview-rules.ts linkPreviewOf): it then gets "Espiar" and "Visualizar". */
@@ -54,8 +56,13 @@ export interface LinkMenuFacts {
    * menu draw the stars and the footer; in a note or a terminal the plain click belongs to the text and they would say nothing.
    */
   plainOpens?: boolean
-  /** The row the person starred for the plain click on an address (the saved value as is; the plan reads it with normalizePlainClick). */
+  /** The row the person starred for the plain click on an address (the saved value as is; the plan reads it with normalizePlainClick). Absent: she starred none. */
   plainClick?: unknown
+  /**
+   * Following the link shows it first in the quick view (link-preview-rules.ts opensInQuickViewFirst): Ctrl+click is then not
+   * what "Abrir em guia" does, and neither is a plain click she never starred a row for.
+   */
+  quickFirst?: boolean
   /** An extension serves the target's kind (link-kinds.ts: an effort): without one such a target has no menu. */
   registered?: boolean
 }
@@ -136,7 +143,7 @@ export function browserPlacement(action: LinkMenuAction): { side: boolean; here:
 export function plainClickAction(rows: readonly LinkMenuLine[], saved: unknown): LinkMenuAction {
   const wanted = normalizePlainClick(saved)
   const offered = rows.some(l => typeof l === 'object' && 'action' in l && l.star !== undefined && l.action === wanted)
-  return offered ? wanted : PLAIN_CLICK_DEFAULT
+  return offered ? wanted as LinkMenuAction : 'follow'
 }
 
 const starOf = (long: string): { star: { on: boolean; long: string } } => ({ star: { on: false, long } })
@@ -156,13 +163,17 @@ function addressRows(facts: LinkMenuFacts): LinkMenuRow[] {
   ]
 }
 
+const withoutHint = ({ hint: _hint, ...row }: LinkMenuRow): LinkMenuRow => row
+
 /** The menu of an http(s) address with the tether's browser on: three groups by destination, a star on each row, the footer. */
 function addressPlan(facts: LinkMenuFacts): LinkMenuLine[] {
-  const rows = addressRows(facts)
+  const rows = addressRows(facts).map(r => (facts.quickFirst && r.action === 'follow' ? withoutHint(r) : r))
   const wanted = plainClickAction(rows, facts.plainClick)
-  const marked = facts.plainOpens === true ? rows.map(r => ({ ...r, star: { ...r.star!, on: r.action === wanted } })) : rows.map(({ star: _star, ...r }): LinkMenuRow => r)
+  // With no star of hers on "Abrir em guia", the click that would take it shows the quick view: no row is starred.
+  const quick = facts.quickFirst === true && wanted === 'follow' && facts.plainClick !== 'follow'
+  const marked = facts.plainOpens === true ? rows.map(r => ({ ...r, star: { ...r.star!, on: !quick && r.action === wanted } })) : rows.map(({ star: _star, ...r }): LinkMenuRow => r)
   const of = (...actions: LinkMenuAction[]): LinkMenuRow[] => marked.filter(r => actions.includes(r.action))
-  const note = facts.plainOpens === true ? [{ note: plainClickNote(rows.find(r => r.action === wanted)!.star!.long) }] : []
+  const note = facts.plainOpens === true ? [{ note: plainClickNote(quick ? QUICK_VIEW_LONG : rows.find(r => r.action === wanted)!.star!.long) }] : []
   return [
     { heading: 'Nesta mesa' }, ...of('follow', 'browser-side', 'peek', 'view'),
     'sep', { heading: 'Na mesa Browser' }, ...of('browser'),
@@ -179,7 +190,7 @@ export function plainClickOf(target: LinkTarget, facts: LinkMenuFacts): LinkMenu
 
 /** The rows of a link's menu; empty for what is not followed (an anchor, an ignored link). */
 export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenuLine[] {
-  const open: LinkMenuRow = { action: 'follow', label: 'Abrir em guia', icon: 'arrow-square-out', hint: openHint(facts.mac) }
+  const open: LinkMenuRow = { action: 'follow', label: 'Abrir em guia', icon: 'arrow-square-out', ...(facts.quickFirst ? {} : { hint: openHint(facts.mac) }) }
   // Only a link with a quick view (link-preview-rules.ts) gets "Espiar" and "Visualizar", right after "Abrir em guia".
   const peeks: LinkMenuRow[] = facts.peekable ? [
     { action: 'peek', label: 'Espiar', icon: 'eye', hint: peekHint(facts.mac) },

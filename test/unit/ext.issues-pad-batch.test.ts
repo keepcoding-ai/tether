@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  applies, BATCH_ACTS, chosenWords, doneWords, groupAllChosen, groupToggle, rangeIds, reachOf, reachTitle, reachWords, undoPlan,
+  applies, BATCH_ACTS, chosenWords, doneWords, oneWords, groupAllChosen, groupToggle, rangeIds, reachOf, reachTitle, reachWords, undoPlan,
 } from '../../extensions/issues/renderer/pad-batch-rules.ts'
 
 type S = Pick<Summary, 'id' | 'stage' | 'pause' | 'desk'>
@@ -92,4 +92,24 @@ test('undo plan: reverses only the issues the act reached, each to what it was',
     { id: '1', act: 'desk', desk: 'd1' },
     { id: '2', act: 'desk', desk: '' },
   ])
+})
+
+test('the note of an act on one row, as the drawing words it', () => {
+  assert.equal(oneWords('close', 'Rota nova'), '“Rota nova” fechada')
+  assert.equal(oneWords('close', 'Rota nova', { lost: 1 }), '“Rota nova” fechada; 1 pedido sai da fila')
+  assert.equal(oneWords('close', 'Rota nova', { lost: 3 }), '“Rota nova” fechada; 3 pedidos saem da fila')
+  assert.equal(oneWords('suspend', 'Rota nova', { lost: 3 }), '“Rota nova” suspensa')
+  assert.equal(oneWords('hibernate', 'Rota nova'), '“Rota nova” hibernada')
+  assert.equal(oneWords('resume', 'Rota nova'), '“Rota nova” retomada')
+  assert.equal(oneWords('reopen', 'Rota nova'), '“Rota nova” reaberta')
+  assert.equal(oneWords('desk', 'Rota nova', { desk: 'Casa' }), '“Rota nova” em ※Casa')
+  assert.equal(oneWords('desk', 'Rota nova', { desk: 'Gaveta', drawer: true }), '“Rota nova” em Gaveta')
+  assert.equal(oneWords('desk', 'Rota nova', { desk: '' }), '“Rota nova” fora de mesa')
+})
+
+test('undo of one row: the one-item plan puts that issue back as it was', () => {
+  assert.deepEqual(undoPlan('close', [open('1')]), [{ id: '1', act: 'reopen' }])
+  assert.deepEqual(undoPlan('reopen', [shut('1')]), [{ id: '1', act: 'close' }])
+  assert.deepEqual(undoPlan('desk', [open('1', { desk: 'd1' })], ''), [{ id: '1', act: 'desk', desk: 'd1' }])
+  assert.deepEqual(undoPlan('hibernate', [paused('1', 'suspended', { reason: 'x' })]), [{ id: '1', act: 'suspend', ask: { reason: 'x' } }])
 })

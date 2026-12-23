@@ -17,13 +17,14 @@ import type { AttachDeps } from './attach-box.ts'
 import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
-import type { BoxPack, BroadcastAgent, Seal } from './broadcast-rules.ts'
+import type { BroadcastAgent } from './broadcast-rules.ts'
 import type { PairControls } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
 
 /** How a followed link opens (the app's LinkOrigin, the part the view uses). */
-export interface FollowOptions { side?: boolean; peek?: boolean }
+/** `navigation`: the view's own control, not a link in a speech (the app keeps today's placement, never the default desk). */
+export interface FollowOptions { side?: boolean; peek?: boolean; navigation?: boolean }
 
 /** The marks of the channels, the part the view reads and tells (marks.ts `Marks` satisfies it). */
 export interface ChannelHostMarks {
@@ -67,12 +68,12 @@ export interface ChannelHostBits {
   draw(token: string, slot: HTMLElement): boolean
 }
 
-/** The broadcast's screen (P8b), what only the app has: the agents' desks and states, and the rich box (the "+ selo" row is the pane's own). */
+/** The broadcast's screen (P8b), what only the app has: the agents' desks and states. */
 export interface ChannelHostBroadcast {
   /** Every agent with its desk and state: one walk over the tree per call (a gesture, a paint), never per row. */
   agents(): BroadcastAgent[]
-  /** The rich box of the next message's target, the target marked (to adjust it); the packs are chips. The ids, or undefined (Esc). */
-  pickTarget(o: { title: string; agents: readonly BroadcastAgent[]; marked: readonly string[]; packs: readonly BoxPack[]; packOn?: string }): Promise<string[] | undefined>
+  /** An agent, its desk or its state changed: whom the target reaches may have changed. */
+  onDidChange(listener: () => void): HostDisposable
 }
 
 /**
