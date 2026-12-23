@@ -64,6 +64,8 @@ export interface UpdaterDeps {
   sleep?: (ms: number) => Promise<void>
   now?: () => Date
   log?: (message: string) => void
+  /** The launcher could not write in the install: an interrupted apply is not gone on with. */
+  unwritable?: boolean
 }
 
 const OVER = new Set<UpdateApply['step']>(['done', 'failed', 'cancelled'])
@@ -133,6 +135,8 @@ export class Updater {
       return this.write(record, 'failed', { code: 'reverted', message: `a ${record.version} não confirmou que subiu; voltei para a ${this.deps.current}` })
     }
     if (this.deps.current !== record.from) return this.write(record, 'failed', { code: 'stale', message: `a atualização era da ${record.from}, e roda a ${this.deps.current}` })
+    // Going on would relaunch into a launcher that cannot write, which opens this version again.
+    if (this.deps.unwritable) return this.write(record, 'failed', { code: 'unwritable', message: 'não consegui gravar na pasta de instalação' })
     return this.begin(record.kind, record.mode, async () => {
       // Nothing was switched, so a baton note on disk is of an apply that died: under it this version's tetherd refuses to
       // start, and the wait below would ask a tetherd that never comes.

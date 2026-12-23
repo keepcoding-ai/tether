@@ -180,6 +180,15 @@ describe('update apply', () => {
     assert.ok(atTheWait!.calls.includes('hold false'), atTheWait!.calls.join(', '))
   })
 
+  test('where the launcher could not write, an interrupted apply fails instead of relaunching', async () => {
+    const w = await world({ unwritable: true })
+    const state = await w.state()
+    await writeUpdateState(updateStatePath(w.home), { ...state, apply: { root: w.root, from: '0.1.0', version: '0.2.0', asset: ASSET, mode: 'now', step: 'relaunching', at: '' } })
+    const record = await new Updater(w.deps).resume()
+    assert.deepEqual([record?.step, record?.error?.code], ['failed', 'unwritable'])
+    assert.deepEqual(w.calls, [])
+  })
+
   test('a finished or foreign record resumes nothing', async () => {
     const w = await world()
     assert.equal(await new Updater(w.deps).resume(), undefined)

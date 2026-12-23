@@ -27,6 +27,8 @@ export interface UpdateApplyDeps {
   log: (message: string) => void
   /** The apply record or current.json changed: what the window shows is due again. */
   changed?(): void
+  /** The launcher could not write in the install (layout.ts UNWRITABLE_ENV). */
+  unwritable?: boolean
   /** Tests. */
   confirmPollMs?: number
   commandLines?: () => Promise<string[]>
@@ -54,6 +56,7 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
     ...(deps.stage ? { stage: deps.stage } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
     log,
+    ...(deps.unwritable ? { unwritable: true } : {}),
   }))
   const fromWindow = (sender: unknown): boolean => sender !== undefined && sender === deps.window()
   const refused = (code: string, message: string): UpdateApplyReply => ({ ok: false, code, message })
