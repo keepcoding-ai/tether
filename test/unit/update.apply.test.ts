@@ -167,6 +167,19 @@ describe('update apply', () => {
     }
   })
 
+  // Killed after the baton: the note names the version that did not come, and this one's tetherd refused to start under it.
+  test('resuming drops the note a dead apply left and lets the tetherd come back before it waits', async () => {
+    const w = await world()
+    const state = await w.state()
+    await writeUpdateState(updateStatePath(w.home), { ...state, apply: { root: w.root, from: '0.1.0', version: '0.2.0', asset: ASSET, mode: 'when-idle', step: 'handoff', at: new Date().toISOString() } })
+    await writeHandoff(w.home, '0.2.0')
+    let atTheWait: { note: boolean; calls: string[] } | undefined
+    const busy = (): boolean => { atTheWait ??= { note: existsSync(handoffPath(w.home)), calls: [...w.calls] }; return false }
+    assert.equal((await new Updater({ ...w.deps, busy }).resume())?.step, 'relaunching')
+    assert.equal(atTheWait!.note, false)
+    assert.ok(atTheWait!.calls.includes('hold false'), atTheWait!.calls.join(', '))
+  })
+
   test('a finished or foreign record resumes nothing', async () => {
     const w = await world()
     assert.equal(await new Updater(w.deps).resume(), undefined)

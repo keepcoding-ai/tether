@@ -84,6 +84,6 @@ describe('update apply wiring', () => {
     const state = (await readUpdateState(updateStatePath(w.home)))!
     await writeUpdateState(updateStatePath(w.home), { ...state, apply: { root: w.root, from: '0.1.0', version: '0.2.0', asset: ASSETS[0]!, mode: 'now', step: 'handoff', at: '' } })
     await w.wired.resume()
-    assert.deepEqual(w.calls.slice(1), ['hold true', 'handoff 0.2.0', 'restart'])
+    assert.deepEqual(w.calls, ['hold false', `stage ${ASSETS[0]!.name}`, 'hold true', 'handoff 0.2.0', 'restart'])
   })
 })
