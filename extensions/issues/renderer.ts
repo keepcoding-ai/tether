@@ -49,6 +49,7 @@ import { agentLinkDeps, agentLinkKind, linkAgent, type AgentLinkDeps } from './r
 import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
+import { cardMenu, issueActs } from './renderer/issue-acts-feed.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
 import { ChannelStrips } from './renderer/channel-strip.ts'
 import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
@@ -478,10 +479,26 @@ export function activate(ui: TetherUi): Disposable[] {
     return { ...r, ...kids }
   })
   const heldRows = (id: string): Promise<ActMenuEntry[]> => onceRead(id, () => hold(id).menuRows({ tab: false }))
+  /** The issue's own rows with no tab around them: of its tab's pane when there is one, else of the held one. */
+  const ownRows = async (id: string): Promise<ActMenuEntry[]> => live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+  const peekIssue = (id: string): string | undefined => { const s = spec(id); return ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params }) }
+  /** The acts on one issue for another extension (the boards' card): nothing is read before one of them is asked. */
+  const acts = issueActs.publish({
+    // Read first: a tab's pane that is still loading has no rows yet.
+    menu: (id) => onceRead(id, async () => cardMenu(await ownRows(id) as ContextMenuRow[], { open: () => { openIssue(id) }, peek: () => { peekIssue(id) }, copy: () => { copy(id, undefined) } })),
+    discuss: (id, at) => {
+      void onceRead(id, (read) => {
+        if (!read) { ui.toast.show({ text: 'Não consegui ler a issue.', ms: 4000 }); return }
+        void (live.get(issuePaneId(id)) ?? padPanes.get(id) ?? hold(id)).discuss(undefined, at)
+      })
+    },
+    peek: (id) => { peekIssue(id) },
+    copyLink: (id) => { copy(id, undefined) },
+  })
   const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[], via: PadVia): Promise<void> => {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
-    const own0 = live.get(issuePaneId(id))?.menuRows({ tab: false }) ?? await heldRows(id)
+    const own0 = await ownRows(id)
     const all = rewire(own0, via)
     const own = all.filter((r) => r === 'sep' || !('id' in r) || !(r.id === 'issues.reopen' && extra.some((e) => e !== 'sep' && e.id === 'issues.pad-reopen')))
     const below = [...extra, ...gathered(all)]
@@ -613,8 +630,7 @@ export function activate(ui: TetherUi): Disposable[] {
     // or in the quick view (the issue's pane lent or built in the card, then the item revealed in it).
     openItem: (issue, item, how) => {
       if (how === 'open') { ui.links.follow({ kind: 'issue', id: issue, item }); return }
-      const s = spec(issue)
-      const pane = ui.panes.peekNew(ISSUE_TYPE, { id: s.id, title: s.title, params: s.params })
+      const pane = peekIssue(issue)
       if (pane) reveal(pane, item)
     },
     now: () => Date.now(),
@@ -667,7 +683,7 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.pads.register({ id: TAB_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('panel', padHost, ownPads, ownDeps) }),
     ui.pads.register({ id: DESK_ISSUE_PAD_ID, create: (padHost) => new OwnPadView('desk', padHost, ownPads, ownDeps) }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
-    { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
+    { dispose: () => { acts.dispose(); closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, search, newIssueMenu, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },

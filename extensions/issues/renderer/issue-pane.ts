@@ -1070,7 +1070,7 @@ export class IssuePane {
   answerDraft(item: string): string | undefined { return this.acts?.answerDraft(item) }
 
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
-  discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
+  discuss(item?: string, at?: HTMLElement): Promise<void> { return this.acts?.discuss(item, at ? { at } : undefined) ?? Promise.resolve() }
 
   /** Asks the owner for a draft of the vision: the request goes written to the issue's conversation, for the person to send. `at`: where the menu that gives the issue a channel hangs. */
   async askDraft(at: HTMLElement = this.talkAnchor(undefined)): Promise<void> {
