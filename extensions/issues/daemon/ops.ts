@@ -16,7 +16,7 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched,USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type AppListArgs, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import { approvedMany, channelIssues, issueNo, lineQuote, PERSON_DID } from '../words.ts'
 import { readVision } from '../vision-rules.ts'
@@ -423,7 +423,7 @@ function checked<T>(act: T, description: string, topics: readonly string[] | und
 }
 
 export const changeItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'item'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp, _issue, description) => checked(applyItem(doc, a, stamp), description, a.topics ?? a.add?.topics))
+  actOnItems(ctx, by, issue, (doc, stamp, { id }, description) => checked(applyItem(doc, a, stamp, id), description, a.topics ?? a.add?.topics))
 
 export const ask = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'ask'>): Promise<ActOutcome> =>
   actOnItems(ctx, by, issue, (doc, stamp) => askQuestion(doc, a, stamp))
@@ -548,6 +548,7 @@ export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; w
   const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
   const model = flow?.wf?.fromName === undefined ? undefined : modelWords(flow.wf, (flow.workflow ?? []).map((r) => r.text), gone)
   return {
+    numberOf: (id) => ctx.store.numberOf(id),
     ...(model ? { model } : {}),
     ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
     ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),

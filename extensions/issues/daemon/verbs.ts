@@ -14,7 +14,8 @@ import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
 import { STAGE_MANY, STAGE_NAME, issueNo } from '../words.ts'
 import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
-import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
+import { everyWords, whenWords } from '../hold-view.ts'
+import { ARGS, readArgs, type ArgsName, type ArgsOf, type Hold, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
 import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
@@ -82,6 +83,10 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: s
   })
 }
 
+/** The deadline an impediment was left with, and how it changes. `suggested`: nobody said one. */
+const reviewLine = (hold: Hold, suggested: boolean): string =>
+  `Prazo para rever: ${whenWords(hold.review)}${suggested ? ` (sugerido: ${everyWords(hold.every)})` : ''}; para mudar, hold {"review":"3h"} no mesmo passo.`
+
 /** What a pause or a resume answers: how many it took, the batch they share, what was left as it was and what was refused. */
 function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
   const only = o.outcomes.length === 1 && o.batch === undefined && o.refused.length === 0 ? o.outcomes[0]! : undefined
@@ -137,14 +142,14 @@ async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
   if (item !== undefined) {
-    parts.push(itemText(doc, item))
+    parts.push(itemText(doc, item, extras))
     data.item = item
     // The block's text is read only here: the item was asked for by its id.
     const block = await ops.blockOf(ctx, doc, item)
     if (block !== undefined) { parts.push(`Bloco de ${item}:\n${block}`); data.block = block }
   }
   if (a.section !== undefined) {
-    parts.push(`${a.section}:\n${sectionText(doc, a.section)}`)
+    parts.push(`${a.section}:\n${sectionText(doc, a.section, false, extras)}`)
     data[a.section] = doc[a.section]
   }
   if (a.activity) {
@@ -263,16 +268,21 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'item',
     needsProof: true,
-    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
-    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
+    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`hold\` (required with \`state: "blocked"\`, one step at a time: why, the way out and when to review it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`topics\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone, topics), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
+    help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
-      issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
+      issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked. `blocked` takes one step and needs `hold`; leaving it takes the impediment away (the activity keeps what it was).',
+      hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
       how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
     },
     positional: ['issue', 'ids'],
-    async run(ctx, by, a) { return answer(await ops.changeItems(ctx, by, a)) },
+    async run(ctx, by, a) {
+      const o = await ops.changeItems(ctx, by, a)
+      const hold = a.hold === undefined ? undefined : o.items.flatMap((i) => ('hold' in i && i.hold ? [i.hold] : []))[0]
+      return hold ? answer(o, { hold }, reviewLine(hold, a.state === 'blocked' && a.hold!.review === undefined)) : answer(o)
+    },
   }),
   verb({
     name: 'ask',

@@ -22,6 +22,7 @@ import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs, SUMMARY } from '../../extensions/issues/daemon/verbs.ts'
 import { OUTLINE_HELP } from '../../extensions/issues/outline-rules.ts'
 import { ARGS, type IssueEvent } from '../../extensions/issues/schema.ts'
+import { blocking } from './issues-hold-fixture.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -212,6 +213,39 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.match(logs.at(-1)!, /issues list chamado por a1 sem prova de identidade/)
   })
 
+  test('an impediment through the verb: refused with everything that is missing, checked against the other issues, read, changed and taken away', async () => {
+    const { call, ctx } = await bench(() => new Date('2026-12-20T10:00:00.000Z'))
+    await call('create', { title: 'A', plan: 'Marco\n  um' })
+    await call('create', { title: 'B' })
+    await call('create', { title: 'C' })
+    await call('close', { issue: 3 })
+    const bare = await call('item', { issue: 1, ids: ['p2'], state: 'blocked', why: 'falta algo' })
+    assert.equal(data(bare).error, 'bad-hold')
+    assert.match(bare.text, /p2 "um" não foi impedido.*Falta: reason .*; plan .*; wait .*Exemplo: issues_item \{"issue":"#1","ids":\["p2"\],"state":"blocked","hold":\{/)
+    assert.equal((await ctx.store.get('i_0000000')).doc.plan[1]!.why, undefined, 'nothing was written')
+    const hold = { reason: 'depende da B', plan: 'sigo quando ela fechar' }
+    const tryWait = async (issue: string | number): Promise<string> => (await call('item', { issue: 1, ids: ['p2'], state: 'blocked', hold: { ...hold, wait: { issue } } })).text
+    assert.match(await tryWait('#9'), /não existe a issue #9/)
+    assert.match(await tryWait(1), /#1 é esta mesma issue/)
+    assert.match(await tryWait('#3'), /#3 já está encerrada/)
+    assert.match(await tryWait('B'), /não é uma referência de issue/)
+
+    const ok = await call('item', { issue: 1, ids: ['p2'], state: 'blocked', hold: { ...hold, wait: { issue: '#2' } } })
+    assert.match(ok.text, /marcou "um" como \S+: depende da B; espera a #2 fechar; rever até/)
+    assert.match(ok.text, /Prazo para rever: .* \(sugerido: 1 dia\)/)
+    assert.deepEqual([data(ok).hold.wait, data(ok).hold.review], [{ issue: 'i_0000001' }, '2026-12-21T10:00:00.000Z'], 'by id, even when given as #N')
+    for (const args of [{}, { item: 'p2' }, { section: 'plan' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /motivo: depende da B; espera a #2 fechar; rever até .*\n +saída: o agente resolve: sigo quando ela fechar/, JSON.stringify(args))
+    assert.equal(data(await call('read', { issue: 1 })).summary.hold.turn, 'issue')
+
+    const later = await call('item', { issue: 1, ids: ['p2'], hold: { review: '3h' } })
+    assert.match(later.text, /mudou o impedimento de "um" \(prazo\)/)
+    assert.doesNotMatch(later.text, /sugerido/)
+    for (const review of ['', null]) assert.match((await call('item', { issue: 1, ids: ['p2'], hold: { review } })).text, /o prazo se muda, não se tira/)
+    const free = await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
+    assert.match(free.text, /marcou "um" como fazendo; estava \S+: depende da B; espera a #2 fechar; rever até/)
+    assert.equal(data(await call('read', { issue: 1 })).summary.hold, undefined)
+  })
+
   test('the owner and whom the issue is for are told by the notifier, and the verb answers at once', async () => {
     const { call, delivered, notifier } = await bench()
     await call('create', { title: 'A', owner: 'bia', to: 'ana', deliverables: [{ text: 'x', how: 'y' }] }, ANA)
@@ -229,7 +263,7 @@ describe('read', () => {
     await call('create', { title: 'Grande', description: 'x'.repeat(5000), plan: outline, deliverables: [{ text: 'a', how: 'b' }] })
     await call('item', { issue: 1, ids: ['p2'], state: 'done' })
     await call('item', { issue: 1, ids: ['p3', 'p4'], state: 'doing' })
-    await call('item', { issue: 1, ids: ['p502'], state: 'blocked' })
+    await call('item', { issue: 1, ...blocking('p502') })
     for (let i = 0; i < 30; i++) await call('ask', { issue: 1, question: `pergunta ${i} com algum texto` })
     const r = await call('read', { issue: 1 })
     const dataBytes = JSON.stringify(r.data).length
@@ -237,7 +271,7 @@ describe('read', () => {
     assert.ok(r.text.length < 12_000, `text is ${r.text.length}`)
     assert.ok(dataBytes < 2_000, `data is ${dataBytes}`)
     assert.ok(lines(r).length < 100)
-    assert.match(r.text, /p502 ! passo B0/, 'what is blocked comes before what only waits')
+    assert.match(r.text, /p502 ! passo B0\n +motivo: falta a chave; espera a internet voltar; rever até [\d/]+ [\d:]+\n +saída: o agente resolve: peço a chave e sigo\n/, 'what is blocked comes before what only waits, with its impediment')
     assert.match(r.text, /^#1 "Grande" \(i_0000000\) · andando · rev \d+\n/)
     assert.match(r.text, new RegExp(`Descrição: x{${DEFAULT_DESCRIPTION}}… \\(5000 caracteres`))
     assert.match(r.text, /Espera pela pessoa \(perguntas\):[\s\S]*… e mais 20/)
