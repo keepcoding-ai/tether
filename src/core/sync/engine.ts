@@ -269,7 +269,8 @@ interface Projection {
 /** This machine's working files as entities (the four exports), with the maps they grew. */
 function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngineOpts): Projection {
   const p = exportProfiles(work.profiles, places, opts)
-  const l = exportLayout(work.layout, p.map, ids, opts)
+  const slotNames = Object.fromEntries(work.slots.flatMap((m) => (m.name === undefined ? [] : [[m.slotId, m.name]])))
+  const l = exportLayout(work.layout, p.map, ids, { ...opts, slotNames })
   const layoutOk = !l.skipped.includes('layout')
   const entities: SyncEntities = { ...p.entities }
   let localHabits: string[] = []
