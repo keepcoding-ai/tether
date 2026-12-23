@@ -29,13 +29,14 @@ import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
+import { newsRing } from './marks.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
-import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
+import { closedLead, deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
-import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
+import { FLIP_MARK, flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
 import type { NewsMemory } from './news-memory.ts'
 import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import { VisionSection } from './vision-section.ts'
@@ -93,6 +94,8 @@ export interface IssueHost {
   showAgent?(id: string): void
   /** A passing notice. */
   say(text: string): void
+  /** The pane is never shown (the one held for a menu with no tab): what it would say in its header goes out as a passing notice. */
+  unseen?: boolean
   /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
   workflows?: { open(id: string): void; openAll(): void }
   mountPlan(options: PlanViewOptions): PlanLike
@@ -114,6 +117,8 @@ export interface IssueHost {
   chip?(id: string, name: string): HTMLElement
   /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
   chipKey?(id: string, name: string): string
+  /** The same agent in its whole form (engine icon, emblem or letter, name), leading to its tab; absent, the chip. */
+  identity?(id: string, name: string): HTMLElement
   /** What the names drawn as plain text (the history) need to lead to the agent's tab; absent: they stay text. */
   agentLinks?: AgentLinkDeps
   /** Told when an agent's pane appeared, was renamed, went to sleep or ended (by slot id): the badges drawn for it are redone. */
@@ -197,6 +202,11 @@ export class IssuePane {
   private visible = true
   private pending: Pending = { all: true, ids: new Set() }
   private stale = false
+  /** The ids whose news she saw during this visit of the tab: the memory has them as seen, the ring stays until she leaves. */
+  private readonly lingering = new Set<string>()
+  /** The rows last drawn with a ring, at the change drawn: a later change of one of them flashes again. */
+  private ringed = new Map<string, string>()
+  private visitEnded = false
   private asked: string | undefined
   private drawn: IssueDocument | undefined
   private drawnSummary: Summary | undefined
@@ -435,6 +445,7 @@ export class IssuePane {
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) }, writing: () => this.blocks?.written ?? [],
       vision: this.vision,
+      who: (id, name) => ({ key: this.host.chipKey?.(id, name) ?? name, build: () => this.identity(id, name) }),
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -677,6 +688,8 @@ export class IssuePane {
   setVisible(visible: boolean): void {
     if (this.disposed) return
     this.tabVisible = visible
+    // The visit is over; the rings go when the tab is drawn again (nothing is painted out of sight).
+    if (!visible) { this.lingering.clear(); this.visitEnded = true }
     if (visible) this.syncFlip()
     this.applyVisible(visible && this.view === 'issue')
     this.paintHeadOver()
@@ -687,9 +700,12 @@ export class IssuePane {
     if (visible === this.visible || this.disposed) return
     this.visible = visible
     if (visible && this.stale) this.flush()
-    else if (visible) this.ackPause(this.drawn)
+    // After the flush, so what arrived meanwhile and is already seen keeps its ring.
+    if (visible && this.visitEnded) { this.visitEnded = false; this.repaintNews() }
     this.sections?.setVisible(visible)
     this.blocks?.setVisible(visible)
+    // After the plan drew what it owed: its new rows are on show too.
+    if (visible) this.ackPause(this.drawn)
     if (visible) { this.acts?.setVisible(true); this.strips.shown() }
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
   }
@@ -742,11 +758,11 @@ export class IssuePane {
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
-      const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
-      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
+      const { news, again } = this.newsToDraw(doc)
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news, again)
       this.drawn = doc
       this.drawnSummary = doc.summary
-      const attachNews = this.attach?.setNews(news) ?? false
+      const attachNews = this.attach?.setNews(news, again) ?? false
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
       else if (attachNews) this.attach?.refold()
       this.folderWin?.update(doc.summary.title, doc.attachments)
@@ -841,10 +857,38 @@ export class IssuePane {
     this.pnote.hidden = false
   }
 
-  /** Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance. */
+  /** What is drawn with a ring (the memory's news and what lingers), and which of those rows changed since they were drawn with it. */
+  private newsToDraw(doc: IssueDocument): { news: Set<string>; again: Set<string> } {
+    const items = newsItemsOf(doc)
+    const news = itemsWithNews(items, this.host.news?.of(this.issueId), USER)
+    const byId = new Map(items.map((it) => [it.id, it]))
+    for (const id of this.lingering) {
+      const it = byId.get(id)
+      // Gone, or her own change (she answered, she ticked): no news left in it.
+      if (!it || (it.updatedBy ?? it.by) === USER) this.lingering.delete(id)
+      else news.add(id)
+    }
+    const again = new Set<string>()
+    const ringed = new Map<string, string>()
+    for (const id of news) {
+      const { updated } = byId.get(id)!
+      const was = this.ringed.get(id)
+      if (was !== undefined && was < updated) again.add(id)
+      ringed.set(id, updated)
+    }
+    this.ringed = ringed
+    return { news, again }
+  }
+
+  /** Items on show (open sections and milestones) are seen now, their rings lingering; the others with news keep it past the summary's advance. */
   private markSeen(doc: IssueDocument): void {
     if (!this.visible || this.disposed || !this.host.news) return
-    const entries = itemsToSee(newsItemsOf(doc), new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])]), this.host.news.of(this.issueId))
+    const items = newsItemsOf(doc)
+    const shown = new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])])
+    const seen = this.host.news.of(this.issueId)
+    // Kept before writing: the memory's notice draws the marks again at once.
+    for (const id of itemsWithNews(items, seen, USER)) if (shown.has(id)) this.lingering.add(id)
+    const entries = itemsToSee(items, shown, seen)
     this.host.news.seeItems(this.issueId, entries, doc.summary.updated)
     this.host.news.see(this.issueId, doc.summary.updated)
   }
@@ -854,13 +898,13 @@ export class IssuePane {
     if (this.drawn) this.markSeen(this.drawn)
   }
 
-  /** The memory moved: the dots and rings are drawn again from it. */
+  /** The memory moved or the visit ended: the dots and rings are drawn again. */
   private repaintNews(): void {
     const doc = this.drawn
     if (!doc || !this.walk || this.disposed || !this.sections) return
-    const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
-    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news)
-    if (this.attach?.setNews(news)) this.attach.refold()
+    const { news, again } = this.newsToDraw(doc)
+    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news, again)
+    if (this.attach?.setNews(news, again)) this.attach.refold()
   }
 
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
@@ -1039,7 +1083,7 @@ export class IssuePane {
     if (!room) { this.flipSig = ''; return }
     const summary = this.ref?.state().doc?.summary ?? this.drawnSummary
     const news = hasNews(summary, this.host.news?.of(this.issueId), USER)
-    const marks = flipMarks(news, this.view, this.host.channelMarks?.marksOf(room.id))
+    const marks = flipMarks(news, summary?.withYou ?? 0, this.view, this.host.channelMarks?.marksOf(room.id))
     const sig = `${room.name}|${this.view}|${flipMarksSig(marks)}`
     if (sig === this.flipSig) return
     this.flipSig = sig
@@ -1055,13 +1099,19 @@ export class IssuePane {
     this.bar?.changed?.()
   }
 
-  /** The dot (and, on the channel's end, the unread number) of one end of the flip. */
+  /** The mark of one end of the flip: the filled dot or the ring. The button's title stays its tip; its name says the reason. */
   private paintFlipMark(v: PaneView, m: ReturnType<typeof flipMarks>): void {
     const b = this.flipBtn[v].button
-    b.querySelector('.is-flip-n')?.remove()
     b.querySelector('.is-flip-d')?.remove()
-    if (v === 'channel' && m.unread > 0) { const n = make('span', 'is-flip-n'); n.textContent = m.unread > 99 ? '99+' : String(m.unread); b.append(n) }
-    if (v === 'issue' ? m.issueDot : m.channelDot) { const d = make('span', 'is-flip-d'); d.setAttribute('aria-hidden', 'true'); b.append(d) }
+    b.querySelector('.is-ring')?.remove()
+    const kind = v === 'issue' ? m.issue : m.channel
+    if (kind === undefined) { b.removeAttribute('aria-label'); return }
+    const { dot, said } = FLIP_MARK[kind]
+    const mark = dot ? make('span', 'is-flip-d') : newsRing(said)
+    if (dot && kind === 'toMe') mark.title = said
+    mark.setAttribute('aria-hidden', 'true')
+    b.setAttribute('aria-label', `${FLIP_WORD[v]}, ${said}`)
+    b.append(mark)
   }
 
   // ---- to discuss ------------------------------------------------------------------------------
@@ -1070,7 +1120,7 @@ export class IssuePane {
   answerDraft(item: string): string | undefined { return this.acts?.answerDraft(item) }
 
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
-  discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
+  discuss(item?: string, at?: HTMLElement): Promise<void> { return this.acts?.discuss(item, at ? { at } : undefined) ?? Promise.resolve() }
 
   /** Asks the owner for a draft of the vision: the request goes written to the issue's conversation, for the person to send. `at`: where the menu that gives the issue a channel hangs. */
   async askDraft(at: HTMLElement = this.talkAnchor(undefined)): Promise<void> {
@@ -1404,6 +1454,7 @@ export class IssuePane {
   /** The header's line for what the issue's own acts said (a refusal); undefined takes it away. */
   private paintHeadNote(text: string | undefined): void {
     if (this.disposed) return
+    if (this.host.unseen) { if (text) this.host.say(text); return }
     if (text === undefined) { this.anote.hidden = true; this.anote.replaceChildren(); return }
     const x = make('button', 'is-ne-x', '×')
     x.type = 'button'
@@ -1535,8 +1586,9 @@ export class IssuePane {
         e.title = p.title
         if (p.whoId) { const c = this.chip(p.whoId, p.who); c.classList.add('is-tight'); e.append(c) }
         const tx = make('span', 'is-tx')
-        tx.append(make('span', 'is-wide', 'faz: '), p.text, ...(p.more > 0 ? [make('span', 'is-dim', ` +${p.more}`)] : []))
-        e.append(tx)
+        tx.append(make('span', 'is-wide', 'faz: '), p.text)
+        // Beside the text, not in it: the ellipsis never takes the "+N".
+        e.append(tx, ...(p.more > 0 ? [make('span', 'is-dim is-mr', `+${p.more}`)] : []))
         return e
       }
       case 'checking': {
@@ -1549,7 +1601,7 @@ export class IssuePane {
       case 'paused': return make('span', 'is-part is-dim', p.text)
       case 'closed': {
         const e = make('span', 'is-part is-dim is-closed')
-        e.append(icon('check-circle'), make('span', 'is-tx', p.who === undefined ? 'Encerrada' : 'Encerrada por'), ...(p.whoId !== undefined ? [this.chip(p.whoId, p.who ?? p.whoId)] : []), make('span', 'is-wide', p.aval))
+        e.append(icon('check-circle'), make('span', 'is-tx', closedLead(p.who)), ...(p.whoId !== undefined ? [this.chip(p.whoId, p.who ?? p.whoId)] : []), make('span', 'is-wide', p.aval))
         return e
       }
     }
@@ -1561,6 +1613,11 @@ export class IssuePane {
     const c = this.host.chip?.(id, name)
     if (c) return c
     return agentMark(id, name)
+  }
+
+  private identity(id: string, name: string): HTMLElement {
+    this.badged.add(id)
+    return this.host.identity?.(id, name) ?? this.chip(id, name)
   }
 
   /** "com você": the issue's view at the first thing that waits for the person, opened and flashed. */

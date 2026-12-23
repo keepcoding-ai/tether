@@ -1,7 +1,7 @@
 // The rule of the own pads (extensions/issues/renderer/own-pad-rules.ts): which issue a panel's or a desk's view shows, and the saved pick.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isOpenForPad, padLabel, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type PadIssue } from '../../extensions/issues/renderer/own-pad-rules.ts'
+import { isOpenForPad, parseOwnPick, ruleForDesk, ruleForPanel, shownIssue, type PadIssue } from '../../extensions/issues/renderer/own-pad-rules.ts'
 
 let n = 0
 const mk = (o: Partial<PadIssue> & { id: string }): PadIssue => ({ number: ++n, stage: 'planning', updated: '2026-12-10T10:00:00.000Z', ...o }) as PadIssue
@@ -80,8 +80,6 @@ describe('the saved pick', () => {
   })
 })
 
-test('open and label', () => {
+test('open for the pads', () => {
   assert.equal(isOpenForPad(mk({ id: 'a', stage: 'presenting' })), true)
-  assert.equal(padLabel('  Rita '), 'Rita')
-  assert.equal(padLabel(undefined), '')
 })

@@ -8,9 +8,10 @@
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
 import { fileIcon } from '../../../app/shared/quick-open.ts'
+import { placeBlock } from './blocks.ts'
 import { attachGesture, attachTip } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
-import { markVars } from './marks.ts'
+import { markVars, newsBadge, newsRing } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
@@ -89,6 +90,8 @@ export interface SectionsOptions {
   vision?: VisionSection
   /** Right click on a row, at page coordinates. */
   onMenu(id: string, at: { x: number; y: number }): void
+  /** An agent's whole identity, leading to its tab; `key` changes when the badge must be redrawn. Absent: the name alone. */
+  who?(id: string, name: string): { key: string; build(): HTMLElement }
   /** Draws the plan in the body it is given. */
   mountPlan(root: HTMLElement): PlanLike
   folds?: SectionFolds
@@ -108,7 +111,7 @@ export interface SectionsOptions {
 }
 
 interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
-interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; headSig: string; plan?: PlanLike }
+interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; aside?: HTMLElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -134,12 +137,12 @@ function fileButton(name: string, mac: boolean): HTMLButtonElement {
   return b
 }
 
-/** The summary's words; "N blocked" is said in its own colour. */
+/** The summary's words; "N travado(s)" is said in its own colour. */
 function summaryText(text: string): HTMLElement {
   const out = make('span', 'is-sum-t')
-  const at = text.search(/\d+ blocked/)
-  if (at < 0) { out.textContent = text; return out }
-  out.append(text.slice(0, at), make('span', 'is-bl', text.slice(at).replace(/^(\d+ blocked).*$/, '$1')), text.slice(at).replace(/^\d+ blocked/, ''))
+  const found = /\d+ travados?/.exec(text)
+  if (!found) { out.textContent = text; return out }
+  out.append(text.slice(0, found.index), make('span', 'is-bl', found[0]), text.slice(found.index + found[0].length))
   return out
 }
 
@@ -217,6 +220,8 @@ export class Sections implements SectionsPort {
   private news: ReadonlySet<string> = NO_NEWS
   /** The ids that just came into the news while the rows were on show: they flash once (the rule is news-rules `flashArrivals`, the plan's too). */
   private readonly flash = new Set<string>()
+  /** The ringed ids that changed again, during one `update`: the plan is told too. */
+  private again: ReadonlySet<string> | undefined
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -273,16 +278,18 @@ export class Sections implements SectionsPort {
    * The document as it is now. `dirty`: the ids an event changed (or `all`, the first time or after a gap). Only their rows are
    * looked at; a deliverable still to be made also follows the plan, whose rows may have moved.
    */
-  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
+  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>): void {
     if (this.disposed) return
-    if (!sameNews(news, this.news)) {
+    if (!sameNews(news, this.news) || (again?.size ?? 0) > 0) {
       // The rows of the sections other than the plan (the plan has its own) and not the files; an id that left the news is drawn again to lose its ring.
-      if (this.last) flashArrivals(this.flash, this.news, news, ownRow)
+      if (this.last) flashArrivals(this.flash, this.news, news, ownRow, again)
       if (dirty !== 'all') dirty = new Set([...dirty, ...newsMoves(this.news, news)])
       this.news = news
     }
     this.last = { doc, layout, walk }
+    this.again = again
     this.render(dirty)
+    this.again = undefined
   }
 
   /**
@@ -481,7 +488,7 @@ export class Sections implements SectionsPort {
       sec.body.hidden = shut
       if (section.key === 'plan') {
         sec.plan ??= this.o.mountPlan(sec.body)
-        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news)
+        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news, this.again)
         sec.plan.setVisible(this.visible && !shut)
       } else {
         const nodes: HTMLElement[] = []
@@ -568,9 +575,10 @@ export class Sections implements SectionsPort {
 
   /** The head: only outside the light form, and redone only when what it says changed. */
   private head(sec: Sec, view: SectionView, light: boolean, shut: boolean, news = 0): void {
-    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
+    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = sec.aside = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut, news])
+    const who = view.aside ? this.o.who?.(view.aside.id, view.aside.name) : undefined
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, who?.key, shut, news])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
@@ -581,9 +589,8 @@ export class Sections implements SectionsPort {
     head.replaceChildren(
       icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', view.title),
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
+      ...(news > 0 ? [newsBadge(newsWord(news))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
-      ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
-      ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
       sec.head = head
@@ -595,6 +602,10 @@ export class Sections implements SectionsPort {
       sec.plus = btn('is-pl', 'Nova tarefa sua', icon('plus'))
       sec.bar!.append(sec.plus)
     }
+    // Who checks sits outside the head's button: the badge is a link of its own.
+    sec.aside?.remove()
+    sec.aside = view.aside ? make('span', 'is-swho', `${view.aside.text} `, who ? who.build() : view.aside.name) : undefined
+    if (sec.aside) sec.bar!.append(sec.aside)
     sec.headSig = sig
   }
 
@@ -608,11 +619,13 @@ export class Sections implements SectionsPort {
       b.dataset.fold = key
       this.lines.set(key, b)
     }
-    const sig = `${open}|${group.label}|${group.peek}`
+    const sig = `${open}|${group.label}|${group.peek}|${group.answer}`
     if (b.dataset.sig !== sig) {
       b.dataset.sig = sig
       b.setAttribute('aria-expanded', String(open))
-      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek))] : []))
+      // One sentence, cut as one: "2 respondidas, a última: …", "1 aprovada: …"; open, the count alone.
+      const more = !open && group.peek ? [group.kind === 'answered' ? ', ' : ': ', make('span', 'is-fl-pk', this.o.linkify(group.peek), ...(group.answer ? [' ', make('span', 'is-fl-a', this.o.linkify(group.answer))] : []))] : []
+      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-s', make('span', 'is-fl-l', group.label ?? ''), ...more))
     }
     return b
   }
@@ -646,6 +659,10 @@ export class Sections implements SectionsPort {
   /** The news ring, and the flash once when it arrived on show. */
   private paintNews(el: HTMLElement, news: boolean, flashing: boolean): void {
     el.classList.toggle('news', news)
+    const title = el.querySelector<HTMLElement>('.is-ti')
+    const ring = title?.querySelector('.is-ring')
+    if (news && title && !ring) title.insertBefore(newsRing(), title.firstChild)
+    else if (!news) ring?.remove()
     if (flashing) el.classList.add('flash')
   }
 
@@ -662,6 +679,7 @@ export class Sections implements SectionsPort {
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk
+    delete el.dataset.w
     el.dataset.form = light ? 'light' : 'full'
     el.dataset.st = view.kind === 'question' ? (view.taken ? 'taken' : view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
     el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
@@ -707,6 +725,7 @@ export class Sections implements SectionsPort {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
           if (view.word) {
+            el.dataset.w = ''
             const w = make('span', 'is-w', view.word)
             // Still to come (not delivered or approved): the word says so on hover, as in the drawing.
             if (view.state !== 'approved' && view.state !== 'delivered') w.title = `${view.word}: ainda vai ser entregue`
@@ -722,9 +741,13 @@ export class Sections implements SectionsPort {
         break
     }
     const stop = [...el.childNodes].find((c) => owned(c) && (c as HTMLElement).dataset.own !== 'box') ?? strip
-    for (const n of out) el.insertBefore(n, stop)
+    // A returned delivery's block stays right after the title (blocks.ts `placeBlock`): the rest goes past it.
+    const block = view.kind === 'deliverable' && view.state === 'returned' ? ([...el.childNodes] as HTMLElement[]).find((c) => c.dataset?.block !== undefined) : undefined
+    // Read once: what follows the block, so the rest keeps its order. A block elsewhere in the row is placed by `placeBlock` afterwards.
+    const rest = block && stop === block ? block.nextSibling : stop
+    out.forEach((n, i) => el.insertBefore(n, block && i > 0 ? rest! : stop))
     this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
-    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { el.append(node) } })
+    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { placeBlock(el, node) } })
   }
 
   // ---- the one listener of each kind -------------------------------------------------------

@@ -13,23 +13,46 @@ export interface ChannelInfo { id: string; name: string; closed?: unknown; membe
 /** The most letters of an item's text in a quote's label. */
 const LABEL_TEXT_MAX = 40
 
-/** An issue the channel's strip may show: not closed. */
+/** An issue that is not closed. */
 export const isOpenIssue = (s: Summary): boolean => s.closedAt === undefined && s.stage !== 'closed'
 
 // ---- the strip -----------------------------------------------------------------------------
 
-/** Newest change first; the number breaks a tie (the later issue first). */
-const newest = (a: Summary, b: Summary): number => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : b.number - a.number)
+/** When the issue was tied to the channel it is in; one tied before that was written counts from its creation. */
+export const tiedAt = (s: Summary): string => s.channelAt ?? s.created
+
+/** Latest moment first; the number breaks a tie (the later issue first). */
+const latest = (at: (s: Summary) => string) => (a: Summary, b: Summary): number => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : b.number - a.number)
+const lastTied = latest(tiedAt)
+const lastClosed = latest((s) => s.closedAt ?? s.updated)
+
+/** Where a channel's strip starts: the open issue tied to it last; with no open one, the one closed last. */
+export function startOf(issues: readonly Summary[]): Summary | undefined {
+  const open = issues.filter(isOpenIssue)
+  return open.length > 0 ? open.sort(lastTied)[0] : [...issues].sort(lastClosed)[0]
+}
 
 /**
- * The issue the channel's strip shows now and the others behind its "+N". Closed ones are not there. The current one is the issue the
- * person chose in this channel (`chosen`, while it is still open and still in the channel), else the open one changed most recently.
+ * Whether `s`, just seen, has been tied to the channel that holds `issues` (`was`: how it was held there) after its reading started
+ * (`since`): an open issue whose tie is newer than that and than every other one held. A change, a reopening or a waking keeps the
+ * old tie, so it is none, held or not.
  */
-export function currentOf(issues: readonly Summary[], chosen?: string): { current: Summary; others: Summary[] } | undefined {
-  const open = issues.filter(isOpenIssue).sort(newest)
-  if (open.length === 0) return undefined
-  const current = open.find((s) => s.id === chosen) ?? open[0]!
-  return { current, others: open.filter((s) => s !== current) }
+export function isNewTie(s: Summary, was: Summary | undefined, issues: Iterable<Summary>, since: string): boolean {
+  if (!isOpenIssue(s) || tiedAt(s) <= since || (was !== undefined && tiedAt(was) === tiedAt(s))) return false
+  for (const o of issues) if (o.id !== s.id && tiedAt(o) >= tiedAt(s)) return false
+  return true
+}
+
+/**
+ * The issue the channel's strip shows and the others behind its "+N" (the open ones, last tied first). The current one is `focus`,
+ * the channel's own (it may be a closed one), while it is there. `within` is left out of this view alone: where it was the focus,
+ * the open one tied last stands in, and a closed one only in a channel with no open issue at all.
+ */
+export function currentOf(issues: readonly Summary[], focus?: string, within?: string): { current: Summary; others: Summary[] } | undefined {
+  const seen = issues.filter((s) => s.id !== within)
+  const open = seen.filter(isOpenIssue).sort(lastTied)
+  const current = seen.find((s) => s.id === focus) ?? open[0] ?? (issues.some(isOpenIssue) ? undefined : startOf(seen))
+  return current ? { current, others: open.filter((s) => s !== current) } : undefined
 }
 
 // ---- the bar ---------------------------------------------------------------------------------

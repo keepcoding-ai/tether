@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, writeSettings, type Seed, type StageName } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, untilTrue, writeSettings, type Seed, type StageName } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -150,7 +150,7 @@ test('boards views: the same cut in three ways, kept in the board, the numbers o
     assert.deepEqual([...groups].sort(), ['', 'a1', 'a2'].sort(), 'three groups: god, knot and nobody')
     await pane.locator('.bd-gb[data-g="a2"]').click()
     await page.waitForFunction(b => window.__tether.ext.boards.board(b).listRows.a2.length === 0, bid)
-    await page.waitForFunction(async b => { const r = await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } }); return r.result.board.grp === 'agent' && r.result.board.fold?.[0] === 'agent.a2' && r.result.board.view === 'list' }, bid)
+    await untilTrue('the record to keep grouping, fold and view', async () => { const r = await ask<any>(page, 'boards', 'read', { id: bid }); return r.board.grp === 'agent' && r.board.fold?.[0] === 'agent.a2' && r.board.view === 'list' })
     const tab = page.locator(`.tether-tab[data-slot="board:${bid}"]`)
     await tab.hover()
     await tab.locator('.close').click()

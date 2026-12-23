@@ -5,6 +5,9 @@ import { describe, test } from 'node:test'
 import { FNode } from './issues-pane-rig.ts'
 import { OwnPadView, OwnPads, type OwnBody, type OwnKind, type OwnPadDeps } from '../../extensions/issues/renderer/own-pad.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
+import { manifest, PAD_ID, TAB_ISSUE_PAD_ID, DESK_ISSUE_PAD_ID } from '../../extensions/issues/manifest.ts'
+import { emptySideBars, padsOn, type PadDescriptor } from '../../app/renderer/sidebar-rules.ts'
+
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
 let n = 0
@@ -30,6 +33,7 @@ function rig(issues: Summary[]) {
   const focus = new Set<() => void>()
   const owners = new Set<() => void>()
   const badges: { pad: string; count: number | undefined }[] = []
+  const marks: ({ count?: number; attention?: boolean; tooltip?: string } | undefined)[] = []
   const bodies: FakeBody[] = []
   const opened: string[] = []
   const state = { agents: {} as Record<string, string | undefined>, panel: undefined as string | undefined, desk: 'd1' as string | undefined, deskOwner: undefined as string | undefined, picks: [] as (string | undefined)[], issues }
@@ -47,7 +51,7 @@ function rig(issues: Summary[]) {
     pick: () => Promise.resolve(state.picks.shift()),
     openTab: (id) => { opened.push(id) },
     openPad: () => {},
-    setBadge: (pad, b) => { badges.push({ pad, count: b?.count }) },
+    setBadge: (pad, b) => { badges.push({ pad, count: b?.count }); marks.push(b) },
     body: (id) => { const b = new FakeBody(id); bodies.push(b); return b },
   }
   const pads = new OwnPads(deps)
@@ -58,7 +62,7 @@ function rig(issues: Summary[]) {
     const host = { padId: kind === 'panel' ? 'issues.tab-issue' : 'issues.desk-issue', ...(kind === 'panel' ? { panelId: key } : { deskId: key }), state: saved, persist: () => { h.persisted++ }, menuChanged: () => { h.menuChanged++ } }
     return new OwnPadView(kind, host as never, pads, deps)
   }
-  return { calls, seen, focus, owners, badges, bodies, opened, state, view, hosts, emit: (id: string, s: Summary | undefined) => { for (const l of [...seen]) l(id, s) }, fire: () => { for (const l of [...focus]) l() } }
+  return { calls, seen, focus, owners, badges, marks, bodies, opened, state, view, hosts, emit: (id: string, s: Summary | undefined) => { for (const l of [...seen]) l(id, s) }, fire: () => { for (const l of [...focus]) l() } }
 }
 const live = (r: ReturnType<typeof rig>): string[] => r.bodies.filter((b) => !b.disposed).map((b) => b.id)
 
@@ -304,5 +308,30 @@ describe('Issue da mesa and the badge', () => {
     assert.deepEqual(r.badges.at(-1), { pad: 'issues.tab-issue', count: 4 })
     v.dispose()
     assert.deepEqual(r.badges.at(-1), { pad: 'issues.tab-issue', count: undefined })
+  })
+
+  test('the badge is orange (attention) with a tooltip in the plural of its count', async () => {
+    const r = rig([mk({ id: 'a', owner: 's1', withYou: 1 })])
+    r.state.agents.p1 = 's1'
+    r.state.panel = 'p1'
+    const v = r.view('panel', 'p1')
+    await tick()
+    assert.deepEqual(r.marks.at(-1), { count: 1, attention: true, tooltip: '1 item espera por você' })
+    r.emit('a', mk({ id: 'a', owner: 's1', withYou: 3, updated: '2026-12-11T10:00:00.000Z' }))
+    assert.deepEqual(r.marks.at(-1), { count: 3, attention: true, tooltip: '3 itens esperam por você' })
+    v.dispose()
+  })
+})
+
+describe('default order of the issues pads', () => {
+  const orders = Object.fromEntries((manifest.contributes?.pads ?? []).map(p => [p.id, p.order]))
+  const stub = (id: string, side: 'left' | 'right', order: number, scope: PadDescriptor['scope'] = 'global'): PadDescriptor =>
+    ({ id, title: id, icon: 'folder', defaultSide: side, scope, order }) as PadDescriptor
+  test('Issues 12, Issue da guia 14 on the left after files (10) and before browser (20); Issue da mesa 7 on the right after push-pin (5)', () => {
+    assert.deepEqual([orders[PAD_ID], orders[TAB_ISSUE_PAD_ID], orders[DESK_ISSUE_PAD_ID]], [12, 14, 7])
+    const left = [stub('files', 'left', 10), stub('browser', 'left', 20), ...(manifest.contributes?.pads ?? []).filter(p => p.defaultSide === 'left')] as PadDescriptor[]
+    assert.deepEqual(padsOn(left, emptySideBars(), 'left').map(p => p.id), ['files', PAD_ID, TAB_ISSUE_PAD_ID, 'browser'])
+    const right = [stub('frame-pads.panel', 'right', 5, 'panel'), stub('frame-pads.desk', 'right', 10, 'desk'), ...(manifest.contributes?.pads ?? []).filter(p => p.defaultSide === 'right')] as PadDescriptor[]
+    assert.deepEqual(padsOn(right, emptySideBars(), 'right').map(p => p.id), ['frame-pads.panel', DESK_ISSUE_PAD_ID, 'frame-pads.desk'])
   })
 })

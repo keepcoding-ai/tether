@@ -14,7 +14,7 @@ import type { PlanView } from '../plan-walk.ts'
 import { sameData } from './doc-rules.ts'
 import { flashArrivals, sameNews } from './news-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
-import { STATE_ICON } from './marks.ts'
+import { STATE_ICON, newsRing } from './marks.ts'
 import {
   extentKey, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
   type MilestoneRow, type Piece, type PlanFolds, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
@@ -97,14 +97,14 @@ export class PlanAccordion {
   get folds(): PlanFolds { return this.openFolds }
 
   /** The plan as it is now. `ids`: the items that changed (doc-rules `Applied.ids`; those of other sections do not matter here). */
-  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news): void {
+  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>): void {
     if (this.disposed) return
     const before = this.view
-    const newsMoved = !sameNews(news, this.news)
+    const newsMoved = !sameNews(news, this.news) || [...again ?? []].some((id) => view.at.has(id))
     // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
     if (newsMoved && before) {
-      // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
-      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id))
+      // An id that left the news before its row was drawn keeps its flash until its row is drawn; the set holds only ids of the plan.
+      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id), again)
     }
     this.news = news
     const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))
@@ -388,7 +388,7 @@ export class PlanAccordion {
     set('aria-posinset', String(row.pos))
     set('aria-setsize', String(row.size))
     set('aria-expanded', isFold(row) ? String(row.open === true) : undefined)
-    set('aria-label', rowName(row))
+    set('aria-label', row.news ? `${rowName(row)}, novidade` : rowName(row))
     set('aria-description', rowDescription(row))
     set('aria-current', row.kind === 'milestone' && row.here ? 'step' : undefined)
     // A neighbour came or went: only the numbers above changed, not what is seen.
@@ -399,7 +399,7 @@ export class PlanAccordion {
     if (row.kind === 'run') {
       element.className = `pa-f${hit}`
       element.dataset.fold = ''
-      main.replaceChildren(caret(row.open), classed(STATE_ICON.done(), 'pa-g'), el('b', '', row.label), ...(row.open ? [] : [el('span', 'pa-peek', row.peek)]))
+      main.replaceChildren(caret(row.open), classed(STATE_ICON.done(), 'pa-g'), ...(row.news ? [newsRing()] : []), el('b', '', row.label), ...(row.open ? [] : [el('span', 'pa-peek', row.peek)]))
       return
     }
     element.className = `it pa-r pa-${row.state}${row.kind === 'task' ? ' pa-t' : ''}${hit}`
@@ -421,7 +421,7 @@ export class PlanAccordion {
     }
     const waits = !row.open && row.state === 'planned' && row.why ? [el('span', 'pa-ln wait', el('span', '', this.o.linkify(row.why)))] : []
     d.main.replaceChildren(
-      caret(row.open), classed(STATE_ICON[row.state](), 'pa-g'), el('span', 'pa-ti', this.o.linkify(row.text)),
+      caret(row.open), classed(STATE_ICON[row.state](), 'pa-g'), el('span', 'pa-ti', ...(row.news ? [newsRing()] : []), this.o.linkify(row.text)),
       el('span', 'pa-pr', bar, el('span', 'pa-n', `${c.done}/${c.all}`)), el('span', 'pa-st', row.word), ...row.says.map(says), ...waits,
     )
     if (!row.open) {
@@ -439,6 +439,7 @@ export class PlanAccordion {
     if (row.indent > 0) d.element.style.setProperty('--pa-in', String(row.indent))
     else d.element.style.removeProperty('--pa-in')
     const text = el('span', 'pa-tx')
+    if (row.news) text.append(newsRing())
     if (row.open === undefined) text.append(this.o.linkify(row.text))
     else {
       const title = el('span', 'pa-tt', this.o.linkify(row.text), el('span', 'pa-n', `${row.counts!.done}/${row.counts!.all}`), caret(row.open))

@@ -76,6 +76,7 @@ import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChann
 import { UpdateChecker } from '../../src/update/checker.ts'
 import { updatePublicKeys } from '../../src/update/manifest.ts'
 import { UpdateNotifier } from './update-notice.ts'
+import { UNWRITABLE_ENV } from '../../src/update/layout.ts'
 import { HealthProof, installedVersion, type HealthChecks } from '../../src/update/health.ts'
 import { readCurrent } from '../../src/update/layout.ts'
 import { wireUpdateApply } from './update-apply.ts'
@@ -202,7 +203,11 @@ const updateChecker = new UpdateChecker({
   fetch: (url, init) => net.fetch(url, init), // Chromium's stack: the system's proxy and certificates
   log: msg => appLog(msg),
 })
+// The launcher's word about this open only: not for the panes nor for the next restart.
+const installUnwritable = process.env[UNWRITABLE_ENV] !== undefined
+delete process.env[UNWRITABLE_ENV]
 const updateNotifier = new UpdateNotifier({
+  unwritable: installUnwritable,
   home,
   current: app.getVersion(),
   send: view => win?.webContents.send('tether:update', view),
@@ -247,6 +252,7 @@ const updateApply = wireUpdateApply({
   },
   fetch: (url, init) => net.fetch(url as string, init),
   changed: () => { void updateNotifier.publish().catch(() => {}) },
+  unwritable: installUnwritable,
   log: msg => appLog(msg),
 })
 const healthChecks: HealthChecks = {

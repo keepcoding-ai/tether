@@ -52,7 +52,7 @@ interface Rig {
   row(id: string): FNode
 }
 
-async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory } = {}): Promise<Rig> {
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory; host?: Partial<IssueHost> } = {}): Promise<Rig> {
   const fake = new Fake()
   fake.read = o.read ?? (() => clone(scene.document()))
   const client = new IssuesClient(fake)
@@ -97,6 +97,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
         openFolder: () => Promise.resolve({ ok: true as const }),
       },
     } : {}),
+    ...o.host,
   }
   const api: Rig['api'] = { title: 'Issue', params: [], setTitles: [], visibility: [], saves: 0 }
   const pane = new IssuePane(host, ISSUE_ID)
@@ -193,8 +194,8 @@ describe('an event repaints only its row, in place', () => {
     assert.equal(r.rows().some((e) => e.dataset.id === qid(scene, 0)), false, 'the answered one is folded away')
     const line = (r.pane.element as unknown as FNode).querySelector('.is-fl')
     assert.ok(line, 'the folded group line')
-    assert.match(line.textContent, /1 respondida/)
-    assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira? a nova'], 'only the folded line was painted')
+    assert.equal(line.textContent, '1 respondida, a última: Primeira? a nova', 'one sentence')
+    assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira?', 'a nova'], 'only the folded line was painted')
   })
 
   test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
@@ -579,6 +580,21 @@ describe('the second column', () => {
     assert.match(wide, /\.is-secs\.two > \.is-side \{[^}]*grid-column: 2;/)
     assert.match(wide, /\.is-secs\.two\.has-vision > \.is-side \{ grid-row: 2/)
     assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
+    // The side column spans them and may be the taller: the left sections keep their height and the rest goes to a last row.
+    // At most three sections stand at the left (needs, deliverables, plan), or the empty line and its form; the vision adds one row.
+    const lf = wide.replace(/\r\n/g, '\n')
+    assert.ok(lf.includes('  .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }'))
+    assert.ok(lf.includes('  .is-secs.two.has-vision { grid-template-rows: repeat(4, max-content) 1fr; }'))
+    assert.ok(lf.includes('grid-row: 1 / span 4;') && lf.includes('.is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }'))
+    // The line under the last section at the left stays in two columns (the leftover is below it), with or without "Suas tarefas"; in one
+    // column the rules that hide it are untouched.
+    assert.doesNotMatch(lf, /\.is-secs\.two[^{\n]*nth-last-child\(2\) \{ border-bottom: 0; \}/)
+    assert.ok(lf.includes('  .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }'))
+    assert.match(css, /^\.is-secs\.fs-first:not\(\.light\) > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
+    assert.match(css, /^\.is-secs\.no-side > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
+    // One column, no gap before the workflow or the attachments: the list's last line of text is followed by their line at once.
+    assert.doesNotMatch(css, /\.is-secs[^{\n]*> \.is-side > \.is-fs[^{\n]*\{ margin-top: (22px|0); \}/)
+    assert.match(css, /^\.is-secs\.light > \.is-side > \.is-fs:not\(\[hidden\]\)[^{\n]*\{ margin-top: 20px; \}/m)
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })
@@ -587,7 +603,7 @@ describe('the second column', () => {
 describe('unfolding is seeing', () => {
   const memory = (): NewsMemory => { const kept = new Map<string, string>(); return createNewsMemory(() => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) } })) }
 
-  test('a section unfolded, then a milestone: what is on show is written as seen and loses its news; what stays hidden keeps it', async () => {
+  test('a section unfolded, then a milestone: what is on show is written as seen and keeps its ring until the tab is left; what stays hidden keeps its news', async () => {
     const scene = new Scene('M\n  a')
     ask(scene, 'Qual?')
     ask(scene, 'Outra?')
@@ -601,7 +617,7 @@ describe('unfolding is seeing', () => {
     const hasNews = (): string[] => [...itemsWithNews(newsItemsOf(doc), news.of(ISSUE_ID), 'user')]
     const head = (): FNode => (r.pane.element as unknown as FNode).querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'needs')!
     assert.equal(r.pane.snapshot().light, false)
-    assert.equal(head().querySelector('.is-nw')?.textContent, '2 novidades', 'the folded section says its news')
+    assert.equal(head().querySelector('.is-news')?.textContent, '2 novidades', 'the folded section says its news')
     for (const id of asked) assert.ok(hasNews().includes(id), id + ' keeps news while hidden')
     for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) has news')
 
@@ -609,19 +625,24 @@ describe('unfolding is seeing', () => {
     for (const id of asked) assert.equal(news.of(ISSUE_ID)!.items[id], doc.questions.find((q) => q.id === id)!.updated, id + ' written as seen')
     for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) still hidden: keeps its news')
     head().fire('click')
-    assert.equal(head().querySelector('.is-nw') ?? undefined, undefined, 'folded again: no news to say')
+    assert.equal(head().querySelector('.is-news')?.textContent, '2 novidades', 'folded again in the same visit: the rings linger, and so does the count')
     for (const id of asked) assert.ok(!hasNews().includes(id))
 
     r.plan.shownIds = [...planIds]
     r.plan.onShown!()
     for (const id of planIds) assert.equal(news.of(ISSUE_ID)!.items[id], doc.plan.find((p) => p.id === id)!.updated, id + ' written as seen')
     assert.deepEqual(hasNews().filter((id) => planIds.includes(id)), [])
-    assert.ok([...r.plan.news.at(-1)!].every((id) => !planIds.includes(id)), 'the plan is told its marks are gone')
+    assert.ok(planIds.every((id) => r.plan.news.at(-1)!.has(id)), 'the plan keeps its rings')
+
+    r.show(false)
+    r.show(true)
+    assert.equal(head().querySelector('.is-news') ?? undefined, undefined, 'left and back: nothing to say')
+    assert.deepEqual([...r.plan.news.at(-1)!], [], 'the plan is told its marks are gone')
   })
   /** A memory that never marks anything seen: the rings stay where the drawing put them. */
   const unseen = (): NewsMemory => { const m = memory(); m.see(ISSUE_ID, '2026-12-12T09:00:00.000Z'); return { ...m, see: () => false, seeItem: () => false, seeItems: () => false } }
 
-  test('the light form: rows ring on news; looking writes them as seen', async () => {
+  test('the light form: rows ring on news; looking writes them as seen, and the ring stays until the tab is left', async () => {
     const scene = new Scene('a\nb')
     ask(scene, 'Qual?')
     scene.item({ add: { section: 'yours', text: 'um' } })
@@ -630,13 +651,21 @@ describe('unfolding is seeing', () => {
     const r = await setup(scene, { news: unseen() })
     assert.equal(r.pane.snapshot().light, true, 'a small issue: the light form')
     assert.ok(r.row(q).classList.contains('news') && r.row(y).classList.contains('news'), 'ring on the rows with news')
+    const ring = r.row(q).querySelector('.is-ti')!.querySelector('.is-ring')!
+    assert.equal(ring.getAttribute('aria-label'), 'novidade', 'the row says it')
+    assert.equal(ring.title, 'novidade')
     assert.equal(r.row(q).classList.contains('flash'), false, 'nothing flashes on the first drawing')
     const mem = memory()
     mem.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
     const l = await setup(scene, { news: mem })
     assert.equal(mem.of(ISSUE_ID)!.items[q], scene.document().questions[0]!.updated, 'the light form rows are written as seen')
     assert.equal(mem.of(ISSUE_ID)!.items[y], scene.document().yours[0]!.updated)
-    assert.equal(l.row(q).classList.contains('news'), false)
+    assert.ok(l.row(q).classList.contains('news') && l.row(y).classList.contains('news'), 'the memory has them; the ring stays on show')
+    l.show(false)
+    assert.ok(l.row(q).classList.contains('news'), 'nothing is painted out of sight')
+    l.show(true)
+    assert.equal(l.row(q).classList.contains('news') || l.row(y).classList.contains('news'), false)
+    assert.equal(l.row(q).querySelector('.is-ring') ?? undefined, undefined)
   })
 
   test('the full form: questions, deliverables and yours ring; one that comes into the news flashes once', async () => {
@@ -658,24 +687,85 @@ describe('unfolding is seeing', () => {
     assert.equal(r.row(qid(scene)).classList.contains('flash'), false, 'the others did not flash')
   })
 
-  test('a row that gains news on show flashes once, without the ring (seen in the same flush)', async () => {
+  /** The full form with two questions that have news, over a memory that is written. */
+  const visit = async (o: { host?: Partial<IssueHost> } = {}): Promise<{ scene: Scene; news: NewsMemory; r: Rig }> => {
     const scene = new Scene('M\n  a')
     for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
     ask(scene, 'Qual?')
     ask(scene, 'Outra?')
     const news = memory()
     news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
-    const r = await setup(scene, { news })
+    if (o.host) scene.issue.channel = 'c_1'
+    const r = await setup(scene, { news, ...o })
     assert.equal(r.pane.snapshot().light, false)
+    return { scene, news, r }
+  }
+  const rings = (r: Rig, id: string): boolean => r.row(id).classList.contains('news') && r.row(id).querySelector('.is-ring') !== null
+  const flashes = (r: Rig, id: string): boolean => r.row(id).classList.contains('flash')
+  const endFlash = (r: Rig, id: string): void => { r.row(id).fire('animationend', { animationName: 'is-flash' }) }
+
+  test('a ringed row flashes once per change by someone else, never for a repaint', async () => {
+    const { scene, news, r } = await visit()
     const first = qid(scene)
-    assert.equal(r.row(first).classList.contains('flash'), false, 'what was there at the first drawing does not flash')
-    r.fake.emit(scene.item({ ids: [first], text: 'Qual, de novo?' }))
+    assert.ok(rings(r, first))
+    assert.equal(flashes(r, first), false, 'what was there at the first drawing does not flash')
+    for (const text of ['Qual, de novo?', 'Qual, afinal?']) {
+      const event = scene.item({ ids: [first], text })
+      r.fake.emit(event)
+      await tick()
+      assert.ok(rings(r, first) && flashes(r, first), text)
+      assert.equal(news.of(ISSUE_ID)!.items[first], scene.document().questions[0]!.updated, 'written as seen')
+      endFlash(r, first)
+      // The memory moves (a repaint of the marks), and another row changes (a repaint of the rows): the same change, no flash.
+      news.see(ISSUE_ID, event.summary!.updated + '~')
+      r.fake.emit(scene.item({ ids: [yid(scene)], text: 'um: ' + text }))
+      await tick()
+      assert.ok(rings(r, first), 'the ring stays')
+      assert.equal(flashes(r, first), false, 'no flash again')
+    }
+  })
+
+  test('the rings stay over a flip to the channel and back', async () => {
+    const { scene, r } = await visit({
+      host: {
+        channels: { list: () => [{ id: 'c_1', name: 'obra', closed: false }] as never, create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
+        mountChannel: ((_h: unknown, channel: string) => ({ element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: () => true, dispose() {} })) as never,
+      },
+    })
+    const flip = (view: 'issue' | 'channel'): void => { (r.pane.element as unknown as FNode).all().find((e) => e.dataset.flip === view)!.fire('click') }
+    flip('channel')
+    assert.equal(r.pane.snapshot().flip.view, 'channel')
+    r.fake.emit(scene.item({ ids: [qid(scene)], text: 'Qual, de novo?' }))
     await tick()
-    const row = r.row(first)
-    assert.ok(row.classList.contains('flash'), 'flashes when the news arrives on show')
-    assert.equal(row.classList.contains('news'), false, 'and seen at once: no ring')
-    row.fire('animationend', { animationName: 'is-flash' })
-    assert.equal(row.classList.contains('flash'), false)
+    flip('issue')
+    assert.ok(rings(r, qid(scene)) && rings(r, qid(scene, 1)))
+    assert.ok(flashes(r, qid(scene)), 'what changed meanwhile flashes on the way back')
+    assert.equal(flashes(r, qid(scene, 1)), false)
+  })
+
+  test('leaving the tab ends the visit; what arrived or changed meanwhile rings on return', async () => {
+    const { scene, r } = await visit()
+    const [first, second] = [qid(scene), qid(scene, 1)]
+    r.show(false)
+    r.fake.emit(scene.item({ ids: [second], text: 'Outra, de novo?' }))
+    r.fake.emit(ask(scene, 'Mais uma?'))
+    await tick()
+    r.show(true)
+    assert.equal(rings(r, first), false, 'seen last visit')
+    assert.ok(rings(r, second) && flashes(r, second), 'changed while hidden')
+    assert.ok(rings(r, qid(scene, 2)) && flashes(r, qid(scene, 2)), 'arrived while hidden')
+    r.show(false)
+    r.show(true)
+    assert.equal(rings(r, second) || rings(r, qid(scene, 2)), false)
+  })
+
+  test('her own change takes the ring off', async () => {
+    const { scene, r } = await visit()
+    const first = qid(scene)
+    r.fake.emit(scene.resolve(first, 'a nova'))
+    await tick()
+    assert.equal((r.pane.element as unknown as FNode).querySelectorAll('.is-it').filter((e) => e.dataset.id === first && e.classList.contains('news')).length, 0)
+    assert.ok(rings(r, qid(scene, 1)))
   })
 
   test('attachments: a file put by someone else is news, counted in the folded head, keyed apart from the items; seen when the section opens', async () => {
@@ -689,11 +779,26 @@ describe('unfolding is seeing', () => {
     const r = await setup(scene, { news, opened: [], params: { folds: { 's:files': true } } })
     const el = r.pane.element as unknown as FNode
     const head = (): FNode => el.querySelectorAll('.is-fh')[0]!
-    assert.equal(head().querySelector('.is-nw')?.textContent, '1 novidade', 'the folded head keeps its count')
+    assert.equal(head().querySelector('.is-news')?.textContent, '1 novidade', 'the folded head keeps its count')
     head().fire('click')
     const row = el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
     assert.equal(news.of(ISSUE_ID)!.items['file:a.md'], '2026-12-12T10:00:00.000Z', 'opened: seen')
-    assert.equal(row.classList.contains('news'), false)
+    assert.ok(row.classList.contains('news') && row.querySelector('.is-ring') !== null, 'the ring stays on show')
+    // Put again by someone else: it flashes again, once.
+    const again = (): Promise<void> => {
+      const at = '2026-12-12T11:00:00.000Z'
+      scene.attachments = [{ name: 'a.md', size: 2, at, by: 'a1', byName: 'ana' }, scene.attachments![1]!]
+      const summary = scene.document().summary
+      r.fake.emit({ id: ISSUE_ID, rev: scene.items.rev, summary: { ...summary, updated: at, updatedBy: 'a1' }, attachments: true })
+      return tick()
+    }
+    const fileRow = (): FNode => el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
+    assert.equal(fileRow().classList.contains('flash'), false)
+    await again()
+    assert.ok(fileRow().classList.contains('news') && fileRow().classList.contains('flash'))
+    r.show(false)
+    r.show(true)
+    assert.equal(fileRow().classList.contains('news'), false)
   })
 })
 
@@ -708,5 +813,166 @@ describe('the mark of an agent that is not live', () => {
     assert.equal(l.textContent, '', 'not in the text')
     assert.equal(l.getAttribute('aria-hidden'), 'true')
     assert.equal(e.querySelectorAll('.aid-name')[0]!.textContent, 'ana')
+  })
+})
+
+describe('the room of the signs and the state word (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const card = ':is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti'
+  const has = (line: string): void => assert.ok(css.includes(line), line)
+
+  test('a waiting card keeps the room by the number of signs on its title only; its other lines take the whole row', () => {
+    has(`.is-it[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 6px); }`)
+    has(`.is-it.has-blk[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
+    has('margin: 2px 0 10px 4px; padding: 4px 0 10px 12px;')
+    has('gap: 4px 6px; padding: 5px 0 10px 4px; }')
+    has('.is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }')
+  })
+
+  test('a block adds no room to the whole row of a waiting card; every other row with a block keeps it', () => {
+    const row = '.is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"])))'
+    has(`\n${row} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
+    has(`  ${row}, .pa-r.has-blk { padding-right: 6px; }`)
+    assert.doesNotMatch(css, /\.is-it\.has-blk \{/)
+  })
+
+  test('below 200px a row with the block sign drops the room: the rule comes after the ones it ties with', () => {
+    const narrow = css.indexOf('@container sec (max-width: 199px) {\n  .is-pane .is-it.has-blk')
+    assert.ok(narrow > css.indexOf('\n.is-pane .is-it.has-blk:not('), 'after the row')
+    assert.ok(narrow > css.indexOf('\n.pa-r.has-blk {'), 'after the plan row')
+  })
+
+  test('below 300px a milestone with the block sign puts count and state under the title; no other row changes', () => {
+    const at = css.indexOf('@container sec (max-width: 299px) {')
+    assert.ok(at > 0)
+    const rules = css.slice(at, css.indexOf('\n}', at)).split('\n').slice(1)
+    assert.equal(rules.length, 3)
+    for (const r of rules) assert.ok(r.startsWith('  .pa-m > .pa-r.has-blk > .pa-hd'), r)
+    has('.pa-m > .pa-r.has-blk > .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }')
+    has('.pa-m > .pa-r.has-blk > .pa-hd > :is(.pa-pr, .pa-st) { grid-column: 3;')
+  })
+
+  test('no rule of the open block draws a line at its side', () => {
+    const rules = [...css.matchAll(/^[^\n{]*\.is-blk(?![-\w])[^\n{]*\{[^}]*\}/gm)].map((m) => m[0])
+    assert.ok(rules.length >= 5)
+    for (const r of rules) assert.doesNotMatch(r, /border-left/)
+  })
+
+  test('the state word is at the right of the title at every width; only a section under 260px puts it below', () => {
+    has('.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto;')
+    has('.is-it[data-w] > .is-w { grid-area: 1 / 2; }')
+    has('@container sec (max-width: 259px) { .is-it[data-w] > .is-w { grid-area: auto / 1; justify-self: start; } }')
+    const narrow = css.slice(css.indexOf('@container pane (max-width: 470px) {\n  .is-t '))
+    assert.doesNotMatch(narrow.slice(0, narrow.indexOf('\n}')), /\.is-w\b/)
+  })
+
+  test('the row with a word is marked, in the full and in the light form', async () => {
+    for (const extra of [0, 1]) {
+      const scene = new Scene(extra ? 'M\n  a\n  b\n  c\n  d' : 'a')
+      if (extra) for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+      scene.act((d, s) => addDeliverables(d, [{ text: 'Paleta' }], s))
+      const r = await setup(scene, { opened: [] })
+      const row = r.pane.element as unknown as FNode
+      const word = row.querySelector('.is-w')!
+      assert.equal(word.parent!.dataset.w, '')
+    }
+  })
+})
+
+describe('the plan on a narrow tab', () => {
+  test('the summary colours only "N travado(s)"', async () => {
+    const r = await setup(new Scene('M\n  ! a\nN\n  b'), { opened: [] })
+    const sum = (r.pane.element as unknown as FNode).querySelector('.is-bl')!
+    assert.equal(sum.textContent, '1 travado')
+    assert.equal(sum.parent!.textContent, '0 de 2 marcos feitos, 1 travado')
+  })
+
+  test('the CSS: the count and the state stay at the right of the title; only under 260px do they go below', () => {
+    const css = readFileSync(new URL('../../extensions/issues/renderer/plan.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(css, /@container pane \(max-width: 259px\) \{\n  \.pa-hd \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/)
+    assert.doesNotMatch(css, /max-width: 320px/)
+  })
+})
+
+describe('the header in a narrow tab (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('the "+N" does not shrink; on a closed issue the words are whole and the name gives way', () => {
+    assert.match(css, /^\.is-mr \{ flex: none; \}/m)
+    assert.match(css, /^\.is-closed > \.is-tx \{ flex: none; \}/m)
+    assert.match(css, /^\.is-part\.is-closed > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
+  })
+
+  test('the short words and the flip without words begin at 540px; the rest of the narrow block stays at 470px', () => {
+    const lf = css.replace(/\r\n/g, '\n')
+    const block = (width: number): string => [...lf.matchAll(new RegExp(`@container pane \\(max-width: ${width}px\\) \\{\\n[\\s\\S]*?\\n\\}`, 'g'))].map((m) => m[0]).join('\n')
+    for (const rule of ['.is-wide { display: none; }', '.is-short { display: inline; }', '.is-tight .aid-name { display: none; }']) {
+      assert.ok(block(540).includes(rule), rule)
+      assert.ok(!block(470).includes(rule), rule)
+    }
+    assert.ok(lf.includes('@container pane (max-width: 540px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }'))
+    assert.match(block(470), /\.is-t \{ font-size: 15px;/)
+  })
+
+  test('the name of the doer or checker is never cut without an ellipsis: the words give way first, then the name', () => {
+    assert.match(css, /^\.is-part:is\(\.is-doing, \.is-checking\) > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
+    assert.match(css, /^\.is-part:is\(\.is-doing, \.is-checking\) > \.is-tx \{ flex-shrink: 9999; \}/m)
+  })
+})
+
+
+describe('the text of a block and of the description (description.ts)', () => {
+  // The reader's frame pulls Monaco, so its sheet is proved from the source.
+  const src = readFileSync(new URL('../../extensions/issues/renderer/description.ts', import.meta.url), 'utf8')
+
+  test('it is read in the drawing\'s size, table cells included', () => {
+    assert.match(src, /body\{font-size:13px;line-height:1\.65;/)
+    assert.match(src, /table\{font-size:\.95em;line-height:1\.45\}th,td\{padding:5px 10px\}/)
+  })
+})
+
+describe('the offer to write the vision in a narrow pane (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('its buttons wrap their words inside the pane: a long name never scrolls the issue sideways', () => {
+    assert.match(css, /^\.is-v0 \.is-ac \{ min-width: 0; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; \}/m)
+  })
+})
+
+describe('a folded group is one sentence (sections.ts)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('answered takes a comma, approved a colon; open, the count stands alone', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => askQuestion(d, { question: 'Primeira?' }, s))
+    scene.resolve(qid(scene, 0), 'sim')
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Paleta' }, { text: 'Menu' }], s))
+    scene.act((d, s) => deliver(d, { item: did(scene), how: 'abra' }, s))
+    scene.approve(did(scene))
+    const r = await setup(scene, { opened: [] })
+    const lines = (): FNode[] => (r.pane.element as unknown as FNode).querySelectorAll('.is-fl')
+    assert.deepEqual(lines().map((l) => l.textContent), ['1 respondida, a última: Primeira? sim', '1 aprovada: Paleta'])
+    for (const l of lines()) l.fire('click')
+    assert.deepEqual(lines().map((l) => l.textContent), ['1 respondida', '1 aprovada'])
+  })
+
+  test('the CSS: one size and one ellipsis, no gap inside the sentence', () => {
+    assert.match(css, /^\.is-pane \.is-fl \{ color: var\(--fg-dim\); font-size: 12px; \}/m)
+    assert.match(css, /^\.is-fl-s \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/m)
+    assert.doesNotMatch(css, /\.is-fl-(l|pk) \{/)
+  })
+})
+
+describe('the caret beside the balloon (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('out of sight at rest with its room kept; shown by hover or focus of the row and of the title, and where nothing hovers', () => {
+    assert.match(css, /^\.is-pane \.is-ia > \.is-ot \{ width: 14px; opacity: 0; \}/m)
+    assert.match(css, /:is\(\.is-it, \.is-at, \.pa-r\):is\(:hover, :focus-within\) > \.is-ia > \.is-ot, [^{]*:focus-visible[^{]*\{ opacity: 1; \}/)
+    assert.match(css, /\.is-title:is\(:hover, :focus-within\) \.is-signs-p \.ab-act\[aria-haspopup="menu"\][^{]*\{ opacity: 1; \}/)
+    assert.match(css, /@media \(hover: none\) \{ \.is-pane \.is-signs-p \.ab-act\[aria-haspopup="menu"\] \{ opacity: 1; \} \}/)
+    // Same specificity as the rule that hides it: only coming later shows it.
+    const shown = css.indexOf('@media (hover: none) { .is-pane .is-ia > .is-ot { opacity: 1; } }')
+    assert.ok(shown > css.indexOf('.is-pane .is-ia > .is-ot { width: 14px; opacity: 0; }'), 'the touch rule of the row comes after')
   })
 })
