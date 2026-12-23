@@ -14,7 +14,6 @@ import { controlValueText, stepControl, type MenuSwitch } from './menu-control.t
 import { countLabel, type Badge } from './seal-rules.ts'
 
 import { padContextText } from './pad-head-rules.ts'
-import type { PadAgent } from './pad-identity.ts'
 import { padDockRow, type PadDockRow } from './pad-dock.ts'
 import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
@@ -41,8 +40,6 @@ export interface SideBarsHost {
   padsFollowFocus(): boolean
   /** A panel's name as its tab shows it. */
   panelName(id: string): string
-  /** The panel's identity when it is an agent's (undefined: the header says its name as text). */
-  panelAgent?(id: string): PadAgent | undefined
   /** The key hint of a command ('' when none). */
   hint(commandId: string): string
   /** The person changed something of the side bars (a pad opened or closed, a width, a side, a pad's state): save soon. */
@@ -932,28 +929,14 @@ export class SideBars {
     return { wrapper, body, bar }
   }
 
-  /** A pane's identity may have changed (undefined: any pane's): repaint the header of its panel pad, if one is mounted. */
-  repaintPanel(panelId?: string): void {
-    for (const m of this.views.values()) {
-      if (m.panelId === undefined || (panelId !== undefined && m.panelId !== panelId)) continue
-      const head = this.heads.get(m.wrapper)
-      if (head?.isConnected) this.paintContext(head, this.contexts.get(m.wrapper), m.deskId, m.panelId)
-    }
-  }
-
   /**
    * The dim "· text" after the pad's name: the view's context, then the desk's or panel's name ("context · desk").
    * Touches the DOM only when the text changed; empty (a global pad with no context) leaves no element.
-   * An agent's panel says it with its whole identity instead of its name (paintAgent).
    */
   private paintContext(head: HTMLElement, context: string | undefined, deskId: string | undefined, panelId: string | undefined): void {
-    let cur = head.querySelector<HTMLElement>(':scope > .pad-context')
-    const agent = !deskId && panelId ? this.host.panelAgent?.(panelId) : undefined
-    if (agent) { this.paintAgent(head, cur, padContextText(context, undefined), agent); return }
-    // The panel stopped being an agent's: the identity leaves whole.
-    if (cur?.dataset.agent !== undefined) { cur.remove(); cur = null }
     const name = deskId ? this.host.deskName(deskId) : panelId ? this.host.panelName(panelId) : undefined
     const text = padContextText(context, name)
+    const cur = head.querySelector<HTMLElement>(':scope > .pad-context')
     if (!text) { cur?.remove(); return }
     if (!cur) {
       const d = document.createElement('span')
@@ -964,25 +947,6 @@ export class SideBars {
       return
     }
     if (cur.textContent !== text) { cur.textContent = text; cur.title = text }
-  }
-
-  /** "· context · [identity]" in the context's place; rebuilt only when the context or the identity's key changed. */
-  private paintAgent(head: HTMLElement, cur: HTMLElement | null, context: string | undefined, agent: PadAgent): void {
-    const key = `${context ?? ''}\n${agent.key}`
-    if (cur?.dataset.agent === key) return
-    const box = document.createElement('span')
-    box.className = 'pad-desk pad-context pad-agent'
-    box.dataset.agent = key
-    if (context) {
-      const said = document.createElement('span')
-      said.className = 'pad-agent-context'
-      said.textContent = `${context} · `
-      said.title = context
-      box.append(said)
-    }
-    box.append(agent.build())
-    // In the old one's place: a crumb's parts may stand between the title and it.
-    if (cur) { cur.after(box); cur.remove() } else head.querySelector(':scope > .pad-title')?.after(box)
   }
 
   /**
