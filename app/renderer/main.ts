@@ -6562,14 +6562,30 @@ async function loadProfiles(): Promise<void> {
   setProfiles(r.profiles, r.problem)
 }
 
-/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
-async function loadDerivedAgents(): Promise<void> {
+type DerivedList = Awaited<ReturnType<typeof window.tether.listDerivedAgents>>
+
+/** A list that does not come is logged and answers nothing: it never stops the start. */
+async function fetchDerivedAgents(): Promise<DerivedList | undefined> {
   try {
-    const r = await window.tether.listDerivedAgents()
+    return await window.tether.listDerivedAgents()
+  } catch (err) {
+    console.error('derived agents', err)
+    return undefined
+  }
+}
+
+/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
+function registerDerivedAgents(r: DerivedList | undefined): void {
+  if (!r) return
+  try {
     applyDerivedAgents(r.agents, r.originals)
   } catch (err) {
     console.error('derived agents', err)
   }
+}
+
+async function loadDerivedAgents(): Promise<void> {
+  registerDerivedAgents(await fetchDerivedAgents())
 }
 
 function openProfiles(id?: string, opts?: { duplicate?: boolean }): void {
@@ -8644,8 +8660,11 @@ function activateRendererExtensions(): void {
 registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
+// Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
+const derivedList = await fetchDerivedAgents()
 activateRendererExtensions()
-await loadDerivedAgents()
+// Applied after it: a derived agent's base may be an extension's.
+registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
 void paintGeometry()
