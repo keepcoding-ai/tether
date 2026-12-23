@@ -29,13 +29,14 @@ import { putRows } from './own-pad-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
+import { newsRing } from './marks.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, formOf, headerOf, isLight, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
 import { agentMark, personMark, PropBar } from './prop-bar.ts'
 import { linkAgent, type AgentLinkDeps } from './agent-link.ts'
 import { createPropMemory, descKey, propKey, type PropMemory } from './prop-memory.ts'
-import { flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
+import { FLIP_MARK, flipMarks, flipMarksSig, hasNews, itemsToSee, itemsWithNews, newsItemsOf } from './news-rules.ts'
 import type { NewsMemory } from './news-memory.ts'
 import type { EmbedMarks } from '../../channels/renderer/embed.ts'
 import { VisionSection } from './vision-section.ts'
@@ -1042,7 +1043,7 @@ export class IssuePane {
     if (!room) { this.flipSig = ''; return }
     const summary = this.ref?.state().doc?.summary ?? this.drawnSummary
     const news = hasNews(summary, this.host.news?.of(this.issueId), USER)
-    const marks = flipMarks(news, this.view, this.host.channelMarks?.marksOf(room.id))
+    const marks = flipMarks(news, summary?.withYou ?? 0, this.view, this.host.channelMarks?.marksOf(room.id))
     const sig = `${room.name}|${this.view}|${flipMarksSig(marks)}`
     if (sig === this.flipSig) return
     this.flipSig = sig
@@ -1058,13 +1059,19 @@ export class IssuePane {
     this.bar?.changed?.()
   }
 
-  /** The dot (and, on the channel's end, the unread number) of one end of the flip. */
+  /** The mark of one end of the flip: the filled dot or the ring. The button's title stays its tip; its name says the reason. */
   private paintFlipMark(v: PaneView, m: ReturnType<typeof flipMarks>): void {
     const b = this.flipBtn[v].button
-    b.querySelector('.is-flip-n')?.remove()
     b.querySelector('.is-flip-d')?.remove()
-    if (v === 'channel' && m.unread > 0) { const n = make('span', 'is-flip-n'); n.textContent = m.unread > 99 ? '99+' : String(m.unread); b.append(n) }
-    if (v === 'issue' ? m.issueDot : m.channelDot) { const d = make('span', 'is-flip-d'); d.setAttribute('aria-hidden', 'true'); b.append(d) }
+    b.querySelector('.is-ring')?.remove()
+    const kind = v === 'issue' ? m.issue : m.channel
+    if (kind === undefined) { b.removeAttribute('aria-label'); return }
+    const { dot, said } = FLIP_MARK[kind]
+    const mark = dot ? make('span', 'is-flip-d') : newsRing(said)
+    if (dot && kind === 'toMe') mark.title = said
+    mark.setAttribute('aria-hidden', 'true')
+    b.setAttribute('aria-label', `${FLIP_WORD[v]}, ${said}`)
+    b.append(mark)
   }
 
   // ---- to discuss ------------------------------------------------------------------------------

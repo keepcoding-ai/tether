@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createNewsMemory, MOST_ISSUES, NEWS_KEY, type NewsStorage } from '../../extensions/issues/renderer/news-memory.ts'
-import { flipMarks, flipMarksSig, hasNews } from '../../extensions/issues/renderer/news-rules.ts'
+import { FLIP_MARK, flipMarks, flipMarksSig, hasNews } from '../../extensions/issues/renderer/news-rules.ts'
 import { issueTabView } from '../../extensions/issues/renderer/tabs.ts'
 
 const store = (): NewsStorage & { data: Map<string, string> } => {
@@ -57,11 +57,15 @@ test('tab: unread sent with news; count rides along', () => {
   assert.deepEqual(issueTabView('t', { withYou: 2 }, 'issue').marks?.map((m) => m.kind), ['count'])
 })
 
-test('flip marks', () => {
-  assert.deepEqual(flipMarks(true, 'channel', { unread: 3, toMe: 1 }), { issueDot: true, unread: 3, channelDot: true })
-  assert.deepEqual(flipMarks(true, 'issue', { unread: 0, toMe: 0 }), { issueDot: false, unread: 0, channelDot: false })
-  assert.deepEqual(flipMarks(false, 'channel', undefined), { issueDot: false, unread: 0, channelDot: false })
-  assert.notEqual(flipMarksSig(flipMarks(true, 'channel', undefined)), flipMarksSig(flipMarks(false, 'channel', undefined)))
+test('flip marks: only on the end she is not on; what waits or speaks to her is a dot, news a ring', () => {
+  assert.deepEqual(flipMarks(true, 2, 'channel', { unread: 3, toMe: 1 }), { issue: 'waits' })
+  assert.deepEqual(flipMarks(true, 0, 'channel', undefined), { issue: 'news' })
+  assert.deepEqual(flipMarks(false, 0, 'channel', { unread: 3, toMe: 0 }), {})
+  assert.deepEqual(flipMarks(true, 2, 'issue', { unread: 3, toMe: 1 }), { channel: 'toMe' })
+  assert.deepEqual(flipMarks(true, 2, 'issue', { unread: 3, toMe: 0 }), { channel: 'unread' })
+  assert.deepEqual(flipMarks(true, 2, 'issue', { unread: 0, toMe: 0 }), {})
+  assert.deepEqual(Object.values(FLIP_MARK).map((m) => [m.dot, m.said]), [[true, 'com você'], [false, 'novidade'], [true, 'fala para você'], [false, 'falas novas']])
+  assert.notEqual(flipMarksSig(flipMarks(true, 0, 'channel', undefined)), flipMarksSig(flipMarks(true, 1, 'channel', undefined)))
 })
 
 // ---- per item ----------------------------------------------------------------------------------

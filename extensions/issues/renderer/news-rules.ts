@@ -11,14 +11,26 @@ export function hasNews(summary: Pick<Summary, 'updated' | 'updatedBy'> | undefi
   return summary.updated > seen.at && summary.updatedBy !== me
 }
 
-/** The ends of the flip: a dot on "issue" for news (while the person is on the channel; on the issue she is reading it), the channel's unread number and a dot when something is to her. */
-export interface FlipMarks { issueDot: boolean; unread: number; channelDot: boolean }
+/** What one end of the flip says, and the words of it (the reason, for a title and a screen reader): a dot waits for her or speaks to her, a ring is something new. */
+export const FLIP_MARK = {
+  waits: { dot: true, said: 'com você' },
+  news: { dot: false, said: 'novidade' },
+  toMe: { dot: true, said: 'fala para você' },
+  unread: { dot: false, said: 'falas novas' },
+} as const
 
-export function flipMarks(news: boolean, view: PaneView, marks: Pick<EmbedMarks, 'unread' | 'toMe'> | undefined): FlipMarks {
-  return { issueDot: news && view === 'channel', unread: marks?.unread ?? 0, channelDot: (marks?.toMe ?? 0) > 0 }
+export type FlipMarkKind = keyof typeof FLIP_MARK
+
+/** A mark only on the end the person is not on. */
+export interface FlipMarks { issue?: 'waits' | 'news'; channel?: 'toMe' | 'unread' }
+
+/** `withYou`: the issue's own count (the header's "com você" and the tab's). */
+export function flipMarks(news: boolean, withYou: number, view: PaneView, marks: Pick<EmbedMarks, 'unread' | 'toMe'> | undefined): FlipMarks {
+  if (view === 'channel') return withYou > 0 ? { issue: 'waits' } : news ? { issue: 'news' } : {}
+  return (marks?.toMe ?? 0) > 0 ? { channel: 'toMe' } : (marks?.unread ?? 0) > 0 ? { channel: 'unread' } : {}
 }
 
-export const flipMarksSig = (m: FlipMarks): string => `${m.issueDot ? 1 : 0}.${m.unread}.${m.channelDot ? 1 : 0}`
+export const flipMarksSig = (m: FlipMarks): string => `${m.issue ?? ''}.${m.channel ?? ''}`
 
 // ---- the items ---------------------------------------------------------------------------------
 
