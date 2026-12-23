@@ -41,6 +41,7 @@ import eye from '@phosphor-icons/core/assets/regular/eye.svg'
 import sidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg'
 import arrowsLeftRight from '@phosphor-icons/core/assets/regular/arrows-left-right.svg'
 import clipboardText from '@phosphor-icons/core/assets/regular/clipboard-text.svg'
+import clipboard from '@phosphor-icons/core/assets/regular/clipboard.svg'
 import chatsCircle from '@phosphor-icons/core/assets/regular/chats-circle.svg'
 import userPlus from '@phosphor-icons/core/assets/regular/user-plus.svg'
 import user from '@phosphor-icons/core/assets/regular/user.svg'
@@ -340,6 +341,7 @@ const SVG = {
   'sidebar-simple': sidebarSimple,
   'arrows-left-right': arrowsLeftRight,
   'clipboard-text': clipboardText,
+  clipboard,
   'chats-circle': chatsCircle,
   'user-plus': userPlus,
   user,

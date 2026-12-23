@@ -96,6 +96,7 @@ import { UPDATE_CHANNEL_KEY } from '../shared/update-settings.ts'
 import { showToast, toastSnapshot } from './toast.ts'
 import { askCarousel } from './ask-card.ts'
 import { PaneRequests } from './pane-requests.ts'
+import { PaneFeet } from './pane-feet.ts'
 import type { AskIdentityInput } from '../shared/ask-rules.ts'
 import { ASK_OWNER, wireAgentAsks } from './ask-agents.ts'
 import { slotTitle } from '../shared/agent-info.ts'
@@ -111,6 +112,7 @@ import { ProcRecipeRegistry } from './proc-recipes.ts'
 import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
+import { padAgent } from './pad-identity.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
 import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, padHolding, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
@@ -611,6 +613,10 @@ const host: PanelHost = {
   takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
   onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
   faceOf: faceId => paneFaces.get(faceId)?.face,
+  footOf: id => paneFeet.of(id),
+  isCurrentPane: id => currentDesk().activePanel?.id === id,
+  // Deferred: a pane that moves to another desk is disposed and born again in one go, and keeps its foot.
+  onGone: id => { if (paneFeet.of(id)) queueMicrotask(() => { if (!findPanel(id)) paneFeet.forget(id) }) },
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
   getStartError: id => startErrors.get(id),
   isStartPending: id => pendingStarts.has(id),
@@ -999,6 +1005,15 @@ function setupDock(): void {
     activePanelId: () => focusablePanelId(),
     padsFollowFocus: () => ui.padsFollowFocus,
     panelName: id => findPanel(id)?.api.title ?? id,
+    panelAgent: id => {
+      const s = slots.get(id)
+      if (!s || s.kind === 'shell') return undefined
+      return padAgent({ kind: s.kind, name: findPanel(id)?.api.title ?? slotTitle(s), seed: id, emblem: emblemOfPanel(id) }, {
+        open: () => focusPane(id),
+        peek: from => peekPane(id, { ...HEADER_PEEK_OPTIONS, from }),
+        menu: (x, y, opener) => showContextMenu(x, y, identityRows(id, { at: () => ({ x, y }) }), opener),
+      })
+    },
     hint: id => commands.hint(id),
     onChange: () => scheduleSave(),
     onPadMenu: (id, x, y, opener, opts) => showPadMenu(id, x, y, opener, opts),
@@ -1007,6 +1022,8 @@ function setupDock(): void {
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })
   padRegistry.onDidChange(() => sidebars?.render())
+  // An emblem (or the library behind it) changes with no render: the panel pads' headers hear it here.
+  door.onMarksChange(id => sidebars?.repaintPanel(id))
   sidebars.render()
 }
 
@@ -3773,6 +3790,8 @@ function applyState(slot: SlotState): void {
     if (panel.title !== title) panel.api.setTitle(title)
     updateHint(slot)
   }
+  // Its panel pad's header: the name, or the shell that became an agent.
+  sidebars?.repaintPanel(slot.slotId)
   // Every queued pane's position may have moved.
   for (const id of slots.keys()) if (id !== slot.slotId && slots.get(id)?.status === 'queued') panels.get(id)?.render()
   renderSlot(slot.slotId)
@@ -4178,6 +4197,11 @@ function paneFaceOf(paneId: string): string | undefined {
   const f = (findPanel(paneId)?.params as Record<string, unknown> | undefined)?.face
   return typeof f === 'string' ? f : undefined
 }
+/** The extensions' feet of terminal panes (`TetherUi.panes.setFoot`). */
+const paneFeet = new PaneFeet({
+  hasTerminal: id => panels.has(id) && findPanel(id) !== undefined,
+  changed: id => panels.get(id)?.syncFoot(),
+})
 const appStart = Date.now()
 let suspendSettings: SuspendSettings = DEFAULT_SUSPEND
 let suspendTimer: ReturnType<typeof setInterval> | undefined
@@ -6562,14 +6586,30 @@ async function loadProfiles(): Promise<void> {
   setProfiles(r.profiles, r.problem)
 }
 
-/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
-async function loadDerivedAgents(): Promise<void> {
+type DerivedList = Awaited<ReturnType<typeof window.tether.listDerivedAgents>>
+
+/** A list that does not come is logged and answers nothing: it never stops the start. */
+async function fetchDerivedAgents(): Promise<DerivedList | undefined> {
   try {
-    const r = await window.tether.listDerivedAgents()
+    return await window.tether.listDerivedAgents()
+  } catch (err) {
+    console.error('derived agents', err)
+    return undefined
+  }
+}
+
+/** The derived agents (src/agents/derived.ts) as agents of the app: registered after the extensions' own, before any pane draws. */
+function registerDerivedAgents(r: DerivedList | undefined): void {
+  if (!r) return
+  try {
     applyDerivedAgents(r.agents, r.originals)
   } catch (err) {
     console.error('derived agents', err)
   }
+}
+
+async function loadDerivedAgents(): Promise<void> {
+  registerDerivedAgents(await fetchDerivedAgents())
 }
 
 function openProfiles(id?: string, opts?: { duplicate?: boolean }): void {
@@ -8165,7 +8205,7 @@ function activateRendererExtensions(): void {
     // what is live; disposing the store still disposes every remaining one, each exactly once.
     const add = <T extends IDisposable>(d: T): T => addSelfRemoving(own, d)
     // What the extension put on the UI goes with it.
-    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); paneRequests.removeOwner(id); paneRequests.removeOwner(bannerOwner(id)) }))
+    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); paneRequests.removeOwner(id); paneRequests.removeOwner(bannerOwner(id)); paneFeet.removeOwner(id) }))
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
@@ -8240,6 +8280,7 @@ function activateRendererExtensions(): void {
         registerFace: (faceId, face) => add(registerPaneFace(id, faceId, face)),
         setFace: (paneId, faceId) => setPaneFace(paneId, faceId),
         faceOf: paneId => paneFaceOf(paneId),
+        setFoot: (paneId, foot) => paneFeet.set(id, paneId, foot),
         onDidUse: listener => { paneUseListeners.add(listener); return add(toDisposable(() => { paneUseListeners.delete(listener) })) },
         emblems: paneId => door.emblemsOf(paneId),
         tabLine: paneId => door.tabLineOf(paneId),
@@ -8644,8 +8685,11 @@ function activateRendererExtensions(): void {
 registerCorePaneTypes()
 const externalLoaded = prepareRendererExtensions()
 if (externalLoaded) await externalLoaded
+// Fetched first: an await after the activation would run the extensions' microtasks before setupDock makes the desks.
+const derivedList = await fetchDerivedAgents()
 activateRendererExtensions()
-await loadDerivedAgents()
+// Applied after it: a derived agent's base may be an extension's.
+registerDerivedAgents(derivedList)
 if (externalLoaded) window.tether.externalReady(ownFaults(installedExtensions, runsHere, rendererActivation.failed))
 setupDock()
 void paintGeometry()

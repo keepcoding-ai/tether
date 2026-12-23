@@ -14,6 +14,7 @@ import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
 import type { UpdateView } from '../shared/update-notice.ts'
+import { copyOutcome } from '../shared/clipboard-write.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
 import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
@@ -64,7 +65,7 @@ const api: TetherApi = {
   openPath: path => ipcRenderer.invoke('shell:open-path', path),
   showInFolder: path => ipcRenderer.invoke('shell:show-in-folder', path),
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
-  writeClipboard: text => ipcRenderer.send('clipboard:write', text),
+  writeClipboard: text => copyOutcome(ipcRenderer.invoke('clipboard:write', text)),
   pathForFile: file => { try { return webUtils.getPathForFile(file) } catch { return '' } },
   getTheme: () => ipcRenderer.invoke('theme:get'),
   setTheme: setting => ipcRenderer.send('theme:set', setting),
