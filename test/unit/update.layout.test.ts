@@ -73,10 +73,28 @@ describe('update layout', () => {
 
   test('fields of a later version survive a switch, and a missing bad list reads as empty', async () => {
     const root = setup('0.1.0', '0.2.0')
-    writeFileSync(currentPath(root), '{"current":"0.1.0","attempts":2}')
+    writeFileSync(currentPath(root), '{"current":"0.1.0","later":2}')
     assert.deepEqual((await readCurrent(root))?.bad, [])
     await switchCurrent(root, '0.2.0')
-    assert.deepEqual(JSON.parse(raw(root)), { current: '0.2.0', previous: '0.1.0', attempts: 2, bad: [] })
+    assert.deepEqual(JSON.parse(raw(root)), { current: '0.2.0', previous: '0.1.0', later: 2, bad: [] })
+  })
+
+  test('a switch starts the attempts over and keeps confirmed; a file without them reads as it is', async () => {
+    const root = setup('0.1.0', '0.2.0')
+    writeFileSync(currentPath(root), '{"current":"0.1.0"}')
+    assert.deepEqual(await readCurrent(root), { current: '0.1.0', bad: [] })
+    await writeCurrent(root, { current: '0.1.0', attempts: 2, confirmed: '0.1.0', bad: [] })
+    await switchCurrent(root, '0.1.0')
+    assert.equal((await readCurrent(root))?.attempts, 2, 'no switch, no reset')
+    assert.deepEqual(await switchCurrent(root, '0.2.0'), { current: '0.2.0', previous: '0.1.0', confirmed: '0.1.0', bad: [] })
+  })
+
+  test('attempts that are not a count, or a confirmed that is not a version, are a format error', async () => {
+    const root = setup()
+    for (const field of ['"attempts":-1', '"attempts":"1"', '"attempts":1.5', '"confirmed":"x"']) {
+      writeFileSync(currentPath(root), `{"current":"0.1.0",${field}}`)
+      await assert.rejects(readCurrent(root), code('format'), field)
+    }
   })
 
   test('moveAside keeps what it takes, under staging/trash, and accepts an absent path', async () => {

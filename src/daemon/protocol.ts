@@ -329,6 +329,8 @@ export type Request =
    */
   | { t: 'hello'; id: number; v: number; client: 'app' | 'cli' | 'test' | 'remote'; direct?: boolean; proof?: string; cred?: string; asker?: { slotId: string; key?: string } | { agentProcess: true } }
   | { t: 'list'; id: number }
+  /** The update's health proof (update/health.ts): a shell that is no slot writes and is read back (probe.ts). Plain `ok`; an error says why it did not. */
+  | { t: 'probe'; id: number }
   /** The sessions summary (counts by state, the ones that call, the recent ones): one fixed-size answer, whatever the number of slots. Reply: `summary`. */
   | { t: 'sessions-summary'; id: number }
   /** The sessions list: a view, filters, search text, order and a page of rows, with totals and facets. Reply: `result`. */

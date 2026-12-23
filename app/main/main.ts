@@ -76,6 +76,8 @@ import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChann
 import { UpdateChecker } from '../../src/update/checker.ts'
 import { updatePublicKeys } from '../../src/update/manifest.ts'
 import { UpdateNotifier } from './update-notice.ts'
+import { HealthProof, type HealthChecks } from '../../src/update/health.ts'
+import { HostClient } from '../../src/procd/client.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
@@ -206,6 +208,24 @@ updateChecker.onResult(state => { void updateNotifier.publish(state) })
 ipcMain.handle('update:get', () => updateNotifier.view())
 ipcMain.handle('update:check', async () => updateNotifier.view(await updateChecker.checkNow()))
 ipcMain.handle('update:claim', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 && updateNotifier.claim(key))
+/** In a versioned install, the proof the launcher waits for (src/update/health.ts); anywhere else it does nothing. */
+const health = new HealthProof(process.execPath, msg => appLog(msg))
+const healthChecks: HealthChecks = {
+  hostRuns: async () => {
+    const host = await HostClient.tryOpen(ptydPipePath(pipe, home), 5_000, { home: ptydKeyHome(home) })
+    if (!host) return []
+    try { return (await host.request({ t: 'list' })).runs ?? [] } finally { host.close() }
+  },
+  slots: async () => {
+    const r = await request({ t: 'list' })
+    if (r.t !== 'ok') throw new Error(r.message)
+    return r.slots ?? []
+  },
+  probe: async () => {
+    const r = await request({ t: 'probe' })
+    if (r.t !== 'ok') throw new Error(r.message)
+  },
+}
 let quittingAll = false
 /** Set when the daemon connection was lost: the next connection reloads the renderer so every panel restarts its slot. */
 let reloadOnReconnect = false
@@ -363,6 +383,8 @@ function connectDaemon(): Promise<void> {
     try {
       const client = await connectOnce()
       daemon = client
+      void health.mark('daemon')
+      void health.verify(healthChecks)
       client.on('state', slot => { slotStates.set(slot.slotId, slot); panelRouter.onState(slot); noteAttention(slot); if (attentionHistory.settle(slot.slotId, slot.attention)) sendAttention(); agentTracker.apply(slot); updateTray(); win?.webContents.send('tether:event', { t: 'state', slot }) })
       client.on('data', (slotId, data, p) => { perfEchoData(slotId); win?.webContents.send('tether:event', probe && p ? { t: 'data', slotId, data, probe: extendProbe(p) } : { t: 'data', slotId, data }) }) // probe: main-out stamp
       client.on('removed', slotId => { slotStates.delete(slotId); panelRouter.onRemoved(slotId); osNotifyRules.remove(slotId); attentionHistory.remove(slotId); sendAttention(); agentTracker.remove(slotId); updateTray(); win?.webContents.send('tether:event', { t: 'removed', slotId }) })
@@ -1072,6 +1094,7 @@ function createWindow(): void {
   if (start.maximized) created.maximize()
   if (start.fullscreen) created.setFullScreen(true)
   if (!hidden) created.once('ready-to-show', () => created.show())
+  created.once('ready-to-show', () => void health.mark('window'))
   trackWindowState(created)
   created.on('focus', () => created.flashFrame(false))
   // A <webview> is only ever an extension's isolated page (the note's HTML preview): with no extension guarding, none attaches.
