@@ -209,7 +209,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     const pid = (text: string): string => doc.plan.find((p: any) => p.text === text)?.id
     // States: the first milestone blocked (two tasks done, one blocked), the second planned, the third doing.
     await asGod('item', { issue: SEL, ids: [pid('Clicar no tipo escreve o prefixo'), pid('Sete tipos com ícone e nome')], state: 'done' })
-    await asGod('item', { issue: SEL, ids: [pid('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita' })
+    await asGod('item', { issue: SEL, ids: [pid('Trilho de ícones na guia estreita')], state: 'blocked', why: 'espera a sua resposta sobre a guia estreita', hold: { reason: 'espera a sua resposta sobre a guia estreita', plan: 'sigo com o que você disser', wait: { date: true }, review: '1d' } })
     await asGod('item', { issue: SEL, ids: [pid('Contar o que você mais abre')], state: 'doing' })
     // Deliverables: one waiting for approval, one approved, two coming with their milestones.
     for (const [text, ms, how] of [
