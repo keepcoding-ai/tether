@@ -773,3 +773,14 @@ describe('the header in a narrow tab (issues.css)', () => {
     assert.match(css, /^\.is-part\.is-closed > \.aid-view \{ flex: 0 1 auto; min-width: 0; \}/m)
   })
 })
+
+describe('the caret beside the balloon (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('out of sight at rest with its room kept; shown by hover or focus of the row and of the title, and where nothing hovers', () => {
+    assert.match(css, /^\.is-pane \.is-ia > \.is-ot \{ width: 14px; opacity: 0; \}/m)
+    assert.match(css, /:is\(\.is-it, \.is-at, \.pa-r\):is\(:hover, :focus-within\) > \.is-ia > \.is-ot, [^{]*:focus-visible[^{]*\{ opacity: 1; \}/)
+    assert.match(css, /\.is-title:is\(:hover, :focus-within\) \.is-signs-p \.ab-act\[aria-haspopup="menu"\][^{]*\{ opacity: 1; \}/)
+    assert.match(css, /@media \(hover: none\) \{ \.is-pane \.is-ia > \.is-ot, [^{]*\{ opacity: 1; \} \}/)
+  })
+})

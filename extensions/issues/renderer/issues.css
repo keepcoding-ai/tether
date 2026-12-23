@@ -39,6 +39,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { width: 14px; min-width: 14px; }
 .is-signs-p .ab-act[aria-haspopup="menu"] > svg:not(.pin-caret) { display: none; }
 .is-signs-p .ab-act[aria-haspopup="menu"] > svg.pin-caret { width: 9px; height: 9px; margin: 0; }
+.is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { opacity: 0; }
+.is-pane .is-title:is(:hover, :focus-within) .is-signs-p .ab-act[aria-haspopup="menu"], .is-pane .is-signs-p .ab-act[aria-haspopup="menu"][aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .is-pane .is-ia > .is-ot, .is-pane .is-signs-p .ab-act[aria-haspopup="menu"] { opacity: 1; } }
 .is-nl { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .is-nl > .is-line, .is-nl > .is-pb { flex: 1 1 0; }
 .is-right { display: flex; align-items: center; gap: 2px; flex: none; max-width: 70%; margin: -2px 0 -2px auto; }
@@ -207,7 +210,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* The signs of an item, always there: the block's, what the person pinned, to discuss it (with the caret) and its link. The app's are masks. */
 .is-ia { position: absolute; top: 3px; right: 2px; display: flex; align-items: center; height: 22px; }
 .is-pane .is-ia > button { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
-.is-pane .is-ia > .is-ot { width: 14px; }
+.is-pane .is-ia > .is-ot { width: 14px; opacity: 0; }
 .is-ia > :is(.is-tk, .is-ot, .is-lk)::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: var(--is-sg) center / contain no-repeat; -webkit-mask: var(--is-sg) center / contain no-repeat; }
 .is-ia > .is-tk { --is-sg: var(--is-mk-talk); }
 .is-ia > .is-ot { --is-sg: var(--is-mk-caret); }
@@ -218,6 +221,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-ia > button:hover { background: var(--bg-hover); }
 .is-pane .is-ia > .is-lk.ok { color: var(--ok); }
 .is-ia > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* The caret is out of sight at rest (its room stays): it shows with the pointer or the focus on the row, while its menu is open, and
+   always where nothing hovers. */
+.is-pane :is(.is-it, .is-at, .pa-r):is(:hover, :focus-within) > .is-ia > .is-ot, .is-pane .is-ia > .is-ot:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
 .is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] > .is-ia { top: 7px; }
 .is-it:focus { outline: none; }
 .is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
