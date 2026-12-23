@@ -97,14 +97,14 @@ export class PlanAccordion {
   get folds(): PlanFolds { return this.openFolds }
 
   /** The plan as it is now. `ids`: the items that changed (doc-rules `Applied.ids`; those of other sections do not matter here). */
-  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news): void {
+  update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>): void {
     if (this.disposed) return
     const before = this.view
-    const newsMoved = !sameNews(news, this.news)
+    const newsMoved = !sameNews(news, this.news) || [...again ?? []].some((id) => view.at.has(id))
     // A row that gains news flashes once, on show or when the tab comes back with it (the flash waits in the set for the drawing).
     if (newsMoved && before) {
-      // An id that left the news (seen on return) keeps its flash until its row is drawn; the set holds only ids of the plan.
-      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id))
+      // An id that left the news before its row was drawn keeps its flash until its row is drawn; the set holds only ids of the plan.
+      flashArrivals(this.flash, this.news, news, (id) => view.at.has(id), again)
     }
     this.news = news
     const touched = before === undefined || newsMoved || light !== this.light || ids.some((id) => view.at.has(id) || before.at.has(id))

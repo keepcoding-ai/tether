@@ -220,6 +220,8 @@ export class Sections implements SectionsPort {
   private news: ReadonlySet<string> = NO_NEWS
   /** The ids that just came into the news while the rows were on show: they flash once (the rule is news-rules `flashArrivals`, the plan's too). */
   private readonly flash = new Set<string>()
+  /** The ringed ids that changed again, during one `update`: the plan is told too. */
+  private again: ReadonlySet<string> | undefined
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -276,16 +278,18 @@ export class Sections implements SectionsPort {
    * The document as it is now. `dirty`: the ids an event changed (or `all`, the first time or after a gap). Only their rows are
    * looked at; a deliverable still to be made also follows the plan, whose rows may have moved.
    */
-  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
+  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>): void {
     if (this.disposed) return
-    if (!sameNews(news, this.news)) {
+    if (!sameNews(news, this.news) || (again?.size ?? 0) > 0) {
       // The rows of the sections other than the plan (the plan has its own) and not the files; an id that left the news is drawn again to lose its ring.
-      if (this.last) flashArrivals(this.flash, this.news, news, ownRow)
+      if (this.last) flashArrivals(this.flash, this.news, news, ownRow, again)
       if (dirty !== 'all') dirty = new Set([...dirty, ...newsMoves(this.news, news)])
       this.news = news
     }
     this.last = { doc, layout, walk }
+    this.again = again
     this.render(dirty)
+    this.again = undefined
   }
 
   /**
@@ -484,7 +488,7 @@ export class Sections implements SectionsPort {
       sec.body.hidden = shut
       if (section.key === 'plan') {
         sec.plan ??= this.o.mountPlan(sec.body)
-        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news)
+        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news, this.again)
         sec.plan.setVisible(this.visible && !shut)
       } else {
         const nodes: HTMLElement[] = []

@@ -200,6 +200,11 @@ export class IssuePane {
   private visible = true
   private pending: Pending = { all: true, ids: new Set() }
   private stale = false
+  /** The ids whose news she saw during this visit of the tab: the memory has them as seen, the ring stays until she leaves. */
+  private readonly lingering = new Set<string>()
+  /** The rows last drawn with a ring, at the change drawn: a later change of one of them flashes again. */
+  private ringed = new Map<string, string>()
+  private visitEnded = false
   private asked: string | undefined
   private drawn: IssueDocument | undefined
   private drawnSummary: Summary | undefined
@@ -681,6 +686,8 @@ export class IssuePane {
   setVisible(visible: boolean): void {
     if (this.disposed) return
     this.tabVisible = visible
+    // The visit is over; the rings go when the tab is drawn again (nothing is painted out of sight).
+    if (!visible) { this.lingering.clear(); this.visitEnded = true }
     if (visible) this.syncFlip()
     this.applyVisible(visible && this.view === 'issue')
     this.paintHeadOver()
@@ -691,9 +698,12 @@ export class IssuePane {
     if (visible === this.visible || this.disposed) return
     this.visible = visible
     if (visible && this.stale) this.flush()
-    else if (visible) this.ackPause(this.drawn)
+    // After the flush, so what arrived meanwhile and is already seen keeps its ring.
+    if (visible && this.visitEnded) { this.visitEnded = false; this.repaintNews() }
     this.sections?.setVisible(visible)
     this.blocks?.setVisible(visible)
+    // After the plan drew what it owed: its new rows are on show too.
+    if (visible) this.ackPause(this.drawn)
     if (visible) { this.acts?.setVisible(true); this.strips.shown() }
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
   }
@@ -746,11 +756,11 @@ export class IssuePane {
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view, this.light)
-      const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
-      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news)
+      const { news, again } = this.newsToDraw(doc)
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids, news, again)
       this.drawn = doc
       this.drawnSummary = doc.summary
-      const attachNews = this.attach?.setNews(news) ?? false
+      const attachNews = this.attach?.setNews(news, again) ?? false
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
       else if (attachNews) this.attach?.refold()
       this.folderWin?.update(doc.summary.title, doc.attachments)
@@ -845,10 +855,38 @@ export class IssuePane {
     this.pnote.hidden = false
   }
 
-  /** Items on show (open sections and milestones) are seen now; the others with news keep it past the summary's advance. */
+  /** What is drawn with a ring (the memory's news and what lingers), and which of those rows changed since they were drawn with it. */
+  private newsToDraw(doc: IssueDocument): { news: Set<string>; again: Set<string> } {
+    const items = newsItemsOf(doc)
+    const news = itemsWithNews(items, this.host.news?.of(this.issueId), USER)
+    const byId = new Map(items.map((it) => [it.id, it]))
+    for (const id of this.lingering) {
+      const it = byId.get(id)
+      // Gone, or her own change (she answered, she ticked): no news left in it.
+      if (!it || (it.updatedBy ?? it.by) === USER) this.lingering.delete(id)
+      else news.add(id)
+    }
+    const again = new Set<string>()
+    const ringed = new Map<string, string>()
+    for (const id of news) {
+      const { updated } = byId.get(id)!
+      const was = this.ringed.get(id)
+      if (was !== undefined && was < updated) again.add(id)
+      ringed.set(id, updated)
+    }
+    this.ringed = ringed
+    return { news, again }
+  }
+
+  /** Items on show (open sections and milestones) are seen now, their rings lingering; the others with news keep it past the summary's advance. */
   private markSeen(doc: IssueDocument): void {
     if (!this.visible || this.disposed || !this.host.news) return
-    const entries = itemsToSee(newsItemsOf(doc), new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])]), this.host.news.of(this.issueId))
+    const items = newsItemsOf(doc)
+    const shown = new Set([...(this.sections?.shown() ?? []), ...(this.attach?.shown() ?? [])])
+    const seen = this.host.news.of(this.issueId)
+    // Kept before writing: the memory's notice draws the marks again at once.
+    for (const id of itemsWithNews(items, seen, USER)) if (shown.has(id)) this.lingering.add(id)
+    const entries = itemsToSee(items, shown, seen)
     this.host.news.seeItems(this.issueId, entries, doc.summary.updated)
     this.host.news.see(this.issueId, doc.summary.updated)
   }
@@ -858,13 +896,13 @@ export class IssuePane {
     if (this.drawn) this.markSeen(this.drawn)
   }
 
-  /** The memory moved: the dots and rings are drawn again from it. */
+  /** The memory moved or the visit ended: the dots and rings are drawn again. */
   private repaintNews(): void {
     const doc = this.drawn
     if (!doc || !this.walk || this.disposed || !this.sections) return
-    const news = itemsWithNews(newsItemsOf(doc), this.host.news?.of(this.issueId), USER)
-    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news)
-    if (this.attach?.setNews(news)) this.attach.refold()
+    const { news, again } = this.newsToDraw(doc)
+    this.sections.update(doc, layoutOf(doc, this.walk.view, this.light), this.walk.view, new Set(), news, again)
+    if (this.attach?.setNews(news, again)) this.attach.refold()
   }
 
   /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */

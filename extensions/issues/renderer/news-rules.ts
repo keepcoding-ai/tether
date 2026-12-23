@@ -83,10 +83,11 @@ export function itemsToSee(items: readonly NewsItem[], shown: ReadonlySet<string
 
 /**
  * The one flash rule, shared by every list of rows: a row that gains news flashes once. `flash` takes the ids that came into `next` and
- * were not in `prev`, and drops those that are not this list's (`mine`); the list takes an id out of `flash` when it draws that row.
+ * were not in `prev`, plus those that changed `again` while keeping their ring, and drops those that are not this list's (`mine`); the list
+ * takes an id out of `flash` when it draws that row.
  */
-export function flashArrivals(flash: Set<string>, prev: ReadonlySet<string>, next: ReadonlySet<string>, mine: (id: string) => boolean): void {
-  for (const id of next) if (!prev.has(id) && mine(id)) flash.add(id)
+export function flashArrivals(flash: Set<string>, prev: ReadonlySet<string>, next: ReadonlySet<string>, mine: (id: string) => boolean, again?: ReadonlySet<string>): void {
+  for (const id of next) if ((!prev.has(id) || again?.has(id)) && mine(id)) flash.add(id)
   for (const id of [...flash]) if (!mine(id)) flash.delete(id)
 }
 

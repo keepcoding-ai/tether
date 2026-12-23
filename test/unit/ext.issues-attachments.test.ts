@@ -661,6 +661,20 @@ describe('the attachments section: news', () => {
     assert.equal(row(t, 'b.md').classList.contains('news'), false)
   })
 
+  test('a ringed row that changed again flashes again, even when its line reads the same', () => {
+    const t = section()
+    t.sec.update([att('a.md', 12, 'ana')])
+    t.sec.setNews(ids('a.md'))
+    t.sec.refold()
+    assert.equal(t.sec.setNews(ids('a.md'), ids('a.md')), true)
+    t.sec.refold()
+    assert.ok(row(t, 'a.md').classList.contains('news') && row(t, 'a.md').classList.contains('flash'))
+    row(t, 'a.md').fire('animationend', { animationName: 'is-flash' })
+    assert.equal(t.sec.setNews(ids('a.md'), new Set()), false)
+    t.sec.refold()
+    assert.equal(row(t, 'a.md').classList.contains('flash'), false)
+  })
+
   test('folded, the head says the news; on show the ids are the rows drawn', () => {
     const t = section({ folded: true })
     t.sec.update([att('a.md', 12, 'ana'), att('b.md', 13, 'ana')])

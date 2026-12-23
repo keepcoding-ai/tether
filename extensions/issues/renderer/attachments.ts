@@ -128,9 +128,13 @@ export class AttachSection {
   }
 
   /** The news of the issue as it is now. True when what this section says changed (the caller draws again with `refold`). The first one only sets the baseline: nothing flashes. */
-  setNews(news: ReadonlySet<string>): boolean {
-    if (sameNews(news, this.news)) { this.newsKnown = true; return false }
-    if (this.newsKnown) flashArrivals(this.flash, this.news, news, (id) => id.startsWith(attachmentItem('')))
+  setNews(news: ReadonlySet<string>, again?: ReadonlySet<string>): boolean {
+    const mine = (id: string): boolean => id.startsWith(attachmentItem(''))
+    const changed = [...again ?? []].some(mine)
+    if (!changed && sameNews(news, this.news)) { this.newsKnown = true; return false }
+    if (this.newsKnown) flashArrivals(this.flash, this.news, news, mine, again)
+    // A change that leaves the line as it was still has to be drawn, for its flash.
+    if (changed) this.drawn = undefined
     this.news = news
     this.newsKnown = true
     return true

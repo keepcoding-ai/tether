@@ -52,7 +52,7 @@ interface Rig {
   row(id: string): FNode
 }
 
-async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory } = {}): Promise<Rig> {
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory; host?: Partial<IssueHost> } = {}): Promise<Rig> {
   const fake = new Fake()
   fake.read = o.read ?? (() => clone(scene.document()))
   const client = new IssuesClient(fake)
@@ -97,6 +97,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
         openFolder: () => Promise.resolve({ ok: true as const }),
       },
     } : {}),
+    ...o.host,
   }
   const api: Rig['api'] = { title: 'Issue', params: [], setTitles: [], visibility: [], saves: 0 }
   const pane = new IssuePane(host, ISSUE_ID)
@@ -587,7 +588,7 @@ describe('the second column', () => {
 describe('unfolding is seeing', () => {
   const memory = (): NewsMemory => { const kept = new Map<string, string>(); return createNewsMemory(() => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) } })) }
 
-  test('a section unfolded, then a milestone: what is on show is written as seen and loses its news; what stays hidden keeps it', async () => {
+  test('a section unfolded, then a milestone: what is on show is written as seen and keeps its ring until the tab is left; what stays hidden keeps its news', async () => {
     const scene = new Scene('M\n  a')
     ask(scene, 'Qual?')
     ask(scene, 'Outra?')
@@ -609,19 +610,24 @@ describe('unfolding is seeing', () => {
     for (const id of asked) assert.equal(news.of(ISSUE_ID)!.items[id], doc.questions.find((q) => q.id === id)!.updated, id + ' written as seen')
     for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) still hidden: keeps its news')
     head().fire('click')
-    assert.equal(head().querySelector('.is-news') ?? undefined, undefined, 'folded again: no news to say')
+    assert.equal(head().querySelector('.is-news')?.textContent, '2 novidades', 'folded again in the same visit: the rings linger, and so does the count')
     for (const id of asked) assert.ok(!hasNews().includes(id))
 
     r.plan.shownIds = [...planIds]
     r.plan.onShown!()
     for (const id of planIds) assert.equal(news.of(ISSUE_ID)!.items[id], doc.plan.find((p) => p.id === id)!.updated, id + ' written as seen')
     assert.deepEqual(hasNews().filter((id) => planIds.includes(id)), [])
-    assert.ok([...r.plan.news.at(-1)!].every((id) => !planIds.includes(id)), 'the plan is told its marks are gone')
+    assert.ok(planIds.every((id) => r.plan.news.at(-1)!.has(id)), 'the plan keeps its rings')
+
+    r.show(false)
+    r.show(true)
+    assert.equal(head().querySelector('.is-news') ?? undefined, undefined, 'left and back: nothing to say')
+    assert.deepEqual([...r.plan.news.at(-1)!], [], 'the plan is told its marks are gone')
   })
   /** A memory that never marks anything seen: the rings stay where the drawing put them. */
   const unseen = (): NewsMemory => { const m = memory(); m.see(ISSUE_ID, '2026-12-12T09:00:00.000Z'); return { ...m, see: () => false, seeItem: () => false, seeItems: () => false } }
 
-  test('the light form: rows ring on news; looking writes them as seen', async () => {
+  test('the light form: rows ring on news; looking writes them as seen, and the ring stays until the tab is left', async () => {
     const scene = new Scene('a\nb')
     ask(scene, 'Qual?')
     scene.item({ add: { section: 'yours', text: 'um' } })
@@ -639,7 +645,11 @@ describe('unfolding is seeing', () => {
     const l = await setup(scene, { news: mem })
     assert.equal(mem.of(ISSUE_ID)!.items[q], scene.document().questions[0]!.updated, 'the light form rows are written as seen')
     assert.equal(mem.of(ISSUE_ID)!.items[y], scene.document().yours[0]!.updated)
-    assert.equal(l.row(q).classList.contains('news'), false)
+    assert.ok(l.row(q).classList.contains('news') && l.row(y).classList.contains('news'), 'the memory has them; the ring stays on show')
+    l.show(false)
+    assert.ok(l.row(q).classList.contains('news'), 'nothing is painted out of sight')
+    l.show(true)
+    assert.equal(l.row(q).classList.contains('news') || l.row(y).classList.contains('news'), false)
     assert.equal(l.row(q).querySelector('.is-ring') ?? undefined, undefined)
   })
 
@@ -662,24 +672,85 @@ describe('unfolding is seeing', () => {
     assert.equal(r.row(qid(scene)).classList.contains('flash'), false, 'the others did not flash')
   })
 
-  test('a row that gains news on show flashes once, without the ring (seen in the same flush)', async () => {
+  /** The full form with two questions that have news, over a memory that is written. */
+  const visit = async (o: { host?: Partial<IssueHost> } = {}): Promise<{ scene: Scene; news: NewsMemory; r: Rig }> => {
     const scene = new Scene('M\n  a')
     for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
     ask(scene, 'Qual?')
     ask(scene, 'Outra?')
     const news = memory()
     news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
-    const r = await setup(scene, { news })
+    if (o.host) scene.issue.channel = 'c_1'
+    const r = await setup(scene, { news, ...o })
     assert.equal(r.pane.snapshot().light, false)
+    return { scene, news, r }
+  }
+  const rings = (r: Rig, id: string): boolean => r.row(id).classList.contains('news') && r.row(id).querySelector('.is-ring') !== null
+  const flashes = (r: Rig, id: string): boolean => r.row(id).classList.contains('flash')
+  const endFlash = (r: Rig, id: string): void => { r.row(id).fire('animationend', { animationName: 'is-flash' }) }
+
+  test('a ringed row flashes once per change by someone else, never for a repaint', async () => {
+    const { scene, news, r } = await visit()
     const first = qid(scene)
-    assert.equal(r.row(first).classList.contains('flash'), false, 'what was there at the first drawing does not flash')
-    r.fake.emit(scene.item({ ids: [first], text: 'Qual, de novo?' }))
+    assert.ok(rings(r, first))
+    assert.equal(flashes(r, first), false, 'what was there at the first drawing does not flash')
+    for (const text of ['Qual, de novo?', 'Qual, afinal?']) {
+      const event = scene.item({ ids: [first], text })
+      r.fake.emit(event)
+      await tick()
+      assert.ok(rings(r, first) && flashes(r, first), text)
+      assert.equal(news.of(ISSUE_ID)!.items[first], scene.document().questions[0]!.updated, 'written as seen')
+      endFlash(r, first)
+      // The memory moves (a repaint of the marks), and another row changes (a repaint of the rows): the same change, no flash.
+      news.see(ISSUE_ID, event.summary!.updated + '~')
+      r.fake.emit(scene.item({ ids: [yid(scene)], text: 'um: ' + text }))
+      await tick()
+      assert.ok(rings(r, first), 'the ring stays')
+      assert.equal(flashes(r, first), false, 'no flash again')
+    }
+  })
+
+  test('the rings stay over a flip to the channel and back', async () => {
+    const { scene, r } = await visit({
+      host: {
+        channels: { list: () => [{ id: 'c_1', name: 'obra', closed: false }] as never, create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
+        mountChannel: ((_h: unknown, channel: string) => ({ element: new FNode('div'), channelId: channel, members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: () => true, dispose() {} })) as never,
+      },
+    })
+    const flip = (view: 'issue' | 'channel'): void => { (r.pane.element as unknown as FNode).all().find((e) => e.dataset.flip === view)!.fire('click') }
+    flip('channel')
+    assert.equal(r.pane.snapshot().flip.view, 'channel')
+    r.fake.emit(scene.item({ ids: [qid(scene)], text: 'Qual, de novo?' }))
     await tick()
-    const row = r.row(first)
-    assert.ok(row.classList.contains('flash'), 'flashes when the news arrives on show')
-    assert.equal(row.classList.contains('news'), false, 'and seen at once: no ring')
-    row.fire('animationend', { animationName: 'is-flash' })
-    assert.equal(row.classList.contains('flash'), false)
+    flip('issue')
+    assert.ok(rings(r, qid(scene)) && rings(r, qid(scene, 1)))
+    assert.ok(flashes(r, qid(scene)), 'what changed meanwhile flashes on the way back')
+    assert.equal(flashes(r, qid(scene, 1)), false)
+  })
+
+  test('leaving the tab ends the visit; what arrived or changed meanwhile rings on return', async () => {
+    const { scene, r } = await visit()
+    const [first, second] = [qid(scene), qid(scene, 1)]
+    r.show(false)
+    r.fake.emit(scene.item({ ids: [second], text: 'Outra, de novo?' }))
+    r.fake.emit(ask(scene, 'Mais uma?'))
+    await tick()
+    r.show(true)
+    assert.equal(rings(r, first), false, 'seen last visit')
+    assert.ok(rings(r, second) && flashes(r, second), 'changed while hidden')
+    assert.ok(rings(r, qid(scene, 2)) && flashes(r, qid(scene, 2)), 'arrived while hidden')
+    r.show(false)
+    r.show(true)
+    assert.equal(rings(r, second) || rings(r, qid(scene, 2)), false)
+  })
+
+  test('her own change takes the ring off', async () => {
+    const { scene, r } = await visit()
+    const first = qid(scene)
+    r.fake.emit(scene.resolve(first, 'a nova'))
+    await tick()
+    assert.equal((r.pane.element as unknown as FNode).querySelectorAll('.is-it').filter((e) => e.dataset.id === first && e.classList.contains('news')).length, 0)
+    assert.ok(rings(r, qid(scene, 1)))
   })
 
   test('attachments: a file put by someone else is news, counted in the folded head, keyed apart from the items; seen when the section opens', async () => {
@@ -697,7 +768,22 @@ describe('unfolding is seeing', () => {
     head().fire('click')
     const row = el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
     assert.equal(news.of(ISSUE_ID)!.items['file:a.md'], '2026-12-12T10:00:00.000Z', 'opened: seen')
-    assert.equal(row.classList.contains('news'), false)
+    assert.ok(row.classList.contains('news') && row.querySelector('.is-ring') !== null, 'the ring stays on show')
+    // Put again by someone else: it flashes again, once.
+    const again = (): Promise<void> => {
+      const at = '2026-12-12T11:00:00.000Z'
+      scene.attachments = [{ name: 'a.md', size: 2, at, by: 'a1', byName: 'ana' }, scene.attachments![1]!]
+      const summary = scene.document().summary
+      r.fake.emit({ id: ISSUE_ID, rev: scene.items.rev, summary: { ...summary, updated: at, updatedBy: 'a1' }, attachments: true })
+      return tick()
+    }
+    const fileRow = (): FNode => el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
+    assert.equal(fileRow().classList.contains('flash'), false)
+    await again()
+    assert.ok(fileRow().classList.contains('news') && fileRow().classList.contains('flash'))
+    r.show(false)
+    r.show(true)
+    assert.equal(fileRow().classList.contains('news'), false)
   })
 })
 
