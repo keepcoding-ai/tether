@@ -87,10 +87,10 @@ test('item 3: the agents with no desk go last, under "Sem mesa", marked "sem mes
   ]
   const page = agentsPage(agents, { query: '', tags: [] })
   assert.deepEqual(page.items.map(a => a.id), ['c', 'n', 'o'])
-  const items = page.items.map(a => agentBoxItem(a, a.id === 'c'))
+  const items = page.items.map(a => agentBoxItem(a))
   assert.deepEqual(items.map(i => i.group), [undefined, 'Sem mesa', 'Sem mesa'])
   assert.match(items[1]!.detail!, /sem mesa/)
-  assert.equal(items[0]!.detail, 'no canal')
+  assert.equal(items[0]!.detail, undefined)
 
   // The daemon's pages of members: the ids the app lists last go after the others, and the cursor walks across the two parts.
   const args = membersArgs('c1', { query: '', tags: [] }, 2, ['n', 'o'])

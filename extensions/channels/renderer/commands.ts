@@ -9,7 +9,7 @@ import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog,
 import { MEMBER_IN_PLACE, memberSurface } from './member-menu.ts'
 import type { MemberMenuSource } from './local-panes.ts'
 import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
-import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
+import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, outsideAgents, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
@@ -244,7 +244,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
-    // Every agent, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
+    // The agents outside the channel, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
     // channel took out marked: read once per opening (the removed ids are one `members` request, asked at the first page).
     let everyone: BoxAgent[] | undefined
     const deskList = ui.desks.list()
@@ -266,8 +266,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           }
         })
       }
-      const r = agentsPage(everyone, q, undefined, order)
-      return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf, order)), ...(r.next !== undefined ? { next: r.next } : {}) }
+      const r = agentsPage(outsideAgents(everyone, inside), q, undefined, order)
+      return { items: r.items.map(a => agentBoxItem(a, emblemOf, order)), ...(r.next !== undefined ? { next: r.next } : {}) }
     }
     // The box of the members (the count's, "Juntar agente…"): each member's row has the bar and the menu of the channel's view.
     const menu = o.pack ? deps.memberMenu?.(channel.id) : undefined
@@ -290,7 +290,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const ch = await channelFor(arg, 'open', PICK.members, 'Membros do canal', activeChannel())
     if (!ch) return
     await dir.refresh().catch(() => {})
-    const text = PICK.agentMembers(ch.name)
+    // The box's empty words show only with no chip on, that is, on the list of the agents outside.
+    const text = { ...PICK.agentMembers(ch.name), empty: PICK.agentJoin(ch.name, ui.agents.list().length === 0).empty }
     const chosen = await membersBox(ch, { ...text, confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: true } })
     if (chosen && chosen.length > 0) await joinAll(ch, chosen)
   }

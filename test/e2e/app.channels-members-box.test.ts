@@ -4,8 +4,8 @@
 //   1. a narrow pane starts with its members' box closed and no strip; the palette's "Membros do canal…" opens "Membros de #obra" over
 //      the conversation, the pack "membros · 2" on, the members marked; the conversation does not move;
 //   2. the text and a state chip narrow the pages;
-//   3. the pack off lists every agent: marking the one outside calls only it; unmarking a member takes nobody out;
-//   4. "Chamar agente…" opens the same box with the pack off;
+//   3. the pack off lists only the agents outside the channel: marking one and confirming calls it;
+//   4. "Chamar agente…" opens the same box with the pack off; with everyone in, it says so;
 //   5. "Ensurdecer agente…" marks several members and acts on all, with the notice that offers "Desfazer".
 // Run alone: node --test test/e2e/app.channels-members-box.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -176,19 +176,17 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 2)
     await chip('state:live').click()
 
-    // ---- 3. the pack off lists every agent: marking the one outside and confirming calls only it ----
+    // ---- 3. the pack off lists only the agents outside: marking one and confirming calls it ----
     console.log('step 3')
     await chip('pack:members').click()
-    await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 3)
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 1)
+    assert.deepEqual(await labels(), [ch.nameOf(c)], 'the members are not offered')
     const outside = rows.filter({ hasText: ch.nameOf(c) })
     await outside.click()
     assert.equal(await picker.locator('.pk-confirm').innerText(), 'Chamar 1')
-    // Unmarking a member removes nobody.
-    await rows.filter({ hasText: ch.nameOf(a) }).click()
-    assert.equal(await picker.locator('.pk-confirm').innerText(), 'Chamar 1')
     await picker.locator('.pk-confirm').click()
     await waitUntil(() => ch.store.get(id)!.members[c] !== undefined, 15_000, 'vigia joined')
-    assert.ok(ch.store.get(id)!.members[a] !== undefined, 'unmarking a member did not take it out')
+    assert.ok(ch.store.get(id)!.members[a] !== undefined, 'calling did not take a member out')
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"] .ch-sub`)?.textContent?.startsWith('3 membros ·') === true, id)
 
     // ---- 4. "Chamar agente…" opens the same box with the pack off ----
@@ -198,6 +196,9 @@ test('channel pane: the members in the rich box over the conversation, in pages;
     assert.equal(await picker.locator('.pk-title').innerText(), 'Chamar para #obra')
     assert.equal(await chip('pack:members').getAttribute('aria-pressed'), 'false')
     assert.equal(await chip('pack:members').innerText(), 'membros · 3')
+    await picker.locator('.pk-empty:not([hidden])').waitFor()
+    assert.equal(await picker.locator('.pk-empty').innerText(), 'Nenhum agente fora do canal.')
+    assert.equal(await rows.count(), 0, 'everyone is in already')
     await page.keyboard.press('Escape')
 
     // ---- 5. Ensurdecer on several at once, from the palette's command, with "Desfazer" ----
