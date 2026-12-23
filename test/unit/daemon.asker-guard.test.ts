@@ -12,6 +12,7 @@ import { EXT_ID, manifest } from '../../extensions/for-agents/manifest.ts'
 import type { ExtensionEntry } from '../../extensions/types.ts'
 import '../../src/agents/load.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
+import type { SlotMeta } from '../../src/core/event.ts'
 import { slotMetaPath } from '../../src/core/paths.ts'
 import { ASKER_RULES, askerClassOf, askerRefusal, type AskerIdentity } from '../../src/daemon/asker-guard.ts'
 import type { Asker as AnyAsker, PaneAsker as Asker } from '../../src/daemon/asker.ts'
@@ -73,23 +74,53 @@ class Rig {
 
   private envBefore: Record<string, string | undefined> = {}
 
+  /** A shell that runs a real command interpreter, and a line for it that runs the CLI. */
+  async liveShell(): Promise<string> {
+    const id = (await this.rec.client.request({ t: 'create', kind: 'shell', cwd: this.home, args: process.platform === 'win32' ? [process.env.ComSpec!] : ['/bin/sh'], start: true })).slot!.slotId
+    await waitFor(async () => (await this.state(id))!.status === 'running', 15_000, 'the shell runs')
+    await sleep(1_000)
+    return id
+  }
+
+  /** The pane's screen as one line of plain text. */
+  async screen(slotId: string): Promise<string> {
+    return (await this.rec.client.request({ t: 'read-screen', slotId })).screen!.data.replace(/\x1b\[\d*C/g, ' ').replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ')
+  }
+
+  meta(slotId: string): SlotMeta { return JSON.parse(readFileSync(slotMetaPath(this.home, slotId), 'utf8')) as SlotMeta }
+
+  /** This tetherd goes down and another comes up on the same home and pipe; the panes' host stays. */
+  async reboot(): Promise<void> {
+    for (const c of this.clients.splice(0)) c.close()
+    this.rec.close()
+    await this.daemon.close()
+    await this.door.mcp.close()
+    await this.boot()
+  }
+
   async up(): Promise<void> {
     // Panes and processes inherit this process' environment: with these they reach the test's tetherd, never another one.
     const mine = { TETHER_HOME: this.home, TETHER_PIPE: uniquePipe(this.home) }
     for (const k of ['TETHER_SLOT_ID', 'TETHER_SLOT_KEY', ...Object.keys(mine)]) { this.envBefore[k] = process.env[k]; delete process.env[k] }
     Object.assign(process.env, mine)
     writeFileSync(join(this.home, 'echo.cjs'), ECHO)
+    this.hostPipe = uniquePipe(this.home)
+    this.procHost = new ProcHost({ home: this.home, pipe: this.hostPipe, store: hostStore })
+    await this.procHost.listen()
+    await this.boot()
+  }
+
+  private hostPipe = ''
+
+  private async boot(): Promise<void> {
     const log = (m: string): void => { this.logs.push(m) }
     const entry: ExtensionEntry<TetherDaemon> = { manifest, activate: (api) => { const w = wire(api); this.fa = w.forAgents; return w.disposables } }
     this.door = new DoorHost({ log })
     const host = new DaemonExtensionHost({ home: this.home, log, door: this.door, extensions: [entry], profileStore: { profiles: () => [] } })
     host.activate()
-    const hostPipe = uniquePipe(this.home)
-    this.procHost = new ProcHost({ home: this.home, pipe: hostPipe, store: hostStore })
-    await this.procHost.listen()
     this.daemon = await startDaemon({
-      connectProcHost: () => HostClient.open(hostPipe),
-      home: this.home, pipe: mine.TETHER_PIPE, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
+      connectProcHost: () => HostClient.open(this.hostPipe),
+      home: this.home, pipe: process.env.TETHER_PIPE!, memoryIntervalMs: 0, readyFallbackMs: 300, minAgentAgeMs: 0,
       adapters: { soul: fakeAdapter(this.home) }, door: this.door, onSlot: host.emitSlot, log,
     })
     host.emitStarted()
@@ -432,7 +463,7 @@ describe('the pipe, guarded', () => {
     await rig.appSet('pane', both, 'owner', { owner: B, since: new Date().toISOString(), givenBy: 'user' })
     const c = await rig.as(rig.identity(both))
     for (const pane of [A, B, both]) assert.equal(await answer(c, { t: 'rename-slot', slotId: pane, name: 'x' }), denied)
-    assert.match(await c.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message), /comandado por outro/)
+    assert.match(await c.request({ t: 'stop', slotId: B }).then(() => '', (e: Error) => e.message), /mais de um agente/)
   })
 
   test('`tether proc start` of an agent running `tether stop B` and `daemon stop --force`: B and tetherd stand, whatever the recipe says', async () => {
@@ -570,6 +601,89 @@ describe('the pipe, guarded', () => {
     const env = { ...cleanEnv(), TETHER_SLOT_ID: me.slotId, TETHER_SLOT_KEY: me.key! }
     await assert.rejects(restartDaemon({ home: rig.home, pipe: rig.daemon.pipe, env, stopTimeoutMs: 2_000 }), (e: unknown) => e instanceof DaemonError && e.code === denied)
     assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+  })
+})
+
+describe('a shell remembers the agent that used it', () => {
+  const rig = new Rig()
+  before(() => rig.up())
+  after(() => rig.down())
+
+  const line = (...args: string[]): string => [process.execPath, BIN, ...args].map((x) => `"${x}"`).join(' ')
+  const later = process.platform === 'win32' ? 'ping -n 8 localhost >nul' : 'sleep 7'
+  const desks: { id: string; name: string; kind: 'queue'; panes: { id: string; type: string }[] }[] = []
+  /** A desk of `owner` with it and these panes. */
+  async function desk(id: string, owner: string, ...panes: string[]): Promise<void> {
+    desks.push({ id, name: id, kind: 'queue', panes: [owner, ...panes].map((p) => ({ id: p, type: 'terminal' })) })
+    await rig.rec.client.request({ t: 'desk-map', map: { desks, drawer: [] } })
+    await rig.appSet('desk', id, 'owner', { owner, since: new Date().toISOString(), givenBy: 'user' })
+  }
+  const acts = async (slotId: string): Promise<string | undefined> => (await rig.as(rig.identity(slotId))).hello.acts
+  const used = (slotId: string): string[] | undefined => rig.meta(slotId).usedByAgents
+
+  test('A leaves a command there and gives the shell to B: it does not act as B', async () => {
+    const [A, B, S] = [await rig.agent('Ag'), await rig.agent('Bg'), await rig.liveShell()]
+    await desk('dg', A, S)
+    const me = rig.identity(A)
+    ;(await rig.as(me)).input(S, `${later} & ${line('stop', B)}\r`)
+    const give = await rig.cli(me, 'agents', 'give', S, B)
+    assert.equal(give.code, 0, give.out + give.err)
+    assert.equal(rig.fa.store.effectiveOf(S).commander, B)
+    await waitFor(async () => /mais de um agente/.test(await rig.screen(S)), 40_000, 'the refusal')
+    assert.equal((await rig.state(B))!.status, 'running')
+    assert.deepEqual(used(S), [A])
+  })
+
+  test('A removes itself from the shell it commands and goes on: it does not act as the person', async () => {
+    const [A, B, S] = [await rig.agent('Af'), await rig.agent('Bf'), await rig.liveShell()]
+    await desk('df', A, S)
+    ;(await rig.as(rig.identity(A))).input(S, `${line('rm', A, '--yes')} & ${line('stop', B)} & ${line('daemon', 'stop', '--force')}\r`)
+    await waitFor(async () => (await rig.screen(S)).split('agente que não existe mais').length > 2, 60_000, 'both refusals')
+    assert.equal(await rig.state(A), undefined)
+    assert.equal((await rig.state(B))!.status, 'running')
+    assert.equal((await pingDaemon(rig.daemon.pipe, rig.home))?.pid, process.pid)
+  })
+
+  test('typed through the door, no commander left, tetherd restarted: still that agent; the person\'s key makes it hers, an answer of her terminal does not', async () => {
+    const [A, S] = [await rig.agent('Ad'), await rig.liveShell()]
+    await desk('dd', A, S)
+    const typed = await rig.cli(rig.identity(A), 'agents', 'type', S, 'echo oi')
+    assert.equal(typed.code, 0, typed.out + typed.err)
+    assert.deepEqual(used(S), [A])
+    await rig.appSet('desk', 'dd', 'owner')
+    assert.equal(rig.fa.store.effectiveOf(S).commander, undefined)
+    assert.equal(await acts(S), 'agent')
+    await rig.reboot()
+    assert.equal(await acts(S), 'agent', 'read from the disk')
+    rig.rec.client.input(S, '\x1b[?1;2c')
+    await rig.rec.client.request({ t: 'list' })
+    assert.equal(await acts(S), 'agent')
+    rig.rec.client.input(S, 'x')
+    await rig.rec.client.request({ t: 'list' })
+    assert.equal(await acts(S), 'person')
+    await waitUntil(() => used(S) === undefined, 10_000, 'cleared on disk')
+  })
+
+  test('started or restarted by an agent it is that agent\'s; started or restarted by the person, hers', async () => {
+    const [A, S] = [await rig.agent('As'), await rig.liveShell()]
+    await desk('ds', A, S)
+    const a = await rig.as(rig.identity(A))
+    await a.request({ t: 'set-profile', slotId: S, profileId: null, restart: true })
+    assert.deepEqual(used(S), [A])
+    await rig.appSet('desk', 'ds', 'owner')
+    assert.equal(await acts(S), 'agent')
+    await rig.rec.client.request({ t: 'start', slotId: S }).catch(() => {})
+    assert.equal(await acts(S), 'agent', 'a start of a live shell starts nothing')
+    await rig.rec.client.request({ t: 'set-profile', slotId: S, profileId: null, restart: true })
+    assert.equal(await acts(S), 'person')
+    await rig.appSet('desk', 'ds', 'owner', { owner: A, since: new Date().toISOString(), givenBy: 'user' })
+    await a.request({ t: 'stop', slotId: S })
+    await a.request({ t: 'start', slotId: S })
+    await rig.appSet('desk', 'ds', 'owner')
+    assert.equal(await acts(S), 'agent')
+    await rig.rec.client.request({ t: 'stop', slotId: S })
+    await rig.rec.client.request({ t: 'start', slotId: S })
+    assert.equal(await acts(S), 'person')
   })
 })
 

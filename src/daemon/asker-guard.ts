@@ -3,8 +3,8 @@
 // none. A connection with no asker (the app, the portal, the person's terminal outside the tether) never gets here.
 //
 // Accepted limit: this separates the agents from each other. It is no fence against a hostile process of the same OS user,
-// which can clear its environment and connect as the person's terminal does. A shell the person created is hers again once she
-// takes the hand (or the agent is paused), with whatever the agent left running in it. A program left behind by a pane already
+// which can clear its environment and connect as the person's terminal does. A shell of the person is hers again once she
+// types in it or starts it again, with whatever an agent left running there. A program left behind by a pane already
 // forgotten names a slot unknown here when it connects, as a pane of another tether does, and counts as the person's client.
 // An agent run in the person's own terminal by `open --here` was given no key: its slot is unproven, and it only reads.
 import type { ClientMessage } from './protocol.ts'
@@ -55,7 +55,7 @@ export function askerClassOf(msg: Record<string, unknown>): AskerClass | undefin
 
 /**
  * Who the connection is right now: asked again at every message, since a key can be revoked and a pane given in between.
- * `shell`: the shell pane the agent acts through (it created the shell, or commands it with the hand). `why`: what an unproven one lacks, for its message.
+ * `shell`: the shell pane the agent acts through (it created the shell, used it, or commands it with the hand). `why`: what an unproven one lacks, for its message.
  */
 export type AskerIdentity = { who: 'person' } | { who: 'agent'; slotId: string; shell?: string } | { who: 'unproven'; why?: UnprovenWhy }
 export type UnprovenWhy = 'shell-ended' | 'agent-gone' | 'two-agents' | 'agent-process'
@@ -86,8 +86,8 @@ const MESSAGES: Record<AskerRefusal, string> = {
   'unknown-type': 'este tetherd não conhece este pedido: nada foi feito. Se o tether foi atualizado, peça à pessoa que reinicie o tetherd',
   'unproven': 'este painel não provou quem é (a chave dele falta ou não confere): nada foi feito. Peça à pessoa que reinicie esta guia e tente de novo',
   'shell-ended': 'a sessão deste terminal acabou: nada foi feito. Abra um terminal novo e repita o comando',
-  'agent-gone': 'este terminal foi aberto por um agente que não existe mais: nada foi feito. Se você é a pessoa, use um terminal aberto por você',
-  'two-agents': 'este terminal foi aberto por um agente e é comandado por outro: não age por nenhum dos dois, e nada foi feito. Cada um use a própria guia; a pessoa, um terminal aberto por ela',
+  'agent-gone': 'este terminal foi aberto ou usado por um agente que não existe mais: nada foi feito. Se você é a pessoa, use um terminal aberto por você',
+  'two-agents': 'este terminal passou por mais de um agente: não age por nenhum deles, e nada foi feito. Cada um use a própria guia; a pessoa, um terminal aberto por ela',
   'agent-process': 'este comando vem de um processo de fundo que um agente registrou, iniciou ou reiniciou: ele não age por ninguém, e nada foi feito. O agente faz isto da própria guia; a pessoa, de um terminal dela',
   'person-only': 'só a pessoa faz isto, porque mexe com o que é de todos: nada foi feito. Peça a ela',
   'not-commanded': 'esta guia não é a sua nem uma que você comanda: nada foi feito. Peça à pessoa que dê a guia a você, ou fale com o agente dela',
