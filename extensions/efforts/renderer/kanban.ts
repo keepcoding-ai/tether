@@ -5,23 +5,23 @@
 import { STATUS_LABEL, STATUSES, type Status, type Summary } from '../rules.ts'
 import type { Tier } from '../../regency/renderer/layout-rules.ts'
 import { activeTab, kanbanUsesTabs } from './board-rules.ts'
+import { createDoneBox, type DoneActs, type DoneBox } from './done-box.ts'
 import { card, drawSig, fitLabelRows, howOf, type DrawCtx } from './card.ts'
 import { el, reconcile } from './dom.ts'
-import { glyph } from './glyphs.ts'
 import type { OpenHow } from './host.ts'
 import { neighbourCard } from './effort-rules.ts'
 import { columnCount, type Column } from './workbench-rules.ts'
 
 export interface KanbanView {
   element: HTMLElement
-  update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean, view?: { tier: Tier; tab?: Status }): void
+  update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, view?: { tier: Tier; tab?: Status }, now?: Date): void
   refit(): void
 }
 
 interface Tab { btn: HTMLButtonElement; count: HTMLElement }
-interface Col { root: HTMLElement; count: HTMLElement; body: HTMLElement; none: HTMLElement; more: HTMLButtonElement }
+interface Col { root: HTMLElement; count: HTMLElement; body: HTMLElement; none: HTMLElement; done?: DoneBox }
 
-export function createKanban(open: (id: string, how: OpenHow) => void, toggleAllDone: () => void, pickTab: (status: Status) => void = () => { /* no memory */ }): KanbanView {
+export function createKanban(open: (id: string, how: OpenHow) => void, doneActs: DoneActs, pickTab: (status: Status) => void = () => { /* no memory */ }): KanbanView {
   const element = el('div', 'ef-board')
   const strip = el('div', 'ef-col-tabs')
   strip.setAttribute('role', 'tablist')
@@ -49,13 +49,11 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
     const body = el('div', 'ef-col-body')
     const none = el('p', 'ef-colnone')
     none.hidden = true
-    const more = el('button', 'ef-more')
-    more.type = 'button'
-    more.hidden = true
-    more.addEventListener('click', () => { toggleAllDone() })
-    root.append(h, body, none, more)
+    const done = status === 'done' ? createDoneBox(doneActs) : undefined
+    root.append(h, body, none)
+    if (done) root.append(done.element)
     element.append(root)
-    cols.set(status, { root, count, body, none, more })
+    cols.set(status, { root, count, body, none, done })
   }
 
   const byId = (target: EventTarget | null): string | undefined => (target as HTMLElement | null)?.closest<HTMLElement>('.ef-card')?.dataset.effort
@@ -77,7 +75,7 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
     }
   })
 
-  function update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, allDone: boolean, view?: { tier: Tier; tab?: Status }): void {
+  function update(columns: readonly Column[], narrowed: boolean, onlyDecisions: boolean, ctx: DrawCtx, view?: { tier: Tier; tab?: Status }, now: Date = new Date()): void {
     const mobile = kanbanUsesTabs(view?.tier ?? 'desktop')
     const open = activeTab(columns, view?.tab)
     for (const c of columns) {
@@ -93,11 +91,9 @@ export function createKanban(open: (id: string, how: OpenHow) => void, toggleAll
       const built = reconcile<Summary>(v.body, c.cards, s => s.id, s => `${drawSig(s, ctx)}${s.next ?? ''}`, s => richCard(s, ctx))
       if (built.length > 0) fitLabelRows(v.body)
       const filteredOut = narrowed && c.total > 0 && c.filtered === 0
-      v.none.hidden = !(filteredOut || (mobile && c.status === open && c.cards.length === 0))
+      v.none.hidden = !(filteredOut || (mobile && c.status === open && c.cards.length === 0 && !c.done?.total))
       v.none.textContent = !filteredOut ? 'Nenhuma frente aqui' : onlyDecisions ? 'Nenhuma decisão aqui' : 'Nenhum com esse filtro'
-      const showMore = c.status === 'done' && (c.hidden > 0 || (allDone && c.filtered > 0))
-      v.more.hidden = !showMore
-      if (showMore) v.more.replaceChildren(document.createTextNode(allDone ? 'Só os de hoje' : `Ver todos (${c.hidden} mais)`), glyph('caret-down'))
+      if (c.done) v.done?.update(c.done, now)
     }
   }
   /** The card of the other tiers plus what only the wide one shows: the effort's next step, and its now when a decision took that line. */
