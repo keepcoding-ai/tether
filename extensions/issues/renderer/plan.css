@@ -104,8 +104,10 @@
 @container pane (max-width: 600px) { .is-sum > .pa-bar { display: none; } }
 @container pane (max-width: 600px) { .pa-hd .pa-bar { width: 40px; } .pa-hd .pa-st { min-width: 50px; padding-left: 6px; } .pa-pr { gap: 6px; } }
 @container pane (max-width: 440px) { .pa-hd .pa-bar { display: none; } .pa-hd .pa-st { min-width: 0; } .pa-pr .pa-n { min-width: 0; } }
+/* A narrow pane: a long state word ("deixado de lado") breaks before the title loses its 8ch (issues.css). */
+@container pane (max-width: 440px) { .pa-hd .pa-st { white-space: normal; } }
 /* A very narrow pane: the title keeps the whole width and breaks by word; the count and the state go to their own lines under it (never letter by letter). */
-@container pane (max-width: 320px) {
+@container pane (max-width: 259px) {
   .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }
   .pa-hd > .pa-pr, .pa-hd > .pa-st { grid-column: 3; justify-content: flex-start; padding-left: 0; text-align: left; }
   .pa-hd > .pa-st:empty { display: none; }

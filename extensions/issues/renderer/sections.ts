@@ -136,12 +136,12 @@ function fileButton(name: string, mac: boolean): HTMLButtonElement {
   return b
 }
 
-/** The summary's words; "N blocked" is said in its own colour. */
+/** The summary's words; "N travado(s)" is said in its own colour. */
 function summaryText(text: string): HTMLElement {
   const out = make('span', 'is-sum-t')
-  const at = text.search(/\d+ blocked/)
-  if (at < 0) { out.textContent = text; return out }
-  out.append(text.slice(0, at), make('span', 'is-bl', text.slice(at).replace(/^(\d+ blocked).*$/, '$1')), text.slice(at).replace(/^\d+ blocked/, ''))
+  const found = /\d+ travados?/.exec(text)
+  if (!found) { out.textContent = text; return out }
+  out.append(text.slice(0, found.index), make('span', 'is-bl', found[0]), text.slice(found.index + found[0].length))
   return out
 }
 

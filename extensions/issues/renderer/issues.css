@@ -130,7 +130,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sum { margin-left: auto; min-width: 0; font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-sum { display: inline-flex; align-items: center; gap: 9px; }
 .is-sum-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.is-bl { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
+.is-bl { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); }
 .is-swho { display: inline-flex; align-items: center; gap: 4px; flex: none; padding-right: 4px; font-size: 12px; color: var(--fg-dim); }
 .is-swho .aid-view { gap: 5px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 /* A folded section's news: "2 novidades". */
@@ -234,7 +234,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
    of every row and plan row that reads it, and the block sign's extra padding with it. The state mark on the left stays. The state words of the plan go first, below 260.
    display:none also drops the pins from the Tab order; no :hover/:focus rule sets their display, so nothing brings them back. */
 .pa .pa-tx { min-width: 8ch; }
-@container pane (min-width: 321px) { .pa .pa-hd { grid-template-columns: auto auto minmax(8ch, 1fr) auto auto; } }
+@container pane (min-width: 260px) { .pa .pa-hd { grid-template-columns: auto auto minmax(8ch, 1fr) auto auto; } }
 @container sec (max-width: 199px) {
   .is-sb { --is-sw: 0px; }
   .is-sb .is-ia { display: none; }

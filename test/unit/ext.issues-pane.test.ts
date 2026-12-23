@@ -748,3 +748,18 @@ describe('the room of the signs and the state word (issues.css)', () => {
     }
   })
 })
+
+describe('the plan on a narrow tab', () => {
+  test('the summary colours only "N travado(s)"', async () => {
+    const r = await setup(new Scene('M\n  ! a\nN\n  b'), { opened: [] })
+    const sum = (r.pane.element as unknown as FNode).querySelector('.is-bl')!
+    assert.equal(sum.textContent, '1 travado')
+    assert.equal(sum.parent!.textContent, '0 de 2 marcos feitos, 1 travado')
+  })
+
+  test('the CSS: the count and the state stay at the right of the title; only under 260px do they go below', () => {
+    const css = readFileSync(new URL('../../extensions/issues/renderer/plan.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(css, /@container pane \(max-width: 259px\) \{\n  \.pa-hd \{ grid-template-columns: auto auto minmax\(0, 1fr\); \}/)
+    assert.doesNotMatch(css, /max-width: 320px/)
+  })
+})
