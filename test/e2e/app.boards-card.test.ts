@@ -64,7 +64,7 @@ const SEEDS: Seed[] = [
 function seed(home: string, s: Seed): void {
   const sc = new Scene(s.outline, { owner: s.owner })
   for (const question of s.asks ?? []) sc.ask(question)
-  if (s.delivery) { sc.deliverables({ text: s.delivery, how: 'Olhe a bandeja' }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
+  if (s.delivery) { sc.deliverables({ text: s.delivery, passlist: ['O ícone aparece na bandeja'] }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   const updated = new Date(Date.now() - (s.days ? s.days * 86_400_000 : (s.number - 40) * 60_000)).toISOString()
   const issue = { ...sc.issue, id: id(s.number), number: s.number, title: s.title, tags: s.tags, updated }
   const dir = join(home, 'issues', issue.id)

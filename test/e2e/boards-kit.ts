@@ -124,19 +124,19 @@ export type StageName = 'planning' | 'doing' | 'presenting' | 'closed'
  * An issue written into the home BEFORE the app starts, in the stage asked, by the issues' own rules (the same fixture the issue
  * screen's tests use: a plan is the agent's, so the person's requests cannot make one). `n` makes the id and the number.
  */
-export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string; asks?: { question: string; suggestion?: string; options?: string[] }[]; deliveries?: { text: string; how: string }[] } = {}): Seed {
+export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string; asks?: { question: string; suggestion?: string; options?: string[] }[]; deliveries?: { text: string; passlist: string[] }[] } = {}): Seed {
   const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
   if (stage === 'presenting') { // all done and every deliverable approved: ready, nothing pending, and nothing waits for the person
     sc.item({ ids: [step], state: 'done' })
-    sc.deliverables({ text: 'Entrega pronta', how: 'Já conferida' })
+    sc.deliverables({ text: 'Entrega pronta', passlist: ['Já conferida'] })
     const d = sc.items.deliverables.at(-1)!.id
     sc.deliver(d)
     sc.approve(d)
   }
   for (const a of extra.asks ?? []) sc.act((d, st) => askQuestion(d, a, st))
-  for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
+  for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, passlist: x.passlist }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()
   const id = `i_${String(n).padStart(7, '0')}`
   // A closed one was closed at its last change, not at the fixture's fixed clock: past 7 days it would leave the rows for the archive (#54).

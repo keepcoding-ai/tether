@@ -32,14 +32,14 @@ const id = (n: number): string => `i_${String(n).padStart(7, '0')}`
 const N = 12
 type Owned = { id: string; name: string } | null
 // number, title, stage, tags, owner, days since the last change, what waits for the person
-const ISSUES: [string, StageName, string[], Owned, number, { asks?: { question: string; suggestion?: string }[]; deliveries?: { text: string; how: string }[] }][] = [
+const ISSUES: [string, StageName, string[], Owned, number, { asks?: { question: string; suggestion?: string }[]; deliveries?: { text: string; passlist: string[] }[] }][] = [
   ['Escolher a cor da sala', 'planning', ['casa'], GOD, 1, { asks: [{ question: 'Qual cor para a sala?', suggestion: 'verde' }] }],
-  ['Tela de entrada', 'planning', ['loja'], GOD, 2, { deliveries: [{ text: 'a tela de entrada', how: 'abra a loja' }] }],
+  ['Tela de entrada', 'planning', ['loja'], GOD, 2, { deliveries: [{ text: 'a tela de entrada', passlist: ['abra a loja'] }] }],
   ['Revisar o contrato', 'planning', ['casa'], KNOT, 3, { asks: [{ question: 'Qual o prazo?' }] }],
-  ['Trocar a lâmpada', 'planning', [], KNOT, 4, { deliveries: [{ text: 'a lâmpada nova', how: 'ligue o interruptor' }] }],
+  ['Trocar a lâmpada', 'planning', [], KNOT, 4, { deliveries: [{ text: 'a lâmpada nova', passlist: ['ligue o interruptor'] }] }],
   ['Pintar a cerca', 'planning', ['obra'], GOD, 20, {}],
   ['Lixar a mesa', 'doing', ['obra'], GOD, 2, { asks: [{ question: 'Qual lixa?' }] }],
-  ['Fechar a conta', 'doing', ['loja'], KNOT, 3, { deliveries: [{ text: 'a conta fechada', how: 'confira o extrato' }] }],
+  ['Fechar a conta', 'doing', ['loja'], KNOT, 3, { deliveries: [{ text: 'a conta fechada', passlist: ['confira o extrato'] }] }],
   ['Som do terminal', 'doing', [], null, 1, {}],
   ['Menu lento', 'doing', ['obra'], null, 2, {}],
   ['Conta antiga', 'planning', ['casa'], GOD, 25, {}],
