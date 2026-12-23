@@ -101,7 +101,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Par
   const host: IssueHost = {
     client,
     linkify: (t) => doc.createTextNode(t) as never,
-    copyLink: (issue, item) => { copied.push({ issue, item }) },
+    copyLink: async (issue, item) => { copied.push({ issue, item }); return true },
     menu: (x, y, rows, _opener, surface) => { menus.push({ x, y, rows: [...rows], ...(surface ? { surface } : {}) }) },
     bar: (o) => {
       const element = new FNode('button')

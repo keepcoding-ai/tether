@@ -18,7 +18,8 @@ import { isTopicId, USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
 import { grouped, inBlocks } from './menu-groups.ts'
-import { itemFacts } from './quote-rules.ts'
+import { cardView, itemFacts, type CardView } from './quote-rules.ts'
+import { toldWords } from './agent-ask.ts'
 import { itemName, orphanText } from './block-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
@@ -69,6 +70,8 @@ export interface ActsHost {
   agents(): readonly { id: string; name: string; kind: string; /** False: it is not running. */ alive?: boolean }[]
   /** Brings an agent's tab (or its quick view) to the front. */
   showAgent?(id: string): void
+  /** Places the box to write to this agent at the foot of its tab, with the card of what is cited. False: it cannot be there. */
+  askAgent?(agent: { id: string; name: string }, item: string | undefined, card: CardView): boolean
   copyLink(item: string | undefined): void
   /** A passing notice (a toast). */
   say(text: string): void
@@ -895,12 +898,14 @@ export class Acts implements RowActs {
   }
 
   /**
-   * What the person says to one agent about the issue or the item: the app's box that asks a typed text, saying to whom and about what.
-   * It goes signed by her, with the address; the agent's tab comes to the front once it went, never under what she is typing.
+   * What the person says to one agent about the issue or the item: a box at the foot of the agent's tab (agent-ask.ts); where there
+   * is none, the app's box that asks a typed text, saying to whom and about what. It goes signed by her, with the address; the agent's tab comes to the front once it went, never under what she is typing.
    */
   private async tellAgent(agent: { id: string; name: string }, item: string | undefined): Promise<void> {
     const quote = this.quoted(item)
     if (!quote) return
+    const card = cardView(this.host.doc()!, item)
+    if (card && this.host.askAgent?.(agent, item, card)) return
     const about = quote.text.length > HEADING_MAX ? `${quote.text.slice(0, HEADING_MAX - 1)}…` : quote.text
     const text = await this.host.pick<string>({
       title: `Para ${agent.name}, citando ${quoted(about)}`, placeholder: TALK_TEXT.ask, emptyText: 'Escreva e aperte Enter.',
@@ -911,7 +916,7 @@ export class Acts implements RowActs {
     const told = await this.issueAct('discuss', () => this.host.client.discuss(this.host.issue, agent.id, item, text))
     if (!told) return
     this.host.showAgent?.(agent.id)
-    this.host.say(told.unsent ? `Ficou escrito na caixa de ${told.name}, sem enviar: aperte Enter lá` : told.state === 'queued' ? `${told.name} recebe assim que puder ouvir` : `${told.name} recebeu`)
+    this.host.say(toldWords(told))
   }
 
   /** The caret's menu, at its sign. */

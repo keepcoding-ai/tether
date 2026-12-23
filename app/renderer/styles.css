@@ -881,6 +881,8 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 /* An extension's face in place of the terminal (TetherUi.panes.setFace): the terminal stays laid out under it, hidden. */
 .panel-body.faced > .panel-term { visibility: hidden; }
 .panel-face { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; min-height: 0; background: var(--frame-bg); }
+/* An extension's foot under the terminal (TetherUi.panes.setFoot): the terminal gives it the room and refits, never past half. */
+.panel-foot { flex: none; max-height: 50%; overflow: auto; }
 /* xterm.css paints the viewport black; the leftover below the last row must be the terminal's own background. */
 .panel-term .xterm .xterm-viewport { background-color: var(--frame-bg) !important; }
 
@@ -1664,11 +1666,11 @@ dialog.term-theme footer .spacer { flex: 1; }
 :is(.desk-set > .desk-layer:is(.inactive, .under), .pad:not(.shown), .peek-body > .peek-under) *::after {
   animation-play-state: paused !important;
 }
-/* Attention on a tab: the agent finished its turn (green ring) or waits for the user (amber, pulsing once). */
+/* Attention on a tab: the agent finished its turn (green ring) or waits for the user (the app's "com você" orange). */
 .sb-badge { position: absolute; top: 5px; right: 5px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; pointer-events: none; }
 .sb-badge.plain { background: var(--accent); color: #fff; }
-.sb-badge.waiting { background: var(--warn); color: #1a1a1a; }
-.sb-badge.pip { min-width: 0; width: 9px; height: 9px; padding: 0; top: 8px; right: 8px; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 30%, transparent); }
+.sb-badge.waiting { background: var(--x-alert); color: var(--x-alert-foreground); }
+.sb-badge.pip { min-width: 0; width: 9px; height: 9px; padding: 0; top: 8px; right: 8px; border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--x-alert) 30%, transparent); }
 .sb-badge.pip.plain { box-shadow: none; }
 .cnt.sys-badge { margin-left: 6px; box-shadow: none; }
 .cnt.sys-badge.plain { background: var(--accent); color: #fff; }

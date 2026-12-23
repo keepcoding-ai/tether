@@ -20,7 +20,8 @@ import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow, PaneFace, PaneFaceView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PaneFace, PaneFaceView, PaneFootView } from './ext-api.ts'
+import type { PlacedFoot } from './pane-feet.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
@@ -240,6 +241,12 @@ export interface PanelHost {
   onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
   /** An extension's face by its id (`TetherUi.panes.registerFace`); the pane's params say which one it shows (`face`). */
   faceOf?(faceId: string): PaneFace | undefined
+  /** The extension's foot placed on the pane (`TetherUi.panes.setFoot`). */
+  footOf?(slotId: string): PlacedFoot | undefined
+  /** The pane is the active one of the place in use (each desk, the drawer and a pad's frames have an active pane of their own). */
+  isCurrentPane?(slotId: string): boolean
+  /** The pane's panel was disposed (closed, or moved: then another one is born in the same go). */
+  onGone?(slotId: string): void
   onAction(slotId: string, action: PanelAction): void
   /** Keys the terminal must not swallow (app shortcuts); return true when handled here. */
   onKey(ev: KeyboardEvent, panel: TerminalPanel): boolean
@@ -525,6 +532,8 @@ export class TerminalPanel implements IContentRenderer {
         this.host.onUse?.(this.slotId, type === 'wheel' ? 'scroll' : 'pointer')
       }, { passive: true, capture: true })
     }
+    // Of the terminal and the foot, the last to have the keyboard gets it when the pane is active again.
+    for (const type of ['pointerdown', 'focusin'] as const) body.addEventListener(type, () => { if (this.foot && !this.loan) this.foot.placed.keyboard = false })
     // The header sits in a grid wrapper whose row animates between 0fr and 1fr (styles.css); `inert` while
     // collapsed keeps its pill out of the tab order.
     const details = document.createElement('div')
@@ -628,6 +637,7 @@ export class TerminalPanel implements IContentRenderer {
     // so the current state is applied too (deferred: the element is not laid out yet).
     this.api = params.api
     followActive(params.api, () => this.followFocus())
+    this.syncFoot()
     void this.boot()
   }
 
@@ -763,7 +773,7 @@ export class TerminalPanel implements IContentRenderer {
       if (this.face !== face) return
       if (visible && !face.view) {
         try { face.view = provider.mount(host, this.slotId) } catch (e) { console.error('panes.setFace mount', e); return }
-        if (this.api?.isActive && !this.host.renameHoldsKeyboard()) face.view.focus()
+        if (this.api?.isActive) this.followFocus()
       } else if (!visible && face.view) this.unmountFace(face)
     })
     this.face = face
@@ -789,6 +799,58 @@ export class TerminalPanel implements IContentRenderer {
     if (this.disposed) return
     this.visibility?.refresh()
     if (this.api?.isActive) this.followFocus()
+  }
+
+  /** The extension's foot under the terminal: its host element, its own visibility report, and the view while on screen. */
+  private foot: { placed: PlacedFoot; host: HTMLElement; reporter: VisibilityReporter; view: PaneFootView | undefined } | undefined
+
+  /**
+   * Draws the foot the host has for this pane, or takes it away. It goes after the body, in the flow: the terminal gives it the
+   * room and refits, and the peek card, which borrows the body alone, leaves it in the tab. Its view lives as a face's does.
+   */
+  syncFoot(): void {
+    if (this.disposed || this.foot?.placed === this.host.footOf?.(this.slotId)) return
+    const hadKeyboard = this.dropFoot()
+    const placed = this.host.footOf?.(this.slotId)
+    if (!placed) { if (hadKeyboard) this.focus(); return }
+    const host = document.createElement('div')
+    host.className = 'panel-foot'
+    host.addEventListener('focusin', () => { placed.keyboard = true })
+    this.element.append(host)
+    const foot: NonNullable<TerminalPanel['foot']> = { placed, host, view: undefined, reporter: undefined as unknown as VisibilityReporter }
+    // The pane is what is watched: a foot not mounted yet has no height, so it would never be reported on screen.
+    foot.reporter = new VisibilityReporter(this.element, visible => {
+      if (this.foot !== foot) return
+      if (visible && !foot.view) {
+        const takes = placed.keyboard && this.api?.isActive && (this.host.isCurrentPane?.(this.slotId) ?? true)
+        try { foot.view = placed.foot.mount(host, this.slotId) } catch (e) {
+          console.error('panes.setFoot mount', e)
+          host.replaceChildren()
+          placed.keyboard = false // the terminal gets it
+        }
+        if (takes) this.followFocus()
+      } else if (!visible && foot.view) this.unmountFoot(foot)
+    })
+    this.foot = foot
+  }
+
+  private unmountFoot(foot: NonNullable<TerminalPanel['foot']>): void {
+    const view = foot.view
+    foot.view = undefined
+    try { view?.dispose() } catch (e) { console.error('panes.setFoot dispose', e) }
+    foot.host.replaceChildren()
+  }
+
+  /** The foot leaves the pane; whether the keyboard was in it. */
+  private dropFoot(): boolean {
+    const foot = this.foot
+    if (!foot) return false
+    const hadKeyboard = foot.host.contains(document.activeElement)
+    this.foot = undefined
+    this.unmountFoot(foot)
+    foot.reporter.dispose()
+    foot.host.remove()
+    return hadKeyboard
   }
 
   /** The pane's request (pane-requests.ts) goes under the status bar, in the flow: the terminal gives it the room and refits. */
@@ -988,8 +1050,16 @@ export class TerminalPanel implements IContentRenderer {
     if (!this.ready && data.length > 0) this.markReady()
   }
 
-  /** Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). */
-  focus(): void { if (this.face?.view) this.face.view.focus(); else this.term?.focus() }
+  /**
+   * Focuses the xterm when there is one; a pane that mounts while active takes the focus then (mountTerm). The foot comes first
+   * when it had the keyboard last; not mounted yet, it takes the focus when it mounts (syncFoot), and the terminal does not.
+   */
+  focus(): void {
+    if (this.foot?.placed.keyboard && !this.loan) {
+      try { this.foot.view?.focus() } catch (e) { console.error('panes.setFoot focus', e) }
+    } else if (this.face?.view) this.face.view.focus()
+    else this.term?.focus()
+  }
 
   /** The focus that comes by itself (activation, a new xterm), unlike the one the person asks for. */
   private followFocus(): void { if (!this.host.renameHoldsKeyboard()) this.focus() }
@@ -1194,7 +1264,7 @@ export class TerminalPanel implements IContentRenderer {
     if (!loan || this.disposed) return
     this.loan = undefined
     if (loan.notice.parentNode) loan.notice.replaceWith(this.body)
-    else this.element.append(this.body)
+    else this.element.insertBefore(this.body, this.foot?.host ?? null)
     this.forceResize = true
     this.afterMove()
     this.syncMount() // kept while the last report says in view; released when the pane is reported out of view
@@ -1277,8 +1347,10 @@ export class TerminalPanel implements IContentRenderer {
   }
 
   dispose(opts: { detach?: boolean } = {}): void {
+    this.dropFoot()
     this.dropFace()
     this.disposed = true
+    if (this.slotId) this.host.onGone?.(this.slotId)
     this.head.bar.dispose()
     this.observer?.disconnect()
     this.visibility?.dispose()
