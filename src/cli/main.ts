@@ -32,6 +32,7 @@ import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
 import { actsAsPerson, creatorHere, onlyOwnSlot } from './own-slot.ts'
 import { cmdSync } from './sync.ts'
+import { cmdUpdate } from './update.ts'
 import { cmdRemote } from './remote.ts'
 import { askerOf, cmdVerb, helpWithVerbs } from './verb.ts'
 import { adapterOf, planFor, profileFor, runHere } from './here.ts'
@@ -122,6 +123,7 @@ export const USAGE = `uso: tether <comando> [opções]
                                       MUDA para a prancheta. --slot: o painel (padrão: o deste
                                       terminal, TETHER_SLOT_ID)
   usage [--json] [--fresh]            uso de LLM do plano do Claude Code (limites e renovação)
+  update status [--json]              versão atual, a disponível no canal e a última checagem
   doctor                              confere o ambiente
   trace <id> [--json|--replay]        a linha do tempo de uma chamada do tether-bridge ou do
                                       tether-browser, pelo id que o erro mostra ("(call <id>…)")
@@ -157,6 +159,7 @@ export async function main(argv: string[]): Promise<number> {
       case 'link': out(`${ownTabUrl()}
 `); return 0
       case 'focus': await openTetherUrl(focusLink(parseFocusArgs(rest))); return 0
+      case 'update': return await cmdUpdate(rest, { out, home: context().home })
       case 'usage': return await cmdUsage(rest, { out, err })
       case 'trace': return await cmdTrace(rest, { out, err, sources: contributedTraceSources })
       case 'show': return await cmdShow(rest)
