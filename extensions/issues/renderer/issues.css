@@ -233,6 +233,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-fl:hover { background: var(--bg-hover); color: var(--fg); }
 .is-fl-l { flex: none; white-space: nowrap; }
 .is-fl-pk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.is-fl-a { color: var(--fg); }
 
 /* Where a link arrived: the animation is the clock; at its end the list takes the mark away. */
 :is(.is-it, .is-at).hit { animation: is-hit 2.4s ease-out; }

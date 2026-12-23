@@ -614,11 +614,11 @@ export class Sections implements SectionsPort {
       b.dataset.fold = key
       this.lines.set(key, b)
     }
-    const sig = `${open}|${group.label}|${group.peek}`
+    const sig = `${open}|${group.label}|${group.peek}|${group.answer}`
     if (b.dataset.sig !== sig) {
       b.dataset.sig = sig
       b.setAttribute('aria-expanded', String(open))
-      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek))] : []))
+      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek), ...(group.answer ? [' ', make('span', 'is-fl-a', this.o.linkify(group.answer))] : []))] : []))
     }
     return b
   }

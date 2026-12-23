@@ -318,7 +318,7 @@ export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text:
 // ---- sections --------------------------------------------------------------------------------
 
 /** A run of rows in a section. `folded` ones show only `label` (and `peek`) until the person opens them. */
-export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string }
+export interface GroupView { kind: 'open' | 'answered' | 'waiting' | 'coming' | 'returned' | 'approved' | 'items'; ids: string[]; folded?: boolean; label?: string; peek?: string; /** What closes the peek, in the text's own colour: the answer. */ answer?: string }
 
 export interface SectionView {
   key: SectionKey
@@ -355,7 +355,7 @@ function questionGroups(questions: readonly Question[], held: ReadonlyMap<string
   if (open.length > 0) groups.push({ kind: 'open', ids: open.map((q) => q.id) })
   if (answered.length > 0) {
     const last = answered[answered.length - 1]!
-    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text} ${last.answer || 'resolvida'}` })
+    groups.push({ kind: 'answered', ids: answered.map((q) => q.id), folded: true, label: plural(answered.length, 'respondida', 'respondidas'), peek: `a última: ${last.text}`, answer: last.answer || 'resolvida' })
   }
   return groups
 }
