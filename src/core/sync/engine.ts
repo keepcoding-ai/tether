@@ -194,18 +194,27 @@ function readJson(file: string): unknown {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return undefined }
 }
 
-interface EngineState { base: Record<string, string>; needsImport: boolean }
+interface EngineState {
+  base: Record<string, string>
+  needsImport: boolean
+  /**
+   * Slots of the folder that could not be created here yet (their place has no folder, or their args are still locked), sorted.
+   * Their panes are on the desks without a slot, and the app must not take them for orphans (app/main/layout-file.ts reads this).
+   */
+  waiting: string[]
+}
 
 function readState(home: string): EngineState {
   const doc = readJson(join(home, STATE_FILE))
   const base: Record<string, string> = {}
   if (isObject(doc) && isObject(doc.base)) for (const [k, v] of Object.entries(doc.base)) if (typeof v === 'string') base[k] = v
-  return { base, needsImport: isObject(doc) && doc.needsImport === true }
+  const waiting = isObject(doc) && Array.isArray(doc.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
+  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting }
 }
 
 function writeState(home: string, s: EngineState): void {
   mkdirSync(home, { recursive: true })
-  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}) })
+  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}) })
 }
 
 /** The next sync imports the folder even when the pull brings nothing (keys arrived: what was locked may open now). */
@@ -398,7 +407,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     const base = baseOf(proj, state.base)
     for (const key of held) base[key] = HELD
-    writeState(home, { ...state, base })
+    const born = new Set(work.slots.map((m) => m.slotId))
+    writeState(home, { ...state, base, waiting: state.waiting.filter((id) => !born.has(id)) })
     return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings] }
   }
 
@@ -433,11 +443,15 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const work = await ports.read()
     // A profile or slot whose args this machine cannot open: the one it already has keeps its own args (so its next export
     // changes nothing and the folder's copy stands); one it does not have stays out until the key arrives.
+    const lockedOut: string[] = []
     for (const { collection, id } of lockedArgs) {
       const byId = entities[collection]!
       const mine = collection === 'profiles' ? work.profiles.find((p) => p.id === id) : work.slots.find((m) => m.slotId === id)
       if (mine && isObject(byId[id])) (byId[id] as Obj).args = [...mine.args]
-      else delete byId[id]
+      else {
+        delete byId[id]
+        if (collection === 'slots') lockedOut.push(id)
+      }
     }
     const places = readPlaceMap(home)
     const ids = readDeskIds(home)
@@ -478,7 +492,13 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (hr && Object.keys(hr.habits).length > 0) plan.habits = hr.habits
     if (se.changed.settings) plan.settings = se.settings
     if (se.changed.keybindings) plan.keybindings = se.keybindings
-    if (Object.keys(plan).length > 0) await ports.apply(plan)
+    const waiting = uniqSorted([...sr.pending.map((p) => p.slotId), ...lockedOut])
+    if (Object.keys(plan).length > 0) {
+      // Before the desks land: an import cut short must not leave their panes looking like orphans.
+      const before = readState(home)
+      writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]) })
+      await ports.apply(plan)
+    }
 
     // The working files as they are now, by construction: the base becomes their projection.
     const renames = new Map(sr.rename.map((r) => [r.slotId, r.name]))
@@ -503,7 +523,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
-    writeState(home, { base: newBase, needsImport: false })
+    writeState(home, { base: newBase, needsImport: false, waiting })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')
