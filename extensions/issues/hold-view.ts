@@ -1,7 +1,7 @@
 // The impediment of a blocked plan step, as it is read: what an item says of it, its words in Portuguese, and the one the summary
 // carries. The rules that write it are in hold-rules.ts. The screen may load this: no zod, from the schema types only.
 import type { PlanView } from './plan-walk.ts'
-import type { Hold, PlanItem, Question, Summary } from './schema.ts'
+import type { Hold, PlanItem, Question, ResourceCheck, Summary } from './schema.ts'
 import { issueNo, PAUSE_NAME, toCheckCount } from './words.ts'
 
 /** What a blocked step with no impediment on the record says (a file older than the impediments). */
@@ -96,6 +96,21 @@ export function waitWords(wait: Hold['wait'], names: HoldNames): string {
   if (wait.resource === 'internet') return 'a internet voltar'
   if (wait.resource !== undefined) return `${wait.free} GB livres ${wait.resource === 'disk' ? 'no disco' : 'de memória'}`
   return 'a data marcada'
+}
+
+/** GB as the person reads them, one decimal at most, never rounded up: "31,2". */
+export const gb = (n: number): string => (Math.floor(n * 10) / 10).toLocaleString('pt-BR')
+
+/** What makes the impediment be reviewed, in one line: the tether calls the owner, who does not wait in a loop. `check`: the last look at the resource it waits for. */
+export function reviewedBy(hold: Hold, names: HoldNames, check?: ResourceCheck): string {
+  const { wait, woke } = hold
+  const seen = check === undefined ? '' : ` (última checagem ${whenWords(check.at)}: ${check.resource === 'internet' ? (check.up ? 'com internet' : 'sem internet') : `${gb(check.free ?? 0)} GB livres`})`
+  const when = wait.date ? 'no prazo'
+    : wait.resource !== undefined ? `quando ${wait.resource === 'internet' ? 'a internet voltar' : `houver ${wait.free} GB livres`}, que ele mesmo checa a cada 2 minutos${seen}, ou no prazo`
+    : wait.question !== undefined ? `quando ${wait.question} for respondida, ou no prazo`
+    : `quando ${waitWords(wait, names)}, ou no prazo`
+  const called = woke === undefined ? '' : `; já chamou ${woke.n === 1 ? 'uma vez' : `${woke.n} vezes, a última`} em ${whenWords(woke.at)}, e chama de novo a cada ${everyWords(hold.every)}`
+  return `o tether chama o dono ${when}${called}`
 }
 
 /** The impediment in one sentence: the reason, what it waits for and the deadline. */

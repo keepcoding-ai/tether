@@ -6,7 +6,7 @@ import { oneLine } from '../../../app/shared/records/ids.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
-import { holdOf, holdWords, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
+import { holdOf, holdWords, reviewedBy, stepsByQuestion, stepsWords, type HoldNames } from '../hold-view.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
 import { bodyOf } from '../vision-acts.ts'
@@ -106,7 +106,7 @@ const planLine = (n: PlanNode, base: number, full: boolean): string => {
   return `${'  '.repeat(n.depth - base)}${item.id}${blk(item)} ${MARK[n.state]} ${text}${why}${item.redo ? ` (refaz ${item.redo})` : ''}`
 }
 
-/** A plan item, and under a blocked step its impediment: the reason, what it waits for and the deadline; then the way out. An old one shows its `why` on the item's own line. */
+/** A plan item, and under a blocked step its impediment: the reason, what it waits for and the deadline; the way out; what makes it be reviewed. An old one shows its `why` on the item's own line. */
 function planLines(doc: IssueDocument, n: PlanNode, base: number, full: boolean, { numberOf }: ReadExtras): string[] {
   const line = planLine(n, base, full)
   const held = n.kids === 0 && n.state === 'blocked' ? holdOf(n.item) : undefined
@@ -116,7 +116,7 @@ function planLines(doc: IssueDocument, n: PlanNode, base: number, full: boolean,
   const { hold } = held
   const names: HoldNames = { issue: (id) => numberOf?.(id), question: (id) => doc.questions.find((q) => q.id === id)?.text }
   const plan = hold.plan === undefined ? `quem resolve é ${toText(doc.summary)}, com a resposta de ${hold.wait.question}` : `o agente resolve: ${full ? hold.plan : cut(oneLine(hold.plan), TEXT_MAX)}`
-  return [line, `${pad}motivo: ${holdWords(full ? hold : { ...hold, reason: cut(hold.reason, TEXT_MAX) }, names)}`, `${pad}saída: ${plan}`]
+  return [line, `${pad}motivo: ${holdWords(full ? hold : { ...hold, reason: cut(hold.reason, TEXT_MAX) }, names)}`, `${pad}saída: ${plan}`, `${pad}revisão: ${reviewedBy(hold, names, doc.checks?.find((c) => c.resource === hold.wait.resource))}`]
 }
 
 const asLines = (lines: string[][]): string[] => lines.flat()

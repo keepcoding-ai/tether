@@ -85,7 +85,7 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}, tail?: s
 
 /** The deadline an impediment was left with, and how it changes. `suggested`: nobody said one. */
 const reviewLine = (hold: Hold, suggested: boolean): string =>
-  `Prazo para rever: ${whenWords(hold.review)}${suggested ? ` (sugerido: ${everyWords(hold.every)})` : ''}; para mudar, hold {"review":"3h"} no mesmo passo.`
+  `Prazo para rever: ${whenWords(hold.review)}${suggested ? ` (sugerido: ${everyWords(hold.every)})` : ''}; para mudar, hold {"review":"3h"} no mesmo passo. O tether chama o dono ${hold.wait.date ? 'no prazo' : 'quando a espera acabar, ou no prazo'}: não fique esperando em laço.`
 
 /** What a pause or a resume answers: how many it took, the batch they share, what was left as it was and what was refused. */
 function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
@@ -205,7 +205,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'read',
     needsProof: false,
-    description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
+    description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything). A blocked step says why, the way out and what makes the tether call the owner to review it.',
     help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
     docs: {
       issue: REF, item: `One item with all its fields. ${IDS} A topic of the vision (v1) brings the deliverables that serve it, and \`file:<name>\` an attachment with its block.`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
@@ -224,7 +224,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
       description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it. Required when the issue is not for you and already had a vision.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
-      started: 'Only false: take a started issue back to planning (refused while a step is doing). Its impediments end: each blocked step goes back to planned and the activity says what held it; open questions stay open. An issue starts by its work. On the command line: --json \'{"started":false}\'.',
+      started: 'Only false: take a started issue back to planning (refused while a step is doing); the owner is told. Its impediments end: each blocked step goes back to planned and the activity says what held it; open questions stay open. An issue starts by its work. On the command line: --json \'{"started":false}\'.',
     },
     positional: ['issue'],
     async run(ctx, by, a) {
@@ -272,7 +272,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     help: 'Muda itens: <issue> <ids...> (--state, --hold JSON, --text, --why, --how, --milestone, --topics, --done, --move JSON, --add JSON, --remove).',
     docs: {
       issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked. `blocked` takes one step and needs `hold`; leaving it takes the impediment away (the activity keeps what it was).',
-      hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away. When the step starts to wait for a question, whom the issue is for is told, if it is an agent; to ask and block in one call, use `issues_ask` with `holds`.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
+      hold: 'Plan step: its impediment, `{reason, plan?, wait, review?}`. `reason`: one line. `wait`, exactly one: `{issue: "#64"}` (it closes), `{question: "q3"}` (an open question of this issue is answered), `{resource: "memory"|"disk", free: 20}` (GB free), `{resource: "internet"}` or `{date: true}` (only the deadline). `plan`: how you will solve it; leave it out only when whom the issue is for solves it by answering the question. `review`: when to review it, `"30m"`, `"2h"`, `"1d"`, a day or a moment, 1 minute to 30 days ahead; left out, 1 day (issue, question) or 2 h (resource); required with `date`. On a step already blocked, send only what changes: `{review: "3h"}`; the deadline changes, it is never taken away. The tether wakes the owner to review it: when the awaited issue closes, the question is answered or the resource fits (it checks memory, disk and internet by itself every 2 minutes), at the deadline, and again after the same interval if nothing changed; so never wait in a loop. When the step starts to wait for a question, whom the issue is for is told, if it is an agent; to ask and block in one call, use `issues_ask` with `holds`.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
       how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', topics: TOPICS, done: 'The person\'s item: true or false.',
       move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
       add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
@@ -287,7 +287,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'ask',
     needsProof: true,
-    description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does. When a step of your plan cannot go on without the answer, name it in `holds`: the same write blocks it, waiting for this question, and whom the issue is for is told when it is an agent. Once answered, putting the step to go is the owner\'s.',
+    description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does. When a step of your plan cannot go on without the answer, name it in `holds`: the same write blocks it, waiting for this question, and whom the issue is for is told when it is an agent. Once answered, or at the deadline, the tether wakes the owner, and putting the step to go is the owner\'s.',
     help: 'Pergunta na issue: <issue> <pergunta> (--detail, --suggestion, --options A --options B; --holds p3 impede o passo até a resposta, com --reason e --review).',
     docs: {
       issue: REF, question: 'The question, one line.', detail: 'What is needed to answer it.', suggestion: 'What you would do, and why.', options: 'The choices, up to 8.',

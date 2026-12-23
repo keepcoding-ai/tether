@@ -402,6 +402,9 @@ export function markStarted(issue: Issue, before: ItemsDoc, after: ItemsDoc, at:
   return started ? { ...issue, started } : issue
 }
 
+/** What the activity says of the gesture below; `set` covers every property, so the notice to the owner knows this one by its text. */
+const BACK_TO_PLANNING = 'voltou a issue a planejar'
+
 /** The explicit gesture that takes a started issue back to planning, refused while a step is being done. Not started: nothing to take back. The impediments end with it, in the same act (`endHolds`). */
 export function takeBackToPlanning(issue: Issue, doc: ItemsDoc, stamp: Stamp): IssueResult {
   const view = derivePlan(doc.plan)
@@ -411,7 +414,7 @@ export function takeBackToPlanning(issue: Issue, doc: ItemsDoc, stamp: Stamp): I
     throw new IssueError('bad-state', `há passo fazendo: ${named}${doing.length > OPEN_LISTED ? ` e mais ${doing.length - OPEN_LISTED}` : ''}; marque como done, blocked ou planned antes de voltar a issue a planejar`)
   }
   if (startedOf(issue, doc, view) === false) return { issue, entries: [] }
-  return { issue: { ...issue, started: false, ...touched(stamp) }, entries: [entryOf(stamp, 'set', 'voltou a issue a planejar')] }
+  return { issue: { ...issue, started: false, ...touched(stamp) }, entries: [entryOf(stamp, 'set', BACK_TO_PLANNING)] }
 }
 
 /** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
@@ -529,6 +532,9 @@ const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 /** The person edits one thing of the plan, the deadline of an impediment (`movesDeadline` of item-rules.ts), and the owner works by it. */
 const movedDeadline = (e: ActivityEntry): boolean => e.by === USER && e.act === 'edit' && e.item !== undefined && sectionOf(e.item) === 'plan'
 
+/** The issue went back to planning, which ends its impediments: the owner stops waiting for them. */
+const backToPlanning = (e: ActivityEntry): boolean => e.act === 'set' && e.text === BACK_TO_PLANNING
+
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
@@ -568,7 +574,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
-    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
+    const slot = OWNER_ACTS.has(e.act) || movedDeadline(e) || backToPlanning(e) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
     if (e.waits !== undefined) {
       const asked = askedWords(issueNo(issue.number), e, facts?.doc)
@@ -578,7 +584,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     const read = `issues_read ${JSON.stringify({ issue: `${issueNo(issue.number)}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
     const held = e.act === 'resolve' ? answeredWords(issueNo(issue.number), e.item, facts?.doc) : ''
     const said = cut(oneLine(e.text), NOTICE_WORDS_MAX)
-    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : held ? `${said.replace(/\.$/, '')}${held}` : said
+    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : backToPlanning(e) ? `${said}: os impedimentos acabaram, e os passos que estavam impedidos voltaram para "a fazer"` : held ? `${said.replace(/\.$/, '')}${held}` : said
     out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
   }

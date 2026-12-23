@@ -234,7 +234,7 @@ describe('the acts answer briefly and refuse with a code', () => {
     assert.match(ok.text, /marcou "um" como \S+: depende da B; espera a #2 fechar; rever até/)
     assert.match(ok.text, /Prazo para rever: .* \(sugerido: 1 dia\)/)
     assert.deepEqual([data(ok).hold.wait, data(ok).hold.review], [{ issue: 'i_0000001', number: 2 }, '2026-12-21T10:00:00.000Z'], 'by id, even when given as #N')
-    for (const args of [{}, { item: 'p2' }, { section: 'plan' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /motivo: depende da B; espera a #2 fechar; rever até .*\n +saída: o agente resolve: sigo quando ela fechar/, JSON.stringify(args))
+    for (const args of [{}, { item: 'p2' }, { section: 'plan' }, { all: true }]) assert.match((await call('read', { issue: 1, ...args })).text, /motivo: depende da B; espera a #2 fechar; rever até .*\n +saída: o agente resolve: sigo quando ela fechar\n +revisão: o tether chama o dono quando a #2 fechar, ou no prazo/, JSON.stringify(args))
     assert.equal(data(await call('read', { issue: 1 })).summary.hold.turn, 'issue')
 
     const later = await call('item', { issue: 1, ids: ['p2'], hold: { review: '3h' } })
@@ -291,7 +291,7 @@ describe('read', () => {
     assert.ok(r.text.length < 12_000, `text is ${r.text.length}`)
     assert.ok(dataBytes < 2_000, `data is ${dataBytes}`)
     assert.ok(lines(r).length < 100)
-    assert.match(r.text, /p502 ! passo B0\n +motivo: falta a chave; espera a internet voltar; rever até [\d/]+ [\d:]+\n +saída: o agente resolve: peço a chave e sigo\n/, 'what is blocked comes before what only waits, with its impediment')
+    assert.match(r.text, /p502 ! passo B0\n +motivo: falta a chave; espera a internet voltar; rever até [\d/]+ [\d:]+\n +saída: o agente resolve: peço a chave e sigo\n +revisão: o tether chama o dono quando a internet voltar, que ele mesmo checa a cada 2 minutos, ou no prazo\n/, 'what is blocked comes before what only waits, with its impediment')
     assert.match(r.text, /^#1 "Grande" \(i_0000000\) · andando · rev \d+\n/)
     assert.match(r.text, new RegExp(`Descrição: x{${DEFAULT_DESCRIPTION}}… \\(5000 caracteres`))
     assert.match(r.text, /Espera pela pessoa \(perguntas\):[\s\S]*… e mais 20/)

@@ -2,7 +2,7 @@
 // (daemon/hold-clock.ts) brings the moment, what the machine has and who can be called. `watchOf` takes from an issue the little the
 // clock needs; `dueCalls` says what is to be called now and `nextCallAt` when to look again; `writeCalls` puts the calls on the
 // record, before anybody is told; `ownerLine` and `toLine` are what the agents read. A call never changes the state of a step.
-import { bareSteps, whenWords } from './hold-view.ts'
+import { bareSteps, gb, whenWords } from './hold-view.ts'
 import { holdExample } from './hold-rules.ts'
 import { commit, itemAt, openDraft, record, type ActResult } from './plan-rules.ts'
 import { derivePlan, type PlanView } from './plan-walk.ts'
@@ -113,7 +113,6 @@ export interface CallPeople { owner?: string; to: Pick<Issue, 'to' | 'toName'> }
 export const tellsTo = (made: Pick<MadeCall, 'n'>, hasOwner: boolean): boolean => (hasOwner ? made.n === TELL_TO_AT : made.n === 1)
 
 const RESOURCE_NAME: Readonly<Record<Exclude<Resource, 'internet'>, string>> = { memory: 'a memória livre', disk: 'o espaço livre no disco' }
-export const gb = (n: number): string => (Math.floor(n * 10) / 10).toLocaleString('pt-BR')
 
 /** What happened, in a clause. */
 function factWords(m: MadeCall): string {

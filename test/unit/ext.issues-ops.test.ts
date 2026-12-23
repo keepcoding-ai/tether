@@ -224,7 +224,7 @@ describe('the notices', () => {
   })
 
   test('voltar a planejar ends the impediments in the same act; the open questions stay; a step doing refuses it all', async () => {
-    const { ctx } = await bench()
+    const { ctx, delivery, notifier } = await bench()
     await ops.createIssue(ctx, ANA, { title: 'Deploy', plan: 'um\n> dois' })
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?', holds: 'p1' })
     await assert.rejects(ops.setProperties(ctx, GUGA, { issue: 1, started: false }), code('bad-state', /p2 "dois"/))
@@ -236,6 +236,15 @@ describe('the notices', () => {
     assert.match(r.entries[2]!.text, /^marcou "um" como a fazer; estava \S+: qual\?; espera a resposta de q3/)
     const doc = await ops.readDocument(ctx, 1)
     assert.deepEqual([doc.plan[0]!.state, doc.plan[0]!.hold, doc.questions[0]!.state], ['planned', undefined, 'open'])
+    // The owner is told, once; of its own gesture, not.
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [{ slot: 'a1', body: '#1 "Outro": Guga voltou a issue a planejar: os impedimentos acabaram, e os passos que estavam impedidos voltaram para "a fazer" → issues_read {"issue":"#1"}' }])
+    delivery.arrive()
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'doing' })
+    await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p1'], state: 'planned' })
+    await ops.setProperties(ctx, ANA, { issue: 1, started: false })
+    await notifier.settled()
+    assert.deepEqual(delivery.waiting(), [])
   })
 
   test('a delivery that fails does not fail the act: it is logged, and its line goes with the next', async () => {

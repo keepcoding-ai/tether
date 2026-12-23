@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DAY_MS, dueCalls, nextCallAt, ownerLine, toLine, watchOf, writeCalls, type Call, type CallWorld } from '../../extensions/issues/hold-watch.ts'
 import { endHolds } from '../../extensions/issues/hold-rules.ts'
+import { reviewedBy, whenWords } from '../../extensions/issues/hold-view.ts'
 import { applyItem, askQuestion, deliver, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
@@ -183,6 +184,18 @@ describe('what the agents read', () => {
     assert.match(ownerLine(NAMED, callDue(bare(planned('a'), 'p1'), T0 + DAY_MS).made[0]!), /O passo p1 "a" está impedido, sem o impedimento escrito/)
     const over = applyItem(planned('a'), { ids: ['p1'], state: 'done' }, at(T0)).doc
     assert.match(ownerLine(NAMED, callDue(over, T0 + DAY_MS).made[0]!), /Não há passo do plano por fazer: .*issues_close/)
+  })
+
+  test('read says in one line what makes each impediment be reviewed, the last check and the calls made', () => {
+    const names = { issue: () => 64, question: () => 'qual?' }
+    const hold = block(planned('a'), 'p1', DISK).plan[0]!.hold!
+    const says = (wait: typeof hold.wait): string => reviewedBy({ ...hold, wait }, names)
+    assert.equal(says({ date: true }), 'o tether chama o dono no prazo')
+    assert.equal(says({ issue: OTHER, number: 64 }), 'o tether chama o dono quando a #64 fechar, ou no prazo')
+    assert.equal(says({ question: 'q2' }), 'o tether chama o dono quando q2 for respondida, ou no prazo')
+    assert.equal(says({ resource: 'internet' }), 'o tether chama o dono quando a internet voltar, que ele mesmo checa a cada 2 minutos, ou no prazo')
+    assert.equal(reviewedBy({ ...hold, woke: { why: 'due', at: iso(T0), n: 2 } }, names, { resource: 'disk', at: iso(T0), free: 3.99 }),
+      `o tether chama o dono quando houver 20 GB livres, que ele mesmo checa a cada 2 minutos (última checagem ${whenWords(iso(T0))}: 3,9 GB livres), ou no prazo; já chamou 2 vezes, a última em ${whenWords(iso(T0))}, e chama de novo a cada 2 horas`)
   })
 
   test('whom the issue is for: the owner did not answer, or there is none', () => {

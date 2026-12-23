@@ -187,7 +187,7 @@ describe('the deadline', () => {
   test('a timer that fires with the clock set back calls nobody and waits for the deadline', async () => {
     const b = await boot(await world())
     await impeded(b, 'A', [DATE('3h')])
-    const [[h, timer]] = [...b.time.timers] as [[number, { fn: () => void }]]
+    const [h, timer] = [...b.time.timers][0]!
     b.time.timers.delete(h)
     b.time.now = T0 - HOUR
     timer.fn(); await b.quiet()
