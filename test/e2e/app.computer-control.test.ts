@@ -1,27 +1,31 @@
 // Computer use control by click, against the real app (hidden window, private home and pipe, its own tetherd). Nothing touches
 // the screen, the mouse or the keyboard: the daemon's executor is a fake script (test/e2e/fixtures/computer-executor, chosen by
-// TETHER_COMPUTER_EXECUTOR_SCRIPT) that answers the wire and logs the ops it got. One agent, "Mao", is a node script launched
-// as the soul: it reads its own `--mcp-config` file, opens the MCP session over the daemon's HTTP host with the key of its env
-// (it never prints it) and runs the tool calls the test drops as files in <home>/agent-io (req-N.json -> res-N.json).
-//   1. control "agent": a ComputerMove passes (the fake executor logs `move`);
-//   2. a click on the pad's "Pausar": status `paused`; the same ComputerMove is refused with the pause message and the executor
-//      never gets a `move`;
-//   3. a click on the pad's "Retomar": status `agent`; the same ComputerMove passes again;
-//   4. the frame (up while "Mao" holds the turn): the click handler of its "Parar" button runs in the frame's page (not an OS
-//      click: the frame is transparent, on top and out of focus), through main's title signal, onStop and the renderer: it
-//      pauses; the frame goes away; the move is refused again; "Retomar" frees it;
-//   5. the global shortcut: its registration is checked (isRegistered); the OS key press that would fire its handler is not
+// TETHER_COMPUTER_EXECUTOR_SCRIPT) that answers the wire and logs the ops it got; while the file named by
+// TETHER_FAKE_EXECUTOR_PERSON exists it says the person's hands are on the machine. Two agents, "Ana" and "Bia", are node
+// scripts launched as the soul: each reads its own `--mcp-config` file, opens the MCP session over the daemon's HTTP host with
+// the key of its env (it never prints it) and runs the tool calls the test drops as files in <its cwd>/agent-io
+// (req-N.json -> res-N.json).
+//   1. control "agent": a ComputerMove of each passes (the fake executor logs `move`);
+//   2. a click on the pad's "Pausar": status `paused`; the move of both is refused and the executor never gets a `move`;
+//   3. a click on the pad's "Retomar": status `agent`; both pass again;
+//   4. "Recusar" on the card (raised because the person's hands are on the machine): Ana is refused; with the person idle
+//      again, Bia works, nothing is paused, and Ana's next move asks again instead of running, until "Liberar";
+//   5. the frame (up while Ana holds the turn): the click handler of its "Parar" button runs in the frame's page (not an OS
+//      click), through main's title signal and onStop: it stops Ana only, with the same mark; Bia works; "Liberar" frees Ana;
+//   6. the global shortcut: its registration is checked (isRegistered); the OS key press that would fire its handler is not
 //      sent (it would be a real key press on the person's session).
+// The frame's windows never reach the screen: their `showInactive` is stubbed in main before the first one exists.
+// CU_SHOTS_DIR: where to save the screenshots of the refused agent's card and of the pad after "Liberar".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { PadTestView } from '../../extensions/computer/pad.ts'
-import { REFUSAL_PAUSED } from '../../extensions/computer/control.ts'
+import { REFUSAL_DECLINED, REFUSAL_PAUSED } from '../../extensions/computer/control.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, electronPath, mainPath, pidAlive, root, sleep } from './browser-kit.ts'
@@ -40,12 +44,13 @@ declare const window: {
 const pipe = `\\\\.\\pipe\\tether-cuctl-${process.pid}`
 const PAD = '[data-pad="computer.control"]'
 const FRAME_TITLE = 'Tether: computer use'
+const CARD = '.ask-card.ask-question'
 
 // The fake agent. The key comes from its env through the MCP file's `${VAR}`; nothing of it is printed or written.
 const AGENT = `
 const fs = require('fs'), path = require('path')
 const a = process.argv
-const io = process.env.CU_AGENT_IO
+const io = path.join(process.cwd(), 'agent-io')
 // Every extension adds its own --mcp-config <file>: take the one that holds tether-computer. Only names and paths go in .crash.
 const files = a.map((x, i) => (x === '--mcp-config' ? a[i + 1] : undefined)).filter(Boolean)
 let cfg
@@ -60,7 +65,7 @@ const post = async (body, session) => {
   return { session: r.headers.get('mcp-session-id'), msg: data.at(-1) || (text ? JSON.parse(text) : undefined) }
 }
 ;(async () => {
-  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mao', version: '1' } } })
+  const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-agent', version: '1' } } })
   await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, init.session)
   fs.mkdirSync(io, { recursive: true })
   fs.writeFileSync(path.join(io, 'ready'), '1')
@@ -108,7 +113,7 @@ async function launch(home: string, soulCmd: string, extra: Record<string, strin
   return { app, win }
 }
 
-test('computer control: pause and resume by click (pad, frame), the agent refused and let through', { timeout: 300_000 }, async () => {
+test('computer control: pause by the pad stops everyone; "Recusar" and "Parar" on the frame stop one agent until "Liberar"', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-cuctl-'))
@@ -117,98 +122,153 @@ test('computer control: pause and resume by click (pad, frame), the agent refuse
   try {
     const agentFile = join(home, 'agent.cjs')
     writeFileSync(agentFile, AGENT)
-    const io = join(home, 'agent-io')
+    // The soul agent is off by default: the fake agents launch as it.
+    writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['soul'] } }))
+    const personFlag = join(home, 'person-active')
+    const shotsDir = process.env.CU_SHOTS_DIR
+    if (shotsDir) mkdirSync(shotsDir, { recursive: true })
     const opsLog = join(home, 'executor-ops.log')
     const fakeExecutor = join(root, 'test', 'e2e', 'fixtures', 'computer-executor', 'fake-executor.ps1')
     let win: Page
     ;({ app, win } = await launch(home, `"${process.execPath}" "${agentFile}" --`, {
-      TETHER_COMPUTER_EXECUTOR_SCRIPT: fakeExecutor, TETHER_FAKE_EXECUTOR_LOG: opsLog, CU_AGENT_IO: io,
+      TETHER_COMPUTER_EXECUTOR_SCRIPT: fakeExecutor, TETHER_FAKE_EXECUTOR_LOG: opsLog, TETHER_FAKE_EXECUTOR_PERSON: personFlag,
     }))
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.prototype.showInactive = () => {} })
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const pad = async (): Promise<PadTestView> => (await win.evaluate(() => window.__tether.computerPad()))!
-    const status = async (): Promise<{ control: string }> => {
+    const status = async (): Promise<{ control: string; person: { active: boolean } }> => {
       const r = await win.evaluate(() => window.tether.request({ t: 'ext-request', ext: 'computer', name: 'status' }))
-      return r.result as { control: string }
+      return r.result as { control: string; person: { active: boolean } }
     }
     const ops = (): string[] => (existsSync(opsLog) ? readFileSync(opsLog, 'utf8').split(/\r?\n/).filter(Boolean) : [])
     const count = (op: string): number => ops().filter(o => o === op).length
-    let seq = 0
-    const callTool = async (tool: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> => {
-      const n = ++seq
-      writeFileSync(join(io, `req-${n}.json`), JSON.stringify({ tool, args }))
-      const res = join(io, `res-${n}.json`)
-      await until(`the answer of ${tool} #${n}`, async () => existsSync(res), 30_000, 100)
-      const msg = JSON.parse(readFileSync(res, 'utf8')) as { result?: { isError?: boolean; content?: Array<{ text?: string }> }; error?: unknown }
-      assert.ok(msg.result, `a tool result, got ${JSON.stringify(msg).slice(0, 300)}`)
-      return { isError: msg.result.isError === true, text: (msg.result.content ?? []).map(c => c.text ?? '').join('\n') }
-    }
-    const move = (): Promise<{ isError: boolean; text: string }> => callTool('ComputerMove', { x: 100, y: 100 })
+    type Answer = { isError: boolean; text: string }
     const frames = (): Promise<number> => app!.evaluate(({ BrowserWindow }, t) => BrowserWindow.getAllWindows().filter(w => w.getTitle() === t).length, FRAME_TITLE)
+    const inFrame = (js: string): Promise<string> => app!.evaluate(({ BrowserWindow }, [t, code]) => {
+      const w = BrowserWindow.getAllWindows().find(x => x.getTitle() === t)
+      return w ? w.webContents.executeJavaScript(code!) as Promise<string> : 'no frame'
+    }, [FRAME_TITLE, js])
+    const shot = async (name: string): Promise<void> => { if (shotsDir) await win.screenshot({ path: join(shotsDir, name) }) }
 
-    // The agent: a soul slot with computer use on, its MCP session open.
-    const mao = await win.evaluate(async cwd => {
-      const r = await window.tether.request({ t: 'create', kind: 'soul', cwd, name: 'Mao', start: true, ext: { computer: { serve: true } } })
-      await window.__tether.openSlot(r.slot!.slotId)
-      return r.slot!.slotId
-    }, home)
-    let seen = 'no slot seen'
-    try {
-      await until('Mao runs', async () => {
-        const s = (await win.evaluate(() => window.__tether.slots())).find(x => x.slotId === mao)
-        seen = s ? `status=${s.status} error=${JSON.stringify(s.error ?? null)} pid=${s.pid ?? '-'}` : 'no slot seen'
-        return s?.status === 'running'
-      }, 60_000)
-    } catch (e) { throw new Error(`${(e as Error).message}; last seen: ${seen}; agent crash: ${existsSync(io + '.crash') ? readFileSync(io + '.crash', 'utf8') : 'none'}`) }
-    await until('Mao has its MCP session', async () => existsSync(join(io, 'ready')), 30_000)
+    // An agent: a soul slot with computer use on, its MCP session open; `move` is one ComputerMove of it.
+    const startAgent = async (name: string): Promise<{ move(): Promise<Answer> }> => {
+      const cwd = join(home, name)
+      mkdirSync(cwd)
+      const io = join(cwd, 'agent-io')
+      const slotId = await win.evaluate(async a => {
+        const r = await window.tether.request({ t: 'create', kind: 'soul', cwd: a.cwd, name: a.name, start: true, ext: { computer: { serve: true } } })
+        if (!r.slot) throw new Error(`create: ${JSON.stringify(r).slice(0, 600)}`)
+        await window.__tether.openSlot(r.slot!.slotId)
+        return r.slot!.slotId
+      }, { cwd, name })
+      let seen = 'no slot seen'
+      try {
+        await until(`${name} runs`, async () => {
+          const s = (await win.evaluate(() => window.__tether.slots())).find(x => x.slotId === slotId)
+          seen = s ? `status=${s.status} error=${JSON.stringify(s.error ?? null)} pid=${s.pid ?? '-'}` : 'no slot seen'
+          return s?.status === 'running'
+        }, 60_000)
+      } catch (e) { throw new Error(`${(e as Error).message}; last seen: ${seen}; agent crash: ${existsSync(io + '.crash') ? readFileSync(io + '.crash', 'utf8') : 'none'}`) }
+      await until(`${name} has its MCP session`, async () => existsSync(join(io, 'ready')), 30_000)
+      let seq = 0
+      return {
+        async move() {
+          const n = ++seq
+          writeFileSync(join(io, `req-${n}.json`), JSON.stringify({ tool: 'ComputerMove', args: { x: 100, y: 100 } }))
+          const res = join(io, `res-${n}.json`)
+          await until(`the answer of ${name}'s move #${n}`, async () => existsSync(res), 45_000, 100)
+          const msg = JSON.parse(readFileSync(res, 'utf8')) as { result?: { isError?: boolean; content?: Array<{ text?: string }> }; error?: unknown }
+          assert.ok(msg.result, `a tool result, got ${JSON.stringify(msg).slice(0, 300)}`)
+          return { isError: msg.result.isError === true, text: (msg.result.content ?? []).map(c => c.text ?? '').join('\n') }
+        },
+      }
+    }
+    const ana = await startAgent('Ana')
+    const bia = await startAgent('Bia')
     await win.evaluate(() => window.__tether.computerPadOpen())
     await until('the pad is up', async () => (await pad())?.mode === 'agent')
 
-    // ---- 1. control "agent": the move passes ----
-    assert.equal((await status()).control, 'agent')
-    let r = await move()
-    assert.equal(r.isError, false, `the move passes: ${r.text}`)
-    assert.equal(count('move'), 1, 'the executor got the move')
+    /** The move runs: no error and the executor got exactly one more. */
+    const passes = async (agent: typeof ana, what: string): Promise<void> => {
+      const before = count('move')
+      const r = await agent.move()
+      assert.equal(r.isError, false, `${what}: ${r.text}`)
+      assert.equal(count('move'), before + 1, `${what}: the executor got the move`)
+    }
+    const card = (): ReturnType<Page['locator']> => win.locator(CARD)
+    /** Ana's next move is held on a card of hers: nothing runs, Bia works meanwhile, nothing is paused, "Liberar" lets it run. */
+    const heldUntilLiberar = async (tag: string): Promise<void> => {
+      const before = count('move')
+      let settled = false
+      const held = ana.move().finally(() => { settled = true })
+      await card().waitFor()
+      assert.match((await card().locator('.ask-who').textContent()) ?? '', /Ana/)
+      assert.equal(await card().locator('.ask-action[data-action="grant"]').textContent(), 'Liberar')
+      await shot(`${tag}-1-ana-refused.png`)
+      assert.equal(count('move'), before, `${tag}: Ana's move was not executed`)
+      await passes(bia, `${tag}: Bia works while Ana is refused`)
+      assert.equal((await status()).control, 'agent', `${tag}: the computer is not paused`)
+      assert.equal((await pad()).mode, 'agent')
+      assert.equal(settled, false, `${tag}: Ana still waits`)
+      await card().locator('.ask-action[data-action="grant"]').click()
+      const r = await held
+      assert.equal(r.isError, false, `${tag}: "Liberar" lets Ana work: ${r.text}`)
+      assert.equal(count('move'), before + 2, `${tag}: Bia's move and Ana's`)
+      await card().waitFor({ state: 'detached' })
+      await passes(ana, `${tag}: Ana stays free`)
+      await shot(`${tag}-2-after-liberar.png`)
+    }
 
-    // ---- 2. "Pausar" on the pad: paused, the move is refused before the executor ----
+    // ---- 1. control "agent": both pass ----
+    assert.equal((await status()).control, 'agent')
+    await passes(ana, 'Ana at the start')
+    await passes(bia, 'Bia at the start')
+
+    // ---- 2. "Pausar" on the pad: paused for everyone, refused before the executor ----
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Pausar"]`).click()
     await until('paused', async () => (await pad()).mode === 'paused')
     assert.equal((await status()).control, 'paused')
-    r = await move()
-    assert.equal(r.isError, true)
-    assert.ok(r.text.includes(REFUSAL_PAUSED), `the pause message, got: ${r.text}`)
-    assert.equal(count('move'), 1, 'the refused move never reached the executor')
+    const atPause = count('move')
+    for (const agent of [ana, bia]) {
+      const r = await agent.move()
+      assert.equal(r.isError, true)
+      assert.ok(r.text.includes(REFUSAL_PAUSED), `the pause message, got: ${r.text}`)
+    }
+    assert.equal(count('move'), atPause, 'the refused moves never reached the executor')
 
-    // ---- 3. "Retomar" on the pad: back to agent, the move passes ----
+    // ---- 3. "Retomar" on the pad: back to the agents ----
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()
     await until('resumed', async () => (await status()).control === 'agent')
     assert.equal((await pad()).mode, 'agent')
-    r = await move()
-    assert.equal(r.isError, false, `the move passes after resume: ${r.text}`)
-    assert.equal(count('move'), 2)
+    await passes(ana, 'Ana after resume')
+    await passes(bia, 'Bia after resume')
 
-    // ---- 4. the frame's "Parar" ----
-    // The move gave Mao the turn for a few seconds: the frame comes up on each screen while it holds it.
-    await move()
-    await until('the frame is up', async () => (await frames()) > 0, 5_000, 50)
-    const clicked = await app.evaluate(({ BrowserWindow }, t) => {
-      const w = BrowserWindow.getAllWindows().find(x => x.getTitle() === t)
-      return w ? w.webContents.executeJavaScript(`(() => { const b = document.getElementById('stop'); if (!b) return 'no button'; const label = b.textContent; b.click(); return label })()`) : 'no frame'
-    }, FRAME_TITLE)
-    assert.equal(clicked, 'Parar')
-    await until('paused by the frame', async () => (await status()).control === 'paused')
-    await until('the pad follows', async () => (await pad()).mode === 'paused')
+    // ---- 4. "Recusar" on the card ----
+    writeFileSync(personFlag, '1')
+    const beforeDecline = count('move')
+    const declined = ana.move()
+    await card().waitFor()
+    assert.match((await card().locator('.ask-who').textContent()) ?? '', /Ana/)
+    await card().locator('.ask-decline').click()
+    const no = await declined
+    assert.equal(no.isError, true)
+    assert.ok(no.text.includes(REFUSAL_DECLINED), `the declined message, got: ${no.text}`)
+    assert.equal(count('move'), beforeDecline, 'the declined move never reached the executor')
+    await card().waitFor({ state: 'detached' })
+    rmSync(personFlag)
+    await until('the person is idle again', async () => !(await status()).person.active)
+    await heldUntilLiberar('recusar')
+
+    // ---- 5. the frame's "Parar": the agent it shows, only ----
+    await passes(ana, 'Ana takes the turn')
+    await until('the frame shows Ana', async () => (await inFrame(`document.getElementById('who')?.textContent ?? ''`)).includes('Ana'), 5_000, 50)
+    assert.equal(await app.evaluate(({ BrowserWindow }, t) => BrowserWindow.getAllWindows().some(w => w.getTitle() === t && w.isVisible()), FRAME_TITLE), false, 'the frame stays off the screen')
+    assert.equal(await inFrame(`(() => { const b = document.getElementById('stop'); if (!b) return 'no button'; const label = b.textContent; b.click(); return label })()`), 'Parar')
     await until('the frame goes away', async () => (await frames()) === 0, 5_000, 100)
-    const before = count('move')
-    r = await move()
-    assert.equal(r.isError, true)
-    assert.ok(r.text.includes(REFUSAL_PAUSED), `refused after the frame's Parar: ${r.text}`)
-    assert.equal(count('move'), before, 'nothing reached the executor')
-    await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()
-    await until('resumed after the frame', async () => (await status()).control === 'agent')
-    r = await move()
-    assert.equal(r.isError, false, `the move passes again: ${r.text}`)
+    assert.equal((await status()).control, 'agent', 'the frame\'s "Parar" does not pause the computer')
+    await heldUntilLiberar('parar')
 
-    // ---- 5. the global shortcut: registered (its handler sends the same `pause`) ----
+    // ---- 6. the global shortcut: registered (its handler sends the same `pause`) ----
     const line = (await pad()).hint
     assert.ok(line !== '', 'the pad shows the shortcut line')
     const registered = await app.evaluate(({ globalShortcut }) => ['Control+Alt+Escape', 'Ctrl+Alt+Esc', 'CommandOrControl+Alt+Escape'].some(a => { try { return globalShortcut.isRegistered(a) } catch { return false } }))

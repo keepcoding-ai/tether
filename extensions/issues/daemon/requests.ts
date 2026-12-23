@@ -17,7 +17,11 @@ type Handler = (ctx: ops.IssuesCtx, by: Who, args: unknown) => Promise<unknown>
 /** The requests, by name: the verbs' operations and the two reads of the screen. */
 export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName | 'desk-rehome', Handler]> = [
   ['create', (c, by, a) => ops.createIssue(c, by, readArgs('create', a))],
-  ['list', (c, _by, a) => ops.listIssues(c, readArgs('list', a))],
+  ['list', (c, _by, a) => {
+    // `open_only` is the app's alone (the search box): taken out before the verb's schema, which the agents' tool shows, reads the rest.
+    const { open_only, ...rest } = (a ?? {}) as Record<string, unknown>
+    return ops.listIssues(c, { ...readArgs('list', rest), ...(open_only === true ? { open_only } : {}) })
+  }],
   ['read', async (c, _by, a) => {
     const r = readArgs('read', a)
     const doc = await ops.readDocument(c, r.issue)

@@ -38,6 +38,7 @@ async function suspendPane(deps: VerbDeps, caller: VerbCaller, guia: string) {
 
 export const suspendVerb: VerbDef = {
   name: 'suspend',
+  needsProof: true,
   description: "Suspend one of your agent panes (`guia`) to save resources, as the person's \"Suspender guia\": the process stops and the pane stays in place, marked suspended, and it comes back on its own when anything uses it (a send, a read, the person). Unlike `hibernate`, no `wake` is needed. Already suspended answers `already: true`. Refuses your own pane (`bad-request`), `with-user` when the person holds the pane, `no-conductor` when it has no process, `not-agent` for a shell and `unconfirmed` when its session was never confirmed; a hibernated pane answers `asleep` and a pane the person marked \"Não suspender\" answers `no-suspend`.",
   help: 'Suspende uma guia de agente sua para economizar recursos: ela volta sozinha ao ser usada (diferente de hibernar).',
   input: { type: 'object', properties: { guia: GUIA_PROP } },

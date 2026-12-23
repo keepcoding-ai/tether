@@ -19,12 +19,14 @@ import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, q
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
 import { grouped, inBlocks } from './menu-groups.ts'
 import { itemFacts } from './quote-rules.ts'
+import { itemName, orphanText } from './block-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
 import { issueTitled, VISION_ACT } from '../words.ts'
+import { everyDesk, type DeskSource } from './desk-names.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
@@ -44,11 +46,8 @@ export interface ActsChannels extends DiscussFeed {
   create(name: string): Promise<{ ok: true; id: string } | { refusal: string }>
 }
 
-/** The queue desks the person has, as the issue's acts use them. */
-export interface ActsDesks {
-  /** The desks an issue can be taken to, in the order of the app's desk bar. */
-  list(): readonly { id: string; name: string }[]
-}
+/** The desks an issue can be taken to, as the issue's acts use them: the queue's (in the order of the app's desk bar) and the drawers. */
+export type ActsDesks = DeskSource
 
 /** What the gestures ask of the tab and of the app. */
 export interface ActsHost {
@@ -78,6 +77,8 @@ export interface ActsHost {
   focusPane(): void
   /** The line under the header about the issue's own acts; undefined takes it away. */
   headNote(text: string | undefined): void
+  /** The box under the header of the texts whose item left the issue while she wrote, shared with the blocks: made on the first call. */
+  boxOfGone(): HTMLElement
   /** A flag of the issue's own acts moved (running or not). */
   changed(): void
   openActivity(): void
@@ -94,8 +95,12 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The window "Pasta da issue" (the menu's "Abrir a pasta da issue"). */
+  openFolderWindow?(): void
   /** The issue's channel comes into view (the flip, when it is offered); undefined: there is no way to it now. */
   goChannel?(): (() => void) | undefined
+  /** The issue's channel opens in a panel at the right of this tab, which stays in sight; undefined: this place has no way to do it (or the channel is not open). */
+  besideChannel?(): (() => void) | undefined
   /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
   workflowRows?(): ActMenuRow[]
   /** Opens the writing of the vision at one of its topics; absent: the tab has none. */
@@ -126,13 +131,15 @@ interface Field {
   cancel: HTMLButtonElement
   /** The text the field started with (an edit): it is a draft only while it differs. */
   base: string
+  /** The item's words as last seen: what the line over her text says when the item is gone. */
+  words: string
   /** An answer's own parts: what the open question shows above the field (its context, its options), and "Conversar", there once it was answered by someone else. */
   above?: HTMLElement[]
   talk?: HTMLButtonElement
   /** The question was resolved with this field open (settle). */
   over?: HeldView
 }
-/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text. */
+/** The newborn form: the button that names who runs the issue, and the line of what was refused. It is no field: it holds no text, so it has none to lose. */
 interface Newborn { el: HTMLElement; choose: HTMLButtonElement; note?: HTMLElement }
 /** The id the newborn form answers to in `busy` and `notes`; its `data-fk`. */
 const BORN = '~born'
@@ -141,6 +148,8 @@ interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: st
 
 /** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+/** The most a menu waits for the issue counts of its channels; what did not come by then is drawn without its word. */
+const COUNTS_WAIT_MS = 200
 
 /** A submenu of the issue's menu: its rows under one line (none: nothing; one: that row in the line, a submenu of one is a detour). */
 function submenu(id: string, iconName: string, label: string, children: readonly ActMenuRow[]): ActMenuRow[] {
@@ -185,7 +194,7 @@ export class Acts implements RowActs {
   private readonly own = new WeakMap<HTMLElement, Own>()
   private readonly stale = new Set<string>()
   private disposed = false
-  /** The newborn screen holds the field now (set by `born`): when it leaves with text in it, the text goes to the header's line. */
+  /** The newborn screen's form (set by `born`), kept so the focus stays through events and a hidden tab. */
   private newborn: Newborn | undefined
 
   constructor(host: ActsHost) { this.host = host }
@@ -321,6 +330,7 @@ export class Acts implements RowActs {
       want.push(own.note)
     }
     if (field) {
+      field.words = view.text
       field.input.readOnly = busy
       const over = field.over?.taken !== undefined
       this.syncSubmit(field)
@@ -460,7 +470,9 @@ export class Acts implements RowActs {
     if (talk) { talk.dataset.fa = 'talk'; talk.dataset.fk = key; talk.title = TALK_TEXT.discuss; talk.hidden = true }
     bar.append(submit, ...(talk ? [talk] : []), cancel)
     el.append(...above, input, bar)
-    return { key, kind, id, el, input, submit, cancel, base: text, above, ...(talk ? { talk } : {}) }
+    const doc = this.host.doc()
+    const words = (doc && itemFacts(doc, id)?.text) ?? id
+    return { key, kind, id, el, input, submit, cancel, base: text, words, above, ...(talk ? { talk } : {}) }
   }
 
   private open(kind: Kind, id: string): void {
@@ -551,6 +563,7 @@ export class Acts implements RowActs {
    * she emptied to write again stays while it has the focus. Called before the list is laid out.
    */
   settle(doc: IssueDocument): void {
+    this.leave(doc)
     for (const f of [...this.fields.values()]) {
       if (f.kind !== 'a') continue
       const q = doc.questions.find((x) => x.id === f.id)
@@ -701,6 +714,8 @@ export class Acts implements RowActs {
     const near = this.near(id)
     const r = await this.run(id, () => this.host.client.approve(this.host.issue, [id]))
     if (r === undefined) { this.stay(id); return }
+    const owner = this.ownerWord()
+    if (owner && !this.disposed) this.host.say(`${owner} já sabe`)
     // While the request ran the row was kept in the page: if its event came first, it goes to the folded group only now.
     if (!this.disposed && this.host.visible()) this.sections?.relayout()
     this.after(id, near)
@@ -721,20 +736,52 @@ export class Acts implements RowActs {
     this.after(id, near, false)
   }
 
-  /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */
-  sync(doc: IssueDocument): void {
-    if (this.fields.size === 0 && this.notes.size === 0) return
+  /**
+   * A field found no item anymore (someone took it out): it goes, and a text of hers stays in a field of its own in the box under the
+   * header, with the line of what happened and "Fechar"; nothing is sent. Done before the list is laid out, while the field still has
+   * the focus: the focus and the cursor go with the text.
+   */
+  private leave(doc: IssueDocument): void {
     const there = (kind: Kind, id: string): boolean =>
       kind === 'n' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
+    let left = false
     for (const f of [...this.fields.values()]) {
       if (there(f.kind, f.id)) continue
       const text = f.input.value
+      const typing = f.el.contains(document.activeElement)
+      const caret = document.activeElement === f.input ? [f.input.selectionStart ?? text.length, f.input.selectionEnd ?? text.length] as const : [text.length, text.length] as const
       this.fields.delete(f.key)
+      this.notes.delete(f.id)
       f.el.remove()
-      this.sections?.relayout()
-      if (text.trim() !== '' && text !== f.base) this.host.headNote(`O item ${f.id} saiu da issue enquanto você escrevia. O seu texto: ${quoted(text)}. Copie-o se quiser.`)
+      left = true
+      if (text.trim() === '' || text === f.base) continue
+      const kept = this.keep(text, f.words)
+      if (typing && this.host.visible()) { kept.focus(); kept.setSelectionRange(caret[0], caret[1]) }
     }
-    if (this.fields.size === 0) this.host.ended?.()
+    if (left && this.fields.size === 0) this.host.ended?.()
+  }
+
+  /** Her text, in a field of its own in the box of what is gone: she can read, select and copy it; "Fechar" (the pane's) takes it away. */
+  private keep(text: string, words: string): HTMLTextAreaElement {
+    const el = make('div', 'is-fl')
+    const note = make('div', 'is-blk-gone')
+    note.setAttribute('role', 'status')
+    const shut = button('is-blk-shut', 'Fechar')
+    shut.dataset.files = 'orphan-close'
+    const line = orphanText(itemName(words))
+    note.append(make('span', 'is-blk-gone-t', line), shut)
+    const input = make('textarea', 'is-in')
+    input.rows = Math.min(6, Math.max(2, text.split('\n').length))
+    input.value = text
+    input.setAttribute('aria-label', line)
+    el.append(note, input)
+    this.host.boxOfGone().append(el)
+    return input
+  }
+
+  /** The notes of items that are no more go away. */
+  sync(doc: IssueDocument): void {
+    if (this.notes.size === 0) return
     for (const id of [...this.notes.keys()]) if (id !== '' && id !== BORN && ![...doc.questions, ...doc.deliverables, ...doc.yours].some((x) => x.id === id)) this.notes.delete(id)
   }
 
@@ -779,7 +826,7 @@ export class Acts implements RowActs {
     return [
       row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
       row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'), row('issues.vision-edit', 'pencil-simple', VISION_ACT.edit),
-      row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      row('issues.attach-open', 'file', 'Abrir em guia'), row('issues.attach-peek', 'eye', 'Espiar'), row('issues.attach-view', 'arrows-out', 'Visualizar'), row('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether'), row('issues.attach-folder', 'folder-open', 'Mostrar na pasta do sistema'), row('issues.attach-out', 'trash', 'Tirar da issue'),
       ...this.talkRows(''),
       row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
       { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
@@ -831,7 +878,7 @@ export class Acts implements RowActs {
     return [
       'sep',
       ...agents.slice(0, AGENTS_IN_MENU).map((a): ActMenuRow => ({
-        id: `issues.discuss-agent:${a.id}`, icon: 'robot', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
+        id: `issues.discuss-agent:${a.id}`, icon: '', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
       })),
       ...(agents.length > AGENTS_IN_MENU ? [{ id: 'issues.discuss-agents', icon: 'magnifying-glass', label: 'Procurar um agente…', dynamic: true, run: () => { void this.pickTalker(item) } }] : []),
     ]
@@ -916,7 +963,7 @@ export class Acts implements RowActs {
       { id: 'issues.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
       ...(own.identity ?? []),
       ...this.talkRows(),
-      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
+      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', hint: 'volta a andar', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
       { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
       ...(own.set ?? []),
       ...submenu('issues.people', 'users', 'Pessoas', [
@@ -924,14 +971,15 @@ export class Acts implements RowActs {
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
       ]),
       ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
-      ...submenu('issues.desk', 'squares-four', 'Mesa', this.deskRows(doc.summary.desk !== undefined)),
+      ...this.deskRows(doc.summary.desk),
       ...submenu('issues.workflow', 'checks', 'Workflow', flow),
       ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
       ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
+      ...(this.host.openFolderWindow ? [grouped<ActMenuRow>({ id: 'issues.folder', icon: 'folder-open', label: 'Abrir a pasta da issue', run: () => { this.host.openFolderWindow!() } })] : []),
       ...this.pauseRows(doc.summary),
       link,
       grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
-      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
+      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', hint: 'encerra', ...(own.noTab ? { sameAs: 'pane.close' as const } : {}), run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
     ]
     return inBlocks(rows)
   }
@@ -946,22 +994,73 @@ export class Acts implements RowActs {
     if (!doc) return
     if (doc.summary.channel !== undefined) {
       const go = this.host.goChannel?.()
-      this.host.menu(x, y, [...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }, 'sep' as const] : []), ...this.channelRows(true)])
+      const beside = this.host.besideChannel?.()
+      this.host.menu(x, y, [
+        ...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }] : []),
+        ...(beside ? [{ id: 'issues.channel-beside', icon: 'chats-circle', label: 'Abrir ao lado', run: beside }] : []),
+        ...(go || beside ? ['sep' as const] : []),
+        ...this.channelRows(true),
+      ])
       return
     }
+    void this.channelPicks(x, y)
+  }
+
+  /** The menu of an issue with no channel: the open channels with how many issues each has, read once as the menu opens. */
+  private async channelPicks(x: number, y: number): Promise<void> {
+    const shown = this.host.channels.list().filter((c) => !c.closed).slice(0, CHANNELS_IN_MENU)
+    const words = await this.channelWords(shown)
+    // The issue went away (or got a channel) while the counts were awaited: nothing opens, or the tied menu does.
+    if (this.disposed || !this.host.doc()) return
+    if (this.host.doc()!.summary.channel !== undefined) { this.channelMenu(x, y); return }
     const busy = this.running('channel')
     const open = this.host.channels.list().filter((c) => !c.closed)
     const [link, create] = this.channelRows(false)
     this.host.menu(x, y, [
       create!, ...(open.length > 0 ? ['sep' as const] : []),
-      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => ({ id: `issues.channel-tie:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, run: () => { void this.tieChannel(c.id) }, disabled: busy })),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
+        const hint = words.get(c.id)
+        return { id: `issues.channel-tie:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), run: () => { void this.tieChannel(c.id) }, disabled: busy }
+      }),
       ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, link!] : []),
     ])
   }
 
+  /**
+   * "1 issue", "3 issues" or "sem issue" for each channel: one request per channel (`total` of a page of one), all at once, and the
+   * menu waits for them no longer than COUNTS_WAIT_MS. A request that failed or came late leaves its channel out. Nothing is kept: the
+   * answers are not read into the client and a late one writes into a map nobody holds.
+   */
+  private async channelWords(channels: readonly ChannelInfo[]): Promise<Map<string, string>> {
+    const got = new Map<string, string>()
+    if (channels.length === 0) return got
+    const asks = channels.map(async (c) => {
+      try {
+        const page = await this.host.client.list({ channel: c.id, limit: 1 }, { keep: false })
+        if (typeof page.total === 'number') got.set(c.id, page.total === 0 ? 'sem issue' : plural(page.total, 'issue', 'issues'))
+      } catch { /* the row is drawn without its word */ }
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([Promise.all(asks), new Promise<void>((done) => { timer = setTimeout(done, COUNTS_WAIT_MS) })])
+    clearTimeout(timer)
+    // A copy: what arrives after the wait goes to `got`, which nobody reads any more.
+    return new Map(got)
+  }
+
   /** Ties the issue to the channel; answers it once the daemon took it. */
   private async tieChannel(id: string): Promise<string | undefined> {
-    return (await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))) ? id : undefined
+    const owner = this.ownerWord()
+    const tied = await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
+    if (!tied) return undefined
+    const room = this.host.channels.list().find((c) => c.id === id)
+    if (owner && room && !this.disposed) this.host.say(`${owner} está em #${room.name}`)
+    return id
+  }
+
+  /** The owner as the person reads it ("você" when it is her); empty when the issue has none. */
+  private ownerWord(): string {
+    const s = this.host.doc()?.summary
+    return s?.owner ? nameOf(s.owner, s.ownerName) : ''
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
@@ -976,12 +1075,23 @@ export class Acts implements RowActs {
     return channelRowIds(linked).map((id) => by[id]!)
   }
 
-  /** The rows about the desk: always one to take the issue to a desk; the one to take it out only while it is in one. */
-  private deskRows(inDesk: boolean): ActMenuRow[] {
+  /** "Levar para": a submenu with each desk, then the drawers (the current one says so and asks nothing), then, only while the issue is in one, "Fora de mesa". */
+  private deskRows(current: string | undefined): ActMenuRow[] {
     const busy = this.running('desk')
-    const rows: ActMenuRow[] = [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para uma mesa…', run: () => { void this.moveToDesk() }, disabled: busy }]
-    if (inDesk) rows.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Tirar da mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
-    return rows
+    const kids: ActMenuEntry[] = []
+    for (const d of everyDesk(this.host.desks)) {
+      // The separator stands before the first drawer, and only when there are desks above it.
+      if (d.drawer && kids.length > 0 && !kids.includes('sep')) kids.push('sep')
+      const row = { id: `issues.desk-to-${d.id}`, icon: d.drawer ? 'lightning' : 'squares-four', label: d.drawer ? d.name : `※ ${d.name}` }
+      kids.push(d.id === current
+        ? { ...row, hint: 'está aqui', run: () => {}, disabled: true }
+        : { ...row, run: () => { void this.moveToDesk(d.id) }, disabled: busy })
+    }
+    if (current !== undefined) {
+      if (kids.length > 0) kids.push('sep')
+      kids.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Fora de mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
+    }
+    return [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para', children: kids, run: () => {}, disabled: kids.length === 0 }]
   }
 
   /** The rows about the pause: to suspend or hibernate (not the one it already is), and to resume only while paused. A closed issue has none. */
@@ -989,8 +1099,8 @@ export class Acts implements RowActs {
     if (s.closedAt !== undefined) return []
     const busy = this.running('pause')
     const rows: ActMenuRow[] = []
-    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy }))
-    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy }))
+    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', hint: 'ela para', run: () => { void this.pause('suspended') }, disabled: busy }))
+    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', hint: 'ela dorme', run: () => { void this.pause('hibernated') }, disabled: busy }))
     if (s.pause) rows.push(grouped({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy }))
     return rows
   }
@@ -1080,13 +1190,10 @@ export class Acts implements RowActs {
     return this.tieChannel(chosen)
   }
 
-  /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
-  async moveToDesk(): Promise<void> {
-    const current = this.host.doc()?.summary.desk
-    const items = this.host.desks.list().map((d) => ({ value: d.id, label: d.name, icon: 'squares-four', ...(d.id === current ? { detail: 'atual' } : {}) }))
-    const chosen = await this.host.pick<string>({ title: 'Levar a issue para uma mesa', placeholder: 'Escolha uma mesa', emptyText: 'Nenhuma mesa aberta.', items })
-    if (chosen === undefined || this.disposed || chosen === current) return
-    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, chosen))
+  /** Takes the issue to the desk; the one it is already in asks nothing. */
+  async moveToDesk(deskId: string): Promise<void> {
+    if (deskId === this.host.doc()?.summary.desk) return
+    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, deskId))
   }
 
   async takeOutOfDesk(): Promise<void> {
@@ -1094,19 +1201,26 @@ export class Acts implements RowActs {
   }
 
   async unlinkChannel(): Promise<void> {
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, ''))
+    const done = await this.issueAct('channel', async () => {
+      await this.host.client.setChannel(this.host.issue, '')
+      return true
+    })
+    if (done && !this.disposed) this.host.say('Sem canal: associe ou crie quando quiser')
   }
 
   /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */
   async createChannel(): Promise<string | undefined> {
     const s = this.host.doc()?.summary
     if (!s) return undefined
-    return this.issueAct('channel', async () => {
+    const owner = this.ownerWord()
+    const id = await this.issueAct('channel', async () => {
       const made = await this.host.channels.create(channelNameFor(s))
       if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
       await this.host.client.setChannel(this.host.issue, made.id)
       return made.id
     })
+    if (id !== undefined && owner && !this.disposed) this.host.say(`#${channelNameFor(s)} criado, com ${owner}`)
+    return id
   }
 
   /**
@@ -1137,13 +1251,9 @@ export class Acts implements RowActs {
   private async whereToTalk(item: string | undefined, ask?: TalkDraft): Promise<void> {
     const at = ask?.at ?? this.host.talkAnchor?.(item)
     const box = at?.getBoundingClientRect()
-    // The counts come from the daemon's memory; without them the rows are only the names.
-    const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
-    if (this.disposed) return
-    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item, ask); return }
-    const count = new Map<string, number>()
-    for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
-    const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
+    const words = await this.channelWords(this.host.channels.list().filter((c) => !c.closed).slice(0, CHANNELS_IN_MENU))
+    if (this.disposed || !this.host.doc()) return
+    if (this.host.doc()!.summary.channel !== undefined) { await this.discuss(item, ask); return }
     const open = this.host.channels.list().filter((c) => !c.closed)
     const busy = this.running('channel')
     this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
@@ -1151,7 +1261,7 @@ export class Acts implements RowActs {
       { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel(), ask) }, disabled: busy },
       ...(open.length > 0 ? ['sep' as const] : []),
       ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
-        const hint = word(c.id)
+        const hint = words.get(c.id)
         return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id), ask) } }
       }),
       ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel(), ask) } }] : []),

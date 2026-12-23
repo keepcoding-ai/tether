@@ -1,7 +1,8 @@
 // The files of a speech in the conversation (slice A2): an image is a thumbnail (a small picture main makes from the file in the
 // channel's folder: the renderer never holds a file, only that picture, and at most FILE_CACHE of them), any other file is a card
 // with an icon, the name and the size. A click opens the file as every file link of the app does; the right button opens the
-// link menu of a file. A file gone from the folder is a dimmed card that says so and opens nothing. No innerHTML.
+// link menu of a file, an image's too. A file gone from the folder is a dimmed card that says so; a click on it goes the way of
+// opening any file, so the app says it no longer exists. No innerHTML.
 import { GONE_TEXT, sizeLabel } from '../attachments.ts'
 import { LOOK_MAX, type FileLook } from '../ipc.ts'
 import { glyph, type GlyphName } from './glyphs.ts'
@@ -15,8 +16,8 @@ export interface FileViewDeps {
   open(path: string): void
   /** Opens an image in the viewer over the channel's pane (A3); `from` is the thumbnail that was clicked. */
   view(path: string, from: HTMLElement): void
-  /** The menu of a file at page coordinates (an image's has "Ver imagem" in it). */
-  menu(x: number, y: number, path: string, image: boolean, from: HTMLElement): void
+  /** The menu of a file at page coordinates. */
+  menu(x: number, y: number, path: string): void
   /** What a click on a card does, said on it ("Baixar" on the remote, where a file is downloaded). Absent: the label alone. */
   readonly action?: string
 }
@@ -91,10 +92,10 @@ export function createFileViews(deps: FileViewDeps, now: () => number = Date.now
     b.setAttribute('aria-label', `${f.name}, ${f.label}`)
     b.addEventListener('click', ev => {
       ev.stopPropagation()
-      if (b.classList.contains('gone')) return
-      if (f.kind === 'image') deps.view(f.path, b); else deps.open(f.path)
+      // A gone image has no picture to view: it goes the way of any file, and the app says it is missing.
+      if (f.kind === 'image' && !b.classList.contains('gone')) deps.view(f.path, b); else deps.open(f.path)
     })
-    b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); deps.menu(ev.clientX, ev.clientY, f.path, f.kind === 'image' && !b.classList.contains('gone'), b) })
+    b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); deps.menu(ev.clientX, ev.clientY, f.path) })
   }
 
   const card = (f: ViewFile, gone: boolean): HTMLButtonElement => {

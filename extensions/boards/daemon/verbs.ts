@@ -1,12 +1,13 @@
 // The verbs of the `boards` namespace: what any agent does with boards. Each is registered with the door (both exits: MCP tool
 // `mcp__tether__boards_<name>` and CLI `tether boards <name>`) over the operations of ops.ts, the same ones the screen's requests
-// call, and shares the handling of the other namespaces: a refusal with a `code` is the verb's error result. The arguments are
+// call, and shares the handling of the other namespaces: a refusal with a `code` is the verb's error result; a caller without the proof of
+// identity is refused with `not-proven` before the verb runs, unless the verb only reads (`BoardVerbDef.needsProof`). The arguments are
 // `VERB_ARGS` of schema.ts (the input schema is derived from it). Opening a board on the screen is not a verb: tetherd cannot open
 // a pane, and the person's own link does it (`tether focus tether://board/<id> --pad desk|panel|global`); the answers carry the link.
 import { boardUrl, parseTetherUrl } from '../../../app/shared/tether-url.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { TetherDaemon, VerbResult } from '../../../src/daemon/ext-api.ts'
-import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
+import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
+import { fail, failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { inputSchemaOf } from '../../issues/daemon/json-schema.ts'
 import { STAGE_MANY } from '../../issues/words.ts'
 import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
@@ -24,6 +25,11 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
   positional?: readonly string[]
   /** The text carries everything the agent needs: the MCP door omits the data block. */
   textComplete?: boolean
+  /**
+   * Whether the call needs the caller's proof of identity: anyone may name another's slot, so only a pure read runs without it
+   * (the rest is refused). Required, so a new verb has to say it; a function decides by the raw arguments.
+   */
+  needsProof: boolean | ((args: Record<string, unknown>) => boolean)
   /** `callerDesk`: the desk the calling agent's pane is in (absent: in the drawer or in no desk). Only `create` reads it. */
   run(ctx: ops.BoardsCtx, args: VerbArgsOf<N>, callerDesk?: string): Promise<VerbResult>
 }
@@ -58,6 +64,7 @@ const verb = <N extends VerbArgsName>(def: BoardVerbDef<N>): BoardVerbDef => def
 export const BOARD_VERBS: readonly BoardVerbDef[] = [
   verb({
     name: 'create',
+    needsProof: true,
     description: `Make a board: a saved cut of the issues (a name, a filter, a way of looking) the person opens on her screen, in a tab or in a pad. Make one only when she asks, and check \`boards_list\` first for one that already does it. Answers the id and the link; open it with \`tether focus <link> --pad desk|panel|global\`. The board only reads the issues. Sorting the columns is the screen's, not a field. ${BORN}`,
     help: 'Cria um quadro: <nome> (--filter JSON, --view kanban|list|panel, --desk <mesa>).',
     docs: { name: 'The name of the board, one short line.', filter: `${FILTER} ${BORN}`, view: 'How it looks: kanban (default), list or panel.', desk: DESK },
@@ -72,6 +79,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'list',
+    needsProof: false,
     description: 'List the boards: id, name, view and the filter in one line. Check it before making a new one.',
     help: 'Lista os quadros: id, nome, jeito de olhar e filtro.',
     docs: {},
@@ -88,6 +96,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'read',
+    needsProof: false,
     description: 'Read one board: name, filter (as a sentence and as the record keeps it), view, grouping, desk pin, its link, how many issues each column holds and, when its list was handed to an agent, how many have gone ("Com knot: 2 de 7 já foram"). Does not list the issues: use `issues_list` for those.',
     help: 'Lê um quadro: <quadro> (nome, filtro, jeito de olhar, mesa, link e quantas issues em cada coluna).',
     docs: { board: REF },
@@ -114,6 +123,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'set',
+    needsProof: true,
     description: 'Change a board: name, view, filter, grouping of the list, how a narrow kanban shows its columns, desk pin. What you leave out stays. A `filter` replaces the whole filter (read the board first to change one condition). Sorting the columns is the screen\'s, not a field.',
     help: 'Muda um quadro: <quadro> (--name, --view, --filter JSON, --group none|agent|tag|tidy, --narrow tabs|vertical|horizontal, --desk <mesa> ou "" para soltar).',
     docs: { board: REF, name: 'The new name.', view: 'kanban, list or panel.', filter: `The new filter, whole. ${FILTER}`, group: 'How the list groups its rows: none, agent, tag or tidy.', narrow: 'How a kanban too narrow for all its columns shows them: horizontal (sanfona horizontal, the default: closed columns as thin rails), vertical (sanfona vertical: one open column between bars) or tabs (guias).', desk: `${DESK} "" takes the pin away.` },
@@ -130,6 +140,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'order',
+    needsProof: true,
     description: 'Put the board\'s list in this order: the issues you name come first, in the order you name them, and the rest follow in the order they had. It is the same as the person dragging them. If the list was handed to an agent, he is told the new order once, 2 s after the last change. `ids` are issue ids or numbers (`#12`).',
     help: 'Põe a lista do quadro nesta ordem: [quadro] <ids…> (as issues citadas primeiro, na ordem dita; as outras depois, como estavam).',
     docs: { board: REF, ids: 'The issues to put first, in order: ids or numbers (`#12`).' },
@@ -147,6 +158,7 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'hand',
+    needsProof: true,
     description: 'Hand the board\'s list to an agent, as the person\'s "Entregar a…" does: the issues with no owner, or still planning, pass to him; those under way or presenting with another agent stay with that agent (and are in the delivery all the same). He is told once, with the list in order. What to hand: `all` (the whole open list), `ids` (issues named), or neither: what the person has chosen on her screen ("essas"). With nothing chosen, or more than 20, it refuses and says to ask her.',
     help: 'Entrega a lista a um agente: <agente> [quadro] (--all a lista toda, --ids as citadas; sem nenhum, as que a pessoa escolheu na tela).',
     docs: { board: REF, agent: 'The agent: slot id or the unique name of a live agent.', ids: 'Only these issues (ids or numbers like `#12`), at most 20.', all: 'The whole open list, as in sight.' },
@@ -171,6 +183,24 @@ export const INSTRUCTIONS = [
   'A board only reads the issues. The skill `board` has the step by step.',
 ].join('\n')
 
+const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
+
+/** What the refused caller does next: the tools always carry the proof; a pane started again gets a new key. */
+const NOT_PROVEN_TEXT = 'este verbo só roda com prova de quem chama; use as ferramentas boards_* do servidor tether, ou reinicie a guia para ela receber a chave de novo. Nada foi feito.'
+
+/** Fails closed: only an explicit `false` lets a call run without proof; a rule that throws counts as needing it. */
+const provingNeeded = (needs: BoardVerbDef['needsProof'], args: Record<string, unknown>): boolean => {
+  try { return (typeof needs === 'function' ? needs(args) : needs) !== false } catch { return true }
+}
+
+/** A call that came without the proof of identity leaves marked, in the data, the text and the log. */
+function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
+  if (caller.proven) return r
+  log(`boards ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
+  const data = typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data) ? r.data : {}
+  return { ...r, text: `${r.text} (${NOT_PROVEN_CALLER})`, data: { ...data, proven: false } }
+}
+
 /** The input schema of a verb, derived from its `VERB_ARGS`. */
 export const inputOf = (def: BoardVerbDef): Record<string, unknown> => inputSchemaOf(VERB_ARGS[def.name], def.docs)
 
@@ -181,14 +211,19 @@ export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
     out.push(api.verbs.register({
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
+        if (!caller.proven && provingNeeded(def.needsProof, raw)) {
+          api.log(`boards ${def.name} recusado a ${caller.slotId}: sem prova de identidade (${caller.via})`)
+          return fail('not-proven', NOT_PROVEN_TEXT, { proven: false })
+        }
+        let r: VerbResult
         try {
           const ctx = await ready
-          return await def.run(ctx, readVerbArgs(def.name, raw), caller.state.desk?.id)
+          r = await def.run(ctx, readVerbArgs(def.name, raw), caller.state.desk?.id)
         } catch (e) {
-          const r = failOf(e)
+          r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`boards ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)
-          return r
         }
+        return mark(r, caller, def.name, (m) => api.log(m))
       },
     }))
   }

@@ -11,7 +11,7 @@ import type { LeaveResult, MoveUnit } from '../../app/renderer/pane-leave.ts'
 import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { CommandRegistry, type CommandContext } from '../../app/renderer/commands.ts'
-import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_TITLE, CONVERTED_DESK_DEFAULT, nameFieldKey } from '../../app/renderer/drawer-convert-rules.ts'
+import { canConvertDrawer, convertedDeskName, CONVERT_DRAWER_COMMAND, CONVERT_DRAWER_TITLE, CONVERTED_DESK_DEFAULT, ISSUES_LEFT_BEHIND, nameFieldKey, rehomeDrawerIssues } from '../../app/renderer/drawer-convert-rules.ts'
 import { makeDesk, type Desk, type Shell } from './support/desk-rig.ts'
 
 interface Exits { carry(units: () => readonly MoveUnit[]): Promise<LeaveResult> }
@@ -194,6 +194,52 @@ describe('converting the drawer into a desk', () => {
     assert.notEqual(result.ok, true)
     assert.deepEqual(shape(drawer), before)
     assert.deepEqual(r.requests, [])
+  })
+})
+
+describe("the drawer's issues follow it", () => {
+  const run = (over: { tellDesks?: () => Promise<void>; rehome?: () => Promise<unknown> } = {}) => {
+    const did: string[] = []
+    const logged: string[] = []
+    const told: string[] = []
+    const done = rehomeDrawerIssues({
+      tellDesks: () => { did.push('desks'); return over.tellDesks?.() ?? Promise.resolve() },
+      rehome: () => { did.push('rehome'); return over.rehome?.() ?? Promise.resolve({ moved: 1 }) },
+      log: m => { logged.push(m) },
+      tell: t => { told.push(t) },
+    })
+    return { did, logged, told, done }
+  }
+
+  test('they are asked to move only once tetherd answered that it knows the new desk', async () => {
+    let known = (): void => {}
+    const r = run({ tellDesks: () => new Promise(resolve => { known = resolve }) })
+    await settle()
+    assert.deepEqual(r.did, ['desks'], 'nothing is asked while the answer is out')
+    known()
+    await r.done
+    assert.deepEqual(r.did, ['desks', 'rehome'])
+    assert.deepEqual([r.logged, r.told], [[], []])
+  })
+
+  test('tetherd did not take the desks: nothing is asked, and the failure is logged and told', async () => {
+    const r = run({ tellDesks: () => Promise.reject(new Error('sem conexão')) })
+    await r.done
+    assert.deepEqual(r.did, ['desks'])
+    assert.match(r.logged.join(), /sem conexão/)
+    assert.deepEqual(r.told, [ISSUES_LEFT_BEHIND])
+  })
+
+  test('a refused move is logged and told; with no issues extension it is only logged', async () => {
+    const refused = (code: string) => run({ rehome: () => Promise.reject(Object.assign(new Error(`recusa ${code}`), { code })) })
+    const noDesk = refused('no-desk')
+    await noDesk.done
+    assert.match(noDesk.logged.join(), /recusa no-desk/)
+    assert.deepEqual(noDesk.told, [ISSUES_LEFT_BEHIND])
+    const off = refused('unknown-request')
+    await off.done
+    assert.equal(off.logged.length, 1)
+    assert.deepEqual(off.told, [])
   })
 })
 

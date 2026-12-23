@@ -34,6 +34,7 @@ export function stateLine(s: CodeState): string {
 
 export const codeAddVerb: EffortVerbDef = {
   name: 'code-add',
+  needsProof: true,
   description: 'Give an effort a repository of its work: `repo`, the `branch` the work is on, and optionally the `delivery` branch and the pull request address `pr`. The repository is kept as a place (never an absolute path). One branch per repository; an effort may have several repositories.',
   help: 'Põe um repositório e o ramo do trabalho num effort (--repo, --branch, --delivery, --pr).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, repo: REPO_PROP, branch: BRANCH_PROP, delivery: DELIVERY_PROP, pr: PR_PROP }, required: ['effort', 'repo', 'branch'] },
@@ -51,6 +52,7 @@ export const codeAddVerb: EffortVerbDef = {
 
 export const codeSetVerb: EffortVerbDef = {
   name: 'code-set',
+  needsProof: true,
   description: 'Change what an effort keeps of one of its repositories (`repo`: a folder of it or its place): the `branch`, the `delivery` branch ("" = the default) or the `pr` address ("" clears).',
   help: 'Muda o ramo, a entrega ou o pedido de merge de um repositório do effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, repo: REPO_PROP, branch: BRANCH_PROP, delivery: DELIVERY_PROP, pr: PR_PROP }, required: ['effort', 'repo'] },
@@ -68,6 +70,7 @@ export const codeSetVerb: EffortVerbDef = {
 
 export const codeRemoveVerb: EffortVerbDef = {
   name: 'code-remove',
+  needsProof: true,
   description: "Take a repository out of an effort (`repo`: a folder of it or its place). Nothing in the repository is touched.",
   help: 'Tira um repositório de um effort.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, repo: REPO_PROP }, required: ['effort', 'repo'] },
@@ -80,6 +83,7 @@ export const codeRemoveVerb: EffortVerbDef = {
 
 export const codeVerb: EffortVerbDef = {
   name: 'code',
+  needsProof: false,
   description: 'What git says now about the code of an effort, per repository: commits ahead of the delivery branch (how many, and the subjects of the first 20), already merged there (by history or by patches, for a cherry-pick), pushed to origin (and how many to push or pull), and where the branch is open on this machine (worktree path, uncommitted changes). Read when asked, never stored. A repository that is not on this machine comes back `missing`.',
   help: 'Mostra o estado do código de um effort lido do git agora (--fresh pula o cache de 30 s).',
   input: { type: 'object', properties: { effort: EFFORT_PROP, fresh: FRESH_PROP }, required: ['effort'] },
@@ -92,6 +96,7 @@ export const codeVerb: EffortVerbDef = {
 
 export const codeManyVerb: EffortVerbDef = {
   name: 'code-many',
+  needsProof: false,
   description: `The same as \`code\` for several efforts at once (\`efforts\`: ids, at most ${CODE_MANY_MAX}), for the cards in view. An id that is not an effort comes back in \`unknown\`.`,
   help: 'O estado do código de vários efforts de uma vez (ids).',
   input: { type: 'object', properties: { efforts: { type: 'array', items: { type: 'string' }, description: `Effort ids, at most ${CODE_MANY_MAX}.` }, fresh: FRESH_PROP }, required: ['efforts'] },
@@ -106,6 +111,7 @@ export const codeManyVerb: EffortVerbDef = {
 
 export const codeProbeVerb: EffortVerbDef = {
   name: 'code-probe',
+  needsProof: false,
   description: 'Ask git about a folder (`path`, absolute): is it inside a repository (`repo`) and which branch is it on now (`branch`, absent when HEAD is detached). A folder that is no repository answers `repo: false`, not an error. Reads only.',
   help: 'Diz se uma pasta é repositório git e em que ramo ela está.',
   input: { type: 'object', properties: { path: { type: 'string', description: 'An absolute folder of this machine.' } }, required: ['path'] },

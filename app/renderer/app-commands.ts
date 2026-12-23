@@ -8,8 +8,6 @@ import { DRAWER_NUMBERS } from '../shared/drawer-settings.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { DIRECTIONS, DUPLICATE_LABEL, EMPTY_SUFFIX, NEW_EMPTY_DESK_LABEL, NEW_EMPTY_FRAME_LABEL, NEW_FRAME_LABEL, NEW_PANEL_LABEL, NEW_TAB_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import type { FontSizeCommand } from '../shared/font.ts'
-import type { ThemeSetting } from '../shared/theme.ts'
-import type { DimLevel } from '../shared/ui-settings.ts'
 import type { Level } from './shortcuts.ts'
 import { ALLOW_SUSPEND_LABEL, NO_SUSPEND_LABEL } from './suspend.ts'
 import type { PaletteMode } from './palette-rules.ts'
@@ -85,18 +83,10 @@ export interface CommandHost {
   closePeek(): void
   /** "Espiar guia…": a picker of every tab (and of the live agents with no tab); the pick opens in the card. */
   pickPeek(): void
-  setTheme(setting: ThemeSetting): void
-  toggleDeskLine(): void
-  toggleTabBorder(): void
-  toggleDimUnfocused(): void
-  /** The × on the tabs: shown or hidden (ui.tabClose). */
-  toggleTabClose(): void
   /** The window's zoom (ui.zoom): one step up (1), one down (-1) or back to 100%. */
   zoom(step: 1 | -1 | 'reset'): void
   /** The size of the channels' text (ui.chatTextScale): one step up (1), one down (-1) or back to 100%. */
   chatTextScale(step: 1 | -1 | 'reset'): void
-  /** Picks the strength of the dim and turns the dim on. */
-  setDimLevel(level: DimLevel): void
   openTerminalTheme(): void
   fontSize(command: FontSizeCommand): void
   openProfiles(): void
@@ -118,7 +108,9 @@ export interface CommandHost {
   relaunchApp(): void
   toggleDevTools(): void
   toggleFullscreen(): void
-  showPalette(mode: PaletteMode, query?: string): void
+  showPalette(mode: PaletteMode): void
+  /** The value box of one setting (the same one a row of Ctrl+P opens). */
+  editSetting(key: string): void
   /** Ctrl+Shift+T: the last pane closed comes back (a slot resumes; a pane type says what else reopens). */
   reopenClosed(): void
   /** The tabs of the active group: next / previous (wrapping), the N-th, the last. */
@@ -244,24 +236,14 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pad.move-to-other-side', title: 'Mover prancheta para a outra barra', group: GROUP.sidebars, icon: 'arrows-left-right', when: ctx => !!ctx.pad, run: () => host.moveCurrentPad() },
     { id: 'pad.reset-location', title: 'Restaurar posição padrão da prancheta', group: GROUP.sidebars, icon: 'arrow-counter-clockwise', when: ctx => !!ctx.pad && !!ctx.padMoved, run: () => host.restoreCurrentPad() },
     // ----- look -----
-    { id: 'theme.light', title: 'Tema: Claro', group: GROUP.look, icon: 'sun', run: () => host.setTheme('light') },
-    { id: 'theme.auto', title: 'Tema: Automático', group: GROUP.look, icon: 'circle-half', run: () => host.setTheme('auto') },
-    { id: 'theme.dark', title: 'Tema: Escuro', group: GROUP.look, icon: 'moon', run: () => host.setTheme('dark') },
-    { id: 'theme.pick', title: 'Tema… (a paleta filtrada)', group: GROUP.look, icon: 'palette', run: () => host.showPalette('commands', 'Tema') },
-    { id: 'ui.desk-line', title: 'Ligar ou desligar a linha da cor da mesa', group: GROUP.look, icon: 'minus', run: () => host.toggleDeskLine() },
-    { id: 'ui.tab-border', title: 'Ligar ou desligar a borda na guia do painel com foco', group: GROUP.look, icon: 'folder-open', run: () => host.toggleTabBorder() },
-    { id: 'ui.dim-unfocused', title: 'Ligar ou desligar o esmaecer dos quadros sem foco', group: GROUP.look, icon: 'square-half', run: () => host.toggleDimUnfocused() },
-    { id: 'ui.tab-close', title: 'Ligar ou desligar o × das guias', group: GROUP.look, icon: 'x', run: () => host.toggleTabClose() },
-    { id: 'ui.dim-weak', title: 'Esmaecer: fraco', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('weak') },
-    { id: 'ui.dim-medium', title: 'Esmaecer: médio', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('medium') },
-    { id: 'ui.dim-strong', title: 'Esmaecer: forte', group: GROUP.look, icon: 'square-half', run: () => host.setDimLevel('strong') },
+    { id: 'theme.pick', title: 'Tema…', group: GROUP.look, icon: 'palette', hideFromPalette: true, run: () => host.editSetting('theme') },
     { id: 'ui.zoom-in', title: 'Aumentar o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-plus', run: () => host.zoom(1) },
     { id: 'ui.zoom-out', title: 'Diminuir o zoom da interface', group: GROUP.look, icon: 'magnifying-glass-minus', run: () => host.zoom(-1) },
     { id: 'ui.zoom-reset', title: 'Zoom da interface em 100%', group: GROUP.look, icon: 'magnifying-glass', run: () => host.zoom('reset') },
     { id: 'chat.text-bigger', title: 'Aumentar o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(1) },
     { id: 'chat.text-smaller', title: 'Diminuir o texto do chat', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale(-1) },
     { id: 'chat.text-reset', title: 'Texto do chat em 100%', group: GROUP.look, icon: 'text-aa', run: () => host.chatTextScale('reset') },
-    { id: 'terminal.theme', title: 'Tema do Tether…', group: GROUP.look, icon: 'palette', run: () => host.openTerminalTheme() },
+    { id: 'terminal.theme', title: 'Tema do Tether…', group: GROUP.look, icon: 'palette', hideFromPalette: true, run: () => host.openTerminalTheme() },
     { id: 'font.increase', title: 'Aumentar a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('increase') },
     { id: 'font.decrease', title: 'Diminuir a fonte do terminal', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('decrease') },
     { id: 'font.reset', title: 'Fonte do terminal no tamanho padrão', group: GROUP.look, icon: 'text-aa', run: () => host.fontSize('reset') },
