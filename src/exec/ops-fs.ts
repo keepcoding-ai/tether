@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 
 import { writeAtomicSync } from './atomic-write.ts'
 import { readPrivateFileOp } from './read-private-file.ts'
+import { writePrivateFileOp } from './write-private-file.ts'
 
 let tmpSeq = 0
 
@@ -30,4 +31,6 @@ export const fsOps = {
   hashFile: (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex'),
   /** A file that holds a secret, read only when nobody but the user can reach it. */
   readPrivateFile: readPrivateFileOp,
+  /** Its writer: the file is born private and replaces the old one whole. */
+  writePrivateFile: writePrivateFileOp,
 }

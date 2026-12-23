@@ -6,15 +6,15 @@ import { open } from 'node:fs/promises'
 import type { PrivateRead } from './protocol.ts'
 import { readPrivateFileWin } from './win-key-file.ts'
 
-/** A key, a token, a small JSON: anything larger is not one of ours. */
+/** A key, a token, a small JSON: anything larger is not one of ours, unless the caller says how large its file may be. */
 export const PRIVATE_FILE_MAX = 65536
 
-export function readPrivateFileOp(path: string): Promise<PrivateRead> {
-  return process.platform === 'win32' ? readPrivateFileWin(path, PRIVATE_FILE_MAX) : readPrivateFilePosix(path)
+export function readPrivateFileOp(path: string, max = PRIVATE_FILE_MAX): Promise<PrivateRead> {
+  return process.platform === 'win32' ? readPrivateFileWin(path, max) : readPrivateFilePosix(path, max)
 }
 
 /** Owned by this process' user, with no permission bit for group or others. */
-async function readPrivateFilePosix(path: string): Promise<PrivateRead> {
+async function readPrivateFilePosix(path: string, max: number): Promise<PrivateRead> {
   let file
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK) // non-blocking: a planted FIFO would hold the open for ever
@@ -27,7 +27,7 @@ async function readPrivateFilePosix(path: string): Promise<PrivateRead> {
     if (!s.isFile()) return { refused: 'não é um arquivo comum' }
     if (s.uid !== process.geteuid!()) return { refused: `o dono do arquivo é outra conta (uid ${s.uid})` }
     if ((s.mode & 0o077) !== 0) return { refused: `o arquivo está aberto a outras contas (modo ${(s.mode & 0o777).toString(8)})` }
-    if (s.size > PRIVATE_FILE_MAX) return { refused: 'o arquivo é grande demais' }
+    if (s.size > max) return { refused: 'o arquivo é grande demais' }
     return { text: await file.readFile('utf8') }
   } finally {
     await file.close()

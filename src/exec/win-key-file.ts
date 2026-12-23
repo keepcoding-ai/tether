@@ -183,6 +183,11 @@ export async function placePrivateFile(handle: number, path: string, text: strin
   n.closeHandle(handle)
 }
 
+/** `text` at `path`, in a file born private (at `staged`, a new name in the same folder) that replaces what is there. Throws when it cannot be. */
+export async function writePrivateFileWin(staged: string, path: string, text: string): Promise<void> {
+  await placePrivateFile(createPrivateFile(staged, currentSid()), path, text)
+}
+
 let ownSid: string | undefined
 /** The SID of the user this process runs as, from its own token (no `whoami` child: every client connection needs it). */
 function currentSid(): string {

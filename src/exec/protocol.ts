@@ -58,7 +58,8 @@ export interface OpTypes {
   readdir: { args: [path: string]; value: DirEntry[] }
   exists: { args: [path: string]; value: boolean }
   hashFile: { args: [path: string]; value: string }
-  readPrivateFile: { args: [path: string]; value: PrivateRead }
+  readPrivateFile: { args: [path: string, max?: number]; value: PrivateRead }
+  writePrivateFile: { args: [path: string, text: string]; value: null }
   resolveClaude: { args: [env: EnvMap]; value: string }
   resolveCodex: { args: [env: EnvMap]; value: CodexCmd }
   ensureSettingsFile: { args: [file: string, content: string]; value: string }
@@ -113,6 +114,7 @@ export const OP_META = {
   exists: { lane: 'io', idempotent: true },
   hashFile: { lane: 'work', idempotent: true },
   readPrivateFile: { lane: 'io', idempotent: true },
+  writePrivateFile: { lane: 'io', idempotent: true },
   resolveClaude: { lane: 'work', idempotent: true },
   resolveCodex: { lane: 'io', idempotent: true },
   ensureSettingsFile: { lane: 'io', idempotent: true },
