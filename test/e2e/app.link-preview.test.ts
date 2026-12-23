@@ -40,8 +40,9 @@ type Hooks = {
   createDesk(side: 'before' | 'after', relativeTo?: string): string
   switchDesk(id: string): void
   deskOf(id: string): string | undefined
+  panelIds(): string[]
 }
-declare const window: { __tether: Hooks }
+declare const window: { __tether: Hooks; tether: { settingsSet(key: string, value: unknown): Promise<unknown> } }
 declare const document: any
 
 const require = createRequire(import.meta.url)
