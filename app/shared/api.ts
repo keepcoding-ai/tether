@@ -153,6 +153,8 @@ export interface TetherApi {
   reportFault(fault: import('./fault-page.ts').PageFault): void
   /** The recorded faults of every process, the most recently seen first; already redacted. */
   listFaults(): Promise<import('../../src/core/faults.ts').Fault[]>
+  /** Hands the fault of signature `sig` to an agent, on the person's act; the text is composed by tetherd. */
+  handFault(sig: string, target: import('./fault-hand.ts').FaultTarget): Promise<import('./fault-hand.ts').FaultHandResult>
   /** Sends a request to the daemon; resolves with the daemon's reply (an `error` reply resolves, it does not throw). */
   request(body: RequestBody): Promise<Reply>
   /** Fire-and-forget keystrokes. */

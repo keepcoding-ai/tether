@@ -4,6 +4,11 @@
 // SlotPort, so its door stays inert for good. Reads that find nothing answer empty rather than throw, except readScreen,
 // which has no honest empty answer.
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { agentRegistry } from '../../agents/registry.ts'
+import { faultsDir } from '../../core/faults-capture.ts'
+import { createFaultStore } from '../../core/faults-store.ts'
+import { FAULT_HAND_REQUEST } from '../../../app/shared/fault-hand.ts'
+import { createFaultHand } from '../fault-hand.ts'
 import type { LaunchPlan } from '../../agents/types.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import type { SlotState } from '../protocol.ts'
@@ -89,6 +94,7 @@ export class DoorHost implements DoorSeams {
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
     this.ask = opts.ask ? this.coreAsk() : undefined
+    if (opts.ask) this.coreFaultHand()
   }
 
   /** The ask queue on the core's own parts of the door: verbs and delivery as an extension gets them, under `core`. */
@@ -104,6 +110,33 @@ export class DoorHost implements DoorSeams {
     })
     ask.register(own)
     return ask
+  }
+
+  /** The app's request that hands a recorded fault to an agent (../fault-hand.ts); only in tetherd's own door. */
+  private coreFaultHand(): void {
+    const own = this.coreOwn
+    own.add(this.mcp.enableDelivery())
+    const hand = createFaultHand({
+      faults: async () => this.portRef ? createFaultStore({ dir: faultsDir(this.portRef.home) }).list() : [],
+      slots: this.slotsService.apiFor(ASK_OWNER, own),
+      delivery: this.delivery.apiFor(ASK_OWNER, own),
+      takesChannel: (kind) => { const a = agentRegistry.get(kind); return !!a?.mcp?.http && !!(a.channel || a.channelPlan) },
+      channelOpen: (slotId, ms) => new Promise((resolve) => {
+        const done = (): void => { clearTimeout(timer); sub.dispose(); resolve() }
+        const sub = this.mcp.onDidStream((id, open) => { if (id === slotId && open) done() })
+        const timer = setTimeout(done, ms)
+        if (this.mcp.connected(slotId)) done()
+      }),
+      desk: (ref) => {
+        const desk = this.desks.pointed(ref)
+        if (desk.kind === 'system') throw new DoorError('bad-request', `a mesa "${desk.name}" é de sistema`)
+        return desk.id
+      },
+    })
+    this.extRequests.requestsFor(ASK_OWNER, own).handle(FAULT_HAND_REQUEST, (args, ctx) => {
+      if (ctx.client !== 'app') throw new DoorError('door-denied', 'só o app entrega uma falha a um agente')
+      return hand(args)
+    })
   }
 
   /** Tells the person's clients something of the core's own: an `ext-event` under `core`. */

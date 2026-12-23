@@ -14,6 +14,7 @@ import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
+import { FAULT_HAND_REQUEST, faultHandResult } from '../shared/fault-hand.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
@@ -28,6 +29,7 @@ ipcRenderer.on('perf:ping', (_e, seq: number) => ipcRenderer.send('perf:pong', s
 const api: TetherApi = {
   reportFault: fault => ipcRenderer.send('faults:record', fault),
   listFaults: () => ipcRenderer.invoke('faults:list'),
+  handFault: (sig, target) => ipcRenderer.invoke('tether:request', { t: 'ext-request', ext: 'core', name: FAULT_HAND_REQUEST, args: { sig, target } }).then(faultHandResult),
   request: body => ipcRenderer.invoke('tether:request', body),
   notice: (notice: Notice) => ipcRenderer.send('tether:notice', notice),
   onEvent: listener => on<DaemonEvent>('tether:event', listener),
