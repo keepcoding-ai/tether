@@ -49,6 +49,11 @@ export type ProfileInput = Omit<Profile, 'id'> & {
    * extension is off, or it is derived in an agents.json that did not travel), as a read of the file keeps it. Never stored.
    */
   keepUnknownAgent?: boolean
+  /**
+   * Set by the sync, whose list already has unique names: another profile still holds this name only until the rest of the
+   * list is saved (names that swapped, a holder about to be removed). Never stored.
+   */
+  allowSameName?: boolean
 }
 
 export interface ProfilesFile {
@@ -351,7 +356,7 @@ export function upsertProfile(profiles: Profile[], input: ProfileInput): { profi
   const id = input.id ?? uniqueId(input.name, profiles.map((p) => p.id))
   const name = input.name.trim().toLowerCase()
   const clash = profiles.find((p) => p.id !== id && p.name.trim().toLowerCase() === name)
-  if (clash) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
+  if (clash && !input.allowSameName) throw new ProfileError(`já existe um perfil chamado "${clash.name}" (${clash.id})`)
   const profile = normalize(input, id)
   const idx = profiles.findIndex((p) => p.id === id)
   const next = profiles.map((p) => {

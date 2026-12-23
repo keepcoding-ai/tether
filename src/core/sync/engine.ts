@@ -18,7 +18,7 @@ import type { Profile } from '../profile.ts'
 import { createEntityStore, serializeEntity } from '../storage/entity-store.ts'
 import { exportHabits, HABITS_COLLECTION, importHabits, type HabitMode, type HabitsWork } from './codecs/habits.ts'
 import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type LayoutJson } from './codecs/layout.ts'
-import { exportProfiles, importProfiles } from './codecs/profiles.ts'
+import { exportProfiles, importProfiles, type LocalNames } from './codecs/profiles.ts'
 import { exportSettings, importSettings } from './codecs/settings.ts'
 import { exportSlots, importSlots } from './codecs/slots.ts'
 import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
@@ -206,6 +206,16 @@ interface EngineState {
    * Their panes are on the desks without a slot, and the app must not take them for orphans (app/main/layout-file.ts reads this).
    */
   waiting: string[]
+  /** Profiles renamed on this machine only, because their shared name was taken here: the export sends the shared one. */
+  localNames: LocalNames
+}
+
+/** The profiles under their shared names. One the person renamed since goes out with the new name. */
+function withSharedNames(profiles: Profile[], names: LocalNames): Profile[] {
+  return profiles.map((p) => {
+    const n = Object.hasOwn(names, p.id) ? names[p.id] : undefined
+    return n && n.to === p.name ? { ...p, name: n.from } : p
+  })
 }
 
 function readState(home: string): EngineState {
@@ -213,12 +223,16 @@ function readState(home: string): EngineState {
   const base: Record<string, string> = {}
   if (isObject(doc) && isObject(doc.base)) for (const [k, v] of Object.entries(doc.base)) if (typeof v === 'string') base[k] = v
   const waiting = isObject(doc) && Array.isArray(doc.waiting) ? doc.waiting.filter((x): x is string => typeof x === 'string') : []
-  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting }
+  const localNames: LocalNames = {}
+  if (isObject(doc) && isObject(doc.localNames)) {
+    for (const [id, n] of Object.entries(doc.localNames)) if (isObject(n) && typeof n.from === 'string' && typeof n.to === 'string') localNames[id] = { from: n.from, to: n.to }
+  }
+  return { base, needsImport: isObject(doc) && doc.needsImport === true, waiting, localNames }
 }
 
 function writeState(home: string, s: EngineState): void {
   mkdirSync(home, { recursive: true })
-  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}) })
+  writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}), ...(s.waiting.length > 0 ? { waiting: s.waiting } : {}), ...(Object.keys(s.localNames).length > 0 ? { localNames: s.localNames } : {}) })
 }
 
 /** The next sync imports the folder even when the pull brings nothing (keys arrived: what was locked may open now). */
@@ -267,8 +281,8 @@ interface Projection {
 }
 
 /** This machine's working files as entities (the four exports), with the maps they grew. */
-function project(work: Working, places: PlaceMap, ids: DeskIds, opts: SyncEngineOpts): Projection {
-  const p = exportProfiles(work.profiles, places, opts)
+function project(work: Working, places: PlaceMap, ids: DeskIds, localNames: LocalNames, opts: SyncEngineOpts): Projection {
+  const p = exportProfiles(withSharedNames(work.profiles, localNames), places, opts)
   const slotNames = Object.fromEntries(work.slots.flatMap((m) => (m.name === undefined ? [] : [[m.slotId, m.name]])))
   const l = exportLayout(work.layout, p.map, ids, { ...opts, slotNames })
   const layoutOk = !l.skipped.includes('layout')
@@ -375,7 +389,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const opts = operation()
     const work = await ports.read()
     const state = readState(home)
-    const proj = project(work, readPlaceMap(home), readDeskIds(home), opts)
+    const proj = project(work, readPlaceMap(home), readDeskIds(home), state.localNames, opts)
     persistMaps(proj) // before the files: a uid minted for a desk must not be minted again
     const written: string[] = []
     const removed: string[] = []
@@ -413,7 +427,9 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const base = baseOf(proj, state.base)
     for (const key of held) base[key] = HELD
     const existing = new Set(work.slots.map((m) => m.slotId))
-    writeState(home, { ...state, base, waiting: state.waiting.filter((id) => !existing.has(id)) })
+    // A local name the person changed is over: choosing that same text later is a name like any other.
+    const localNames = Object.fromEntries(Object.entries(state.localNames).filter(([id, n]) => work.profiles.some((p) => p.id === id && p.name === n.to)))
+    writeState(home, { ...state, base, localNames, waiting: state.waiting.filter((id) => !existing.has(id)) })
     return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings], born: state.waiting.filter((id) => existing.has(id)) }
   }
 
@@ -502,7 +518,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (Object.keys(plan).length > 0) {
       // Before the desks land: an import cut short must not leave their panes looking like orphans.
       const before = readState(home)
-      writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]) })
+      // The local names too: cut short, the next export must already know them.
+      writeState(home, { ...before, waiting: uniqSorted([...before.waiting, ...waiting]), localNames: { ...before.localNames, ...pr.localNames } })
       await ports.apply(plan)
     }
 
@@ -526,13 +543,13 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       ...(work.habits ? { habits: { ...work.habits, ...plan.habits } } : {}),
     }
     const state = readState(home)
-    const proj = project(next, places, lr ? lr.ids : ids, opts)
+    const proj = project(next, places, lr ? lr.ids : ids, pr.localNames, opts)
     persistMaps(proj)
     const newBase = baseOf(proj, state.base)
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
     for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
-    writeState(home, { base: newBase, needsImport: false, waiting })
+    writeState(home, { base: newBase, needsImport: false, waiting, localNames: pr.localNames })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
     if (!layoutOk) skipped.push('layout')
