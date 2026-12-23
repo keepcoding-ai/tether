@@ -82,6 +82,11 @@ export interface SlotMeta {
   conversationStart?: string
   /** Whether anything was ever submitted to the slot: false at creation, true at the first submission. Absent on slots from before the field existed. */
   hadConversation?: boolean
+  /**
+   * The slot came by sync from a machine where it had a conversation, which did not travel. Set at import, gone at the
+   * first submission here. It travels on as `hadConversation` when this machine exports the slot.
+   */
+  conversationElsewhere?: true
   /** Agent door: a terminal pane is asked for in this desk; written before `create` answers, cleared by a desk map that shows the slot. */
   paneRequest?: { deskId: string }
   /** The desk the slot was born on (id and name then): set at creation when the request names a desk, else at the first desk map that shows the slot. Never changed; absent on older slots (never backfilled). */
