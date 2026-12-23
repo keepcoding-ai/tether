@@ -421,9 +421,9 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     let bar: SectionView['bar']
     if (milestones) {
       const done = top.filter((n) => n.state === 'done').length
-      // The words count what is really stuck inside the milestones (the deepest blocked items); the bar counts milestones.
+      // The words count what is really stuck (the deepest blocked items, a milestone with none inside being one); the bar counts milestones.
       const holds = new Set(walk.nodes.filter((n) => n.state === 'blocked').map((n) => n.item.parent))
-      const stuck = walk.nodes.filter((n) => n.depth > 1 && n.state === 'blocked' && !holds.has(n.item.id)).length
+      const stuck = walk.nodes.filter((n) => n.state === 'blocked' && !holds.has(n.item.id)).length
       summary = `${done} de ${milestoneCount(top.length)} ${done === 1 && top.length === 1 ? 'feito' : 'feitos'}${stuck > 0 ? `, ${planStateCount('blocked', stuck)}` : ''}`
       bar = { done, doing: top.filter((n) => n.state === 'doing').length, blocked: top.filter((n) => n.state === 'blocked').length, all: top.length }
     } else {

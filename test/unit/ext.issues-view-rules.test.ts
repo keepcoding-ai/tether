@@ -313,11 +313,13 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(layoutOf(new Scene('A\n  x a').document()).sections[0]!.summary, '1 de 1 marco feito')
   })
 
-  test('the blocked number counts what is stuck inside the milestones, the deepest ones; the bar counts milestones', () => {
+  test('the blocked number counts the deepest blocked items; the bar counts milestones', () => {
     const plan = layoutOf(new Scene('A\n  ! a\n  ! b\n  ! e\nB\n  G\n    ! c\n  . d\n! E\n- F\n  ! f').document()).sections[0]!
-    // a, b, e and c: not the group G over c, not the childless milestone E, nothing under the parked F.
-    assert.equal(plan.summary, '0 de 3 marcos feitos, 4 travados')
+    // a, b, e, c and the childless milestone E: not the group G over c, nothing under the parked F.
+    assert.equal(plan.summary, '0 de 3 marcos feitos, 5 travados')
     assert.deepEqual(plan.bar, { done: 0, doing: 0, blocked: 3, all: 3 })
+    // A blocked milestone with nothing blocked inside is itself what is stuck.
+    assert.equal(layoutOf(new Scene('A\n  x a\n! B').document()).sections[0]!.summary, '1 de 2 marcos feitos, 1 travado')
   })
 
   test('yours: how many are left', () => {
