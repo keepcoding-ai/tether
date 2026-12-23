@@ -144,6 +144,25 @@ function toggler(w: ReturnType<typeof windowSet>) {
   return { switchTo, toggle }
 }
 
+describe('the default desk in layout.json', () => {
+  test('saved with its desk, at most one, never an agent desk or a system one; an agent mark takes it away', () => {
+    const w = windowSet()
+    w.set.setDefault('agent-1', true)
+    w.set.setDefault('desk-2', true)
+    assert.deepEqual(w.set.toJSON().desks.filter(d => d.default).map(d => d.id), ['desk-2'])
+    w.set.setAgent('desk-2', true)
+    assert.deepEqual(w.set.toJSON().desks.filter(d => d.default), [])
+  })
+
+  test('restored through the load: the first common desk that says so', () => {
+    const w = windowSet([])
+    const desk = (id: string, extra: object): DeskLayout => ({ id, name: id, color: 'blue', frames: { grid: {}, views: {} }, ...extra }) as DeskLayout
+    Object.assign(w.set as object, { disposeAll: () => { (w.set as unknown as { row: DeskInfo[] }).row = [] } })
+    w.set.load({ desks: [desk('desk-1', { agent: true, default: true }), desk('desk-2', { default: true }), desk('desk-3', { default: true })], activeDesk: 'desk-2' })
+    assert.deepEqual(w.set.toJSON().desks.filter(d => d.default).map(d => d.id), ['desk-2'])
+  })
+})
+
 describe('an agent desk opens as a popup', () => {
   test('over the desk the person is on, which stays the saved active desk and the way back', () => {
     const w = windowSet()

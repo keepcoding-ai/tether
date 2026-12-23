@@ -13,7 +13,11 @@ import { HUE_NAMES, SPECIAL_DESK_TOKEN, type HueName } from '../shared/palette.t
  * `agent`: an agent's desk — a queue desk that opens as a popup over the desk the person is on (as a drawer does) and has no
  * segment of its own in the capsule, no position (Ctrl+1…9, Ctrl+Tab, move left/right) and never counts as the last desk.
  */
-export interface DeskInfo { id: string; name: string; color: DeskHue; asleep?: boolean; agent?: boolean }
+/**
+ * `default`: the default desk, where what the person's links open is born (person-desk-rules.ts linkDesk). At most one in the
+ * row, never an agent's desk.
+ */
+export interface DeskInfo { id: string; name: string; color: DeskHue; asleep?: boolean; agent?: boolean; default?: boolean }
 
 /** A common desk: a queue desk that is not an agent's (it has a segment, a position, and counts as the last desk). */
 export function isCommonDesk(d: { agent?: boolean | undefined }): boolean { return d.agent !== true }
@@ -26,7 +30,19 @@ export function setDeskAgent(desks: readonly DeskInfo[], id: string, agent: bool
   return desks.map(d => {
     if (d.id !== id) return d
     const { agent: _, ...rest } = d
-    return agent ? { ...rest, agent: true } : rest
+    if (!agent) return rest
+    const { default: __, ...plain } = rest
+    return { ...plain, agent: true }
+  })
+}
+
+/** Makes desk `id` the default one (the previous one loses the mark), or takes its mark away. An agent's desk never takes it. */
+export function setDeskDefault(desks: readonly DeskInfo[], id: string, on: boolean): DeskInfo[] {
+  if (!desks.some(d => d.id === id && isCommonDesk(d))) return [...desks]
+  return desks.map(d => {
+    if (d.id !== id && !on) return d
+    const { default: _, ...rest } = d
+    return d.id === id && on ? { ...rest, default: true } : rest
   })
 }
 

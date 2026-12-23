@@ -146,6 +146,11 @@ export function peekOpenButton(hasTab: boolean): PeekOpenButton {
     : { action: 'open-here', label: 'Abrir nesta mesa', title: 'Abrir nesta mesa: o agente ganha uma guia na mesa em que você está', icon: 'plus', primary: false, split: true }
 }
 
+/** The button of a followed link's card when there is a default desk: the target becomes a tab there (main.ts offerLink). */
+export function linkOpenButton(desk: string): PeekOpenButton {
+  return { action: 'open-here', label: `Abrir em ${desk}`, title: `Abrir em ${desk}: vira uma guia da mesa padrão e o cartão fecha`, icon: 'plus', primary: false, split: true }
+}
+
 /** What the tab says while its terminal is lent to the card (screen 6 of the preview). No buttons: the card covers them. */
 export interface LentNotice {
   title: string
