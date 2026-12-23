@@ -928,6 +928,14 @@ describe('the text of a block and of the description (description.ts)', () => {
   })
 })
 
+describe('the offer to write the vision in a narrow pane (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('its buttons wrap their words inside the pane: a long name never scrolls the issue sideways', () => {
+    assert.match(css, /^\.is-v0 \.is-ac \{ min-width: 0; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; \}/m)
+  })
+})
+
 describe('the caret beside the balloon (issues.css)', () => {
   const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
 
