@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { CHECK_EVERY_MS, CHECK_JITTER_MS, FETCH_TIMEOUT_MS, FIRST_CHECK_MAX_MS, FIRST_CHECK_MIN_MS, UpdateChecker, type UpdateCheckerDeps, type UpdateFetch } from '../../src/update/checker.ts'
+import { CHECK_EVERY_MS, CHECK_JITTER_MS, FETCH_TIMEOUT_MS, FIRST_CHECK_MAX_MS, FIRST_CHECK_MIN_MS, SIGNATURE_RETRY_MS, UpdateChecker, type UpdateCheckerDeps, type UpdateFetch } from '../../src/update/checker.ts'
 import { updateStatePath, type UpdateState } from '../../src/update/state.ts'
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -30,6 +30,8 @@ function setup(over: Partial<UpdateCheckerDeps> = {}) {
   let next = 0
   const served = { ...channel({ sequence: 5, version: '0.2.0', minVersion: '0.1.0', notes: ['novidade'] }), status: 200, offline: false }
   const requests: string[] = []
+  // The wait before the signature retry ends by itself (unless held); `before` changes what the channel serves meanwhile.
+  const retry = { waits: 0, hold: false, before: (): void => {} }
   const fetch: UpdateFetch = async url => {
     requests.push(url)
     if (served.offline) throw new Error('ENOTFOUND')
@@ -39,13 +41,24 @@ function setup(over: Partial<UpdateCheckerDeps> = {}) {
   const deps: UpdateCheckerDeps = {
     home, current: '0.1.0', channel: () => 'stable', url: () => URL, publicKeys: [PUBLIC], fromSource: false, fetch,
     now: () => new Date(NOW), random: () => 0.5,
-    timers: { set: (run, ms) => { pending.set(++next, { run, ms }); return next }, clear: h => { pending.delete(h as number) } },
+    timers: {
+      set: (run, ms) => {
+        const id = ++next
+        pending.set(id, { run, ms })
+        if (ms === SIGNATURE_RETRY_MS) {
+          retry.waits++
+          if (!retry.hold) queueMicrotask(() => { if (pending.delete(id)) { retry.before(); run() } })
+        }
+        return id
+      },
+      clear: h => { pending.delete(h as number) },
+    },
     ...over,
   }
   const checker = new UpdateChecker(deps)
   const delays = (): number[] => [...pending.values()].map(t => t.ms)
   const stored = (): UpdateState => JSON.parse(readFileSync(updateStatePath(home), 'utf8')) as UpdateState
-  return { home, checker, served, requests, pending, delays, stored }
+  return { home, checker, served, requests, pending, delays, stored, retry }
 }
 
 describe('update checker', () => {
@@ -75,6 +88,49 @@ describe('update checker', () => {
     assert.equal(state.lastError?.code, 'signature')
     assert.equal(state.lastError?.security, true)
     assert.deepEqual([state.result, state.lastSequence], [good.result, 5])
+  })
+
+  test('a new manifest beside the old signature: the retry gets the pair and nothing is flagged', async () => {
+    const t = setup()
+    await t.checker.checkNow()
+    const fresh = channel({ sequence: 9, version: '0.3.0' })
+    Object.assign(t.served, { bytes: fresh.bytes })
+    t.retry.before = () => { Object.assign(t.served, fresh) }
+    t.requests.length = 0
+    await t.checker.checkNow()
+    assert.deepEqual(t.requests, [URL, `${URL}.sig`, URL, `${URL}.sig`])
+    assert.equal(t.retry.waits, 1)
+    assert.equal(t.stored().lastError, undefined)
+    assert.deepEqual([t.stored().result.version, t.stored().lastSequence], ['0.3.0', 9])
+  })
+
+  test('a signature still bad on the retry is flagged, after one retry only', async () => {
+    const t = setup()
+    Object.assign(t.served, { sig: channel({ sequence: 1, version: '0.0.1' }).sig })
+    await t.checker.checkNow()
+    assert.equal(t.requests.length, 4)
+    assert.equal(t.retry.waits, 1)
+    assert.deepEqual([t.stored().lastError?.code, t.stored().lastError?.security], ['signature', true])
+  })
+
+  test('a channel out of reach on the retry is a network error, not a security one', async () => {
+    const t = setup()
+    Object.assign(t.served, { sig: channel({ sequence: 1, version: '0.0.1' }).sig })
+    t.retry.before = () => { t.served.offline = true }
+    await t.checker.checkNow()
+    assert.deepEqual([t.stored().lastError?.code, t.stored().lastError?.security], ['network', undefined])
+  })
+
+  test('stop during the wait for the retry ends the check, with no new request', async () => {
+    const t = setup()
+    Object.assign(t.served, { sig: channel({ sequence: 1, version: '0.0.1' }).sig })
+    t.retry.hold = true
+    const check = t.checker.checkNow()
+    while (t.retry.waits === 0) await new Promise(resolve => setImmediate(resolve))
+    t.checker.stop()
+    assert.equal(await check, undefined)
+    assert.equal(t.requests.length, 2)
+    assert.deepEqual(t.delays(), [])
   })
 
   test('a manifest in a bad format, though signed, is a security error', async () => {

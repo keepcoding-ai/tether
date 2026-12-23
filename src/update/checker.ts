@@ -11,6 +11,8 @@ export const CHECK_EVERY_MS = 4 * 3_600_000
 export const CHECK_JITTER_MS = 15 * 60_000
 /** Wait after the first failure to reach the channel; it doubles up to CHECK_EVERY_MS. */
 export const RETRY_FIRST_MS = 30 * 60_000
+/** A cache in front of the channel may serve a new manifest beside the old signature: both are fetched again, once, after this. */
+export const SIGNATURE_RETRY_MS = 60_000
 
 export type UpdateFetch = (url: string, init: { signal: AbortSignal; cache: 'no-store' }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>
 
@@ -133,7 +135,7 @@ export class UpdateChecker {
   }
 
   private async check(): Promise<UpdateState | undefined> {
-    const { current, publicKeys } = this.deps
+    const { current } = this.deps
     const channel = this.deps.channel()
     const url = this.deps.url()
     const before = await readUpdateState(this.path)
@@ -150,9 +152,7 @@ export class UpdateChecker {
 
     let manifest: Manifest
     try {
-      const bytes = await this.download(url)
-      const signature = await this.download(`${url}.sig`)
-      manifest = verifyChannel(bytes, signature.toString('utf8'), publicKeys)
+      manifest = await this.fetchManifest(url)
     } catch (e) {
       if (this.stopped) return undefined
       const at = this.stamp()
@@ -174,6 +174,37 @@ export class UpdateChecker {
     if (assessment.notes) result.notes = assessment.notes
     if (manifest.minVersion !== undefined) result.minVersion = manifest.minVersion
     return this.record({ ...state, lastSequence: assessment.sequence, result })
+  }
+
+  /** A bad signature is only reported when a second fetch of both files, a little later, fails too. */
+  private async fetchManifest(url: string): Promise<Manifest> {
+    try { return await this.fetchOnce(url) } catch (e) {
+      if (this.stopped || !(e instanceof ManifestError) || e.code !== 'signature') throw e
+      this.deps.log?.(`atualizações: ${e.message}; nova tentativa em ${SIGNATURE_RETRY_MS / 1000} s`)
+      await this.wait(SIGNATURE_RETRY_MS)
+      if (this.stopped) throw e
+      return this.fetchOnce(url)
+    }
+  }
+
+  private async fetchOnce(url: string): Promise<Manifest> {
+    const bytes = await this.download(url)
+    const signature = await this.download(`${url}.sig`)
+    return verifyChannel(bytes, signature.toString('utf8'), this.deps.publicKeys)
+  }
+
+  /** Waits on the injected timers; stop() ends the wait at once. */
+  private wait(ms: number): Promise<void> {
+    return new Promise(resolve => {
+      const abort = new AbortController()
+      const timer = this.timers.set(() => abort.abort(), ms)
+      this.aborts.add(abort)
+      abort.signal.addEventListener('abort', () => {
+        this.timers.clear(timer)
+        this.aborts.delete(abort)
+        resolve()
+      })
+    })
   }
 
   /** The manifest was reached and refused: the previous result stays. */
