@@ -14,6 +14,7 @@ import type { Channel } from '../../channels/rules.ts'
 import { ATTACH_MAX_BYTES, contentRefusal } from '../../efforts/paste-rules.ts'
 import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
+import { endHolds } from '../hold-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, isTopicId, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, takeBackToPlanning, touched, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
@@ -403,7 +404,11 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
     const change = visionChangeAfter(cur.issue, cur.description, body.description, a.why, stamp)
     const r = setIssue(cur.issue, { title, owner, to, tags, description: body.words }, stamp)
     const back = a.started === false ? takeBackToPlanning(r.issue, cur.doc, stamp) : { issue: r.issue, entries: [] }
-    return { issue: withVisionChange(back.issue, change), entries: [...r.entries, ...back.entries], description: body.description }
+    return {
+      issue: withVisionChange(back.issue, change), entries: [...r.entries, ...back.entries], description: body.description,
+      // What is back to planning has nothing impeded: the impediments end in the same act.
+      ...(back.entries.length > 0 ? { items: endHolds(cur.doc, stamp) } : {}),
+    }
   })
   // A new owner of an issue tied to a channel joins it (the old one stays).
   if (r.summary.channel && r.entries.some((e) => e.act === 'owner')) {
@@ -426,7 +431,7 @@ export const changeItems = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'it
   actOnItems(ctx, by, issue, (doc, stamp, { id }, description) => checked(applyItem(doc, a, stamp, id), description, a.topics ?? a.add?.topics))
 
 export const ask = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'ask'>): Promise<ActOutcome> =>
-  actOnItems(ctx, by, issue, (doc, stamp) => askQuestion(doc, a, stamp))
+  actOnItems(ctx, by, issue, (doc, stamp, { id }) => askQuestion(doc, a, stamp, id))
 
 /** Resolves a question, or opens it again (`reopen`); both at once is the person answering again. */
 export const resolve = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'resolve'>): Promise<ActOutcome> =>

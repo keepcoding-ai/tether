@@ -12,7 +12,8 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
-import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue } from '../../extensions/issues/rules.ts'
+import { endHolds } from '../../extensions/issues/hold-rules.ts'
+import { closeIssue, IssueError, pauseIssue, reopenIssue, resumeIssue, setIssue, takeBackToPlanning } from '../../extensions/issues/rules.ts'
 import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
@@ -219,6 +220,37 @@ describe('when the issue started', () => {
     const again = await step(b.s, id, 'doing')
     assert.deepEqual([again.issue.started, again.summary.started], [again.doc.updated, true])
     await b.s.dispose()
+  })
+
+  test('an act on both files writes the items first and tells one event; with ISSUE.md failing, what the items say stands and the act can be repeated', async () => {
+    const home = await newHome()
+    let down = false
+    const { s, calls, events, logs } = open(home, { io: { writeTextAtomic: (path, text) => (down && path.endsWith('ISSUE.md') ? Promise.reject(new Error('caiu')) : fsIo.writeTextAtomic(path, text)) } })
+    const back = (id: string) => s.actOnIssue(id, GUGA, ({ issue, doc }, stamp) => ({ ...takeBackToPlanning(issue, doc, stamp), items: endHolds(doc, stamp) }))
+    const held = async (title: string): Promise<string> => {
+      const { issue: { id } } = await create(s, title, { plan: 'a' })
+      await s.actOnItems(id, ANA, (doc, stamp) => askQuestion(doc, { question: 'qual?', holds: 'p1' }, stamp, id))
+      calls.length = 0; events.length = 0
+      return id
+    }
+    const one = await held('um')
+    const r = await back(one)
+    assert.deepEqual(calls.filter((c) => /^(write|append)/.test(c)), ['writeTextAtomic items.json', 'writeTextAtomic ISSUE.md', 'appendText activity.jsonl'])
+    assert.deepEqual([r.issue.started, r.doc.plan[0]!.state, r.doc.rev, events.length, events[0]!.summary!.started, events[0]!.items!.map((i) => i.id)], [false, 'planned', 3, 1, false, ['p1']])
+    assert.deepEqual(r.entries.map((e) => e.act), ['set', 'state'])
+
+    const two = await held('dois')
+    down = true
+    await assert.rejects(back(two), /só parte foi feita.*caiu.*Repita/)
+    down = false
+    const half = await s.get(two)
+    assert.deepEqual([half.doc.plan[0]!.state, typeof half.issue.started, half.summary.hold], ['planned', 'string', undefined], 'started, with nothing impeding it')
+    assert.deepEqual([events.length, events[0]!.summary!.started], [1, true])
+    assert.match((await s.activity(two))[0]!.text, /estava \S+: qual\?/, 'what held it is kept')
+    assert.equal(logs.length, 1)
+    const again = await back(two)
+    assert.deepEqual([again.issue.started, again.entries.length], [false, 1])
+    await s.dispose()
   })
 
   test('an index of shape 5 reads its issues again once and carries whether each started', async () => {
