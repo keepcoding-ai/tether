@@ -86,6 +86,7 @@ type Hooks = {
   startRename(id: string): void
   ext: {
     channels: { open(id: string, name?: string): void; marks(id: string): Marks }
+    soul: { openChat(folder: string): void }
     efforts: { open(): void; openEffort(id: string): void; request(name: string, args?: unknown): Promise<{ id: string }> }
     'door-probe': {
       emblem(paneId: string, emblem: { icon: string; hue?: number; tooltip: string; label?: string; clickable?: boolean } | undefined): void
