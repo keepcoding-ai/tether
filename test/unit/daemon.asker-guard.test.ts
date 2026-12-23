@@ -47,6 +47,15 @@ const fakeAdapter = (home: string): AgentAdapter => ({
   title: async (b) => b.title,
 })
 
+/** waitUntil for a condition that has to ask tetherd (waitUntil takes only a synchronous one). */
+async function waitFor(cond: () => Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!(await cond())) {
+    if (Date.now() > deadline) throw new Error(`timeout (${timeoutMs} ms) waiting for ${what}`)
+    await sleep(50)
+  }
+}
+
 type Cli = { code: number; out: string; err: string }
 
 class Rig {
@@ -84,7 +93,8 @@ class Rig {
   async agent(name: string): Promise<string> {
     const id = (await this.rec.client.request({ t: 'create', kind: 'soul', cwd: this.home, name, start: true })).slot!.slotId
     await this.rec.client.request({ t: 'attach', slotId: id })
-    await waitUntil(async () => (await this.rec.client.request({ t: 'read-screen', slotId: id })).screen!.data.includes('READY'), 30_000, `READY in ${name}`)
+    await waitFor(async () => (await this.rec.client.request({ t: 'read-screen', slotId: id })).screen!.data.includes('READY'), 30_000, `READY in ${name}`)
+    await waitFor(async () => (await this.state(id))?.status === 'running', 30_000, `${name} running`)
     return id
   }
 
@@ -373,7 +383,7 @@ describe('daemon stop from a shell pane', () => {
     assert.match(no.err, /--force/)
     const yes = await rig.cli(shell, 'daemon', 'stop', '--force')
     assert.equal(yes.code, 0, yes.err)
-    await waitUntil(async () => (await pingDaemon(rig.daemon.pipe, rig.home)) === undefined, 20_000, 'tetherd down')
+    await waitFor(async () => (await pingDaemon(rig.daemon.pipe, rig.home)) === undefined, 20_000, 'tetherd down')
     assert.ok(existsSync(rig.home))
   })
 })
