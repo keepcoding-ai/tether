@@ -7,7 +7,7 @@ description: >-
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis, que ela aprova ou devolve (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis, que ela aprova ou devolve (`d1`…). Cada verificação da passlist de um entregável também tem id (`c7`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
 
 - Apresentando: todos os entregáveis estão prontos e nada está pendente.
 - Fazendo: há um passo em `doing`, uma entrega devolvida ou uma pergunta aberta.
@@ -45,7 +45,7 @@ issues_create {
   "vision": "Como Ana eu quero atender o telefone já sabendo quem é o cliente:\n- v1: achar o cliente pelo nome ou pelo telefone\n- v2: ver o que ele pediu da última vez",
   "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Busca\n  Por nome\n  Por telefone\nÚltimo pedido na ficha",
-  "deliverables": [{"text": "Busca de clientes: o campo no balcão que abre a ficha do cliente com o último pedido", "how": "parte do nome já encontra o cliente\no telefone encontra o cliente com ou sem traço\na ficha mostra o último pedido", "topics": ["v1", "v2"]}]
+  "deliverables": [{"text": "Busca de clientes", "description": "O campo no balcão que abre a ficha do cliente com o último pedido", "passlist": ["parte do nome já encontra o cliente", "o telefone encontra o cliente com ou sem traço", "a ficha mostra o último pedido"], "topics": ["v1", "v2"]}]
 }
 ```
 
@@ -70,7 +70,7 @@ Mande sempre a visão inteira: o tópico que fica de fora sai, o que muda de tex
 
 O plano é o caminho que o agente percorre para construir os entregáveis.
 
-Nos campos: `text` leva o nome e a descrição, numa linha só (`Nome: descrição`); `topics` leva os pontos; `how` leva a passlist, uma verificação por linha.
+Nos campos: `text` leva o nome; `description`, a descrição; `passlist`, as verificações, cada uma separada; `topics`, os pontos.
 
 ## 2. Ler sem gastar
 
@@ -117,18 +117,34 @@ issues_ask {"issue": 12, "question": "Incluo as vendas canceladas no total?", "o
 
 Enquanto espera, siga no que não depende da resposta. Quando ela responde, você recebe um aviso do tether: aplique a resposta (vira item, fecha um, ou muda o plano), anote a decisão em uma linha na descrição ou no plano e diga o que fez com ela. Para responder você mesmo uma pergunta que coube a você: `issues_resolve {"issue": 12, "item": "q1", "answer": "…"}`.
 
-**Entregar e receber o aval.** Com a peça pronta, passe por cada verificação da passlist; passou por todas, entregue. Faça isso à medida que cada entregável fica pronto:
+**Entregar e receber o aval.** Com a peça pronta, passe por cada verificação da passlist com `issues_pass`, uma por vez, logo depois de executá-la sobre a peça; passou por todas, entregue. Faça isso à medida que cada entregável fica pronto:
 
 ```
-issues_deliver {"issue": 12, "item": "d1"}                                # a passlist já está no item; `how` a troca
-issues_deliver {"issue": 12, "text": "Ficha impressa: a folha que o entregador leva com o endereço do cliente", "how": "o endereço cabe inteiro na folha", "milestone": "p2", "topics": ["v1"]}   # um entregável novo, já entregue
+issues_pass    {"issue": 12, "check": "c7"}                      # uma chamada por verificação
+issues_deliver {"issue": 12, "item": "d1"}
+```
+
+Faltando alguma verificação, a entrega é recusada e diz quais. `issues_read` mostra cada uma com o id e se passou; `issues_pass` com `"passed": false` tira a marca.
+
+As verificações mudam enquanto o entregável está por entregar ou devolvido:
+
+```
+issues_item {"issue": 12, "add": {"section": "passlist", "under": "d1", "text": "a busca responde com o balcão cheio de pedidos"}}   # acrescenta
+issues_item {"issue": 12, "ids": ["c7"], "text": "parte do sobrenome já encontra o cliente"}   # muda (e tira a marca dela)
+issues_item {"issue": 12, "ids": ["c7"], "remove": true}                                        # tira
+```
+
+Um entregável novo nasce por `issues_item`, com a sua passlist, e é entregue depois de passar por ela:
+
+```
+issues_item {"issue": 12, "add": {"section": "deliverables", "text": "Ficha impressa", "description": "A folha que o entregador leva com o endereço do cliente", "passlist": ["o endereço cabe inteiro na folha"], "milestone": "p2", "topics": ["v1"]}}
 ```
 
 Quando a entrega é um arquivo, anexe-o antes com `issues_attach` e aponte-o em `file`, para a pessoa espiar antes de aprovar: `issues_deliver {"issue": 12, "item": "d1", "file": "relatorio.pdf"}`.
 
 Quem passa pela passlist é o agente, antes de entregar. Depois da entrega, quem aprova ou devolve é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
 
-Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
+Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Na devolução as marcas da passlist saem. Refaça, passe por todas as verificações de novo e entregue com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
 
 Com tudo aprovado por quem a issue é para (`to`) e o plano cumprido, feche no mesmo turno com `issues_close`, com uma nota do que foi entregue e onde. Quem aprovou viu o que faltava: pendência pequena vai na nota, não segura a issue aberta. Se há plano pela frente, siga para o próximo passo. Marque o passo feito antes de entregar: item esquecido segura o fechamento. Até lá ela fica apresentada, esperando. A resposta do fechamento diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
 
@@ -182,7 +198,7 @@ O workflow é o "jeito de fazer" da issue: regras curtas (`r1`, `r2`…) que o d
 - **Perguntar no chat e travar.** A pessoa acompanha pela issue; o que ela precisa decidir vai em `issues_ask`.
 - **Pôr em pergunta o que não trava você**, ou deixar tarefa dela só na conversa.
 - **Plano parado.** Item `doing` sem ter sido tocado há muito parece abandonado: marque o que é verdade.
-- **Entregar antes de passar por toda a passlist** (`how`): é ela que confirma que a peça corresponde ao que foi planejado.
+- **Marcar uma verificação sem executá-la** sobre a peça pronta: é a passlist que confirma que a peça corresponde ao que foi planejado.
 - **Aprovar o que você mesmo entregou.**
 - **Deixar aberta uma issue toda aprovada e com o plano cumprido.**
 - **Pausar sem motivo**, ou esquecer uma issue suspensa que já pode voltar: `issues_list` com `canReturn: true` mostra as que podem.

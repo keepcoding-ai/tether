@@ -58,13 +58,13 @@ Cada entregável tem:
 
 O plano é o caminho que o agente percorre para construir os entregáveis.
 
-Nos campos da issue, `text` leva o nome e a descrição, numa linha só; `topics` leva os pontos, e `why` fica para o motivo; `how` leva a passlist, uma verificação por linha:
+Nos campos da issue, `text` leva o nome; `description`, a descrição; `passlist`, as verificações, cada uma separada; `topics`, os pontos, e `why` fica para o motivo:
 
 ```
-issues_item {"issue": 12, "add": {"section": "deliverables", "text": "Troca sem nota no caixa: a tela em que o vendedor aceita a devolução de um produto pelo código dele", "how": "a troca termina sem pedir o número da nota\no valor devolvido é o preço do dia da compra", "topics": ["v1"]}}
+issues_item {"issue": 12, "add": {"section": "deliverables", "text": "Troca sem nota no caixa", "description": "A tela em que o vendedor aceita a devolução de um produto pelo código dele", "passlist": ["a troca termina sem pedir o número da nota", "o valor devolvido é o preço do dia da compra"], "topics": ["v1"]}}
 ```
 
-Você passa pela passlist com a peça pronta, e entrega depois de passar por todas as verificações. Então quem está no `to` aprova ou devolve.
+Você passa pela passlist com a peça pronta, registrando cada verificação com `issues_pass`, e entrega depois de passar por todas as verificações. Então quem está no `to` aprova ou devolve.
 
 O mesmo pedido, com outra visão, tem outro entregável. "A loja aceita troca sem nota?": se o PO quer responder a um freguês, o entregável é a resposta. Se ele vê uma loja em que trocar é fácil, o entregável é a troca sem nota no caixa, e "hoje não aceita" é só o ponto de partida.
 
@@ -129,7 +129,7 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 
 **Ao fechar um marco:**
 1. Execute você mesmo cada verificação da passlist sobre a peça pronta e compare o resultado com a visão e com o que o PO aprovou: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
-2. Entregue com `issues_deliver` o que passou na passlist inteira. Quem está no `to` aprova ou devolve. Não espere o último para entregar o primeiro.
+2. Registre cada verificação executada com `issues_pass`, uma por vez, e entregue com `issues_deliver` o que passou na passlist inteira. Quem está no `to` aprova ou devolve. Não espere o último para entregar o primeiro.
 3. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
 
 **No fim:** nada mais em suas mãos, a issue fica apresentada e você para. Devolveram um entregável: refaça e entregue de novo. Antes de fechar, releia a visão: ela se realizou? Tudo aprovado e plano cumprido: feche com `issues_close`, dizendo o que foi entregue e onde.
