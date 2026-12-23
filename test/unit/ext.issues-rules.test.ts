@@ -39,6 +39,26 @@ describe('who made the last change', () => {
   })
 })
 
+describe('when the issue was tied to its channel', () => {
+  const names = (id: string): string => id
+  test('born in a channel, tied or moved: dated then; untied: gone; another act leaves it; the summary carries it', () => {
+    assert.equal(issue().channelAt, undefined)
+    const born = openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON, channel: 'c1' }, ANA).issue
+    assert.equal(born.channelAt, ANA.at)
+    const tied = setChannel(issue(), 'c1', names, BIA).issue
+    assert.equal(tied.channelAt, BIA.at)
+    const moved = setChannel(tied, 'c2', names, GUGA).issue
+    assert.equal(moved.channelAt, GUGA.at)
+    assert.equal(setIssue(moved, { title: 'Outro' }, BIA).issue.channelAt, GUGA.at)
+    assert.equal(reopenIssue(closeIssue(moved, undefined, BIA).issue, undefined, BIA).issue.channelAt, GUGA.at)
+    assert.equal('channelAt' in setChannel(moved, undefined, names, BIA).issue, false)
+    const doc = emptyItems(ANA)
+    assert.equal(summaryOf(moved, doc, derivePlan(doc.plan)).channelAt, GUGA.at)
+    const old = summaryOf(issue({ channel: 'c1' }), doc, derivePlan(doc.plan))
+    assert.equal('channelAt' in old, false, 'tied before the field: whoever reads counts from `created`')
+  })
+})
+
 describe('who changed an item last', () => {
   test('a change leaves the author and records who changed it: the person in questions and deliverables, another agent in the plan', () => {
     let doc = askQuestion(planned('a'), { question: 'q?' }, BIA).doc
