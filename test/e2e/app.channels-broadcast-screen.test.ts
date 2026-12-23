@@ -13,6 +13,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -246,6 +247,17 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     await create.waitFor()
     assert.equal(await create.locator('.ch-name .selo').innerText(), 'novo')
     await page.keyboard.press('Escape')
+
+    // ---- 6. in Canais creating comes first and highlighted, the existing channels last under their own title ----
+    console.log('step 6')
+    await page.click('#dlg-new .ch-rt[data-scope="channel"]')
+    await page.locator('#dlg-new .ch-item.hl[data-id="src:channel:new"]').waitFor()
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allTextContents(), ['Novo', 'Canais que já existem'])
+    assert.equal(await page.locator('#dlg-new .btn.primary.go .go-l').innerText(), 'Criar')
+    if (process.env.NEW_BOX_SHOTS_DIR) {
+      mkdirSync(process.env.NEW_BOX_SHOTS_DIR, { recursive: true })
+      await page.screenshot({ path: join(process.env.NEW_BOX_SHOTS_DIR, 'new-box-channels.png') })
+    }
   } catch (e) {
     console.error(`daemon log:\n${logs.slice(-25).join('\n')}`)
     throw e
