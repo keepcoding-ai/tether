@@ -153,6 +153,16 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-ctg { display: inline-flex; gap: 4px; min-width: 0; overflow: hidden; align-items: center; }
 .bd-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; color: var(--fg-dim); }
 @container bdkc (max-width: 300px) { .bd-ctg { display: none; } }
+.bd-cf time { position: relative; z-index: 1; }
+/* the plan, the same bar and number as the issue (plan.css draws it wider and is not counted on here) */
+.bd-pl { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.bd-pl .pa-bar { display: inline-flex; gap: 1px; width: 40px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--bg-hover-2, var(--bg-hover)); flex: none; }
+.bd-pl .pa-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--fg) 60%, transparent); }
+.bd-pl .pa-bar .doing { background: var(--ok); }
+.bd-pl .pa-bar .blocked { background: var(--warn); }
+.bd-pl .pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container bdkc (max-width: 240px) { .bd-pl .pa-bar { width: 24px; } }
+@container bdkc (max-width: 220px) { .bd-card .bd-cf { gap: 6px; } .bd-pl .pa-bar { width: 16px; } }
 
 /* the empty words */
 .bd-bz { flex: 1; display: grid; place-content: center; grid-template-columns: minmax(0, 380px); min-height: 0; padding: 24px 16px; overflow-y: auto; }

@@ -4,7 +4,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import { agentLinkKind, linkAgent, type AgentLinkDeps, type AgentLinkKind } from '../../issues/renderer/agent-link.ts'
 import type { Summary } from '../../issues/schema.ts'
-import { issueNo, issueSpoken, issueTitled, planStateCount } from '../../issues/words.ts'
+import { issueNo, issueSpoken, issueTitled, milestoneCount, planStateCount } from '../../issues/words.ts'
 import { el } from './dom.ts'
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
@@ -26,6 +26,24 @@ export function whenWord(iso: string, now: number): { text: string; title: strin
 }
 
 export type NowKind = 'doing' | 'blocked' | 'check'
+/** How much of the plan has gone. `ms`: the numbers count milestones (they get a bar); else they count the leaves. */
+export interface CardPlan { done: number; doing: number; blocked: number; all: number; ms: boolean }
+
+/** The same numbers the issue's screen shows: the milestones when the plan has them, else its leaves (parked ones left out). */
+export function cardPlan(s: Summary): CardPlan {
+  if (s.milestones) return { ...s.milestones, ms: true }
+  const c = s.counts
+  return { done: c.done, doing: c.doing, blocked: c.blocked, all: c.planned + c.doing + c.blocked + c.done, ms: false }
+}
+
+/** The plan in words, for the tip and the reader. */
+export function planWords(p: CardPlan): string {
+  const of = `${p.done} de`
+  if (!p.ms) return `${of} ${p.all} ${p.all === 1 ? 'feito' : 'feitos'}`
+  const blocked = p.blocked > 0 ? `, ${planStateCount('blocked', p.blocked)}` : ''
+  return `${of} ${milestoneCount(p.all)} ${p.all === 1 ? 'feito' : 'feitos'}${blocked}`
+}
+
 export interface CardView {
   id: string
   number: number
@@ -33,6 +51,7 @@ export interface CardView {
   /** What waits for the person ("2 perguntas, 1 entrega"). */
   waits: string | undefined
   now: { kind: NowKind; text: string } | undefined
+  plan: CardPlan
   owner: string
   /** The owner's id, when it has one; with `ownerLink`, what the name leads to. */
   ownerId: string | undefined
@@ -51,14 +70,16 @@ export function cardView(s: Summary, now: number, links?: Pick<AgentLinkDeps, 'g
   const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
   const open = s.stage !== 'closed'
   const conf = open && s.to !== 'user' && s.delivered > 0 ? s.delivered : 0
+  const plan = cardPlan(s)
   const doing: CardView['now'] = !open ? undefined
     : s.now ? { kind: 'doing', text: s.now }
-      : s.counts.blocked > 0 ? { kind: 'blocked', text: planStateCount('blocked', s.counts.blocked) }
+      // Counts what the plan's number counts.
+      : plan.blocked > 0 ? { kind: 'blocked', text: planStateCount('blocked', plan.blocked) }
         : conf > 0 ? { kind: 'check', text: `${s.toName} confere ${plural(conf, 'entrega', 'entregas')}` }
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono', ownerId: s.owner || undefined,
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, plan, owner: s.ownerName || 'sem dono', ownerId: s.owner || undefined,
     ownerLink: links && s.owner ? agentLinkKind(s.owner, links) : undefined,
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
@@ -78,6 +99,27 @@ export function titleButton(cls: string, v: { number: number; title: string }): 
 }
 
 export const cardSig = (v: CardView): string => JSON.stringify(v)
+
+/** Bar and "3/7" with milestones, only the number without them, nothing with no plan. */
+function buildPlan(p: CardPlan): HTMLElement | undefined {
+  if (p.all === 0) return undefined
+  const box = el('span', 'bd-pl')
+  box.setAttribute('role', 'img')
+  box.title = planWords(p)
+  box.setAttribute('aria-label', box.title)
+  if (p.ms) {
+    const bar = el('span', 'pa-bar')
+    for (const state of ['done', 'doing', 'blocked'] as const) {
+      if (p[state] === 0) continue
+      const part = el('i', state)
+      part.style.width = `${(p[state] / p.all) * 100}%`
+      bar.append(part)
+    }
+    box.append(bar)
+  }
+  box.append(el('span', 'pa-n', `${p.done}/${p.all}`))
+  return box
+}
 
 /** The card's DOM. The title is the button (Enter opens it); the whole card is the click (data-open on the card, one listener on the pane). */
 /** The owner's mark and name; a link to the agent's tab when the card was given the means (it stops the click, so the card does not open). */
@@ -108,6 +150,8 @@ export function buildCard(v: CardView, links?: AgentLinkDeps): HTMLElement {
   }
   const f = el('div', 'bd-cf')
   f.append(buildWho(v, links))
+  const plan = buildPlan(v.plan)
+  if (plan) f.append(plan)
   if (v.tags.length > 0) {
     const g = el('span', 'bd-ctg')
     for (const tag of v.tags) g.append(el('span', 'bd-tag', tag))
