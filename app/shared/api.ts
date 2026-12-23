@@ -5,6 +5,7 @@ import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
+import type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult } from '../../src/agents/hands-account.ts'
 import type { ActiveDesk } from './active-desk.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
@@ -141,6 +142,7 @@ export type DerivedAgentsList = { agents: DerivedAgent[]; originals?: OriginalAg
 export type OriginalAgentSaved = { ok: true; edit?: OriginalAgentEdit } | { ok: false; message: string }
 export type DerivedAgentSaved = { ok: true; agent: DerivedAgent } | { ok: false; message: string }
 export type DerivedAgentDeleted = { ok: true } | { ok: false; message: string }
+export type { HandsAccountState, HandsAgent, HandsAgentsResult, HandsProblem, HandsSignInResult, HandsSignOutResult }
 
 /** A new note file, created empty; `askGitignore` names the repository whose `.gitignore` lacks `.tether/`. */
 export type NotePrepared = { path: string; askGitignore?: string }
@@ -202,6 +204,18 @@ export interface TetherApi {
   deleteDerivedAgent(id: string): Promise<DerivedAgentDeleted>
   /** An original agent's edit (same file): every field blank removes it, and the agent is back as it comes. */
   saveOriginalAgent(edit: OriginalAgentEdit): Promise<OriginalAgentSaved>
+  /** The person's account at an organization (account of the hands): where it stands now. Its key never reaches tether. */
+  getHandsAccount(): Promise<HandsAccountState>
+  /** Asks the organization for the person's agents; an empty list is a success. */
+  listHandsAgents(): Promise<HandsAgentsResult>
+  /** Starts signing in at `address`; the answer only says it started. The code, and the end, come through onHandsAccount. */
+  signInHands(address: string): Promise<HandsSignInResult>
+  /** Gives up the sign-in going on; nothing happens when there is none. */
+  cancelHandsSignIn(): Promise<void>
+  /** Ends the access at the organization and forgets the address. */
+  signOutHands(): Promise<HandsSignOutResult>
+  /** Every change of the account: the code came out, signed in, the list arrived, a problem, signed out. */
+  onHandsAccount(listener: (state: HandsAccountState) => void): () => void
   /** In-app menu commands that live in main: "Sair e encerrar tudo…" (asks through onAsk) and "Voltar a perguntar". */
   command(cmd: MainCommand): void
   openExternal(url: string): void

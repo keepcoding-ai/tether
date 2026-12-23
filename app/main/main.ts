@@ -19,6 +19,7 @@ import { startCrashReports } from './crash-report.ts'
 import { installMainFaults } from './faults-main.ts'
 import { useBundledNode } from './bundled-node.ts'
 import { useBundledHands } from './bundled-hands.ts'
+import { registerHandsAccount } from './hands-account-main.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
 import { ackFromLiveInstance, relaunchArgs, relaunchedFrom } from './relaunch.ts'
@@ -342,7 +343,7 @@ async function drainDisk(ms = 2000): Promise<void> {
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { handsAccount.stop(); syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -1558,6 +1559,9 @@ ipcMain.handle('derived-agents:save-original', async (_e, input: OriginalAgentEd
     return { ok: false, message: e instanceof Error ? e.message : String(e) }
   }
 })
+
+// The person's account at an organization and its agents, through the tether's own hands.
+const handsAccount = registerHandsAccount(ipcMain, home, (channel, state) => win?.webContents.send(channel, state), appLog)
 
 ipcMain.on('shell:open-external', (_e, url: string) => {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
