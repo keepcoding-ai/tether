@@ -248,6 +248,18 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     await link.click()
     await page.waitForFunction(d => window.__tether.activeDesk() === d, chosen)
     assert.notEqual(await page.evaluate(() => document.getElementById('peek')?.dataset.open), 'true', 'a file with a tab is revealed, with no card')
+
+    // ---- 8. her star on "Abrir em guia, nesta mesa": the plain click opens here, with no card and not in the default desk ----
+    await page.evaluate(d => window.__tether.switchDesk(d), desk)
+    await page.evaluate(() => window.tether.settingsSet('links.plainClick', 'follow'))
+    const ids = (): Promise<string[]> => inBrowser(app!, () => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.registry.list().map(t => t.tabId))
+    const before = await ids()
+    await pane.waitFor({ state: 'visible' })
+    await web.click()
+    await tabsBecome(before.length + 1, 'the starred row opened a tab')
+    const here = (await ids()).find(t => !before.includes(t))!
+    await page.waitForFunction(([t, d]) => window.__tether.panelIds().some(p => p.includes(t!) && window.__tether.deskOf(p) === d), [here, desk] as const)
+    assert.notEqual(await page.evaluate(() => document.getElementById('peek')?.dataset.open), 'true', 'no card')
   } finally {
     site.close()
     if (app) await killElectron(app, root).catch(() => {})

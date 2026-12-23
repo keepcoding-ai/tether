@@ -68,7 +68,7 @@ export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): Link
 
 /**
  * What a follow says of itself (link-open.ts LinkOrigin, as main.ts reads it): `asTab`, a menu row that asked for a tab;
- * `starredFollow`, the plain click on an address whose "Abrir em guia" star the person set herself.
+ * `thisDesk`, a "nesta mesa" row, picked or starred by her for the plain click.
  */
 export interface PlainFollow {
   how: LinkHow
@@ -76,7 +76,6 @@ export interface PlainFollow {
   side?: boolean | undefined
   thisDesk?: boolean | undefined
   asTab?: boolean | undefined
-  starredFollow?: boolean | undefined
 }
 
 /** How the target stands now: `hasTab`, it already has a tab; `ended`, a pane with neither a tab nor a live agent. */
@@ -89,7 +88,7 @@ export interface LinkTargetNow { hasTab: boolean; ended?: boolean }
  */
 export function opensInQuickViewFirst(target: LinkTarget, follow: PlainFollow, preview: LinkPreview | undefined, now: LinkTargetNow): boolean {
   if (!preview || now.hasTab || now.ended) return false
-  if (follow.how !== 'open' || follow.navigation || follow.side || follow.thisDesk || follow.asTab || follow.starredFollow) return false
+  if (follow.how !== 'open' || follow.navigation || follow.side || follow.thisDesk || follow.asTab) return false
   const link = target.kind === 'tether' ? parseTetherUrl(target.url) : undefined
   return !link || (askerOf(link) === undefined && !('pad' in link && link.pad))
 }

@@ -5987,15 +5987,14 @@ const emptyHost: EmptyHost = {
  * terminal in the Foco de Mesa), at the line and column the link names.
  */
 function followLink(target: LinkTarget, origin: LinkOrigin): void {
-  let starredFollow = false
   // A plain click on an address in text rendered to be read takes the row the person starred in its menu.
   if (origin.plain === true) {
     const { plain: _plain, ...rest } = origin
     const action = plainClickOf(target, linkMenuFacts(target, rest))
     if (action !== 'follow') { runLinkRow(action, target, rest); return }
-    // "Abrir em guia" starred by her own hand is her choice for the click: it wins over the quick view.
-    starredFollow = target.kind === 'external' && rest.plainOpens === true && plainClickChosen() === 'follow'
-    origin = rest
+    // "Abrir em guia, nesta mesa" starred by her own hand is that row: it wins over the quick view and the default desk.
+    const starred = target.kind === 'external' && rest.plainOpens === true && plainClickChosen() === 'follow'
+    origin = starred ? { ...rest, thisDesk: true } : rest
   }
   const how = howOf(origin)
   if (how === 'external') { openOutside(target); return }
@@ -6004,7 +6003,7 @@ function followLink(target: LinkTarget, origin: LinkOrigin): void {
   const preview = linkPreviewOf(target, linkPreviewFacts())
   if (preview && size) { showLinkPreview(preview, target, origin, size); return }
   // A link followed with the plain open gesture is seen first in the large quick view, with no desk (link-preview-rules.ts).
-  if (preview && opensInQuickViewFirst(target, { ...origin, how, starredFollow }, preview, linkTargetNow(preview))) { showLinkPreview(preview, target, origin, 'large', true); return }
+  if (preview && opensInQuickViewFirst(target, { ...origin, how }, preview, linkTargetNow(preview))) { showLinkPreview(preview, target, origin, 'large', true); return }
   openLinkInTab(target, origin)
 }
 setLinkHandler(followLink)
@@ -6226,7 +6225,7 @@ function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
   const plan = linkMenuPlan(target, linkMenuFacts(target, origin))
   // The stars of an address's rows: the row in force filled, the footer naming it; a star moves the default with the menu open.
   const starred = plan.filter((l): l is LinkMenuRow => typeof l === 'object' && 'action' in l && l.star !== undefined)
-  const stars = starred.length ? plainClickStars(starred.find(r => r.star!.on)?.action ?? 'follow', new Map(starred.map(r => [r.action, r.star!.long])), a => setPlainClickPref(normalizePlainClick(a))) : undefined
+  const stars = starred.length ? plainClickStars(starred.find(r => r.star!.on)?.action, new Map(starred.map(r => [r.action, r.star!.long])), a => setPlainClickPref(normalizePlainClick(a))) : undefined
   return plan.map((line): MenuEntry => {
     if (line === 'sep') return SEP
     if ('heading' in line) return { heading: line.heading }
@@ -6243,13 +6242,18 @@ function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
 function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
   const baseDir = (origin.slotId ? paneCwdOf(origin.slotId) : undefined) ?? origin.baseDir
   const bridgeBrowser = target.kind === 'external' ? bridgeOpener()?.browser() : undefined
+  const preview = linkPreviewOf(target, linkPreviewFacts())
+  const { navigation, side, thisDesk } = origin
+  const quickFirst = !!preview && opensInQuickViewFirst(target, { how: 'open', navigation, side, thisDesk }, preview, linkTargetNow(preview))
+  const starred = plainClickChosen()
   return {
     ...(bridgeBrowser ? { bridgeBrowser } : {}),
     ...(target.kind === 'external' && tetherBrowserOpener() ? { tetherBrowser: true } : {}),
     ...(registeredKindOf(target) && linkKindHandler(registeredKindOf(target)!.kind) ? { registered: true } : {}),
-    plainClick: plainClickPref(),
+    ...(starred ? { plainClick: starred } : {}),
+    ...(quickFirst ? { quickFirst: true } : {}),
     ...(origin.plainOpens ? { plainOpens: true } : {}),
-    peekable: linkPreviewOf(target, linkPreviewFacts()) !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
+    peekable: preview !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
     ...(commands.all().some(c => c.id === 'explorer.reveal') ? { explorerRoots: projectFolders.map(f => f.path) } : {}),
     ...(baseDir ? { baseDir } : {}),
   }

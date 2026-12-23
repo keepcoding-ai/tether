@@ -55,8 +55,8 @@ describe('a followed link: the quick view first', () => {
     assert.equal(first(file, {}, true), false)
     assert.equal(first({ kind: 'agent', id: 'abc123' }, {}, false, true), false)
   })
-  test("another gesture, the app's own navigation, a row that names a place and her own star keep their way", () => {
-    for (const follow of [{ how: 'peek' }, { how: 'view' }, { how: 'external' }, { navigation: true }, { side: true }, { thisDesk: true }, { asTab: true }, { starredFollow: true }] as Partial<PlainFollow>[]) {
+  test("another gesture, the app's own navigation, a row that names a place keep their way (her starred one is such a row)", () => {
+    for (const follow of [{ how: 'peek' }, { how: 'view' }, { how: 'external' }, { navigation: true }, { side: true }, { thisDesk: true }, { asTab: true }] as Partial<PlainFollow>[]) {
       assert.equal(first(url, follow), false, JSON.stringify(follow))
     }
   })

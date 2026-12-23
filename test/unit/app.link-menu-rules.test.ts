@@ -92,6 +92,21 @@ describe('link menu rows', () => {
       assert.equal(plainClickOf({ kind: 'channel', id: 'c1' }, { ...on, plainClick: 'external' }), 'follow')
     })
   })
+  test('a link followed into the quick view first: "Abrir em guia" carries no Ctrl+clique, peek and view keep theirs', () => {
+    assert.deepEqual(labels(linkMenuPlan({ kind: 'channel', id: 'c1' }, { ...facts, quickFirst: true })), ['Abrir em guia', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Copiar link'])
+  })
+  test('an address she starred nothing for: the footer says the quick view and no row is starred; her star on "Abrir em guia" says this desk', () => {
+    const link = { kind: 'external', url: 'https://a.b/' } as const
+    const on = { ...facts, tetherBrowser: true, plainOpens: true, quickFirst: true }
+    const starred = (plan: LinkMenuLine[]): string[] => plan.flatMap(l => (typeof l === 'object' && 'action' in l && l.star?.on ? [l.action] : []))
+    assert.equal(labels(linkMenuPlan(link, on)).at(-1), '> Clique simples: Abrir na visão rápida')
+    assert.deepEqual(starred(linkMenuPlan(link, on)), [])
+    assert.ok(labels(linkMenuPlan(link, on)).includes('Abrir em guia'), 'no Ctrl+clique on the row')
+    const mine = linkMenuPlan(link, { ...on, plainClick: 'follow' })
+    assert.equal(labels(mine).at(-1), '> Clique simples: Abrir em guia, nesta mesa')
+    assert.deepEqual(starred(mine), ['follow'])
+    assert.equal(labels(linkMenuPlan(link, { ...on, plainClick: 'external' })).at(-1), '> Clique simples: Navegador do sistema, fora do tether')
+  })
   test('the Bridge row belongs to http(s) links only', () => {
     const f = { ...facts, bridgeBrowser: 'Chrome' }
     for (const target of [{ kind: 'tether', url: 'tether://tab/abc' }, { kind: 'channel', id: 'c1' }, { kind: 'file', path: 'C:/a/b.ts' }] as const) {
