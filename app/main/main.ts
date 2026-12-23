@@ -75,6 +75,7 @@ import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
 import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChannelUrl } from '../shared/update-settings.ts'
 import { UpdateChecker } from '../../src/update/checker.ts'
 import { updatePublicKeys } from '../../src/update/manifest.ts'
+import { UpdateNotifier } from './update-notice.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
@@ -191,6 +192,20 @@ const updateChecker = new UpdateChecker({
   fetch: (url, init) => net.fetch(url, init), // Chromium's stack: the system's proxy and certificates
   log: msg => appLog(msg),
 })
+const updateNotifier = new UpdateNotifier({
+  home,
+  current: app.getVersion(),
+  send: view => win?.webContents.send('tether:update', view),
+  addToBell: (id, label) => { attentionHistory.addUpdate(id, label, Date.now()); sendAttention() },
+  windowInFront: () => windowInFront(),
+  quiet: () => isMuted(mutedUntil, Date.now()) || normalizeOsNotify(settings().notifications?.os) === 'off',
+  osNotify: (title, body) => displayToast('update', title, body, () => { void openWindow() }),
+  log: msg => appLog(msg),
+})
+updateChecker.onResult(state => { void updateNotifier.publish(state) })
+ipcMain.handle('update:get', () => updateNotifier.view())
+ipcMain.handle('update:check', async () => updateNotifier.view(await updateChecker.checkNow()))
+ipcMain.handle('update:claim', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 && updateNotifier.claim(key))
 let quittingAll = false
 /** Set when the daemon connection was lost: the next connection reloads the renderer so every panel restarts its slot. */
 let reloadOnReconnect = false

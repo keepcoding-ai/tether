@@ -23,6 +23,7 @@ import { SETTINGS_TITLE } from '../../app/shared/settings-screen.ts'
 import type { PaneWork, PendingItem } from '../../app/renderer/pane-work.ts'
 import { filterSections, isConfigured, parseQuery, sectionsOf, settingTitle, withModifiedTag, type PageSection, type SettingMatch } from './rules.ts'
 import { SettingsWork, standsFor, type Field } from './work.ts'
+import { statusLines, type UpdateView } from '../../app/shared/update-notice.ts'
 
 export interface SettingsHost {
   all(): Promise<SettingsList>
@@ -32,11 +33,16 @@ export interface SettingsHost {
   openFile(): void
   /** A section's action runs a command of the app ("Tema do tether…"). */
   runCommand(id: string): void
+  /** Settings › Atualizações: what the last check found, "Procurar agora" and the news of a later check. */
+  update?: { status(): Promise<UpdateView>; check(): Promise<UpdateView>; onDidChange(listener: (view: UpdateView) => void): () => void }
 }
 
 /** Things a section does besides its settings: the core's dialogs that edit what the page does not edit as a value. */
 interface SectionAction { label: string; icon: IconName; command: string; description?: string }
+/** The action of this id is not a command: it checks the update channel, under the lines of what was found. */
+const UPDATE_ACTION = 'update.check'
 const SECTION_ACTIONS: Record<string, SectionAction[]> = {
+  'core/Atualizações': [{ label: 'Procurar agora', icon: 'arrow-clockwise', command: UPDATE_ACTION }],
   'core/Tema': [{ label: 'Tema do Tether…', icon: 'palette', command: 'terminal.theme', description: 'Cores do terminal; fonte, tamanho e ligaduras do terminal e dos editores.' }],
   'core/Sincronização': [{ label: 'Senha da sincronização…', icon: 'lock-key', command: 'sync.passphrase', description: 'Criar, digitar numa máquina nova ou trocar a senha que tranca, no repositório, a chave do endereço e do título das abas.' }],
   'core/Confirmações': [{ label: 'Voltar a perguntar antes de fechar painéis', icon: 'arrow-clockwise', command: 'confirmations.restore', description: 'Os painéis em que você marcou "não perguntar de novo" voltam a pedir confirmação antes de fechar.' }],
@@ -98,6 +104,7 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
   private searchTimer: ReturnType<typeof setTimeout> | undefined
   private structure = ''
   private loading: Promise<void> | undefined
+  private updateLines: HTMLElement | undefined
 
   constructor(host: SettingsHost) {
     this.host = host
@@ -148,6 +155,8 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
     this.element.dataset.settingsId = this.id
     void this.refresh().catch(() => {}) // not read: the next change reads it
     this.disposers.push(followActive(params.api, () => this.focus()))
+    const stop = this.host.update?.onDidChange(v => this.paintUpdate(v))
+    if (stop) this.disposers.push({ dispose: stop })
   }
 
   focus(): void {
@@ -248,10 +257,30 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
   private actionEl(a: SectionAction): HTMLElement {
     const el = document.createElement('div'); el.className = 'st-item st-action'; el.dataset.action = a.command
     const b = document.createElement('button'); b.type = 'button'; b.className = 'st-btn'; b.append(icon(a.icon), document.createTextNode(a.label))
-    b.addEventListener('click', () => this.host.runCommand(a.command))
     el.append(b)
+    if (a.command === UPDATE_ACTION) this.wireUpdate(el, b)
+    else b.addEventListener('click', () => this.host.runCommand(a.command))
     if (a.description) { const d = document.createElement('div'); d.className = 'st-d'; d.textContent = a.description; el.append(d) }
     return el
+  }
+
+  /** The lines over "Procurar agora": version, last check and last error (app/shared/update-notice.ts). */
+  private wireUpdate(el: HTMLElement, button: HTMLButtonElement): void {
+    const lines = document.createElement('dl'); lines.className = 'st-update'
+    el.prepend(lines)
+    this.updateLines = lines
+    button.addEventListener('click', () => {
+      button.disabled = true
+      void this.host.update?.check().then(v => this.paintUpdate(v)).finally(() => { button.disabled = false })
+    })
+    void this.host.update?.status().then(v => this.paintUpdate(v))
+  }
+
+  private paintUpdate(view: UpdateView): void {
+    this.updateLines?.replaceChildren(...statusLines(view).flatMap(([label, value]) => [
+      Object.assign(document.createElement('dt'), { textContent: label }),
+      Object.assign(document.createElement('dd'), { textContent: value }),
+    ]))
   }
 
   private rowOf(entry: SettingEntry): Row {

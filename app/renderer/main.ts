@@ -91,6 +91,8 @@ import { BRAND } from '../shared/brand.ts'
 import { StatusRegistry, statusViewsOf } from './status-rules.ts'
 import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
+import { setupUpdateNotice } from './update-notice.ts'
+import { UPDATE_CHANNEL_KEY } from '../shared/update-settings.ts'
 import { showToast, toastSnapshot } from './toast.ts'
 import { askCarousel } from './ask-card.ts'
 import { PaneRequests } from './pane-requests.ts'
@@ -4080,6 +4082,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   if (!state.connected) {
     conn.replaceChildren(icon('plugs'))
     conn.className = 'ib conn off'
+    updateNotice?.paintBadge()
     $('overlay-msg').textContent = `${state.error} (${state.pipe})`
     connectionGate.update(false)
     return
@@ -4087,6 +4090,7 @@ async function onConnection(state: ConnectionState): Promise<void> {
   connectionGate.update(true)
   conn.replaceChildren(icon('plugs-connected'))
   conn.className = 'ib conn on'
+  updateNotice?.paintBadge()
   quickMenu?.onReconnect() // the daemon may be a newer one: probe the summary again on the next click
   startErrors.clear()
   void syncHabits()
@@ -7236,6 +7240,7 @@ function setupConnectionPopover(): void {
 }
 
 let bell: { close(): void } | undefined
+let updateNotice: { paintBadge(): void } | undefined
 let sessionSearch: SessionSearch | undefined
 /** The sources of the top bar's search, in registration order (TetherUi.search). */
 const searchSources: SearchSource[] = []
@@ -7287,6 +7292,7 @@ function setupUi(): void {
   setupToolbarOverflow($('toolbar'))
   bell = setupBell({
     openSlot: slotId => openSlot(slotId, true, true),
+    openUpdate: () => { if (settingsRevealer) settingsRevealer(UPDATE_CHANNEL_KEY); else void commands.run('settings.show', 'menu') },
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
@@ -7328,6 +7334,7 @@ function setupUi(): void {
   $('btn-retry').addEventListener('click', () => window.tether.reconnect())
   setupThemeMenu()
   setupConnectionPopover()
+  updateNotice = setupUpdateNotice()
   statusBar = new StatusBar($('status-area'), statusRegistry, { contextMenu: (x, y, entries, ext) => showContextMenu(x, y, fromExtMenu(entries, ext), undefined, undefined, ext ? { id: `ext:${ext}:status`, label: `${extDisplayName(ext)}: barra de status` } : undefined) })
   statusBar.render()
   // The popup's Esc (the dialog's own `cancel`, when the focus is outside the chooser), its × and a click on the backdrop all cancel the way the chooser does.

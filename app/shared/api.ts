@@ -1,6 +1,7 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
 import type { AttentionState, MuteChoice } from './os-notify.ts'
+import type { UpdateView } from './update-notice.ts'
 import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { DerivedAgent, DerivedAgentInput, OriginalAgentEdit } from '../../src/agents/derived-data.ts'
@@ -324,6 +325,13 @@ export interface TetherApi {
   /** Mutes the toasts for a while; null lifts the mute. `notifications.os` is never touched. */
   attentionMute(choice: MuteChoice | null): void
   onAttention(listener: (state: AttentionState) => void): () => void
+  /** What the last check of the update channel found (app/shared/update-notice.ts). */
+  updateGet(): Promise<UpdateView>
+  /** "Procurar agora": checks and answers what was found. */
+  updateCheck(): Promise<UpdateView>
+  /** True the first time a notice's key is asked for, across restarts. */
+  updateClaim(key: string): Promise<boolean>
+  onUpdate(listener: (view: UpdateView) => void): () => void
   /** The desk the person is on (changed or first seen): main hands it to the user extensions' `desks.active`. */
   setActiveDesk(desk: ActiveDesk): void
   /** The dotted keys that changed in settings.json (a write of ours or an edit on disk). */
