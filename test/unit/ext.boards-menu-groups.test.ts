@@ -37,7 +37,7 @@ describe('the table', () => {
 
   test('every row id written in the extension is in it (a new row must say its group)', () => {
     const found = new Set<string>()
-    for (const f of ['renderer.ts', 'renderer/board-pane.ts', 'renderer/filter-edit.ts', 'renderer/menu-rows.ts']) {
+    for (const f of ['renderer.ts', 'renderer/board-pane.ts', 'renderer/filter-edit.ts', 'renderer/menu-rows.ts', 'renderer/card-acts.ts']) {
       const text = src(`extensions/boards/${f}`)
       for (const m of text.matchAll(/(['`])(boards\.[a-z][a-z.\-]*[a-z-]?)(\$\{|\1)/g)) found.add(m[3] === '${' ? `${m[2]}x` : m[2]!)
     }

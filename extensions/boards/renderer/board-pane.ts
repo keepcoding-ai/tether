@@ -14,6 +14,8 @@ import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
+import { CardActs } from './card-acts.ts'
+import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
 import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
@@ -59,6 +61,10 @@ export interface BoardHost {
   /** What an owner's name on a card or a row needs to lead to the agent's tab; absent: plain text. */
   agentLinks?: AgentLinkDeps
   say(text: string): void
+  /** The issues' acts on one issue (the card's strip, menu and peek); absent or inactive: Abrir and Copiar link. */
+  issueActs?: IssueActsFeed
+  /** Copies an issue's link and says so, for when the issues' acts are off. */
+  copyIssue(issue: string): void
   /** Opens an issue (the app's own link, with its gestures). */
   follow(issue: string): void
   close(paneId: string): void
@@ -181,6 +187,7 @@ export class BoardPane {
   private readonly notice = el('div', 'bd-notice')
   private readonly body = el('div', 'bd-body')
   private readonly note = el('div', 'bd-bz')
+  private readonly cardActs: CardActs
   private kanban: HTMLElement | undefined
   private listV: ListView | undefined
   /** "Ver todos" of the closed ones, and how much of the archive it shows: this pane's alone. */
@@ -274,6 +281,11 @@ export class BoardPane {
       timers: { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => { clearTimeout(h as ReturnType<typeof setTimeout>) } },
     })
     this.element.tabIndex = -1
+    this.cardActs = new CardActs({
+      root: this.body, acts: host.issueActs, menu: (x, y, rows, opener) => { host.menu(x, y, rows, opener) },
+      open: (id) => { host.follow(id) }, copy: (id) => { host.copyIssue(id) }, say: (t) => { host.say(t) },
+      visible: () => !this.disposed && this.feed.visible, busy: () => this.pick !== undefined || this.sure !== undefined || this.renaming !== undefined,
+    })
     const bar = host.bar({
       // The bar's ⋯ reads the tab's menu (tabRows) for these same rows, already in the core's groups: the own rows would come first and
       // flat, so they are only the bar's until the pane is known (the same rows, never another list, for the pins).
@@ -370,6 +382,7 @@ export class BoardPane {
     this.chosen = new Set()
     this.tellChoice()
     for (const s of this.subs) s.dispose()
+    this.cardActs.dispose()
     this.flow.dispose()
     this.many.dispose()
     this.listV?.dispose()
@@ -670,7 +683,9 @@ export class BoardPane {
   }
 
   /** The body after a reading: the kanban, or the words that say why there is none. */
-  private paintBody(): void {
+  private paintBody(): void { this.cardActs.keep(() => { this.drawBody() }) }
+
+  private drawBody(): void {
     const d = this.feed.data
     const blocked = noticeOf(this.boardId, this.feed.state)?.blocks ?? false
     if (blocked || !d.loaded) { this.setNote(undefined, true); return }
@@ -1694,7 +1709,10 @@ export class BoardPane {
     return { stage, section, rail, railCount, railWait, count, cards, empty, more, done, said: '', n: 0, w: 0, st: '' }
   }
 
-  private paintStages(t: Touched): void {
+  /** A card that changes column leaves one stage and enters another: the strip is moved once, after all of them. */
+  private paintStages(t: Touched): void { this.cardActs.keep(() => { this.drawStages(t) }) }
+
+  private drawStages(t: Touched): void {
     // The board may turn into the empty words, or come back from them: then the body is redone, once.
     if (this.wantedNote() !== this.noteKind) { this.paintBody(); this.paintBar(); return }
     if (this.noteKind === 'empty') return
@@ -1708,7 +1726,9 @@ export class BoardPane {
     if (pn) pn.textContent = this.whoSays()
   }
 
-  private paintStage(stage: Stage): void {
+  private paintStage(stage: Stage): void { this.cardActs.keep(() => { this.drawStage(stage) }) }
+
+  private drawStage(stage: Stage): void {
     const c = this.cols.get(stage)
     const data = this.feed.data.stage(stage)
     if (!c || !data) return
@@ -1855,6 +1875,8 @@ export class BoardPane {
     const t = e.target as HTMLElement | null
     if (!t || typeof t.closest !== 'function') return
     if (this.pick && !t.closest('.bd-pk')) this.closePick(false)
+    // A card's own act already answered (card-acts.ts, on the body): the strip's buttons and the Alt+click that peeked.
+    if (e.defaultPrevented) return
     const a = t.closest<HTMLElement>('[data-act]')
     if (a) { this.act(a, e); return }
     if (t.closest('.bd-ra') || t.closest('.bd-pk')) return
@@ -1938,6 +1960,7 @@ export class BoardPane {
     if (this.askKey(e, t)) return
     if (this.listKey(e, t)) return
     if (this.escKey(e, t)) return
+    if (this.cardActs.key(e)) return
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && t && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
       e.preventDefault()
       this.qin.focus()

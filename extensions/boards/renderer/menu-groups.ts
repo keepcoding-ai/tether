@@ -36,6 +36,9 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   'boards.desk': 'set',
   'boards.owner': 'set',
   'boards.suspend': 'suspend',
+  // A card's menu with the issues' acts off (card-acts.ts); with them on, the rows are the issue's own
+  'boards.card-open': 'action',
+  'boards.card-copy': 'action',
   // "Só as issues…": who and what, where, when
   'boards.add.me': 'who',
   'boards.add.agent': 'who',

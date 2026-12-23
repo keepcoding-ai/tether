@@ -85,16 +85,20 @@ export function cardView(s: Summary, now: number, links?: Pick<AgentLinkDeps, 'g
   }
 }
 
+const OPEN_TIP = 'Clique: abrir a issue'
+/** The card peeks too (card-acts.ts). */
+const CARD_TIP = `${OPEN_TIP}\nAlt+clique: espiar`
+
 /**
  * The button that opens an issue: the number first (grey, never cut), a space, the title. One inline run, so the clamp and the
  * ellipsis cut the end of the title; the label says the issue once to a reader; the tip names it with its number.
  */
-export function titleButton(cls: string, v: { number: number; title: string }): HTMLButtonElement {
+export function titleButton(cls: string, v: { number: number; title: string }, tip = OPEN_TIP): HTMLButtonElement {
   const b = el('button', cls)
   b.type = 'button'
   b.append(el('span', 'bd-no', issueNo(v.number)), document.createTextNode(` ${v.title}`))
   b.setAttribute('aria-label', issueSpoken(v))
-  b.title = `${issueTitled(v)}\nClique: abrir a issue`
+  b.title = `${issueTitled(v)}\n${tip}`
   return b
 }
 
@@ -134,7 +138,7 @@ export function buildCard(v: CardView, links?: AgentLinkDeps): HTMLElement {
   const card = el('article', 'bd-card')
   card.dataset.open = v.id
   const h = el('h4')
-  const t = titleButton('bd-t', v)
+  const t = titleButton('bd-t', v, CARD_TIP)
   h.append(t)
   card.append(h)
   if (v.waits) {
