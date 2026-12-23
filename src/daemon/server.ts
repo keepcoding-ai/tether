@@ -973,6 +973,7 @@ class DaemonImpl implements Daemon {
     if (slot.meta.lastPersonInputAt) s.lastPersonInputAt = slot.meta.lastPersonInputAt
     if (slot.meta.conversationStart) s.conversationStart = slot.meta.conversationStart
     if (slot.meta.hadConversation !== undefined) s.hadConversation = slot.meta.hadConversation
+    if (slot.meta.conversationElsewhere) s.conversationElsewhere = true
     if (slot.meta.paneRequest) s.paneRequest = slot.meta.paneRequest
     if (slot.meta.held) s.held = slot.meta.held
     if (slot.meta.want) s.want = slot.meta.want
@@ -2410,6 +2411,7 @@ class DaemonImpl implements Daemon {
     if (step.submitted === undefined) { slot.pendingLine = step.pending ? (shell ? 'x'.repeat(step.pending.length) : step.pending) : undefined; return }
     slot.pendingLine = undefined
     slot.meta.hadConversation = true
+    delete slot.meta.conversationElsewhere // it has a conversation of its own now
     if (!shell) slot.meta.conversationStart = step.submitted
     this.saveMeta(slot.meta)
     this.broadcastState(slot)

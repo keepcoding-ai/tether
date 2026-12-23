@@ -168,6 +168,8 @@ export interface SlotState {
   conversationStart?: string
   /** Whether anything was ever submitted to it (SlotMeta.hadConversation). Absent: not recorded. The run's length is `endedAt` - `createdAt`. */
   hadConversation?: boolean
+  /** Its conversation stayed on the machine it was synced from (SlotMeta.conversationElsewhere). */
+  conversationElsewhere?: true
   /** A terminal pane is asked for this slot in that desk (SlotMeta.paneRequest); cleared once a desk map shows the slot. */
   paneRequest?: { deskId: string }
   /**
