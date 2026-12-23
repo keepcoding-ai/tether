@@ -14,6 +14,7 @@ import { ContextService } from './context-service.ts'
 import { loadOpTable } from '../exec/inline.ts'
 import { PerfLog } from '../exec/perf-log.ts'
 import { tetherHome } from '../core/paths.ts'
+import { ENV_AGENT_PROCESS } from './asker.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
 import { agentRegistry } from '../agents/registry.ts'
@@ -54,6 +55,7 @@ function readPidFile(home: string): number | undefined {
 let faults: FaultCapture | undefined
 
 async function main(): Promise<void> {
+  delete process.env[ENV_AGENT_PROCESS] // started from an agent's process: nothing this tetherd launches inherits that
   const home = tetherHome()
   let profileValues = (): string[] => []
   let pipeKey: string | undefined

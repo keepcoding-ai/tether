@@ -26,9 +26,11 @@ import { changePassphrase, forgotPassphrase, KeyringError, MIN_PASSPHRASE, setPa
 import type { KdfParams } from '../core/sync/seal.ts'
 import { SyncError, type SyncProvider } from '../core/sync/provider.ts'
 import { createGitProvider, maskUrl, type GitProviderOpts } from '../core/sync/providers/git.ts'
+import { askerFrom } from '../daemon/asker.ts'
 import type { DaemonClient } from '../daemon/client.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { openTetherUrl } from './focus.ts'
+import { actsAsPerson } from './own-slot.ts'
 
 export const SYNC_USAGE = 'uso: tether sync connect <url> [--machine <rótulo>] | status [--json] | now [--json] | disconnect | passphrase <set|unlock|change|forgot> [--stdin] [--json]'
 export const PASSPHRASE_USAGE = 'uso: tether sync passphrase <set|unlock|change|forgot> [--stdin] [--json]'
@@ -257,6 +259,10 @@ export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
   if (a.options.machine !== undefined && sub !== 'connect') throw new UsageError('--machine só vale com connect')
   if (fromApp && sub !== 'now' && sub !== 'connect' && sub !== 'passphrase') throw new UsageError('--from-app só vale com now')
   if (a.flags.has('stdin') && sub !== 'passphrase') throw new UsageError('--stdin só vale com passphrase')
+  if ((sub === 'now' || sub === 'connect' || sub === 'passphrase') && !(await personAsks(io, home))) {
+    io.err('tether: a sincronização mexe nas mesas, nos perfis e nas guias da pessoa, e só ela a faz: nada foi feito. Peça a ela que sincronize pelo app ou por um terminal dela\n')
+    return 1
+  }
   switch (sub) {
     case 'connect': {
       if (a.positional.length !== 2 || !a.positional[1]!.trim()) throw new UsageError(SYNC_USAGE)
@@ -282,6 +288,16 @@ export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
     default:
       throw new UsageError(`subcomando desconhecido: ${sub}. ${SYNC_USAGE}`)
   }
+}
+
+/**
+ * A run applies what came from the other machines through requests tetherd refuses to an agent (renames, habits), so it would
+ * stop midway: known only after the merge, hence an agent's terminal is refused before anything is written.
+ */
+async function personAsks(io: SyncIo, home: string): Promise<boolean> {
+  if (askerFrom(io.env, home) === undefined) return true
+  const daemon = await io.connect()
+  try { return actsAsPerson(home, io.env, daemon?.hello.acts) } finally { daemon?.close() }
 }
 
 /** A connection made from one sync folder never syncs from another (a second folder would overwrite the person's data). */

@@ -12,6 +12,7 @@ import { agentExecutor } from '../agents/agent-exec.ts'
 import { exeLog, type ExeName, type ExeResult } from '../core/exe.ts'
 import type { Probe } from '../core/perf-probe.ts'
 import { tetherHome, withoutRemoteBench } from '../core/paths.ts'
+import type { Asker } from './asker.ts'
 import { HandshakeReader } from './handshake.ts'
 import { encode, LineParser, type ParsedLine } from './ndjson.ts'
 import { refusalWatch } from './start-refusal.ts'
@@ -19,7 +20,7 @@ import { clientProof, daemonProof, isNonce, newNonce, pipeKeyPath, readPipeKey, 
 import { PROTOCOL_VERSION, pipePath, type DaemonMessage, type DeskMap, type ErrorCode, type ObjectKind, type PauseBatch, type ProcState, type Profile, type Reply, type Request, type SlotState } from './protocol.ts'
 
 /** `legacy`: a tetherd before protocol 2 (no proof either way), reached only by an `open` that allows it (see OpenOptions). */
-export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string>; legacy?: true }
+export type Hello = { v: number; pid: number; version: string; exec?: string; client?: string; acts?: 'person' | 'agent' | 'unproven'; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string>; legacy?: true }
 
 export interface OpenOptions {
   /** This client reads hosted panes straight from tether-ptyd (see the `hello` request). */
@@ -33,6 +34,8 @@ export interface OpenOptions {
   legacy?: boolean
   /** The remote portal's credential (64 hex), sent in the hello of a `remote` client (see the `hello` request). */
   cred?: string
+  /** The pane (or the agent's background process) this process runs in (asker.ts), sent in the hello once tetherd proved itself. */
+  asker?: Asker
 }
 export type OkReply = Extract<Reply, { t: 'ok' }>
 /** A request without its `id` (the client assigns one); still a discriminated union on `t`. */
@@ -57,6 +60,8 @@ export interface ClientOptions extends Partial<SpawnOptions> {
   spawn?: boolean
   /** Max wait for the daemon to come up after spawning it (ms). Default 15 000. */
   startTimeoutMs?: number
+  /** The pane this process runs in (see OpenOptions.asker). */
+  asker?: Asker
 }
 
 /** Something answers on the pipe, but it is not a tetherd (no `hello` came back). The client never spawns over it. */
@@ -114,7 +119,7 @@ export class DaemonClient extends EventEmitter<Events> {
     const home = opts.home ?? tetherHome()
     const pipe = opts.pipe ?? pipePath(home, userInfo().username)
     const kind = opts.client ?? 'cli'
-    const how: OpenOptions = opts.direct ? { direct: true, home } : { home }
+    const how: OpenOptions = { home, ...(opts.direct ? { direct: true } : {}), ...(opts.asker ? { asker: opts.asker } : {}) }
     let foreign = 0
     const foreignError = (e: NotTetherError): Error =>
       new Error(`o canal ${pipe} está ocupado por um programa que não é o tetherd (${e.message}); feche-o ou use outro TETHER_PIPE`)
@@ -185,6 +190,7 @@ export class DaemonClient extends EventEmitter<Events> {
         socket.write(encode({
           t: 'hello', id: 0, v: PROTOCOL_VERSION, client: kind, ...(how.direct ? { direct: true } : {}), proof,
           ...(kind === 'remote' && how.cred !== undefined ? { cred: how.cred } : {}),
+          ...(how.asker ? { asker: how.asker } : {}),
         }))
         const r = await replies.next()
         if (r.t === 'error') throw new DaemonError(r.code, r.message)
