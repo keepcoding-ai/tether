@@ -34,7 +34,7 @@ Uma extensão de fora é uma pasta com arquivos prontos. A pessoa a instala em �
 - **Limites:** até 2.000 arquivos e 50 MB; sem atalhos (links) dentro dela; numa pasta deste computador, não da rede.
 - **Na janela não há internet.** Quem precisa dela usa a metade do app ou a do tetherd.
 - **Arranque curto:** cada arquivo tem 5 segundos para carregar. Trabalho demorado começa depois, por gesto.
-- **Não dá para fazer de fora:** motor de agente novo, `devOnly`, `daemonWhen` e `migrations`. O tether recusa com a causa.
+- **Não dá para fazer de fora:** motor de agente novo, `devOnly`, `daemonWhen`, `live` e `migrations`. O tether recusa com a causa.
 
 ## O `manifest.json`
 

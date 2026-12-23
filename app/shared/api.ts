@@ -65,6 +65,14 @@ export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: Ex
 /** The choices in force after the "Extensões" toggle. `asks`: nothing was written, for one from outside would run again: it goes by the question of `outsideExtensions.ask`. */
 export interface ExtensionSwitched extends ExtensionChoices { asks?: true }
 
+/**
+ * Turning an extension on with no restart (ExtensionManifest.live). `ids`: what the window has to activate too (empty: all of it
+ * was on already). Refused with why: 'next-start' it can only wait for the next start (nothing was written); 'not-saved'
+ * settings.json did not take the choice; 'old-tetherd' the one running turns nothing on while it runs; 'failed' tetherd did not
+ * answer or could not activate it. In the last two the choice is written, and the next start has it.
+ */
+export type ExtensionTurnedOn = { ok: true; ids: string[] } | { ok: false; why: 'next-start' | 'not-saved' | 'old-tetherd' | 'failed' }
+
 export type { Profile, ProfileInput }
 
 /** One key of an extension's object data changed (`value` undefined: deleted). */
@@ -313,6 +321,8 @@ export interface TetherApi {
   outsideExtensions: ExtensionInstallApi
   /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. One from outside is only turned off here, and one that would make one from outside run again is not turned on (`asks`). */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionSwitched>
+  /** Turns on, in tetherd and in main, an extension that may be turned on while the tether runs; the window activates its own half after it. */
+  turnOnExtension(id: string): Promise<ExtensionTurnedOn>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */
   settingsList(): Promise<SettingsList>
   settingsSet(key: string, value: SettingValue): Promise<SettingWriteResult>

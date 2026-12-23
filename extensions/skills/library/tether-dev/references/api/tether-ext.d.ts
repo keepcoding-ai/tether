@@ -332,6 +332,7 @@ export interface ExtensionManifest {
   requires?: readonly string[]
   // `devOnly`: only the tether's own extensions.
   // `daemonWhen`: only the tether's own extensions.
+  // `live`: only the tether's own extensions.
   /**
    * The version of the extension API it was made for: '^1.0' loads with the same major
    * and a minor that is not newer. Required of an extension from outside; the product's are built with the API.

@@ -133,6 +133,7 @@ const api: TetherApi = {
     cancel: token => ipcRenderer.invoke('extensions:outside-cancel', token),
   },
   setExtensionEnabled: (id, on) => ipcRenderer.invoke('extensions:set-enabled', id, on),
+  turnOnExtension: id => ipcRenderer.invoke('extensions:turn-on', id),
   settingsList: () => ipcRenderer.invoke('settings:list'),
   settingsSet: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   settingsReset: key => ipcRenderer.invoke('settings:reset', key),

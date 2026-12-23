@@ -33,7 +33,7 @@ import { canonicalDir } from '../../src/core/paths-sync.ts'
 import { ProfileError, removeProfile, upsertProfile } from '../../src/core/profile.ts'
 import { readProfiles, writeProfiles } from '../../src/core/profile-sync.ts'
 import '../../src/agents/load-sync.ts'
-import { syncDerivedAgents } from '../../src/agents/load.ts'
+import { agentExtensionHost, syncDerivedAgents } from '../../src/agents/load.ts'
 import { loadDerivedAgents, storeDerivedAgents } from '../../src/agents/derived-file.ts'
 import { DerivedAgentError, removeDerivedAgent, upsertDerivedAgent, upsertOriginalEdit, type DerivedAgentInput, type OriginalAgentEdit } from '../../src/agents/derived.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
@@ -854,6 +854,14 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   writeFile: file => { const r = settingsStore.assign([], file); if (!r.ok) appLog('configurações: o settings.json tem erros, nada foi gravado') },
   log: msg => appLog(msg),
   daemonFailed: () => daemon?.hello.extFailed,
+  settingsSaved: async () => { await settingsStore.flush() },
+  daemonTurnOn: async choices => {
+    if (!daemon) return undefined
+    const r = await request({ t: 'agents-reload' })
+    if (r.t !== 'ok') return undefined
+    if (r.extActive) agentExtensionHost().activateLive(choices) // main's own registry of agents, which stands in while tetherd is away
+    return r.extActive ?? 'old'
+  },
   external: externalBoot,
   trash: path => shell.trashItem(path),
   surfaces: owner => surfaces.forOwner(owner),
