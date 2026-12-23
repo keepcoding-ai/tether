@@ -51,6 +51,8 @@ export interface CommandHost {
   /** "Guias hibernadas…": the same list as the tab strip's moon, for the current desk; picking one wakes it. */
   asleepMenu(): void
   toggleDetails(id: string): void
+  /** The keyboard to the pane's request, unfolding it. */
+  openRequest(id: string): void
   /** "Copiar link do painel": a tether:// link to the pane (app/shared/tether-url.ts). */
   copyLink(id: string): void
   copyFolder(id: string): void
@@ -190,6 +192,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.mark-unread', title: UNREAD_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === false, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.mark-read', title: READ_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === true, run: withPane(id => host.toggleUnread(id)) },
     { id: 'pane.details', title: 'Mostrar ou ocultar a barra de status do painel', group: GROUP.pane, icon: 'rows', ...pane, run: withPane(id => host.toggleDetails(id)) },
+    { id: 'pane.request', title: 'Ir ao pedido da guia', group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.request === true, run: withPane(id => host.openRequest(id)) },
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },

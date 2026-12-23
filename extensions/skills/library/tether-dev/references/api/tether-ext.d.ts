@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.9 (manifest.json: "engines": { "tether": "^1.9" }), surface 29035b232516dca1.
+// Extension API 1.11 (manifest.json: "engines": { "tether": "^1.11" }), surface e55f145e09bfc432.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -936,17 +936,12 @@ export interface TabEmblem {
 }
 
 /**
- * A line of the panel's status bar an extension owns ("Ana pela mesa · enviou pedido 14:02 ▾"): a chip after the core's
- * marks, in the item's hue. One per extension per pane. Only a terminal pane's status bar draws it; `panes.headItems` reads it
- * for any pane (a view that lists panes shows the same line).
- */
-/**
- * A strip of an extension inside a terminal pane, over the top of its terminal (it never resizes it): a short sentence and up
- * to three buttons. `tone: 'ask'` is a question that waits for the person (drawn in the alert colour, announced). The text is
- * redrawn only when it differs, so a countdown may set it every second.
+ * A pane's request in its first, simpler form (`panes.setBanner`): one per extension per pane, no asker and no deadline. New code
+ * uses `PaneRequest` (`panes.setRequests`); both draw the same card.
  */
 export interface PaneBanner {
   text: string
+  /** Accepted and without effect: every banner is a request. How a pane is goes on its seal (`panes.setHeadItem`). */
   tone?: 'info' | 'ask'
   actions?: readonly { id: string; label: string; primary?: boolean; run(): void }[]
 }
@@ -975,12 +970,22 @@ export interface PaneFaceView {
 /** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
 export type PaneUseKind = 'key' | 'pointer' | 'scroll'
 
+/**
+ * A line of the pane's header an extension owns ("Ana pela mesa · enviou pedido 14:02 ▾"): how the pane is, in the item's
+ * hue. One per extension per pane. It stands in a terminal pane's status bar, after the core's marks, or, `pinned`, at the end
+ * of any pane's tab strip; `panes.headItems` reads it for any pane (a view that lists panes shows the same line).
+ */
 export interface PaneHeadItem {
   /** An icon name (`IconName`) (an unknown name draws none). */
   icon: string
   hue?: number
   text: string
   tooltip: string
+  /**
+   * A state the person must not miss ("Com você"): the item stays in sight at the end of the tab strip while its pane is the
+   * active tab, and not in the status bar, which may be folded.
+   */
+  pinned?: boolean
   /**
    * A click on the item, with the item's element (to open a menu by it: `panes.showTabMenu(id, x, y, anchor)`). With it the
    * item is a button and shows a ▾; without it, plain text.
@@ -1274,12 +1279,15 @@ export interface TetherUi {
      * extension per pane; with two extensions the first by id draws. It follows the pane and goes with the extension.
      */
     setTabLine(paneId: string, hue: number | undefined): void
-    /** This extension's line in the pane's status bar (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
+    /** This extension's line in the pane's header (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
     setHeadItem(paneId: string, item: PaneHeadItem | undefined): void
     /**
-     * This extension's strip inside a terminal pane (see PaneBanner); `undefined` removes it. One per pane (the last extension
-     * that set one draws). A pane with no terminal draws nothing. It goes with the extension.
+     * What ANY pane needs from the person, from this extension (see PaneRequest), in place of what an earlier call put there; an
+     * empty list or `undefined` takes them away. The core draws one card for all the extensions' requests on the pane, with
+     * ‹ n/m ›: docked on top of it, or on the corner card while it is out of sight. They go with the extension.
      */
+    setRequests(paneId: string, requests: readonly PaneRequest[] | undefined): void
+    /** The older, simpler form of `setRequests` (see PaneBanner), kept for the extensions that use it; `undefined` removes it. */
     setBanner(paneId: string, banner: PaneBanner | undefined): void
     /** This extension's face `faceId` (see PaneFace), offered to any terminal pane; it goes with the extension. */
     registerFace(faceId: string, face: PaneFace): IDisposable
@@ -2471,6 +2479,35 @@ export type PlacementOfCreate = Direction | 'within'
 /** A placement at a level: `within` only exists at the pane level (a tab in the pane's group). */
 export interface Target { level: Level; placement: PlacementOfCreate }
 
+// ---------- PaneRequestAction, PaneRequest ----------
+
+export interface PaneRequestAction {
+  id: string
+  label: string
+  /** The filled button: the answer the request hopes for. At most one. */
+  primary?: boolean
+  run(): void
+}
+
+/**
+ * Something a pane needs from the person: who asks, what, and the answers. How the pane IS (nothing to answer) is no request:
+ * that is its seal on the header (`panes.setHeadItem`). With the pane in sight it docks between the pane's
+ * header and its content (the content moves down); out of sight it shows on the corner card, with "Ir à guia". An action only
+ * runs its `run`: the request stays until the extension takes it out of the list (`panes.setRequests`).
+ */
+export interface PaneRequest {
+  /** Unique among this extension's requests on the pane. The same id again updates the request and keeps its place. */
+  id: string
+  /** The slot id of the agent that asks (drawn with its identity). Absent: the tether itself. */
+  from?: string
+  /** What is asked, in one or two sentences. Never a countdown: that is `deadline`. */
+  text: string
+  /** When it ends (ms epoch): a discreet countdown. What happens then is the extension's to do. */
+  deadline?: number
+  /** The answers, the way out included. */
+  actions: readonly PaneRequestAction[]
+}
+
 // ---------- HueName ----------
 
 export type HueName = 'red' | 'orange' | 'yellow' | 'lime' | 'green' | 'teal' | 'cyan' | 'sky' | 'blue' | 'purple' | 'magenta' | 'pink'
@@ -2598,6 +2635,8 @@ export interface CommandContext {
   unread?: boolean
   /** The active pane is an agent slot: whether the person marked it "Não suspender". Absent for a shell or any other pane. */
   noSuspend?: boolean
+  /** The active pane has an open request. */
+  request?: boolean
   /** How many pads the side bars have. */
   pads?: number
   /** The current pad: the open one most recently opened or focused. */
@@ -5256,6 +5295,13 @@ export interface AskItem {
   advanced?: AskAdvanced
   /** A notice's life: absent → {@link DEFAULT_NOTICE_MS}; null → never expires. A question ignores it (never expires). */
   ttlMs?: number | null
+  /**
+   * The app's only: the card mirrors a question that lives elsewhere (a pane's request). Its
+   * actions are told and the card stays until it is removed; the ways out are its own actions, so there is no "Recusar".
+   */
+  mirror?: boolean
+  /** The app's only: when a mirrored question ends (ms epoch), shown as a countdown. */
+  until?: number
 }
 
 /**
@@ -5281,7 +5327,7 @@ export interface AskAnswer {
 }
 
 /** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
-export type AskWireItem = Omit<AskItem, 'agent'> & { slotId: string }
+export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & { slotId: string }
 
 // ---------- AfarFact ----------
 

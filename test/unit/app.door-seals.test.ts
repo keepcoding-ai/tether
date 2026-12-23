@@ -211,6 +211,16 @@ test('head item K1.5: needs text; one per extension per pane; read back in order
   assert.deepEqual(touched, ['p1', 'p1', 'p1', 'p1'])
 })
 
+test('head item: pinned ones go to the tab strip, the others to the status bar; pinning is a change', () => {
+  const b = new HeadItemBoard()
+  b.set('alfa', 'p1', { icon: 'x', text: 'a', tooltip: '' })
+  b.set('zeta', 'p1', { icon: 'x', text: 'z', tooltip: '', pinned: true })
+  const texts = (pinned: boolean): string[] => b.placedIn('p1', pinned).map(p => p.item.text)
+  assert.deepEqual([texts(true), texts(false)], [['z'], ['a']])
+  assert.equal(b.set('alfa', 'p1', { icon: 'x', text: 'a', tooltip: '', pinned: true }), true)
+  assert.deepEqual([texts(true), texts(false)], [['a', 'z'], []])
+})
+
 test('door host K1.3-K1.5: the pane marks go with their extension (removeOwner)', () => {
   const door = new DoorHost()
   door.setHeadItem('for-agents', 'p1', { icon: 'x', text: 'Atrium pela mesa', tooltip: '' })

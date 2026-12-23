@@ -18,10 +18,12 @@ import { ExtRequests, type ExtDaemon, type ExtEventBody } from './ext-requests.t
 import { Picker, type PickRowMenus } from './picker.ts'
 import { AttentionStamps, slotFactsOf } from './slot-facts.ts'
 import { applyPaneRequests, type PaneRequestPort } from './pane-requests.ts'
-import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter } from './tab-emblem-rules.ts'
+import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter, type PlacedHeadItem } from './tab-emblem-rules.ts'
 
 /** What main.ts gives the host so the daemon's pane requests and the desk map work (absent: both are inert). */
 export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
+  /** A pane's head items changed: the tab strip that shows its pinned ones draws them again. */
+  headsChanged?(paneId: string): void
   /** The layout as it would be saved now. */
   layout(): Layout
   /** The type a pane of that component reports in the desk map ('terminal' for a slot's pane). */
@@ -104,7 +106,7 @@ export class DoorHost {
     this.habits = new HabitClient(ask)
     this.emblems = new TabEmblemBoard(paneId => { this.emblemPainter.repaint(paneId); this.marksChanged(paneId) })
     this.emblemPainter = new TabEmblemPainter(this.emblems)
-    this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); this.marksChanged(paneId) })
+    this.heads = new HeadItemBoard(paneId => { this.headPainter.repaint(paneId); port?.headsChanged?.(paneId); this.marksChanged(paneId) })
     this.headPainter = new HeadItemPainter(this.heads)
     this.mapSender = port && new DeskMapSender(map => { this.mapReply = port.sendDeskMap(map) as Promise<Reply> | undefined })
   }
@@ -357,6 +359,9 @@ export class DoorHost {
 
   /** Every extension's status-bar line of a pane. */
   headItems(paneId: string): readonly PaneHeadItem[] { return this.heads.of(paneId) }
+
+  /** The pane's pinned head items, for the tab strip's end. */
+  pinnedHeads(paneId: string): readonly PlacedHeadItem[] { return this.heads.placedIn(paneId, true) }
 
   private readonly emblemPainter: TabEmblemPainter
   private readonly emblems: TabEmblemBoard

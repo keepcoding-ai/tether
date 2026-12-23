@@ -39,6 +39,7 @@ A regra de entrada é a mesma: só o que existe com zero extensões ligadas. O t
 - **Regras puras do seletor:** `app/renderer/door/picker-rules.ts` (`filterByTags`, `rowWindow`, `scrollToShow`, `pagerNext`/`pagerSettle`, `isRowMenuKey`, `leavingRows`).
 - **Onde mora:** `app/shared/dialog.ts`, `app/renderer/dialog.ts`, `app/renderer/situations.ts`, `app/renderer/dialog-window.ts`; o seletor em `app/renderer/door/picker.ts`, `picker-rules.ts` e `picker.css`.
 - **Onde mora (pergunta de agente):** `src/daemon/ask.ts` (`AskQueue`: o pedido pendente com resposta, e os verbos `person_notify` e `person_ask`, registrados sob `core` na porta do próprio tetherd, em `src/daemon/door/host.ts`, para todo agente), `app/renderer/ask-card.ts`, `app/renderer/ask-agents.ts`, `app/shared/ask-rules.ts` (eventos `ask:items` e `ask:answer`).
+- **Onde mora (pedido da guia):** `app/renderer/pane-requests.ts` (cartão, canto e contagem), `app/renderer/pane-request-rules.ts` (ordem, carrossel, à vista ou no canto), `app/renderer/pane-shell.ts` (`dock`), estilo em `app/renderer/styles.css` (`.pane-request`).
 
 ## 7. Guia (aba, tipo de guia)
 

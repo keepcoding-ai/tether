@@ -180,6 +180,8 @@ export function denyPermissionPromptsEnabled(settings: Record<string, unknown>):
 }
 
 export interface DaemonOptions {
+  /** The pipe's key, once drawn, as written to its file: for whoever must keep it out of what it writes. */
+  onKey?: (key: string) => void
   home: string
   pipe: string
   log?: (msg: string) => void
@@ -570,6 +572,7 @@ class DaemonImpl implements Daemon {
   private memoryKick: NodeJS.Timeout | undefined
   /** <home>/profiles.json, re-read when it changes on disk (the CLI edits it while tetherd runs). */
   private readonly profileStore: ProfileStore
+  private readonly onKey: DaemonOptions['onKey']
   /** settings.json, in memory like the profiles: reloaded by the executor, awaited fresh at every launch. */
   private readonly userSettings: UserSettings
   /** Slots waiting for a 'starting' seat, in request order. */
@@ -651,6 +654,7 @@ class DaemonImpl implements Daemon {
         this.broadcastState(slot)
       },
     })
+    this.onKey = opts.onKey
     this.profileStore = opts.profileStore ?? new ProfileStore(opts.home, this.executor, this.log)
     this.profileStore.attachWriter({ put: (p, t) => this.store.put(p, t), flush: (p) => this.store.flush(p) })
     this.userSettings = opts.userSettings ?? new UserSettings(opts.home, this.executor, process.env, this.log)
@@ -859,7 +863,8 @@ class DaemonImpl implements Daemon {
       if (process.platform !== 'win32') await chmod(this.pipe, 0o600)
       // Only the owner of the pipe draws the key: a tetherd that lost the race never replaces the winner's.
       this.pipeKey = fillKeyFile(pipeKeyPath(this.home), staged)
-      await this.pipeKey
+      const key = await this.pipeKey
+      this.onKey?.(key.toString('hex'))
       servePipeHome(this.pipe, this.home)
       // The pause deadlines run only in the tetherd that won the pipe: a loser never interrupts anyone.
       this.armPause()
