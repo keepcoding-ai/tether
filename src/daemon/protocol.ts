@@ -271,6 +271,7 @@ export type ErrorCode =
   | 'already-open'      // the bound session is running in another slot
   | 'unconfirmed'       // start refused: binding not confirmed; resend with choice (set-profile: restart refused)
   | 'spawn-failed'
+  | 'handoff-refused'   // handoff refused: a pane runs inside tetherd and would die with it
   | 'bad-request'
   | 'unknown-profile'   // create/profile-delete named a profile that does not exist
   | 'invalid-profile'   // profile-save refused: the message lists every problem (Portuguese)
@@ -398,6 +399,11 @@ export type Request =
   | { t: 'set-slot-labels'; id: number; slotId: string; labels: string[] }
   /** Ask the daemon to exit (tests / upgrades). Running agents die with it; they resume on next start. */
   | { t: 'shutdown'; id: number }
+  /**
+   * The update's baton (update/handoff.ts): tetherd saves its state and leaves WITHOUT stopping any slot, so the tetherd of
+   * version `to` adopts the panes of tether-ptyd. Refused (`handoff-refused`) while a pane runs inside tetherd itself.
+   */
+  | { t: 'handoff'; id: number; to: string }
   /** The launch profiles (<home>/profiles.json). Reply: `profiles`, plus `problem` when the file had to be repaired. */
   | { t: 'profiles-list'; id: number }
   /** <home>/agents.json changed (the app derived, edited or removed an agent): read it now and register what it holds. */

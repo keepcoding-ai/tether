@@ -33,6 +33,7 @@ import { captureThrown } from '../../app/shared/fault-sink.ts'
 import { faultsDir, installFaultCapture, profileSecrets, type FaultCapture } from '../core/faults-capture.ts'
 import { pipePath } from './protocol.ts'
 import { startDaemon, type Daemon } from './server.ts'
+import { refusedByHandoff } from '../update/handoff.ts'
 
 export function pidFilePath(home: string): string {
   return join(home, 'tetherd.pid')
@@ -89,6 +90,12 @@ async function main(): Promise<void> {
   if (running) {
     log(`another tetherd (pid ${running.pid}) is already running on ${pipe}; exiting`)
     process.stdout.write(`tetherd já está em execução (pid ${running.pid}) em ${pipe}\n`)
+    return void await finish(0)
+  }
+  const awaited = refusedByHandoff(home, import.meta.dirname)
+  if (awaited !== undefined) {
+    log(`the panes are being handed to the tetherd of version ${awaited}; this one is of another version and leaves`)
+    process.stderr.write(`tetherd: o tether está trocando para a versão ${awaited}; tente de novo em instantes\n`)
     return void await finish(0)
   }
   const stale = readPidFile(home)

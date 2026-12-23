@@ -1,6 +1,7 @@
 // tetherd: owns one PTY per slot, keeps each slot's scrollback, launches agents through the adapters and
 // watches <home>/slots/*.jsonl so every client sees the current binding. Speaks protocol.ts over a named
 // pipe / unix socket (NDJSON). "Running" means: this process holds the PTY and it has not exited.
+import { isVersion } from '../update/manifest.ts'
 import { PANE_LABELS_MAX } from '../../app/shared/label-rules.ts'
 import { withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
@@ -1404,11 +1405,30 @@ class DaemonImpl implements Daemon {
   }
 
   /**
-   * Tests: what a hard death leaves behind. Server, clients, watchers and the host connection close like in `close`, but
-   * no slot is stopped: hosted panes keep running in tether-ptyd (and in-process ones in this process).
+   * The update's handoff (and, in tests, what a hard death leaves behind). Server, clients, watchers and the host connection
+   * close like in `close`, but no slot is stopped: hosted panes keep running in tether-ptyd (and in-process ones in this
+   * process).
    */
   async abandon(): Promise<void> {
     await this.teardown(false)
+  }
+
+  /**
+   * `handoff`: leaves for the tetherd of another version. What is on disk says everything it needs; the panes stay in
+   * tether-ptyd. A pane in this process would die with it, so the handoff is refused while one runs.
+   */
+  private async handOff(to: unknown): Promise<void> {
+    if (!isVersion(to)) throw new RequestError('bad-request', 'versão inválida')
+    if (this.closing) throw new RequestError('bad-request', 'o tetherd já está encerrando')
+    // A launch or an adoption in flight settles first: its pane is then the host's, or in process and counted below.
+    await Promise.all([...this.slotMap.values()].map((s) => s.launching))
+    const inside = [...this.slotMap.values()].filter((s) => s.pty && !s.pty.exit && !s.ptyHosted)
+    if (inside.length > 0) {
+      throw new RequestError('handoff-refused', `${inside.length} painel(is) rodando dentro do tetherd morreriam na troca de versão: pare-os e tente de novo`)
+    }
+    await this.store.flush()
+    this.log(`handoff to ${to}: leaving, the panes stay in the terminal-pane host`)
+    setImmediate(() => void this.abandon().then(() => this.onShutdown?.()))
   }
 
   private async teardown(stopSlots: boolean): Promise<void> {
@@ -2960,6 +2980,9 @@ class DaemonImpl implements Daemon {
         setImmediate(() => void this.close().then(() => this.onShutdown?.()))
         return { t: 'ok', id }
       }
+      case 'handoff':
+        await this.handOff(req.to)
+        return { t: 'ok', id }
       case 'agents-reload': {
         await this.reloadAgents?.()
         return { t: 'ok', id }
