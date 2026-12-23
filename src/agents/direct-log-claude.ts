@@ -106,7 +106,7 @@ const tag = (s: string, name: string): string | undefined => {
  * What the person typed, or what the CLI/tether put in the user turn (told apart from her words). `turn: 'start'` goes on
  * what puts the agent to work; a slash command and its output do not carry it (most run in the CLI and start no turn).
  */
-function userText(raw: string): Ev[] {
+export function userText(raw: string): Ev[] {
   const s = raw.trim()
   if (!s) return []
   if (s.startsWith('<local-command-caveat>')) return []

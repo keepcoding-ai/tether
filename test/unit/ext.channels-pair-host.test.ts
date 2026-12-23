@@ -123,7 +123,7 @@ describe('pairHost: a conversation of two as a channel', () => {
     src.reset(false)
     assert.deepEqual(resets, ['direct:a1'])
     assert.equal(host.busy!.is('a1'), true, 'the place says it works')
-    src.setCard({ kind: 'O agente pede permissão', title: 'Rodar npm test?', options: [{ id: 'y', label: 'Sim' }] })
+    src.setCard({ id: 'q-1', kind: 'O agente pede permissão', title: 'Rodar npm test?', options: [{ id: 'y', label: 'Sim' }] })
     assert.equal(host.busy!.is('a1'), false, 'the card is the person\'s turn')
     assert.equal(host.pair!.card('direct:a1')?.title, 'Rodar npm test?')
     busy = false
@@ -191,7 +191,7 @@ describe('pairHost: the channel\'s view draws it', () => {
     assert.equal(view.snapshot()!.built - built, 2, 'a new line builds its own row only')
     assert.equal(pane.querySelectorAll('.ch-msg').length, 4)
 
-    src.setCard({ kind: 'O agente pergunta', title: 'Qual cor?', options: [{ id: '1', label: 'Verde' }, { id: '2', label: 'Azul' }] })
+    src.setCard({ id: 'q-2', kind: 'O agente pergunta', title: 'Qual cor?', options: [{ id: '1', label: 'Verde' }, { id: '2', label: 'Azul' }] })
     const card = pane.querySelector('.ch-pcard')!
     assert.equal(card.hidden, false)
     assert.match(card.textContent, /Qual cor\?/)

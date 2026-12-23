@@ -56,6 +56,10 @@
     "extensions/computer/executor-launcher.ts": {
       "max": 1,
       "reason": "processo persistente com stdio em pipe (executor do computer use), não cabe num worker"
+    },
+    "extensions/soul/serve/child.ts": {
+      "max": 1,
+      "reason": "soul serve (one per agent folder) and hands (one per chat tab), started once per opening: long-lived children with piped stdio, read line by line and stopped by pid, which a worker cannot hand over"
     }
   }
 }

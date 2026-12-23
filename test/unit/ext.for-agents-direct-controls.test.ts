@@ -39,7 +39,7 @@ describe('the Direto controls', () => {
   }
   const handlers = new Map<string, (a: unknown, ctx: { client: string; conn?: number }) => unknown>()
   const api = {
-    slots: { get: (id: string) => slots[id], userFree: () => free, awake: async () => undefined, readScreen: () => ({ data: '', end: 0, cols: 80, rows: 24 }), onState: () => ({ dispose() {} }) },
+    slots: { get: (id: string) => slots[id], userFree: () => free, awake: async () => undefined, readScreen: () => ({ data: '', end: 0, cols: 80, rows: 24 }), onState: () => ({ dispose() {} }), onOutput: () => ({ dispose() {} }) },
     desks: { map: () => undefined },
     delivery: { claim: () => ({ release: (typed: boolean) => { claims.push(typed) } }), quiet: () => quiet },
     agents: { get: () => undefined },

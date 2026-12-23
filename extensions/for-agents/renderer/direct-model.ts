@@ -3,16 +3,24 @@
 // it replaces the one loaded, in its place); the cursor that walks back; the card the screen asks now; the draft and the short
 // note under the box. Pure: no `ui`, no DOM. The Direto draws these events through the ChannelPane (pairHost).
 
+import type { PairAsk, PairQuestion } from '../../channels/renderer/pair.ts'
+
 export type DirectKind = 'me' | 'agent' | 'activity' | 'ask'
 
 /** An event as the face uses it; unknown fields of the service are dropped. */
 export interface DirectItem { id: string; kind: DirectKind; text: string; at?: string; detail?: string }
 
-export interface DirectCardView { title: string; text: string; options: { id: string; label: string }[] }
-/** What the screen asks now: a card waits for an answer, or nothing does ('none' covers busy, idle and unknown). */
-export type CardState = { state: 'none' } | { state: 'permission' | 'question' | 'dialog'; card: DirectCardView }
+/** A part of the agent's screen as it is, answered with keys; `keys`: the ones it names, with what it says they do. */
+export interface DirectScreenView { rows: string[]; keys: { key: string; does: string }[] }
+/** The question as the person reads it (in her language when the conductor knows it); `id` names it in the answer. */
+export interface DirectCardView { id: string; title: string; text: string; options: { id: string; label: string }[]; view?: DirectScreenView; /** The agent's questions as its hook reported them. */ ask?: PairAsk }
+/**
+ * What the screen asks now: a card waits for an answer, or nothing does ('none' covers busy, idle and unknown). 'screen': a screen
+ * nobody knows, shown as it is.
+ */
+export type CardState = { state: 'none' } | { state: 'permission' | 'question' | 'dialog' | 'screen'; card: DirectCardView }
 
-export type NoteKind = 'with-user' | 'busy' | 'unsent' | 'unsupported' | 'failed' | 'no-request' | 'answer-with-user'
+export type NoteKind = 'with-user' | 'busy' | 'unsent' | 'unsupported' | 'failed' | 'no-request' | 'answer-with-user' | 'changed'
 export interface Note { kind: NoteKind; detail?: string }
 
 export type SendResult = { ok: true } | { ok: false; reason: string }
@@ -33,12 +41,49 @@ export function itemOf(raw: unknown): DirectItem | undefined {
 
 /** The card of `direct.card` (or of its event) as a CardState: a card only with a title or options to answer. */
 export function cardOf(raw: unknown): CardState {
-  const o = raw as { state?: unknown; card?: { title?: unknown; text?: unknown; options?: unknown } } | null
-  if (!o || (o.state !== 'permission' && o.state !== 'question' && o.state !== 'dialog') || !o.card) return { state: 'none' }
-  const options = Array.isArray(o.card.options)
-    ? (o.card.options as { id?: unknown; label?: unknown }[]).filter(x => x && typeof x.id === 'string').map(x => ({ id: String(x.id), label: typeof x.label === 'string' ? x.label : String(x.id) }))
-    : []
-  return { state: o.state, card: { title: typeof o.card.title === 'string' ? o.card.title : '', text: typeof o.card.text === 'string' ? o.card.text : '', options } }
+  const o = raw as { state?: unknown; id?: unknown; view?: unknown; card?: { title?: unknown; text?: unknown; options?: unknown; said?: unknown; view?: unknown; ask?: unknown } } | null
+  if (!o) return { state: 'none' }
+  const id = typeof o.id === 'string' ? o.id : ''
+  if (o.state === 'unknown') {
+    const view = viewOf(o.view)
+    return view && id ? { state: 'screen', card: { id, title: '', text: '', options: [], view } } : { state: 'none' }
+  }
+  if ((o.state !== 'permission' && o.state !== 'question' && o.state !== 'dialog') || !o.card) return { state: 'none' }
+  const said = o.card.said && typeof o.card.said === 'object' ? o.card.said as { title?: unknown; text?: unknown; options?: unknown } : undefined
+  const from = said ?? o.card
+  const view = viewOf(o.card.view)
+  const ask = askOf(o.card.ask)
+  return { state: o.state, card: { id, title: typeof from.title === 'string' ? from.title : '', text: typeof from.text === 'string' ? from.text : '', options: optionsOf(from.options), ...(view ? { view } : {}), ...(ask ? { ask } : {}) } }
+}
+
+const optionsOf = (raw: unknown): DirectCardView['options'] => Array.isArray(raw)
+  ? (raw as { id?: unknown; label?: unknown }[]).filter(x => x && typeof x.id === 'string').map(x => ({ id: String(x.id), label: typeof x.label === 'string' ? x.label : String(x.id) }))
+  : []
+
+/** `card.ask`, whole or not at all: an answer goes by the indexes, so a question or an option may not be dropped. */
+function askOf(raw: unknown): PairAsk | undefined {
+  const a = raw as { id?: unknown; questions?: unknown; changes?: unknown } | null | undefined
+  if (!a || typeof a.id !== 'string' || a.id === '' || !Array.isArray(a.questions)) return undefined
+  const changes = typeof a.changes === 'string' && a.changes !== '' ? a.changes : undefined
+  if (a.questions.length === 0 && changes === undefined) return undefined
+  const questions: PairQuestion[] = []
+  for (const q of a.questions as ({ question?: unknown; header?: unknown; options?: unknown; multiSelect?: unknown } | null)[]) {
+    if (!q || typeof q.question !== 'string' || q.question === '' || !Array.isArray(q.options)) return undefined
+    const options: PairQuestion['options'] = []
+    for (const o of q.options as ({ label?: unknown; description?: unknown } | null)[]) {
+      if (!o || typeof o.label !== 'string') return undefined
+      options.push({ label: o.label, ...(typeof o.description === 'string' && o.description !== '' ? { description: o.description } : {}) })
+    }
+    questions.push({ question: q.question, header: typeof q.header === 'string' ? q.header : '', options, multiSelect: q.multiSelect === true })
+  }
+  return { id: a.id, questions, ...(changes !== undefined ? { changes } : {}) }
+}
+
+function viewOf(raw: unknown): DirectScreenView | undefined {
+  const v = raw as { rows?: unknown; keys?: unknown } | null | undefined
+  if (!v || !Array.isArray(v.rows)) return undefined
+  const keys = Array.isArray(v.keys) ? (v.keys as { key?: unknown; does?: unknown }[]).filter(k => k && typeof k.key === 'string').map(k => ({ key: String(k.key), does: typeof k.does === 'string' ? k.does : '' })) : []
+  return { rows: v.rows.filter((r): r is string => typeof r === 'string'), keys }
 }
 
 /** A notes's key for a refusal of `direct.send` (the text stays as a draft in every one of them). */
