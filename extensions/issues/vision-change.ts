@@ -2,7 +2,7 @@
 // matter until the vision's owner (the person always, or the agent in `to`) has seen it, changes the vision or puts it back. Pure:
 // a refusal throws and nothing is written.
 import { oneLine } from '../../app/shared/records/ids.ts'
-import { cut, entryOf, IssueError, longText, USER, type IssueResult, type Stamp } from './rules.ts'
+import { cut, entryOf, IssueError, longText, touched, USER, type IssueResult, type Stamp } from './rules.ts'
 import type { Issue, VisionChange } from './schema.ts'
 import { isBlankVision, same } from './vision-acts.ts'
 import { readVision, swapVisionText, visionText, type Vision } from './vision-rules.ts'
@@ -53,7 +53,7 @@ export function seeVisionChange(issue: Issue, at: string, stamp: Stamp): IssueRe
   wantOwner(issue, stamp)
   if (issue.visionChange === undefined) return { issue, entries: [] }
   wantSame(issue, issue.visionChange, at)
-  return { issue: { ...withVisionChange(issue, undefined), updated: stamp.at }, entries: [entryOf(stamp, 'seen', 'viu a mudança da visão')] }
+  return { issue: { ...withVisionChange(issue, undefined), ...touched(stamp) }, entries: [entryOf(stamp, 'seen', 'viu a mudança da visão')] }
 }
 
 /** Puts the vision back as it was before the change made `at`, in the description as it is now; the rest of it stays. */
@@ -63,7 +63,7 @@ export function restoreVision(issue: Issue, description: string, at: string, sta
   if (change === undefined) throw new IssueError('bad-state', `a visão da ${issueNo(issue.number)} não tem mudança por ver, então não há texto de antes para voltar. Nada foi gravado.`)
   wantSame(issue, change, at)
   return {
-    issue: { ...withVisionChange(issue, undefined), updated: stamp.at }, description: swapVisionText(description, change.before),
+    issue: { ...withVisionChange(issue, undefined), ...touched(stamp) }, description: swapVisionText(description, change.before),
     entries: [entryOf(stamp, 'describe', 'voltou a visão como estava')],
   }
 }

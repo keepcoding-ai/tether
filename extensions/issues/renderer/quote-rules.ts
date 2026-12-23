@@ -5,7 +5,8 @@ import { derivePlan } from '../plan-walk.ts'
 import { isTopicId, ITEM_ID_RE, listOf } from '../rules.ts'
 import type { IssueDocument, List, PlanState } from '../schema.ts'
 // One source for the state words (words.ts), so a quote, the tab and the daemon say the same word for the same state.
-import { DELIVERABLE_STATE_NAME, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
+import { DELIVERABLE_STATE_NAME, fileKindWord, issueNo, QUESTION_STATE, SECTION_TITLE, STAGE_NAME, STATE_WORD, topicDeliveries, YOURS_STATE } from '../words.ts'
+import { fileIcon } from '../../../app/shared/quick-open.ts'
 import { coverVision } from '../vision-rules.ts'
 import { visionOf } from './vision-view-rules.ts'
 
@@ -59,6 +60,14 @@ export interface ItemFacts { kind: ItemKind; part: string; text: string; state: 
 
 const PLAN_TONE: Partial<Record<PlanState, 'good' | 'warn'>> = { doing: 'good', blocked: 'warn' }
 
+/** A plan item's state as the walk derives it (a group by its leaves); undefined when the plan has no such item. */
+function planState(doc: IssueDocument, id: string): PlanState | undefined {
+  const p = doc.plan.find((x) => x.id === id)
+  if (!p) return undefined
+  const walk = derivePlan(doc.plan)
+  return walk.nodes[walk.at.get(id)!]?.state ?? p.state
+}
+
 type Facts = Omit<ItemFacts, 'kind'>
 const find = <T extends { id: string }>(list: readonly T[] | undefined, id: string, facts: (x: T) => Facts): Facts | undefined => { const x = list?.find((y) => y.id === id); return x && facts(x) }
 /** One reader per kind: a list the schema gains has no place here until it says its words (the table's type asks for it). */
@@ -66,8 +75,7 @@ const FACTS: Record<ItemKind, (doc: IssueDocument, item: string) => Facts | unde
   issue: (doc) => ({ part: '', text: doc.summary.title, state: STAGE_NAME[doc.summary.stage], ...(doc.summary.stage === 'doing' ? { tone: 'good' } : {}) }),
   questions: (doc, id) => find(doc.questions, id, (q) => ({ part: SECTION_TITLE.needs, text: q.text, state: q.state === 'open' ? QUESTION_STATE.open : QUESTION_STATE.answered })),
   plan: (doc, id) => find(doc.plan, id, (p) => {
-    const walk = derivePlan(doc.plan)
-    const state = walk.nodes[walk.at.get(id)!]?.state ?? p.state
+    const state = planState(doc, id)!
     return { part: SECTION_TITLE.plan, text: p.text, state: STATE_WORD[state], ...(PLAN_TONE[state] ? { tone: PLAN_TONE[state] } : {}) }
   }),
   yours: (doc, id) => find(doc.yours, id, (y) => ({ part: SECTION_TITLE.yours, text: y.text, state: y.done ? YOURS_STATE.done : YOURS_STATE.todo })),
@@ -120,8 +128,55 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
   return f && { head: f.kind === 'attachment' ? head : `${head} · ${item}`, text: cut(f.text), state: f.state, tip: f.text }
 }
 
+// ---- the card --------------------------------------------------------------------------------------
+
+/** The part of the issue each kind lives in: what the card says after the title, even when the item is gone. */
+const PART: Record<ItemKind, string> = {
+  issue: '', questions: SECTION_TITLE.needs, plan: SECTION_TITLE.plan, yours: SECTION_TITLE.yours, deliverables: SECTION_TITLE.deliv,
+  workflow: SECTION_TITLE.workflow, dev: SECTION_TITLE.workflow, topic: SECTION_TITLE.vision, attachment: SECTION_TITLE.attachments,
+}
+
+/**
+ * A citation in a speech as the drawing's card: the issue's `title` and the `part` ('' for the issue itself) on top, the quoted words
+ * (`text`, cut; all of them in `tip`), and the state of now with its `icon` (a plan state, or a file's icon name) and `tone`.
+ * `gone`: the item is no longer in the issue; its words are the old ones the card had, else "Item retirado".
+ */
+export interface CardView {
+  kind: ItemKind
+  /** "#12" or "#12 · p3": what the click's tip names. */
+  head: string
+  /** "#12": drawn apart, before the title. */
+  no: string
+  title: string
+  part: string
+  text: string
+  tip: string
+  state: string
+  tone?: 'good' | 'warn'
+  icon?: string
+  gone?: true
+}
+
+/** The card of the issue (no `item`) or of one of its items; `old`: the words the card showed before (an item taken out keeps them). */
+export function cardView(doc: IssueDocument, item?: string, old?: string): CardView | undefined {
+  const kind = kindOf(item)
+  if (!kind) return undefined
+  const s = doc.summary
+  const head = item === undefined || kind === 'attachment' ? issueNo(s.number) : `${issueNo(s.number)} · ${item}`
+  const base = { kind, head, no: issueNo(s.number), title: s.title, part: PART[kind] }
+  const f = itemFacts(doc, item)
+  if (!f) { const words = old ?? QUOTE_TEXT.removed; return { ...base, text: cut(words), tip: words, state: QUOTE_TEXT.itemGone, gone: true } }
+  const icon = kind === 'plan' ? planState(doc, item!) : kind === 'attachment' ? fileIcon(f.text) : undefined
+  const state = kind === 'attachment' ? fileKindWord(f.text) : f.state
+  return { ...base, text: cut(f.text), tip: f.text, state, ...(f.tone ? { tone: f.tone } : {}), ...(icon ? { icon } : {}) }
+}
+
 export const QUOTE_TEXT = {
   missing: 'não encontrada',
+  /** The card of an item no longer in the issue, with no old words to keep. */
+  removed: 'Item retirado',
+  itemGone: 'não está mais na issue',
+  issueGone: 'Essa issue não existe mais',
   open: (head: string): string => `Abrir ${head} na issue`,
   resolve: 'Marcar como resolvida',
   resolved: (answer: string | undefined): string => (answer ? `resolvida: ${answer}` : 'resolvida'),

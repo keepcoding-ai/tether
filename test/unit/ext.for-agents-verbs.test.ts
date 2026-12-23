@@ -702,7 +702,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     await waitUntil(() => slots.get(id) === undefined, 60_000, 'forgotten')
   })
 
-  test('the caller without proof runs and leaves marked; the CLI exit and the MCP exit give the same answer', async () => {
+  test('without proof a read runs marked and a write is refused; with the key the CLI exit answers as the MCP exit', async () => {
     const mcp = await call(A, 'list')
     const unproven = await call(A, 'list', {}, { proven: false })
     assert.equal(unproven.isError, undefined)
@@ -715,8 +715,11 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(data(viaPipe.verb).proven, false)
     assert.deepEqual({ ...data(viaPipe.verb), proven: undefined }, { ...data(mcp), proven: undefined })
     const err = (await rec.client.request({ t: 'verb', ns: 'agents', name: 'send', slotId: A, args: { guia: p3, text: 'x' } })) as unknown as { verb: VerbResult }
-    assert.equal(codeOf(err.verb), 'not-commanded')
+    assert.equal(codeOf(err.verb), 'not-proven')
     assert.equal(err.verb.isError, true)
+    const keyed = (await rec.client.request({ t: 'verb', ns: 'agents', name: 'send', slotId: A, key: door.slotKeys.issue(A), args: { guia: p3, text: 'x' } })) as unknown as { verb: VerbResult }
+    assert.equal(codeOf(keyed.verb), 'not-commanded')
+    assert.equal(keyed.verb.isError, true)
     assert.equal(codeOf(await call(A, 'send', { guia: p3, text: 'x' })), 'not-commanded', 'the same code on the other exit')
   })
 

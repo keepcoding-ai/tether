@@ -10,8 +10,12 @@ import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/rendere
 import { IssuePane, type IssueHost, type MarkdownReader } from '../../extensions/issues/renderer/issue-pane.ts'
 import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules.ts'
 import { viewOf } from '../../extensions/issues/renderer/flip-rules.ts'
+import { createNewsMemory, type NewsMemory } from '../../extensions/issues/renderer/news-memory.ts'
+import { itemsWithNews, newsItemsOf } from '../../extensions/issues/renderer/news-rules.ts'
 import { issueTab, issueTabView, TabWatch } from '../../extensions/issues/renderer/tabs.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
+import { setRules } from '../../extensions/issues/workflow-rules.ts'
+import { readFileSync } from 'node:fs'
 import type { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
 
@@ -23,7 +27,8 @@ class Fake implements IssuesDaemon {
   reads = 0
   read: () => unknown = () => ({})
   private readonly listeners = new Set<(e: IssueEvent) => void>()
-  request<T>(name: string): Promise<T> {
+  request<T>(name: string, args?: { name?: string }): Promise<T> {
+    if (name === 'path') return Promise.resolve({ path: `/anexos/${args?.name ?? ''}` } as T)
     if (name !== 'read') return Promise.reject(new Error(`unexpected ${name}`))
     this.reads++
     try { return Promise.resolve(this.read() as T) } catch (e) { return Promise.reject(e) }
@@ -39,7 +44,7 @@ class Fake implements IssuesDaemon {
 interface Rig {
   fake: Fake; scene: Scene; pane: IssuePane; client: IssuesClient
   linkified: string[]; copied: { issue: string; item: string | undefined }[]; menus: string[]
-  plan: { updates: { ids: readonly string[]; light: boolean | undefined }[]; revealed: string[]; visible: boolean[]; disposed: number; mounted: number }
+  plan: { updates: { ids: readonly string[]; light: boolean | undefined }[]; news: ReadonlySet<string>[]; shownIds: string[]; onShown: (() => void) | undefined; revealed: string[]; visible: boolean[]; disposed: number; mounted: number }
   api: { title: string; params: unknown[]; setTitles: string[]; visibility: ((e: { isVisible: boolean }) => void)[]; saves: number }
   markdown: { asked: number; set: string[] }
   show(v: boolean): void
@@ -47,7 +52,7 @@ interface Rig {
   row(id: string): FNode
 }
 
-async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown } = {}): Promise<Rig> {
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown; opened?: { path: string; how: string }[]; news?: NewsMemory } = {}): Promise<Rig> {
   const fake = new Fake()
   fake.read = o.read ?? (() => clone(scene.document()))
   const client = new IssuesClient(fake)
@@ -55,7 +60,7 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
   const linkified: string[] = []
   const copied: Rig['copied'] = []
   const menus: string[] = []
-  const plan: Rig['plan'] = { updates: [], revealed: [], visible: [], disposed: 0, mounted: 0 }
+  const plan: Rig['plan'] = { updates: [], news: [], shownIds: [], onShown: undefined, revealed: [], visible: [], disposed: 0, mounted: 0 }
   const markdown: Rig['markdown'] = { asked: 0, set: [] }
   const host: IssueHost = {
     client,
@@ -66,14 +71,17 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     pick: () => Promise.resolve(undefined),
     channels: { list: () => [], create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
     onChannel: () => ({ dispose: () => {} }),
-    desks: { list: () => [], nameOf: () => undefined, onDidChange: () => ({ dispose: () => {} }) },
+    desks: { list: () => [], drawers: () => [], nameOf: () => undefined, onDidChange: () => ({ dispose: () => {} }) },
     onClosed: () => ({ dispose: () => {} }),
     agents: () => [],
     say: () => {},
-    mountPlan: () => {
+    ...(o.news ? { news: o.news } : {}),
+    mountPlan: (options) => {
       plan.mounted++
+      plan.onShown = options.onShown
       const like: PlanLike = {
-        update: (_v, ids, light) => { plan.updates.push({ ids, light }) },
+        update: (_v, ids, light, news) => { plan.updates.push({ ids, light }); plan.news.push(news ?? new Set()) },
+        shown: () => plan.shownIds,
         reveal: (id) => { plan.revealed.push(id); return true },
         setVisible: (v) => { plan.visible.push(v) },
         dispose: () => { plan.disposed++ },
@@ -83,6 +91,12 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     markdown: () => { markdown.asked++; return Promise.resolve<MarkdownReader>({ element: new FNode('iframe') as never, set: (t) => { markdown.set.push(t) }, dispose: () => {} }) },
     saved: () => { api.saves++ },
     now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+    ...(o.opened ? {
+      files: {
+        pickFile: () => Promise.resolve(null), pathOf: () => '', open: (path: string, how: string) => { o.opened!.push({ path, how }) }, mac: false,
+        openFolder: () => Promise.resolve({ ok: true as const }),
+      },
+    } : {}),
   }
   const api: Rig['api'] = { title: 'Issue', params: [], setTitles: [], visibility: [], saves: 0 }
   const pane = new IssuePane(host, ISSUE_ID)
@@ -189,13 +203,61 @@ describe('an event repaints only its row, in place', () => {
     for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
     const r = await setup(scene)
     const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
-    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 })
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
     for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
     r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
     const ev = r.row(qid(scene)).fire('contextmenu', { clientX: 4, clientY: 5 })
     assert.equal(ev.defaultPrevented, true)
     assert.deepEqual(r.menus, ['issues.resolve,-,issues.discuss,issues.discuss-other,-,issues.copy-link'])
+  })
+})
+
+describe('the state word of a deliverable still to come', () => {
+  test('says on hover that it is still to be delivered; the row keeps no title of its own', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
+    const r = await setup(scene)
+    const w = r.row(scene.items.deliverables[0]!.id).querySelector('.is-w')!
+    assert.ok(w.textContent.length > 0)
+    assert.equal(w.title, `${w.textContent}: ainda vai ser entregue`)
+  })
+})
+
+describe('a delivery\'s file', () => {
+  const gesture = { button: 0, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
+  const delivered = (file?: string): Scene => {
+    const scene = new Scene('a')
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    scene.act((d, s) => deliver(d, { text: 'O menu medido', how: 'abra o menu', ...(file ? { file } : {}) }, s))
+    return scene
+  }
+  const did = (s: Scene): string => s.items.deliverables[0]!.id
+
+  test('shows beside the delivery\'s text as a button with its name; a click peeks it and a Ctrl+click opens it in a tab', async () => {
+    const opened: { path: string; how: string }[] = []
+    const scene = delivered('menu.png')
+    const r = await setup(scene, { opened })
+    const row = r.row(did(scene))
+    const b = row.querySelector('.is-df')!
+    assert.equal(b.dataset.file, 'menu.png')
+    assert.equal(b.querySelector('.is-df-n')!.textContent, 'menu.png')
+    assert.equal(row.querySelector('.is-ti')!.textContent, 'O menu medido')
+    assert.equal(b.listening.click ?? 0, 0, 'the list\'s one listener takes it')
+    assert.equal(b.fire('click', gesture).defaultPrevented, true)
+    b.querySelector('.is-df-n')!.fire('click', { ...gesture, ctrlKey: true })
+    await tick()
+    assert.deepEqual(opened, [{ path: '/anexos/menu.png', how: 'peek' }, { path: '/anexos/menu.png', how: 'open' }])
+  })
+
+  test('no file, or a file no longer among the attachments: the text only', async () => {
+    const plain = delivered()
+    const a = await setup(plain, { opened: [] })
+    assert.equal(a.row(did(plain)).querySelector('.is-df'), null)
+    const gone = delivered('velho.png')
+    const b = await setup(gone, { opened: [] })
+    assert.equal(b.row(did(gone)).querySelector('.is-df'), null)
+    assert.equal(b.row(did(gone)).querySelector('.is-ti')!.textContent, 'O menu medido')
   })
 })
 
@@ -447,5 +509,204 @@ describe('the tab strip', () => {
     const tab = issueTab({ summary: () => ({ withYou: 3 }) as never, view: (params) => viewOf(params), watch: (id, f) => watch.watch(id, f), close: () => {} })
     assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: {} }).marks?.length, 1)
     assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: { view: 'channel' } }).icon, 'chats-circle')
+  })
+})
+
+describe('the second column', () => {
+  // The column is CSS on a wide tab and the one column on a narrow one: both read the same order of the elements.
+  const secsOf = (r: Rig): FNode => (r.pane.element as unknown as FNode).querySelector('.is-secs')!
+  const keyOf = (e: FNode): string => (e.classList.contains('is-side') ? 'side' : e.dataset.sec ?? e.className)
+  const full = (o: { yours?: boolean; rules?: boolean; files?: boolean } = {}): Scene => {
+    // Enough items for the full form even without the workflow and the attachments.
+    const scene = new Scene('a\nb\nc\nd\ne\nf\ng')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }, { text: 'Orçamento', how: 'leia' }], s))
+    if (o.yours !== false) for (const t of ['um', 'dois']) scene.item({ add: { section: 'yours', text: t } })
+    if (o.rules !== false) scene.act((d, s) => setRules(d, ['Toda planta tem escala', 'Medir duas vezes'], s, { said: 'Regras' }))
+    if (o.files !== false) scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    return scene
+  }
+
+  test('wide: the first column has needs, deliveries and plan; the second has yours, the workflow and the attachments, in this order', async () => {
+    const r = await setup(full(), { opened: [] })
+    assert.equal(r.pane.snapshot().light, false)
+    const secs = secsOf(r)
+    assert.ok(secs.classList.contains('two'))
+    // The vision on top, over both columns, as it was.
+    assert.deepEqual(secs.children.filter((e) => !e.hidden).map(keyOf), ['vision', 'needs', 'deliv', 'plan', 'side'])
+    const side = secs.querySelector('.is-side')!
+    assert.deepEqual(side.children.map(keyOf), ['yours', 'workflow', 'files'])
+    assert.deepEqual(side.children.map((e) => e.hidden === true), [false, false, false])
+    // The workflow and the attachments are no longer under the list, out of the column.
+    assert.equal((r.pane.element as unknown as FNode).children.some((e) => e.classList.contains('is-fs')), false)
+  })
+
+  test('narrow: one column in the same order (needs, deliveries, plan, yours, workflow, attachments)', async () => {
+    const r = await setup(full(), { opened: [] })
+    const order = secsOf(r).all().filter((e) => e.matches('.is-sec') || e.matches('.is-fs')).map(keyOf)
+    assert.deepEqual(order, ['vision', 'needs', 'deliv', 'plan', 'yours', 'workflow', 'files'])
+  })
+
+  test('any of the three makes the column: the attachments alone, the workflow alone; none of them, no column', async () => {
+    const files = await setup(full({ yours: false, rules: false }), { opened: [] })
+    assert.equal(files.pane.snapshot().light, false)
+    assert.ok(secsOf(files).classList.contains('two'))
+    assert.deepEqual(secsOf(files).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['files'])
+    assert.deepEqual(['no-side', 'with-fs', 'fs-first'].map((c) => secsOf(files).classList.contains(c)), [false, true, true], 'the marks the CSS reads')
+    const rules = await setup(full({ yours: false, files: false }))
+    assert.ok(secsOf(rules).classList.contains('two'))
+    assert.deepEqual(secsOf(rules).querySelector('.is-side')!.children.filter((e) => !e.hidden).map(keyOf), ['workflow'])
+    const none = await setup(full({ yours: false, rules: false, files: false }), { opened: [] })
+    assert.equal(secsOf(none).classList.contains('two'), false)
+    assert.equal(secsOf(none).querySelector('.is-side')!.hidden, true)
+    assert.deepEqual(['no-side', 'with-fs', 'fs-first'].map((c) => secsOf(none).classList.contains(c)), [true, false, false])
+  })
+
+  test('the light form has no second column, even with attachments; the workflow and the attachments stay after the list', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?' }, s))
+    scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
+    const r = await setup(scene, { opened: [] })
+    assert.equal(r.pane.snapshot().light, true)
+    assert.equal(secsOf(r).classList.contains('two'), false)
+    assert.equal(secsOf(r).children.at(-1)!.classList.contains('is-side'), true)
+  })
+
+  test('the CSS: on a wide tab the column (and not only "Suas tarefas") goes to the second track; narrow, it is no box of its own', () => {
+    const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+    assert.match(css, /^\.is-side \{ display: contents; \}/m)
+    const wide = css.slice(css.indexOf('@container pane (min-width: 860px)'))
+    assert.match(wide, /\.is-secs\.two > \.is-side \{[^}]*grid-column: 2;/)
+    assert.match(wide, /\.is-secs\.two\.has-vision > \.is-side \{ grid-row: 2/)
+    assert.doesNotMatch(css, /\.is-secs\.two > \.is-sec\.yours/)
+    // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
+    assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
+  })
+})
+
+describe('unfolding is seeing', () => {
+  const memory = (): NewsMemory => { const kept = new Map<string, string>(); return createNewsMemory(() => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) } })) }
+
+  test('a section unfolded, then a milestone: what is on show is written as seen and loses its news; what stays hidden keeps it', async () => {
+    const scene = new Scene('M\n  a')
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news, params: { folds: { 's:needs': true } } })
+    const doc = scene.document()
+    const asked = doc.questions.map((q) => q.id)
+    const planIds = doc.plan.map((p) => p.id)
+    const hasNews = (): string[] => [...itemsWithNews(newsItemsOf(doc), news.of(ISSUE_ID), 'user')]
+    const head = (): FNode => (r.pane.element as unknown as FNode).querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'needs')!
+    assert.equal(r.pane.snapshot().light, false)
+    assert.equal(head().querySelector('.is-nw')?.textContent, '2 novidades', 'the folded section says its news')
+    for (const id of asked) assert.ok(hasNews().includes(id), id + ' keeps news while hidden')
+    for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) has news')
+
+    head().fire('click')
+    for (const id of asked) assert.equal(news.of(ISSUE_ID)!.items[id], doc.questions.find((q) => q.id === id)!.updated, id + ' written as seen')
+    for (const id of planIds) assert.ok(hasNews().includes(id), id + ' (plan) still hidden: keeps its news')
+    head().fire('click')
+    assert.equal(head().querySelector('.is-nw') ?? undefined, undefined, 'folded again: no news to say')
+    for (const id of asked) assert.ok(!hasNews().includes(id))
+
+    r.plan.shownIds = [...planIds]
+    r.plan.onShown!()
+    for (const id of planIds) assert.equal(news.of(ISSUE_ID)!.items[id], doc.plan.find((p) => p.id === id)!.updated, id + ' written as seen')
+    assert.deepEqual(hasNews().filter((id) => planIds.includes(id)), [])
+    assert.ok([...r.plan.news.at(-1)!].every((id) => !planIds.includes(id)), 'the plan is told its marks are gone')
+  })
+  /** A memory that never marks anything seen: the rings stay where the drawing put them. */
+  const unseen = (): NewsMemory => { const m = memory(); m.see(ISSUE_ID, '2026-12-12T09:00:00.000Z'); return { ...m, see: () => false, seeItem: () => false, seeItems: () => false } }
+
+  test('the light form: rows ring on news; looking writes them as seen', async () => {
+    const scene = new Scene('a\nb')
+    ask(scene, 'Qual?')
+    scene.item({ add: { section: 'yours', text: 'um' } })
+    const q = qid(scene)
+    const y = yid(scene)
+    const r = await setup(scene, { news: unseen() })
+    assert.equal(r.pane.snapshot().light, true, 'a small issue: the light form')
+    assert.ok(r.row(q).classList.contains('news') && r.row(y).classList.contains('news'), 'ring on the rows with news')
+    assert.equal(r.row(q).classList.contains('flash'), false, 'nothing flashes on the first drawing')
+    const mem = memory()
+    mem.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const l = await setup(scene, { news: mem })
+    assert.equal(mem.of(ISSUE_ID)!.items[q], scene.document().questions[0]!.updated, 'the light form rows are written as seen')
+    assert.equal(mem.of(ISSUE_ID)!.items[y], scene.document().yours[0]!.updated)
+    assert.equal(l.row(q).classList.contains('news'), false)
+  })
+
+  test('the full form: questions, deliverables and yours ring; one that comes into the news flashes once', async () => {
+    const scene = new Scene('M\n  a')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    ask(scene, 'Qual?')
+    scene.deliverables({ text: 'Entrega' })
+    const r = await setup(scene, { news: unseen() })
+    assert.equal(r.pane.snapshot().light, false)
+    for (const id of [qid(scene), yid(scene), did(scene)]) assert.ok(r.row(id).classList.contains('news'), id + ' rings')
+    assert.equal(r.row(qid(scene)).classList.contains('flash'), false)
+    // A new row arrives while on show: it rings and flashes; the flash ends by itself.
+    r.fake.emit(ask(scene, 'Outra?'))
+    await tick()
+    const fresh = r.row(qid(scene, 1))
+    assert.ok(fresh.classList.contains('news') && fresh.classList.contains('flash'))
+    fresh.fire('animationend', { animationName: 'is-flash' })
+    assert.equal(fresh.classList.contains('flash'), false)
+    assert.equal(r.row(qid(scene)).classList.contains('flash'), false, 'the others did not flash')
+  })
+
+  test('a row that gains news on show flashes once, without the ring (seen in the same flush)', async () => {
+    const scene = new Scene('M\n  a')
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news })
+    assert.equal(r.pane.snapshot().light, false)
+    const first = qid(scene)
+    assert.equal(r.row(first).classList.contains('flash'), false, 'what was there at the first drawing does not flash')
+    r.fake.emit(scene.item({ ids: [first], text: 'Qual, de novo?' }))
+    await tick()
+    const row = r.row(first)
+    assert.ok(row.classList.contains('flash'), 'flashes when the news arrives on show')
+    assert.equal(row.classList.contains('news'), false, 'and seen at once: no ring')
+    row.fire('animationend', { animationName: 'is-flash' })
+    assert.equal(row.classList.contains('flash'), false)
+  })
+
+  test('attachments: a file put by someone else is news, counted in the folded head, keyed apart from the items; seen when the section opens', async () => {
+    const scene = new Scene('M\n  a')
+    scene.attachments = [{ name: 'a.md', size: 1, at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana' }, { name: 'b.md', size: 1, at: '2026-12-12T10:00:00.000Z', by: 'user', byName: 'Guga' }]
+    const items = newsItemsOf(scene.document())
+    const seen = { at: '2026-12-12T09:00:00.000Z', items: {} }
+    assert.deepEqual([...itemsWithNews(items, seen, 'user')].filter((id) => id.startsWith('file:')), ['file:a.md'], 'hers, not the ones she put')
+    const news = memory()
+    news.see(ISSUE_ID, '2026-12-12T09:00:00.000Z')
+    const r = await setup(scene, { news, opened: [], params: { folds: { 's:files': true } } })
+    const el = r.pane.element as unknown as FNode
+    const head = (): FNode => el.querySelectorAll('.is-fh')[0]!
+    assert.equal(head().querySelector('.is-nw')?.textContent, '1 novidade', 'the folded head keeps its count')
+    head().fire('click')
+    const row = el.querySelectorAll('.is-at').find((e) => e.dataset.name === 'a.md')!
+    assert.equal(news.of(ISSUE_ID)!.items['file:a.md'], '2026-12-12T10:00:00.000Z', 'opened: seen')
+    assert.equal(row.classList.contains('news'), false)
+  })
+})
+
+describe('the mark of an agent that is not live', () => {
+  test('it carries the initial and the name, the same one for the deviation and the attachment', async () => {
+    const { agentMark } = await import('../../extensions/issues/renderer/prop-bar.ts')
+    const e = agentMark('slot-ana', 'ana') as unknown as FNode
+    assert.equal(e.classList.contains('aid-view'), true)
+    assert.equal(e.querySelectorAll('.aid-letter').length, 1, 'one letter square')
+    const l = e.querySelectorAll('.aid-letter')[0]! as unknown as { dataset: Record<string, string>; textContent: string; getAttribute(n: string): string | null }
+    assert.equal(l.dataset.letter, 'A', 'the initial, upper-cased, in data')
+    assert.equal(l.textContent, '', 'not in the text')
+    assert.equal(l.getAttribute('aria-hidden'), 'true')
+    assert.equal(e.querySelectorAll('.aid-name')[0]!.textContent, 'ana')
   })
 })

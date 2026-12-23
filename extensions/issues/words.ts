@@ -21,10 +21,29 @@ export const issueTitled = (s: { number: number; title: string }): string => `${
 /** The same for a screen reader, where "#16" is drawn apart from the title: "issue 16: Título". */
 export const issueSpoken = (s: { number: number; title: string }): string => `${ISSUE_WORD.one} ${s.number}: ${s.title}`
 
+/** The group and the noun of the issues in the top bar's search box. */
+export const TOP_SEARCH = { label: 'Issues', noun: ISSUE_WORD.one } as const
+
 /** The tip of the sign on a pad's row whose issue has its tab open. */
 export const TAB_OPEN_TIP = 'Já aberta numa guia'
 /** The pad's submenu with what the issue's tab can do. */
 export const TAB_MENU_NAME = 'Guia'
+
+/** The two own pads ("Issue da guia", "Issue da mesa"): the rows of their ⋯, the picker and the empty state. */
+export const OWN_PAD = {
+  pick: 'Qual issue fica aqui?',
+  openTab: 'Abrir como guia',
+  remove: 'Tirar da prancheta',
+  empty: 'Nenhuma issue nesta prancheta.',
+  choose: 'Escolher uma',
+  pickPlaceholder: 'Escolha uma issue',
+  pickEmpty: 'Nenhuma issue aberta.',
+  noOwner: 'sem dono',
+  /** The issue's own ⋯: put this issue in a pad. */
+  putIn: 'Pôr na prancheta',
+  putTab: 'Prancheta da guia',
+  putDesk: 'Prancheta da mesa',
+} as const
 
 /** The singulars of a table of [one, many]. */
 const singulars = <K extends string>(table: Readonly<Record<K, readonly [string, string]>>): Readonly<Record<K, string>> =>
@@ -72,9 +91,16 @@ export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resol
 /** A task of the person ("tarefa": feminine). */
 export const YOURS_STATE = { done: 'feita', todo: 'por fazer' } as const
 
+/** An attachment's kind, as a citation says it in place of a state: by its extension, else "arquivo". */
+const FILE_KIND: Readonly<Record<string, string>> = {
+  md: 'markdown', png: 'imagem', jpg: 'imagem', jpeg: 'imagem', gif: 'imagem', webp: 'imagem', svg: 'imagem', pdf: 'PDF',
+  html: 'página', htm: 'página', xlsx: 'planilha', xls: 'planilha', csv: 'planilha', zip: 'zip', mp4: 'vídeo',
+}
+export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? 'arquivo'
+
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'workflow' } as const
+export const SECTION_TITLE = { vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
 export type SectionKey = 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
 
 // ---- the vision -------------------------------------------------------------------------------------------------------
@@ -113,13 +139,15 @@ export const NEW_ISSUE = {
   ask: (owner: string): string => `Pedir um rascunho a ${owner}`,
   /** `written`: something is in the fields of the vision, and goes with the issue. */
   askNote: (written: boolean): string => `Ao criar, abro a conversa com o pedido escrito. Você lê e envia.${written ? ' O que você escreveu da visão vai junto.' : ''}`,
-  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar',
+  nobody: 'Ninguém', none: 'Nenhum', search: 'Procurar', other: 'Outro…',
   lines: {
     owner: { label: 'Dono', hint: 'Quem dirige e cuida dela', pick: 'Dono: quem dirige e cuida dela', empty: 'Nenhum agente com esse nome.' },
-    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
+    to: { label: 'Para quem', hint: 'Quem recebe e dá o aval. Se você não escolher, é você.', pick: 'Para quem: quem recebe e dá o aval', empty: 'Nenhum agente com esse nome.' },
     channel: { label: 'Canal, se quiser', hint: '', pick: 'Canal, se quiser', empty: 'Nenhum canal aberto com esse nome.' },
     workflow: { label: 'Workflow, se quiser', hint: '', pick: 'Workflow, se quiser', empty: 'Nenhum workflow com esse nome.' },
   },
+  /** Under the lines, when a channel is chosen. */
+  inChannel: (name: string): string => `Nasce ligada a #${name}.`,
   cancel: 'Cancelar', create: `Criar ${ISSUE_WORD.one}`, creating: 'Criando…',
 } as const
 
@@ -138,3 +166,19 @@ export const TAG_WORD = { one: 'etiqueta', many: 'etiquetas' } as const
 
 /** "1 marco" / "3 marcos". */
 export const milestoneCount = (n: number): string => `${n} ${n === 1 ? 'marco' : 'marcos'}`
+
+// ---- the tether's lines in the channel about what the person did ------------------------------------------------------
+
+/** What the person's act on an issue tied to a channel is called in the line the tether says there ("Guga fechou a #12"). */
+export const PERSON_DID = {
+  close: 'fechou', reopen: 'reabriu', suspend: 'suspendeu', hibernate: 'hibernou', resume: 'retomou',
+  approve: 'aprovou', return: 'devolveu', resolve: 'resolveu', attach: 'anexou', workflow: 'mudou o workflow', apply: 'aplicou o workflow',
+} as const
+
+/** A text in the typographic quotes the channel's lines use. */
+export const lineQuote = (s: string): string => `“${s}”`
+
+/** "3 entregas" of one act of approving (the person approved them at once). */
+export const approvedMany = (n: number): string => `${n} entregas`
+/** "8 issues deste canal": the pause of a filter that took many issues of one channel. */
+export const channelIssues = (n: number): string => `${n} ${ISSUE_WORD.many} deste canal`

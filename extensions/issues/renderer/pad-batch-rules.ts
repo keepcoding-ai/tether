@@ -87,6 +87,16 @@ export function undoPlan(act: BatchAct, before: readonly Pick<Summary, 'id' | 's
 /** "3 suspensas" (what was done, by count). */
 export const doneWords = (act: BatchAct, n: number): string => `${n} ${DONE[act][n === 1 ? 0 : 1]}`
 
+/**
+ * The note of an act on ONE row, as the drawing words it: "“título” fechada; 2 pedidos saem da fila" (`lost`: what waited for the person
+ * in an issue just closed), "“título” em ※Mesa" / "“título” fora de mesa" (`desk`: the desk's name, '' for none; a `drawer` goes without the ※).
+ */
+export function oneWords(act: BatchAct, title: string, o: { lost?: number; desk?: string; drawer?: boolean } = {}): string {
+  if (act === 'desk') return `“${title}” ${o.desk ? `em ${o.drawer ? '' : '※'}${o.desk}` : 'fora de mesa'}`
+  const lost = act === 'close' ? o.lost ?? 0 : 0
+  return `“${title}” ${DONE[act][0]}${lost > 0 ? `; ${lost} ${lost === 1 ? 'pedido sai' : 'pedidos saem'} da fila` : ''}`
+}
+
 /** The inline answer's words. */
 export const ownerFollows = (ownerName: string | undefined): string => (ownerName ? `Segue em ${ownerName}.` : 'Segue com o time.')
 export const suggests = (ownerName: string | undefined): string => `${ownerName ?? 'O dono'} sugere:`

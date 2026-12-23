@@ -12,7 +12,7 @@ import type { Summary } from '../schema.ts'
 import { issueTitled } from '../words.ts'
 import { currentOf } from './channel-rules.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
-import { nowOf, STAGE_NAME } from './view-rules.ts'
+import { openPartsOf, STAGE_NAME } from './view-rules.ts'
 
 /** The most channels whose issues are kept (the one asked least recently goes first). */
 export const MOST_CHANNELS = 64
@@ -30,10 +30,9 @@ export interface StripHost {
   discuss(issue: Summary, channel: string): void
 }
 
-/** "<dono> faz: <agora>", plus the other leaves being done: the line the issue's own tab shows; undefined when nothing is being done. */
-export function nowText(s: Summary): string | undefined {
-  const d = nowOf(s)
-  return d ? `${d.who ? `${d.who} faz: ` : ''}${d.text}${d.more > 0 ? ` +${d.more}` : ''}` : undefined
+/** What the issue's header says, on one line: the parts of `openPartsOf` joined by " · " ("com você" first). */
+export function nowText(s: Summary): string {
+  return openPartsOf(s).map((p) => (p.kind === 'doing' ? `${p.title}${p.more > 0 ? ` +${p.more}` : ''}` : p.text)).join(' · ')
 }
 
 export class ChannelStrips implements ChannelStripProvider {
@@ -89,7 +88,7 @@ export class ChannelStrips implements ChannelStripProvider {
       flag: STAGE_NAME[current.stage],
       title: issueTitled(current),
       open: () => { this.host.open(current.id) },
-      ...(now !== undefined ? { now } : {}),
+      now,
       ...(others.length > 0 ? { others: others.map((o) => ({ id: o.id, title: issueTitled(o), ...(o.withYou > 0 ? { hot: true } : {}) })) } : {}),
       switchTo: (id) => {
         if (!others.some((o) => o.id === id)) return
@@ -98,6 +97,20 @@ export class ChannelStrips implements ChannelStripProvider {
       },
       discuss: () => { this.host.discuss(current, channelId) },
     }
+  }
+
+  /**
+   * The issue the channel's strip shows now, or undefined (not read yet, or nothing open). Reads nothing and leaves the order of the
+   * held channels alone: a menu asks it, and a menu must not make a channel look recently used.
+   */
+  focusOf(channelId: string): Summary | undefined {
+    const issues = this.held.get(channelId)
+    return issues ? currentOf([...issues.values()], this.chosen.get(channelId))?.current : undefined
+  }
+
+  /** Whether the channel still holds the issue (by the index; reads nothing, keeps the order of the held channels). */
+  holds(channelId: string, issueId: string): boolean {
+    return this.held.get(channelId)?.has(issueId) === true && this.home.get(issueId) === channelId
   }
 
   // ---- the reading -----------------------------------------------------------------------------

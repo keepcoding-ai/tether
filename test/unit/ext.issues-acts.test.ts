@@ -3,11 +3,14 @@
 // the draft kept; that an item resolved by someone else says so by the line and keeps the text, with the way to answer over it in one request; where the focus goes after an act;
 // and that the light form's items stay within 13 nodes with the acts and the three signs in them. Counts and calls, never time.
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, mock, test } from 'node:test'
 import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { NO_DAEMON } from '../../app/shared/api.ts'
 import { addDeliverables, askQuestion, deliver, resolveQuestion } from '../../extensions/issues/item-rules.ts'
 import { ANA, ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
+
+// The fake DOM has no caret: a textarea's own setSelectionRange, just enough to read where it was put.
+Object.assign(FNode.prototype, { setSelectionRange(this: { selectionStart?: number; selectionEnd?: number }, a: number, b: number) { this.selectionStart = a; this.selectionEnd = b } })
 
 const qid = (s: Scene, n = 0): string => s.items.questions[n]!.id
 const yid = (s: Scene, n = 0): string => s.items.yours[n]!.id
@@ -143,6 +146,7 @@ describe('a deliverable waiting: Aprovar and Devolver', () => {
     act(r.row('d4'), 'approve').fire('click')
     await tick()
     assert.deepEqual(r.daemon.calls, [{ name: 'approve', args: { issue: ISSUE_ID, items: ['d4'] } }])
+    assert.deepEqual(r.said, ['ana já sabe'])
   })
 
   test('Devolver needs a note, written in place: empty does not ask; Shift+Enter breaks the line; Enter sends', async () => {
@@ -253,10 +257,14 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     more(r)
     assert.deepEqual(r.menuIds(), [
       'issues.rename', '-', 'issues.discuss', 'issues.discuss-other', '-',
-      'issues.tags', 'issues.people', 'issues.owner', 'issues.to', 'issues.channel', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move',
+      'issues.tags', 'issues.people', 'issues.owner', 'issues.to', 'issues.channel', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.desk-to-d_obra', 'issues.desk-to-d_casa', '-', 'issues.desk-to-drawer', 'issues.desk-to-drawer-2', 'issues.desk-to-drawer-3', 'issues.desk-to-drawer-4',
       'issues.workflow', 'issues.wf-write', 'issues.wf-apply', '-',
       'issues.mine', 'group:Dormir', 'issues.suspend', 'issues.hibernate', 'group:Pasta e link', 'issues.copy-link', 'issues.activity', '-', 'issues.close',
     ])
+
+    assert.equal(r.menuRow('issues.suspend').hint, 'ela para')
+    assert.equal(r.menuRow('issues.hibernate').hint, 'ela dorme')
+    assert.equal(r.menuRow('issues.close').hint, 'encerra')
 
     r.picked.push({ value: 'Planta nova' })
     r.menuRow('issues.rename').run()
@@ -305,6 +313,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     assert.deepEqual(r.daemon.calls, [{ name: 'reopen', args: { issue: ISSUE_ID } }])
     more(r)
     assert.ok(r.menuIds().includes('issues.reopen'))
+    assert.equal(r.menuRow('issues.reopen').hint, 'volta a andar')
     assert.ok(!r.menuIds().includes('issues.close') && !r.menuIds().includes('issues.mine'))
   })
 
@@ -553,6 +562,7 @@ describe('refused or offline: beside the line, the draft stays', () => {
     act(r.row('d4'), 'approve').fire('click')
     await tick()
     assert.match(noteOf(r.row('d4')), /só quem recebe aprova/)
+    assert.deepEqual(r.said, [])
     assert.equal(act(r.row('d4'), 'approve').disabled, false)
     r.by(r.row('d4'), '.is-ne-x').fire('click')
     assert.equal(noteOf(r.row('d4')), '')
@@ -759,16 +769,61 @@ describe('someone else resolved it while the person wrote', () => {
     assert.equal(r.el.querySelectorAll('.is-ne').length, 0)
   })
 
-  test('the item removed meanwhile: the text goes to the header\'s line', async () => {
+})
+
+describe('the text of a field whose item is taken out of the issue', () => {
+  const gone = (words: string): string => `“${words}” foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.`
+  const kinds: [string, (r: ActsRig, s: Scene) => string, string][] = [
+    ['an answer', (r, s) => { const id = qid(s, 1); act(r.row(id), 'resolve').fire('click'); return id }, 'Quantos andares?'],
+    ['a return note', (r) => { act(r.row('d4'), 'return').fire('click'); return 'd4' }, 'Planta lida'],
+    ['the text of one of hers', (r, s) => { const id = yid(s); r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); r.menuRow('issues.edit').run(); return id }, 'um'],
+  ]
+  for (const [name, open, words] of kinds) {
+    test(`${name}: it lands in a field of its own under the header, with the focus and the cursor; a later header note leaves it; "Fechar" takes it away`, async () => {
+      const scene = busyScene()
+      const r = await setupActs(scene)
+      const id = open(r, scene)
+      const input = r.input(id) as FNode & { selectionStart?: number; selectionEnd?: number }
+      r.push(id, 'meu texto com mudança')
+      input.focus(); input.selectionStart = 3; input.selectionEnd = 8
+      r.daemon.emit(scene.item({ ids: [id], remove: true }))
+      await tick()
+      assert.ok(r.field(id) === undefined, 'the field of the row is not there')
+      const box = r.el.querySelectorAll('.is-left')
+      assert.equal(box.length, 1)
+      const kept = box[0]!.querySelectorAll('.is-fl')
+      assert.equal(kept.length, 1)
+      const text = kept[0]!.querySelector('textarea.is-in') as (FNode & { selectionStart?: number; selectionEnd?: number }) | null
+      assert.ok(text, 'a field holds the text')
+      assert.deepEqual([text.value, text.readOnly, kept[0]!.querySelector('.is-blk-gone-t')!.textContent], ['meu texto com mudança', false, gone(words)])
+      assert.deepEqual([doc.activeElement === text, text.selectionStart, text.selectionEnd], [true, 3, 8], 'the focus and the cursor went with it')
+      assert.equal(r.el.querySelector('.is-anote')!.textContent.includes('meu texto'), false, 'not in the header\'s line')
+      r.daemon.handler = () => { throw refusal('bad-state', 'a issue já está fechada') }
+      r.picked.push({ value: 'x' })
+      more(r)
+      r.menuRow('issues.rename').run()
+      await tick()
+      assert.match(r.el.querySelector('.is-anote')!.textContent, /já está fechada/)
+      assert.deepEqual([r.el.querySelectorAll('.is-fl').length, text.value], [1, 'meu texto com mudança'], 'a header note does not take it')
+      const calls = r.daemon.calls.length
+      kept[0]!.querySelector('.is-blk-shut')!.fire('click')
+      assert.deepEqual([r.el.querySelectorAll('.is-left').length, r.el.querySelectorAll('.is-fl').length, r.daemon.calls.length], [0, 0, calls], '"Fechar": gone, nothing sent')
+    })
+  }
+
+  test('a field without focus keeps the text too, and the focus is not taken; an untouched one leaves nothing', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
-    const y1 = yid(scene)
-    r.row(y1).fire('contextmenu', { clientX: 1, clientY: 1 })
-    r.menuRow('issues.edit').run()
+    const y1 = yid(scene), y2 = yid(scene, 1)
+    for (const id of [y1, y2]) { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); r.menuRow('issues.edit').run() }
     r.push(y1, 'um com mudança')
-    r.daemon.emit(scene.item({ ids: [y1], remove: true }))
-    assert.ok(r.field(y1) === undefined, 'it is not there')
-    assert.match(r.el.querySelector('.is-anote')!.textContent, /saiu da issue.*“um com mudança”/)
+    r.row(qid(scene)).focus()
+    r.daemon.emit(scene.item({ ids: [y1, y2], remove: true }))
+    await tick()
+    const kept = r.el.querySelectorAll('.is-fl')
+    assert.equal(kept.length, 1, 'only the changed one')
+    assert.equal(kept[0]!.querySelector('textarea.is-in')!.value, 'um com mudança')
+    assert.ok(doc.activeElement === r.row(qid(scene)), 'the focus stays where it was')
   })
 })
 
@@ -820,7 +875,7 @@ describe('light form', () => {
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])
-    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
+    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
   })
 })
 
@@ -1008,5 +1063,112 @@ describe('the newborn screen: who runs it, under the line that offers to write t
     scene.close()
     const r = await setupActs(scene)
     assert.ok(born(r) === undefined, 'it is not there')
+  })
+})
+
+describe('the channel menu of the properties', () => {
+  const tied = (): Scene => { const s = new Scene('a\nb'); s.issue.channel = 'c_1'; return s }
+  const room = (): never => ({ element: new FNode('div'), channelId: 'c_1', members: () => [], onDidChangeMembers: () => ({ dispose() {} }), focus() {}, work: { pending: () => [] }, quote: () => true, dispose() {} }) as never
+  /** Opens the channel's menu from the properties bar. */
+  const press = (r: ActsRig): void => {
+    r.el.querySelector('.is-pb-x')!.fire('click')
+    const b = r.el.querySelector('[data-pv-menu]')
+    assert.ok(b, 'the channel menu button')
+    b.fire('click')
+  }
+  const hints = (r: ActsRig): (string | undefined)[] => ['issues.channel-tie:c_1', 'issues.channel-tie:c_3'].map((id) => r.menuRow(id).hint)
+
+  test('"Abrir ao lado" follows "Ir para o canal" and opens the channel at the right of this tab', async () => {
+    const asked: [string, string][] = []
+    const r = await setupActs(tied(), { host: { mountChannel: room, openChannelBeside: (c, from) => { asked.push([c, from]) } } })
+    press(r)
+    assert.deepEqual(r.menuIds().slice(0, 3), ['issues.channel-go', 'issues.channel-beside', '-'])
+    const row = r.menuRow('issues.channel-beside')
+    assert.deepEqual([row.label, row.icon], ['Abrir ao lado', 'chats-circle'])
+    row.run()
+    assert.deepEqual(asked, [['c_1', `issue:${ISSUE_ID}`]], 'the reference is this very tab, which stays')
+  })
+
+  test('with no door to a side panel, or with the channel closed, the row is not there', async () => {
+    const none = await setupActs(tied(), { host: { mountChannel: room } })
+    press(none)
+    assert.ok(!none.menuIds().includes('issues.channel-beside'))
+    const shut = new Scene('a\nb')
+    shut.issue.channel = 'c_2'
+    const closed = await setupActs(shut, { host: { mountChannel: room, openChannelBeside: () => {} } })
+    press(closed)
+    assert.ok(!closed.menuIds().includes('issues.channel-beside'), 'a closed channel has no side panel')
+  })
+
+  test('the pane\'s door sends the open channel and this tab\'s id, and nothing else', async () => {
+    const calls: unknown[][] = []
+    const r = await setupActs(tied(), { host: { mountChannel: room, openChannelBeside: (...a) => { calls.push(a) } } })
+    press(r)
+    r.menuRow('issues.channel-beside').run()
+    r.menuRow('issues.channel-beside').run()
+    assert.deepEqual(calls.map((c) => c.join('|')), [`c_1|issue:${ISSUE_ID}`, `c_1|issue:${ISSUE_ID}`], 'the host decides to go to an open panel, not to make a second one')
+  })
+
+  test('with no channel, each listed channel says how many issues it has: 0, 1 and several, one request per channel shown', async () => {
+    for (const [total, word] of [[0, 'sem issue'], [1, '1 issue'], [3, '3 issues']] as const) {
+      const r = await setupActs(new Scene('a'))
+      r.chan.list.push({ id: 'c_3', name: 'outro' })
+      r.daemon.handler = (name, args) => (name === 'list' ? { issues: [], total: args.channel === 'c_1' ? total : 2 } : { acted: true })
+      press(r)
+      await tick(); await tick()
+      assert.deepEqual(r.daemon.named('list').map((c) => c.args), [{ channel: 'c_1', limit: 1 }, { channel: 'c_3', limit: 1 }], 'the closed channel is not asked')
+      assert.deepEqual(hints(r), [word, '2 issues'])
+    }
+  })
+
+  test('a request that fails leaves its channel without the word; the menu still opens', async () => {
+    const r = await setupActs(new Scene('a'))
+    r.chan.list.push({ id: 'c_3', name: 'outro' })
+    r.daemon.handler = (name, args) => { if (name !== 'list') return { acted: true }; if (args.channel === 'c_1') throw refusal('boom', 'falhou'); return { issues: [], total: 1 } }
+    press(r)
+    await tick(); await tick()
+    assert.deepEqual(hints(r), [undefined, '1 issue'])
+  })
+
+  test('a request that is slow is waited for 200 ms and no longer; its late answer changes nothing', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const r = await setupActs(new Scene('a'))
+      r.chan.list.push({ id: 'c_3', name: 'outro' })
+      let late!: (v: unknown) => void
+      r.daemon.handler = (name, args) => (name === 'list' ? (args.channel === 'c_1' ? new Promise((res) => { late = res }) : { issues: [], total: 2 }) : { acted: true })
+      press(r)
+      await tick(); await tick()
+      assert.equal(r.menus.length, 0, 'still waiting')
+      mock.timers.tick(200)
+      await tick(); await tick()
+      assert.equal(r.menus.length, 1)
+      assert.deepEqual(hints(r), [undefined, '2 issues'])
+      late({ issues: [], total: 9 })
+      await tick()
+      assert.deepEqual(hints(r), [undefined, '2 issues'], 'the opened menu is not touched')
+      assert.equal(r.menus.length, 1)
+    } finally { mock.timers.reset() }
+  })
+
+  test('the issue or its pane gone while the counts are awaited: the menu does not open', async () => {
+    const r = await setupActs(new Scene('a'))
+    let answer!: (v: unknown) => void
+    r.daemon.handler = (name) => (name === 'list' ? new Promise((res) => { answer = res }) : { acted: true })
+    press(r)
+    await tick()
+    r.pane.dispose()
+    answer({ issues: [], total: 1 })
+    await tick(); await tick()
+    assert.equal(r.menus.length, 0)
+  })
+
+  test('the same words come to "onde conversar", through the same reading', async () => {
+    const r = await setupActs(new Scene('a'))
+    r.chan.list.push({ id: 'c_3', name: 'vazio' })
+    r.daemon.handler = (name, args) => (name === 'list' ? { issues: [], total: args.channel === 'c_1' ? 1 : 0 } : { acted: true })
+    await r.pane.discuss()
+    assert.deepEqual([r.menuRow('issues.talk-in:c_1').hint, r.menuRow('issues.talk-in:c_3').hint], ['1 issue', 'sem issue'])
+    assert.deepEqual(r.daemon.named('list').map((c) => c.args), [{ channel: 'c_1', limit: 1 }, { channel: 'c_3', limit: 1 }])
   })
 })

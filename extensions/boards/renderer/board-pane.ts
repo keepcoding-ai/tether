@@ -14,6 +14,7 @@ import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
+import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, WIDE_MAX, type FeedChange } from './feed.ts'
@@ -53,6 +54,8 @@ export interface BoardHost {
   /** The agents of the window, by slot id. */
   agents(): readonly { slot: string; name: string }[]
   nameOf(slot: string): string
+  /** What an owner's name on a card or a row needs to lead to the agent's tab; absent: plain text. */
+  agentLinks?: AgentLinkDeps
   say(text: string): void
   /** Opens an issue (the app's own link, with its gestures). */
   follow(issue: string): void
@@ -62,7 +65,7 @@ export interface BoardHost {
   now(): number
   /** The desk of each place (a tab, a pad); absent where the app gives none. */
   desks?: PlaceDesks
-  /** The queue desks, by id (the choices of the mesa condition). */
+  /** The desks an issue can be in: the queue desks, then the four drawers (names and choices). */
   deskList?(): readonly { id: string; name: string }[]
 }
 
@@ -713,6 +716,7 @@ export class BoardPane {
     this.listV.paint({
       items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
+      ...(this.host.agentLinks ? { agentLinks: this.host.agentLinks } : {}),
       empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -1470,7 +1474,7 @@ export class BoardPane {
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now())
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.host.agentLinks)
     this.drawnLay = this.layKey()
   }
 
@@ -1675,8 +1679,8 @@ export class BoardPane {
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
     c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
-    const views = shown.map((s) => cardView(s, now))
-    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, buildCard).length
+    const views = shown.map((s) => cardView(s, now, this.host.agentLinks))
+    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.host.agentLinks)).length
     c.empty.hidden = views.length > 0
     const left = this.feed.data.left(stage)
     c.more.hidden = left <= 0

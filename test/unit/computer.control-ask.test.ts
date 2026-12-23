@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import type { AskAnswer } from '../../app/shared/ask-rules.ts'
 import {
   ASK_GRANT, ASK_WAIT_MS, ASK_WINDOW_FIELD, ComputerControl, ControlRefusal, REFUSAL_DECLINED, REFUSAL_NO_ANSWER, REFUSAL_PAUSED,
-  REFUSAL_PERSON, USE_QUESTION, type InputProbe,
+  REFUSAL_PERSON, refusalReplied, USE_QUESTION, type InputProbe,
 } from '../../extensions/computer/control.ts'
 import type { PersonQuestion } from '../../src/daemon/door/types.ts'
 import { ComputerMcp, type ComputerExecutor } from '../../extensions/computer/server.ts'
@@ -50,12 +50,13 @@ function hands(idleMs: number | null = 100): { probe: InputProbe; set(ms: number
 function setup(o: { ask?: boolean; session?: () => string | undefined } = {}) {
   const k = manualClock()
   const q = fakeAsk()
+  const told: Array<{ slotId: string; text: string }> = []
   const control = new ComputerControl({
-    now: k.now, sleep: k.sleep,
+    now: k.now, sleep: k.sleep, tell: (slotId, text) => { told.push({ slotId, text }) },
     ...(o.ask === false ? {} : { ask: q.ask }),
     ...(o.session ? { sessionOf: o.session } : {}),
   })
-  return { k, q, control, h: hands() }
+  return { k, q, control, told, h: hands() }
 }
 
 /** The outcome of an admit: 'ok' or the refusal's message. */
@@ -103,6 +104,39 @@ describe('computer control: asking the person instead of refusing', () => {
     t.q.asked[0]!.answer({ outcome: 'declined' })
     assert.equal(await p, REFUSAL_DECLINED)
     assert.equal(t.control.hasWindow('A'), false)
+  })
+
+  test('her own text → refused with the text, no window even with a changed term, and only a "Liberar" lets the slot in later', async () => {
+    const t = setup()
+    const p = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    t.q.asked[0]!.answer({ outcome: 'replied', text: 'Tira o print pela janela.', values: { [ASK_WINDOW_FIELD]: 'session' } })
+    const message = await p
+    assert.equal(message, refusalReplied('Tira o print pela janela.'))
+    assert.match(message, /did not grant.*\nTira o print pela janela\.$/s)
+    assert.equal(t.control.hasWindow('A'), false)
+    assert.deepEqual(t.told, [], 'the refusal carried it')
+    // Her hands leave the mouse: the silence is not a grant either.
+    t.h.set(10 * 60_000)
+    await t.k.advance(60_000)
+    const again = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    assert.equal(t.q.asked.length, 2)
+    t.q.asked[1]!.answer(grant())
+    assert.equal(await again, 'ok')
+  })
+
+  test('her text after the action stopped waiting is told to the agent, once, and grants nothing', async () => {
+    const t = setup()
+    const p = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    await t.k.advance(ASK_WAIT_MS)
+    assert.equal(await p, REFUSAL_NO_ANSWER)
+    t.q.asked[0]!.answer({ outcome: 'replied', text: 'usa a janela' })
+    await flush()
+    assert.deepEqual(t.told, [{ slotId: 'A', text: refusalReplied('usa a janela') }])
+    assert.equal(t.control.hasWindow('A'), false)
+    assert.equal(t.control.isRefused('A'), true)
   })
 
   test('declining one agent\'s card refuses only that request: the computer is not paused and another agent is admitted', async () => {

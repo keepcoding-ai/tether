@@ -7,6 +7,7 @@ import { GUIA_PROP, ok, paneName, poolOf, refuse, relation, resolveIn, type Verb
 
 export const contextVerb: VerbDef = {
   name: 'context',
+  needsProof: false,
   description: 'How full the context window of an agent is: tokens used, the window, the percent used by the tether\'s ruler (used / whole window), the engine\'s own number apart (`engineReported`, `discrepancy` when they differ: go by the larger), compactions and the age of the data. Without `guia`, your own pane; with it, a pane of yours (also one you only see).',
   help: 'Mostra o contexto do agente de uma guia (sem guia: a sua).',
   input: { type: 'object', properties: { guia: GUIA_PROP } },

@@ -8,6 +8,7 @@ import type { Summary } from '../../issues/schema.ts'
 import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
+import { agentLinkKind, linkAgent, type AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import { titleButton, whenWord } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
@@ -66,6 +67,17 @@ const buildLine = (v: LineView): HTMLElement => {
   return row
 }
 
+/** One row of "Quem dirige": the owner's name leads to the agent's tab when the panel was given the means (the click stops there). */
+export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: AgentLinkDeps): HTMLElement {
+  const row = el('div', 'bd-po')
+  const who = el('span', 'bd-who')
+  who.append(icon('robot'), el('span', '', o.name))
+  if (links && o.slot) linkAgent(who, o.slot, o.name, links)
+  const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
+  row.append(who, el('span', 'bd-dim', by))
+  return row
+}
+
 export class PanelView {
   readonly element = el('div', 'bd-panel bd-scroll')
   built = 0
@@ -116,7 +128,7 @@ export class PanelView {
 
   more(section: string): void { this.caps.set(section, (this.caps.get(section) ?? PANEL_FIRST) + MORE_STEP) }
 
-  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number): void {
+  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number, links?: AgentLinkDeps): void {
     const nums = numbersOf(p, stages, totals)
     this.built += reconcile(this.nums, nums, (n) => n.key, (n) => `${n.n}|${n.label}`, (n) => {
       const b = el('button', `bd-pn ${n.cls}`)
@@ -150,18 +162,11 @@ export class PanelView {
       setHidden(ui.more, left <= 0)
       if (left > 0) ui.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     }
-    const sig = JSON.stringify(p.owners)
+    const sig = JSON.stringify([p.owners, links ? p.owners.map((o) => (o.slot ? agentLinkKind(o.slot, links) : '')) : 0])
     if (sig !== this.ownerSig) {
       this.ownerSig = sig
       setHidden(this.ownerNone, p.owners.length > 0)
-      this.ownerRows.replaceChildren(...p.owners.map((o) => {
-        const row = el('div', 'bd-po')
-        const who = el('span', 'bd-who')
-        who.append(icon('robot'), el('span', '', o.name))
-        const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
-        row.append(who, el('span', 'bd-dim', by))
-        return row
-      }))
+      this.ownerRows.replaceChildren(...p.owners.map((o) => ownerRow(o, links)))
     }
   }
 }

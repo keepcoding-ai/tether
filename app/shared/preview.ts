@@ -29,6 +29,8 @@ export interface PreviewParams {
     line?: number
     /** 'html': the pane runs the page in an isolated webview (app/renderer/html-preview-panel.ts); 'image': the image viewer (image-preview-panel.ts); absent: markdown. */
     kind?: 'html' | 'image'
+    /** HTML: what followed `#` in the link that opened the page. */
+    fragment?: string
     /** HTML: where the page was scrolled when last persisted (px). */
     scroll?: { x: number; y: number }
   }
@@ -39,12 +41,13 @@ export function previewParams(params: unknown): PreviewParams['preview'] | undef
   if (!params || typeof params !== 'object') return undefined
   const preview = (params as { preview?: unknown }).preview
   if (!preview || typeof preview !== 'object') return undefined
-  const { path, line, kind, scroll } = preview as { path?: unknown; line?: unknown; kind?: unknown; scroll?: unknown }
+  const { path, line, kind, scroll, fragment } = preview as { path?: unknown; line?: unknown; kind?: unknown; scroll?: unknown; fragment?: unknown }
   if (typeof path !== 'string' || path === '') return undefined
   return {
     path,
     ...(typeof line === 'number' && Number.isFinite(line) && line >= 0 ? { line } : {}),
     ...(kind === 'html' ? { kind: 'html' as const } : kind === 'image' ? { kind: 'image' as const } : {}),
+    ...(typeof fragment === 'string' && fragment !== '' ? { fragment } : {}),
     ...(isScroll(scroll) ? { scroll: { x: scroll.x, y: scroll.y } } : {}),
   }
 }
@@ -62,6 +65,7 @@ export function withPreview(params: Record<string, unknown> | undefined, preview
       path: preview.path,
       ...(preview.line !== undefined ? { line: preview.line } : {}),
       ...(preview.kind ? { kind: preview.kind } : {}),
+      ...(preview.fragment ? { fragment: preview.fragment } : {}),
       ...(preview.scroll ? { scroll: { x: preview.scroll.x, y: preview.scroll.y } } : {}),
     },
   }
@@ -84,6 +88,23 @@ const HTML_EXTENSION = /\.(html?|xhtml)$/i
 /** Whether a file is a web page the HTML preview runs (Ctrl+click, Ctrl+P and Ctrl+Shift+V open it rendered). */
 export function isHtmlPath(path: string): boolean {
   return HTML_EXTENSION.test(path)
+}
+
+const PAGE_ADDRESS = /^(.*\.(?:html?|xhtml))(?:\?[^#]*)?#(.*)$/i
+
+/**
+ * `page.html#16`: for a web page, whatever follows `#` is the page's own (the scene it opens on), never a line. Any other
+ * file is returned as written, so `foo.ts#12` keeps naming a line.
+ */
+export function splitPageFragment(written: string): { path: string; fragment?: string } {
+  const m = PAGE_ADDRESS.exec(written)
+  if (!m) return { path: written }
+  return { path: m[1]!, ...(m[2] ? { fragment: m[2] } : {}) }
+}
+
+/** The same for a link found in loose text: the punctuation the sentence puts after it is not part of the fragment. */
+export function splitLoosePageFragment(written: string): { path: string; fragment?: string } {
+  return splitPageFragment(written.replace(/[[\]"'.,;:)!?]+$/, ''))
 }
 
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i
