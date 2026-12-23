@@ -57,6 +57,12 @@ export interface PerfOptions {
 
 const MAX_TRACKED_KINDS = 128
 const OVERFLOW_KIND = '(other)'
+/** Panes told apart inside one uninterrupted stretch; time of any other counts for nobody. */
+const STRETCH_SLOTS = 16
+/** A pane is named as the cause of a lag only when it used at least this share of it, without the loop turning in between... */
+const SLOT_LAG_SHARE = 2 / 3
+/** ...and the process burned at least this share of the pane's time in CPU (else the machine or a wait held the loop, not the pane). */
+const SLOT_CPU_SHARE = 1 / 2
 
 export class Perf {
   readonly intervalMs: number
@@ -88,6 +94,15 @@ export class Perf {
   private readonly stackStart: number[] = []
   private longestLabel = ''
   private longestMs = 0
+  // Cause by pane, fixed memory. A stretch is one outermost section: synchronous, so the loop cannot have turned inside it.
+  private readonly stackSlot: (string | undefined)[] = []
+  private slotDepth = 0 // open sections that name a pane: only the outermost of them is charged
+  private readonly stretchSlot: string[] = new Array<string>(STRETCH_SLOTS).fill('')
+  private readonly stretchMs = new Float64Array(STRETCH_SLOTS)
+  private stretchCount = 0
+  // The pane that used most of a single stretch since the last sample.
+  private topSlot = ''
+  private topSlotMs = 0
   private readonly lastIncident = new Map<string, number>()
   private readonly lastSlow = new Map<string, number>() // rate limit per label, so one noisy culprit cannot hide another
   private readonly stats = new Map<string, PerfLabelStat>()
@@ -126,6 +141,7 @@ export class Perf {
     this.lastCpuMicros = this.cpuMicros()
     this.lastMachine = this.machineCpu()
     this.longestLabel = ''; this.longestMs = 0
+    this.topSlot = ''; this.topSlotMs = 0
     this.timer = setInterval(() => this.sample(), this.intervalMs)
     this.timer.unref()
   }
@@ -156,6 +172,9 @@ export class Perf {
     const worst = this.stackLabel.length > 0 ? this.stackLabel[this.stackLabel.length - 1]! : this.longestLabel
     const worstMs = Math.round(this.longestMs)
     this.longestLabel = ''; this.longestMs = 0
+    const slot = this.topSlot
+    const slotMs = this.topSlotMs
+    this.topSlot = ''; this.topSlotMs = 0
     if (gap > this.maxGapMs) return // the machine slept: the delay is not the loop's
     const i = this.sCount % this.cap
     this.sT[i] = t
@@ -165,7 +184,9 @@ export class Perf {
     if (maxMs > this.lagIncidentMs) {
       // `label`: the section running now, else the longest timed one of the second. `cpuMs` is this process, `machinePct` the whole
       // machine (-1 = unknown): a lag with low cpuMs and high machinePct is starvation, not a blocked loop.
-      this.incident('loop-lag', { maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms), label: worst || undefined, labelMs: worst ? worstMs : undefined, cpuMs, machinePct })
+      // `slotId`: the pane that clearly caused it (SLOT_LAG_SHARE, SLOT_CPU_SHARE); absent in doubt, a wrong name is worse than none.
+      const slotId = slot && slotMs >= maxMs * SLOT_LAG_SHARE && cpuMs >= slotMs * SLOT_CPU_SHARE ? slot : undefined
+      this.incident('loop-lag', { maxMs: Math.round(maxMs), p99Ms: Math.round(p99Ms), label: worst || undefined, labelMs: worst ? worstMs : undefined, cpuMs, machinePct, ...(slotId ? { slotId } : {}) })
     }
   }
 
@@ -191,9 +212,9 @@ export class Perf {
     try { this.onIncident?.(inc) } catch { /* the sink must not break the ruler */ }
   }
 
-  /** Runs `fn` and charges its synchronous time to `label`; above `slowMs` it raises `slow` ({label, ms}). A returned promise is not awaited. */
-  timed<T>(label: string, fn: () => T): T {
-    this.enter(label)
+  /** Runs `fn` and charges its synchronous time to `label`; above `slowMs` it raises `slow` ({label, ms}). A returned promise is not awaited. `slotId`: the pane the work is for. */
+  timed<T>(label: string, fn: () => T, slotId?: string): T {
+    this.enter(label, slotId)
     try {
       return fn()
     } finally {
@@ -201,8 +222,10 @@ export class Perf {
     }
   }
 
-  /** Marks `label` as the running synchronous section; pair with `exit()` in a `finally`. The innermost open label is the one `loop-lag` names. */
-  enter(label: string): void {
+  /** Marks `label` as the running synchronous section; pair with `exit()` in a `finally`. The innermost open label is the one `loop-lag` names. `slotId`: the pane the work is for. */
+  enter(label: string, slotId?: string): void {
+    this.stackSlot.push(slotId)
+    if (slotId !== undefined) this.slotDepth++
     this.stackLabel.push(label)
     this.stackStart.push(this.hrNow())
   }
@@ -211,7 +234,27 @@ export class Perf {
   exit(): void {
     const label = this.stackLabel.pop()
     const t0 = this.stackStart.pop()
-    if (label !== undefined && t0 !== undefined) this.account(label, this.hrNow() - t0)
+    if (label === undefined || t0 === undefined) return
+    const ms = this.hrNow() - t0
+    const slotId = this.stackSlot.pop()
+    if (slotId !== undefined && --this.slotDepth === 0) this.chargeSlot(slotId, ms)
+    if (this.stackLabel.length === 0 && this.stretchCount > 0) this.closeStretch()
+    this.account(label, ms)
+  }
+
+  private chargeSlot(slotId: string, ms: number): void {
+    let i = 0
+    while (i < this.stretchCount && this.stretchSlot[i] !== slotId) i++
+    if (i === STRETCH_SLOTS) return
+    if (i === this.stretchCount) { this.stretchSlot[i] = slotId; this.stretchMs[i] = 0; this.stretchCount++ }
+    this.stretchMs[i]! += ms
+  }
+
+  private closeStretch(): void {
+    for (let i = 0; i < this.stretchCount; i++) {
+      if (this.stretchMs[i]! > this.topSlotMs) { this.topSlotMs = this.stretchMs[i]!; this.topSlot = this.stretchSlot[i]! }
+    }
+    this.stretchCount = 0
   }
 
   /** The innermost label running right now, if any. */
@@ -227,10 +270,10 @@ export class Perf {
     }
   }
 
-  /** `cb` timed under `label` on every call (for timer, watcher and event callbacks). */
-  wrap<A extends unknown[], R>(label: string, cb: (...args: A) => R): (...args: A) => R {
+  /** `cb` timed under `label` on every call (for timer, watcher and event callbacks). `slotId`: the pane the work is for. */
+  wrap<A extends unknown[], R>(label: string, cb: (...args: A) => R, slotId?: string): (...args: A) => R {
     return (...args: A): R => {
-      this.enter(label)
+      this.enter(label, slotId)
       try {
         return cb(...args)
       } finally {

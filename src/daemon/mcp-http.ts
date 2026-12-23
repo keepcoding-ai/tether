@@ -261,7 +261,7 @@ export class McpHttpHost {
         return
       }
       if (slot.session !== session) return
-      this.toServer(session, text, msg)
+      this.toServer(slot, session, text, msg)
       return
     }
     // A session id that is not the live one (ended, or never ours) is 404: the client starts a new session.
@@ -269,12 +269,12 @@ export class McpHttpHost {
 
     if (!isRequest) {
       // A notification, or the client's answer to a request of the server (an elicitation's result).
-      this.toServer(live, text, msg)
+      this.toServer(slot, live, text, msg)
       res.writeHead(202, { 'mcp-session-id': live.id }).end()
       return
     }
     this.answerLater(live, msg.id as Id, res, sse)
-    this.toServer(live, text, msg)
+    this.toServer(slot, live, text, msg)
   }
 
   private body(req: IncomingMessage): Promise<string> {
@@ -311,7 +311,7 @@ export class McpHttpHost {
     return transport
   }
 
-  private toServer(session: Session, text: string, msg: Json): void {
+  private toServer(slot: Slot, session: Session, text: string, msg: Json): void {
     if (session.closed) return
     // The rewriter only notes what was asked (it never changes a client line).
     // One label per JSON-RPC method (bounded: the method name is cut), so a slow handler is named in the ruler.
@@ -320,7 +320,7 @@ export class McpHttpHost {
       perf.timed(`mcp:${this.opts.name}:${method}`, () => {
         session.rewriter?.fromClient(text)
         session.transport.onmessage?.(msg)
-      })
+      }, slot.id)
     } catch (e) {
       this.opts.log(`${this.opts.name}: o servidor MCP recusou uma mensagem (${e instanceof Error ? e.message : String(e)})`)
     }

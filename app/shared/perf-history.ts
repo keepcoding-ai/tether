@@ -36,7 +36,7 @@ export interface HistoryStall {
   /** 'loop-lag': CPU the daemon used in that second and the whole machine's load (low cpu with a high load = starvation). */
   cpuMs?: number
   machinePct?: number
-  /** 'key-echo' and 'webgl-lost': the pane. */
+  /** 'key-echo' and 'webgl-lost': the pane; 'loop-lag': the pane that clearly caused it (absent in doubt). */
   slotId?: string
 }
 
@@ -102,6 +102,8 @@ function stallOf(raw: unknown, where: 'main' | 'tetherd'): HistoryStall | undefi
       const machinePct = num(d.machinePct)
       if (cpuMs !== undefined) s.cpuMs = cpuMs
       if (machinePct !== undefined && machinePct >= 0) s.machinePct = machinePct
+      const slotId = str(d.slotId)
+      if (slotId) s.slotId = slotId
       return s
     }
     case 'slow': {

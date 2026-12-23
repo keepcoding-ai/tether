@@ -89,6 +89,8 @@ export class HostClient extends EventEmitter<Events> {
   readonly hello: HostHello
   private readonly socket: Socket
   private parser = new LineParser()
+  /** Told around each chunk read from the host: everything it carries is handled in one synchronous stretch. */
+  meter: { enter(): void; exit(): void } | undefined
   private nextId = 1
   private readonly waiting = new Map<number, { resolve: (r: HostOkReply) => void; reject: (e: Error) => void }>()
   private closed = false
@@ -254,7 +256,11 @@ export class HostClient extends EventEmitter<Events> {
     this.parser = start.parser
     for (const line of start.lines) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
     this.socket.on('data', (chunk: string) => {
-      for (const line of this.parser.push(chunk)) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
+      const meter = this.meter
+      meter?.enter()
+      try {
+        for (const line of this.parser.push(chunk)) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
+      } finally { meter?.exit() }
     })
     this.socket.on('error', () => { /* surfaces as close */ })
     this.socket.on('close', () => {

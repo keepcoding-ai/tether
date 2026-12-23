@@ -60,6 +60,13 @@ describe('perf history rules', () => {
     assert.deepEqual([lag(149), lag(1), lag(0), lag()], [null, null, null, null])
   })
 
+  test('a loop-lag carries the pane that caused it only when the daemon named one', () => {
+    const slot = (slotId?: unknown): unknown =>
+      parseHistoryLine('tetherd', mem(10, 1, [{ t: 1, kind: 'loop-lag', data: { maxMs: 300, slotId } }]))?.stalls?.[0]
+    assert.equal((slot('s1') as { slotId?: string }).slotId, 's1')
+    for (const none of [undefined, '', 7]) assert.equal('slotId' in (slot(none) as object), false)
+  })
+
   test('the series is bounded, keeps the peak and leaves holes where there is no data', () => {
     const records: HistoryRecord[] = []
     for (let i = 0; i < 360; i++) records.push({ t: NOW - i * MIN - 1, mb: { tetherd: i === 1 ? 900 : 100 } })
