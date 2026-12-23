@@ -456,6 +456,8 @@ test('boards card (#132): plan, acts, agent identity, compact view; list and pan
       await viewIs('kanban')
       await flip('Visão expandida')
       await until(async () => !(await compactIn(TAB)), 'the tab to be expanded again')
+      // The next scene sets the view from outside: the record must have what this one chose before it ends.
+      await until(async () => { const b = (await ask<any>(page, 'boards', 'read', { id: bid })).board; return b.view === 'kanban' && b.look === undefined }, 'the record to keep the kanban, expanded')
     })
 
     // ================= 4. the list =================
