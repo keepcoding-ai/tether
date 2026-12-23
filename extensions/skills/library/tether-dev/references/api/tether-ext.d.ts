@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.15 (manifest.json: "engines": { "tether": "^1.15" }), surface 760f1928126d7ba6.
+// Extension API 1.15 (manifest.json: "engines": { "tether": "^1.15" }), surface b7af583836abd320.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -2034,7 +2034,8 @@ export interface TetherUi {
     onDidRename(listener: (e: { from: string; to: string }) => void): IDisposable
   }
   shell: {
-    writeClipboard(text: string): void
+    /** True when the text went to the clipboard, false when it did not; never rejects. */
+    writeClipboard(text: string): Promise<boolean>
     openPath(path: string): Promise<{ ok: true } | { ok: false; message: string }>
     openExternal(url: string): void
   }
@@ -4874,12 +4875,12 @@ export type IconName =
   | 'magnifying-glass' | 'magnifying-glass-plus' | 'magnifying-glass-minus' | 'broom' | 'file-magnifying-glass' | 'tree-view' | 'list-checks'
   | 'list-bullets' | 'code' | 'arrows-out-line-vertical' | 'stop' | 'checks' | 'book-open' | 'git-diff' | 'funnel' | 'flag' | 'caret-right'
   | 'arrow-left' | 'sign-out' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'note-pencil' | 'eye' | 'sidebar-simple' | 'arrows-left-right'
-  | 'clipboard-text' | 'chats-circle' | 'user-plus' | 'user' | 'users' | 'user-minus' | 'speaker-slash' | 'speaker-high' | 'ear' | 'ear-slash'
-  | 'lock-key' | 'lock' | 'prohibit' | 'globe-simple' | 'chalkboard-simple' | 'clipboard-text-fill' | 'app-window-fill' | 'globe-simple-fill'
-  | 'chalkboard-simple-fill' | 'files-fill' | 'floppy-disk' | 'file-text' | 'text-align-left' | 'file' | 'file-ts' | 'file-tsx' | 'file-js' | 'file-jsx'
-  | 'file-md' | 'file-css' | 'file-html' | 'file-py' | 'file-rs' | 'file-sql' | 'file-vue' | 'file-svg' | 'file-csv' | 'file-c' | 'file-cpp'
-  | 'file-c-sharp' | 'file-image' | 'file-pdf' | 'file-zip' | 'file-lock' | 'brackets-curly' | 'gear-six' | 'diamond' | 'scales' | 'bird' | 'feather'
-  | 'moon-stars' | 'hexagon' | 'flower-lotus' | 'terminal' | 'pulse' | 'gauge' | 'robot' | 'crown-simple' | 'leaf' | 'arrow-u-down-left'
+  | 'clipboard-text' | 'clipboard' | 'chats-circle' | 'user-plus' | 'user' | 'users' | 'user-minus' | 'speaker-slash' | 'speaker-high' | 'ear'
+  | 'ear-slash' | 'lock-key' | 'lock' | 'prohibit' | 'globe-simple' | 'chalkboard-simple' | 'clipboard-text-fill' | 'app-window-fill'
+  | 'globe-simple-fill' | 'chalkboard-simple-fill' | 'files-fill' | 'floppy-disk' | 'file-text' | 'text-align-left' | 'file' | 'file-ts' | 'file-tsx'
+  | 'file-js' | 'file-jsx' | 'file-md' | 'file-css' | 'file-html' | 'file-py' | 'file-rs' | 'file-sql' | 'file-vue' | 'file-svg' | 'file-csv' | 'file-c'
+  | 'file-cpp' | 'file-c-sharp' | 'file-image' | 'file-pdf' | 'file-zip' | 'file-lock' | 'brackets-curly' | 'gear-six' | 'diamond' | 'scales' | 'bird'
+  | 'feather' | 'moon-stars' | 'hexagon' | 'flower-lotus' | 'terminal' | 'pulse' | 'gauge' | 'robot' | 'crown-simple' | 'leaf' | 'arrow-u-down-left'
   | 'device-mobile' | 'qr-code' | 'monitor' | 'monitor-fill' | 'brand' | 'pad-docked' | 'pad-floating'
 
 // ---------- SelectInit, SelectButton ----------

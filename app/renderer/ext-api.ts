@@ -1739,7 +1739,8 @@ export interface TetherUi {
     onDidRename(listener: (e: { from: string; to: string }) => void): IDisposable
   }
   shell: {
-    writeClipboard(text: string): void
+    /** True when the text went to the clipboard, false when it did not; never rejects. */
+    writeClipboard(text: string): Promise<boolean>
     openPath(path: string): Promise<{ ok: true } | { ok: false; message: string }>
     openExternal(url: string): void
   }
