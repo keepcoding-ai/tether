@@ -7,6 +7,8 @@ export const HISTORY_DEFAULT_HOURS = 6
 export const HISTORY_MAX_HOURS = 24
 export const HISTORY_MAX_POINTS = 180
 export const HISTORY_MAX_STALLS = 200
+/** The screen only reads stalls from this long on: shorter ones are dropped before the cap, so they cannot crowd the long ones out. */
+export const HISTORY_MIN_STALL_MS = 500
 /** Panes that have a memory series: the biggest of the window. */
 export const HISTORY_MAX_SLOTS = 20
 /** The rulers write once a minute: a narrower point would only leave holes. */
@@ -54,9 +56,9 @@ export interface PerfHistory {
   bucketMs: number
   /** Oldest first; a bucket with no data has no point (the app or the daemon was not running). */
   points: HistoryPoint[]
-  /** Newest first, at most HISTORY_MAX_STALLS. */
+  /** Stalls of HISTORY_MIN_STALL_MS or more, newest first, at most HISTORY_MAX_STALLS. */
   stalls: HistoryStall[]
-  /** Stalls in the window, including those past the cap. */
+  /** Those stalls in the window, including the ones past the cap. */
   stallCount: number
 }
 
@@ -198,7 +200,7 @@ export function buildPerfHistory(records: Iterable<HistoryRecord>, now: number, 
   const stalls: HistoryStall[] = []
   for (const r of records) {
     // A line carries the incidents of the minute before it, so they are filtered by their own time.
-    for (const s of r.stalls ?? []) if (s.at >= from && s.at <= now) stalls.push(s)
+    for (const s of r.stalls ?? []) if (s.durationMs >= HISTORY_MIN_STALL_MS && s.at >= from && s.at <= now) stalls.push(s)
     if (r.t < from || r.t > now) continue
     const k = Math.min(count - 1, Math.floor((r.t - from) / bucketMs))
     let mb = buckets.get(k)

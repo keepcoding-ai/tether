@@ -7,7 +7,7 @@ import type { PerfGet } from '../../app/shared/api.ts'
 import type { PerfIncident, PerfLabelStat, PerfSnapshot } from '../../src/core/perf.ts'
 import type { RendererIncident, RendererSummary } from '../../app/shared/perf-renderer.ts'
 import { folderNameOf, slotIsLive } from '../../app/shared/agent-info.ts'
-import type { HistoryMemory, HistoryOwner } from '../../app/shared/perf-history.ts'
+import { HISTORY_MIN_STALL_MS, type HistoryMemory, type HistoryOwner } from '../../app/shared/perf-history.ts'
 
 /** How far back the screen reads the rulers (the `since` of `perf:get`). */
 export const PERF_WINDOW_MS = 5 * 60_000
@@ -193,7 +193,7 @@ export const shouldPoll = (visible: boolean, disposed: boolean, windowVisible: b
 // ---------- the screen ----------
 
 /** A freeze is a stop of half a second or more. */
-export const FREEZE_MS = 500
+export const FREEZE_MS = HISTORY_MIN_STALL_MS
 export const RANGES = [1, 6, 24] as const
 export type RangeHours = (typeof RANGES)[number]
 export const DEFAULT_RANGE: RangeHours = 6

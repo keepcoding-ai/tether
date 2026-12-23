@@ -81,12 +81,19 @@ describe('perf history rules', () => {
   })
 
   test('stalls are filtered by their own time, newest first and capped', () => {
-    const stalls = Array.from({ length: HISTORY_MAX_STALLS + 5 }, (_, i) => ({ at: NOW - i * 1000, kind: 'slow' as const, durationMs: 60, where: 'tetherd' as const, culprit: 'x' }))
+    const stalls = Array.from({ length: HISTORY_MAX_STALLS + 5 }, (_, i) => ({ at: NOW - i * 1000, kind: 'slow' as const, durationMs: 600, where: 'tetherd' as const, culprit: 'x' }))
     const old = { ...stalls[0]!, at: NOW - 7 * 60 * MIN }
     const h = buildPerfHistory([{ t: NOW, mb: {}, stalls: [...stalls].reverse().concat(old) }], NOW, 6)
     assert.equal(h.stalls.length, HISTORY_MAX_STALLS)
     assert.equal(h.stallCount, HISTORY_MAX_STALLS + 5)
     assert.equal(h.stalls[0]?.at, NOW)
+  })
+
+  test('many short stalls do not hide a long one from hours ago', () => {
+    const short = Array.from({ length: 300 }, (_, i) => ({ at: NOW - i * 1000, kind: 'slow' as const, durationMs: 60, where: 'tetherd' as const, culprit: null }))
+    const long = { ...short[0]!, at: NOW - 5 * 60 * MIN, durationMs: 2000 }
+    const h = buildPerfHistory([{ t: NOW, mb: {}, stalls: [...short, long] }], NOW, 6)
+    assert.deepEqual([h.stalls, h.stallCount], [[long], 1])
   })
 
   test('window and main stalls say where they happened; one without duration is left out', () => {
