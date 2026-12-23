@@ -5,13 +5,13 @@
 import type { SlotState } from '../daemon/protocol.ts'
 import { pickAsset } from './asset.ts'
 import { clearHandoff } from './handoff.ts'
-import { readCurrent, switchCurrent, writeCurrent, type Current } from './layout.ts'
+import { isDir, readCurrent, switchCurrent, versionDir, writeCurrent, type Current } from './layout.ts'
 import { acquireUpdateLock, stageUpdate, type StageOptions } from './stage.ts'
 import { readUpdateState, updateStatePath, updateUpdateState, type ApplyMode, type UpdateApply } from './state.ts'
 
 export const IDLE_POLL_MS = 5_000
 
-export type ApplyErrorCode = 'not-asked' | 'nothing' | 'stale' | 'bad' | 'no-asset'
+export type ApplyErrorCode = 'not-asked' | 'nothing' | 'stale' | 'bad' | 'no-asset' | 'no-previous' | 'busy'
 
 export class ApplyError extends Error {
   readonly code: ApplyErrorCode
@@ -27,8 +27,17 @@ export class ApplyError extends Error {
  * any live pane inside tetherd, which would die in the handoff. An idle shell in tether-ptyd does not count.
  */
 export function mustWait(slots: readonly Pick<SlotState, 'kind' | 'turn' | 'status' | 'ptyHost'>[]): boolean {
-  return slots.some(s => (s.kind !== 'shell' && (s.turn === 'busy' || s.status === 'starting' || s.status === 'queued'))
-    || ((s.status === 'running' || s.status === 'starting') && !s.ptyHost))
+  return slots.some(holds)
+}
+
+function holds(s: Pick<SlotState, 'kind' | 'turn' | 'status' | 'ptyHost'>): boolean {
+  return (s.kind !== 'shell' && (s.turn === 'busy' || s.status === 'starting' || s.status === 'queued'))
+    || ((s.status === 'running' || s.status === 'starting') && !s.ptyHost)
+}
+
+/** The names of who mustWait waits for. */
+export function holders(slots: readonly SlotState[]): string[] {
+  return slots.filter(holds).map(s => s.name || s.title || (s.kind === 'shell' ? 'um terminal' : s.slotId.slice(0, 8)))
 }
 
 export interface UpdaterDeps {
@@ -40,8 +49,10 @@ export interface UpdaterDeps {
   current: string
   /** The install carries resources/node. */
   nodeAsset: boolean
-  /** Whether the apply must wait (mustWait over tetherd's list). A rejection counts as busy. */
-  busy(): boolean | Promise<boolean>
+  /** Whether the apply must wait, or who it waits for (holders over tetherd's list). A rejection counts as busy. */
+  busy(): boolean | string[] | Promise<boolean | string[]>
+  /** The apply record was written. */
+  onChange?: (record: UpdateApply) => void
   /** True: this process starts and reconnects to no tetherd until false. */
   holdDaemon(held: boolean): void | Promise<void>
   /** The running tetherd leaves for version `to` (handoff.ts requestHandoff). */
@@ -61,6 +72,7 @@ export class Updater {
   private readonly deps: UpdaterDeps
   private readonly path: string
   private running: Promise<UpdateApply> | undefined
+  private kind: UpdateApply['kind']
   private mode: ApplyMode = 'when-idle'
   private cancelled = false
   /** Past this, cancel is too late: the baton is being passed. */
@@ -80,11 +92,23 @@ export class Updater {
   apply(request: { by: 'person'; mode?: ApplyMode }): Promise<UpdateApply> {
     if (request?.by !== 'person') return Promise.reject(new ApplyError('not-asked', 'só a pessoa pede a atualização'))
     const mode = request.mode ?? 'when-idle'
-    if (this.running) {
-      if (mode === 'now') { this.mode = 'now'; this.wake?.() }
-      return this.running
-    }
-    return this.begin(mode, async () => this.run(await this.plan(mode)))
+    if (this.running) return this.join(undefined, mode)
+    return this.begin(undefined, mode, async () => this.run(await this.plan(mode)))
+  }
+
+  /** The person asked to go back to the previous version: apply's road, with nothing to download and nothing marked bad. */
+  rollback(request: { by: 'person'; mode?: ApplyMode }): Promise<UpdateApply> {
+    if (request?.by !== 'person') return Promise.reject(new ApplyError('not-asked', 'só a pessoa pede a volta'))
+    const mode = request.mode ?? 'when-idle'
+    if (this.running) return this.join('rollback', mode)
+    return this.begin('rollback', mode, async () => this.run(await this.planBack(mode)))
+  }
+
+  /** The one in course, when it is of the kind asked. */
+  private join(kind: UpdateApply['kind'], mode: ApplyMode): Promise<UpdateApply> {
+    if (this.kind !== kind) return Promise.reject(new ApplyError('busy', 'outra troca de versão está em andamento; cancele-a primeiro'))
+    if (mode === 'now') { this.mode = 'now'; this.wake?.() }
+    return this.running!
   }
 
   /** Gives up the apply in course; false when there is none or it already passed the baton. */
@@ -99,17 +123,21 @@ export class Updater {
   async resume(): Promise<UpdateApply | undefined> {
     if (this.running) return this.running
     const record = (await readUpdateState(this.path))?.apply
-    if (!record || record.root !== this.deps.root || OVER.has(record.step)) return record
-    if (this.deps.current === record.version) return this.write(record, 'done')
+    if (!record || record.root !== this.deps.root) return record
     const state = await readCurrent(this.deps.root)
+    // `done` is written before the health proof: a launcher that went back afterwards left the version in `bad`.
+    const reverted = record.step === 'done' && this.deps.current !== record.version && state?.bad.includes(record.version)
+    if (OVER.has(record.step) && !reverted) return record
+    if (this.deps.current === record.version) return this.write(record, 'done')
     if (state?.bad.includes(record.version)) {
       return this.write(record, 'failed', { code: 'reverted', message: `a ${record.version} não confirmou que subiu; voltei para a ${this.deps.current}` })
     }
     if (this.deps.current !== record.from) return this.write(record, 'failed', { code: 'stale', message: `a atualização era da ${record.from}, e roda a ${this.deps.current}` })
-    return this.begin(record.mode, () => this.run(record))
+    return this.begin(record.kind, record.mode, () => this.run(record))
   }
 
-  private begin(mode: ApplyMode, run: () => Promise<UpdateApply>): Promise<UpdateApply> {
+  private begin(kind: UpdateApply['kind'], mode: ApplyMode, run: () => Promise<UpdateApply>): Promise<UpdateApply> {
+    this.kind = kind
     this.mode = mode
     this.cancelled = false
     this.committed = false
@@ -133,11 +161,23 @@ export class Updater {
     return { root, from: current, version, asset, mode, step: 'staging', at: this.stamp() }
   }
 
+  private async planBack(mode: ApplyMode): Promise<UpdateApply> {
+    const { root, current } = this.deps
+    const installed = await readCurrent(root)
+    if (installed?.current !== current) throw new ApplyError('stale', `a instalação já está na ${installed?.current}: feche o Tether e abra de novo`)
+    const version = installed.previous
+    if (!version || version === current || !(await isDir(versionDir(root, version)))) throw new ApplyError('no-previous', 'não há versão anterior nesta máquina para voltar')
+    if (installed.bad.includes(version)) throw new ApplyError('bad', `a versão ${version} já falhou nesta máquina`)
+    return { root, from: current, version, kind: 'rollback', mode, step: 'waiting', at: this.stamp() }
+  }
+
   private async write(record: UpdateApply, step: UpdateApply['step'], error?: UpdateApply['error']): Promise<UpdateApply> {
     const next: UpdateApply = { ...record, mode: this.running ? this.mode : record.mode, step, at: this.stamp() }
     delete next.error
+    if (step !== 'waiting') delete next.waiting
     if (error) next.error = error
     await updateUpdateState(this.path, before => before && { ...before, apply: next })
+    this.deps.onChange?.(next)
     return next
   }
 
@@ -150,12 +190,14 @@ export class Updater {
     const { version, asset } = record
     let at = record
     try {
-      at = await this.write(at, 'staging')
-      await stage({ root, version, asset, statePath: this.path, ...(fetch ? { fetch } : {}), ...(log ? { log } : {}) })
+      if (asset) {
+        at = await this.write(at, 'staging')
+        await stage({ root, version, asset, statePath: this.path, ...(fetch ? { fetch } : {}), ...(log ? { log } : {}) })
+      }
       for (;;) {
         // Downloading disturbs no one; the wait comes right before the baton, when the agents' state matters.
         if (this.mode === 'when-idle' && !this.cancelled) at = await this.write(at, 'waiting')
-        await this.idle()
+        await this.idle(async waiting => { at = await this.write({ ...at, waiting }, 'waiting') })
         if (this.cancelled) return await this.write(at, 'cancelled')
         this.committed = true
         try {
@@ -205,12 +247,15 @@ export class Updater {
     }
   }
 
-  /** Returns once nothing is to be waited for, the mode became `now`, or the apply was cancelled. */
-  private async idle(): Promise<void> {
+  /** Returns once nothing is to be waited for, the mode became `now`, or the apply was cancelled. `held` says who holds it, each time that changes. */
+  private async idle(held: (names: string[]) => Promise<void>): Promise<void> {
+    let said = ''
     while (this.mode === 'when-idle' && !this.cancelled) {
-      let busy = true
+      let busy: boolean | string[] = true
       try { busy = await this.deps.busy() } catch (e) { this.deps.log?.(`atualizações: não sei se há agente ocupado: ${(e as Error).message}`) }
-      if (!busy || this.cancelled || (this.mode as ApplyMode) === 'now') return
+      if (!(Array.isArray(busy) ? busy.length : busy) || this.cancelled || (this.mode as ApplyMode) === 'now') return
+      const names = Array.isArray(busy) ? busy : []
+      if (names.join('\n') !== said) { said = names.join('\n'); await held(names) }
       await this.pause()
     }
   }

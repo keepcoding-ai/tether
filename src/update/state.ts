@@ -45,7 +45,12 @@ export interface UpdateApply {
   root: string
   from: string
   version: string
-  asset: Asset
+  /** Absent in a rollback: its version is already on disk. */
+  asset?: Asset
+  /** The person asked to go back to the previous version. Absent: an update. */
+  kind?: 'rollback'
+  /** With `waiting`: the names of who is holding it. */
+  waiting?: string[]
   mode: ApplyMode
   step: 'staging' | 'waiting' | 'handoff' | 'switching' | 'relaunching' | 'done' | 'failed' | 'cancelled'
   at: string
