@@ -402,6 +402,8 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 /* 16 px cells, never taller than the line's own text */
 .bd-who.ag > .ch-em, .bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-block: -1px; flex: none; }
 .bd-who.ag > .emb-chip, .bd-who.ag > .aid-letter { margin-inline: 3px 4px; }
+/* With no engine cell before it (a gone agent of unknown engine) the mark starts the piece, in line with the others. */
+.bd-who.ag > .emb-chip:first-child, .bd-who.ag > .aid-letter:first-child { margin-inline-start: 0; }
 .bd-who.ag > .ch-em { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-bg-a)); border: 1px solid hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-line-a)); }
 .bd-who.ag .ch-em .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
 .bd-who.ag .ch-em svg.ph { width: 10px; height: 10px; }
