@@ -27,6 +27,8 @@ export interface UpdateApplyDeps {
   log: (message: string) => void
   /** The apply record or current.json changed: what the window shows is due again. */
   changed?(): void
+  /** The launcher could not write in the install (layout.ts UNWRITABLE_ENV). */
+  unwritable?: boolean
   /** Tests. */
   confirmPollMs?: number
   commandLines?: () => Promise<string[]>
@@ -54,6 +56,7 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
     ...(deps.stage ? { stage: deps.stage } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
     log,
+    ...(deps.unwritable ? { unwritable: true } : {}),
   }))
   const fromWindow = (sender: unknown): boolean => sender !== undefined && sender === deps.window()
   const refused = (code: string, message: string): UpdateApplyReply => ({ ok: false, code, message })
@@ -97,7 +100,8 @@ export function wireUpdateApply(deps: UpdateApplyDeps): { resume(): Promise<void
       if (state?.confirmed === at.version) {
         if (!said) deps.changed?.()
         said = true
-        if (await cleanUp(at.root, at.version)) return
+        // At a normal start the version is confirmed before tetherd answers: with no list of panes, nothing would be removed.
+        if (await deps.slots().then(() => true, () => false) && await cleanUp(at.root, at.version)) return
       }
       await new Promise<void>(done => { setTimeout(done, deps.confirmPollMs ?? 1_000).unref() })
     }

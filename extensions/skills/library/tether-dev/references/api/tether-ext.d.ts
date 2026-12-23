@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.15 (manifest.json: "engines": { "tether": "^1.15" }), surface b7af583836abd320.
+// Extension API 1.16 (manifest.json: "engines": { "tether": "^1.16" }), surface 58184b6832cf78fd.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -3521,6 +3521,8 @@ export interface SlotState {
   /** The live process runs in the terminal-pane host (tether-ptyd), not inside tetherd. Absent on older daemons and for in-process panes. */
   ptyHost?: true
   binding?: Binding
+  /** SlotMeta.bornVersion, mirrored while set: the cleanup of old versions keeps it while the pane lives. */
+  bornVersion?: string
   /** Session title (binding.title) or undefined. */
   title?: string
   error?: { code: ErrorCode; message: string }
@@ -4715,6 +4717,11 @@ export interface SlotMeta {
    * (for a shell, the executable included); the profile's env and engine still apply. Never written to the profile.
    */
   launchArgs?: string[]
+  /**
+   * The installed version the current (or last) run was launched from, written by tetherd at launch: its folder stays
+   * while the pane lives. Absent: not a versioned install, or a run from before the field existed.
+   */
+  bornVersion?: string
   /** ISO time the last run ended (written by tetherd on exit, cleared on launch). */
   endedAt?: string
   /** Agent door: the extension that created the slot and the agent slot it acted for (mirrored in SlotState). */

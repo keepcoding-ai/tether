@@ -5,17 +5,22 @@
 // does not say where it was born keeps every folder. A folder first
 // leaves versions/ by a rename, which Windows refuses while it is held, so a version is never left half removed; what cannot
 // be removed stays for the next time. current.json is not touched: `bad` keeps marking a version whose folder is gone.
+// The downloads in staging/ and staging/trash go the same way: those of the current version at once, any other after a week.
 import { execFile } from 'node:child_process'
-import { mkdir, readdir, rename } from 'node:fs/promises'
+import { mkdir, readdir, rename, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import type { SlotState } from '../daemon/protocol.ts'
 import { errorCode } from '../exec/atomic-write-async.ts'
-import { readCurrent, trashDir, versionDir, versionsDir, type Current } from './layout.ts'
+import { readCurrent, stagingDir, trashDir, versionDir, versionsDir, type Current } from './layout.ts'
 import { compareVersions, isVersion } from './manifest.ts'
 import { acquireUpdateLock, diskFs, StageError } from './stage.ts'
 
 /** What marks, in staging/trash, a version folder to be deleted. */
 const REMOVED = 'removed-'
+/** How long the partial download of a version other than the current one is kept. */
+export const PARTIAL_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** A download (<v>.part) or a half-unpacked folder (<v>.tmp), in staging or set aside with a suffix. */
+const PARTIAL = /^(\d+\.\d+\.\d+)\.(?:part|tmp)(?:\.|$)/
 
 /** The executable and command line of each running process; rejects when they cannot be listed. */
 export function processCommandLines(): Promise<string[]> {
@@ -40,6 +45,7 @@ export interface CleanupOptions {
   /** tetherd's `list`; when it rejects, nothing is removed. */
   panes?: () => Promise<readonly Pick<SlotState, 'status' | 'pid' | 'bornVersion'>[]>
   log?: (message: string) => void
+  now?: () => number
 }
 
 function needed(version: string, state: Current, running: readonly string[]): boolean {
@@ -96,6 +102,26 @@ async function setAside({ root, running, commandLines = processCommandLines, pan
   return gone
 }
 
+/** Marks the partial downloads that are due as removed; the caller holds the update lock. */
+async function setAsidePartials({ root, now = Date.now, log = () => {} }: CleanupOptions): Promise<void> {
+  const state = await readCurrent(root)
+  if (!state || state.confirmed !== state.current) return
+  for (const folder of [stagingDir(root), trashDir(root)]) {
+    for (const name of await names(folder)) {
+      const version = PARTIAL.exec(name)?.[1]
+      if (version === undefined) continue
+      const path = join(folder, name)
+      try {
+        if (version !== state.current && now() - (await stat(path)).mtimeMs <= PARTIAL_TTL_MS) continue
+        await mkdir(trashDir(root), { recursive: true })
+        await rename(path, join(trashDir(root), `${REMOVED}${name}.${now()}-${process.pid}`))
+      } catch (e) {
+        log(`atualizações: ${name} fica para a próxima: ${(e as Error).message}`)
+      }
+    }
+  }
+}
+
 /** The versions removed from versions/; undefined when an update holds the lock (try again later). */
 export async function removeOldVersions(options: CleanupOptions): Promise<string[] | undefined> {
   const { root, log = () => {} } = options
@@ -105,7 +131,10 @@ export async function removeOldVersions(options: CleanupOptions): Promise<string
     throw e
   }
   let gone: string[]
-  try { gone = await setAside(options) } finally { await release() }
+  try {
+    gone = await setAside(options)
+    await setAsidePartials(options)
+  } finally { await release() }
   // Outside the lock: deleting takes long, and nothing else looks at these. Also what an earlier try could not delete.
   const { rm } = diskFs().promises // Electron's own fs takes app.asar for a folder
   for (const name of (await names(trashDir(root))).filter(n => n.startsWith(REMOVED))) {

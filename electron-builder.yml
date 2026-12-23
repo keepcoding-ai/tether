@@ -9,6 +9,8 @@ directories:
 # Use the Electron already installed in node_modules (no download).
 electronDist: node_modules/electron/dist
 electronVersion: 45.1.0
+# Takes out of the packed app what the installed Electron left behind (debug.log).
+afterPack: scripts/after-pack.mjs
 asar: true
 # Cookies of the browser's persistent partition are encrypted on disk (Tether Browser, design §12b rules 17-19). One-way:
 # turning it off later drops every cookie. Only this fuse is set; the others keep Electron's defaults.

@@ -1,7 +1,7 @@
 // Main's wiring of apply, over a versioned install in a temp folder with a fake ipc: only the app window asks, the busy
 // predicate reads tetherd's list, the handoff and the restart run through what main gives, and the next start resumes.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -85,5 +85,18 @@ describe('update apply wiring', () => {
     await writeUpdateState(updateStatePath(w.home), { ...state, apply: { root: w.root, from: '0.1.0', version: '0.2.0', asset: ASSETS[0]!, mode: 'now', step: 'handoff', at: '' } })
     await w.wired.resume()
     assert.deepEqual(w.calls, ['hold false', `stage ${ASSETS[0]!.name}`, 'hold true', 'handoff 0.2.0', 'restart'])
+  })
+
+  test('at a normal start the old versions go once tetherd answers, though it does not yet', async () => {
+    let listed = 0
+    const w = await world({
+      slots: async () => { if (++listed < 3) throw new Error('sem conexão com o tetherd'); return [] },
+      confirmPollMs: 5,
+      commandLines: async () => [],
+    })
+    mkdirSync(versionDir(w.root, '0.0.8'), { recursive: true })
+    await w.wired.resume()
+    for (let left = 400; left > 0 && existsSync(versionDir(w.root, '0.0.8')); left--) await new Promise(resolve => { setTimeout(resolve, 5) })
+    assert.equal(existsSync(versionDir(w.root, '0.0.8')), false)
   })
 })

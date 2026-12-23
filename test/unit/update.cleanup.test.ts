@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { processCommandLines, removeOldVersions } from '../../src/update/cleanup.ts'
-import { lockPath, readCurrent, trashDir, versionDir, versionsDir, writeCurrent, type Current } from '../../src/update/layout.ts'
+import { lockPath, partPath, readCurrent, stagingDir, trashDir, versionDir, versionsDir, writeCurrent, type Current } from '../../src/update/layout.ts'
 import { acquireUpdateLock } from '../../src/update/stage.ts'
 
 const roots: string[] = []
@@ -93,6 +93,33 @@ describe('update cleanup', () => {
     mkdirSync(join(trashDir(root), 'removed-0.1.0.1-1', 'resources'), { recursive: true })
     assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody }), [])
     assert.deepEqual(trashed(root), [])
+  })
+
+  test('the downloads of the current version go at once, the others after seven days', async () => {
+    const root = await setup({}, ['0.2.0', '0.3.0'])
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000)
+    mkdirSync(trashDir(root), { recursive: true })
+    const file = (path: string, aged = false): void => {
+      writeFileSync(path, 'x')
+      if (aged) utimesSync(path, old, old)
+    }
+    file(partPath(root, '0.3.0'))
+    file(join(trashDir(root), '0.3.0.part.1-1-1'))
+    file(partPath(root, '0.1.0'), true)
+    file(join(trashDir(root), '0.1.1.part.1-1-2'), true)
+    file(partPath(root, '0.4.0'))
+    file(join(trashDir(root), '0.2.0.part.1-1-3'))
+    await removeOldVersions({ root, running: [], commandLines: nobody })
+    assert.deepEqual(readdirSync(stagingDir(root)).sort(), ['0.4.0.part', 'trash'])
+    assert.deepEqual(readdirSync(trashDir(root)), ['0.2.0.part.1-1-3'])
+  })
+
+  test('before the current version is confirmed its download stays', async () => {
+    const root = await setup({ confirmed: '0.2.0' }, ['0.2.0', '0.3.0'])
+    mkdirSync(stagingDir(root), { recursive: true })
+    writeFileSync(partPath(root, '0.3.0'), 'x')
+    await removeOldVersions({ root, running: [], commandLines: nobody })
+    assert.equal(existsSync(partPath(root, '0.3.0')), true)
   })
 
   test('a real process started from a version folder keeps it, until it ends', async () => {

@@ -49,6 +49,9 @@ function checked(version: string): string {
   return version
 }
 
+/** Set by the launcher in the app it opens when it could not write current.json: the app says so on screen. */
+export const UNWRITABLE_ENV = 'TETHER_UPDATE_UNWRITABLE'
+
 export const currentPath = (root: string): string => join(root, 'current.json')
 export const lockPath = (root: string): string => join(root, 'update.lock')
 export const healthPath = (root: string, version: string): string => join(root, 'health', `${checked(version)}.json`)
