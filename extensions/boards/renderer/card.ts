@@ -52,6 +52,8 @@ export interface CardView extends Who {
   waits: string | undefined
   now: { kind: NowKind; text: string } | undefined
   plan: CardPlan
+  /** The board shows compact cards. In the view, so the signature redraws the card on a flip. */
+  compact: boolean
   /** Alt+click peeks the issue (the issues' acts are on). */
   peeks: boolean
   tags: string[]
@@ -61,7 +63,7 @@ export interface CardView extends Who {
 }
 
 /** What a card says of an issue. The summary's counts decide, the words are the daemon's (`now`, `toName`). */
-export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false): CardView {
+export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get' | 'identity' | 'drew'>, peeks = false, compact = false): CardView {
   const q = s.questions
   const d = s.to === 'user' ? s.delivered : 0
   const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
@@ -76,7 +78,7 @@ export function cardView(s: Summary, now: number, links?: Pick<OwnerLinks, 'get'
           : undefined
   const w = whenWord(s.updated, now)
   return {
-    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, plan, peeks,
+    id: s.id, number: s.number, title: s.title, waits: waits || undefined, now: doing, plan, peeks, compact,
     ...whoOf(s.owner, s.ownerName || 'sem dono', links),
     tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
   }
@@ -144,7 +146,8 @@ export function buildCard(v: CardView, links?: OwnerLinks): HTMLElement {
     w.append(el('span', 'bd-dotm'), el('span', '', v.waits))
     card.append(w)
   }
-  if (v.now) {
+  // Compact: one line says why to look, and what waits for the person wins.
+  if (v.now && !(v.compact && v.waits)) {
     const n = el('span', `bd-cn ${v.now.kind === 'blocked' ? 'bk' : ''}`)
     n.append(icon(v.now.kind === 'blocked' ? 'question' : v.now.kind === 'check' ? 'check' : 'circle-half'), el('span', '', v.now.text))
     n.title = v.now.text
@@ -154,7 +157,7 @@ export function buildCard(v: CardView, links?: OwnerLinks): HTMLElement {
   f.append(buildWho(v, links))
   const plan = buildPlan(v.plan)
   if (plan) f.append(plan)
-  if (v.tags.length > 0) {
+  if (!v.compact && v.tags.length > 0) {
     const g = el('span', 'bd-ctg')
     for (const tag of v.tags) g.append(el('span', 'bd-tag', tag))
     if (v.moreTags > 0) g.append(el('span', 'bd-dim', `+${v.moreTags}`))

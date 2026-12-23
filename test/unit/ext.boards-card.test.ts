@@ -16,6 +16,30 @@ const sum = (o: Partial<Summary> = {}): Summary => ({
 })
 const el = (s: Summary): FakeElement => buildCard(cardView(s, NOW)) as unknown as FakeElement
 
+describe('the compact card', () => {
+  const compact = (s: Summary): FakeElement => buildCard(cardView(s, NOW, undefined, false, true)) as unknown as FakeElement
+  const full = sum({ now: 'medir a troca', milestones: { done: 3, doing: 1, blocked: 0, all: 7 } })
+  const parts = (c: FakeElement): string => c.children.map((x) => x.className.trim() || x.tagName).join()
+
+  test('no tags; the number and the bar stay in the foot', () => {
+    const c = compact(full)
+    assert.equal(parts(c), 'H4,bd-cn,bd-cf')
+    assert.equal(c.querySelector('.bd-ctg'), null)
+    assert.equal(c.querySelector('.pa-n')!.textContent, '3/7')
+    assert.equal(c.querySelector('.pa-bar') !== null, true)
+    assert.equal(parts(el(full)), 'H4,bd-cn,bd-cf', 'the expanded card is as it was')
+    assert.equal(el(full).querySelector('.bd-ctg') !== null, true)
+  })
+  test('what waits for the person takes the place of "now"', () => {
+    const waiting = { ...full, questions: 2 }
+    assert.equal(parts(compact(waiting)), 'H4,bd-cm,bd-cf')
+    assert.equal(parts(el(waiting)), 'H4,bd-cm,bd-cn,bd-cf')
+  })
+  test('the signature changes on a flip', () => {
+    assert.notEqual(cardSig(cardView(full, NOW)), cardSig(cardView(full, NOW, undefined, false, true)))
+  })
+})
+
 describe('the plan on the card', () => {
   test('with milestones: the bar and "3/7", between the owner and the tags, said in words', () => {
     const s = sum({ milestones: { done: 3, doing: 1, blocked: 1, all: 7 }, counts: { planned: 20, doing: 2, blocked: 4, done: 9, parked: 1 } })

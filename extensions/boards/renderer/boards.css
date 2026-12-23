@@ -175,6 +175,17 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-card.held, .bd-card:has(.bd-who[aria-expanded="true"]) { background: var(--bg-3, var(--bg-hover)); }
 @container bdkc (max-width: 220px) { .bd-card .bd-cf { gap: 6px; } .bd-pl .pa-bar { width: 16px; } }
 
+/* the compact view: the title in one line, and the plan's bar as a line on the card's bottom edge (anchored on the card, so .bd-pl
+   is static). Scoped under .bd-card, which also outweighs the narrow columns' widths of the bar. */
+.v-compact .bd-card { gap: 2px; padding: 5px 10px 6px; margin-bottom: 5px; overflow: hidden; }
+.bd-pane.v-compact .bd-t { display: block; width: 100%; white-space: nowrap; text-overflow: ellipsis; }
+/* inset: the card clips what passes its edge */
+.v-compact .bd-card .bd-t:focus-visible::after { outline-offset: -2px; }
+.v-compact .bd-card .bd-cf { margin-top: 0; }
+.v-compact .bd-card .bd-pl { position: static; }
+.v-compact .bd-card .pa-bar { position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: 2px; border-radius: 0; }
+.v-compact .bd-card > .bd-qa.float { top: 3px; }
+
 /* the empty words */
 .bd-bz { flex: 1; display: grid; place-content: center; grid-template-columns: minmax(0, 380px); min-height: 0; padding: 24px 16px; overflow-y: auto; }
 .bd-bz > div { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; text-align: center; line-height: 1.5; }
