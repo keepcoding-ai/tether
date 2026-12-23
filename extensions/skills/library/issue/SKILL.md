@@ -43,7 +43,7 @@ Só se nenhuma cobre, e a pessoa pediu:
 ```
 issues_create {
   "title": "Relatório de vendas de novembro",
-  "vision": "Como Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda",
+  "vision": "Ana sabe como foram as vendas de novembro, sem pedir ajuda.\n\n- v1: Números. O total do mês e quanto cada região vendeu.\n- v2: Acesso. Ana abre o resumo sozinha.",
   "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
   "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "topics": ["v1"]}]
@@ -52,10 +52,10 @@ issues_create {
 
 O dono é você (`owner`) e a issue é para a pessoa (`to`), a menos que você diga outra coisa. Título curto, do que será entregue.
 
-**A visão** é de quem está em `to`, nas palavras dessa pessoa: uma frase e os tópicos (`v1`, `v2`…). `issues_read` a traz inteira e diz qual tópico ainda está sem entrega e qual entrega está fora dela.
+**A visão** é de quem está em `to`, nas palavras dessa pessoa: uma frase que diz o todo e os tópicos (`v1`, `v2`…), cada um um fato afirmado no presente. O molde e as regras estão na skill `vision`. `issues_read` a traz inteira e diz qual tópico ainda está sem entrega e qual entrega está fora dela.
 
 ```
-issues_set  {"issue": 12, "vision": "Como Ana eu quero …:\n- v1: …\n- v2: …\n- …", "why": "ela pediu no canal para ver também por vendedor"}
+issues_set  {"issue": 12, "vision": "<a frase que diz o todo>\n\n- v1: <Rótulo>. …\n- v2: <Rótulo>. …", "why": "ela pediu no canal para ver também por vendedor"}
 issues_item {"issue": 12, "ids": ["d2"], "topics": ["v1", "v2"]}      # a que a entrega serve; [] desliga
 issues_read {"issue": 12, "item": "v1"}                                # um tópico e as entregas dele
 ```
