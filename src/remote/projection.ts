@@ -14,7 +14,7 @@ import { ENV_MAX, PROC_NEW_ERROR_CODES } from './procs-new.ts'
 import { CREATE_ERROR_CODES, createOptionsView, createSlotAnswer, type CreateOptions, type CreateSlotAnswer } from './create.ts'
 import { b64url, utf8, type Bytes } from './bytes.ts'
 import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
-import { NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
+import { ISSUE_STAGES, NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { DIRECT_ASK_RE } from './direct.ts'
@@ -1288,13 +1288,30 @@ const counted = (v: unknown, keys: readonly string[]): Record<string, number> =>
 
 // -- issues
 
-export const ISSUE_STAGE_NAMES = ['planning', 'doing', 'presenting', 'closed'] as const
+// The phone's app is released apart from tetherd and nothing is negotiated: one answer carries both readings, since every
+// parser picks fields one by one. The stage `impeded` goes out as `doing` (which every phone knows) plus what a newer phone
+// reads: `moment` on the row (and on an act's answer), an `impeded` key in the counts, an `impeded` object on a board's
+// doing page. An older phone loses no issue from the lists and counts. What it cannot reach: the impeded cards of a board
+// past their first page (the joined page keeps the doing page's cursor).
+
+type AfarStage = Exclude<(typeof ISSUE_STAGES)[number], 'impeded'>
+/** A stage as it goes out; undefined for a name that is no stage. */
+function afarStage(v: unknown): { stage: AfarStage; moment?: 'impeded' } | undefined {
+  const stage = oneOf(v, ISSUE_STAGES)
+  return stage === undefined ? undefined : stage === 'impeded' ? { stage: 'doing', moment: 'impeded' } : { stage }
+}
+/** The counts by stage: `doing` holds the impeded ones too, and `impeded` says how many of them they are. */
+function stageCounts(v: unknown): Record<string, number> {
+  const c = counted(v, ISSUE_STAGES)
+  return { ...c, doing: c.doing! + c.impeded! }
+}
+
 const PLAN_STATE_NAMES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 const DELIVERABLE_STATE_NAMES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
 const PAUSE_NAMES = ['suspended', 'hibernated'] as const
 
 export interface IssueSummaryBody {
-  id: string; number: number; title: string; stage: (typeof ISSUE_STAGE_NAMES)[number]
+  id: string; number: number; title: string; stage: AfarStage; moment?: 'impeded'
   rest?: (typeof PAUSE_NAMES)[number]; pause?: { kind: (typeof PAUSE_NAMES)[number]; reason?: string; byName?: string; at?: string; canReturn?: true }
   owner?: string; ownerName?: string; to?: string; toName?: string; openedByName?: string
   tags: string[]; channel?: string; desk?: string; created?: string; updated?: string; closedAt?: string
@@ -1307,17 +1324,17 @@ function issueSummary(v: unknown, home: string | undefined): IssueSummaryBody | 
   const s = rec(v)
   const id = itemId(s.id)
   const number = int(s.number, 1)
-  const stage = oneOf(s.stage, ISSUE_STAGE_NAMES)
-  if (!id || number === undefined || !stage) return undefined
+  const at = afarStage(s.stage)
+  if (!id || number === undefined || !at) return undefined
   const p = rec(s.pause)
   const kind = oneOf(p.kind, PAUSE_NAMES)
   const pause = kind ? opt<NonNullable<IssueSummaryBody['pause']>>({ kind }, { reason: tline(p.reason, ITEM_TITLE_MAX, home), byName: tline(p.byName, NAME_MAX, home), at: when(p.at), canReturn: bool(p.canReturn) }) : undefined
   return opt<IssueSummaryBody>({
-    id, number, title: label(s.title, ITEM_TITLE_MAX, home), stage, tags: names(s.tags, 40, home),
+    id, number, title: label(s.title, ITEM_TITLE_MAX, home), stage: at.stage, tags: names(s.tags, 40, home),
     withYou: int(s.withYou) ?? 0, questions: int(s.questions) ?? 0, delivered: int(s.delivered) ?? 0, approved: int(s.approved) ?? 0, deliverables: int(s.deliverables) ?? 0,
     counts: counted(s.counts, PLAN_STATE_NAMES) as IssueSummaryBody['counts'],
   }, {
-    rest: oneOf(s.rest, PAUSE_NAMES), pause,
+    moment: at.moment, rest: oneOf(s.rest, PAUSE_NAMES), pause,
     owner: itemId(s.owner), ownerName: tline(s.ownerName, NAME_MAX, home), to: itemId(s.to), toName: tline(s.toName, NAME_MAX, home), openedByName: tline(s.openedByName, NAME_MAX, home),
     channel: itemId(s.channel), desk: itemId(s.desk), created: when(s.created), updated: when(s.updated), closedAt: when(s.closedAt),
     now: tline(s.now, ITEM_TITLE_MAX, home), question: tline(s.question, ITEM_TITLE_MAX, home), askSince: when(s.askSince), outcome: tline(s.outcome, ITEM_TITLE_MAX, home),
@@ -1329,7 +1346,7 @@ const issueSummaries = (v: unknown, max: number, home: string | undefined): Issu
 /** `issues.list`: a page of summaries, how many match, how many in each stage, the next page's cursor. */
 function issuesList(s: ItemsAnswerSource): { issues: IssueSummaryBody[]; total: number; counts: Record<string, number>; next?: string; hibernated?: number } {
   const a = rec(s.answer)
-  return optx({ issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home), total: int(a.total) ?? 0, counts: counted(a.counts, ISSUE_STAGE_NAMES) }, { next: itemsCursor(a.next), hibernated: int(a.hibernated) || undefined })
+  return optx({ issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home), total: int(a.total) ?? 0, counts: stageCounts(a.counts) }, { next: itemsCursor(a.next), hibernated: int(a.hibernated) || undefined })
 }
 const itemsCursor = (v: unknown): string | undefined => (typeof v === 'string' && v.length <= 200 && !/[\u0000-\u001f\u007f]/.test(v) ? v : undefined)
 
@@ -1440,26 +1457,39 @@ function boardRead(s: ItemsAnswerSource): { board?: BoardBody } {
   const b = boardOf(rec(s.answer).board, s.home)
   return b ? { board: b } : {}
 }
-interface StagePageBody { stage: (typeof ISSUE_STAGE_NAMES)[number]; issues: IssueSummaryBody[]; total: number; next?: string }
-/** `boards.issues`: the first page of each stage of the board (as its filter lets in), with the board's revision. */
+interface StagePageBody { stage: (typeof ISSUE_STAGES)[number]; issues: IssueSummaryBody[]; total: number; next?: string; impeded?: { total: number; next?: string } }
+/**
+ * `boards.issues`: the first page of each stage of the board (as its filter lets in), with the board's revision. The impeded
+ * page goes inside the doing one (its rows after, the totals summed, its own total and cursor in `impeded`); a board with no
+ * doing page has it go out as the doing one.
+ */
 function boardIssues(s: ItemsAnswerSource): { id: string; rev: number; stages: StagePageBody[] } {
   const a = rec(s.answer)
-  const stages = arr(a.stages, 4).map(rec).flatMap((p): StagePageBody[] => {
-    const stage = oneOf(p.stage, ISSUE_STAGE_NAMES)
+  const stages = arr(a.stages, ISSUE_STAGES.length).map(rec).flatMap((p): StagePageBody[] => {
+    const stage = oneOf(p.stage, ISSUE_STAGES)
     return stage ? [opt<StagePageBody>({ stage, issues: issueSummaries(p.issues, ITEMS_ROWS_MAX, s.home), total: int(p.total) ?? 0 }, { next: itemsCursor(p.next) })] : []
   })
+  const at = stages.findIndex((p) => p.stage === 'impeded')
+  if (at >= 0) {
+    const [held] = stages.splice(at, 1) as [StagePageBody]
+    let doing = stages.find((p) => p.stage === 'doing')
+    if (!doing) stages.splice(at, 0, (doing = { stage: 'doing', issues: [], total: 0 }))
+    doing.issues = [...doing.issues, ...held.issues]
+    doing.total += held.total
+    doing.impeded = opt<NonNullable<StagePageBody['impeded']>>({ total: held.total }, { next: held.next })
+  }
   return { id: itemId(a.id) ?? '', rev: int(a.rev) ?? 0, stages }
 }
-/** `boards.more`: the next page of one stage. */
+/** `boards.more`: the next page of one stage; `stage` is the one asked, `impeded` included (only a phone that knows it asks). */
 function boardMore(s: ItemsAnswerSource): { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string } {
   const a = rec(s.answer)
-  return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES), next: itemsCursor(a.next) })
+  return optx({ id: itemId(a.id) ?? '', issues: issueSummaries(a.issues, ITEMS_ROWS_MAX, s.home) } as { id: string; stage?: string; issues: IssueSummaryBody[]; next?: string }, { stage: oneOf(a.stage, ISSUE_STAGES), next: itemsCursor(a.next) })
 }
 
 /** `boards.act`: the issue's stage after the act and what waits for the person in it. */
-function boardActed(s: ItemsAnswerSource): { stage?: string; withYou: number } {
+function boardActed(s: ItemsAnswerSource): { stage?: string; moment?: 'impeded'; withYou: number } {
   const a = rec(s.answer)
-  return optx({ withYou: int(a.withYou) ?? 0 } as { stage?: string; withYou: number }, { stage: oneOf(a.stage, ISSUE_STAGE_NAMES) })
+  return { withYou: int(a.withYou) ?? 0, ...afarStage(a.stage) }
 }
 
 // -- efforts
