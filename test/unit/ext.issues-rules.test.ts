@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
+import { whenWords } from '../../extensions/issues/hold-view.ts'
 import { derivePlan, milestoneCounts } from '../../extensions/issues/plan-walk.ts'
 import {
   approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, markStarted, newIssueId, startedOf,noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
@@ -379,6 +380,24 @@ describe('notices', () => {
     const [n] = noticesOf(issue({ to: 'b1' }), doc.entries)
     assert.equal(n!.slot, 'b1')
     assert.match(n!.line, /ana entregou "PDF"\. Como conferir: abra o arquivo/)
+  })
+  test('a step that starts to wait for a question is told to whom the issue is for, with all it takes to answer; the answer tells the owner whose turn it is', () => {
+    const bias = issue({ to: 'b1', toName: 'bia' })
+    const facts = (d: ItemsDoc) => approvalFacts(bias, d, derivePlan(d.plan))
+    const asked = askQuestion(planned('a'), { question: 'Qual cor?', holds: 'p1', reason: 'a marca mudou.' }, ANA)
+    const by = whenWords('2026-12-13T10:00:00.000Z')
+    assert.deepEqual(noticesOf(bias, asked.entries, facts(asked.doc)), [{
+      slot: 'b1', line: `#12 "Deploy" q2: ana precisa da sua resposta: "Qual cor?". A pergunta segura o passo p1 "a", por este motivo: a marca mudou. O prazo para rever é ${by}. → issues_resolve {"issue":"#12","item":"q2","answer":"a sua resposta"}`,
+    }])
+    const rich = askQuestion(planned('a'), { question: 'Qual cor?', holds: 'p1', options: ['azul'] }, ANA)
+    assert.match(noticesOf(bias, rich.entries, facts(rich.doc))[0]!.line, /motivo: a própria pergunta\. .*; o resto da pergunta está em issues_read \{"issue":"#12","item":"q2"\}$/)
+    assert.deepEqual(noticesOf(issue(), asked.entries, facts(asked.doc)), [], 'never the person')
+    assert.deepEqual(noticesOf(issue({ to: 'a1' }), asked.entries, facts(asked.doc)), [], 'never the one who acted')
+
+    const answered = resolveQuestion(asked.doc, { item: 'q2', answer: 'azul.' }, BIA)
+    assert.deepEqual(noticesOf(bias, answered.entries, facts(answered.doc)), [{
+      slot: 'a1', line: '#12 "Deploy" q2: bia resolveu a pergunta "Qual cor?": azul. A pergunta segura o passo p1 "a", que continua impedido: agora é a sua vez de pô-lo para andar, com issues_item {"issue":"#12","ids":["p1"],"state":"doing"} → issues_read {"issue":"#12","item":"q2"}',
+    }])
   })
   test('resolved, made owner, closed and reopened reach the owner; the rest goes only to the activity', () => {
     const asked = askQuestion(emptyItems(ANA), { question: 'q?' }, BIA)

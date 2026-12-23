@@ -5,7 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import { firstHold } from './hold-view.ts'
+import { firstHold, stepsByQuestion, stepsWords, whenWords } from './hold-view.ts'
 import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
@@ -398,7 +398,7 @@ export function markStarted(issue: Issue, before: ItemsDoc, after: ItemsDoc, at:
   return started ? { ...issue, started } : issue
 }
 
-/** The explicit gesture that takes a started issue back to planning, refused while a step is being done. Not started: nothing to take back. */
+/** The explicit gesture that takes a started issue back to planning, refused while a step is being done. Not started: nothing to take back. The impediments end with it, in the same act (`endHolds`). */
 export function takeBackToPlanning(issue: Issue, doc: ItemsDoc, stamp: Stamp): IssueResult {
   const view = derivePlan(doc.plan)
   const doing = view.nodes.filter((n) => n.kids === 0 && n.state === 'doing')
@@ -518,21 +518,39 @@ export function openWorkLines(work: OpenWork): string[] {
 // ---- notices ---------------------------------------------------------------------------------
 
 export const NOTICE_WORDS_MAX = 600
-/** The acts that wake the owner, and the one that wakes an agent the issue is for. */
+/** The acts that wake the owner, and the one that wakes an agent the issue is for; so does an entry that says a step now waits for a question (`waits`). */
 const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
-/** What the document says after an act that a line must carry. */
-export interface NoticeFacts { allApproved: boolean; planLeft: number }
+/** What the document says after an act that a line must carry. `doc`: the questions and the plan, for what ties one to the other. */
+export interface NoticeFacts { allApproved: boolean; planLeft: number; doc?: Pick<ItemsDoc, 'questions' | 'plan'> }
 
 /** `allApproved`: the open issue has nothing alive to check (a deliverable not parked, all approved, no open question); `planLeft`: the plan's leaves still to do, doing or blocked. */
 export function approvalFacts(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): NoticeFacts {
   const alive = doc.deliverables.filter((d) => d.state !== 'parked')
   const allApproved = issue.closedAt === undefined && !doc.questions.some((q) => q.state === 'open') && alive.length > 0 && alive.every((d) => d.state === 'approved')
-  return { allApproved, planLeft: openWork(doc, view).plan.length }
+  return { allApproved, planLeft: openWork(doc, view).plan.length, doc }
+}
+
+/** What whom the issue is for reads when a step of the plan starts to wait for a question: the question, the step, why, the deadline and how to answer. */
+function askedWords(no: string, e: ActivityEntry, doc: NoticeFacts['doc']): string | undefined {
+  const q = doc?.questions.find((x) => x.id === e.waits)
+  const step = doc?.plan.find((x) => x.id === e.item)
+  if (!q || !step?.hold) return undefined
+  const { reason, review } = step.hold
+  const more = q.detail || q.suggestion || q.options || q.why || q.block ? `; o resto da pergunta está em issues_read ${JSON.stringify({ issue: no, item: q.id })}` : ''
+  return `${e.byName} precisa da sua resposta: "${q.text}". A pergunta segura ${stepsWords([step])}, por este motivo: ${reason === q.text ? 'a própria pergunta' : reason.replace(/[.;\s]+$/, '')}. O prazo para rever é ${whenWords(review)}. → issues_resolve ${JSON.stringify({ issue: no, item: q.id, answer: 'a sua resposta' })}${more}`
+}
+
+/** What the owner reads after the answer to a question that holds steps: they stay blocked until the owner moves them. */
+function answeredWords(no: string, question: string | undefined, doc: NoticeFacts['doc']): string {
+  const steps = question === undefined || !doc ? undefined : stepsByQuestion(doc.plan).get(question)
+  if (!steps) return ''
+  const one = steps.length === 1
+  return `. A pergunta segura ${stepsWords(steps)}, que ${one ? 'continua impedido' : 'continuam impedidos'}: agora é a sua vez de ${one ? 'pô-lo' : 'pô-los'} para andar, com issues_item ${JSON.stringify({ issue: no, ids: steps.map((s) => s.id), state: 'doing' })}`
 }
 
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
@@ -543,10 +561,17 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
-    const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
+    const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) || e.waits !== undefined ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
+    if (e.waits !== undefined) {
+      const asked = askedWords(issueNo(issue.number), e, facts?.doc)
+      if (asked) out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)} ${e.waits}: ${asked}` })
+      continue
+    }
     const read = `issues_read ${JSON.stringify({ issue: `${issueNo(issue.number)}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; você é o regente dela: carregue a skill conduct-issue; sem visão escrita, descubra qual é antes de escrever entregáveis' : ''}`
-    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    const held = e.act === 'resolve' ? answeredWords(issueNo(issue.number), e.item, facts?.doc) : ''
+    const said = cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : held ? `${said.replace(/\.$/, '')}${held}` : said
     out.push({ slot, line: `${issueNo(issue.number)} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
   }
