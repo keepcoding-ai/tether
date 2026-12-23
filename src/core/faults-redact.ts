@@ -32,9 +32,16 @@ const BARE_PASSWORD = /[^\s"',;&{}()[\]<>][^\s"';&]*/y
 const PASSWORD_NAME = /passw|passphrase|pwd|pgpass|(?:^|[_.-])pass$/i
 const SECRET_FLAG = /(?<![\w-])(--?[A-Za-z][\w-]*)([ \t]+)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"'-][^\s"']*)/g
 /** Terminal colours and other escape sequences, raw or written out (`\u001b[32m`): they split a name from its value. */
-const ANSI = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]|\\+(?:u001b|x1b|033)\[[0-9;]*m/g
+const ANSI = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]|\\+(?:u001[bB]|x1[bB]|033)\[[0-9;]*m/g
+/** Characters the report and the screen drop (see `shownText`): left in, one splits a secret from the rules and is gone
+ * when the person or the agent reads it. Tab and line breaks stay. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu
+const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/g
 /** `-u name:password`, `--user=name:password` (curl). A `uid:gid` pair of numbers stays. */
 const USER_PASSWORD = /(?<![\w-])((?:-u|--user)(?:[ \t]+|=)(["']?)(?!\d+:\d)[^\s:"'/\\]{2,}:)(?!\/\/)(?:(?<=["'][^\s"']*)[^"'\r\n]+|[^\s"']+)/g
+/** `-uname:password` glued, read only on a line that calls curl (`-update:x` elsewhere is not a login). */
+const CURL_LINE = /^.*(?<![\w.-])curl(?:\.exe)?(?![\w.-]).*$/gm
+const GLUED_USER_PASSWORD = /([ \t]-u(["']?)(?!\d+:\d)[^\s:"'/\\=]+:)(?!\/\/)(?:(?<=["'][^\s"']*)[^"'\r\n]+|[^\s"']+)/g
 /** `-p<value>` glued is a password only on a line that calls a mysql tool (`gcc -pthread`, `-p3000` stay elsewhere). */
 const MYSQL_LINE = /^.*(?<![\w.-])(?:mysql|mariadb)[\w-]*(?:\.exe)?(?![\w.]).*$/gm
 const GLUED_PASSWORD = /(?<=[ \t]-p)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"']+)/g
@@ -114,7 +121,8 @@ function homePattern(home: string): RegExp | undefined {
 }
 
 export function redactText(text: string, opts: RedactOptions = {}): string {
-  let out = text.replace(ANSI, '')
+  // Invisible characters go before the escape sequences and controls after: a sequence starts with one.
+  let out = text.replace(INVISIBLE, '').replace(ANSI, '').replace(CONTROLS, '')
   const secrets = (opts.secrets ?? []).filter(s => s.length >= MIN_SECRET_LENGTH).sort((a, b) => b.length - a.length)
   for (const s of secrets) out = out.split(s).join(MASK)
   out = out
@@ -124,6 +132,7 @@ export function redactText(text: string, opts: RedactOptions = {}): string {
     .replace(AUTH_SCHEME, `$1 ${MASK}`)
     .replace(TOKEN_SHAPES, MASK)
     .replace(USER_PASSWORD, `$1${MASK}`)
+    .replace(CURL_LINE, line => line.replace(GLUED_USER_PASSWORD, `$1${MASK}`))
     .replace(MYSQL_LINE, line => line.replace(GLUED_PASSWORD, MASK))
     .replace(QUERY_CODE, `$1${MASK}`)
   out = maskNamed(out)

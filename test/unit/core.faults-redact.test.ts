@@ -2,6 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { redactText } from '../../src/core/faults-redact.ts'
+import { faultLine } from '../../src/core/faults.ts'
+import { faultReport } from '../../app/shared/fault-report.ts'
 
 const FAKE = 'FAKEfake0123456789'
 const pem = (edge: string, label: string): string => `${'-'.repeat(5)}${edge} ${label}PRIVATE KEY${'-'.repeat(5)}`
@@ -158,4 +160,29 @@ test('a long chain of assignments is scanned in linear time', () => {
   const start = performance.now()
   redactText('a='.repeat(50_000))
   assert.ok(performance.now() - start < 2000)
+})
+
+test('a secret split by a character the report drops is still masked there', () => {
+  const token = `ghp_${FAKE}`
+  const cut = (mark: string): string => `${token.slice(0, 9)}${mark}${token.slice(9)}`
+  const up = String.raw`\u001B`
+  const cases = [
+    `password=\uFEFF${V}`,
+    `run --token \uFEFF${V}`,
+    `pass\u200Bword=${V}`,
+    `refused ${cut('\u200B')}`,
+    `refused ${cut('\u00AD')}`,
+    `API_K\u0000EY=${V}`,
+    `API_KEY=${up}[32m${V}${up}[39m`,
+    [`curl`, `-uadmin:${V}`, `https://h/x`].join(' '),
+    [`curl.exe -s`, `-u"admin:two ${V}"`, `h`].join(' '),
+  ]
+  for (const input of cases) {
+    const line = faultLine({ kind: 'error', source: 'daemon', message: input, stack: input }, 0)
+    const report = faultReport({ ...line, count: line.n, first: line.ts, last: line.ts })
+    assert.ok(report.includes('[removido]'), `${input} -> ${report}`)
+    for (const leak of [V, FAKE, FAKE.slice(6)]) assert.ok(!report.includes(leak), `${input} -> ${report}`)
+  }
+  assert.equal(redactText('jest -update:snapshots'), 'jest -update:snapshots')
+  assert.equal(redactText(['curl', '-u1000:1000 h'].join(' ')), ['curl', '-u1000:1000 h'].join(' '))
 })
