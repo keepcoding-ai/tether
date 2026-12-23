@@ -4,7 +4,7 @@
 // renderer's memory is freed; the process stays, still connected to the daemon, to feed the tray). The daemon
 // keeps every slot running whatever the app does.
 // Built by app/build.mjs into app/dist/main.cjs (CommonJS: __dirname is available).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, screen, shell, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -72,6 +72,9 @@ import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
 import { SurfaceBridge } from './surface-bridge.ts'
 import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
+import { normalizeUpdateChannel, UPDATE_CHANNEL_KEY, UPDATE_URL_KEY, updateChannelUrl } from '../shared/update-settings.ts'
+import { UpdateChecker } from '../../src/update/checker.ts'
+import { updatePublicKeys } from '../../src/update/manifest.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
@@ -176,6 +179,18 @@ let connecting: Promise<void> | undefined
 let win: BrowserWindow | undefined
 /** `tether sync` from the app (app/main/sync-runner.ts): the CLI runs the engine as a child; main times it and guards the arrangement. */
 const syncRunner = wireSyncRunner({ home, cli: join(__dirname, '..', '..', 'bin', 'tether.mjs'), node: findNode, exec: mainExec, layoutPath, ipc: ipcMain, window: () => win, log: appLog })
+/** Tells when the signed channel has a newer version (src/update/checker.ts); it never applies one. */
+const updateChannel = (): string => normalizeUpdateChannel(valueAt(settingsStore.value, UPDATE_CHANNEL_KEY))
+const updateChecker = new UpdateChecker({
+  home,
+  current: app.getVersion(),
+  channel: updateChannel,
+  url: () => updateChannelUrl(valueAt(settingsStore.value, UPDATE_URL_KEY), updateChannel()),
+  publicKeys: updatePublicKeys(),
+  fromSource: runsFromSource(__dirname),
+  fetch: (url, init) => net.fetch(url, init), // Chromium's stack: the system's proxy and certificates
+  log: msg => appLog(msg),
+})
 let quittingAll = false
 /** Set when the daemon connection was lost: the next connection reloads the renderer so every panel restarts its slot. */
 let reloadOnReconnect = false
@@ -248,7 +263,7 @@ async function drainDisk(ms = 2000): Promise<void> {
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
-function exitApp(): void { syncRunner.stop(); externalBoot.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
+function exitApp(): void { syncRunner.stop(); externalBoot.stop(); updateChecker.stop(); void drainDisk().finally(() => { syncRunner.pushOnExit(); app.exit(0) }) }
 
 // ---------- daemon ----------
 
@@ -1758,6 +1773,7 @@ async function start(): Promise<void> {
   await syncRunner.atOpen() // at most 8 s; a sync still running then reloads the window if it brings another arrangement
   if (!win) createWindow() // a second launch during that wait may have opened it already
   startPriorities()
+  updateChecker.start()
   startAppMemLog({ home, getMetrics: () => app.getAppMetrics(), getViews: appPerfViews, everyMs: APP_PERF_EVERY_MS })
   setupTray()
   closeStandalone?.() // only now: with the main window up, closing it does not quit the app
