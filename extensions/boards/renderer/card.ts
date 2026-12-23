@@ -103,8 +103,8 @@ export function titleButton(cls: string, v: { number: number; title: string }, t
 
 export const cardSig = (v: CardView): string => JSON.stringify(v)
 
-/** Bar and "3/7" with milestones, only the number without them, nothing with no plan. */
-function buildPlan(p: CardPlan): HTMLElement | undefined {
+/** Bar and "3/7" with milestones, only the number without them, nothing with no plan. A card, a row and a line draw this one. */
+export function buildPlan(p: CardPlan): HTMLElement | undefined {
   if (p.all === 0) return undefined
   const box = el('span', 'bd-pl')
   box.setAttribute('role', 'img')

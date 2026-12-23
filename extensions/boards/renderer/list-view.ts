@@ -14,7 +14,7 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { buildWho, cardView, titleButton, type CardView } from './card.ts'
+import { buildPlan, buildWho, cardView, titleButton, type CardView } from './card.ts'
 import { createDoneBox } from './done-box.ts'
 import type { ClosedView } from '../closed-rules.ts'
 import type { OwnerLinks } from './agent-piece.ts'
@@ -39,9 +39,9 @@ export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
-/** The columns of the header, in order. `tags` has no order of its own. */
-export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
-  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
+/** The columns of the header, in order. `plan`, `tags` and `desk` have no order of their own. */
+export const COLUMNS: readonly { key: SortKey | 'plan' | 'tags' | 'desk'; cls: string; label: string }[] = [
+  { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'plan', cls: 'bd-l-p', label: 'plano' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
   { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
@@ -95,6 +95,10 @@ export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   t.append(b)
   const m = el('span', 'bd-l-m')
   m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
+  // The cell stays with no plan: the columns must not move.
+  const p = el('span', 'bd-l-p')
+  const plan = buildPlan(v.plan)
+  if (plan) p.append(plan)
   const y = el('span', 'bd-l-y')
   if (v.waits) {
     const w = el('span', 'bd-cm')
@@ -154,7 +158,7 @@ export function buildRow(v: RowView, links?: OwnerLinks): HTMLElement {
   ck.title = 'Escolher (Espaço). Shift: do último até aqui'
   ck.setAttribute('aria-label', 'Escolher esta issue')
   ck.append(icon('check'))
-  row.append(grip, ck, t, m, y, o, g, d, w, rm)
+  row.append(grip, ck, t, m, p, y, o, g, d, w, rm)
   return row
 }
 
@@ -205,7 +209,7 @@ export class ListView {
     this.bar.append(el('span', 'bd-sp'), this.groupBtn)
     for (const c of COLUMNS) {
       const cell = el('span', c.cls)
-      if (c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
+      if (c.key === 'plan' || c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
       else {
         const b = el('button')
         b.type = 'button'

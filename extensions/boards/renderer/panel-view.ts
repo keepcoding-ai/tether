@@ -1,7 +1,7 @@
 // The board seen as a panel: numbers (com você, paradas, blocked and suspended only when there are some, then one per column the board
 // shows) and four sections (Espera por você, Parou, Andando agora, Quem dirige). Read only: a number opens a menu the pane builds, a line
 // opens its issue. A number is rebuilt when its value changes, a line when its words change; the rest stays. Only what the summaries say:
-// the first open question, the count of blocked leaves, the current task, the owner; nothing is asked of the daemon.
+// the first open question, the plan's numbers (the card's), the current task, the owner; nothing is asked of the daemon.
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
@@ -9,7 +9,7 @@ import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
-import { buildWho, titleButton, whenWord } from './card.ts'
+import { buildPlan, buildWho, cardPlan, titleButton, whenWord, type CardPlan } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -22,7 +22,7 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; plan: CardPlan }
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -38,7 +38,8 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
 
 function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   const w = whenWord(s.updated, now)
-  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title }
+  const plan = cardPlan(s)
+  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title, plan }
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
@@ -46,7 +47,8 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   }
   if (sec === 's-stop') {
     const y = whyStill(s, now)
-    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', y.n), dim: '' }
+    // Counts what the plan's number counts; a blocked leaf inside a milestone under way blocks no milestone: then the leaves.
+    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', plan.blocked || y.n), dim: '' }
       : y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
         : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
   }
@@ -62,6 +64,8 @@ const buildLine = (v: LineView): HTMLElement => {
   const x = el('span', 'bd-pr-x')
   x.append(icon(v.icon), el('span', '', v.text))
   if (v.dim) x.append(el('span', 'bd-dim', v.dim))
+  const plan = buildPlan(v.plan)
+  if (plan) x.append(plan)
   row.append(el('span', 'bd-pr-t', ''), time, x)
   row.firstElementChild!.append(t)
   return row
