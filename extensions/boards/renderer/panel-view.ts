@@ -1,15 +1,15 @@
 // The board seen as a panel: numbers (com você, paradas, blocked and suspended only when there are some, then one per column the board
 // shows) and four sections (Espera por você, Parou, Andando agora, Quem dirige). Read only: a number opens a menu the pane builds, a line
 // opens its issue. A number is rebuilt when its value changes, a line when its words change; the rest stays. Only what the summaries say:
-// the first open question, the count of blocked leaves, the current task, the owner; nothing is asked of the daemon.
+// the first open question, the plan's numbers (the card's), the current task, the owner; nothing is asked of the daemon.
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
 import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
-import { agentLinkKind, linkAgent, type AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
-import { titleButton, whenWord } from './card.ts'
+import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
+import { buildPlan, buildWho, cardPlan, openTip, titleButton, whenWord, type CardPlan } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -22,7 +22,7 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; plan: CardPlan; peeks: boolean }
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -36,9 +36,10 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
   return out
 }
 
-function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
+function lineOf(sec: SectionKey, s: Summary, now: number, peeks: boolean): LineView {
   const w = whenWord(s.updated, now)
-  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title }
+  const plan = cardPlan(s)
+  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title, plan, peeks }
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
@@ -46,7 +47,8 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   }
   if (sec === 's-stop') {
     const y = whyStill(s, now)
-    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', y.n), dim: '' }
+    // Counts what the plan's number counts; a blocked leaf inside a milestone under way blocks no milestone: then the leaves.
+    return y.kind === 'blocked' ? { ...base, icon: 'question', text: planStateCount('blocked', plan.blocked || y.n), dim: '' }
       : y.kind === 'suspended' ? { ...base, icon: 'pause', text: PAUSE_NAME.suspended, dim: '' }
         : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${tokenName(y.token)}`, dim: '' }
   }
@@ -56,25 +58,24 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
 const buildLine = (v: LineView): HTMLElement => {
   const row = el('div', 'bd-pr')
   row.dataset.open = v.id
-  const t = titleButton('bd-lt', v)
+  const t = titleButton('bd-lt', v, openTip(v.peeks))
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   const x = el('span', 'bd-pr-x')
   x.append(icon(v.icon), el('span', '', v.text))
   if (v.dim) x.append(el('span', 'bd-dim', v.dim))
+  const plan = buildPlan(v.plan)
+  if (plan) x.append(plan)
   row.append(el('span', 'bd-pr-t', ''), time, x)
   row.firstElementChild!.append(t)
   return row
 }
 
-/** One row of "Quem dirige": the owner's name leads to the agent's tab when the panel was given the means (the click stops there). */
-export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: AgentLinkDeps): HTMLElement {
+/** One row of "Quem dirige": an agent owner is its identity, the same piece as on a card. */
+export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: OwnerLinks, who: Who = whoOf(o.slot, o.name, links)): HTMLElement {
   const row = el('div', 'bd-po')
-  const who = el('span', 'bd-who')
-  who.append(icon('robot'), el('span', '', o.name))
-  if (links && o.slot) linkAgent(who, o.slot, o.name, links)
   const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
-  row.append(who, el('span', 'bd-dim', by))
+  row.append(buildWho(who, links), el('span', 'bd-dim', by))
   return row
 }
 
@@ -88,7 +89,6 @@ export class PanelView {
   private readonly owners = el('section', 'bd-ps')
   private readonly ownerRows = el('div')
   private readonly ownerNone = el('p', 'bd-kz', 'Ninguém, por enquanto.')
-  private ownerSig = ''
 
   constructor() {
     const grid = el('div', 'bd-pgs')
@@ -97,6 +97,7 @@ export class PanelView {
     this.owners.append(h, this.ownerRows, this.ownerNone)
     for (const s of SECTIONS) {
       const section = el('section', 'bd-ps')
+      section.dataset.sec = s.key
       const count = el('span', 'bd-kn')
       const head = el('h3', '', s.title)
       head.append(count)
@@ -128,7 +129,7 @@ export class PanelView {
 
   more(section: string): void { this.caps.set(section, (this.caps.get(section) ?? PANEL_FIRST) + MORE_STEP) }
 
-  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number, links?: AgentLinkDeps): void {
+  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number, links?: OwnerLinks, peeks = false): void {
     const nums = numbersOf(p, stages, totals)
     this.built += reconcile(this.nums, nums, (n) => n.key, (n) => `${n.n}|${n.label}`, (n) => {
       const b = el('button', `bd-pn ${n.cls}`)
@@ -153,7 +154,7 @@ export class PanelView {
       const ui = this.secs.get(s.key)!
       const all = lists[s.key]
       const cap = this.caps.get(s.key) ?? PANEL_FIRST
-      const views = all.slice(0, cap).map((x) => lineOf(s.key, x, now))
+      const views = all.slice(0, cap).map((x) => lineOf(s.key, x, now, peeks))
       this.built += reconcile(ui.rows, views, (v) => v.id, (v) => JSON.stringify(v), buildLine).length
       const c = all.length > 0 ? String(all.length) : ''
       if (ui.count.textContent !== c) ui.count.textContent = c
@@ -162,11 +163,8 @@ export class PanelView {
       setHidden(ui.more, left <= 0)
       if (left > 0) ui.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     }
-    const sig = JSON.stringify([p.owners, links ? p.owners.map((o) => (o.slot ? agentLinkKind(o.slot, links) : '')) : 0])
-    if (sig !== this.ownerSig) {
-      this.ownerSig = sig
-      setHidden(this.ownerNone, p.owners.length > 0)
-      this.ownerRows.replaceChildren(...p.owners.map((o) => ownerRow(o, links)))
-    }
+    setHidden(this.ownerNone, p.owners.length > 0)
+    const owners = p.owners.map((o) => ({ o, who: whoOf(o.slot, o.name, links) }))
+    reconcile(this.ownerRows, owners, (x) => x.o.slot, (x) => JSON.stringify([x.o, x.who]), (x) => ownerRow(x.o, links, x.who))
   }
 }

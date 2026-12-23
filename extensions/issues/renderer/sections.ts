@@ -623,7 +623,9 @@ export class Sections implements SectionsPort {
     if (b.dataset.sig !== sig) {
       b.dataset.sig = sig
       b.setAttribute('aria-expanded', String(open))
-      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-l', group.label ?? ''), ...(!open && group.peek ? [make('span', 'is-fl-pk', this.o.linkify(group.peek), ...(group.answer ? [' ', make('span', 'is-fl-a', this.o.linkify(group.answer))] : []))] : []))
+      // One sentence, cut as one: "2 respondidas, a última: …", "1 aprovada: …"; open, the count alone.
+      const more = !open && group.peek ? [group.kind === 'answered' ? ', ' : ': ', make('span', 'is-fl-pk', this.o.linkify(group.peek), ...(group.answer ? [' ', make('span', 'is-fl-a', this.o.linkify(group.answer))] : []))] : []
+      b.replaceChildren(icon(open ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-fl-s', make('span', 'is-fl-l', group.label ?? ''), ...more))
     }
     return b
   }

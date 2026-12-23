@@ -178,6 +178,7 @@ export class UpdateChecker {
     if (assessment.notes) result.notes = assessment.notes
     if (manifest.minVersion !== undefined) result.minVersion = manifest.minVersion
     if (manifest.assets) result.assets = manifest.assets
+    if (manifest.layers) result.layers = manifest.layers
     return this.record({ ...state, lastSequence: assessment.sequence, result })
   }
 

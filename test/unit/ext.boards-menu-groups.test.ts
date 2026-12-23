@@ -10,6 +10,7 @@ import { withIdentityBlock } from '../../app/renderer/identity-menu-rules.ts'
 import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from '../../app/renderer/tab-menu-basics.ts'
 import { groupedPaneMenu, type PaneMenuOps } from '../../app/renderer/tab-menu-groups.ts'
 import type { Cond } from '../../extensions/boards/filter-rules.ts'
+import { BoardPane } from '../../extensions/boards/renderer/board-pane.ts'
 import { EDITABLE, addRows, editorRows, type EditorCtx } from '../../extensions/boards/renderer/filter-edit.ts'
 import { MAX_LOOSE, ROW_FAMILIES, ROW_GROUPS, groupOf, grouped, inBlocks, tabGroupOf, widestBlock } from '../../extensions/boards/renderer/menu-groups.ts'
 import { rowMenuRows, type RowMenuActs, type RowMenuView } from '../../extensions/boards/renderer/menu-rows.ts'
@@ -37,7 +38,7 @@ describe('the table', () => {
 
   test('every row id written in the extension is in it (a new row must say its group)', () => {
     const found = new Set<string>()
-    for (const f of ['renderer.ts', 'renderer/board-pane.ts', 'renderer/filter-edit.ts', 'renderer/menu-rows.ts']) {
+    for (const f of ['renderer.ts', 'renderer/board-pane.ts', 'renderer/filter-edit.ts', 'renderer/menu-rows.ts', 'renderer/card-acts.ts', 'renderer/agent-piece.ts']) {
       const text = src(`extensions/boards/${f}`)
       for (const m of text.matchAll(/(['`])(boards\.[a-z][a-z.\-]*[a-z-]?)(\$\{|\1)/g)) found.add(m[3] === '${' ? `${m[2]}x` : m[2]!)
     }
@@ -142,6 +143,7 @@ describe('the board menu with the core rows', () => {
     grouped({ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run }),
     { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run },
     { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run },
+    { id: 'boards.look', icon: 'arrows-in-line-vertical', label: 'Visão compacta', run },
     { id: 'boards.kn', icon: 'rows', label: 'Mostrar colunas como', run, children: [{ id: 'boards.kn-list', icon: 'rows', label: 'Lista', run }] },
     grouped({ id: 'boards.hand', icon: 'robot', label: 'Entregar a…', dynamic: true, run }),
     { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run },
@@ -151,13 +153,26 @@ describe('the board menu with the core rows', () => {
   test('identity | Entregar a… | Pasta e link › | Apagar, Fechar; one rename, one link of each, no pile', () => {
     const rows = coreMenu(own())
     const top = rows.map(r => (r === 'sep' ? '|' : 'heading' in r ? '#' : r.id))
-    assert.deepEqual(top, ['boards.rename', 'tab.emblem', 'tab.peek', 'boards.move', 'boards.kn', '|', 'boards.hand', 'tab.group.Pasta e link', '|', 'boards.remove', 'tab.close'])
+    assert.deepEqual(top, ['boards.rename', 'tab.emblem', 'tab.peek', 'boards.move', 'boards.look', 'boards.kn', '|', 'boards.hand', 'tab.group.Pasta e link', '|', 'boards.remove', 'tab.close'])
     assert.deepEqual(kids(rows.find(r => r !== 'sep' && 'children' in r && r.id === 'tab.group.Pasta e link')!).map(r => (r === 'sep' ? '|' : (r as ContextMenuItem).id)), ['boards.copy-link', '|', 'pane.copy-link'])
     assert.ok(widestBlock(rows) <= MAX_LOOSE)
   })
   test('without a hand-over the menu has no hole; the kanban choice is only there while narrow', () => {
-    const rows = coreMenu(own().filter(r => r === 'sep' || !['boards.hand', 'boards.kn'].includes((r as ContextMenuItem).id ?? '')))
+    const rows = coreMenu(own().filter(r => r === 'sep' || !['boards.hand', 'boards.look', 'boards.kn'].includes((r as ContextMenuItem).id ?? '')))
     assert.deepEqual(rows.map(r => (r === 'sep' ? '|' : (r as ContextMenuItem).id)), ['boards.rename', 'tab.emblem', 'tab.peek', 'boards.move', '|', 'tab.group.Pasta e link', '|', 'boards.remove', 'tab.close'])
+  })
+  test('the look row names what the click brings, and is only there in the kanban', () => {
+    const asked: string[] = []
+    const rowsFor = (view: string, look: string): ContextMenuRow[] => (BoardPane.prototype as unknown as { lookRows: (this: unknown) => ContextMenuRow[] }).lookRows.call({
+      view: () => view, lookNow: () => look, commitLayout: (p: { look: string }) => { asked.push(p.look) },
+    })
+    const said = (look: string): string => { const r = item(rowsFor('kanban', look)[0]!); r.run(); return `${r.id}|${r.icon}|${r.label}` }
+    assert.equal(said('expanded'), 'boards.look|arrows-in-line-vertical|Visão compacta')
+    assert.equal(said('compact'), 'boards.look|arrows-out-line-vertical|Visão expandida')
+    assert.equal(asked.join(), 'compact,expanded')
+    for (const view of ['list', 'panel']) assert.equal(rowsFor(view, 'compact').length, 0, view)
+    assert.match(src('extensions/boards/renderer/board-pane.ts'), /this\.lookRows\(\),\s+\.\.\.this\.knRows\(\)/)
+    assert.equal(groupOf('boards.look'), 'identity')
   })
   test('the code builds these rows with the table and the core\'s rename and move (sameAs)', () => {
     const pane = src('extensions/boards/renderer/board-pane.ts')

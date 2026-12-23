@@ -70,6 +70,11 @@ export interface SlotMeta {
    * (for a shell, the executable included); the profile's env and engine still apply. Never written to the profile.
    */
   launchArgs?: string[]
+  /**
+   * The installed version the current (or last) run was launched from, written by tetherd at launch: its folder stays
+   * while the pane lives (update/cleanup.ts). Absent: not a versioned install, or a run from before the field existed.
+   */
+  bornVersion?: string
   /** ISO time the last run ended (written by tetherd on exit, cleared on launch). */
   endedAt?: string
   /** Agent door: the extension that created the slot and the agent slot it acted for (mirrored in SlotState). */

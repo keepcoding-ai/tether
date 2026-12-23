@@ -49,7 +49,7 @@ describe('the table', () => {
   test('every row id written in the extension is in it (a new row must say its group)', () => {
     const found = new Set<string>()
     const files = ['renderer.ts', ...[
-      'acts.ts', 'attachments.ts', 'blocks.ts', 'channel-rules.ts', 'flip-rules.ts', 'issue-pane.ts', 'item-strip.ts', 'pad.ts', 'pad-wf.ts', 'swf-rules.ts', 'workflow-acts.ts',
+      'acts.ts', 'attachments.ts', 'blocks.ts', 'channel-rules.ts', 'flip-rules.ts', 'issue-acts-feed.ts', 'issue-pane.ts','item-strip.ts', 'pad.ts', 'pad-wf.ts', 'swf-rules.ts', 'workflow-acts.ts',
     ].map((f) => `renderer/${f}`)]
     for (const f of files) {
       for (const m of src(`extensions/issues/${f}`).matchAll(/(['`])(issues\.[a-z][a-z.\-]*[a-z-]?)(\$\{|:\$\{|\1)/g)) found.add(m[3]!.includes('${') ? `${m[2]}${m[3]!.startsWith(':') ? ':' : ''}x` : m[2]!)

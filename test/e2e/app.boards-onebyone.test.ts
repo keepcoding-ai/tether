@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
+import { ask, build, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, untilTrue, writeSettings, type Seed } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -190,7 +190,7 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     await tab.hover()
     await tab.locator('.close').click()
     await page.waitForFunction(i => !window.__tether.panelIds().includes(i), TAB)
-    await page.waitForFunction(async n => (await window.tether.request({ t: 'ext-request', ext: 'issues', name: 'read', args: { issue: n } })).result.deliverables[0].state === 'approved', id(7), { timeout: 8_000 })
+    await untilTrue('the held approval to be sent', async () => (await ask<any>(page, 'issues', 'read', { issue: id(7) })).deliverables[0].state === 'approved', 8_000)
     assert.equal((await d(7)).state, 'approved', 'the pane closed with the approval held: it was sent, not lost')
     await open()
     await until((s) => s.one.on === false && s.one.waiting.length === 1)

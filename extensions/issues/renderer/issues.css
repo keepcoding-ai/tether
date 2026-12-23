@@ -76,8 +76,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pv-all { display: flex; align-items: center; flex: 0 1 auto; gap: 13px; min-width: 0; margin: -2px; padding: 2px; overflow: hidden; }
 .is-pv { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--fg); white-space: nowrap; cursor: default; }
 .is-pv-all.solo > .is-pv:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; }
-/* Narrow, the state and the owner stay: the owner's name gives way with its "…", down to about 6ch (24px: its mark and the gap). */
-.is-pv-all.keeps > .is-pv[data-pr="owner"] { flex: 0 1 auto; min-width: calc(6ch + 24px); }
+/* Narrow, the state and the owner stay: the owner's name takes the room that is left, with its "…". No level has a floor. */
+.is-pv-all.keeps > .is-pv[data-pr="owner"] { flex: 0 1 auto; min-width: 0; }
 .is-pv-all.keeps > .is-pv[data-pr="owner"] :is(.aid-view, .aid-name) { flex: 0 1 auto; min-width: 0; }
 .is-pv svg.is-pv-arrow { width: 12px; height: 12px; color: var(--fg-dim); }
 .is-pane .is-pv-b { display: inline-flex; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
@@ -131,10 +131,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-side { display: contents; }
 .is-secs.no-side > .is-sec:nth-last-child(2) { border-bottom: 0; }
 .is-side > .is-sec.yours { border-bottom: 0; }
-/* Narrow, the space at the foot of the list stays between the list and the side sections, and the line is theirs. */
+/* Narrow, with no "Suas tarefas", the line between the list and the workflow or the attachments is theirs (their top border). */
 .is-secs.fs-first:not(.light) > .is-sec:nth-last-child(2) { border-bottom: 0; }
 .is-secs.with-fs:not(.light) { padding-bottom: 0; }
-.is-secs:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 22px; }
 .is-shd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
 .is-pane .is-sh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-sh:hover { background: var(--bg-hover); }
@@ -259,11 +258,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }
 }
 @container sec (max-width: 259px) { .pa-st { display: none; } }
-.is-fl { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
-.is-pane .is-fl { color: var(--fg-dim); }
+.is-fl { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.is-pane .is-fl { color: var(--fg-dim); font-size: 12px; }
 .is-pane .is-fl:hover { background: var(--bg-hover); color: var(--fg); }
-.is-fl-l { flex: none; white-space: nowrap; }
-.is-fl-pk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.is-fl-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .is-fl-a { color: var(--fg); }
 
 /* Where a link arrived: the animation is the clock; at its end the list takes the mark away. */
@@ -347,6 +345,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* No vision yet (vision-section.ts): one line that offers to write it; the small issue has it with no head. */
 .is-v0 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 0 2px 2px 0; color: var(--fg-dim); line-height: 1.45; }
 .is-v0 .is-ac:not(.quiet) { color: var(--fg); }
+/* "Pedir um rascunho a <name>" is as long as the name: in a narrow pane its words wrap inside it. */
+.is-v0 .is-ac { min-width: 0; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .is-v0-t { flex: 1 1 230px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .is-secs.light > .is-sec.vision.bare { margin: 0 0 2px; border-bottom: 0; }
 .is-secs.light > .is-sec.vision.bare > .is-sb { padding: 2px 4px 4px; }
@@ -402,7 +402,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }
   .is-secs.two > .is-side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; grid-column: 2; grid-row: 1 / span 4; border-left: 1px solid var(--border); padding: 2px 0 22px; }
   .is-secs.two > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ *) { border-top: 0; }
-  .is-secs.two:not(.light) > .is-side > .is-fs:not([hidden]):not(:not([hidden]) ~ .is-fs) { margin-top: 0; }
   /* Each section at the left keeps its own height; what the side column or the tab has beyond them goes to a last row. */
   .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }
   /* The vision takes one more row, the first. */

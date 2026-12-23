@@ -194,7 +194,7 @@ describe('an event repaints only its row, in place', () => {
     assert.equal(r.rows().some((e) => e.dataset.id === qid(scene, 0)), false, 'the answered one is folded away')
     const line = (r.pane.element as unknown as FNode).querySelector('.is-fl')
     assert.ok(line, 'the folded group line')
-    assert.match(line.textContent, /1 respondida/)
+    assert.equal(line.textContent, '1 respondida, a última: Primeira? a nova', 'one sentence')
     assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira?', 'a nova'], 'only the folded line was painted')
   })
 
@@ -592,6 +592,9 @@ describe('the second column', () => {
     assert.ok(lf.includes('  .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }'))
     assert.match(css, /^\.is-secs\.fs-first:not\(\.light\) > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
     assert.match(css, /^\.is-secs\.no-side > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
+    // One column, no gap before the workflow or the attachments: the list's last line of text is followed by their line at once.
+    assert.doesNotMatch(css, /\.is-secs[^{\n]*> \.is-side > \.is-fs[^{\n]*\{ margin-top: (22px|0); \}/)
+    assert.match(css, /^\.is-secs\.light > \.is-side > \.is-fs:not\(\[hidden\]\)[^{\n]*\{ margin-top: 20px; \}/m)
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })
@@ -925,6 +928,38 @@ describe('the text of a block and of the description (description.ts)', () => {
   test('it is read in the drawing\'s size, table cells included', () => {
     assert.match(src, /body\{font-size:13px;line-height:1\.65;/)
     assert.match(src, /table\{font-size:\.95em;line-height:1\.45\}th,td\{padding:5px 10px\}/)
+  })
+})
+
+describe('the offer to write the vision in a narrow pane (issues.css)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('its buttons wrap their words inside the pane: a long name never scrolls the issue sideways', () => {
+    assert.match(css, /^\.is-v0 \.is-ac \{ min-width: 0; max-width: 100%; height: auto; min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere; \}/m)
+  })
+})
+
+describe('a folded group is one sentence (sections.ts)', () => {
+  const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8')
+
+  test('answered takes a comma, approved a colon; open, the count stands alone', async () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => askQuestion(d, { question: 'Primeira?' }, s))
+    scene.resolve(qid(scene, 0), 'sim')
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Paleta' }, { text: 'Menu' }], s))
+    scene.act((d, s) => deliver(d, { item: did(scene), how: 'abra' }, s))
+    scene.approve(did(scene))
+    const r = await setup(scene, { opened: [] })
+    const lines = (): FNode[] => (r.pane.element as unknown as FNode).querySelectorAll('.is-fl')
+    assert.deepEqual(lines().map((l) => l.textContent), ['1 respondida, a última: Primeira? sim', '1 aprovada: Paleta'])
+    for (const l of lines()) l.fire('click')
+    assert.deepEqual(lines().map((l) => l.textContent), ['1 respondida', '1 aprovada'])
+  })
+
+  test('the CSS: one size and one ellipsis, no gap inside the sentence', () => {
+    assert.match(css, /^\.is-pane \.is-fl \{ color: var\(--fg-dim\); font-size: 12px; \}/m)
+    assert.match(css, /^\.is-fl-s \{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/m)
+    assert.doesNotMatch(css, /\.is-fl-(l|pk) \{/)
   })
 })
 

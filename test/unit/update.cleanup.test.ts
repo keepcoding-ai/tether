@@ -63,6 +63,24 @@ describe('update cleanup', () => {
     assert.deepEqual(left(root), ['0.1.0', '0.2.0', '0.3.0'])
   })
 
+  test('a version a live pane was born in stays until the pane ends', async () => {
+    const root = await setup({}, ['0.1.0', '0.2.0', '0.3.0'])
+    for (const pane of [{ status: 'running' as const, pid: 7 }, { status: 'starting' as const }]) {
+      assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody, panes: async () => [{ ...pane, bornVersion: '0.1.0' }] }), [])
+    }
+    assert.equal(left(root).length, 3)
+    assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody, panes: async () => [{ status: 'exited', bornVersion: '0.1.0' }] }), ['0.1.0'])
+    assert.deepEqual(left(root), ['0.2.0', '0.3.0'])
+  })
+
+  test('a live pane with no birth version keeps every folder, and so does a list that fails', async () => {
+    const root = await setup({}, ['0.1.0', '0.2.0', '0.3.0'])
+    assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody, panes: async () => [{ status: 'running', pid: 7 }] }), [])
+    assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody, panes: async () => { throw new Error('no daemon') } }), [])
+    assert.equal(left(root).length, 3)
+    assert.deepEqual(await removeOldVersions({ root, running: [], commandLines: nobody, panes: async () => [{ status: 'exited' }] }), ['0.1.0'])
+  })
+
   test('with an update holding the lock it says to try later', async () => {
     const root = await setup({}, ['0.1.0', '0.2.0', '0.3.0'])
     const release = await acquireUpdateLock(root)
