@@ -40,6 +40,33 @@ describe('probe terminal', () => {
     await assert.rejects(runProbe(async () => { throw new Error('sem pty') }, '.', 5_000), /sem pty/)
   })
 
+  // A tetherd that ended mid-probe leaves its shell in the host: every later probe would be refused, and every later version
+  // of the app would fail its health proof and be reverted.
+  test('a probe shell left in the terminal-pane host is ended and the probe still passes', { timeout: 60_000 }, async () => {
+    const home = tempHome()
+    const hostPipe = uniquePipe(home)
+    mkdirSync(join(home, 'host'))
+    const host = new ProcHost({ home: join(home, 'host'), pipe: hostPipe, persist: false, log: () => {} })
+    await host.listen()
+    const left = await HostClient.open(hostPipe)
+    await left.request({ t: 'spawn', name: PROBE_NAME, run: 1, plan: probeShell(home).plan, cols: 80, rows: 24, home: '' })
+    const daemon = await startDaemon({
+      home, pipe: uniquePipe(home), memoryIntervalMs: 0, panelHost: true,
+      connectPanelHost: async (launch) => (launch ? HostClient.open(hostPipe) : HostClient.tryOpen(hostPipe)),
+    })
+    const rec = await Recorder.connect(daemon.pipe)
+    try {
+      assert.equal((await rec.client.request({ t: 'probe' })).t, 'ok')
+      assert.deepEqual(((await left.request({ t: 'list' })).runs ?? []).filter(r => !r.exit), [])
+    } finally {
+      left.close()
+      rec.close()
+      await daemon.close()
+      await host.close()
+      await removeHome(home)
+    }
+  })
+
   for (const panelHost of [false, true]) {
     test(`tetherd answers ok and keeps no trace (${panelHost ? 'terminal-pane host' : 'in process'})`, { timeout: 60_000 }, async () => {
       const home = tempHome()
