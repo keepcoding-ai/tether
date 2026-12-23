@@ -20,10 +20,10 @@ const code = (expected: string) => (e: unknown) => e instanceof ManifestError &&
 
 const channel = { sequence: 3, version: '0.2.0', minVersion: '0.1.5', blocked: ['0.1.7'], notes: ['Aviso de versão nova'] }
 
-test('verifyChannel: a valid signature gives the manifest, without the fields this version ignores', () => {
+test('verifyChannel: a valid signature gives the manifest, with `rollout` and without the fields this version ignores', () => {
   const asset = { name: 'tether.exe', url: 'https://example.test/tether.exe', size: 10, sha256: 'a'.repeat(64) }
   const { bytes, sig } = signed({ ...channel, assets: [asset], rollout: 10, layers: [], hostProtocol: 2, extra: true })
-  assert.deepEqual(verifyChannel(bytes, sig + '\n', [main.pub]), { ...channel, assets: [asset] })
+  assert.deepEqual(verifyChannel(bytes, sig + '\n', [main.pub]), { ...channel, assets: [asset], rollout: 10 })
 })
 
 test('verifyChannel: one changed byte, a wrong key, no key or a broken signature are refused', () => {
@@ -49,6 +49,7 @@ test('verifyChannel: a signed manifest in a bad shape is a format error', () => 
     'not json', 'null', [], { version: '0.2.0' }, { sequence: 0, version: '0.2.0' }, { sequence: 1.5, version: '0.2.0' },
     { sequence: 1, version: '0.2' }, { sequence: 1, version: '0.2.0', minVersion: 'x' }, { sequence: 1, version: '0.2.0', blocked: '0.1.0' },
     { sequence: 1, version: '0.2.0', notes: [1] }, { sequence: 1, version: '0.2.0', assets: [{ name: 'a' }] },
+    { sequence: 1, version: '0.2.0', rollout: -1 }, { sequence: 1, version: '0.2.0', rollout: 101 }, { sequence: 1, version: '0.2.0', rollout: '50' },
   ]
   for (const value of bad) {
     const { bytes, sig } = signed(value)

@@ -77,6 +77,7 @@ import { UpdateChecker } from '../../src/update/checker.ts'
 import { updatePublicKeys } from '../../src/update/manifest.ts'
 import { UpdateNotifier } from './update-notice.ts'
 import { HealthProof, installedVersion, type HealthChecks } from '../../src/update/health.ts'
+import { readCurrent } from '../../src/update/layout.ts'
 import { wireUpdateApply } from './update-apply.ts'
 import { commandInside, lastingCommand, routeShortcuts, startCommand } from './launcher-links.ts'
 import { OWN_SHORTCUT_NAME } from '../shared/shortcut-heal.ts'
@@ -192,6 +193,10 @@ const updateChecker = new UpdateChecker({
   current: app.getVersion(),
   channel: updateChannel,
   url: () => updateChannelUrl(valueAt(settingsStore.value, UPDATE_URL_KEY), updateChannel()),
+  bad: async () => {
+    const at = await installedVersion(process.execPath)
+    return at ? (await readCurrent(at.root))?.bad ?? [] : []
+  },
   publicKeys: updatePublicKeys(),
   fromSource: runsFromSource(__dirname),
   fetch: (url, init) => net.fetch(url, init), // Chromium's stack: the system's proxy and certificates
@@ -209,6 +214,12 @@ const updateNotifier = new UpdateNotifier({
   install: () => installedVersion(process.execPath),
 })
 updateChecker.onResult(state => { void updateNotifier.publish(state) })
+/** Another channel or address: check it at once. A check already in flight may be of the old one, so it is followed by another. */
+function recheckUpdates(): void {
+  void updateChecker.checkNow().then(state => {
+    if (state && (state.channel !== updateChannel() || state.url !== updateChannelUrl(valueAt(settingsStore.value, UPDATE_URL_KEY), updateChannel()))) void updateChecker.checkNow()
+  })
+}
 ipcMain.handle('update:get', () => updateNotifier.view())
 ipcMain.handle('update:check', async () => updateNotifier.view(await updateChecker.checkNow()))
 ipcMain.handle('update:claim', (_e, key: unknown) => typeof key === 'string' && key.length <= 200 && updateNotifier.claim(key))
@@ -775,6 +786,7 @@ function saveSetting(key: string, value: unknown): boolean {
 function onSettingsChanged(keys: string[], source: 'self' | 'disk'): void {
   win?.webContents.send('tether:settings-changed', keys)
   syncRunner.settingsChanged(keys)
+  if (keys.includes(UPDATE_CHANNEL_KEY) || keys.includes(UPDATE_URL_KEY)) recheckUpdates()
   if (source === 'disk') replaySettings(keys)
 }
 

@@ -97,7 +97,7 @@ export const CORE_SETTINGS: ConfigurationNode = {
     },
     [UPDATE_CHANNEL_KEY]: {
       type: 'string', default: UPDATE_CHANNEL_DEFAULT, title: 'Canal de atualizações',
-      description: 'De qual canal vem o aviso de versão nova.', section: 'Atualizações', order: 45,
+      description: 'De qual canal vem o aviso de versão nova: stable (o padrão) ou beta.', section: 'Atualizações', order: 45,
     },
     [UPDATE_URL_KEY]: {
       type: 'string', default: UPDATE_URL_DEFAULT, title: 'Endereço do canal',

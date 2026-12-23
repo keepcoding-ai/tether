@@ -77,6 +77,8 @@ export function updateView(state: UpdateState | undefined, current: string, loca
   if (state.disabled) view.disabled = state.disabled
   if (state.current !== current) return view
   view.kind = state.result.kind
+  // It may have failed here after the check that found it.
+  if (state.result.version && hasNewer(view.kind) && local?.installed.bad.includes(state.result.version)) view.kind = 'none'
   if (hasNewer(view.kind) && state.result.version) view.version = state.result.version
   if (hasNewer(view.kind)) view.notes = state.result.notes ?? []
   const e = state.lastError
