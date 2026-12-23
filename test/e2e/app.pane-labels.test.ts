@@ -1,7 +1,8 @@
 // E2E of the pane labels on the desktop (app/renderer/label-menu.ts), hidden window, private home/pipe, real tetherd,
 // PowerShell slots: tab menu → "Etiquetas" → "Nova etiqueta…" creates and marks; in the submenu a second label is checked
 // with the menu still open; both land in the slot's meta and the catalog in layout.json; an empty pane keeps its ids in its
-// params; "Gerenciar etiquetas…" says how many panes wear the label before deleting it.
+// params; "Buscar guia…" shows the chips and filters by them; "Sessões em andamento" shows them and checks them;
+// "Gerenciar etiquetas…" says how many panes wear the label before deleting it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -181,6 +182,42 @@ test('pane labels: create, check a second one, persist on the slot, delete confi
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
 
+    // ---- "Buscar guia…": two chips and "+N", a typed label name, a chip click filters, Backspace removes it ----
+    await newLabel(page, a, 'cliente', 'teal', 'briefcase')
+    await waitFor(() => slotLabels(a).length === 3, 'the third label is on the slot')
+    const hit = '#session-search .ss-item'
+    const filterChip = page.locator('#session-search .ss-filter .lbl-chip')
+    await page.click('#session-search .ss-open')
+    await page.fill('#session-search input', 'urgente')
+    assert.equal(await page.locator(hit).count(), 2, 'the label name finds both wearers')
+    assert.equal(await page.locator(hit, { has: page.locator('.lbl-more', { hasText: '+1' }) }).count(), 1)
+    assert.equal((await page.locator('#session-search .ss-list').boundingBox())!.width, 440)
+    await shot(page, 'search')
+    await page.locator(`${hit} .lbl-chip`, { hasText: 'revisão' }).first().click()
+    assert.equal(await filterChip.innerText(), 'revisão')
+    assert.equal(await page.inputValue('#session-search input'), '')
+    assert.equal(await page.locator(hit).count(), 2, 'the slot pane and the empty pane wear it')
+    await shot(page, 'search-filter')
+    await page.press('#session-search input', 'Backspace')
+    assert.equal(await filterChip.count(), 0)
+    await page.press('#session-search input', 'Escape')
+
+    // ---- "Sessões em andamento": chips on the rows, the "Etiquetas" line unchecks through "+" ----
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('sessions.manage')), 'ran')
+    await page.click(`.pd-row[data-slot="${a}"]`)
+    assert.equal(await page.locator(`.pd-row[data-slot="${a}"] .lbl-chip`).count(), 3)
+    assert.equal(await page.locator(`.pd-row[data-slot="${b}"] .lbl-chip`).count(), 1)
+    assert.equal(await page.locator('.pd-labels > .lbl-chips .lbl-chip').count(), 3)
+    await page.click('.pd-label-add')
+    await shot(page, 'sessions')
+    await page.click('.pd-labels .lbl-opt[aria-label="cliente"]')
+    await waitFor(() => slotLabels(a).length === 2, 'unchecked in the detail')
+    assert.equal(await page.locator(`.pd-row[data-slot="${a}"] .lbl-chip`).count(), 2)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.lbl-picker').count(), 0, 'Esc closes the checklist first')
+    await page.keyboard.press('Escape')
+    await page.locator('dialog.pause-dlg').waitFor({ state: 'detached' })
+
     // ---- manage: the delete confirmation counts the wearers ----
     const urgent = idOf('urgente')
     await openLabels(page, a)
@@ -192,7 +229,7 @@ test('pane labels: create, check a second one, persist on the slot, delete confi
     assert.equal(await page.locator('dialog.lbl-pop .lbl-msg').innerText(), 'Excluir "urgente"? Está em 2 guias, que ficam sem ela.')
     await shot(page, 'delete')
     await page.click('dialog.lbl-pop [data-a="confirm"]')
-    await waitFor(() => catalog().map(l => l.name).join() === 'revisão', 'urgente left the catalog')
+    await waitFor(() => catalog().map(l => l.name).join() === 'revisão,cliente', 'urgente left the catalog')
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(e))
     for (const d of daemons) await killOwned(d, { tree: true }).catch(e => console.error(e))

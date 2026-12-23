@@ -58,6 +58,67 @@ export function labelChip(label: LabelDraft): HTMLElement {
   return el
 }
 
+/** The labels a pane wears. `savedIds`: those of a pane that is not live, read from the saved layout. */
+export function wornLabels(paneId: string, savedIds: readonly string[] = []): Label[] {
+  const ids = host?.idsOf(paneId) ?? []
+  return shownLabels(catalog(), ids.length ? ids : savedIds)
+}
+
+/** A pane's chips as one wrapping line; undefined when it wears none. */
+export function labelChips(paneId: string): HTMLElement | undefined {
+  const worn = wornOn(paneId)
+  if (!worn.length) return undefined
+  const line = document.createElement('span')
+  line.className = 'lbl-chips'
+  line.append(...worn.map(labelChip))
+  return line
+}
+
+/** Puts the label on the pane or takes it off; nothing past the limit of labels a pane wears. */
+function togglePaneLabel(paneId: string, labelId: string): void {
+  const ids = host?.idsOf(paneId) ?? []
+  // Ids of deleted labels are dropped here, so they never count against the limit.
+  const kept = shownLabels(catalog(), ids).map(x => x.id)
+  const next = ids.includes(labelId) ? removePaneLabel(kept, labelId) : addPaneLabel(kept, labelId)
+  if (next.length <= PANE_LABELS_MAX) host?.setIds(paneId, next)
+}
+
+function checkBox(label: Label): HTMLElement {
+  const lead = document.createElement('span')
+  lead.className = 'lbl-check'
+  const box = document.createElement('span')
+  box.className = 'lbl-box'
+  box.append(icon('check'))
+  lead.append(box, labelChip(label))
+  return lead
+}
+
+/** The checklist of a pane's labels for a place with no menu (a modal dialog), ending in "Nova etiqueta…". */
+export function labelPicker(paneId: string, changed: () => void): HTMLElement {
+  const list = document.createElement('div')
+  list.className = 'lbl-picker'
+  list.setAttribute('role', 'group')
+  list.setAttribute('aria-label', 'Marcar etiquetas')
+  const option = (key: string): HTMLButtonElement => {
+    const b = document.createElement('button')
+    b.type = 'button'; b.className = 'lbl-opt'; b.dataset.k = key
+    list.append(b)
+    return b
+  }
+  for (const l of catalog()) {
+    const b = option(l.id)
+    b.setAttribute('role', 'checkbox')
+    b.setAttribute('aria-label', l.name)
+    b.setAttribute('aria-checked', String(!!host?.idsOf(paneId).includes(l.id)))
+    b.append(checkBox(l))
+    b.addEventListener('click', () => { togglePaneLabel(paneId, l.id); changed() })
+  }
+  const fresh = option('new')
+  fresh.append(icon('plus'), 'Nova etiqueta…')
+  fresh.addEventListener('click', () => { const r = fresh.getBoundingClientRect(); openLabelEditor(paneId, 'new', { x: r.left, y: r.bottom + 4 }) })
+  return list
+}
+
 // ---------- the tab menu's row ----------
 
 function paintDots(box: HTMLElement, paneId: string): void {
@@ -76,22 +137,9 @@ export function labelsMenuRow(paneId: string, base: { id: string; icon: IconName
   dots.className = 'lbl-dots'
   paintDots(dots, paneId)
   const rows = catalog().map((l): LabelMenuRow => {
-    const lead = document.createElement('span')
-    lead.className = 'lbl-check'
-    const box = document.createElement('span')
-    box.className = 'lbl-box'
-    box.append(icon('check'))
-    lead.append(box, labelChip(l))
+    const lead = checkBox(l)
     const on = (): boolean => !!host?.idsOf(paneId).includes(l.id)
-    const flip = (): void => {
-      const ids = host?.idsOf(paneId) ?? []
-      // Ids of deleted labels are dropped here, so they never count against the limit.
-      const kept = shownLabels(catalog(), ids).map(x => x.id)
-      const next = ids.includes(l.id) ? removePaneLabel(kept, l.id) : addPaneLabel(kept, l.id)
-      if (next.length > PANE_LABELS_MAX) return
-      host?.setIds(paneId, next)
-      paintDots(dots, paneId)
-    }
+    const flip = (): void => { togglePaneLabel(paneId, l.id); paintDots(dots, paneId) }
     return { id: `labels.set:${l.id}`, dynamic: true, icon: '' as IconName, label: l.name, lead, checkable: { on, flip }, run: flip }
   })
   return {

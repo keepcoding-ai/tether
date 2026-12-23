@@ -1,7 +1,7 @@
 // The toolbar's tab search (app/renderer/session-search-rules.ts), pure: matching, ranking, selection.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { activationOf, endedLabel, moveSelection, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
+import { activationOf, endedLabel, moveSelection, rowChips, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
 
 const S: SearchTab[] = [
   { id: 'a1b2c3', title: 'budget-management' },
@@ -117,5 +117,32 @@ describe('ended sessions (listed only)', () => {
     assert.equal(endedLabel({ title: 'T', cwd: '/a/pasta' }, 'L'), 'T')
     assert.equal(endedLabel({ cwd: '/a/pasta' }, 'L'), 'L')
     assert.equal(endedLabel({ cwd: '/a/pasta' }, undefined), 'pasta')
+  })
+})
+
+describe('labels in the search', () => {
+  const L = (id: string, name: string) => ({ id, name, color: 'red' as const, icon: 'tag' })
+  const rev = L('r', 'revisão'), urg = L('u', 'urgente'), cli = L('c', 'cliente')
+  const tabs: SearchTab[] = [
+    { id: 'p1', title: 'atrium', labels: [urg] },
+    { id: 'p2', title: 'notas', labels: [rev, urg, cli] },
+    { id: 'p3', title: 'revista', extra: 'x' },
+    { id: 'p4', title: 'outra', extra: 'revisao.md' },
+  ]
+
+  test('a label name finds the tab, below the titles and above the extra text, without accents', () => {
+    assert.deepEqual(searchTabs('revis', tabs).map(h => h.id), ['p3', 'p2', 'p4'])
+  })
+  test('a filter lists only who wears the label, even with no text, and the text narrows it', () => {
+    assert.deepEqual(searchTabs('', tabs, SEARCH_LIMIT, 'u').map(h => h.id), ['p1', 'p2'])
+    assert.deepEqual(searchTabs('not', tabs, SEARCH_LIMIT, 'u').map(h => h.id), ['p2'])
+    assert.deepEqual(searchTabs('client', tabs, SEARCH_LIMIT, 'u').map(h => h.id), ['p2'])
+  })
+  test('two chips and "+N"; the filtering or typed label comes first', () => {
+    const all = [rev, urg, cli]
+    assert.deepEqual(rowChips(all, ''), { shown: [rev, urg], more: 1, rest: 'cliente' })
+    assert.deepEqual(rowChips(all, 'cli').shown, [cli, rev])
+    assert.deepEqual(rowChips(all, 'cli', 'u').shown, [urg, cli])
+    assert.deepEqual(rowChips([urg], ''), { shown: [urg], more: 0, rest: '' })
   })
 })

@@ -188,7 +188,7 @@ import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMen
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { labelIdsOf, PANE_LABELS_MAX, readLabels, relabel, type Relabel, shownLabels } from '../shared/label-rules.ts'
 import { EMBLEM_ICONS } from './emblem-icons.ts'
-import { bindLabels, labelsMenuRow } from './label-menu.ts'
+import { bindLabels, labelsMenuRow, wornLabels } from './label-menu.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
@@ -2184,9 +2184,10 @@ function findPanel(slotId: string): IDockviewPanel | undefined {
  */
 function searchableTabs(): SearchTab[] {
   const savedPanes = savedFrameTabs()
-  const saved = savedPanes.map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file }))
+  const saved = savedPanes.map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file, savedLabels: p.labels }))
   const live = liveSearchableTabs()
-  return [...live, ...saved, ...endedSearchableTabs(new Set([...live, ...saved].map(t => t.id)))]
+  const ended = endedSearchableTabs(new Set([...live, ...saved].map(t => t.id)))
+  return [...live, ...saved, ...ended].map((t: SearchTab & { savedLabels?: string[] | undefined }) => ({ ...t, labels: wornLabels(t.id, t.savedLabels) }))
 }
 
 /** Ended sessions with no open pane (not in a desk, the drawer, a pad or a saved frame): listed by the search, never opened. */
