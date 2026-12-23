@@ -35,6 +35,13 @@ export function paneAskerFrom(env: NodeJS.ProcessEnv): PaneAsker | undefined {
   return { slotId, ...(key ? { key } : {}) }
 }
 
+const IDENTITY = new Set([ENV_SLOT, ENV_SLOT_KEY, ENV_AGENT_PROCESS])
+
+/** `env` with no pane or agent process in it, whatever the case of the names: what the app gives a CLI it runs, for the app is the person. */
+export function withoutAsker(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !IDENTITY.has(k.toUpperCase())))
+}
+
 /** The hello's `asker`, when it has the shape. */
 export function parseAsker(raw: unknown): Asker | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
