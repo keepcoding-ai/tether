@@ -298,8 +298,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['issue', 'question'],
     async run(ctx, by, a) {
       const o = await ops.ask(ctx, by, a)
-      const step = a.holds === undefined ? undefined : o.items.find((i) => i.id === a.holds)
-      const hold = step && 'hold' in step ? step.hold : undefined
+      const hold = a.holds === undefined ? undefined : o.items.flatMap((i) => (i.id === a.holds && 'hold' in i && i.hold ? [i.hold] : []))[0]
       // A step that was already blocked keeps the deadline it had: only a new impediment gets the suggested one.
       return hold ? answer(o, { hold }, reviewLine(hold, a.review === undefined && o.entries.some((e) => e.item === a.holds && e.act === 'state'))) : answer(o)
     },
