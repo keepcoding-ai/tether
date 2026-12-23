@@ -2,7 +2,7 @@
 // acts on that pane only. The person's terminal, a shell pane and a pane of another home are as before. No tetherd runs here.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import { onlyOwnSlot } from '../../src/cli/own-slot.ts'
@@ -55,6 +55,36 @@ describe('the CLI without tetherd, inside a pane', () => {
       const r = tether(MY_SHELL, ...args)
       assert.equal(r.status, 1, `${args.join(' ')}: ${r.out}${r.err}`)
       assert.match(r.err, /recusado/, args.join(' '))
+    }
+  })
+
+  const slots = (): SlotMeta[] => readdirSync(join(home, 'slots')).filter((f) => /^[0-9a-f]{8}\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(home, 'slots', f), 'utf8')) as SlotMeta)
+  /** `tether new shell -- node tether <args>`, run here: what it printed and the slot it wrote. */
+  function newShell(own: Record<string, string>, ...args: string[]): { err: string; made: SlotMeta | undefined } {
+    const known = new Set(slots().map((s) => s.slotId))
+    const r = tetherIn(own, 'new', 'shell', '--', process.execPath, BIN, ...args)
+    return { err: r.out + r.err, made: slots().find((s) => !known.has(s.slotId)) }
+  }
+
+  test("new shell with tetherd down: an agent's, or one of its shell, is that agent's and does not reach another slot; the person's does", () => {
+    const [USED, BOTH] = ['ab000006', 'ab000007']
+    createSlot(home, { ...metaOf(USED, 'shell'), usedByAgents: [ME] })
+    createSlot(home, { ...metaOf(BOTH, 'shell'), usedByAgents: [ME, OTHER] })
+    const before = readFileSync(slotMetaPath(home, OTHER), 'utf8')
+    for (const [slot, by] of [[ME, ME], [USED, ME], [BOTH, undefined]] as const) {
+      const { err, made } = newShell({ TETHER_SLOT_ID: slot }, 'rename', OTHER, 'x')
+      assert.match(err, /recusado/, slot)
+      assert.deepEqual([made?.creator?.kind, made?.creator?.ext, made?.creator?.slotId], ['agent', 'cli', by])
+    }
+    assert.equal(readFileSync(slotMetaPath(home, OTHER), 'utf8'), before)
+    const process_ = newShell({ TETHER_AGENT_PROCESS: home }, 'rename', OTHER, 'x')
+    assert.match(process_.err, /processo de fundo que um agente/)
+    assert.equal(process_.made, undefined, 'nothing created')
+    for (const own of [{}, { TETHER_SLOT_ID: SHELL }] as Record<string, string>[]) {
+      const { made } = newShell(own, 'rename', OTHER, 'dela')
+      assert.equal(made?.creator, undefined)
+      assert.match(readFileSync(slotMetaPath(home, OTHER), 'utf8'), /"dela"/)
+      writeSlotMeta(home, metaOf(OTHER, 'claude'))
     }
   })
 

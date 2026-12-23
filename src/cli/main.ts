@@ -30,7 +30,7 @@ import { shownProfiles } from '../core/motor-shown.ts'
 import { cmdPause } from './pause.ts'
 import { cmdRonda } from './ronda.ts'
 import { cmdProc } from './proc.ts'
-import { onlyOwnSlot } from './own-slot.ts'
+import { actsAsPerson, creatorHere, onlyOwnSlot } from './own-slot.ts'
 import { cmdSync } from './sync.ts'
 import { cmdRemote } from './remote.ts'
 import { askerOf, cmdVerb, helpWithVerbs } from './verb.ts'
@@ -463,7 +463,8 @@ async function cmdNew(args: string[]): Promise<number> {
     }
     if (desk !== undefined) throw new Error('tetherd parado: --desk precisa do tetherd para pedir a guia na mesa')
     if (!here) err('tetherd parado: rodando neste terminal\n')
-    const meta: SlotMeta = { v: 1, slotId: newSlotId(ctx.home), agent: kind, cwd, args: p.rest, createdAt: new Date().toISOString() }
+    const creator = creatorHere(ctx.home, process.env)
+    const meta: SlotMeta = { v: 1, slotId: newSlotId(ctx.home), agent: kind, cwd, args: p.rest, createdAt: new Date().toISOString(), ...(creator ? { creator } : {}) }
     if (name) meta.name = name
     if (profile) meta.profileId = profile.id // planFor takes the snapshot
     createSlot(ctx.home, meta)
@@ -528,6 +529,7 @@ async function openHere(ctx: Context, slot: SlotState, slots: SlotState[], choic
     if (!existsSync(meta.cwd)) throw fail('cwd-missing', `a pasta não existe: ${meta.cwd}`)
     err(choice === 'new' ? 'iniciando nova sessão\n' : 'sem sessão registrada: iniciando nova\n')
   }
+  if (meta.usedByAgents && actsAsPerson(ctx.home, process.env, acts)) { delete meta.usedByAgents; writeSlotMeta(ctx.home, meta) } // a run of hers
   const plan = await planFor(ctx.home, meta, binding, [])
   err(`slot ${slot.slotId}: ${meta.agent} neste terminal (${plan.command}${binding ? `, retomando ${shortId(binding.sessionId)}` : ''})\n`)
   const r = await runHere(ctx.home, slot.slotId, plan)
