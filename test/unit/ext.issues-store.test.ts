@@ -160,6 +160,83 @@ describe('an act', () => {
   })
 })
 
+describe('when the issue started', () => {
+  const stored = async (home: string, id: string): Promise<string | undefined> => /^started: "?([^"\r\n]+)"?/m.exec((await fsIo.tryReadText(pathIn(home, id, 'ISSUE.md')))!)?.[1]
+  const step = (s: IssuesStore, id: string, state: 'planned' | 'doing' | 'done') => s.actOnItems(id, ANA, (doc, stamp) => applyItem(doc, { ids: ['p1'], state }, stamp))
+
+  test('the act that starts it writes the mark with the items, once; a plan born under way starts at birth', async () => {
+    const home = await newHome()
+    const { s, calls, events } = open(home)
+    const { issue: { id }, summary } = await create(s, 'um', { plan: 'a\nb' })
+    assert.deepEqual([summary.started, await stored(home, id)], [false, undefined])
+    calls.length = 0
+    const doing = await step(s, id, 'doing')
+    assert.deepEqual([doing.issue.started, doing.summary.started, await stored(home, id)], [doing.doc.updated, true, doing.doc.updated])
+    assert.deepEqual(calls.filter((c) => c.startsWith('write')), ['writeTextAtomic items.json', 'writeTextAtomic ISSUE.md'])
+    assert.equal(events.at(-1)!.summary!.started, true)
+    calls.length = 0
+    const back = await step(s, id, 'planned')
+    assert.deepEqual([back.issue.started, back.summary.started], [doing.doc.updated, true], 'it does not go back by itself')
+    assert.deepEqual(calls.filter((c) => c.startsWith('write')), ['writeTextAtomic items.json'])
+    const born = await create(s, 'dois', { plan: 'x a' })
+    assert.deepEqual([born.summary.started, await stored(home, born.issue.id)], [true, born.issue.created])
+    await s.dispose()
+    const again = open(home)
+    assert.equal((await again.s.get(id)).issue.started, doing.doc.updated)
+    await again.s.dispose()
+  })
+
+  test('an old record is inferred, and stored by the act that would take the evidence away', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'um', { plan: 'x a' })
+    await a.s.flush()
+    await a.s.dispose()
+    const path = pathIn(home, id, 'ISSUE.md')
+    await fsIo.writeTextAtomic(path, (await fsIo.tryReadText(path))!.replace(/^started:.*\r?\n/m, ''))
+    const b = open(home)
+    const old = await b.s.get(id)
+    assert.deepEqual([old.issue.started, old.summary.started], [undefined, true])
+    const back = await step(b.s, id, 'planned')
+    assert.deepEqual([back.issue.started, back.summary.started, await stored(home, id)], [old.doc.plan[0]!.updated, true, old.doc.plan[0]!.updated])
+    await b.s.dispose()
+  })
+
+  test('taken back, false is kept on disk and in the summary; closing, pausing and reopening leave it; the next work starts it again', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const { issue: { id } } = await create(a.s, 'um', { plan: 'x a' })
+    const acted = await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => ({ issue: { ...issue, started: false, updated: stamp.at }, entries: [{ at: stamp.at, by: stamp.by, byName: stamp.byName, act: 'set', text: 'voltou a issue a planejar' }] }))
+    assert.deepEqual([acted.summary.started, await stored(home, id)], [false, 'false'])
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => pauseIssue(issue, 'suspended', {}, stamp))
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+    await a.s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
+    await a.s.dispose()
+    const b = open(home)
+    const read = await b.s.get(id)
+    assert.deepEqual([read.issue.started, read.summary.started], [false, false])
+    await step(b.s, id, 'planned')
+    const again = await step(b.s, id, 'doing')
+    assert.deepEqual([again.issue.started, again.summary.started], [again.doc.updated, true])
+    await b.s.dispose()
+  })
+
+  test('an index of shape 5 reads its issues again once and carries whether each started', async () => {
+    const home = await newHome()
+    const a = open(home)
+    await create(a.s, 'um', { plan: 'x a' })
+    await a.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const file = JSON.parse((await fsIo.tryReadText(index))!) as { issues: Array<Record<string, unknown>> }
+    for (const e of file.issues) { delete e.started; e.shape = 5 }
+    await fsIo.writeTextAtomic(index, JSON.stringify(file))
+    const b = open(home)
+    assert.deepEqual((await sorted(b.s)).map((x) => x.started), [true])
+    assert.equal(count(b.calls, 'tryReadText items.json'), 1)
+    await b.s.dispose()
+  })
+})
+
 describe('after a restart', () => {
   test('the folder gives the same state, without reading an issue that did not change', async () => {
     const home = await newHome()
@@ -229,7 +306,7 @@ describe('after a restart', () => {
     assert.equal(back.summary.stage, 'doing', 'resumed')
     await a.s.dispose()
   })
-  test('an index of shape 4 reads open and closed issues again once, for the milestones, and stores them as shape 5', async () => {
+  test('an index of shape 4 reads open and closed issues again once, for the milestones, and stores them as shape 6', async () => {
     const home = await newHome()
     const a = open(home)
     const one = await create(a.s, 'um', { plan: 'M\n  x a\n  b' })
@@ -251,7 +328,7 @@ describe('after a restart', () => {
     assert.equal(count(b.calls, 'tryReadText items.json'), 2, 'both are read again')
     await b.s.flush()
     await b.s.dispose()
-    for (const path of files) assert.deepEqual((await entries(path)).map((e) => e.shape), [5])
+    for (const path of files) assert.deepEqual((await entries(path)).map((e) => e.shape), [6])
     const c = open(home)
     assert.deepEqual(await found(c.s), expected)
     assert.deepEqual(await found(c.s), expected)
@@ -271,7 +348,7 @@ describe('after a restart', () => {
     const index = join(home, 'issues', 'index.json')
     const closedFile = join(home, 'issues', 'closed.json')
     const old = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<Record<string, unknown>> }
-    assert.ok(old.issues.every((e) => e.shape === 5), 'written as shape 5')
+    assert.ok(old.issues.every((e) => e.shape === 6), 'written as shape 6')
     for (const e of old.issues) { e.shape = 2; e.stage = 'presenting' } // the old rule said so
     await fsIo.writeTextAtomic(index, JSON.stringify(old))
     const closed = JSON.parse((await fsIo.tryReadText(closedFile))!) as { issues: Array<Record<string, unknown>> }
@@ -284,7 +361,7 @@ describe('after a restart', () => {
     await b.s.flush()
     await b.s.dispose()
     const rewritten = JSON.parse((await fsIo.tryReadText(index))!) as { nextNumber: number; issues: Array<{ shape?: number; stage: string }> }
-    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[5, 'doing']]])
+    assert.deepEqual([rewritten.nextNumber, rewritten.issues.map((e) => [e.shape, e.stage])], [old.nextNumber, [[6, 'doing']]])
     const c = open(home)
     await sorted(c.s)
     assert.equal(count(c.calls, 'tryReadText items.json'), 0, 'the second boot reads no folder')

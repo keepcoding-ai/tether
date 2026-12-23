@@ -39,7 +39,7 @@ import { applyOutline } from '../outline-rules.ts'
 import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, touched, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, markStarted, newIssueId, openIssue,summaryOf, touched, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
@@ -173,8 +173,8 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').t
 const haystackOf = (s: Summary): string => fold([`${issueNo(s.number)} ${s.number} issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
-/** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). Only shape 5 counts, for closed issues too: they also show their `milestones`. */
-const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === 5 ?{ mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
+/** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). Only shape 6 counts, for closed issues too: they also carry `started`. */
+const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === 6 ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
 const pauseAsked = (q: ListQuery): boolean => q.pause !== undefined || q.batch !== undefined || q.canReturn !== undefined
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -278,7 +278,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   // ---- the index -----------------------------------------------------------------------------
 
   const entryOf = (summary: Summary, marks: Marks): Entry => ({ summary, marks, haystack: haystackOf(summary) })
-  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 5 })
+  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 6 })
 
   /** The entries of closed.json as they are on disk; a file that does not validate is logged and counts as empty. */
   async function readClosedFile(): Promise<ClosedFile['issues']> {
@@ -451,9 +451,19 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     }
     const text = await step.write()
     // From here on the act is done: what fails below is logged, never answered as a refusal of it.
-    const { issue, description, doc, changed, removed, entries } = step
+    const { description, doc, changed, removed, entries } = step
+    let { issue } = step
+    const wrote: Partial<Record<File, string>> = { [step.file]: text }
+    // An act on the items may start the issue: the mark goes to ISSUE.md after items.json, so a failure in between leaves it to be inferred.
+    const marked = doc === cur.doc ? issue : markStarted(issue, cur.doc, doc, doc.updated)
+    if (marked !== issue) {
+      try {
+        wrote.issue = await writeIssue(marked, description)
+        issue = marked
+      } catch (e) { log(`issues: ${issuePath(id)} não guardou quando a issue começou: ${reasonOf(e)}`) }
+    }
     const summary = summaryOf(issue, doc, derivePlan(doc.plan))
-    remember(summary, await marksWritten(id, cur.marks, { [step.file]: text }))
+    remember(summary, await marksWritten(id, cur.marks, wrote))
     indexChanged()
     await appendActivity(id, entries).catch((e: unknown) => log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não em ${activityPath(id)}: ${reasonOf(e)}`))
     emit({
@@ -662,7 +672,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       await ready
       const id = await freeId()
       const stamp = stampOf(who)
-      const { issue, entries: opened } = openIssue({ ...input, id, number: nextNumber }, stamp)
+      const { issue: born, entries: opened } = openIssue({ ...input, id, number: nextNumber }, stamp)
       const empty = emptyItems(stamp)
       const planned = input.plan === undefined ? undefined : applyOutline(empty, { outline: input.plan }, stamp)
       const full = input.deliverables?.length ? addDeliverables(planned?.doc ?? empty, input.deliverables, stamp) : undefined
@@ -671,6 +681,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const doc: ItemsDoc = { ...(flowed ?? full ?? planned)?.doc ?? empty, rev: 1 }
       const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? [], ...flowed?.entries ?? []]
       const description = input.description ?? ''
+      // A plan may be born already under way.
+      const issue = markStarted(born, empty, doc, stamp.at)
       nextNumber++
       const itemsText = await writeItems(id, doc)
       await appendActivity(id, entries)

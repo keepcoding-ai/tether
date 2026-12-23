@@ -6,7 +6,7 @@ import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDelive
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan, milestoneCounts } from '../../extensions/issues/plan-walk.ts'
 import {
-  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, markStarted, newIssueId, startedOf,noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
 
@@ -391,6 +391,58 @@ describe('notices', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'x'.repeat(3000) }, GUGA, 'user')
     assert.ok(noticesOf(issue(), r.entries)[0]!.line.length < 800)
     assert.ok(r.entries[0]!.text.length > 3000)
+  })
+})
+
+describe('the start of an issue', () => {
+  const view = (doc: ItemsDoc) => derivePlan(doc.plan)
+  const started = (doc: ItemsDoc, i: Issue = issue()): string | false => startedOf(i, doc, view(doc))
+  const after = (before: ItemsDoc, next: ItemsDoc, i: Issue = issue()) => markStarted(i, before, next, BIA.at).started
+
+  test('a leaf born or made doing, done or blocked starts it; planned and parked do not', () => {
+    for (const mark of ['>', 'x', '!']) assert.equal(after(emptyItems(ANA), planned(`${mark} a`)), BIA.at, mark)
+    assert.equal(after(emptyItems(ANA), planned('a\n- b')), undefined)
+    const doc = planned('a')
+    for (const state of ['doing', 'done', 'blocked'] as const) assert.equal(after(doc, applyItem(doc, { ids: ['p1'], state }, BIA).doc), BIA.at, state)
+    assert.equal(after(doc, applyItem(doc, { ids: ['p1'], state: 'parked' }, BIA).doc), undefined)
+    assert.equal(summaryOf(issue(), doc, view(doc)).started, false)
+  })
+
+  test('a deliverable delivered, returned or approved starts it; a new one still to deliver does not', () => {
+    const none = emptyItems(ANA)
+    const planned1 = applyItem(none, { add: { section: 'deliverables', text: 'PDF' } }, ANA).doc
+    assert.equal(after(none, planned1), undefined)
+    const sent = deliver(planned1, { item: 'd1' }, ANA).doc
+    assert.equal(after(planned1, sent), BIA.at)
+    for (const next of [approve(sent, { items: ['d1'] }, GUGA, 'user').doc, returnDeliverable(sent, { item: 'd1', note: 'n' }, GUGA, 'user').doc]) assert.equal(after(sent, next, issue({ started: false })), BIA.at)
+  })
+
+  test('once set no later act moves it; taken back, only new work starts it again', () => {
+    const doc = planned('x a\nb')
+    const next = applyItem(doc, { ids: ['p2'], state: 'doing' }, BIA).doc
+    assert.equal(after(doc, next, issue({ started: ANA.at })), ANA.at)
+    assert.equal(after(doc, next, issue({ started: false })), BIA.at)
+    assert.equal(after(doc, applyItem(doc, { ids: ['p2'], text: 'outro' }, BIA).doc, issue({ started: false })), false)
+    assert.equal(started(doc, issue({ started: false })), false)
+    const parked = applyItem(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { ids: ['d1'], state: 'parked' }, ANA).doc
+    assert.equal(after(parked, applyItem(parked, { ids: ['d1'], state: 'planned' }, BIA).doc, issue({ started: false })), false, 'bringing a parked one back is no work')
+  })
+
+  test('an old record answers from its items, with the earliest instant they carry, and keeps it when the act removes them', () => {
+    const early = planned('x a')
+    const sent = deliver(early, { text: 'PDF', how: 'x' }, BIA).doc
+    assert.equal(started(sent), ANA.at)
+    assert.equal(started(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, BIA).doc), BIA.at)
+    assert.equal(started(planned('a')), false)
+    assert.equal(after(early, applyItem(early, { ids: ['p1'], state: 'planned' }, BIA).doc), ANA.at)
+    assert.equal(started(early, issue({ started: BIA.at })), BIA.at)
+  })
+
+  test('it stays through closing, reopening, pausing and resuming', () => {
+    const i = issue({ started: ANA.at })
+    const paused = pauseIssue(i, 'suspended', {}, GUGA).issue
+    const closed = closeIssue(paused, undefined, GUGA).issue
+    assert.deepEqual([paused, resumeIssue(paused, undefined, GUGA).issue, closed, reopenIssue(closed, undefined, GUGA).issue].map((x) => x.started), [ANA.at, ANA.at, ANA.at, ANA.at])
   })
 })
 

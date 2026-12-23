@@ -133,6 +133,8 @@ export const Issue = z.object({
   closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
   /** What the closing said (the first line of its note, short): the outcome the list shows on a closed row. Gone when the issue reopens. */
   closedNote: Text.optional(),
+  /** When the issue started, or `false` when somebody took it back to planning. Absent in old files: their items tell (`startedOf`). */
+  started: z.union([At, z.literal(false)]).optional(),
   pause: Pause.optional(),
   visionChange: VisionChange.optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
@@ -146,7 +148,7 @@ export type FrontMatter = Record<string, string | string[]>
 const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated', updatedBy: 'updated_by', updatedByName: 'updated_by_name',
-  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note',
+  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note', started: 'started',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
 
@@ -207,7 +209,7 @@ export function readIssue(meta: FrontMatter, file: string): Issue {
   for (const prop of PROPS) {
     const value = meta[KEY[prop]]
     if (value === undefined || value === '') continue
-    raw[prop] = prop === 'number' && /^\d+$/.test(String(value)) ? Number(value) : prop === 'tags' && typeof value === 'string' ? [value] : value
+    raw[prop] = prop === 'number' && /^\d+$/.test(String(value)) ? Number(value) : prop === 'tags' && typeof value === 'string' ? [value] : prop === 'started' && value === 'false' ? false : value
   }
   raw.tags ??= []
   raw.toName ??= raw.to
@@ -221,7 +223,7 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
   const meta: FrontMatter = {}
   for (const prop of PROPS) {
     const value = issue[prop]
-    if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' ? String(value) : value
+    if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' || typeof value === 'boolean' ? String(value) : value
   }
   return { ...meta, ...issue.pause ? pauseFrontMatter(issue.pause) : {}, ...issue.visionChange ? Object.fromEntries(VISION_FIELDS.map((f) => [VISION_KEY[f], issue.visionChange![f]])) : {}, ...issue.extra }
 }
@@ -260,6 +262,8 @@ export const Summary = z.object({
   outcome: z.string().optional(),
   /** The ids of the shared workflows the issue's rules were copied from (`wf.from`); absent when it follows none. */
   wfFrom: z.array(Text).optional(),
+  /** The issue has started and was not taken back to planning. Absent only in entries of an older shape. */
+  started: z.boolean().optional(),
 })
 
 /**
@@ -272,7 +276,7 @@ export const IndexEntry = Summary.extend({
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
   /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
-  shape: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
+  shape: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */

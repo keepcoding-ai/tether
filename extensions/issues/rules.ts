@@ -5,7 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import { milestoneCounts, type PlanView } from './plan-walk.ts'
+import { derivePlan, milestoneCounts, type PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
 import { PAUSE_NAME, issueNo } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
@@ -357,6 +357,40 @@ export function stageOf(issue: Pick<Issue, 'closedAt' | 'pause'>, doc: ItemsDoc,
   return 'planning'
 }
 
+// ---- the start -------------------------------------------------------------------------------
+
+/** The states of a plan leaf, and of a deliverable, that only work leads to. */
+const STARTED_STEP: ReadonlySet<PlanState> = new Set(['doing', 'done', 'blocked'])
+const STARTED_DELIVERY: ReadonlySet<DeliverableState> = new Set(['delivered', 'returned', 'approved'])
+
+/** When the issue started, or `false` while it has not (or was taken back to planning). The record says so; an old record has nothing and its items tell. */
+export function startedOf(issue: Pick<Issue, 'started'>, doc: ItemsDoc, view: PlanView): string | false {
+  if (issue.started !== undefined) return issue.started
+  const times = [
+    ...view.nodes.filter((n) => n.kids === 0 && STARTED_STEP.has(n.item.state)).map((n) => n.item.updated),
+    ...doc.deliverables.filter((d) => d.deliveredAt !== undefined || STARTED_DELIVERY.has(d.state)).map((d) => d.deliveredAt ?? d.decidedAt ?? d.updated),
+  ]
+  return times.reduce<string | false>((min, t) => (min === false || t < min ? t : min), false)
+}
+
+/** A leaf became (or was born) doing, done or blocked, or a deliverable was delivered, returned or approved. Bringing a parked deliverable back is no work. */
+function startsWork(before: ItemsDoc, after: ItemsDoc): boolean {
+  const was = new Map<string, string>([...before.plan, ...before.deliverables].map((i) => [i.id, i.state]))
+  return derivePlan(after.plan).nodes.some((n) => n.kids === 0 && STARTED_STEP.has(n.item.state) && was.get(n.item.id) !== n.item.state)
+    || after.deliverables.some((d) => STARTED_DELIVERY.has(d.state) && was.get(d.id) !== d.state && was.get(d.id) !== 'parked')
+}
+
+/**
+ * The issue after an act on its items. The start is set once, by the first act that starts it, and no later act moves it. An old
+ * record gets what its items said BEFORE the act, so that an act taking that evidence away does not take the start with it.
+ */
+export function markStarted(issue: Issue, before: ItemsDoc, after: ItemsDoc, at: string): Issue {
+  if (typeof issue.started === 'string') return issue
+  const old = issue.started === undefined ? startedOf(issue, before, derivePlan(before.plan)) : false
+  const started = old || (startsWork(before, after) ? at : false)
+  return started ? { ...issue, started } : issue
+}
+
 /** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
 export const pauseWaits = (pause: Pick<Pause, 'by' | 'seen'> | undefined): boolean => pause !== undefined && pause.by !== USER && pause.seen !== true
 
@@ -428,6 +462,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(since ? { askSince: since } : {}),
     ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
     ...(from.length > 0 ? { wfFrom: from } : {}),
+    started: startedOf(issue, doc, view) !== false,
   }
 }
 
