@@ -18,7 +18,7 @@ const POLL_MS = 250
 const KILL_WAIT_MS = 10_000
 
 export interface AppProcess {
-  /** Settles when the process ends, or could not start. */
+  /** Settles when the process ends (with its exit code; 0 is a clean quit), or could not start. */
   exited: Promise<unknown>
   kill(): void
   /** Lets the launcher leave while the app runs. */
@@ -38,8 +38,8 @@ export interface LauncherDeps {
 export interface LaunchOutcome {
   /** The version left open. */
   version: string
-  /** `opened`: not watched; `confirmed`: proven now; `reverted`: `version` is the previous one; `unproven`: it failed with nowhere to go back to. */
-  result: 'opened' | 'confirmed' | 'reverted' | 'unproven'
+  /** `opened`: not watched; `confirmed`: proven now; `closed`: quit before the proof, nothing counted; `reverted`: `version` is the previous one; `unproven`: it failed with nowhere to go back to. */
+  result: 'opened' | 'confirmed' | 'closed' | 'reverted' | 'unproven'
 }
 
 type Failure = NonNullable<Current['failure']>['reason']
@@ -93,16 +93,16 @@ async function fail({ root, log }: LauncherDeps, reason: Failure): Promise<strin
   return previous
 }
 
-/** The proof, the app's end or the deadline, whichever comes first. A proof left by an app that already ended counts. */
-async function watch({ root, now = () => performance.now(), sleep = realSleep }: LauncherDeps, app: AppProcess, version: string): Promise<'proven' | 'exit' | 'timeout'> {
+/** The proof, the app's end (`closed`: with code 0) or the deadline, whichever comes first. A proof left by an app that already ended counts. */
+async function watch({ root, now = () => performance.now(), sleep = realSleep }: LauncherDeps, app: AppProcess, version: string): Promise<'proven' | 'closed' | 'exit' | 'timeout'> {
   let ended = false
-  const end = (): void => { ended = true }
-  app.exited.then(end, end)
+  let code: unknown
+  app.exited.then(c => { ended = true; code = c }, () => { ended = true })
   const deadline = now() + HEALTH_TIMEOUT_MS
   for (;;) {
     const gone = ended
     if (await isProven(root, version)) return 'proven'
-    if (gone) return 'exit'
+    if (gone) return code === 0 ? 'closed' : 'exit'
     if (now() >= deadline) return 'timeout'
     await sleep(POLL_MS)
   }
@@ -142,6 +142,11 @@ async function judge(deps: LauncherDeps): Promise<LaunchOutcome> {
     await confirm(root)
     app?.release()
     return { version, result: 'confirmed' }
+  }
+  if (end === 'closed') {
+    // The person quit: this open says nothing about the version, so the count goes back to what it was.
+    await writeCurrent(root, { ...await mustRead(root), attempts })
+    return { version, result: 'closed' }
   }
   const back = await fail(deps, end)
   if (back === undefined) {

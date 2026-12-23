@@ -24,8 +24,8 @@ async function setup(current?: Partial<Current>, versions = ['0.1.0', '0.2.0']):
 const UPDATED: Partial<Current> = { current: '0.2.0', previous: '0.1.0', confirmed: '0.1.0' }
 
 /** When, after its start, a version writes its proof and when its process ends; never, when left out. */
-interface Behaviour { proves?: number; exits?: number; throws?: boolean }
-interface Fake { version: string; born: number; released: boolean; killed: boolean; end: () => void }
+interface Behaviour { proves?: number; exits?: number; code?: number | null; throws?: boolean }
+interface Fake { version: string; born: number; released: boolean; killed: boolean; end: (code?: number | null) => void }
 
 function prove(root: string, version: string): void {
   mkdirSync(dirname(healthPath(root, version)), { recursive: true })
@@ -38,9 +38,9 @@ function world(root: string, behaviours: Record<string, Behaviour> = {}) {
   const logs: string[] = []
   const tick = (): void => {
     for (const app of apps) {
-      const { proves, exits } = behaviours[app.version] ?? {}
+      const { proves, exits, code = 1 } = behaviours[app.version] ?? {}
       if (proves !== undefined && time - app.born >= proves) prove(root, app.version)
-      if (exits !== undefined && time - app.born >= exits) app.end()
+      if (exits !== undefined && time - app.born >= exits) app.end(code)
     }
   }
   const deps: LauncherDeps = {
@@ -52,8 +52,8 @@ function world(root: string, behaviours: Record<string, Behaviour> = {}) {
       const version = basename(folder)
       assert.equal(folder, join(root, 'versions', version))
       if (behaviours[version]?.throws) throw new Error('spawn ENOENT')
-      let end!: () => void
-      const exited = new Promise<void>(resolve => { end = resolve })
+      let end!: Fake['end']
+      const exited = new Promise<number | null | undefined>(resolve => { end = resolve })
       const app: Fake = { version, born: time, released: false, killed: false, end }
       apps.push(app)
       return { exited, kill: () => { app.killed = true; end() }, release: () => { app.released = true } }
@@ -108,6 +108,21 @@ describe('update launcher', () => {
       assert.equal((await state(root)).failure?.reason, 'exit')
       assert.equal(w.apps.some(a => a.killed), false)
     }
+  })
+
+  test('a clean quit before the proof counts nothing and reverts nothing', async () => {
+    const root = await setup({ ...UPDATED, attempts: 1 })
+    for (let i = 0; i < 3; i++) {
+      const w = world(root, { '0.2.0': { exits: 1000, code: 0 } })
+      assert.deepEqual(await launch(w.deps), { version: '0.2.0', result: 'closed' })
+      assert.deepEqual(await state(root), { ...UPDATED, attempts: 1, bad: [] })
+      assert.deepEqual(w.spawned(), ['0.2.0'])
+    }
+  })
+
+  test('a process ended by a signal is a failure', async () => {
+    const root = await setup(UPDATED)
+    assert.deepEqual(await launch(world(root, { '0.2.0': { exits: 1000, code: null } }).deps), { version: '0.1.0', result: 'reverted' })
   })
 
   test('a proof written just before the app ends counts', async () => {

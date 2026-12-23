@@ -21,9 +21,9 @@ if (!root) {
     log,
     spawn: folder => {
       const child = spawn(join(folder, exe), args, { cwd: folder, detached: true, stdio: 'ignore' })
-      const exited = new Promise<void>(resolve => {
-        child.once('exit', () => resolve())
-        child.once('error', e => { log(`não consegui abrir ${join(folder, exe)}: ${e.message}`); resolve() })
+      const exited = new Promise<number | null>(resolve => {
+        child.once('exit', code => resolve(code))
+        child.once('error', e => { log(`não consegui abrir ${join(folder, exe)}: ${e.message}`); resolve(null) })
       })
       return { exited, kill: () => { child.kill() }, release: () => { child.unref() } }
     },
