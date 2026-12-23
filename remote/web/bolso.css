@@ -201,6 +201,13 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .it-q, .it-d { margin: 0 0 .75rem; padding: .75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
 .it-q.open, .it-d.st-delivered { border-color: color-mix(in srgb, var(--x-alert) 55%, var(--border)); }
 .it-qt { margin: 0 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
+.it-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+.it-pass { list-style: none; margin: .375rem 0 0; padding: 0; font-size: .875rem; }
+.it-pass li { display: flex; gap: .5rem; margin: .25rem 0; overflow-wrap: anywhere; }
+.it-mk { flex: none; display: inline-flex; align-items: center; justify-content: center; width: .75rem; height: 1.45em; }
+.it-pass li.ok .it-mk::before { content: '\2713'; }
+.it-pass li.todo .it-mk::before { content: ''; width: .5rem; height: .5rem; border: 1px solid var(--bl-dim); border-radius: 50%; }
+.it-pass li.dot .it-mk::before { content: ''; width: .25rem; height: .25rem; border-radius: 50%; background: var(--bl-dim); }
 .it-ans { margin: .25rem 0 0; color: var(--bl-dim); overflow-wrap: anywhere; }
 .it-list, .it-act { margin: 0; padding-left: 1.25rem; }
 .it-list li, .it-act li { margin: .25rem 0; overflow-wrap: anywhere; }

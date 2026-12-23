@@ -118,7 +118,8 @@ export function issuePageOf(body: Record<string, unknown>): Page<IssueRow> & { t
 }
 
 export interface Question { id: string; text: string; open: boolean; detail?: string; options: string[]; answer?: string; byName?: string; resolvedByName?: string }
-export interface Deliverable { id: string; text: string; state: 'planned' | 'delivered' | 'approved' | 'returned' | 'parked'; how?: string; note?: string; round: number }
+export interface Deliverable { id: string; text: string; state: 'planned' | 'delivered' | 'approved' | 'returned' | 'parked'; description?: string; passlist: Check[]; note?: string; round: number }
+export interface Check { id: string; text: string; passed: boolean }
 export interface Step { id: string; text: string; state: 'planned' | 'doing' | 'blocked' | 'done' | 'parked' }
 export interface IssueDoc {
   summary: IssueRow; description: string; cut: boolean; rev: number
@@ -143,8 +144,10 @@ export function issueDocOf(body: Record<string, unknown>): IssueDoc | undefined 
       return out
     }),
     deliverables: items(body.deliverables, (d, i) => {
-      const out: Deliverable = { id: i, text: str(d.text, 4000), state: oneOf(d.state, ['planned', 'delivered', 'approved', 'returned', 'parked'] as const) ?? 'planned', round: count(d.round) || 1 }
-      const how = opt(d.how, 4000); if (how) out.how = how
+      const out: Deliverable = { id: i, text: str(d.text, 4000), state: oneOf(d.state, ['planned', 'delivered', 'approved', 'returned', 'parked'] as const) ?? 'planned', round: count(d.round) || 1,
+        passlist: items(d.passlist, (c, ci) => ({ id: ci, text: str(c.text, 4000), passed: c.passed === true })) }
+      // A server of before the passlist sends `how` instead: shown as the description.
+      const description = opt(d.description, 4000) ?? opt(d.how, 4000); if (description) out.description = description
       const note = opt(d.note, 4000); if (note) out.note = note
       return out
     }),

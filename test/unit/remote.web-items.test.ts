@@ -54,6 +54,16 @@ describe('items: the bodies, as the portal projects them', () => {
     assert.equal(issueDocOf({}), undefined)
   })
 
+  test('issues.read: a delivery with its description and passlist; an older server\'s `how` is shown as the description', () => {
+    const doc = issueDocOf(projected('issues.read', { summary: summary(), description: '', rev: 1, questions: [], plan: [], yours: [], deliverables: [
+      { id: 'd1', text: 'tela', description: 'o que é', state: 'delivered', round: 1, passlist: [{ id: 'c1', text: 'abre', passed: { at: 'x', by: 'a', byName: 'a' } }, { id: 'c2', text: 'fecha' }] },
+    ] }))!
+    assert.equal(doc.deliverables[0]!.description, 'o que é')
+    assert.deepEqual(doc.deliverables[0]!.passlist, [{ id: 'c1', text: 'abre', passed: true }, { id: 'c2', text: 'fecha', passed: false }])
+    const old = issueDocOf({ summary: summary(), deliverables: [{ id: 'd1', text: 'tela', how: 'abra', state: 'delivered' }] })!
+    assert.deepEqual([old.deliverables[0]!.description, old.deliverables[0]!.passlist], ['abra', []])
+  })
+
   test('activity: newest first, an effort\'s change says the field', () => {
     const lines = activityOf(projected('issues.activity', [{ n: 3, act: 'resolve', text: 'respondeu' }, { n: 2, act: 'ask', text: 'perguntou', byName: 'Kai' }]))!
     assert.deepEqual(lines.map(l => l.n), [3, 2])
