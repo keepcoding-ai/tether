@@ -22,9 +22,13 @@ export class ApplyError extends Error {
   }
 }
 
-/** Some agent has work in course: a turn (its background subagents included) or a launch. A shell never counts. */
-export function anyAgentBusy(slots: readonly Pick<SlotState, 'kind' | 'turn' | 'status'>[]): boolean {
-  return slots.some(s => s.kind !== 'shell' && (s.turn === 'busy' || s.status === 'starting' || s.status === 'queued'))
+/**
+ * What "quando pararem" waits for: an agent with work in course (a turn, its background subagents included, or a launch), or
+ * any live pane inside tetherd, which would die in the handoff. An idle shell in tether-ptyd does not count.
+ */
+export function mustWait(slots: readonly Pick<SlotState, 'kind' | 'turn' | 'status' | 'ptyHost'>[]): boolean {
+  return slots.some(s => (s.kind !== 'shell' && (s.turn === 'busy' || s.status === 'starting' || s.status === 'queued'))
+    || ((s.status === 'running' || s.status === 'starting') && !s.ptyHost))
 }
 
 export interface UpdaterDeps {
@@ -36,7 +40,7 @@ export interface UpdaterDeps {
   current: string
   /** The install carries resources/node. */
   nodeAsset: boolean
-  /** Whether an agent is working (anyAgentBusy over tetherd's list). A rejection counts as busy. */
+  /** Whether the apply must wait (mustWait over tetherd's list). A rejection counts as busy. */
   busy(): boolean | Promise<boolean>
   /** True: this process starts and reconnects to no tetherd until false. */
   holdDaemon(held: boolean): void | Promise<void>
@@ -142,39 +146,27 @@ export class Updater {
   }
 
   private async run(record: UpdateApply): Promise<UpdateApply> {
-    const { root, home, fetch, log, stage = stageUpdate } = this.deps
+    const { root, fetch, log, stage = stageUpdate } = this.deps
     const { version, asset } = record
     let at = record
     try {
       at = await this.write(at, 'staging')
       await stage({ root, version, asset, statePath: this.path, ...(fetch ? { fetch } : {}), ...(log ? { log } : {}) })
-      // Downloading disturbs no one; the wait comes right before the baton, when the agents' state matters.
-      if (this.mode === 'when-idle' && !this.cancelled) at = await this.write(at, 'waiting')
-      await this.idle()
-      if (this.cancelled) return await this.write(at, 'cancelled')
-      this.committed = true
-      at = await this.write(at, 'handoff')
-      const unlock = await acquireUpdateLock(root)
-      let before: Current | undefined
-      try {
-        before = await readCurrent(root)
-        await this.deps.holdDaemon(true)
-        await this.deps.handoff(version)
-        at = await this.write(at, 'switching')
-        if (before && before.current !== version) await writeCurrent(root, { ...before, pending: version })
-        await switchCurrent(root, version)
-        await unlock() // the launcher judges nothing without the lock
-        at = await this.write(at, 'relaunching')
-        await this.deps.relaunch()
-        return at
-      } catch (e) {
-        // Back to where it was: current.json, the note and this process' tetherd.
-        if (before) await writeCurrent(root, before)
-        await clearHandoff(home)
-        await this.deps.holdDaemon(false)
-        throw e
-      } finally {
-        await unlock()
+      for (;;) {
+        // Downloading disturbs no one; the wait comes right before the baton, when the agents' state matters.
+        if (this.mode === 'when-idle' && !this.cancelled) at = await this.write(at, 'waiting')
+        await this.idle()
+        if (this.cancelled) return await this.write(at, 'cancelled')
+        this.committed = true
+        try {
+          return await this.switchOver(at, step => { at = step })
+        } catch (e) {
+          // A pane appeared inside tetherd after the wait: "quando pararem" waits again, "agora" says why.
+          if ((e as { code?: unknown }).code !== 'handoff-refused' || (this.mode as ApplyMode) !== 'when-idle') throw e
+          this.committed = false
+          log?.(`atualizações: ${(e as Error).message}; esperando`)
+          await this.pause()
+        }
       }
     } catch (e) {
       const code = (e as { code?: unknown }).code
@@ -183,20 +175,55 @@ export class Updater {
     }
   }
 
-  /** Returns once no agent works, the mode became `now`, or the apply was cancelled. */
+  /** The baton, the switch of current.json and the launcher. A failure puts all three back before it is thrown. */
+  private async switchOver(record: UpdateApply, reached: (record: UpdateApply) => void): Promise<UpdateApply> {
+    const { root, home } = this.deps
+    const { version } = record
+    let at = await this.write(record, 'handoff')
+    reached(at)
+    const unlock = await acquireUpdateLock(root)
+    let before: Current | undefined
+    try {
+      before = await readCurrent(root)
+      await this.deps.holdDaemon(true)
+      await this.deps.handoff(version)
+      reached(at = await this.write(at, 'switching'))
+      if (before && before.current !== version) await writeCurrent(root, { ...before, pending: version })
+      await switchCurrent(root, version)
+      await unlock() // the launcher judges nothing without the lock
+      reached(at = await this.write(at, 'relaunching'))
+      await this.deps.relaunch()
+      return at
+    } catch (e) {
+      // Back to where it was: current.json, the note and this process' tetherd.
+      if (before) await writeCurrent(root, before)
+      await clearHandoff(home)
+      await this.deps.holdDaemon(false)
+      throw e
+    } finally {
+      await unlock()
+    }
+  }
+
+  /** Returns once nothing is to be waited for, the mode became `now`, or the apply was cancelled. */
   private async idle(): Promise<void> {
-    const { sleep } = this.deps
     while (this.mode === 'when-idle' && !this.cancelled) {
       let busy = true
       try { busy = await this.deps.busy() } catch (e) { this.deps.log?.(`atualizações: não sei se há agente ocupado: ${(e as Error).message}`) }
       if (!busy || this.cancelled || (this.mode as ApplyMode) === 'now') return
-      await new Promise<void>(resolve => {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const done = (): void => { clearTimeout(timer); this.wake = undefined; resolve() }
-        this.wake = done
-        if (sleep) void sleep(IDLE_POLL_MS).then(done)
-        else timer = setTimeout(done, IDLE_POLL_MS)
-      })
+      await this.pause()
     }
+  }
+
+  /** One poll interval, ended early by `now` or a cancel. */
+  private pause(): Promise<void> {
+    const { sleep } = this.deps
+    return new Promise<void>(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = (): void => { clearTimeout(timer); this.wake = undefined; resolve() }
+      this.wake = done
+      if (sleep) void sleep(IDLE_POLL_MS).then(done)
+      else timer = setTimeout(done, IDLE_POLL_MS)
+    })
   }
 }

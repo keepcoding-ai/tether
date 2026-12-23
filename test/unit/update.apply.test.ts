@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { anyAgentBusy, ApplyError, Updater, type UpdaterDeps } from '../../src/update/apply.ts'
+import { ApplyError, mustWait, Updater, type UpdaterDeps } from '../../src/update/apply.ts'
 import { handoffPath, writeHandoff } from '../../src/update/handoff.ts'
 import { lockPath, readCurrent, versionDir, writeCurrent, type Current } from '../../src/update/layout.ts'
 import { StageError } from '../../src/update/stage.ts'
@@ -167,10 +167,27 @@ describe('update apply', () => {
     assert.deepEqual(w.calls, [])
   })
 
-  test('only an agent with work in course is busy', () => {
-    assert.equal(anyAgentBusy([{ kind: 'shell', status: 'starting', turn: 'busy' }, { kind: 'claude', status: 'running' }, { kind: 'claude', status: 'exited' }]), false)
-    for (const s of [{ kind: 'claude', status: 'running', turn: 'busy' }, { kind: 'claude', status: 'starting' }, { kind: 'claude', status: 'queued' }] as const) {
-      assert.equal(anyAgentBusy([s]), true)
-    }
+  test('what is waited for: an agent with work in course, or any live pane inside tetherd', () => {
+    assert.equal(mustWait([
+      { kind: 'shell', status: 'starting', turn: 'busy', ptyHost: true }, { kind: 'shell', status: 'running', ptyHost: true },
+      { kind: 'claude', status: 'running', ptyHost: true }, { kind: 'claude', status: 'exited' },
+    ]), false)
+    for (const s of [
+      { kind: 'claude', status: 'running', turn: 'busy', ptyHost: true }, { kind: 'claude', status: 'starting', ptyHost: true },
+      { kind: 'claude', status: 'queued' }, { kind: 'shell', status: 'running' }, { kind: 'claude', status: 'running' },
+    ] as const) assert.equal(mustWait([s]), true, JSON.stringify(s))
+  })
+
+  test('a handoff refused for a pane inside tetherd: "quando pararem" waits, "agora" says why', async () => {
+    const refused = Object.assign(new Error('1 painel(is) rodando dentro do tetherd'), { code: 'handoff-refused' })
+    let tries = 0
+    const w = await world({ handoff: async () => { if (++tries < 3) throw refused } })
+    assert.equal((await new Updater(w.deps).apply({ by: 'person' })).step, 'relaunching')
+    assert.equal(tries, 3)
+
+    const now = await world({ handoff: async () => { throw refused } })
+    const out = await new Updater(now.deps).apply({ by: 'person', mode: 'now' })
+    assert.deepEqual([out.step, out.error], ['failed', { code: 'handoff-refused', message: refused.message }])
+    assert.equal((await now.current()).current, '0.1.0')
   })
 })
