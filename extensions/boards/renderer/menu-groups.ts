@@ -21,6 +21,7 @@ export const ROW_GROUPS: Readonly<Record<string, string>> = {
   // The board's ⋯ and the tab's right click (menuRows)
   'boards.rename': 'identity',
   'boards.move': 'identity',
+  'boards.look': 'identity',
   'boards.kn': 'identity',
   'boards.hand': 'new',
   'boards.copy-link': 'folder',

@@ -17,7 +17,7 @@ import { DrawnOwners, type OwnerLinks } from './agent-piece.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
 import { CardActs } from './card-acts.ts'
 import type { IssueActsFeed } from '../../issues/renderer/issue-acts-feed.ts'
-import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
+import type { BoardViewKind, BoardsClient, BoardView, GroupKind, LookKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, WIDE_MAX, WIDE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
@@ -137,7 +137,7 @@ const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | '
 ]
 
 /** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; kn?: KnMode }
+interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; kn?: KnMode; look?: LookKind }
 
 export interface BoardSnapshot {
   boardId: string
@@ -209,6 +209,8 @@ export class BoardPane {
   private layAgain = false
   /** The way of looking last drawn, to see another tab change it. */
   private drawnLay = ''
+  /** The cards' look on screen ('' out of the kanban), to follow a flip once. */
+  private drawnLook: LookKind | '' = ''
   /** While a word is typed every group is open, so no hit hides; what is folded then lasts as long as the word. */
   private passingShut = new Set<string>()
   private cols = new Map<Stage, Column>()
@@ -419,10 +421,32 @@ export class BoardPane {
       { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { this.beginRename() } },
       // "Mover…" is the core's row too (sameAs): the core adds none for a type, so the board gives its own.
       { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { if (this.api) this.host.move(this.api.id) } },
+      ...this.lookRows(),
       ...this.knRows(),
       ...this.handRows().map(grouped),
       { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run: () => { this.removeBoard() } },
     ]
+  }
+
+  /** One row that names what the click brings; the compact form is of the card, so only the kanban has it. */
+  private lookRows(): ContextMenuEntry[] {
+    if (this.view() !== 'kanban') return []
+    const compact = this.lookNow() === 'compact'
+    return [{
+      id: 'boards.look', icon: compact ? 'arrows-out-line-vertical' : 'arrows-in-line-vertical', label: compact ? 'Visão expandida' : 'Visão compacta',
+      run: () => { this.commitLayout({ look: this.lookNow() === 'compact' ? 'expanded' : 'compact' }) },
+    }]
+  }
+
+  private lookNow(): LookKind { return this.lay?.look ?? this.record()?.look ?? 'expanded' }
+
+  /** The pane's class follows the cards, and the bar (a pinned row) gets the new word. */
+  private syncLook(): void {
+    const look = this.view() === 'kanban' ? this.lookNow() : ''
+    if (look === this.drawnLook) return
+    this.drawnLook = look
+    this.element.classList.toggle('v-compact', look === 'compact')
+    this.headBar?.changed()
   }
 
   /** "Mostrar colunas como": the panes' three choices (same names, same icons), only while the kanban is too narrow for all its columns. */
@@ -734,7 +758,7 @@ export class BoardPane {
   private keptGrouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
   private grouping(): Grouping { return this.tidy ? 'tidy' : this.keptGrouping() }
   private shutNow(): ReadonlySet<string> { return this.tidy ? this.tidyShut : this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
-  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
+  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v === 'kanban' ? `${v}|${this.lookNow()}` : v }
 
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
@@ -1559,6 +1583,7 @@ export class BoardPane {
       const on = b.dataset.v === v
       if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) }
     }
+    this.syncLook()
   }
 
   /** Another tab (or an agent) changed how the board is looked at: the active view is drawn once. */
@@ -1594,7 +1619,7 @@ export class BoardPane {
     const p = this.lay
     if (!p) return
     this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.kn ? { kn: p.kn } : {}) }
+    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.kn ? { kn: p.kn } : {}), ...(p.look ? { look: p.look } : {}) }
     this.host.client.set(this.boardId, patch).then((b) => {
       this.layBusy = false
       if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
@@ -1762,7 +1787,7 @@ export class BoardPane {
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
     c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
-    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.links, this.host.issueActs?.active))
+    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.links, this.host.issueActs?.active, this.lookNow() === 'compact'))
     this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.links)).length
     c.done?.update(closed, now)
     c.empty.hidden = views.length > 0 || (c.done !== undefined && !c.done.element.hidden)
