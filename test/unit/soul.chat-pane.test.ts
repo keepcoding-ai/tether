@@ -5,7 +5,7 @@ import { afterEach, before, beforeEach, test } from 'node:test'
 import type * as Pane from '../../extensions/soul/renderer/chat-pane.ts'
 import type { PairMount } from '../../extensions/channels/renderer/pair-mount.ts'
 import type { PairPlace } from '../../extensions/channels/renderer/pair-host.ts'
-import type { SoulChatView } from '../../extensions/soul/chat-protocol.ts'
+import { EFFORT_OPTIONS, MODEL_OPTIONS, type SoulChatView } from '../../extensions/soul/chat-protocol.ts'
 import { CHAT_TEXT as T } from '../../extensions/soul/renderer/texts.ts'
 import { FakeElement, loadView, page } from './support/channel-dom.ts'
 
@@ -145,4 +145,65 @@ test('a tab joined after it failed says so over the lines its page brings', asyn
   k.hold([{ pos: 1, id: 'a', kind: 'agent', text: 'oi' }])
   await tick()
   assert.match(k.one('.sc-notice')!.textContent, /^Caiu\./)
+})
+
+test('the hands: the folder, its state and what was done there, opened by the button and Alt+H and closed by Esc', async () => {
+  const k = rig()
+  k.hold([
+    { pos: 1, id: 'a', kind: 'activity', text: 'Leu a.ts', tool: { name: 'Read', state: 'done' } }, { pos: 2, id: 'b', kind: 'activity', text: 'Chamou um agente: x', tool: { name: 'Agent', state: 'done' } },
+    { pos: 3, id: 'c', kind: 'activity', text: 'Rodou: npm test', tool: { name: 'Shell', state: 'running' } },
+  ])
+  await tick()
+  const btn = k.one('.sc-hands-btn')!
+  const panel = k.one('.ch-body .sc-hands')!
+  assert.deepEqual([btn.textContent, panel.hidden], ['1', true])
+  btn.click()
+  assert.deepEqual([panel.hidden, btn.getAttribute('aria-pressed'), k.one('.sc-hh p')!.textContent], [false, 'true', '1 hand'])
+  assert.equal(k.one('.sc-hrow')!.textContent, `workspace${T.hands.writes}D:\\loja${T.hands.open}`)
+  assert.deepEqual(panel.querySelectorAll('li').map(l => l.textContent), ['Rodando: npm testagora', 'Leu a.ts'], 'only what the hands do, the newest first')
+  k.pane.source!.linesEvent({ epoch: 'e', events: [{ pos: 3, id: 'c', kind: 'activity', text: 'Rodou: npm test (falhou)', tool: { name: 'Shell', state: 'failed' } }] })
+  assert.equal(panel.querySelector('li')!.textContent, 'Rodou: npm testfalhou')
+  panel.fire('keydown', { key: 'Escape' })
+  assert.deepEqual([panel.hidden, btn.getAttribute('aria-pressed')], [true, 'false'])
+  k.root.fire('keydown', { key: 'h', altKey: true })
+  assert.equal(panel.hidden, false)
+})
+
+test('the agent without the folder: the button says so, and lending it again waits for the turn', async () => {
+  const k = rig()
+  await tick()
+  k.one('.sc-hands-btn')!.click()
+  const without = { state: 'missing' as const, name: 'workspace', path: 'D:\\loja', writes: true }
+  k.pane.source!.viewEvent(viewOf({ hands: without, turn: {} }))
+  assert.deepEqual([k.one('.sc-hands-btn')!.textContent, k.one('.sc-hands-btn')!.getAttribute('aria-label'), k.one('.sc-hu')!.textContent], ['', T.hands.button(true), T.hands.missing])
+  assert.equal(k.one('.sc-hrow button')!.disabled, true)
+  k.pane.source!.viewEvent(viewOf({ hands: without }))
+  k.one('.sc-hrow button')!.click()
+  await tick()
+  assert.deepEqual(k.asked.find(a => a[0] === 'chat.resume')?.[1], { chat: 'soul-chat:1' })
+  k.pane.source!.viewEvent(viewOf({ state: 'failed', hands: { ...without, state: 'away' } }))
+  assert.equal(k.one('.sc-hu')!.textContent, T.hands.gone)
+})
+
+test('over the conversation (a narrow pane), the hands give way to what waits for the person', async () => {
+  const k = rig()
+  await tick()
+  k.one('.sc-hands-btn')!.click()
+  const card = (id: string) => viewOf({ card: { state: 'permission', id, card: { title: 'Rodar?', text: '', options: [] } } })
+  k.pane.source!.viewEvent(card('c1'))
+  assert.equal(k.one('.sc-hands')!.hidden, false, 'beside it, they stay')
+  k.one('.ch-pane')!.classList.add('narrow')
+  k.pane.source!.viewEvent(card('c2'))
+  assert.equal(k.one('.sc-hands')!.hidden, true)
+})
+
+test('the settings chosen in the pill go to the soul and stay with the tab', async () => {
+  const controls = (effort?: string): SoulChatView['controls'] => [{ id: 'model', label: 'Modelo', kind: 'choice', options: MODEL_OPTIONS, value: 'coding' }, { id: 'effort', label: 'Esforço', kind: 'choice', options: EFFORT_OPTIONS, ...(effort ? { value: effort } : {}) }]
+  const k = rig({ first: viewOf({ controls: controls() }) })
+  await tick()
+  assert.equal(k.one('.ch-ctl-pill')!.textContent, 'Código·Esforço —▾')
+  k.pane.source!.viewEvent(viewOf({ controls: controls('high') }))
+  await tick()
+  assert.equal(k.one('.ch-ctl-pill')!.textContent, 'Código·alto▾')
+  assert.equal((k.saved.at(-1) as { effort?: string }).effort, 'high')
 })

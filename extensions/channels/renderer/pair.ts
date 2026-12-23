@@ -110,6 +110,8 @@ export interface PairPlaces {
   blank?(): HTMLElement | undefined
   /** Over the strip of who is at work. */
   readonly above?: HTMLElement
+  /** Beside the conversation, under the header, as a room has its members; its owner shows it, hides it and gives it its width. */
+  readonly side?: HTMLElement
   /** The right end of the line under the box, whose left is the settings' (`controls`). */
   readonly facts?: HTMLElement
   onDidChange(listener: () => void): PairDisposable

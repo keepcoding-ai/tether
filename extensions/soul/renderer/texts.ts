@@ -49,8 +49,27 @@ export const CHAT_TEXT = {
   unanswered: 'A resposta não chegou ao soul.',
   /** After "Modelo: não foi possível mudar", in parentheses. */
   unproven: 'o soul não confirmou; veja o que vale abaixo da caixa',
+  hands: {
+    title: 'Hands',
+    close: 'Fechar',
+    /** The button's name; `warn`: the agent is without the folder. */
+    button: (warn: boolean) => (warn ? 'Hands: o agente está sem a pasta (Alt+H)' : 'Hands (Alt+H)'),
+    count: (n: number) => (n === 0 ? 'Nenhuma hand agora' : n === 1 ? '1 hand' : `${n} hands`),
+    writes: 'lê e escreve',
+    reads: 'só lê',
+    coming: 'Sendo emprestada ao agente…',
+    gone: 'Não está emprestada: a conversa não está aberta.',
+    open: 'Emprestada. O próximo turno confirma se o agente a recebeu.',
+    lent: 'O agente está com esta pasta.',
+    missing: 'O último turno começou sem esta pasta: o agente não a alcança.',
+    again: 'Emprestar de novo',
+    againLater: 'Espere o agente terminar: emprestar de novo reabre a conversa',
+    acts: 'O que o agente fez',
+    noActs: 'Nada ainda nesta conversa.',
+    state: { running: 'agora', failed: 'falhou', refused: 'recusado', stopped: 'não terminou' },
+  },
   card: { permission: 'O agente pede permissão', question: 'O agente pergunta', plan: 'O agente espera uma escolha' },
   work: { command: 'rodando um comando', read: 'lendo', edit: 'editando', search: 'procurando' },
   /** A call while it runs, in the place of the finished words its line has. */
-  running: [['Rodou:', 'Rodando:'], ['Editou ', 'Editando '], ['Escreveu ', 'Escrevendo ']] as ReadonlyArray<readonly [string, string]>,
+  running: [['Rodou:', 'Rodando:'], ['Editou ', 'Editando '], ['Escreveu ', 'Escrevendo '], ['Leu ', 'Lendo '], ['Listou ', 'Listando '], ['Buscou ', 'Buscando '], ['Procurou ', 'Procurando ']] as ReadonlyArray<readonly [string, string]>,
 } as const

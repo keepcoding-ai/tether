@@ -48,6 +48,21 @@ function toolOf(l: SoulLine): PairTool | undefined {
   return { icon, state: t.state, ...(t.result ? { result: t.result } : {}), ...(t.diff ? { diff: t.diff } : {}) }
 }
 
+/** The tools that work on the lent folder, by the icon each is drawn with. */
+const HAND_ICONS: Readonly<Record<string, string>> = {
+  Shell: 'terminal-window', Write: 'file-plus', Edit: 'pencil-simple', NotebookEdit: 'pencil-simple', Read: 'file-text',
+  Grep: 'magnifying-glass', Glob: 'magnifying-glass', ListDir: 'folder-open', Mkdir: 'folder-open', Delete: 'trash',
+}
+/** Something the agent did in the lent folder. */
+export interface HandAct { id: string; icon: string; text: string; state: PairTool['state']; at?: string }
+const ACTS_MAX = 30
+
+/** The last things done in the folder, the newest first. */
+export function handActsOf(lines: Iterable<SoulLine>): HandAct[] {
+  return [...lines].filter(l => l.kind === 'activity' && l.tool !== undefined && Object.hasOwn(HAND_ICONS, l.tool.name)).sort((a, b) => b.pos - a.pos).slice(0, ACTS_MAX)
+    .map(l => ({ id: l.id, icon: HAND_ICONS[l.tool!.name]!, text: titleOf(l.text, l.tool!.state), state: l.tool!.state, ...(l.at ? { at: l.at } : {}) }))
+}
+
 /** The line's words as the block's title: the block says how it ended at its right, and a running call is not done yet. */
 function titleOf(text: string, state: PairTool['state']): string {
   if (state === 'running') for (const [done, now] of T.running) if (text.startsWith(done)) return now + text.slice(done.length)
@@ -99,6 +114,8 @@ export interface SoulChatSource extends PairSource {
   params(): ChatParams
   /** Whether a line is held (what failed then goes over the box, not in the place of the conversation). */
   hasLines(): boolean
+  /** What the agent did in the lent folder, of the lines read: the newest first. */
+  acts(): HandAct[]
   linesEvent(p: { epoch?: unknown; events?: unknown }): void
   viewEvent(view: SoulChatView): void
   resetEvent(p: { degraded?: unknown }): void
@@ -269,6 +286,7 @@ export function soulChatSource(chat: string, first: ChatParams, deps: ChatSource
     view: () => view,
     params: () => kept,
     hasLines: () => held.size > 0,
+    acts: () => handActsOf(held.values()),
     linesEvent: p => {
       if (closed || !Array.isArray(p.events)) return
       if (p.epoch !== epoch) {

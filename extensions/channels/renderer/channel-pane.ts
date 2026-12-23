@@ -850,6 +850,7 @@ export function createChannelViews(host: ChannelHost) {
         this.membersHost.append(this.side)
       } else if (this.columned()) this.body.append(this.fold, this.side, this.conv)
       else this.body.append(this.conv)
+      if (places?.side) this.body.append(places.side)
       this.element.addEventListener('focusin', ev => { if (!this.side.contains(ev.target as Node)) this.memberReturn = undefined })
       this.overlays = new MutationObserver(recs => {
         // A layer of the tether came or went (a dialog, a menu, the peek card opened or closed): what it covered may be seen now.

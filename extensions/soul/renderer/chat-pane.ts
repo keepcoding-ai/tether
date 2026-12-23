@@ -1,17 +1,19 @@
 // The Soul chat tab: the channel's view over a conversation of two (chat-source.ts), with what is only this tab's around it: the
-// folder in the header, the list of stored conversations, the empty, opening and failed states, the agent's tasks over the box and
+// folder in the header, the list of stored conversations, the hands (hands-panel.ts), the empty, opening and failed states, the agent's tasks over the box and
 // what is left of the context under it. The view, the box, the cards and the tool blocks are the channels'.
 //
 // Opening the chat starts processes in tetherd, and every tab of every desk is built when the app starts: so a tab out of view
 // opens it only when it is first shown, unless tetherd still has it (the window reloaded), when it joins to go on hearing it.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { followActive } from '../../../app/renderer/focus-follow.ts'
-import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import { icon } from '../../../app/renderer/icons.ts'
 import type { Pending, PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { MountedPair } from '../../channels/renderer/pair-mount.ts'
 import type { PairPlaces, PairSource } from '../../channels/renderer/pair.ts'
 import { CHAT_REQUEST, type Conversation, type SoulChatView } from '../chat-protocol.ts'
 import { chatParamsOf, folderName, soulChatSource, type ChatParams, type SoulChatSource } from './chat-source.ts'
+import { button, el } from './dom.ts'
+import { createHandsPanel, handsWords } from './hands-panel.ts'
 import { CHAT_TEXT as T } from './texts.ts'
 
 export interface ChatPaneHost {
@@ -22,21 +24,6 @@ export interface ChatPaneHost {
   left(pane: ChatPane): void
   /** What waits for the person may be another thing. */
   changed(pane: ChatPane): void
-}
-
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
-  const e = document.createElement(tag)
-  e.className = className
-  if (text !== undefined) e.textContent = text
-  return e
-}
-const button = (className: string, run: () => void, name?: IconName, text?: string): HTMLButtonElement => {
-  const b = el('button', className)
-  b.type = 'button'
-  if (name) b.append(icon(name))
-  if (text !== undefined) b.append(text)
-  b.addEventListener('click', run)
-  return b
 }
 
 /** A conversation's day as the list says it: today, yesterday, or the date (with the year when it is another). */
@@ -74,6 +61,11 @@ export class ChatPane implements IContentRenderer, PaneWork {
   private readonly facts = el('span', 'ch-pair-facts')
   private readonly free = el('span', 'sc-free')
   private readonly resumeBtn = button('ch-act', () => { this.toggleResume() }, 'clock-counter-clockwise')
+  private readonly handsBtn = button('ch-act sc-hands-btn', () => { this.toggleHands() }, 'hand')
+  private readonly handsCount = el('span', '')
+  private readonly hands = createHandsPanel({ close: () => { this.toggleHands(false) }, again: () => { this.run(this.source!.resume()) } })
+  /** The card that waited when it was last looked at. */
+  private waited: string | undefined
   private blankEl: HTMLElement | undefined
   private blankKey = ''
   private toldKey = ''
@@ -86,8 +78,16 @@ export class ChatPane implements IContentRenderer, PaneWork {
     this.resumeBtn.setAttribute('aria-label', T.resume)
     this.resumeBtn.setAttribute('aria-haspopup', 'dialog')
     this.resumeBtn.setAttribute('aria-expanded', 'false')
-    // The button of the hands goes after this one.
-    this.actions.append(this.resumeBtn)
+    this.handsBtn.setAttribute('aria-pressed', 'false')
+    this.handsBtn.append(this.handsCount)
+    this.actions.append(this.resumeBtn, this.handsBtn)
+    this.element.addEventListener('keydown', ev => {
+      if (ev.defaultPrevented || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.key.toLowerCase() !== 'h') return
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.toggleHands()
+    })
+    this.paintHands()
     this.notice.setAttribute('role', 'status')
     this.notice.hidden = true
     this.tasks.hidden = true
@@ -120,11 +120,13 @@ export class ChatPane implements IContentRenderer, PaneWork {
       actions: this.actions,
       blank: () => this.blank(),
       above: this.above,
+      side: this.hands.element,
       facts: this.facts,
       onDidChange: l => { this.placeListeners.add(l); return { dispose: () => { this.placeListeners.delete(l) } } },
     }
     this.source = soulChatSource(this.id, this.first, { request: (name, args) => this.host.request(name, args), onView: () => { this.onView() }, places })
     this.view = this.host.mount(this.element, this.source)
+    this.subs.push(this.source.onLines(() => { this.paintHands() }))
     if (this.api?.isActive) this.focusBox()
   }
 
@@ -140,6 +142,11 @@ export class ChatPane implements IContentRenderer, PaneWork {
     const v = this.source.view()
     this.paintNotice(v)
     this.paintTasks(v)
+    this.paintHands()
+    // The hands may cover the conversation, and what now waits for the person is there.
+    const waits = this.waits()?.id
+    if (waits !== undefined && waits !== this.waited && this.covered()) this.toggleHands(false)
+    this.waited = waits
     const left = v?.context?.percentLeft
     this.free.hidden = left === undefined
     if (left !== undefined) this.free.textContent = T.free(Math.round(left))
@@ -227,6 +234,32 @@ export class ChatPane implements IContentRenderer, PaneWork {
     if (had) head.focus()
   }
 
+  // ---------- the hands ----------
+
+  private paintHands(): void {
+    const v = this.source?.view()
+    const { count, warn } = handsWords(v)
+    this.handsCount.textContent = count > 0 ? String(count) : ''
+    this.handsBtn.classList.toggle('warn', warn)
+    const name = T.hands.button(warn)
+    if (this.handsBtn.title !== name) { this.handsBtn.title = name; this.handsBtn.setAttribute('aria-label', name) }
+    if (!this.hands.element.hidden) this.hands.paint(v, this.source?.acts() ?? [])
+  }
+
+  /** The hands take the place of the conversation: in a narrow pane there is no room beside it (soul-chat.css). */
+  private covered(): boolean { return !this.hands.element.hidden && this.view?.element.classList.contains('narrow') === true }
+
+  private toggleHands(open = this.hands.element.hidden): void {
+    if (open !== this.hands.element.hidden || !this.view) return
+    const inside = this.hands.element.contains(document.activeElement)
+    this.hands.element.hidden = !open
+    this.element.classList.toggle('sc-hands-on', open)
+    this.handsBtn.setAttribute('aria-pressed', String(open))
+    this.paintHands()
+    if (open) this.hands.focus()
+    else if (inside) this.handsBtn.focus()
+  }
+
   // ---------- the stored conversations ----------
 
   private toggleResume(): void {
@@ -294,7 +327,7 @@ export class ChatPane implements IContentRenderer, PaneWork {
 
   // ---------- the pane ----------
 
-  focusBox(): void { this.view?.focus() }
+  focusBox(): void { if (this.covered()) this.hands.focus(); else this.view?.focus() }
 
   pending(): Pending { return this.view?.work.pending() ?? [] }
   capture(): unknown { return this.view?.work.capture?.() }
