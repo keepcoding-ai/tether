@@ -2,12 +2,13 @@
 // extension's record, requests and verbs on its door and one fake `claude` agent; the real app on the same pipe, hidden window.
 //   1. the clip brings two images, a PDF and a code file: the images' chips have a thumbnail (A1's gap), the speech goes;
 //   2. the conversation shows the images as thumbnails in a grid (a small data: picture, never the file) and the others as
-//      cards with icon, name and size; a click opens the file as a file link does (the system's program, spied);
-//   3. the right button on a file opens the app's menu of a file link;
+//      cards with icon, name and size; a click opens the file as a file link does (a PDF in the tether's preview tab, never the
+//      system's program, spied);
+//   3. the right button on a file, an image too, opens the app's menu of a file link;
 //   4. the agent attaches by the CLI's road (the pipe's `verb` request, the same exit `tether channels say --files` uses): the
 //      speech shows the same way; a secret's name is refused by that road with the reason;
-//   5. files deleted by hand from the channel's folder: after a reload their cards are dimmed and say so, open nothing, and the
-//      others keep working;
+//   5. files deleted by hand from the channel's folder: after a reload their cards are dimmed and say so, a click warns that the
+//      file no longer exists, and the others keep working;
 //   6. the channel closed: the files stay visible and open; no box, no clip.
 // Run alone: node --test test/e2e/app.channels-attach-view.test.ts   (one E2E at a time: the build is remade)
 // Every kill goes through test/kill.ts (pid + creation time); the daemon here is closed in-process.
@@ -38,7 +39,12 @@ import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pa
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
-type Hooks = { ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
+type Preview = { id: string; path: string; loads: number; blocked: unknown[]; state: string | undefined }
+type Hooks = {
+  activeId(): string | undefined
+  htmlPreviews(): Preview[]
+  ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } }
+}
 declare const window: { __tether: Hooks }
 
 const require = createRequire(import.meta.url)
@@ -66,6 +72,9 @@ function png(w: number, h: number, [r, g, b]: [number, number, number]): Buffer 
   const raw = Buffer.concat(Array.from({ length: h }, () => row))
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
 }
+
+/** A one-page PDF that Chromium's viewer draws (it rebuilds the missing xref). */
+const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n'
 
 /** `waitUntil` for a condition that asks the page. */
 async function until(cond: () => Promise<boolean>, ms: number, what: string): Promise<void> {
@@ -136,7 +145,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
   mkdirSync(src, { recursive: true })
   writeFileSync(join(src, 'grafico.png'), png(160, 100, [0x2b, 0x93, 0xf0]))
   writeFileSync(join(src, 'outro.png'), png(40, 90, [0xe0, 0x6c, 0x4f]))
-  writeFileSync(join(src, 'contrato-v3.pdf'), '%PDF-1.4 falso')
+  writeFileSync(join(src, 'contrato-v3.pdf'), PDF)
   writeFileSync(join(src, 'pagamentos-api.ts'), 'export const x = 1\n')
   writeFileSync(join(src, 'relatorio.pdf'), '%PDF-1.4 do agente')
   writeFileSync(join(src, '.env'), 'NAO_E_SEGREDO=teste')
@@ -223,18 +232,38 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.equal(await cards.count(), 2)
     // Each attachment is cited by its number in the channel's file list: the two images are 1 and 2, so the cards are 3 and 4.
     assert.deepEqual(await cards.locator('.ch-fnum').allInnerTexts(), ['3', '4'])
-    assert.deepEqual(await cards.allInnerTexts(), ['3\ncontrato-v3.pdf\nPDF · 14 bytes', '4\npagamentos-api.ts\nCódigo · 19 bytes'])
+    assert.deepEqual(await cards.allInnerTexts(), [`3\ncontrato-v3.pdf\nPDF · ${PDF.length} bytes`, '4\npagamentos-api.ts\nCódigo · 19 bytes'])
     assert.equal(await cards.first().locator('svg').count(), 1, 'a card has its icon')
     await pane.screenshot({ path: join(SHOTS, '5-fala-com-anexos.png') })
-    await cards.first().click()
-    await until(async () => (await opened()).length === 1, 10_000, 'the PDF card opened the file')
-    assert.deepEqual(await opened(), [join(filesDir, 'contrato-v3.pdf')])
+    /** A click on the PDF's card: its preview tab comes to the front, drawn with no error, and nothing goes to the system. */
+    const pdfOpensInPreview = async (card: ReturnType<Page['locator']>, what: string, first = false): Promise<void> => {
+      await card.click()
+      // With no tab yet, a followed link is seen in the quick view first: "Abrir nesta mesa" makes it the preview's tab.
+      if (first) {
+        await page.waitForSelector('#peek[data-open="true"]')
+        await page.screenshot({ path: join(SHOTS, '6-pdf-na-previa.png') })
+        await page.locator('#peek button.peek-open:visible').click()
+        await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' })
+      }
+      const shown = async (): Promise<Preview | undefined> => {
+        const [active, all] = await page.evaluate(() => [window.__tether.activeId(), window.__tether.htmlPreviews()] as const)
+        return all.find(p => p.id === active && p.path.toLowerCase() === join(filesDir, 'contrato-v3.pdf').toLowerCase())
+      }
+      await until(async () => ((await shown())?.loads ?? 0) > 0, 10_000, what)
+      const preview = (await shown())!
+      assert.equal(preview.state, undefined, 'no error state')
+      assert.deepEqual(preview.blocked, [], 'nothing refused')
+      assert.deepEqual(await opened(), [], 'a PDF does not go to the system')
+      await openPane()
+      await pane.waitFor({ state: 'visible' })
+    }
+    await pdfOpensInPreview(cards.first(), 'the PDF card opened the preview', true)
     await shots.first().click()
     // A3: a click on a thumbnail opens the viewer over the pane; "Abrir no app" is what the click did in A2 (the app's own preview tab).
     await pane.locator('.ch-viewer').waitFor()
     await pane.locator('.ch-vapp').click()
     await until(async () => (await page.locator('.dv-tab, .tab').allInnerTexts()).some(t => t.includes('Prévia: grafico.png')), 10_000, 'the thumbnail opened the image in a preview')
-    assert.equal((await opened()).length, 1, 'an image does not go to the system')
+    assert.equal((await opened()).length, 0, 'an image does not go to the system')
     await openPane()
     await pane.waitFor({ state: 'visible' })
 
@@ -249,8 +278,10 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     await page.waitForSelector('#ctx-menu', { state: 'detached' })
     await shots.first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    assert.ok((await menuRows()).some(r => r.startsWith('Abrir')), 'the thumbnail has the same menu')
+    assert.deepEqual(await menuRows(), rows, 'the thumbnail has the same menu as the card')
+    for (const label of ['Abrir fora do tether', 'Mostrar na pasta do sistema']) assert.ok(rows.some(r => r.startsWith(label)), `${label} in ${JSON.stringify(rows)}`)
     await page.keyboard.press('Escape')
+    await page.waitForSelector('#ctx-menu', { state: 'detached' })
 
     // ---- 4. the agent attaches by the CLI's road ----
     console.log('step 4: the agent attaches')
@@ -284,10 +315,17 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.equal(await row(theirs.seq).locator('.ch-fcard.gone').first().innerText(), `1\nrelatorio.pdf\n${GONE_TEXT}`)
     assert.equal(await row(mine.seq).locator('.ch-shot').count(), 1, 'the image that is still there keeps its thumbnail')
     await row(mine.seq).locator('.ch-shot img').waitFor()
-    await row(theirs.seq).locator('.ch-fcard.gone').first().click()
-    await row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]').click()
-    await until(async () => (await opened()).length === 1, 10_000, 'only the file that is there opened')
-    assert.deepEqual(await opened(), [join(filesDir, 'contrato-v3.pdf')], 'a gone card opens nothing')
+    // A gone card, a file's or an image's, goes the way of opening any file: the app says it no longer exists.
+    for (const [seq, name] of [[theirs.seq, 'relatorio.pdf'], [mine.seq, 'outro.png']] as const) {
+      await row(seq).locator(`.ch-fcard.gone[data-name="${name}"]`).click()
+      const warning = page.locator('dialog[data-dialog="file-open-failed"]')
+      await warning.getByText(`O arquivo não existe mais: ${join(filesDir, name)}`).waitFor()
+      await page.keyboard.press('Escape')
+      await warning.waitFor({ state: 'detached' })
+      assert.equal(await row(seq).locator(`.ch-fcard.gone[data-name="${name}"]`).count(), 1, 'the card stays dimmed')
+    }
+    assert.equal(await pane.locator('.ch-viewer').count(), 0, 'a gone image opens no viewer')
+    await pdfOpensInPreview(row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]'), 'the file that is there opened')
     await pane.screenshot({ path: join(SHOTS, '9-arquivo-apagado.png') })
 
     // ---- 6. the channel closed: the files stay and open; no box ----
@@ -297,9 +335,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.equal(await pane.locator('.ch-plus').count(), 0)
     await row(mine.seq).locator('.ch-shot img').waitFor()
     await row(mine.seq).locator('.ch-fcard[data-name="pagamentos-api.ts"]').waitFor()
-    await row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]').click()
-    await until(async () => (await opened()).length === 2, 10_000, 'a closed channel still opens its files')
-    assert.equal((await opened())[1], join(filesDir, 'contrato-v3.pdf'))
+    await pdfOpensInPreview(row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]'), 'a closed channel still opens its files')
     await pane.screenshot({ path: join(SHOTS, '12-canal-encerrado.png') })
   } finally {
     contribution.channels = savedChannels

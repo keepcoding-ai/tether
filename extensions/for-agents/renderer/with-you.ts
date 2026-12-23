@@ -1,23 +1,24 @@
 // The pane that stays with the person, in the app ("D ajustada"; the rules are with-you-rules.ts, the daemon side
-// daemon/with-you.ts): the banner on each pane she holds ("Pegar para mim" / "Devolver", or the owner's request with
-// "Devolver" / "Ainda preciso"), the "Comigo" indicator of the top bar (count, list, "Devolver todos") and the touches the
+// daemon/with-you.ts): the owner's request on a pane she holds ("Devolver" / "Ainda preciso"), the menu of the
+// "Com você" seal (marks.ts draws it; a pane nobody asks for shows only that), the "Comigo" indicator of the top bar (count, list, "Devolver todos") and the touches the
 // daemon's quiet periods are made of.
 //
 // Cost: one pass per change of the data (coalesced in a microtask) that walks only the panes with a `hand` of their own; the
 // touches cost a Set lookup per gesture and send at most one request per pane every TOUCH_EVERY_MS (a key over an open request
-// goes at once: it answers it); the countdown is one interval, alive only while a request with a deadline is open.
-import type { Disposable, PaneBanner, TetherUi } from '../../../app/renderer/ext-api.ts'
+// goes at once: it answers it); the countdown is the core's (`deadline`).
+import type { ContextMenuRow, Disposable, PaneRequest, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { toDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { WITH_YOU_STATUS } from '../manifest.ts'
 import { OBJECT_KEYS, effective, type DeskFacts, type Frozen, type Hand, type Ownership } from '../rules.ts'
 import { titleOf } from './menus.ts'
-import { NUDGE_KEY, asAsk, bannerText, configOf, heldRows, type Ask, type HeldRow } from '../with-you-rules.ts'
+import { NUDGE_KEY, asAsk, askText, configOf, heldRows, type Ask, type HeldRow } from '../with-you-rules.ts'
+import type { HeldMark } from './view-model.ts'
 
 /** A touch of the same pane reaches the daemon at most this often (the nudge is seconds long; this only bounds the requests). */
 export const TOUCH_EVERY_MS = 2000
 
 export const WITH_YOU_TEXT = {
-  keep: 'Pegar para mim',
+  keep: 'Pegar para mim (ele não pede)',
   giveBack: (o: string) => `Devolver a ${o}`,
   give: 'Devolver',
   still: 'Ainda preciso',
@@ -37,64 +38,64 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return e
 }
 
+const set = (ui: TetherUi, id: string, key: string, value: unknown): void => { ui.objects.set('pane', id, key, value).catch((e: unknown) => console.error(`for-agents: com você: ${(e as Error).message}`)) }
+const nameOf = (ui: TetherUi, id: string): string => { const p = ui.panes.describe(id); return p ? titleOf(ui, p) : (ui.agents.get(id)?.name ?? id) }
+/** Whether an owner may ask for a pane back at all (the setting is live). */
+const asksOn = (ui: TetherUi): boolean => configOf(ui.settings.get(NUDGE_KEY), undefined).nudgeMs !== undefined
+
+const giveBackPane = (ui: TetherUi, id: string): void => set(ui, id, OBJECT_KEYS.hand, undefined)
+/** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
+function keepPane(ui: TetherUi, id: string): void {
+  const h = ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand)
+  set(ui, id, OBJECT_KEYS.hand, (h ? { ...h, keep: true } : { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString(), keep: true }) satisfies Hand)
+}
+
+/** The menu of the "Com você" seal: give it back, keep it from being asked for (where it still can be), and since when it is hers. */
+export function heldMenu(ui: TetherUi, paneId: string, held: HeldMark, now = Date.now()): ContextMenuRow[] {
+  return [
+    { id: 'for-agents.return', icon: 'arrow-u-up-left', label: WITH_YOU_TEXT.giveBack(nameOf(ui, held.owner)), run: () => giveBackPane(ui, paneId) },
+    ...(held.keep || !asksOn(ui) ? [] : [{ id: 'for-agents.keep', icon: 'lock-simple', label: WITH_YOU_TEXT.keep, run: () => keepPane(ui, paneId) }]),
+    { id: 'for-agents.held-since', icon: '', label: WITH_YOU_TEXT.since(sinceMin(held.since, now)), dynamic: true, disabled: true, run: () => {} },
+  ]
+}
+const sinceMin = (iso: string, now: number): number => Math.floor((now - Date.parse(iso)) / 60_000)
+
 export function withYou(ui: TetherUi): Disposable[] {
   let rows: HeldRow[] = []
   let asking = false
   const asks = new Map<string, Ask>()
   const held = new Set<string>()
   const lastSent = new Map<string, number>()
-  /** The banner on the app now, per pane, as a key: a pass writes only what differs. */
+  /** The request on the app now, per pane, as a key: a pass writes only what differs. */
   const shown = new Map<string, string>()
-  let tick: ReturnType<typeof setInterval> | undefined
   let queued = false
   let disposed = false
 
-  const on = (): boolean => configOf(ui.settings.get(NUDGE_KEY), undefined).nudgeMs !== undefined
-  const nameOf = (id: string): string => { const p = ui.panes.describe(id); return p ? titleOf(ui, p) : (ui.agents.get(id)?.name ?? id) }
-  const set = (id: string, key: string, value: unknown): void => { ui.objects.set('pane', id, key, value).catch((e: unknown) => console.error(`for-agents: com você: ${(e as Error).message}`)) }
-  const handOf = (id: string): Hand | undefined => ui.objects.get<Hand>('pane', id, OBJECT_KEYS.hand)
+  const giveBack = (id: string): void => giveBackPane(ui, id)
+  const still = (id: string): void => { const a = asks.get(id); if (a) set(ui, id, OBJECT_KEYS.ask, { ...a, answer: 'keep' } satisfies Ask) }
 
-  const giveBack = (id: string): void => set(id, OBJECT_KEYS.hand, undefined)
-  /** "Pegar para mim": the hand she has gets the lock; a pane still with its owner is taken with it. */
-  const keep = (id: string): void => {
-    const h = handOf(id)
-    set(id, OBJECT_KEYS.hand, (h ? { ...h, keep: true } : { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString(), keep: true }) satisfies Hand)
-  }
-  const still = (id: string): void => { const a = asks.get(id); if (a) set(id, OBJECT_KEYS.ask, { ...a, answer: 'keep' } satisfies Ask) }
+  const requestOf = (r: HeldRow, ask: Ask): PaneRequest => ({
+    id: 'ask', from: r.owner, text: askText(nameOf(ui, r.owner), ask), ...(ask.until !== undefined ? { deadline: Date.parse(ask.until) } : {}), actions: [
+      { id: 'for-agents.give-back', label: WITH_YOU_TEXT.give, primary: true, run: () => giveBack(r.paneId) },
+      { id: 'for-agents.still', label: WITH_YOU_TEXT.still, run: () => still(r.paneId) },
+    ],
+  })
 
-  const bannerOf = (r: HeldRow, now: number): PaneBanner => {
-    const owner = nameOf(r.owner)
-    const ask = asks.get(r.paneId)
-    if (ask) {
-      return { tone: 'ask', text: bannerText({ owner, ask, keep: r.keep, now }), actions: [
-        { id: 'for-agents.give-back', label: WITH_YOU_TEXT.give, primary: true, run: () => giveBack(r.paneId) },
-        { id: 'for-agents.still', label: WITH_YOU_TEXT.still, run: () => still(r.paneId) },
-      ] }
-    }
-    const back = { id: 'for-agents.give-back', label: WITH_YOU_TEXT.giveBack(owner), run: () => giveBack(r.paneId) }
-    return r.keep
-      ? { text: bannerText({ owner, keep: true, now }), actions: [back] }
-      : { text: bannerText({ owner, keep: false, now }), actions: [{ id: 'for-agents.keep', label: WITH_YOU_TEXT.keep, run: () => keep(r.paneId) }, back] }
-  }
-
-  const paintBanners = (): void => {
-    const now = Date.now()
+  const paintRequests = (): void => {
     const want = new Set<string>()
-    if (on()) {
+    if (asksOn(ui)) {
       for (const r of rows) {
+        const ask = asks.get(r.paneId)
+        if (!ask || ask.answer) continue
         want.add(r.paneId)
-        const b = bannerOf(r, now)
-        const key = JSON.stringify([b.tone, b.text, b.actions?.map(a => a.label)])
+        const request = requestOf(r, ask)
+        const key = JSON.stringify([request.text, request.deadline])
         if (shown.get(r.paneId) === key) continue
         shown.set(r.paneId, key)
-        ui.panes.setBanner(r.paneId, b)
+        ui.panes.setRequests(r.paneId, [request])
       }
     }
-    for (const id of [...shown.keys()]) if (!want.has(id)) { shown.delete(id); ui.panes.setBanner(id, undefined) }
-    // The countdown runs only while a request with a deadline is on screen.
-    const counting = on() && rows.some(r => asks.get(r.paneId)?.until !== undefined)
-    if (counting && !tick) tick = setInterval(paintBanners, 1000)
-    if (!counting && tick) { clearInterval(tick); tick = undefined }
+    for (const id of [...shown.keys()]) if (!want.has(id)) { shown.delete(id); ui.panes.setRequests(id, undefined) }
   }
 
   const apply = (): void => {
@@ -123,7 +124,7 @@ export function withYou(ui: TetherUi): Disposable[] {
     held.clear()
     for (const x of rows) held.add(x.paneId)
     for (const id of [...lastSent.keys()]) if (!held.has(id)) lastSent.delete(id)
-    paintBanners()
+    paintRequests()
     if (changed) status.update()
   }
 
@@ -138,9 +139,9 @@ export function withYou(ui: TetherUi): Disposable[] {
   const closePopover = (): void => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) }
 
   const rowStatus = (r: HeldRow): string => {
-    if (asks.has(r.paneId)) return WITH_YOU_TEXT.asks(nameOf(r.owner))
+    if (asks.has(r.paneId)) return WITH_YOU_TEXT.asks(nameOf(ui, r.owner))
     if (r.keep) return WITH_YOU_TEXT.kept
-    return WITH_YOU_TEXT.since(Math.floor((Date.now() - Date.parse(r.since)) / 60_000))
+    return WITH_YOU_TEXT.since(sinceMin(r.since, Date.now()))
   }
 
   const render = (pop: HTMLElement): void => {
@@ -152,10 +153,10 @@ export function withYou(ui: TetherUi): Disposable[] {
       const item = el('div', 'fa-wy-row')
       item.dataset.pane = r.paneId
       const mid = el('span', 'fa-wy-mid')
-      const name = el('button', 'fa-wy-name', nameOf(r.paneId))
+      const name = el('button', 'fa-wy-name', nameOf(ui, r.paneId))
       name.type = 'button'
       name.addEventListener('click', () => { closePopover(); ui.panes.reveal(r.paneId) })
-      mid.append(name, el('span', asks.has(r.paneId) ? 'fa-wy-st ask' : 'fa-wy-st', `${nameOf(r.owner)} · ${rowStatus(r)}`))
+      mid.append(name, el('span', asks.has(r.paneId) ? 'fa-wy-st ask' : 'fa-wy-st', `${nameOf(ui, r.owner)} · ${rowStatus(r)}`))
       const back = el('button', 'fa-wy-btn', WITH_YOU_TEXT.give)
       back.type = 'button'
       back.addEventListener('click', () => giveBack(r.paneId))
@@ -195,7 +196,7 @@ export function withYou(ui: TetherUi): Disposable[] {
     return ui.panes.activeId()
   }
 
-  ui.test.expose('withYou', () => ({ rows, asking, asks: Object.fromEntries(asks), banners: Object.fromEntries(shown) }))
+  ui.test.expose('withYou', () => ({ rows, asking, asks: Object.fromEntries(asks), requests: Object.fromEntries(shown) }))
   schedule()
   return [
     status,
@@ -204,12 +205,11 @@ export function withYou(ui: TetherUi): Disposable[] {
     ui.desks.onDidChange(schedule),
     ui.agents.onDidChange(schedule),
     ui.settings.onChange(NUDGE_KEY, schedule),
-    ui.commands.registerCommand('for-agents.keep', (_s, arg) => { const id = activeTarget(arg); if (id) keep(id) }),
+    ui.commands.registerCommand('for-agents.keep', (_s, arg) => { const id = activeTarget(arg); if (id) keepPane(ui, id) }),
     ui.commands.registerCommand('for-agents.return-all', () => { for (const r of rows) giveBack(r.paneId) }),
     toDisposable(() => {
       disposed = true
-      if (tick) clearInterval(tick)
-      for (const id of shown.keys()) ui.panes.setBanner(id, undefined)
+      for (const id of shown.keys()) ui.panes.setRequests(id, undefined)
       shown.clear()
     }),
   ]

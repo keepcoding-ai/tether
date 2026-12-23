@@ -5,10 +5,12 @@
 // No timer, no request of its own: the shared list is asked by the menu that needs it (workflow-acts.ts).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IssueDocument } from '../schema.ts'
+import { SECTION_TITLE } from '../words.ts'
 import type { IssueBar } from './issue-pane.ts'
 import type { ItemStrips } from './item-strip.ts'
 import type { PlanRowHook } from './plan-view.ts'
-import { devLine, devsOf, editText, headCount, originParts, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
+import { place } from './sections.ts'
+import { devLine, devsOf, editText, headCount, originParts, ruleLine, ruleLines, rulesOf, rulesTaken, sameRules, saveKind, showsWorkflow, wfTakenLine, type DevLine, type RuleLine, type WfTaker } from './wf-rules.ts'
 
 export interface WfSectionPorts {
   linkify(text: string): Node
@@ -27,8 +29,12 @@ export interface WfSectionPorts {
   ended?(): void
   /** Writes the rules of the person's text; rejects with the cause in words. */
   save(text: string): Promise<void>
+  /** Who changed the rules last; undefined when the activity does not say. */
+  changedBy?(): Promise<WfTaker | undefined>
   /** A line for what was refused or not needed. */
   say(text: string | undefined): void
+  /** The identity badge of the agent who deviated (`key`: what it shows now, so the row is redone when that changes), as the rest of the issue draws an agent. */
+  who(id: string, name: string): { key: string; build(): HTMLElement }
   /** The model's name in the origin line was pressed: opens that shared workflow's tab (a link only opens). */
   openModel(id: string): void
 }
@@ -40,7 +46,12 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
-type Line = RuleLine | DevLine
+/** A deviation row also knows who made it: its badge is drawn before the words. */
+type DevRow = DevLine & { by: string; byName: string }
+type Line = RuleLine | DevRow
+/** Somebody changed the rules while the person wrote: what they say now, who did it (undefined: not known yet), and whether she reads them. */
+interface Taken { now: string; who: WfTaker | 'nobody' | undefined; seen: boolean }
+interface Edit { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; see: HTMLButtonElement; cancel: HTMLButtonElement; taken: HTMLElement; note: HTMLElement; base: string; busy: boolean; was?: Taken | undefined }
 
 export const WF_FIELD_HELP = 'Uma regra por linha, do jeito que você falaria.'
 
@@ -54,7 +65,7 @@ export class WorkflowSection {
   private bar: IssueBar | undefined
   private doc: IssueDocument | undefined
   private drawn: string | undefined
-  private edit: { box: HTMLElement; input: HTMLTextAreaElement; save: HTMLButtonElement; note: HTMLElement; base: string; busy: boolean } | undefined
+  private edit: Edit | undefined
   private disposed = false
   private readonly click = (e: Event): void => { this.onClick(e) }
   private readonly context = (e: Event): void => { this.onContext(e as MouseEvent) }
@@ -89,6 +100,7 @@ export class WorkflowSection {
   update(doc: IssueDocument): void {
     if (this.disposed) return
     this.doc = doc
+    this.checkTaken(doc)
     this.paint()
   }
 
@@ -113,11 +125,18 @@ export class WorkflowSection {
     const cancel = make('button', 'is-ac', 'Cancelar')
     cancel.type = 'button'
     cancel.dataset.wf = 'cancel'
+    const see = make('button', 'is-ac', 'Ver as regras novas')
+    see.type = 'button'
+    see.dataset.wf = 'see'
+    see.hidden = true
+    const taken = make('div', 'is-wf-tk')
+    taken.setAttribute('role', 'status')
+    taken.hidden = true
     const note = make('p', 'is-wf-note', WF_FIELD_HELP)
     const buttons = make('div', 'is-fb')
-    buttons.append(save, cancel)
-    box.append(input, buttons, note)
-    this.edit = { box, input, save, note, base, busy: false }
+    buttons.append(save, see, cancel)
+    box.append(input, buttons, taken, note)
+    this.edit = { box, input, save, see, cancel, taken, note, base, busy: false }
     input.addEventListener('input', this.input)
     this.drawn = undefined
     this.paint()
@@ -137,6 +156,44 @@ export class WorkflowSection {
   private onInput(): void {
     const e = this.edit
     if (e) e.note.textContent = WF_FIELD_HELP
+  }
+
+  /** The rules moved under the field. Her own save leaves everything for its end; rules that say her base or her draft tell nothing. */
+  private checkTaken(doc: IssueDocument): void {
+    const e = this.edit
+    if (!e || e.busy) return
+    const now = editText(doc)
+    if (!rulesTaken(e.base, e.input.value, now)) e.was = undefined
+    else if (!e.was || !sameRules(e.was.now, now)) {
+      const t: Taken = e.was = { now, who: undefined, seen: e.was?.seen ?? false }
+      void (this.p.changedBy?.() ?? Promise.resolve(undefined)).catch(() => undefined).then((who) => {
+        if (this.edit !== e || e.was !== t) return
+        t.who = who ?? 'nobody'
+        this.paintTaken()
+      })
+    }
+    this.paintTaken()
+  }
+
+  /** The line over the field's buttons when the rules changed meanwhile, the new rules when she asks, and the buttons' words. */
+  private paintTaken(): void {
+    const e = this.edit
+    if (!e) return
+    const t = e.was
+    e.save.textContent = t ? 'Salvar assim mesmo' : 'Salvar'
+    e.cancel.textContent = t ? 'Descartar' : 'Cancelar'
+    e.cancel.classList.toggle('quiet', t !== undefined)
+    const lines = t ? ruleLines(t.now) : []
+    e.see.hidden = lines.length === 0
+    e.see.textContent = t?.seen ? 'Esconder as regras novas' : 'Ver as regras novas'
+    e.see.setAttribute('aria-expanded', String(t?.seen === true))
+    e.taken.hidden = t === undefined
+    if (!t) { e.taken.replaceChildren(); return }
+    const line = make('span', 'is-tl')
+    line.append(icon('pencil-simple'), wfTakenLine(e.base, t.now, t.who))
+    const list = make('ol', 'is-wf-new')
+    list.append(...lines.map((l) => make('li', '', l)))
+    e.taken.replaceChildren(line, ...(t.seen && lines.length > 0 ? [list] : []))
   }
 
   private async submit(): Promise<void> {
@@ -163,7 +220,10 @@ export class WorkflowSection {
 
   private lines(doc: IssueDocument): Line[] {
     const now = this.p.now()
-    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d) => devLine(d, now))]
+    return [...rulesOf(doc).map(ruleLine), ...devsOf(doc).map((d): DevRow => {
+      const l = devLine(d, now)
+      return { ...l, by: d.by, byName: d.byName, sig: `${l.sig}|${d.by}|${this.p.who(d.by, d.byName).key}` }
+    })]
   }
 
   private paint(): void {
@@ -179,9 +239,10 @@ export class WorkflowSection {
     if (sig === this.drawn) return
     this.drawn = sig
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'workflow'), make('span', 'is-fh-n', headCount(doc)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.workflow), make('span', 'is-fh-n', headCount(doc)))
     this.from.hidden = origin === undefined || shut
-    this.from.replaceChildren(...(origin ?? []).map((o) => {
+    const words = make('span', 'is-wf-fw')
+    words.append(...(origin ?? []).map((o) => {
       if (o.workflow === undefined) return document.createTextNode(o.text)
       const link = make('button', 'is-wf-model', o.text)
       link.type = 'button'
@@ -189,7 +250,9 @@ export class WorkflowSection {
       link.title = 'Abrir o workflow compartilhado'
       return link
     }))
+    this.from.replaceChildren(icon('list-checks'), words)
     this.body.hidden = shut
+    this.body.setAttribute('role', 'list')
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     if (this.edit) { this.rows.clear(); this.body.replaceChildren(this.edit.box); return }
     const keep = new Set<string>()
@@ -211,15 +274,17 @@ export class WorkflowSection {
       nodes.push(r.el)
     }
     for (const k of [...this.rows.keys()]) if (!keep.has(k)) this.rows.delete(k)
-    this.body.replaceChildren(...nodes)
+    // Only what is out of place moves: a block being written in a row keeps the keyboard.
+    place(this.body, nodes)
   }
 
-  /** What a row holds: the words of the rule, or of the deviation (who and when, what, why). What the tab owns in the row (`data-own`: the block's sign and the block) stays. */
+  /** What a row holds: the words of the rule, or of the deviation (who and when, what, why). What the tab owns in the row (the signs, `data-own`, and the block, `data-block`) stays. */
   private fill(r: { el: HTMLElement; strip: HTMLElement }, l: Line): void {
     const { el, strip } = r
     this.p.strips.update(strip, l.id)
-    for (const c of [...el.childNodes]) if ((c as HTMLElement).dataset?.own === undefined) c.remove()
+    for (const c of [...el.childNodes]) { const d = (c as HTMLElement).dataset; if (d?.own === undefined && d?.block === undefined) c.remove() }
     el.dataset.k = l.kind === 'rule' ? 'rule' : 'dev'
+    el.setAttribute('role', 'listitem')
     const out: Node[] = []
     if (l.kind === 'rule') {
       const t = make('span', 'is-ti')
@@ -230,7 +295,10 @@ export class WorkflowSection {
       text.append(this.p.linkify(l.text))
       const why = make('span', 'is-p is-dv-why')
       why.append('Porque: ', this.p.linkify(l.why))
-      out.push(make('small', 'is-dv-h', l.head), text, why)
+      // The badge stands for the name: the head's words go on after it ("fez diferente, <quando>").
+      const head = make('small', 'is-dv-h')
+      head.append(this.p.who(l.by, l.byName).build(), l.head.startsWith(l.byName) ? l.head.slice(l.byName.length) : ` ${l.head}`)
+      out.push(head, text, why)
     }
     const stop = [...el.childNodes].find((c) => (c as HTMLElement).dataset?.own !== undefined) ?? strip
     for (const n of out) el.insertBefore(n, stop)
@@ -247,6 +315,7 @@ export class WorkflowSection {
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'save') { void this.submit(); return }
     if (kind === 'cancel') { this.close(); return }
+    if (kind === 'see') { const w = this.edit?.was; if (w) { w.seen = !w.seen; this.paintTaken() } return }
     this.p.strips.click(t)
   }
 

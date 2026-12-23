@@ -5,7 +5,10 @@
 // Seam for the gestures (4b): every row says which item it is (`data-id`), the list has ONE listener per event type (click,
 // contextmenu, keydown) that finds the row by `closest`, and `fillRow` is the single place that decides what a row holds. A
 // gesture adds its text link or its sign there and its case to `onClick`; nothing else here changes.
-import { icon } from '../../../app/renderer/icons.ts'
+import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import type { LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
+import { fileIcon } from '../../../app/shared/quick-open.ts'
+import { attachGesture, attachTip } from './block-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
@@ -17,9 +20,14 @@ import type { VisionSection } from './vision-section.ts'
 import { isTopicId } from '../rules.ts'
 import { visionOf, type ServesView } from './vision-view-rules.ts'
 import { OUTSIDE_VISION } from '../words.ts'
+import { countNews, flashArrivals, newsMoves, newsWord, sameNews } from './news-rules.ts'
+
+const NO_NEWS: ReadonlySet<string> = new Set()
+/** A row of these sections: not the plan's ("p…") and not a file ("file:…"). */
+const ownRow = (id: string): boolean => id[0] !== 'p' && !id.startsWith('file:')
 
 /** What the sections ask of the plan's accordion. */
-export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
+export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'> & { shown?(): readonly string[] }
 
 /** `s:<section>` and `g:<section>.<group>`: true = folded, false = open; what is absent is as the layout says. */
 export type SectionFolds = Record<string, boolean>
@@ -85,9 +93,18 @@ export interface SectionsOptions {
   mountPlan(root: HTMLElement): PlanLike
   folds?: SectionFolds
   onFolds?(folds: SectionFolds): void
+  /** A section was folded or unfolded and is drawn: what is on show now may be seen. */
+  onShown?(): void
   visible?: boolean
+  /** The items whose block is being written: their rows stay in the page, even in a folded group. */
+  writing?(): readonly string[]
   /** A row was made or redone: whoever adds a sign or a block to it does it here (the row's own parts of acts.ts stay where they are). */
   onRow?(row: PlanRowHook): void
+  /** The file of a waiting delivery, opened as its attachment row opens it (`how`: the gesture's); absent, the row shows no file. `mac`: Cmd is the link key. */
+  file?: { mac: boolean; open(name: string, how: LinkHow): void }
+  /** The sections that are not the list's (the workflow, the attachments, `.is-fs`), in order: on a wide tab they go to the second column,
+   *  under "Suas tarefas"; on a narrow one, after it. Their own clicks, keys and focus stay theirs. */
+  side?(): readonly (HTMLElement | undefined)[]
 }
 
 interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
@@ -104,6 +121,16 @@ const btn = (className: string, label: string, ...children: (Node | string)[]): 
   b.type = 'button'
   b.title = label
   b.setAttribute('aria-label', label)
+  return b
+}
+
+/** The file a delivery points to, as a button: its kind's icon and its name; the tip says the gestures, as an attachment's does. */
+function fileButton(name: string, mac: boolean): HTMLButtonElement {
+  const b = make('button', 'is-df', icon(fileIcon(name) as IconName), make('span', 'is-df-n', name))
+  b.type = 'button'
+  b.tabIndex = -1
+  b.dataset.file = name
+  b.title = attachTip(name, '', mac)
   return b
 }
 
@@ -151,7 +178,7 @@ const dataOf = (from: HTMLElement, selector: string): DOMStringMap | undefined =
  * Makes the children of `parent` exactly `nodes`, in order, moving only what is out of place. One that goes further down (a delivery that
  * was decided) moves alone: the rows after it are never taken out and put back, which would cost them the keyboard and their frames.
  */
-function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
+export function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   const wanted = new Set<Node>(nodes)
   for (const c of [...parent.children]) if (!wanted.has(c)) c.remove()
   nodes.forEach((n, i) => {
@@ -161,6 +188,9 @@ function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
     else parent.insertBefore(n, at ?? null)
   })
 }
+
+/** A target inside a side section (`.is-fs`): the workflow's and the attachments' own. */
+const inSide = (t: EventTarget | Element | null): boolean => (t as HTMLElement | null)?.closest?.('.is-fs') != null
 
 /** The vision as the way to an item finds it: its topics are rows of the list, in no group. */
 const VISION: SectionView = { key: 'vision', title: SECTION_TITLE.vision, groups: [] }
@@ -184,6 +214,9 @@ export class Sections implements SectionsPort {
   private readonly lines = new Map<string, HTMLElement>()
   private folds: SectionFolds
   private visible: boolean
+  private news: ReadonlySet<string> = NO_NEWS
+  /** The ids that just came into the news while the rows were on show: they flash once (the rule is news-rules `flashArrivals`, the plan's too). */
+  private readonly flash = new Set<string>()
   private last: { doc: IssueDocument; layout: LayoutView; walk: PlanView } | undefined
   /** The ids of the rows in the page, in order, and the one the Tab key stops at. */
   private order: string[] = []
@@ -192,7 +225,12 @@ export class Sections implements SectionsPort {
   private form: boolean | undefined
   /** The topics the deliverables were drawn with (`VisionRead.key`). */
   private topics: string | undefined
+  /** The attachments the deliverables were drawn with. */
+  private files: IssueDocument['attachments']
   private readonly empty = make('p', 'is-empty')
+  /** The second column: "Suas tarefas" and then the side sections (`side`). */
+  private readonly sideEl = make('div', 'is-side')
+  private yoursEl: HTMLElement | undefined
   private disposed = false
   private steadying = false
   private readonly handlers: [string, (e: Event) => void][]
@@ -207,15 +245,26 @@ export class Sections implements SectionsPort {
       ['contextmenu', (e) => { this.onContext(e as MouseEvent) }],
       ['keydown', (e) => { this.onKey(e as KeyboardEvent) }],
       ['input', (e) => { this.o.vision?.input(e); this.o.acts?.input(e) }],
+      // The middle button on a delivery's file (a click event never comes of it).
+      ['auxclick', (e) => { if ((e as MouseEvent).button === 1) this.fileGesture(e as MouseEvent) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
-      ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
+      ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } else if (t.classList.contains('flash')) t.classList.remove('flash') }],
     ]
+    // A side section (workflow, attachments) takes its own events: the list does not read them as its rows'.
+    this.handlers = this.handlers.map(([type, on]): [string, (e: Event) => void] => [type, (e) => { if (!inSide(e.target)) on(e) }])
     for (const [type, on] of this.handlers) options.root.addEventListener(type, on)
     for (const [name, url] of markVars()) options.root.style.setProperty(name, url)
   }
 
   /** The folds as they are (what the tab saves). */
   get state(): SectionFolds { return this.folds }
+
+  /** The ids of the items on show, unfolded: the rows of the open sections and groups, and those of the plan's open milestones. */
+  shown(): string[] {
+    const out = [...this.order]
+    for (const sec of this.secs.values()) if (sec.plan?.shown && !sec.body.hidden) out.push(...sec.plan.shown())
+    return out
+  }
 
   /** The rows in the page, by id (for the tests and the shell's own checks). */
   rowEl(id: string): HTMLElement | undefined { return this.rows.get(id)?.el }
@@ -224,8 +273,14 @@ export class Sections implements SectionsPort {
    * The document as it is now. `dirty`: the ids an event changed (or `all`, the first time or after a gap). Only their rows are
    * looked at; a deliverable still to be made also follows the plan, whose rows may have moved.
    */
-  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all'): void {
+  update(doc: IssueDocument, layout: LayoutView, walk: PlanView, dirty: ReadonlySet<string> | 'all', news: ReadonlySet<string> = this.news): void {
     if (this.disposed) return
+    if (!sameNews(news, this.news)) {
+      // The rows of the sections other than the plan (the plan has its own) and not the files; an id that left the news is drawn again to lose its ring.
+      if (this.last) flashArrivals(this.flash, this.news, news, ownRow)
+      if (dirty !== 'all') dirty = new Set([...dirty, ...newsMoves(this.news, news)])
+      this.news = news
+    }
     this.last = { doc, layout, walk }
     this.render(dirty)
   }
@@ -391,20 +446,25 @@ export class Sections implements SectionsPort {
     if (this.form !== layout.light) { this.form = layout.light; dirty = 'all' }
     const { root } = this.o
     // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
-    const focused = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
+    const focused = root.contains(document.activeElement) && !inSide(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
     const waited = focused !== undefined && this.waits(focused)
     const near = focused === undefined ? [] : this.neighbours(focused)
     const stop = this.active === undefined ? [] : this.neighbours(this.active)
     // A deliverable says its milestone's state and the words of its topics: it is looked at again when the plan or the topics moved.
     const topics = visionOf(doc.description).key
-    const aroundTouched = topics !== this.topics || (dirty !== 'all' && [...dirty].some((id) => id[0] === 'p'))
+    // The attachments as well: a delivery shows its file only while the file is one of them.
+    const aroundTouched = topics !== this.topics || doc.attachments !== this.files || (dirty !== 'all' && [...dirty].some((id) => id[0] === 'p'))
     this.topics = topics
+    this.files = doc.attachments
     const seen = new Set<string>()
     const order: string[] = []
     root.classList.toggle('light', layout.light)
-    root.classList.toggle('two', !layout.light && layout.sections.some((s) => s.key === 'yours'))
+
+    const writing = this.o.writing?.() ?? []
+    const pinned = (id: string): boolean => writing.includes(id) || (this.o.acts?.pinned(id) ?? false)
 
     const els: HTMLElement[] = []
+    let yours: HTMLElement | undefined
     const keep = new Set<SectionKey>()
     const { vision } = this.o
     const withVision = vision?.update(doc, walk, this.shut('vision'), { light: layout.light }) ?? false
@@ -417,11 +477,11 @@ export class Sections implements SectionsPort {
       keep.add(section.key)
       const sec = this.sec(section.key)
       const shut = this.shut(section.key)
-      this.head(sec, section, layout.light, shut)
+      this.head(sec, section, layout.light, shut, shut ? countNews(section.key === 'plan' ? walk.nodes.map((n) => n.item.id) : section.groups.flatMap((g) => g.ids), this.news) : 0)
       sec.body.hidden = shut
       if (section.key === 'plan') {
         sec.plan ??= this.o.mountPlan(sec.body)
-        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light)
+        sec.plan.update(walk, dirty === 'all' ? [] : [...dirty], layout.light, this.news)
         sec.plan.setVisible(this.visible && !shut)
       } else {
         const nodes: HTMLElement[] = []
@@ -429,10 +489,10 @@ export class Sections implements SectionsPort {
           for (const group of section.groups) {
             const open = group.folded ? this.folds[this.groupKey(section.key, group)] === false : true
             if (group.folded) nodes.push(this.line(section.key, group, open))
-            if (!open && !group.ids.some((i) => this.o.acts?.pinned(i))) continue
+            if (!open && !group.ids.some(pinned)) continue
             for (const id of group.ids) {
-              // A folded group shows only the rows something is open on (a field, a note): the person reads them there.
-              if (!open && !this.o.acts?.pinned(id)) continue
+              // A folded group shows only the rows something is open on (a field, a note, a block being written): the person reads them there.
+              if (!open && !pinned(id)) continue
               const row = this.row(id, doc, walk, dirty, aroundTouched, held.get(id))
               if (!row) continue
               seen.add(id)
@@ -445,7 +505,8 @@ export class Sections implements SectionsPort {
         }
         place(sec.body, nodes)
       }
-      els.push(sec.el)
+      if (section.key === 'yours') yours = sec.el
+      else els.push(sec.el)
     }
     for (const [key, sec] of [...this.secs]) {
       if (keep.has(key)) continue
@@ -456,7 +517,9 @@ export class Sections implements SectionsPort {
     this.empty.textContent = layout.empty?.line ?? ''
     const form = this.o.acts?.born?.(layout.empty)
     this.empty.classList.toggle('with-form', form !== undefined)
-    place(root, layout.empty !== undefined ? [...els, this.empty, ...(form ? [form] : [])] : els)
+    this.yoursEl = yours
+    this.placeSide()
+    place(root, [...els, ...(layout.empty !== undefined ? [this.empty, ...(form ? [form] : [])] : []), this.sideEl])
     this.order = order
     // The row that held the keyboard is gone: a neighbour takes it, where the page is; she may be reading somewhere else.
     if (focused !== undefined && !seen.has(focused)) {
@@ -466,6 +529,29 @@ export class Sections implements SectionsPort {
     }
     if (this.active === undefined || !this.rows.has(this.active)) this.active = this.nearest(stop, false)
     this.stopAt(this.active ?? order[0])
+    this.flash.clear()
+  }
+
+  /** The second column again (a side section came, went or showed): "Suas tarefas", then the side sections. Cheap: no row is looked at. */
+  side(): void {
+    if (this.disposed || !this.last) return
+    this.placeSide()
+    if (!this.o.root.contains(this.sideEl)) this.o.root.append(this.sideEl)
+  }
+
+  /** The column exists, on a wide tab and out of the light form, when any of its three is there to be seen. */
+  private placeSide(): void {
+    const extra = (this.o.side?.() ?? []).filter((e): e is HTMLElement => e !== undefined)
+    place(this.sideEl, [...(this.yoursEl ? [this.yoursEl] : []), ...extra])
+    const shown = extra.some((e) => !e.hidden)
+    const filled = this.yoursEl !== undefined || shown
+    this.sideEl.hidden = !filled
+    const { classList } = this.o.root
+    classList.toggle('two', this.form === false && filled)
+    // What the CSS reads of the column (no `:has()` there): empty, with a workflow or attachments, and those at its head.
+    classList.toggle('no-side', !filled)
+    classList.toggle('with-fs', shown)
+    classList.toggle('fs-first', shown && this.yoursEl === undefined)
   }
 
   private sec(key: SectionKey): Sec {
@@ -481,10 +567,10 @@ export class Sections implements SectionsPort {
   }
 
   /** The head: only outside the light form, and redone only when what it says changed. */
-  private head(sec: Sec, view: SectionView, light: boolean, shut: boolean): void {
+  private head(sec: Sec, view: SectionView, light: boolean, shut: boolean, news = 0): void {
     if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut])
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut, news])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
@@ -497,6 +583,7 @@ export class Sections implements SectionsPort {
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
       ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
       ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
+      ...(news > 0 ? [make('span', 'is-nw', newsWord(news))] : []),
     )
     if (!sec.head) {
       sec.head = head
@@ -538,8 +625,10 @@ export class Sections implements SectionsPort {
     const view = held ? heldRow(own, held) : own
     if (row) row.held = held
     const light = this.last?.layout.light ?? false
+    const news = this.news.has(id)
+    const flashing = this.flash.delete(id)
     const sig = JSON.stringify([view, light])
-    if (row?.sig === sig) return row
+    if (row?.sig === sig) { this.paintNews(row.el, news, flashing); return row }
     if (!row) {
       const strip = this.o.strips.make(id)
       const el = make('div', 'is-it', strip)
@@ -550,7 +639,14 @@ export class Sections implements SectionsPort {
     }
     row.sig = sig
     this.fillRow(row, view, light)
+    this.paintNews(row.el, news, flashing)
     return row
+  }
+
+  /** The news ring, and the flash once when it arrived on show. */
+  private paintNews(el: HTMLElement, news: boolean, flashing: boolean): void {
+    el.classList.toggle('news', news)
+    if (flashing) el.classList.add('flash')
   }
 
   /**
@@ -561,8 +657,8 @@ export class Sections implements SectionsPort {
     const { el, strip } = row
     row.view = view
     this.o.strips.update(strip, view.id)
-    // What acts.ts owns in the row (`data-own`) stays where it is: a field with the focus is never taken out and put back.
-    const owned = (c: ChildNode): boolean => (c as HTMLElement).dataset?.own !== undefined
+    // What acts.ts owns in the row (`data-own`) and the block (`data-block`) stay where they are: a field with the focus is never taken out and put back.
+    const owned = (c: ChildNode): boolean => { const d = (c as HTMLElement).dataset; return d?.own !== undefined || d?.block !== undefined }
     for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk
@@ -599,7 +695,9 @@ export class Sections implements SectionsPort {
       case 'deliverable':
         if (view.acts.length > 0) {
           if (light) el.dataset.mk = 'package'
-          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])), ...serves)
+          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          if (view.file && this.o.file) out.push(fileButton(view.file, this.o.file.mac))
+          out.push(...serves)
           if (view.note) out.push(text('is-p', undefined, view.note))
           if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
         } else if (view.state === 'returned') {
@@ -608,7 +706,12 @@ export class Sections implements SectionsPort {
         } else {
           el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
           out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...serves)
-          if (view.word) out.push(make('span', 'is-w', view.word))
+          if (view.word) {
+            const w = make('span', 'is-w', view.word)
+            // Still to come (not delivered or approved): the word says so on hover, as in the drawing.
+            if (view.state !== 'approved' && view.state !== 'delivered') w.title = `${view.word}: ainda vai ser entregue`
+            out.push(w)
+          }
         }
         break
       case 'yours':
@@ -643,7 +746,19 @@ export class Sections implements SectionsPort {
     const more = dataOf(target, '[data-more]')?.more
     if (more) { this.long.toggle(more); return }
     if (this.o.strips.click(target)) return
+    if (this.fileGesture(e as MouseEvent)) return
     this.o.acts?.click(e)
+  }
+
+  /** A press on a delivery's file: the gesture an attachment's name takes. True when it was on one. */
+  private fileGesture(e: MouseEvent): boolean {
+    const name = dataOf(e.target as HTMLElement, '[data-file]')?.file
+    if (name === undefined || !this.o.file) return false
+    const how = attachGesture(e, this.o.file.mac)
+    if (how === undefined) return true
+    e.preventDefault()
+    this.o.file.open(name, how)
+    return true
   }
 
   private toggle(key: string, dflt: boolean, pressed: HTMLElement | undefined): void {
@@ -651,6 +766,7 @@ export class Sections implements SectionsPort {
     this.folds[key] = !(this.folds[key] ?? dflt)
     this.o.onFolds?.({ ...this.folds })
     this.render(new Set(), pressed)
+    this.o.onShown?.()
   }
 
   private onContext(e: MouseEvent): void {

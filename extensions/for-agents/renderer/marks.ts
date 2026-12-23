@@ -6,6 +6,7 @@ import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { OBJECT_KEYS, type Hand, type LastAct, type Ownership } from '../rules.ts'
 import { ownerBoard } from './owner-board.ts'
+import { heldMenu } from './with-you.ts'
 import { computeView, type PaneMarks, type SealMark, type ViewInput } from './view-model.ts'
 
 /** The mirror of `objects` as the view model reads it. */
@@ -73,7 +74,12 @@ export function marks(ui: TetherUi): IDisposable[] {
       if ((paneHeads.get(id) ?? '') !== head) {
         if (m.head) {
           paneHeads.set(id, head)
-          ui.panes.setHeadItem(id, { ...m.head, onActivate: anchor => { const r = anchor.getBoundingClientRect(); ui.panes.showTabMenu(id, r.left, r.bottom, anchor) } })
+          const { held, ...item } = m.head
+          ui.panes.setHeadItem(id, { ...item, onActivate: anchor => {
+            const r = anchor.getBoundingClientRect()
+            if (held) ui.menus.context(r.left, r.bottom, heldMenu(ui, id, held), anchor, { menu: 'held', plain: true })
+            else ui.panes.showTabMenu(id, r.left, r.bottom, anchor)
+          } })
         } else { paneHeads.delete(id); ui.panes.setHeadItem(id, undefined) }
       }
     }

@@ -4,6 +4,7 @@ import { EFFORT_PROP, ok, optString, wantString, type EffortVerbDef } from './co
 
 export const pathVerb: EffortVerbDef = {
   name: 'path',
+  needsProof: false,
   description: "The absolute path, on this machine, of an effort's EFFORT.md, or of one of its attachments (`attachment`: its name). Worked out now; it is never stored.",
   help: 'Diz onde fica o EFFORT.md (ou um anexo) deste effort nesta máquina.',
   input: { type: 'object', properties: { effort: EFFORT_PROP, attachment: { type: 'string' } }, required: ['effort'] },

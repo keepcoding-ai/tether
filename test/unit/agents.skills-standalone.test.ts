@@ -95,16 +95,14 @@ test('the rule itself bites: bad samples are refused, good ones accepted', () =>
   }
 })
 
-test('the library (but tether-dev) has no machine path and no link out of its folder', () => {
+test('the library has no machine path and no link out of its folder', () => {
   // Made-up examples of an argument, not real places. Exact pieces, by skill.
   const EXAMPLES: Record<string, string[]> = {
     efforts: ['C:\\\\caminho\\\\absoluto\\\\relatorio.pdf', 'C:\\\\repos\\\\app'],
     issue: ['C:/…/relatorio.pdf'],
     todo: ['d:/my-note.md'],
   }
-  // tether-dev is skipped: it is about the tether's own source, so source paths are its subject.
   for (const s of skillsOf()) {
-    if (s.name === 'tether-dev') continue
     const dir = join(libraryDir(), s.name)
     const allowed = new Set(EXAMPLES[s.name] ?? [])
     for (const f of mdFiles(dir)) {
@@ -140,3 +138,15 @@ test('every agents_<verb> cited by conduct and conduct-desk is a real verb, with
   }
   for (const p of ['brief', 'model', 'effort']) assert.ok(verbs.get('open')!.includes(p), `open ${p}`)
   for (const p of ['guia', 'file']) assert.ok(verbs.get('compact')!.includes(p), `compact ${p}`)})
+
+test('no skill of the library names someone of this house', () => {
+  // Names of the people of this house must not reach the customer through a skill's text.
+  const HOUSE = /\b(guga|francine|atrium|souless)\b/i
+  assert.ok(HOUSE.test('a Guga'), 'the rule catches a name that is there')
+  for (const s of skillsOf()) {
+    for (const f of mdFiles(join(libraryDir(), s.name))) {
+      const m = readFileSync(f, 'utf8').match(HOUSE)
+      assert.equal(m, null, `${s.name}/${relative(libraryDir(), f)} names "${m?.[0]}"`)
+    }
+  }
+})

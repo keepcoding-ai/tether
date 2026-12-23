@@ -30,10 +30,10 @@ export interface NoteChannels {
     pickSaveAs: (currentPath: string) => string | null
     /** A repository's `.gitignore` gets `.tether/` (`add`), or the question is not asked again for it. */
     gitignore: (repoRoot: string, add: boolean) => void
-    /** "Abrir no navegador": an existing .html file with the system's program. */
+    /** "Abrir no navegador": an existing .html or .pdf file with the system's program. */
     openInBrowser: (path: string) => { ok: true } | { ok: false; message: string }
     /** An HTML preview's folder is opened for its session; the webview may then be mounted with that partition and the answered address, once. */
-    htmlOpen: (partition: string, path: string) => PreviewOpened
+    htmlOpen: (partition: string, path: string, fragment?: string) => PreviewOpened
   }
   send: {
     /** That preview closed, or shows another page: its folder is taken away. */

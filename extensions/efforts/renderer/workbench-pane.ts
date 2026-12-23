@@ -11,6 +11,7 @@ import { createSelect } from '../../../app/renderer/select-button.ts'
 import { el } from './dom.ts'
 import { EffortWork } from './effort-work.ts'
 import { WORKBENCH_HINTS } from './effort-rules.ts'
+import type { DoneActs } from './done-box.ts'
 import { createFilterBar } from './filter-bar.ts'
 import { glyph } from './glyphs.ts'
 import type { WorkbenchHost } from './host.ts'
@@ -24,7 +25,7 @@ import { createMural } from './mural.ts'
 import { muralOrder, panelData } from './mural-rules.ts'
 import { createPanel } from './panel-view.ts'
 import {
-  anyFilter, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, emptyFilter, nextSort, NO_DESK, ownerOptions, ownerState, readState,
+  anyFilter, ARCHIVE_BLOCK, barOn, boardColumns, decisionCount, decisionsLabel, deskChoices, effortsLabel, emptyFilter, foldDone, nextSort, NO_DESK, ownerOptions, ownerState, readState,
   sortList, stateParams, visible, type Filter, type Sort, type SortKey, type ViewKey, type WbState,
 } from './workbench-rules.ts'
 import { paintWaiting, WorkbenchForms } from './workbench-work.ts'
@@ -69,12 +70,20 @@ export class WorkbenchPane implements IContentRenderer, PaneWork {
   private readonly newBtn = el('button', 'ef-btn pri')
   private readonly main = el('div', 'ef-main')
   private readonly notice = el('div', 'ef-notice')
-  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, () => { this.set({ allDone: !this.state.allDone }) }, tab => { this.set({ tab }) })
-  private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) })
+  /** How much of the archive "Ver todos" has loaded; this window's only, back to one block on "Mostrar só 5". */
+  private archiveLimit = ARCHIVE_BLOCK
+  private readonly doneActs: DoneActs = {
+    open: (id, how) => { this.host.openEffort(id, how) },
+    reopen: id => { this.change(`reopen:${id}`, 'reabertura em andamento', 'reopen', { effort: id }) },
+    toggle: () => { this.archiveLimit = ARCHIVE_BLOCK; this.set({ allDone: !this.state.allDone }) },
+    more: () => { this.archiveLimit += ARCHIVE_BLOCK; this.schedule() },
+  }
+  private readonly kanban = createKanban((id, how) => { this.host.openEffort(id, how) }, this.doneActs, tab => { this.set({ tab }) })
+  private readonly list = createList((id, how) => { this.host.openEffort(id, how) }, key => { this.sortBy(key) }, this.doneActs)
   private readonly mural = createMural({
     open: (id, how) => { this.host.openEffort(id, how) },
     setStatus: (id, status) => { this.change('status', 'mudança de estado em andamento', 'set', { effort: id, status }) },
-  })
+  }, this.doneActs)
   private readonly panel = createPanel((id, how) => { this.host.openEffort(id, how) }, status => { this.set({ view: 'kanban', filter: { ...emptyFilter(), status } }) })
   private readonly bar = createFilterBar(filter => { this.set({ filter }) }, {
     create: opener => { this.forms.label(undefined, opener) },
@@ -341,19 +350,21 @@ export class WorkbenchPane implements IContentRenderer, PaneWork {
     this.notice.hidden = !waiting
     if (waiting) this.drawNotice(c.error)
     if (kanban) {
-      const columns = boardColumns(all, this.state, now)
-      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, this.state.allDone, { tier: this.tier, tab: this.state.tab })
+      const columns = boardColumns(all, this.state, now, this.archiveLimit)
+      this.kanban.update(columns, anyFilter(this.state.filter), on && !barOn(this.state.filter), ctx, { tier: this.tier, tab: this.state.tab }, now)
       c.wantCode(columns.flatMap(col => col.cards.map(s => s.id)))
     } else if (view === 'mural') {
-      const cards = muralOrder(shown)
-      this.mural.update(cards, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now)
+      const { rest, done } = foldDone(shown, now, this.state.allDone, this.archiveLimit)
+      const cards = muralOrder(rest)
+      this.mural.update(cards, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now, done)
       c.wantCode(cards.map(s => s.id))
     } else if (view === 'panel') {
       this.panel.update(panelData(base), ctx, now)
     } else {
       const names = { desk: (id: string | undefined) => (id ? deskView({ desk: id }, deskMap)?.text ?? '' : ''), label: (id: string) => c.label(id)?.text ?? '' }
-      const rows = sortList(shown, this.state.sort, names)
-      this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now)
+      const { rest, done } = foldDone(shown, now, this.state.allDone, this.archiveLimit)
+      const rows = sortList(rest, this.state.sort, names)
+      this.list.update(rows, this.state.sort, ctx, all.length === 0 ? 'Nenhuma frente ainda.' : 'Nenhuma frente com esse filtro', now, done)
       c.wantCode(rows.map(s => s.id))
     }
 

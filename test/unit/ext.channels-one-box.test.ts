@@ -45,7 +45,7 @@ function channelHost(c: ReturnType<typeof channelOf>, said: readonly unknown[] =
     channels: () => [c],
     agent: () => undefined, personEmblem: () => undefined, onDidChangeEmblems: () => ({ dispose() {} }), moderatorName: () => undefined,
     copyLink() {}, emblemMenu() {}, movePane() {}, closePane() {}, tabMenu() {},
-    ...(c.kind === 'broadcast' ? { broadcast: { agents: () => [], pickTarget: async () => undefined } } : {}),
+    ...(c.kind === 'broadcast' ? { broadcast: { agents: () => [], onDidChange: () => ({ dispose() {} }) } } : {}),
     ...services,
   }
 }
@@ -221,6 +221,16 @@ describe('a broadcast counts the agents it reached', () => {
     page.body.replaceChildren()
     const none = await drawChannel(channelOf('b_2', 'todos', 'broadcast'), 'tab', [])
     assert.match(header(none), /^0 agentes/)
+    assert.match(none.list.textContent, /Nenhuma mensagem ainda\..*Escolha quem recebe/)
+    assert.equal(none.pane.querySelector('.ch-join-empty'), null, 'nobody joins a broadcast')
+    assert.equal(none.pane.querySelector('.ch-join')?.hidden ?? true, true)
+    assert.equal(none.pane.querySelector('.ch-madd'), null, 'no "Adicionar" in the members column')
+    const field = none.box.querySelector('.ch-field') as unknown as FakeElement & { value: string; selectionStart: number; selectionEnd: number }
+    field.value = '/'
+    field.selectionStart = field.selectionEnd = 1
+    field.fire('input')
+    assert.match(none.pane.textContent, /silenciar/, 'the "/" list is open')
+    assert.doesNotMatch(none.pane.textContent, /\/entrar/)
     none.dispose()
   })
 

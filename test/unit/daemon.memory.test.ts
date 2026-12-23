@@ -88,12 +88,14 @@ describe('endedAt and memoryMB in the daemon', () => {
     await waitUntil(() => (last()?.memoryMB ?? 0) > 0, 30_000, 'a memory sample')
     assert.equal(last()!.endedAt, undefined)
     assert.ok(last()!.memoryMB! > 1 && last()!.memoryMB! < 4096)
+    assert.deepEqual(Object.keys(daemon.slotMemory()), [slotId], 'the persisted ruler reads the same sample')
 
     const before = Date.now()
     await r.client.request({ t: 'stop', slotId })
     await waitUntil(() => last()?.status === 'exited', 15_000, 'exit')
     const ended = last()!
     assert.equal(ended.memoryMB, undefined)
+    assert.deepEqual(daemon.slotMemory(), {})
     assert.ok(ended.endedAt && Date.parse(ended.endedAt) >= before - 1000)
     r.client.close()
 

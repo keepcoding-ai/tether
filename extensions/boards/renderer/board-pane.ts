@@ -14,9 +14,10 @@ import { issueTitled, STAGE_MANY } from '../../issues/words.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
+import type { AgentLinkDeps } from '../../issues/renderer/agent-link.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
-import { BoardFeed, MORE_PER, WIDE_MAX, type FeedChange } from './feed.ts'
+import { BoardFeed, MORE_PER, WIDE_MAX, WIDE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, isNarrow, KN_CHOICES, KN_LABEL, knIcon, knNow, knOf, openStages, readingOrder, type KnMode } from './fit.ts'
 import { followsPlace, passesDesk } from '../desk-rules.ts'
@@ -24,6 +25,8 @@ import { boardParams, boardTitle, noticeOf, seenWide } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
 import { BY, ListView, type QuietLine } from './list-view.ts'
 import { syncTake } from './answer-view.ts'
+import { ARCHIVE_BLOCK, closedView, type ClosedView } from '../closed-rules.ts'
+import { createDoneBox, type DoneBox } from './done-box.ts'
 import { OneFlow } from './one-flow.ts'
 import { offerLine, offers, passLine, waitingIds, waitsForYou } from '../one-rules.ts'
 import {
@@ -53,6 +56,8 @@ export interface BoardHost {
   /** The agents of the window, by slot id. */
   agents(): readonly { slot: string; name: string }[]
   nameOf(slot: string): string
+  /** What an owner's name on a card or a row needs to lead to the agent's tab; absent: plain text. */
+  agentLinks?: AgentLinkDeps
   say(text: string): void
   /** Opens an issue (the app's own link, with its gestures). */
   follow(issue: string): void
@@ -62,7 +67,7 @@ export interface BoardHost {
   now(): number
   /** The desk of each place (a tab, a pad); absent where the app gives none. */
   desks?: PlaceDesks
-  /** The queue desks, by id (the choices of the mesa condition). */
+  /** The desks an issue can be in: the queue desks, then the four drawers (names and choices). */
   deskList?(): readonly { id: string; name: string }[]
 }
 
@@ -85,6 +90,7 @@ interface Column {
   cards: HTMLElement
   empty: HTMLElement
   more: HTMLButtonElement
+  done: DoneBox | undefined
   /** What the rail and the tab say now (so a repaint with the same words writes nothing). */
   said: string
   n: number
@@ -177,6 +183,10 @@ export class BoardPane {
   private readonly note = el('div', 'bd-bz')
   private kanban: HTMLElement | undefined
   private listV: ListView | undefined
+  /** "Ver todos" of the closed ones, and how much of the archive it shows: this pane's alone. */
+  private closedOpen = false
+  private closedLimit = ARCHIVE_BLOCK
+  private readonly reopening = new Set<string>()
   private panelV: PanelView | undefined
   private readonly flip = el('span', 'bd-flip')
   /** What the person changed in how to look, until the record has it. */
@@ -707,12 +717,17 @@ export class BoardPane {
     }
     this.listV.element.hidden = false
     const order = this.orderNow()
-    const items = this.items()
+    const all = this.items()
     const now = this.host.now()
-    this.tidyN = tidyCount(items, now)
+    this.tidyN = tidyCount(all, now)
+    // The closed ones past the latest five leave the rows (and all of them while "Ver todos" is open): the box under the list has them.
+    const closed = this.tidy ? undefined : this.closedNow()
+    const rows = new Set(closed && !closed.open ? closed.shown.map((s) => s.id) : [])
+    const items = closed ? all.filter((s) => s.stage !== 'closed' || rows.has(s.id)) : all
     this.listV.paint({
-      items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
+      items, closed, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
+      ...(this.host.agentLinks ? { agentLinks: this.host.agentLinks } : {}),
       empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -724,6 +739,33 @@ export class BoardPane {
     this.paintAsk()
     this.takeAltFocus()
     this.drawnLay = this.layKey()
+  }
+
+  // ---- the closed ones ---------------------------------------------------------------------
+
+  /** What the closed stage shows (closed-rules.ts), undefined when the board does not list it. */
+  private closedNow(): ClosedView | undefined {
+    const d = this.feed.data
+    const data = d.stage('closed')
+    if (!data) return undefined
+    const now = this.host.now()
+    return closedView({
+      items: d.shown('closed', this.word, now), loaded: data.issues, total: data.total, narrowed: this.word.trim() !== '' || d.byDesk,
+      open: this.closedOpen, limit: this.closedLimit, now,
+    })
+  }
+
+  private repaintClosed(): void {
+    if (this.view() === 'list') this.paintList()
+    else if (this.view() === 'kanban') this.paintStage('closed')
+  }
+
+  private reopen(id: string): void {
+    if (this.reopening.has(id)) return
+    this.reopening.add(id)
+    this.host.client.act({ issue: id, do: 'reopen' })
+      .catch((e: unknown) => { this.host.say(e instanceof Error ? e.message : String(e)) })
+      .finally(() => { this.reopening.delete(id) })
   }
 
   // ---- the board's own order ---------------------------------------------------------------
@@ -1470,7 +1512,7 @@ export class BoardPane {
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
     const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
-    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now())
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now(), this.host.agentLinks)
     this.drawnLay = this.layKey()
   }
 
@@ -1645,9 +1687,11 @@ export class BoardPane {
     const more = el('button', 'bd-more')
     more.type = 'button'; more.dataset.act = 'more'; more.dataset.stage = stage
     more.hidden = true
+    const done = stage === 'closed' ? createDoneBox() : undefined
     scroll.append(cards, empty, more)
+    if (done) scroll.append(done.element)
     section.append(rail, h, scroll)
-    return { stage, section, rail, railCount, railWait, count, cards, empty, more, said: '', n: 0, w: 0, st: '' }
+    return { stage, section, rail, railCount, railWait, count, cards, empty, more, done, said: '', n: 0, w: 0, st: '' }
   }
 
   private paintStages(t: Touched): void {
@@ -1669,16 +1713,20 @@ export class BoardPane {
     const data = this.feed.data.stage(stage)
     if (!c || !data) return
     const now = this.host.now()
+    const closed = stage === 'closed' ? this.closedNow() : undefined
     const shown = this.feed.data.shown(stage, this.word, now)
     const word = this.word.trim() !== ''
     const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
     c.section.setAttribute('aria-label', `${STAGE_MANY[stage]}, ${n}`)
-    const views = shown.map((s) => cardView(s, now))
-    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, buildCard).length
-    c.empty.hidden = views.length > 0
-    const left = this.feed.data.left(stage)
+    const views = (closed ? (closed.open ? [] : closed.shown) : shown).map((s) => cardView(s, now, this.host.agentLinks))
+    this.built += reconcile(c.cards, views, (v) => v.id, cardSig, (v) => buildCard(v, this.host.agentLinks)).length
+    c.done?.update(closed, now)
+    c.empty.hidden = views.length > 0 || (c.done !== undefined && !c.done.element.hidden)
+    // The closed column pages through its own box, and asks by itself for what the latest five and the numbers need.
+    if (closed?.want && (this.feed.data.stage(stage)?.issues.length ?? 0) < WIDE_MAX && this.feed.state.status === 'ready' && !this.feed.state.offline) this.feed.loadMore(stage, WIDE_PER)
+    const left = closed ? 0 : this.feed.data.left(stage)
     c.more.hidden = left <= 0
     if (left > 0) {
       c.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_PER ? `mais ${MORE_PER} de ${left}` : `mais ${left}`))
@@ -1811,7 +1859,7 @@ export class BoardPane {
     if (a) { this.act(a, e); return }
     if (t.closest('.bd-ra') || t.closest('.bd-pk')) return
     const card = t.closest<HTMLElement>('[data-open]')
-    if (card?.dataset.open && this.listV?.element.contains(card) && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); this.chooseRow(card.dataset.open, e.shiftKey); return }
+    if (card?.dataset.open && this.listV?.element.contains(card) && !card.closest('.bd-done') && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); this.chooseRow(card.dataset.open, e.shiftKey); return }
     if (card?.dataset.open) this.host.follow(card.dataset.open)
   }
 
@@ -1863,6 +1911,9 @@ export class BoardPane {
       case 'clear': this.commit(clearAll(this.filterNow())); break
       case 'qoff': this.setWord(''); this.qin.focus(); break
       case 'keep': this.keepWord(); break
+      case 'done-all': this.closedOpen = !this.closedOpen; this.closedLimit = ARCHIVE_BLOCK; this.repaintClosed(); break
+      case 'done-older': this.closedLimit += ARCHIVE_BLOCK; this.repaintClosed(); break
+      case 'done-reopen': if (a.dataset.id) this.reopen(a.dataset.id); break
       case 'more': if (stage) { this.feed.loadMore(stage); this.paintStage(stage) } break
       case 'rail':
         if (stage) this.openStage(stage)

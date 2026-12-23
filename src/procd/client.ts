@@ -5,12 +5,14 @@ import { connect, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { encode, LineParser, type ParsedLine } from '../daemon/ndjson.ts'
 import { spawnDetachedNode } from '../daemon/client.ts'
+import { refusalWatch } from '../daemon/start-refusal.ts'
 import { HandshakeReader } from '../daemon/handshake.ts'
-import { clientProof, daemonProof, hostKeyPath, isNonce, newNonce, readKeyFile, sameProof, servedHome } from '../daemon/pipe-key.ts'
+import { clientProof, daemonProof, hostKeyPath, isNonce, KeyRefusedError, newNonce, readKeyFile, sameProof, servedHome } from '../daemon/pipe-key.ts'
 import { tetherHome } from '../core/paths.ts'
 import type { ExeName } from '../core/exe.ts'
 import {
   PROCD_PROTOCOL_VERSION,
+  procdLogPath,
   type HostCap,
   type HostErrorCode,
   type HostEvent,
@@ -51,6 +53,8 @@ export interface HostTarget {
   main: string
   /** The environment variable that carries the pipe to the host. */
   pipeEnv: string
+  /** The host's log in its home, where a host that refuses to start says why. */
+  logPath: (home: string) => string
 }
 
 export const PROCD_TARGET: HostTarget = {
@@ -59,6 +63,7 @@ export const PROCD_TARGET: HostTarget = {
   // Lazy: the app bundles this module as CJS, where import.meta.url is empty and evaluating it at load would throw.
   get main() { return fileURLToPath(new URL('./main.ts', import.meta.url)) },
   pipeEnv: 'TETHER_PROCD_PIPE',
+  logPath: procdLogPath,
 }
 
 export interface HostOpenOptions {
@@ -66,6 +71,8 @@ export interface HostOpenOptions {
   home?: string
   /** Accept a host before protocol 2 (it checks nobody): only to ping it or ask it to leave. */
   legacy?: boolean
+  /** Told why tryOpen gave up on a host that answers but whose key does not serve. */
+  log?: (msg: string) => void
 }
 
 export interface LaunchHostOptions {
@@ -84,6 +91,8 @@ export class HostClient extends EventEmitter<Events> {
   readonly hello: HostHello
   private readonly socket: Socket
   private parser = new LineParser()
+  /** Told around each chunk read from the host: everything it carries is handled in one synchronous stretch. */
+  meter: { enter(): void; exit(): void } | undefined
   private nextId = 1
   private readonly waiting = new Map<number, { resolve: (r: HostOkReply) => void; reject: (e: Error) => void }>()
   private closed = false
@@ -129,7 +138,9 @@ export class HostClient extends EventEmitter<Events> {
         const theirs = auth.auth
         if (!theirs || !isNonce(theirs.nonce) || typeof theirs.proof !== 'string') throw new Error('resposta de identificação inválida do anfitrião')
         const keyPath = hostKeyPath(home, pipe)
-        const key = await readKeyFile(keyPath)
+        const key = await readKeyFile(keyPath).catch((e: unknown) => {
+          throw e instanceof KeyRefusedError ? new HostRequestError('auth-failed', e.message) : e
+        })
         if (!key) throw new HostRequestError('auth-failed', `não encontrei a chave do anfitrião em ${keyPath}: este cliente e o anfitrião usam a mesma pasta do tether (TETHER_HOME)?`)
         // A HostRequestError: `ensure` must not launch a host over it (that one could not listen anyway); the caller is told.
         if (!sameProof(theirs.proof, daemonProof(key, nonce, theirs.nonce, 'tether-host'))) throw new HostRequestError('auth-failed', `quem responde em ${pipe} não provou ter a chave de ${keyPath}`)
@@ -152,11 +163,12 @@ export class HostClient extends EventEmitter<Events> {
     }
   }
 
-  /** Like `open`, but never throws: undefined when no host answers on the pipe (or it speaks another protocol version). */
+  /** Like `open`, but never throws: undefined when no host answers on the pipe (or it speaks another protocol version). A host that answers and cannot be trusted goes to `how.log`. */
   static async tryOpen(pipe: string, timeoutMs = 5_000, how: HostOpenOptions = {}): Promise<HostClient | undefined> {
     try {
       return await HostClient.open(pipe, timeoutMs, how)
-    } catch {
+    } catch (e) {
+      if (e instanceof HostRequestError && e.code === 'auth-failed') how.log?.(e.message)
       return undefined
     }
   }
@@ -188,7 +200,8 @@ export class HostClient extends EventEmitter<Events> {
     }
     // The host launched here runs with TETHER_HOME = opts.home: its key is there.
     const how = { home: opts.home }
-    await spawnDetachedNode({
+    const since = Date.now()
+    const pid = await spawnDetachedNode({
       name: target.exe,
       what: target.what,
       home: opts.home,
@@ -198,6 +211,7 @@ export class HostClient extends EventEmitter<Events> {
       ...(opts.log ? { log: opts.log } : {}),
     })
     const deadline = Date.now() + timeoutMs
+    const refusal = refusalWatch(target.what, target.logPath(opts.home), pid, since)
     let last: Error | undefined
     while (Date.now() < deadline) {
       try {
@@ -205,6 +219,7 @@ export class HostClient extends EventEmitter<Events> {
       } catch (e) {
         if (e instanceof HostRequestError) throw e
         last = e as Error
+        await refusal()
         await new Promise((r) => setTimeout(r, 150))
       }
     }
@@ -246,7 +261,11 @@ export class HostClient extends EventEmitter<Events> {
     this.parser = start.parser
     for (const line of start.lines) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
     this.socket.on('data', (chunk: string) => {
-      for (const line of this.parser.push(chunk)) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
+      const meter = this.meter
+      meter?.enter()
+      try {
+        for (const line of this.parser.push(chunk)) if (line.value) this.onMessage(line.value as HostReply | HostEvent)
+      } finally { meter?.exit() }
     })
     this.socket.on('error', () => { /* surfaces as close */ })
     this.socket.on('close', () => {

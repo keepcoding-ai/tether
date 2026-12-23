@@ -70,7 +70,7 @@ Use as palavras do PO. Escreva o que ele vê, e deixe de fora a solução que vo
 
 ## 4. Como você rege: com mesa ou sem mesa
 
-Quem diz é o `agents_list` do passo 2 da abertura (§5).
+Quem diz é o `agents_list` do passo 2 da abertura (§5). Sem as ferramentas `agents_*`, você não tem mesa.
 
 **Você é dono de uma mesa** → aja como em `conduct-desk`. As guias da mesa são a sua orquestra.
 - Cada tarefa vai para uma guia, por `agents_send`, com começo, meio e fim.
@@ -113,7 +113,7 @@ Se as skills `conduct` e `conduct-desk` estiverem à mão, carregue a do seu cas
 **Ao fechar um marco:**
 1. Prove você mesmo e compare com a visão e com o que o PO aprovou, não só com os testes: com isto na mão, ele tem o que estava vendo? Se ela aprovou um desenho, ponha o resultado ao lado dele.
 2. Entregue o que ficou pronto com `issues_deliver`, dizendo como conferir. Não espere o último para entregar o primeiro.
-3. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`).
+3. Escreva a nota de retomada (§6). Se a conversa está longa, compacte (`agents_compact`; sem essa ferramenta, peça à pessoa que compacte).
 
 **No fim:** nada mais em suas mãos, a issue fica apresentada e você para. Devolveram um entregável: refaça e entregue de novo. Antes de fechar, releia a visão: ela se realizou? Tudo aprovado e plano cumprido: feche com `issues_close`, dizendo o que foi entregue e onde.
 

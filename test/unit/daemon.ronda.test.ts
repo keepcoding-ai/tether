@@ -219,6 +219,7 @@ describe('ronda: daemon clock, through the channel', () => {
     assert.equal(sent(id), 0, 'nothing sent through several retries while claimed')
     claim.release(false)
     await waitUntil(() => sent(id) >= 1, 10_000, 'ronda on the retry after the release')
+    await waitUntil(() => received(rec, id).length >= 1, 10_000, 'the agent receiving the ronda')
     assert.equal(received(rec, id).length, 1)
     rec.close()
   })

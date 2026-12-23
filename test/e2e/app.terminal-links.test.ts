@@ -136,6 +136,13 @@ async function ctrlClick(page: Page, p: { x: number; y: number }): Promise<void>
   await page.mouse.move(5, 5)
 }
 
+/** A followed link to what has no tab yet is seen in the quick view first: "Abrir nesta mesa" makes it the tab, as the link did. */
+async function keep(page: Page): Promise<void> {
+  await page.waitForSelector('#peek[data-open="true"]')
+  await page.locator('#peek button.peek-open:visible').click()
+  await page.waitForSelector('#peek[data-open="true"]', { state: 'detached' })
+}
+
 test('app terminal links: Ctrl+click opens the printed path (opening folder, tab group, line:col); folders, binaries and executables follow the Quick Open rules', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
@@ -192,6 +199,7 @@ test('app terminal links: Ctrl+click opens the printed path (opening folder, tab
     await sleep(500)
     assert.equal((await notes(page)).length, 0, 'a plain click opens nothing')
     await ctrlClick(page, relPoint)
+    await keep(page)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const [app1] = await notes(page)
     assert.equal(app1!.path.toLowerCase(), join(open, 'src', 'app.ts').toLowerCase())
@@ -214,6 +222,7 @@ test('app terminal links: Ctrl+click opens the printed path (opening folder, tab
     const half = Math.floor(outside.length / 2)
     const absPrinted = await print(page, shell!, outside.slice(0, half), `${outside.slice(half)}:2`)
     await ctrlClick(page, await pointOf(page, shell!, absPrinted, 3))
+    await keep(page)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
     const outNote = (await notes(page)).find(n => n.path.toLowerCase() === outside.toLowerCase())
     assert.ok(outNote, 'the absolute path opened')
@@ -232,6 +241,7 @@ test('app terminal links: Ctrl+click opens the printed path (opening folder, tab
     await focusPane(page, shell!)
     const doc = await print(page, shell!, 'do', 'cs/note.md')
     await ctrlClick(page, await pointOf(page, shell!, doc))
+    await keep(page)
     await page.waitForFunction(() => window.__tether.notes().length === 3)
     const docNote = (await notes(page)).find(n => n.path.toLowerCase().endsWith('note.md'))!
     assert.equal(docNote.path.toLowerCase(), join(open, 'docs', 'note.md').toLowerCase(), 'the OPENING folder\'s file, not the cwd\'s')

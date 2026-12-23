@@ -1,6 +1,6 @@
 // The pure rules of the workflow on the issue's tab: the words of the section, of its rows and of the model's line, what the person's text
 // says, and what applying a shared workflow asks. No DOM, no clock (`now` comes from the caller), no requests.
-import { LIMITS } from '../rules.ts'
+import { LIMITS, USER } from '../rules.ts'
 import type { Deviation, IssueDocument, WfRule } from '../schema.ts'
 import { asList, diffFromBase } from '../wf-origin.ts'
 import { plural, whenText } from './view-rules.ts'
@@ -45,7 +45,7 @@ export function devLine(d: Deviation, now: number): DevLine {
 }
 
 /**
- * Where the rules came from, in words: "modelo X e Y. Mudou aqui: 2 regras a mais, 1 a menos". A model that is no shared workflow
+ * Where the rules came from, in words: "modelo X e Y. Mudou aqui: 2 regras a mais, 1 a menos"; nothing changed, only "modelo X" (the drawing says no more). A model that is no shared workflow
  * any more reads "X, já apagado". Undefined for an issue whose rules were written by hand.
  */
 export function originWords(doc: WfDoc): string | undefined {
@@ -72,7 +72,7 @@ export function originParts(doc: WfDoc): OriginPart[] | undefined {
     if (i > 0) out.push({ text: i === names.length - 1 ? ' e ' : ', ' })
     out.push(linkable ? { text: name, workflow: ids[i]! } : { text: name })
   })
-  out.push({ text: `${doc.modelGone === true ? ', já apagado' : ''}. ${changes.length > 0 ? `Mudou aqui: ${changes.join(', ')}` : 'Igual ao modelo'}` })
+  out.push({ text: `${doc.modelGone === true ? ', já apagado' : ''}${changes.length > 0 ? `. Mudou aqui: ${changes.join(', ')}` : ''}` })
   return out
 }
 
@@ -122,4 +122,38 @@ export const mergeHint = (missing: number, have: number): string => `soma ${miss
 export const saveName = (title: string): string => {
   const one = title.replace(/\s+/g, ' ').trim()
   return one.length > LIMITS.title ? one.slice(0, LIMITS.title).trim() : one
+}
+
+// ---- the rules changed by somebody else while the person writes ------------------------------------------------------------------
+
+/** Who changed something: the agent or the person (`by` is USER). */
+export interface WfTaker { by: string; byName: string }
+
+/** Two texts say the same rules (the way the daemon reads them: one per line, bullets and blank lines dropped). */
+export const sameRules = (a: string, b: string): boolean => {
+  const x = ruleLines(a)
+  const y = ruleLines(b)
+  return x.length === y.length && x.every((l, i) => l === y[i])
+}
+
+/**
+ * The rules the issue has now (`now`) differ from what the field started with (`base`) and from what she wrote (`draft`): somebody changed
+ * them meanwhile. When the new rules are her base (it went back) or her draft (they say what she wrote), there is nothing to tell.
+ */
+export const rulesTaken = (base: string, draft: string, now: string): boolean => !sameRules(now, base) && !sameRules(now, draft)
+
+/** What somebody did to the rules while the person wrote, and which text wins on save. No `who`: not known yet. The same choices as the vision's `takenLine`. */
+export function wfTakenLine(was: string, now: string, who: WfTaker | 'nobody' | undefined): string {
+  const gone = ruleLines(now).length === 0
+  const fresh = ruleLines(was).length === 0
+  const did = gone ? 'tirou' : fresh ? 'escreveu' : 'mudou'
+  if (who === undefined) return `As regras foram ${gone ? 'tiradas' : fresh ? 'escritas' : 'mudadas'} enquanto você escrevia. Se você salvar, vale a sua.`
+  if (who !== 'nobody' && who.by === USER) return `Você ${did} as regras noutra guia. Se salvar aqui, vale esta.`
+  return `${(who !== 'nobody' && who.byName) || 'Alguém'} ${did} as regras enquanto você escrevia. Se você salvar, vale a sua.`
+}
+
+/** The newest change of the rules in the activity (newest first): who did it. */
+export const wfTakerOf = (lines: readonly (WfTaker & { act: string })[]): WfTaker | undefined => {
+  const l = lines.find((x) => x.act === 'workflow')
+  return l === undefined ? undefined : { by: l.by, byName: l.byName }
 }

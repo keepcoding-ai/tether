@@ -52,6 +52,8 @@ export interface EffortEmbedSource {
   answer(effortId: string, decisionId: string, a: EffortAnswer): Promise<EffortAct>
   /** "Aceitar" of "Conferir": the effort goes to Concluído. */
   accept(effortId: string): Promise<EffortAct>
+  /** "Reabrir" of a done effort: it goes back to Andando. */
+  reopen(effortId: string): Promise<EffortAct>
   open(effortId: string, how?: EffortOpenHow): void
   /** The quick view of the effort docked on `over`; `large` the large card. */
   peek(effortId: string, over: HTMLElement, large?: boolean): void
@@ -71,6 +73,7 @@ export interface EffortEmbedFeed {
   onDidChange(listener: () => void): { dispose(): void }
   answer(effortId: string, decisionId: string, a: EffortAnswer): Promise<EffortAct>
   accept(effortId: string): Promise<EffortAct>
+  reopen(effortId: string): Promise<EffortAct>
   open(effortId: string, how?: EffortOpenHow): void
   peek(effortId: string, over: HTMLElement, large?: boolean): void
   create(opener?: HTMLElement): Promise<void>
@@ -119,6 +122,7 @@ export function createEffortEmbeds(): EffortEmbedPublisher {
     },
     answer: async (effortId, decisionId, a) => source ? source.answer(effortId, decisionId, a) : OFF,
     accept: async effortId => source ? source.accept(effortId) : OFF,
+    reopen: async effortId => source ? source.reopen(effortId) : OFF,
     open: (effortId, how) => { source?.open(effortId, how) },
     peek: (effortId, over, large) => { source?.peek(effortId, over, large) },
     create: async opener => { await source?.create(opener) },

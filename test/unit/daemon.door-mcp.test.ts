@@ -13,8 +13,9 @@ import '../../src/agents/load.ts'
 import { agentRegistry, channelArgsOf, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
-import { handsChannelPlan } from '../../extensions/hands/daemon.ts'
-import { soulChannelPlan } from '../../extensions/soul/daemon.ts'
+import { claudeSoulAgent } from '../../extensions/claude-soul/daemon.ts'
+import { handsAgent, handsChannelPlan } from '../../extensions/hands/daemon.ts'
+import { soulAgent, soulChannelPlan } from '../../extensions/soul/daemon.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DoorMcp, DOOR_INSTRUCTIONS, toolNameOf, toolResultOf } from '../../src/daemon/door/mcp.ts'
 import type { LaunchContext, SlotPort } from '../../src/daemon/door/port.ts'
@@ -314,9 +315,9 @@ describe('agent door MCP server (D5)', () => {
 
   test('soul: the delivery on appends `--channels tether` after its MCP file; nothing on, or a remote host, gives no channel', async () => {
     const { mcp, verbs } = make()
-    const soul = agentRegistry.get('soul')!
+    const soul = soulAgent
     assert.equal(soul.mcp?.http, true)
-    assert.equal(soul.channel, undefined, 'no ronda for soul')
+    assert.equal(soul.channel, undefined, 'its channels go through channelPlan')
     const soulPlan = (...args: string[]): LaunchPlan => ({ command: 'node', args: ['soul.mjs', '-g', ...args], cwd: '.', env: { PATH: 'x' } })
     const sctx = (slotId: string): LaunchContext => ctxOf(slotId, { agent: soul, channel: undefined, rondaOffered: false })
     const own = new DisposableStore()
@@ -349,7 +350,7 @@ describe('agent door MCP server (D5)', () => {
 
   test('hands: always remote (-H), yet the delivery on offers the door over --mcp-config and appends `--channels tether`', async () => {
     const { mcp, verbs } = make()
-    const hands = agentRegistry.get('hands')!
+    const hands = handsAgent
     assert.equal(hands.mcp?.http, true)
     assert.equal(hands.channel, undefined, 'no ronda for hands')
     assert.equal(hands.channelPlan, handsChannelPlan)
@@ -390,7 +391,7 @@ describe('agent door MCP server (D5)', () => {
       await fetch(url, { headers: { accept: 'text/event-stream', authorization: `Bearer ${key}`, 'mcp-session-id': init.session! }, signal: ac.signal })
       await waitUntil(() => mcp.connected(slotId), 5_000, `${slotId} stream open`)
     }
-    const soulCtx = (slotId: string): LaunchContext => ctxOf(slotId, { agent: agentRegistry.get('soul')!, channel: undefined, rondaOffered: false })
+    const soulCtx = (slotId: string): LaunchContext => ctxOf(slotId, { agent: soulAgent, channel: undefined, rondaOffered: false })
     // Tools only, no ronda: soul's stream opens and its client declares the capability (as soul does), but the plan took no channel.
     own.add(verbs.register('ext', verb('tool')))
     await open('w1', 'claude-code', soulCtx('w1'))
@@ -411,7 +412,7 @@ describe('agent door MCP server (D5)', () => {
     // Claude pela Soul: Claude Code on the hands' API key drops the development channels, while its stream opens. With the
     // delivery on, its launch takes no channel flag, and the open stream does not make it wake (the delivery types instead).
     const on2 = mcp.enableDelivery()
-    const cs = agentRegistry.get('claude-soul')!
+    const cs = claudeSoulAgent
     const csCtx = ctxOf('w5', { agent: cs, channel: undefined, rondaOffered: false })
     const planned = await mcp.prepare(plainPlan(), csCtx)
     assert.equal(planned.channel, false)

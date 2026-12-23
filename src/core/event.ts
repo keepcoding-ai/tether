@@ -76,6 +76,11 @@ export interface SlotMeta {
   createdBy?: { ext: string; slotId?: string }
   /** Who made this slot: the person, or an agent (its extension, slot and name when known). Absent on slots from before the field existed: never backfilled. */
   creator?: SlotCreator
+  /**
+   * A shell: the agents that typed in it or started it since the person last did (their slot ids), so what one left running there
+   * keeps acting as that agent (daemon/server.ts actorOf). Kept by tetherd. Absent: none.
+   */
+  usedByAgents?: string[]
   /** ISO time the person last typed into this slot (keys from a person's client; never agent sends nor output). Written at most once a minute. Absent: never recorded. */
   lastPersonInputAt?: string
   /** The first thing submitted to the slot (Enter), as one trimmed line of at most 120 characters. Never set on shell slots (what is typed there may be a secret). Absent: nothing submitted yet, a shell, or the slot predates the field. */
@@ -105,6 +110,8 @@ export interface SlotMeta {
   emblem?: string
   /** The hue the person chose for the agent (HSL, integer 0..359). Absent: the one derived from the slot id (agentHue). */
   hue?: number
+  /** Ids of the labels on the pane (catalog: layout.json `labels`; unknown ids are ignored). `[]`: cleared, so sync clears it elsewhere too. Absent: never set. */
+  labels?: string[]
 }
 
 /**

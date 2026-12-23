@@ -127,3 +127,19 @@
 
 .ef-ck { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
 .ef-ck-u { color: var(--x-alert); }
+
+/* The done efforts past the latest five (done-box.ts). */
+.ef-done { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ef-done[hidden] { display: none; }
+.ef-done-none { margin: 0; padding: 6px; font-size: 12px; color: var(--fg-dim); }
+.ef-done-sep { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 8px 6px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.ef-done-sep[hidden] { display: none; }
+.ef-done-sep small { font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.ef-done-recent, .ef-done-old { display: flex; flex-direction: column; min-width: 0; }
+.ef-dr { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 5px; min-width: 0; }
+.ef-dr:hover { background: var(--bg-hover); }
+.ef-dr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; cursor: pointer; }
+.ef-dr-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ef-dr-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ef-dr-sub { font-size: 11px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ef-dr-re { flex: none; }

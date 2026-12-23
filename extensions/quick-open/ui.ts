@@ -10,6 +10,7 @@
 // TETHER_HOME/electron), one list for every root: each root shows the entries under it. The composition (sections,
 // texts, the root of a path) is pure and lives in everywhere.ts.
 import { icon, ICON_NAMES, type IconName } from '../../app/renderer/icons.ts'
+import type { LabelledPane } from '../../app/renderer/ext-api.ts'
 import type { OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { rangeRuns } from '../../app/renderer/word-filter.ts'
 import { emptyTextOf, otherProjects, type OthersState, placeholderText, rootOfPath, sectionsOf, wantsOthers } from './everywhere.ts'
@@ -38,6 +39,8 @@ export interface QuickOpenHost {
   /** The box opened: `projects` are the known ones, whose lists main refreshes in the background. */
   refresh(root: string | undefined, projects: ProjectRef[]): void
   end(): void
+  /** The panes wearing a label whose name holds the text. */
+  panes(text: string): LabelledPane[]
   /** Opens a file the way the core does (inspect, an opener, the system's program). */
   openFile(path: string, opts: OpenFileOptions): Promise<void>
 }
@@ -50,6 +53,8 @@ export interface QuickOpenSearch {
   cwd: string | undefined
   /** The other projects, the answer of their part and its failure: captured per search, never shared between two. */
   others: OthersState
+  /** The panes whose label the text names: the "guias" group, above the files. */
+  panes: LabelledPane[]
 }
 
 function caseSensitivePaths(): boolean {
@@ -104,7 +109,7 @@ export class QuickOpen {
       result = failedResult(cwd ?? '', err instanceof Error ? err.message : String(err))
     }
     if (!result) return null
-    this.last = { result, position, query, cwd, others: { projects: otherProjects(cwd, projects, caseSensitivePaths()) } }
+    this.last = { result, position, query, cwd, panes: this.host.panes(query), others: { projects: otherProjects(cwd, projects, caseSensitivePaths()) } }
     return this.last
   }
 
@@ -142,9 +147,12 @@ export class QuickOpen {
   /** The rows for a search, under their separators; returns how many items there are. */
   render(list: HTMLUListElement, s: QuickOpenSearch, idBase: string): number {
     let i = 0
+    if (s.panes.length > 0) {
+      list.append(separator('guias'))
+      for (const pane of s.panes) list.append(paneRow(pane, `${idBase}-${i++}`))
+    }
     for (const section of sectionsOf(s.result, s.query, s.others.answer, caseSensitivePaths())) {
-      const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = section.label
-      list.append(sep)
+      list.append(separator(section.label))
       for (const item of section.items) list.append(this.row(item, section.kind, `${idBase}-${i++}`))
     }
     return i
@@ -187,6 +195,11 @@ export class QuickOpen {
     return emptyTextOf({ scope: this.host.scope(), first: s.result, query: s.query, others: s.others, caseSensitive: caseSensitivePaths() })
   }
 
+  /** Focuses the pane of a "guias" row. */
+  openPane(id: string): void {
+    this.last?.panes.find(p => p.id === id)?.open()
+  }
+
   /** Opens the file of a row. */
   async open(path: string, side: boolean): Promise<void> {
     const position = this.last?.position
@@ -194,6 +207,29 @@ export class QuickOpen {
     const root = this.last ? rootOfPath(path, this.last.result, this.last.others.answer, caseSensitivePaths()) : ''
     await this.host.openFile(path, { side, root, ...(position ? { position } : {}) })
   }
+}
+
+function separator(label: string): HTMLLIElement {
+  const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = label
+  return sep
+}
+
+function paneRow(pane: LabelledPane, id: string): HTMLLIElement {
+  const li = document.createElement('li')
+  li.id = id
+  li.setAttribute('role', 'option')
+  li.className = 'pal-item qo-pane'
+  li.dataset.pane = pane.id
+  const ic = document.createElement('span'); ic.className = 'pal-icon'; ic.append(icon('terminal-window'))
+  const text = document.createElement('span'); text.className = 'pal-text'
+  const title = document.createElement('span'); title.className = 'pal-title'; title.textContent = pane.title
+  text.append(title, pane.chip())
+  li.append(ic, text)
+  if (pane.place) {
+    const place = document.createElement('span'); place.className = 'pal-group'; place.textContent = pane.place
+    li.append(place)
+  }
+  return li
 }
 
 function appendRuns(host: HTMLElement, text: string, ranges: readonly { start: number; end: number }[]): void {

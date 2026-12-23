@@ -115,6 +115,21 @@ describe('desks.onDidChange', () => {
   })
 })
 
+describe('desks.onDidChange and the drawers', () => {
+  test('a drawer renamed is heard, once', () => {
+    const door = new DoorHost()
+    let heard = 0
+    const view = (name: string) => () => ({ desks: [], activeId: 'd1', drawers: [{ id: 'drawer', name: 'Gaveta' }, { id: 'drawer-2', name }] })
+    door.stripRendered(view('Gaveta 2'))
+    door.onDesksChange(() => { heard++ })
+    door.stripRendered(view('Gaveta 2'))
+    assert.equal(heard, 0)
+    door.stripRendered(view('Rascunhos'))
+    door.stripRendered(view('Rascunhos'))
+    assert.equal(heard, 1)
+  })
+})
+
 describe('door services not built yet', () => {
   test('objects read empty and refuse writes; pick resolves as closed', async () => {
     const door = new DoorHost()

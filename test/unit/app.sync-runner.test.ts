@@ -2,14 +2,33 @@
 // debounce after changes, echoes that do not feed back, the child's deadline, the bounded wait at open, the detached push at exit.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   CHANGE_DEBOUNCE_MS, CHILD_TIMEOUT_MS, ECHO_MS, FLUSH_WAIT_MS, OPEN_WAIT_MS, PERIODIC_MS, SYNC_ARGS, SYNC_EXIT_ARGS,
   SyncRunner, rendererLayoutFlusher, withoutUrls, type ChildLike, type Clock, type SyncRunnerDeps,
-  DISCONNECT_ARGS, connectArgs, passphraseArgs, type SyncState,
+  DISCONNECT_ARGS, cliSpawner, connectArgs, passphraseArgs, type SyncState,
 } from '../../app/main/sync-runner.ts'
+import { removeHome, tempHome } from './daemon.basics.ts'
 
 const tick = async (n = 10): Promise<void> => { for (let i = 0; i < n; i++) await new Promise<void>(r => setImmediate(r)) }
+
+test("the CLI the app runs is the person's, also when an agent's pane or process opened the app", async () => {
+  const home = tempHome()
+  try {
+    const cli = join(home, 'env.cjs')
+    writeFileSync(cli, "process.stdout.write(JSON.stringify(Object.keys(process.env).filter((k) => /^(TETHER|ELECTRON)_/i.test(k)).sort()))")
+    const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TETHER|ELECTRON)_/i.test(k)))
+    const env = { ...base, ELECTRON_RUN_AS_NODE: '1', TETHER_HOME: home, TETHER_USER_DIR: home, TETHER_SLOT_ID: 'aa000001', TETHER_SLOT_KEY: 'chave', tether_agent_process: home, TETHER_AGENT_PROCESS: home }
+    const child = cliSpawner({ node: () => process.execPath, cli, cwd: home, env })([], false)
+    let out = ''
+    child.stdout!.on('data', (d) => { out += String(d) })
+    await new Promise<void>((r) => { child.once('close', () => r()) })
+    const names = (JSON.parse(out) as string[]).map((k) => k.toUpperCase())
+    assert.deepEqual(names, ['TETHER_HOME', 'TETHER_USER_DIR'])
+  } finally { await removeHome(home) }
+})
 
 class FakeClock implements Clock {
   t = 1_000_000

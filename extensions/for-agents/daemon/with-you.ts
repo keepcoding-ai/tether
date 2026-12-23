@@ -4,7 +4,7 @@
 // `touch` request: key, click or scroll in the pane) only writes the pane's `lastTouch` (O(1), no heap work); the entry that
 // fires re-reads the facts and moves itself later when she touched the pane meanwhile. So 200 held panes cost one timer.
 //
-// The request (`agents request`) is data on the pane object (`ask`), which the app draws as the banner and answers ("Ainda
+// The request (`agents request`) is data on the pane object (`ask`), which the app draws as the pane's request and answers ("Ainda
 // preciso" writes `answer: 'keep'`; "Devolver" gives the hand back). The daemon alone closes a request: it gives the hand back
 // on a timeout (never with unsent text in the box), tells the owner the outcome and clears `ask`.
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'

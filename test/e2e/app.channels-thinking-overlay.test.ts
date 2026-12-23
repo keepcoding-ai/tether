@@ -266,10 +266,10 @@ test('the strip of who is at work: its place is always kept, and each stop reach
     await bar.waitFor({ state: 'hidden' })
 
     // ---- light theme, two agents ----
-    await page.evaluate(() => window.__tether.runCommand('theme.light'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('light'))
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
     await shot(pane, '7-tema-claro-dois-agentes.png')
-    await page.evaluate(() => window.__tether.runCommand('theme.dark'))
+    await page.evaluate(() => (globalThis as unknown as { tether: { setTheme(s: string): void } }).tether.setTheme('dark'))
     await page.waitForFunction(() => document.documentElement.dataset.theme !== 'light')
 
     // ---- 3. the stop of one: the real click, down to the Esc in that terminal only ----

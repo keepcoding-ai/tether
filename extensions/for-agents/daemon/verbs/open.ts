@@ -23,6 +23,7 @@ function futureTarget(kind: string): ConductorTarget {
 
 export const openVerb: VerbDef = {
   name: 'open',
+  needsProof: true,
   description: 'Open a new pane (an agent of an engine, or a shell) in one of your desks. It is born commanded by you, and never takes the front from the person. `brief` is sent to the agent as its first message when it is ready. Returns the pane id at once; the agent may still be starting.',
   help: 'Abre uma guia nova (agente ou shell) numa mesa sua.',
   input: {

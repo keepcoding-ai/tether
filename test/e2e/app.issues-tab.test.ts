@@ -279,7 +279,10 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     assert.equal(q1.resolvedBy, 'user')
 
     await row(F.approveMe).getByRole('button', { name: 'Aprovar' }).click()
-    await taken('deliverable approved', F.approveMe, 'approved')
+    // An approved deliverable goes to a group that is always folded, so its row leaves the page (data-st="approved" lasts a few ms, often in no
+    // frame). What stays is the row gone and the folded line counting it (one was approved already in the fixture).
+    await taken('deliverable approved', F.approveMe, undefined)
+    await page.waitForFunction(() => document.querySelector('.is-pane [data-fold="g:deliv.approved"] .is-fl-l')?.textContent === '2 aprovadas')
     assert.equal(itemsOf(FULL).deliverables.find(d => d.id === F.approveMe)?.state, 'approved', 'deliverable approved in the daemon')
 
     await row(F.returnMe).getByRole('button', { name: 'Devolver' }).click()

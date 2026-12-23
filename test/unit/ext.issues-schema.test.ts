@@ -63,6 +63,12 @@ describe('ISSUE.md', () => {
     assert.deepEqual(readIssue(issueFrontMatter(issue), FRONT), issue)
   })
 
+  test('a file without who made the last change still reads', () => {
+    const { updated_by: _by, updated_by_name: _name, ...old } = issueFrontMatter(issue)
+    const r = readIssue(old, FRONT)
+    assert.deepEqual([r.updatedBy, r.updatedByName, r.updated], [undefined, undefined, ANA.at])
+  })
+
   test('written by hand: empty is absent, one tag may be plain text, a missing name is the id', () => {
     const r = readIssue({ ...issueFrontMatter(issue), owner: '', owner_name: '', tags: 'só uma', to_name: '' }, FRONT)
     assert.deepEqual([r.owner, r.tags, r.toName], [undefined, ['só uma'], 'user'])
