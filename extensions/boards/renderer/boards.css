@@ -310,6 +310,12 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-ra p.bd-dim { font-size: 12px; color: var(--fg-dim); }
 .bd-ra p.bd-dim span { color: var(--fg); }
 .bd-ra .bd-al { color: var(--bd-alert-text); font-weight: 600; }
+.bd-ra p.bd-ra-d { white-space: pre-wrap; }
+.bd-ra .bd-pass { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.bd-pass li { display: flex; gap: 6px; overflow-wrap: anywhere; }
+.bd-pass .bd-mk { flex: none; display: inline-grid; place-items: center; width: 12px; height: 1.45em; color: var(--fg-dim); }
+.bd-pass .bd-mk:not(.ok)::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.bd-pass .bd-mk svg.ph { width: 12px; height: 12px; }
 .bd-ra .bd-field { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; }
 .bd-ra .bd-field:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .bd-ra .bd-qa, .bd-ra .bd-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
