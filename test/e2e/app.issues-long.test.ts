@@ -417,7 +417,14 @@ test('a long issue: approving, returning, answering, marking and folding keep th
           await page.keyboard.type('a nova')
           await frames()
           const above = await topOf(it.q[0]!)
-          await inOrder(order, () => page.keyboard.press('Enter'), left(id, 'open'))
+          // While her own request runs the question stays as it is, field and all (acts.ts settle: the answer that came may be hers):
+          // with the answer held, what says the event came is that it is held; the row changes when the answer does.
+          const gone = left(id, 'open')
+          await inOrder(order, () => page.keyboard.press('Enter'), async () => (order === 'event first' && (await held()).answers > 0) || (await gone()), order !== 'event first' ? undefined : async () => {
+            await settled()
+            assert.equal((await rows()).states[id], 'open', 'the question stays while her request runs')
+            near(await topOf(it.q[0]!), above, 'the question above, the answer held')
+          })
           const now = await rows()
           near(now.tops[it.q[0]!], above, 'the question above')
           assert.equal(now.focus, next, 'the keyboard is on the next that waits')
@@ -441,9 +448,11 @@ test('a long issue: approving, returning, answering, marking and folding keep th
     const widen = async (want: number): Promise<void> => {
       for (let i = 0; i < 4 && Math.abs((await padWidth()) - want) > 12; i++) {
         const s = await page.evaluate(() => {
-          const aside = document.querySelector('.ip-pad').closest('.sidebar')
-          const r = aside.querySelector('.sb-sash').getBoundingClientRect()
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: aside.dataset.side === 'left' }
+          // The pad lives in the pads' layer, not inside its side bar: the edge to drag is the side's (a fixed pad) or the floating one's.
+          const pad = document.querySelector('.ip-pad').closest('.pad'), side = pad.dataset.side
+          const sash = document.querySelector(pad.classList.contains('floating') ? `.pad-float-sash[data-side="${side}"]` : `#sidebar-${side} .sb-sash`)
+          const r = sash.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: side === 'left' }
         })
         const dx = want - (await padWidth())
         await page.mouse.move(s.x, s.y)
