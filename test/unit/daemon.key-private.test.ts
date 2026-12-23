@@ -140,6 +140,32 @@ describe('key file that cannot be made private', () => {
     assert.equal(refusalIn(line(2, 7, 'cannot listen on x: listen EADDRINUSE: address already in use x; leaving'), 7, at), undefined)
   })
 
+  test('refusalIn: a line of a time still to come, or without the fixed start, does not count', () => {
+    const since = Date.parse('2026-01-02T00:00:00.000Z')
+    const now = since + 10_000
+    assert.equal(refusalIn('2026-01-02T00:00:05.000Z [7] cannot start: agora', 7, since, now), 'agora')
+    assert.equal(refusalIn('2026-01-02T00:00:11.000Z [7] cannot start: do futuro', 7, since, now), undefined)
+    assert.equal(refusalIn('not a date at all, really [7] cannot start: x', 7, since, now), undefined)
+    assert.equal(refusalIn('2026-01-02T00:00:05.000Z said: 2026-01-02T00:00:05.000Z [7] cannot start: citada', 7, since, now), undefined)
+  })
+
+  test('refusalIn: a huge line of spaces costs nothing, whoever wrote it', () => {
+    const since = Date.parse('2026-01-02T00:00:00.000Z')
+    const spaces = ' '.repeat(64_000)
+    const t0 = performance.now()
+    for (const pid of [7, 8]) refusalIn(`2026-01-02T00:00:05.000Z [${pid}] cannot start: a${spaces}b`, 7, since)
+    refusalIn(`2026-01-02T00:00:05.000Z [7] cannot listen on${spaces}x`, 7, since)
+    assert.ok(performance.now() - t0 < 200, `${Math.round(performance.now() - t0)} ms`)
+  })
+
+  test('refusalIn: the reason comes out without control characters and at most 500 long', () => {
+    const since = Date.parse('2026-01-02T00:00:00.000Z')
+    const reason = (text: string): string | undefined => refusalIn(`2026-01-02T00:00:05.000Z [7] cannot start: ${text}`, 7, since)
+    assert.equal(reason('sem\u001b[31m chave\u0007\u202e fim\r'), 'sem [31m chave fim')
+    assert.equal(reason('a'.repeat(500)), 'a'.repeat(500))
+    assert.equal(reason('a'.repeat(9_000)), `${'a'.repeat(499)}…`)
+  })
+
   test('elsewhere than Windows: the check fails but the folder is private to the user: the key is written there, tetherd serves, and it is logged', { skip: process.platform === 'win32' }, async () => {
     const home = privateHome()
     homes.push(home)

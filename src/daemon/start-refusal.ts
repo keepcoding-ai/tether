@@ -6,11 +6,28 @@ import { open } from 'node:fs/promises'
 const TAIL_BYTES = 64 * 1024
 const POLL_MS = 500
 
-/** The reason in the last refusal line of `pid` written from `since` on (pids are reused); undefined when there is none. Losing the pipe to another one is not a refusal. */
-export function refusalIn(log: string, pid: number, since: number): string | undefined {
+const ISO_LENGTH = 24 // 2026-01-02T00:00:00.000Z
+const REASON_MAX = 500
+
+/**
+ * The reason in the last refusal line of `pid` written between `since` and `now` (pids are reused); undefined when there is none.
+ * Losing the pipe to another one is not a refusal. The log is text others may have had a hand in: a line is looked into only
+ * after its fixed start matches, in time linear in its length, and the reason comes out short and without control characters.
+ */
+export function refusalIn(log: string, pid: number, since: number, now: number = Date.now()): string | undefined {
+  const start = ` [${pid}] cannot `
   for (const line of log.split('\n').reverse()) {
-    const m = /^(\S+) \[(\d+)\] cannot (?:start|listen on \S+): (.*?)(?:; leaving)?\s*$/.exec(line)
-    if (m && Number(m[2]) === pid && Date.parse(m[1]!) >= since) return m[3]!.includes('EADDRINUSE') ? undefined : m[3]
+    if (!line.startsWith(start, ISO_LENGTH)) continue
+    const at = Date.parse(line.slice(0, ISO_LENGTH))
+    if (!(at >= since && at <= now)) continue
+    const said = line.slice(ISO_LENGTH + start.length)
+    const colon = said.indexOf(': ')
+    if (colon < 0 || !(said.startsWith('start: ') || said.startsWith('listen on '))) continue
+    let reason = said.slice(colon + 2).trimEnd()
+    if (reason.endsWith('; leaving')) reason = reason.slice(0, -'; leaving'.length)
+    if (reason.includes('EADDRINUSE')) return undefined
+    const clean = reason.slice(0, REASON_MAX * 4).replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
+    return clean.length > REASON_MAX ? `${clean.slice(0, REASON_MAX - 1)}…` : clean
   }
   return undefined
 }
