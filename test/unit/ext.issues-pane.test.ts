@@ -586,6 +586,12 @@ describe('the second column', () => {
     assert.ok(lf.includes('  .is-secs.two { grid-template-rows: repeat(3, max-content) 1fr; }'))
     assert.ok(lf.includes('  .is-secs.two.has-vision { grid-template-rows: repeat(4, max-content) 1fr; }'))
     assert.ok(lf.includes('grid-row: 1 / span 4;') && lf.includes('.is-secs.two.has-vision > .is-side { grid-row: 2 / span 4; }'))
+    // The line under the last section at the left stays in two columns (the leftover is below it), with or without "Suas tarefas"; in one
+    // column the rules that hide it are untouched.
+    assert.doesNotMatch(lf, /\.is-secs\.two[^{\n]*nth-last-child\(2\) \{ border-bottom: 0; \}/)
+    assert.ok(lf.includes('  .is-secs.two.fs-first > .is-sec:nth-last-child(2) { border-bottom: 1px solid var(--border); }'))
+    assert.match(css, /^\.is-secs\.fs-first:not\(\.light\) > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
+    assert.match(css, /^\.is-secs\.no-side > \.is-sec:nth-last-child\(2\) \{ border-bottom: 0; \}/m)
     // The sheet says "No `:has()`": the column's marks are classes sections.ts puts.
     assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /:has\(/)
   })
