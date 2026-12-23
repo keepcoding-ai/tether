@@ -46,6 +46,8 @@ const PANES_MAX = 512
 const CHANNELS_MAX = 512
 const AGENTS_MAX = 1024
 const CLOSED_MAX = 50
+const CATALOG_MAX = 128
+const PANE_LABELS_MAX = 32
 
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
 const optStr = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
@@ -75,7 +77,16 @@ function pane(p: Pane): Pane {
   if (p?.exited === true) out.exited = true
   const lines = sealLines(p?.lines)
   if (lines) out.lines = lines
+  const labels = list<unknown>(p?.labels, PANE_LABELS_MAX).filter((l): l is string => typeof l === 'string').map(l => l.slice(0, ID_MAX))
+  if (labels.length > 0) out.labels = labels
   return out
+}
+
+/** The catalog of labels, when the app publishes one. */
+function catalogOf(desks: unknown): { labels?: NonNullable<RegencyInput['desks']['labels']> } {
+  const v = rec(desks).labels
+  if (!Array.isArray(v)) return {}
+  return { labels: list<Record<string, unknown>>(v, CATALOG_MAX).map(l => ({ id: str(l?.id, ID_MAX), name: str(l?.name, NAME_MAX), color: str(l?.color, 32), icon: str(l?.icon, 48) })) }
 }
 
 /** A pane of a tree the app no longer publishes: its seal says what the agent WAS doing, so it goes. */
@@ -167,7 +178,7 @@ export function publishedTreeOf(input: RegencyInput): RegencyInput {
     if (typeof at === 'number' && Number.isFinite(at)) since[k] = at
   }
   const out: RegencyInput = {
-    desks: { desks: list<Desk>(rec(i.desks).desks, DESKS_MAX).map(desk) },
+    desks: { desks: list<Desk>(rec(i.desks).desks, DESKS_MAX).map(desk), ...catalogOf(i.desks) },
     owners: { desk: owners(rec(i.owners).desk), pane: owners(rec(i.owners).pane) },
     channels: list<ChannelSummary>(i.channels, CHANNELS_MAX).map(channel),
     channelMarks,
@@ -278,15 +289,16 @@ export function regencyViewOf(kept: KeptTree | undefined, live: RemoteState, now
     if (f.busy) out.busy = true
     if (live.deskMap ? f.asleep : p.asleep) out.asleep = true
     if (f.exited) out.exited = true
+    if (p.labels) out.labels = p.labels
     return out
   }
   const desks: Desk[] = kept.tree.desks.desks.map(d => ({ ...d, panes: d.panes.map(over) }))
   const agents = [...kept.tree.agents]
-  const view: RegencyView = { input: { ...kept.tree, desks: { desks }, agents }, live: false, asOf: kept.at, sig: kept.sig }
+  const view: RegencyView = { input: { ...kept.tree, desks: { ...kept.tree.desks, desks }, agents }, live: false, asOf: kept.at, sig: kept.sig }
   // The view stays under VIEW_MAX_BYTES: the tree with the live state of its own panes first (in a pathological tree whose
   // flags alone pass it, the tree as it was kept), then the newcomers and their agents while they fit.
   let room = VIEW_MAX_BYTES - utf8Length(JSON.stringify(view))
-  if (room < 0) return { input: { ...kept.tree, desks: { desks: kept.tree.desks.desks.map(d => ({ ...d, panes: d.panes.map(withoutLines) })) } }, live: false, asOf: kept.at, sig: kept.sig }
+  if (room < 0) return { input: { ...kept.tree, desks: { ...kept.tree.desks, desks: kept.tree.desks.desks.map(d => ({ ...d, panes: d.panes.map(withoutLines) })) } }, live: false, asOf: kept.at, sig: kept.sig }
   const cost = (v: unknown): number => utf8Length(JSON.stringify(v)) + 1
   const extra: Desk = { id: FLOOR_DESK_ID, name: 'Sessões', color: '', kind: 'queue', asleep: false, panes: [] }
   room -= cost(extra)

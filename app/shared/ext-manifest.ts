@@ -14,7 +14,7 @@ import { deserialize } from './vscode-contextkey.ts'
  * The version of what an extension gets: the three hosts' APIs and the manifest. `minor` goes up when something is added,
  * `major` when something an extension uses changes or leaves.
  */
-export const EXTENSION_API = { major: 1, minor: 11 } as const
+export const EXTENSION_API = { major: 1, minor: 12 } as const
 
 export interface ManifestProblem {
   /** Where: 'id', 'contributes.pads[0].title'. */

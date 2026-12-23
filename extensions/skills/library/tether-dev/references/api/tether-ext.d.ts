@@ -1,6 +1,6 @@
 // Generated from the tether: never edit it. What an extension from outside gets: `ExtensionManifest` (manifest.json),
 // `TetherUi` (the `activate` of renderer.js), `TetherMain` (main.js) and `TetherDaemon` (daemon.js), with every type they reach.
-// Extension API 1.11 (manifest.json: "engines": { "tether": "^1.11" }), surface e55f145e09bfc432.
+// Extension API 1.12 (manifest.json: "engines": { "tether": "^1.12" }), surface 39e9e95fd3bf2df2.
 // In a .js that starts with `// @ts-check`: `/** @param {import('./tether-ext').TetherUi} ui */`.
 
 // ---------- of the package dockview-core: only what an extension meets of it ----------
@@ -365,13 +365,25 @@ export interface ExtensionManifest {
   }
 }
 
-// ---------- TetherUi, ChooserSourceScope, LooseCause and 50 more ----------
+// ---------- TetherUi, ChooserSourceScope, LooseCause and 51 more ----------
 
 /** The rail's types a source can fill. */
 export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
 
 /** Why a panel frame became loose: the person closed its panel, or the panel went by itself. */
 export type LooseCause = 'closed' | 'lost'
+
+/** A pane found by the name of a label it wears. */
+export interface LabelledPane {
+  id: string
+  title: string
+  /** Where it is ("Mesa 1", "Gaveta", a pad's title). */
+  place?: string
+  /** A new chip element of the matching label. */
+  chip(): HTMLElement
+  /** Brings the pane to the front wherever it lives and focuses it. */
+  open(): void
+}
 
 /** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
@@ -854,6 +866,8 @@ export interface AgentDesks {
 /** The tree of desks and panes (`desks.tree`): the queue desks, the system desks and the drawer, in that order. */
 export interface DeskTree {
   desks: TreeDesk[]
+  /** The catalog of pane labels. */
+  labels?: { id: string; name: string; color: string; icon: string }[]
 }
 
 /** A desk of the tree. `kind` tells the queue's desks from the system desks (a pill beside the drawer's) and the drawer. */
@@ -871,6 +885,8 @@ export interface TreeDesk {
 /** A pane of the tree, with the flags that are set (the others are absent). */
 export interface TreePane {
   id: string
+  /** Ids of the labels it wears (DeskTree.labels). */
+  labels?: string[]
   /** The pane type's id ('agent', 'note', 'browser', ...), 'unknown' when no type holds it. */
   type: string
   icon: string
@@ -1178,6 +1194,8 @@ export interface TetherUi {
     focus(id: string): void
     /** Brings a pane to the front wherever it lives (its desk comes forward, the drawer or its pad opens, its tab is activated) and focuses it. */
     reveal(id: string): void
+    /** The panes wearing a label whose name holds the text (no case, no accents), in the desks' order; none for an empty text. */
+    byLabel(text: string): LabelledPane[]
     /**
      * Moves a pane to a queue desk, as the "Mover…" dialog does, with no question: only when nothing it holds would be lost
      * (nothing pending, or all of it travels with it). False when refused (unknown pane or desk, same desk, the add failed,
@@ -1331,7 +1349,7 @@ export interface TetherUi {
     emblemMenu(paneId: string, x: number, y: number): void
     /**
      * The "Identidade" block of a pane or an agent, to put in a menu of the extension's: "Renomear…", "Emblema…" and, for an
-     * agent, "Cor…" (ids 'pane.rename', 'tab.emblem', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
+     * agent, "Cor…", with "Etiquetas ›" (the pane's labels) before the colour (ids 'pane.rename', 'tab.emblem', 'tab.labels', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
      * emblem and the colour of an agent live in its slot, so an agent with no pane has them too. `rename`: what "Renomear…"
      * does instead of the tab's field (a field in the extension's own row). `at`: where the popovers open (page coordinates,
      * or a function read when the row runs); absent, by the focused element. Empty for an unknown id.
@@ -1373,6 +1391,12 @@ export interface TetherUi {
      * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
      */
     moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
+    /**
+     * Adds and removes labels of a pane by name: the catalog in layout.json and the pane's ids (its
+     * slot's, else its `labels` param) are written before it resolves. Resolves with 'labeled', 'no-pane', 'bad-icon',
+     * 'too-many' or 'cannot'.
+     */
+    relabel(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'>
     /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with
@@ -2508,6 +2532,16 @@ export interface PaneRequest {
   actions: readonly PaneRequestAction[]
 }
 
+// ---------- Relabel ----------
+
+/** A change of a pane's labels, by name (case-insensitive). `color` and `icon` style the labels this change creates. */
+export interface Relabel {
+  add: readonly string[]
+  remove: readonly string[]
+  color?: HueName
+  icon?: string
+}
+
 // ---------- HueName ----------
 
 export type HueName = 'red' | 'orange' | 'yellow' | 'lime' | 'green' | 'teal' | 'cyan' | 'sky' | 'blue' | 'purple' | 'magenta' | 'pink'
@@ -3109,7 +3143,7 @@ export interface OpenFileOptions {
 export interface PaletteSearch {
   /** The list is still being read: the box asks again shortly with the same text. */
   pending: boolean
-  /** Appends the rows (`li.pal-item[data-file]`, the path to open) under their separators; returns how many items there are. */
+  /** Appends the rows (`li.pal-item[data-file]`, the path to open; `[data-pane]`, a pane to focus) under their separators; returns how many items there are. */
   render(list: HTMLUListElement, idBase: string): number
   /** The text under the list when it came back with no rows. */
   emptyText(): string
@@ -3144,6 +3178,8 @@ export interface PaletteModeProvider {
   search(text: string): Promise<PaletteSearch | null>
   /** Opens the file of a row. */
   open(path: string, side: boolean): Promise<void>
+  /** Focuses the pane of a `data-pane` row. */
+  openPane?(id: string): void
 }
 
 // ---------- PanePlace, AgentRonda, RondaChange and 2 more ----------
@@ -3569,6 +3605,8 @@ export interface SlotState {
   emblem?: string
   /** The hue the person chose for the agent (SlotMeta.hue, HSL 0..359). Absent: the automatic one (agentHue of the slot id). */
   hue?: number
+  /** The label ids on the pane (SlotMeta.labels). Absent: none. */
+  labels?: string[]
 }
 
 /** Who holds a pane given to an agent: the extension that says so and the holder (an agent's slotId). */
@@ -3897,6 +3935,8 @@ export interface FramePane {
   file?: string
   /** The address a browser pane shows. */
   url?: string
+  /** The label ids in the pane's params (a pane with no slot). */
+  labels?: string[]
 }
 
 export interface PanelFrameRow {
@@ -4677,6 +4717,8 @@ export interface SlotMeta {
   emblem?: string
   /** The hue the person chose for the agent (HSL, integer 0..359). Absent: the one derived from the slot id (agentHue). */
   hue?: number
+  /** Ids of the labels on the pane (catalog: layout.json `labels`; unknown ids are ignored). `[]`: cleared, so sync clears it elsewhere too. Absent: never set. */
+  labels?: string[]
 }
 
 /**
@@ -4789,19 +4831,19 @@ export type IconName =
   | 'push-pin' | 'lock-simple' | 'push-pin-fill' | 'files' | 'ghost' | 'hand' | 'hourglass' | 'info' | 'play' | 'plugs' | 'puzzle-piece' | 'tag'
   | 'plugs-connected' | 'pause' | 'plus' | 'power' | 'question' | 'sparkle' | 'square-split-horizontal' | 'square-split-vertical' | 'stop-circle'
   | 'terminal-window' | 'trash' | 'tray' | 'warning' | 'smiley' | 'paperclip' | 'chart-bar' | 'x' | 'x-circle' | 'check' | 'copy' | 'bell' | 'bell-slash'
-  | 'clock' | 'swap' | 'folder' | 'list' | 'minus' | 'minus-circle' | 'pencil-simple' | 'shield-warning' | 'sliders-horizontal' | 'star' | 'star-fill'
-  | 'tabs' | 'keyboard' | 'arrow-line-left' | 'square-half' | 'columns' | 'arrow-line-right' | 'arrow-line-up' | 'arrow-line-down' | 'palette'
-  | 'text-aa' | 'cards' | 'selection' | 'lightning' | 'sun' | 'moon' | 'tray-arrow-down' | 'tray-arrow-up' | 'rows' | 'dots-three' | 'magnifying-glass'
-  | 'magnifying-glass-plus' | 'magnifying-glass-minus' | 'broom' | 'file-magnifying-glass' | 'tree-view' | 'list-checks' | 'list-bullets' | 'code'
-  | 'arrows-out-line-vertical' | 'stop' | 'checks' | 'book-open' | 'git-diff' | 'funnel' | 'flag' | 'caret-right' | 'arrow-left' | 'sign-out'
-  | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'note-pencil' | 'eye' | 'sidebar-simple' | 'arrows-left-right' | 'clipboard-text' | 'chats-circle'
-  | 'user-plus' | 'user' | 'users' | 'user-minus' | 'speaker-slash' | 'speaker-high' | 'ear' | 'ear-slash' | 'lock-key' | 'lock' | 'prohibit'
-  | 'globe-simple' | 'chalkboard-simple' | 'clipboard-text-fill' | 'app-window-fill' | 'globe-simple-fill' | 'chalkboard-simple-fill' | 'files-fill'
-  | 'floppy-disk' | 'file-text' | 'text-align-left' | 'file' | 'file-ts' | 'file-tsx' | 'file-js' | 'file-jsx' | 'file-md' | 'file-css' | 'file-html'
-  | 'file-py' | 'file-rs' | 'file-sql' | 'file-vue' | 'file-svg' | 'file-csv' | 'file-c' | 'file-cpp' | 'file-c-sharp' | 'file-image' | 'file-pdf'
-  | 'file-zip' | 'file-lock' | 'brackets-curly' | 'gear-six' | 'diamond' | 'scales' | 'bird' | 'feather' | 'moon-stars' | 'hexagon' | 'flower-lotus'
-  | 'terminal' | 'pulse' | 'gauge' | 'robot' | 'crown-simple' | 'leaf' | 'arrow-u-down-left' | 'device-mobile' | 'qr-code' | 'monitor' | 'monitor-fill'
-  | 'brand' | 'pad-docked' | 'pad-floating'
+  | 'clock' | 'swap' | 'folder' | 'list' | 'minus' | 'minus-circle' | 'pencil-simple' | 'shield-warning' | 'sliders-horizontal' | 'bookmarks-simple'
+  | 'star' | 'star-fill' | 'tabs' | 'keyboard' | 'arrow-line-left' | 'square-half' | 'columns' | 'arrow-line-right' | 'arrow-line-up' | 'arrow-line-down'
+  | 'palette' | 'text-aa' | 'cards' | 'selection' | 'lightning' | 'sun' | 'moon' | 'tray-arrow-down' | 'tray-arrow-up' | 'rows' | 'dots-three'
+  | 'magnifying-glass' | 'magnifying-glass-plus' | 'magnifying-glass-minus' | 'broom' | 'file-magnifying-glass' | 'tree-view' | 'list-checks'
+  | 'list-bullets' | 'code' | 'arrows-out-line-vertical' | 'stop' | 'checks' | 'book-open' | 'git-diff' | 'funnel' | 'flag' | 'caret-right'
+  | 'arrow-left' | 'sign-out' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'note-pencil' | 'eye' | 'sidebar-simple' | 'arrows-left-right'
+  | 'clipboard-text' | 'chats-circle' | 'user-plus' | 'user' | 'users' | 'user-minus' | 'speaker-slash' | 'speaker-high' | 'ear' | 'ear-slash'
+  | 'lock-key' | 'lock' | 'prohibit' | 'globe-simple' | 'chalkboard-simple' | 'clipboard-text-fill' | 'app-window-fill' | 'globe-simple-fill'
+  | 'chalkboard-simple-fill' | 'files-fill' | 'floppy-disk' | 'file-text' | 'text-align-left' | 'file' | 'file-ts' | 'file-tsx' | 'file-js' | 'file-jsx'
+  | 'file-md' | 'file-css' | 'file-html' | 'file-py' | 'file-rs' | 'file-sql' | 'file-vue' | 'file-svg' | 'file-csv' | 'file-c' | 'file-cpp'
+  | 'file-c-sharp' | 'file-image' | 'file-pdf' | 'file-zip' | 'file-lock' | 'brackets-curly' | 'gear-six' | 'diamond' | 'scales' | 'bird' | 'feather'
+  | 'moon-stars' | 'hexagon' | 'flower-lotus' | 'terminal' | 'pulse' | 'gauge' | 'robot' | 'crown-simple' | 'leaf' | 'arrow-u-down-left'
+  | 'device-mobile' | 'qr-code' | 'monitor' | 'monitor-fill' | 'brand' | 'pad-docked' | 'pad-floating'
 
 // ---------- SelectInit, SelectButton ----------
 

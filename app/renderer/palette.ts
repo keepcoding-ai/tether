@@ -31,7 +31,7 @@ export const COMMANDS_HINT = 'Digite > para procurar um comando.'
 export interface PaletteSearch {
   /** The list is still being read: the box asks again shortly with the same text. */
   pending: boolean
-  /** Appends the rows (`li.pal-item[data-file]`, the path to open) under their separators; returns how many items there are. */
+  /** Appends the rows (`li.pal-item[data-file]`, the path to open; `[data-pane]`, a pane to focus) under their separators; returns how many items there are. */
   render(list: HTMLUListElement, idBase: string): number
   /** The text under the list when it came back with no rows. */
   emptyText(): string
@@ -66,6 +66,8 @@ export interface PaletteModeProvider {
   search(text: string): Promise<PaletteSearch | null>
   /** Opens the file of a row. */
   open(path: string, side: boolean): Promise<void>
+  /** Focuses the pane of a `data-pane` row. */
+  openPane?(id: string): void
 }
 
 /** Every declared setting, read at each opening, and the box that changes one. */
@@ -137,6 +139,8 @@ export class CommandPalette {
     // Picking with the mouse must not move the focus out of the field.
     this.list.addEventListener('mousedown', ev => ev.preventDefault())
     this.list.addEventListener('click', ev => {
+      const pane = (ev.target as HTMLElement).closest<HTMLElement>('li[data-pane]')
+      if (pane) { this.openPane(pane.dataset.pane!); return }
       const file = (ev.target as HTMLElement).closest<HTMLElement>('li[data-file]')
       if (file) { void this.openFile(file.dataset.file!, ev.ctrlKey || ev.metaKey); return }
       const setting = (ev.target as HTMLElement).closest<HTMLElement>('li[data-setting]')
@@ -183,7 +187,7 @@ export class CommandPalette {
 
   /** The ids on screen, in order (tests): command ids, file paths in Quick Open, setting keys. */
   shown(): string[] {
-    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.file ?? li.dataset.setting ?? '')
+    return [...this.list.querySelectorAll<HTMLElement>('li.pal-item')].map(li => li.dataset.command ?? li.dataset.pane ?? li.dataset.file ?? li.dataset.setting ?? '')
   }
 
   private onKey(ev: KeyboardEvent): void {
@@ -203,7 +207,8 @@ export class CommandPalette {
       case 'PageUp': ev.preventDefault(); if (n) { this.moved = true; this.select(Math.max(0, this.selected - PAGE)) } break
       case 'Enter': ev.preventDefault(); {
         const li = this.list.querySelectorAll<HTMLElement>('li.pal-item')[this.selected]
-        if (li?.dataset.file) void this.openFile(li.dataset.file, ev.ctrlKey || ev.metaKey) // Ctrl+Enter: beside
+        if (li?.dataset.pane) this.openPane(li.dataset.pane)
+        else if (li?.dataset.file) void this.openFile(li.dataset.file, ev.ctrlKey || ev.metaKey) // Ctrl+Enter: beside
         else if (li?.dataset.setting) void this.editSetting(li.dataset.setting)
         else if (li?.dataset.command) void this.runId(li.dataset.command)
       } break
@@ -245,6 +250,11 @@ export class CommandPalette {
     return rows.length
   }
 
+  private openPane(id: string): void {
+    this.hide()
+    this.provider()?.openPane?.(id)
+  }
+
   private async openFile(path: string, side: boolean): Promise<void> {
     this.hide()
     await this.provider()?.open(path, side)
@@ -258,7 +268,7 @@ export class CommandPalette {
   /** Draws one answer. The same text keeps the person's row (by file) and the scroll; a new text starts at the first row. */
   private drawFiles(s: PaletteSearch, sameText: boolean, part: 'first' | 'more'): void {
     const rows = [...this.list.querySelectorAll<HTMLElement>('li.pal-item')]
-    const idOf = (li: HTMLElement | undefined): string | undefined => li?.dataset.file ?? li?.dataset.setting
+    const idOf = (li: HTMLElement | undefined): string | undefined => li?.dataset.pane ?? li?.dataset.file ?? li?.dataset.setting
     const prevFile = idOf(rows[this.selected])
     const prevIndex = this.selected
     const scrollTop = this.list.scrollTop

@@ -50,6 +50,7 @@ import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
 import type { QuickFrame, QuickSize } from './quick-card-rules.ts'
+import type { Relabel } from '../shared/label-rules.ts'
 import type { AgentPane, RondaAnswer, RondaChange } from './agent-panes.ts'
 import type { ProfileView } from './profile-views.ts'
 import type { StatusView } from './status-rules.ts'
@@ -85,6 +86,18 @@ export type { ProcActOptions, ProcAttachment, ProcCreateOptions, ProcsChange } f
 export type { ContributedProcRecipe } from './proc-recipes.ts'
 export type { FrameDeskGroup, FrameFilter, FramePane, FrameSnapshot, PanelFrameRow, PanelFrameTree } from './panel-frames.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
+
+/** A pane found by the name of a label it wears. */
+export interface LabelledPane {
+  id: string
+  title: string
+  /** Where it is ("Mesa 1", "Gaveta", a pad's title). */
+  place?: string
+  /** A new chip element of the matching label. */
+  chip(): HTMLElement
+  /** Brings the pane to the front wherever it lives and focuses it. */
+  open(): void
+}
 
 /** A pane as an extension sees it: its type, its opening folder, and the agent kind behind it ('claude'… never 'shell'). */
 export interface PaneInfo {
@@ -559,6 +572,8 @@ export interface AgentDesks {
 /** The tree of desks and panes (`desks.tree`): the queue desks, the system desks and the drawer, in that order. */
 export interface DeskTree {
   desks: TreeDesk[]
+  /** The catalog of pane labels. */
+  labels?: { id: string; name: string; color: string; icon: string }[]
 }
 
 /** A desk of the tree. `kind` tells the queue's desks from the system desks (a pill beside the drawer's) and the drawer. */
@@ -576,6 +591,8 @@ export interface TreeDesk {
 /** A pane of the tree, with the flags that are set (the others are absent). */
 export interface TreePane {
   id: string
+  /** Ids of the labels it wears (DeskTree.labels). */
+  labels?: string[]
   /** The pane type's id ('agent', 'note', 'browser', ...), 'unknown' when no type holds it. */
   type: string
   icon: string
@@ -882,6 +899,8 @@ export interface TetherUi {
     focus(id: string): void
     /** Brings a pane to the front wherever it lives (its desk comes forward, the drawer or its pad opens, its tab is activated) and focuses it. */
     reveal(id: string): void
+    /** The panes wearing a label whose name holds the text (no case, no accents), in the desks' order; none for an empty text. */
+    byLabel(text: string): LabelledPane[]
     /**
      * Moves a pane to a queue desk, as the "Mover…" dialog does, with no question: only when nothing it holds would be lost
      * (nothing pending, or all of it travels with it). False when refused (unknown pane or desk, same desk, the add failed,
@@ -1035,7 +1054,7 @@ export interface TetherUi {
     emblemMenu(paneId: string, x: number, y: number): void
     /**
      * The "Identidade" block of a pane or an agent, to put in a menu of the extension's: "Renomear…", "Emblema…" and, for an
-     * agent, "Cor…" (ids 'pane.rename', 'tab.emblem', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
+     * agent, "Cor…", with "Etiquetas ›" (the pane's labels) before the colour (ids 'pane.rename', 'tab.emblem', 'tab.labels', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
      * emblem and the colour of an agent live in its slot, so an agent with no pane has them too. `rename`: what "Renomear…"
      * does instead of the tab's field (a field in the extension's own row). `at`: where the popovers open (page coordinates,
      * or a function read when the row runs); absent, by the focused element. Empty for an unknown id.
@@ -1077,6 +1096,12 @@ export interface TetherUi {
      * 'desk-asleep' (`to` is hibernated), 'in-pad' (it lives in another pane's pad), 'unsaved' or 'cannot' (it stays put).
      */
     moveQuiet(paneId: string, from: string, to: string): Promise<'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'>
+    /**
+     * Adds and removes labels of a pane by name (label-rules.ts relabel): the catalog in layout.json and the pane's ids (its
+     * slot's, else its `labels` param) are written before it resolves. Resolves with 'labeled', 'no-pane', 'bad-icon',
+     * 'too-many' or 'cannot'.
+     */
+    relabel(paneId: string, change: Relabel): Promise<'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'>
     /**
      * "Hibernar guia" for the pane of a slot, as an extension acting for an owner, with no question and without bringing it
      * forward: its process stops and the pane sleeps (not started on launch) until a `start` wakes it. Resolves with

@@ -109,6 +109,8 @@ export interface LayoutV3 extends Omit<LayoutV2, 'v'> {
   workspace?: WorkspaceState
   /** Additive (no version bump): the tab emblems' library (emblem-rules.ts readEmblems). Absent = the built-ins. */
   emblems?: unknown[]
+  /** Additive (no version bump): the pane labels' catalog (app/shared/label-rules.ts readLabels). Absent = none. */
+  labels?: unknown[]
 }
 
 /**

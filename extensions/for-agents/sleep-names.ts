@@ -16,6 +16,8 @@ export const MOVE_PANE_EVENT = 'move-pane'
  * "Mesa de <agent>", marked agent) and answers `created` with its id in `desk`. The daemon writes the owner.
  */
 export const CREATE_AGENT_DESK_EVENT = 'create-agent-desk'
+/** Change the labels of a pane (`agents label`): the catalog lives in layout.json, which only the app writes. */
+export const LABEL_PANE_EVENT = 'label-pane'
 /** The request the app answers every one of them with. */
 export const HIBERNATED_REQUEST = 'hibernated'
 /**
@@ -36,6 +38,8 @@ export type CloseAnswer = 'closed' | 'no-pane' | 'unsaved'
  * another pane's pad, what is typed in it could not be saved, or the move failed (in these it stays where it was).
  */
 export type MoveAnswer = 'moved' | 'already' | 'no-pane' | 'no-desk' | 'desk-asleep' | 'in-pad' | 'unsaved' | 'cannot'
+/** Labelling a pane: done, no such pane in the window, an icon the library lacks, too many labels, or `cannot` (the arrangement is not loaded yet, or the write failed). */
+export type LabelAnswer = 'labeled' | 'no-pane' | 'bad-icon' | 'too-many' | 'cannot'
 /**
  * A desk: `asleep` (the desk and its panes sleep), `partial` (the panes slept, the desk stays awake because some were
  * spared), `already`, `last-desk` (the last awake desk never sleeps), `in-view` (the person is looking at it), `no-desk`.
@@ -44,13 +48,14 @@ export type DeskSleepAnswer = 'asleep' | 'partial' | 'already' | 'last-desk' | '
 /** Waking a desk: `woke` (the panes its sleep put down start again), `already` (none to wake), `no-desk`. */
 export type DeskWakeAnswer = 'woke' | 'already' | 'no-desk'
 
-export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created']
+export const SLEEP_STATES: readonly string[] = ['asleep', 'already', 'no-pane', 'partial', 'last-desk', 'in-view', 'no-desk', 'woke', 'suspended', 'cannot', 'closed', 'unsaved', 'moved', 'desk-asleep', 'in-pad', 'created', 'labeled', 'bad-icon', 'too-many']
 
 export interface HibernateEvent { ask: string; pane: string }
 export type SuspendEvent = HibernateEvent
 export type ClosePaneEvent = HibernateEvent
 /** `from`: the desk whose ownership was checked; the app refuses when the pane is elsewhere by now. */
 export interface MovePaneEvent { ask: string; pane: string; from: string; desk: string }
+export interface LabelPaneEvent { ask: string; pane: string; add: string[]; remove: string[]; color?: string; icon?: string }
 /** `spare`: panes of the desk the app leaves as they are (the owner's own, the ones with the person, the ones not the owner's). */
 export interface DeskSleepEvent { ask: string; desk: string; spare: string[] }
 /** `agent`: the slot id of the agent the new desk is for (the app names the desk after it). */

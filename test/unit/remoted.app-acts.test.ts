@@ -270,3 +270,14 @@ describe('the app acts through a real House', () => {
     assert.deepEqual(sent, [], 'tetherd never got it')
   })
 })
+
+describe('panes.label from the device', () => {
+  test('the body is taken field by field: the name folded, the mode from the list, a colour and an icon name only', () => {
+    const body = { deskId: 'desk-1', paneId: 's_1', name: 'urgente', mode: 'add', color: 'red', icon: 'fire' }
+    assert.deepEqual(appActArgs('panes.label', body), { args: { act: 'panes.label', ...body }, target: 's_1' })
+    for (const bad of [{ mode: 'toggle' }, { name: '' }, { color: 'mauve' }, { icon: '<svg>' }, { paneId: undefined }]) {
+      assert.equal(typeof appActArgs('panes.label', { ...body, ...bad }), 'string', JSON.stringify(bad))
+    }
+    assert.equal(parseAppAct({ act: 'panes.label', ...body, extra: 1 }), undefined)
+  })
+})
