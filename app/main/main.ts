@@ -46,6 +46,7 @@ import { registerTerminalLinks } from './terminal-links-main.ts'
 import { registerPreviewScheme } from './html-preview-main.ts'
 import { installScrollbarLaf } from './scrollbar-main.ts'
 import { KEYBINDINGS_FILE, type KeybindingsFileState } from '../shared/keybindings.ts'
+import { tryCopy } from '../shared/clipboard-write.ts'
 import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../shared/dialog.ts'
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
 import { startPriorityKeeper } from './priority.ts'
@@ -1579,7 +1580,7 @@ ipcMain.handle('shell:show-in-folder', async (_e, path: unknown): Promise<{ ok: 
   return { ok: true }
 })
 ipcMain.handle('clipboard:read', () => clipboard.readText())
-ipcMain.on('clipboard:write', (_e, text: string) => clipboard.writeText(text))
+ipcMain.handle('clipboard:write', (_e, text: string) => tryCopy(() => clipboard.writeText(text)))
 
 // ---------- keyboard shortcuts (F5, delivery 5) ----------
 // <userDir>/keybindings.json is the renderer's (format, defaults, merge: app/renderer/keybindings-rules.ts); main

@@ -232,7 +232,7 @@ async function tab(scene: Scene, o: { plan?: object; beside?: () => boolean } = 
   const slot = new EditorSlot()
   const quiet = { dispose: (): void => {} }
   const host: IssueHost = {
-    client, linkify: (t) => page.createTextNode(t) as never, copyLink: () => {}, menu: () => {},
+    client, linkify: (t) => page.createTextNode(t) as never, copyLink: async () => true, menu: () => {},
     bar: () => ({ element: new PNode('button') as never, dispose: () => {} }), pick: async () => undefined,
     channels: { list: () => [], create: async () => ({ refusal: '' }), openWithQuote: () => false, peek: () => false },
     onChannel: () => quiet, desks: { list: () => [], drawers: () => [], nameOf: () => undefined, onDidChange: () => quiet }, onClosed: () => quiet,

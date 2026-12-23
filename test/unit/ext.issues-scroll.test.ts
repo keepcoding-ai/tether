@@ -12,7 +12,9 @@ const PAGE = 600
 const HEAD = 30
 const body = new FNode('body')
 Object.assign(doc, { body })
-const rowHeight = (e: FNode): number => 60 + 20 * Math.ceil(e.textContent.length / 60)
+/** A line of text: a test makes it a fraction of a pixel taller, as the real ones are. */
+let LINE = 20
+const rowHeight = (e: FNode): number => 60 + LINE * Math.ceil(e.textContent.length / 60)
 /** Where each element is in its page and how tall it is, laid out once per write. */
 let place = new WeakMap<FNode, { y: number; h: number }>()
 const lay = (e: FNode, y: number): number => {
@@ -30,7 +32,11 @@ const pageOf = (e: FNode): FNode | undefined => { for (let x: FNode | undefined 
 const placeOf = (e: FNode): { y: number; h: number } => {
   const page = pageOf(e)!
   if (!place.has(page)) lay(page, 0)
-  for (let x: FNode | undefined = e; x; x = x.parent) { const p = place.get(x); if (p) return p }
+  for (let x: FNode | undefined = e; x; x = x.parent) {
+    const p = place.get(x)
+    // A field is at the foot of its row: it goes down when the row's words grow.
+    if (p) return x !== e && e.tag === 'textarea' ? { y: p.y + p.h - LINE, h: LINE } : p
+  }
   return { y: 0, h: 0 }
 }
 const heightOf = (e: FNode): number => placeOf(e).h
@@ -51,10 +57,12 @@ proto.getBoundingClientRect = function (this: FNode) {
   const y = yIn(this) - scrollOf(page), height = heightOf(this)
   return { left: 0, top: y, bottom: y + height, height }
 }
+Object.defineProperty(FNode.prototype, 'tagName', { configurable: true, get(this: FNode) { return this.tag.toUpperCase() } })
 Object.defineProperty(FNode.prototype, 'scrollTop', {
   configurable: true,
   get(this: FNode) { read(); return this.matches('.is-pane') ? scrollOf(this) : 0 },
-  set(this: FNode, v: number) { top.set(this, v); top.set(this, scrollOf(this)) },
+  // Chromium's: a scroll that is written lands on a whole pixel.
+  set(this: FNode, v: number) { top.set(this, Math.round(v)); top.set(this, scrollOf(this)) },
 })
 for (const name of ['insertBefore', 'remove'] as const) {
   const own = proto[name] as (...a: unknown[]) => unknown
@@ -255,6 +263,79 @@ describe('an agent changes the issue', () => {
     r.daemon.emit(l.scene.approve(l.ids[10]!))
     assert.equal(focused(), l.ids[11])
     assert.equal(y(r, l.ids[40]!), at)
+  })
+
+  test('many rewritten above, each by a fraction of a pixel the scroll cannot take: what is left over does not add up', async (t) => {
+    LINE = 20.1
+    t.after(() => { LINE = 20 })
+    const l = long(), r = await open(l)
+    scrollTo(r, l.ids[29]!, 250)
+    const at = y(r, l.ids[29]!)
+    for (const id of l.ids.slice(0, 9)) {
+      r.daemon.emit(rewrite(l, id, LONG))
+      const moved = y(r, l.ids[29]!) - at
+      assert.ok(Math.abs(moved) <= 0.51, `moved ${moved.toFixed(2)} px with ${id}`)
+    }
+    // She scrolls: where the row is now is where it stays, nothing of before is paid.
+    scrollTo(r, l.ids[29]!, 180)
+    const then = y(r, l.ids[29]!)
+    r.daemon.emit(l.scene.set({ title: 'Outro nome' }))
+    assert.equal(y(r, l.ids[29]!), then)
+  })
+
+  describe('the row with the keyboard is the one that stays', () => {
+    const at = async (): Promise<{ l: Long; r: ActsRig; id: string; above: string }> => {
+      const l = long(), r = await open(l)
+      scrollTo(r, l.ids[29]!, 250)
+      return { l, r, id: l.ids[29]!, above: l.ids[28]! }
+    }
+
+    test('the one right above grows, then its own text, then one above leaves by somebody else', async () => {
+      const { l, r, id, above } = await at()
+      r.row(id).focus({ preventScroll: true } as never)
+      const was = y(r, id)
+      r.daemon.emit(rewrite(l, above, LONG))
+      assert.equal(y(r, id), was, 'the one above grew')
+      r.daemon.emit(rewrite(l, id, LONG))
+      assert.equal(y(r, id), was, 'its own text')
+      r.daemon.emit(l.scene.approve(above))
+      assert.equal(y(r, id), was, 'the one above left')
+      assert.equal(focused(), id)
+    })
+
+    test('a field open under the row: the field stays, also when the row grows above it', async () => {
+      const { l, r, id, above } = await at()
+      await press(r, id, 'return')
+      const field = r.input(id)
+      assert.ok(doc.activeElement === field)
+      const was = field.getBoundingClientRect().top
+      for (const x of [above, id]) {
+        r.daemon.emit(rewrite(l, x, LONG))
+        assert.equal(field.getBoundingClientRect().top, was, x)
+      }
+      assert.ok(doc.activeElement === field)
+    })
+
+    test('out of sight it holds nothing, and the page does not go to it', async () => {
+      const { l, r, id, above } = await at()
+      r.row(l.ids[2]!).focus({ preventScroll: true } as never)
+      const was = y(r, id)
+      r.daemon.emit(rewrite(l, l.ids[1]!, LONG))
+      r.daemon.emit(rewrite(l, l.ids[2]!, LONG))
+      assert.equal(y(r, id), was)
+      assert.equal(focused(), l.ids[2])
+      const first = l.ids.find((x) => y(r, x) + heightOf(r.row(x)) > 0)!, top = y(r, first)
+      r.daemon.emit(rewrite(l, above, LONG))
+      assert.equal(y(r, first), top, 'the first in sight')
+    })
+
+    test('no keyboard in the page: the first row in sight that did not change, as ever', async () => {
+      const { l, r, id, above } = await at()
+      const first = l.ids.find((x) => y(r, x) + heightOf(r.row(x)) > 0)!, top = y(r, first), was = y(r, id)
+      r.daemon.emit(rewrite(l, above, LONG))
+      assert.equal(y(r, first), top)
+      assert.ok(y(r, id) > was, 'what is below the one that grew goes down')
+    })
   })
 
   test('at the top of the page there is nothing to hold: what comes in is seen', async () => {

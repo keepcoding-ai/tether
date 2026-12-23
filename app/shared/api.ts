@@ -218,7 +218,8 @@ export interface TetherApi {
   /** Shows an existing file or folder, selected, in its folder in the file manager (shell.showItemInFolder); never runs anything. */
   showInFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }>
   readClipboard(): Promise<string>
-  writeClipboard(text: string): void
+  /** True when the text went to the clipboard, false when it did not; never rejects. */
+  writeClipboard(text: string): Promise<boolean>
   /** The path on disk of a File from a paste or a drop (Electron's webUtils.getPathForFile); '' for one with no file behind it (a pasted print). */
   pathForFile(file: File): string
   /** Current theme setting and the scheme it paints right now. */
