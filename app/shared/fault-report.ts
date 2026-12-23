@@ -2,6 +2,7 @@
 // Message and stack come from anywhere, so every line of them is quoted: no text inside can close the block and be read as
 // part of the report's own words.
 import type { Fault } from '../../src/core/faults.ts'
+import { MASK } from '../../src/core/redact-args.ts'
 
 /** Opens every line of error data. */
 export const QUOTE = '  | '
@@ -10,8 +11,21 @@ const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 /** Terminal and bidi controls: the report may be typed into a terminal, and none of these may act there or reorder it. */
 const CONTROLS = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
 
+/** What the person reads in place of a secret, in the report and on the screen (the registry stores `MASK`). */
+export const SHOWN_MASK = '[removido]'
+
+/** One line of error data as it is shown anywhere: no terminal or bidi controls, secrets named in Portuguese. */
+export function shownText(line: string): string {
+  return line.replaceAll('\t', '  ').replace(CONTROLS, '').replaceAll(MASK, SHOWN_MASK)
+}
+
+/** The lines of a text, each as `shownText`. */
+export function shownLines(text: string): string[] {
+  return text.split(LINE_BREAK).map(shownText)
+}
+
 function quoted(text: string): string {
-  return text.split(LINE_BREAK).map(l => QUOTE + l.replaceAll('\t', '  ').replace(CONTROLS, '')).join('\n')
+  return shownLines(text).map(l => QUOTE + l).join('\n')
 }
 
 /** The source sits outside the quoted block, so it keeps only what an id is made of. */
