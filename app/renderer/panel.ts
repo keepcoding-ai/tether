@@ -108,7 +108,7 @@ export function createTerminal(appearance: TerminalAppearance, scheme: ColorSche
 export type SlotError = { code: ErrorCode; message: string }
 
 /** What the user can do from a panel overlay. */
-export type PanelAction = 'start' | 'resume' | 'new' | 'pick-folder' | 'close'
+export type PanelAction = 'start' | 'resume' | 'new' | 'pick-folder' | 'give-folder' | 'sync-passphrase' | 'close'
 
 /** The marker element: shield icon + (optionally) the label; hidden unless the slot is unsafe. */
 export function unsafeBadge(withLabel: boolean): HTMLElement {
@@ -126,7 +126,7 @@ export function unsafeBadge(withLabel: boolean): HTMLElement {
 type OverlayChoice = DialogChoice & { id: PanelAction }
 
 /** An in-panel situation: same structure as the dialog (icon, title, text, choices with consequences), inside the panel. */
-interface OverlaySpec {
+export interface OverlaySpec {
   icon: IconName
   title: string
   text: string
@@ -225,6 +225,8 @@ const UNKNOWN: OverlaySpec = {
 
 export interface PanelHost {
   getSlot(slotId: string): SlotState | undefined
+  /** What a pane without a slot says when the sync brought it and its slot waits (waiting-pane.ts); undefined: the slot is unknown. */
+  waitingOf?(slotId: string): OverlaySpec | undefined
   /** The seal a pane shows: the terminal's own merged with the extensions' (seal-rules.ts), and its tooltip lines. Without it, the slot's own. */
   attentionOf?(slotId: string): { level: 'done' | 'waiting' | undefined; lines: string[] }
   /** The error of the last refused `start` (cleared when the slot comes up). */
@@ -675,7 +677,9 @@ export class TerminalPanel implements IContentRenderer {
   /** Mounts or releases the xterm by the rule in the class comment; nothing before boot or after dispose. */
   private syncMount(): void {
     if (!this.booted || this.disposed) return
-    const want = this.live || this.inView || this.loan !== undefined
+    // A pane whose slot waits has nothing to attach to: the xterm comes with the slot.
+    const waits = !this.host.getSlot(this.slotId) && this.host.waitingOf?.(this.slotId) !== undefined
+    const want = !waits && (this.live || this.inView || this.loan !== undefined)
     if (want && !this.term) this.mountTerm()
     else if (!want && this.term) this.unmountTerm()
   }
@@ -863,8 +867,10 @@ export class TerminalPanel implements IContentRenderer {
       this.headerKey = '' // the hint or the error below writes the bar: the next real state draws it again
       if (!this.host.isDaemonReady()) this.renderHint()
       else {
-        this.setStatus('error', 'desconhecido')
-        this.showOverlay(UNKNOWN)
+        const waiting = this.host.waitingOf?.(this.slotId)
+        if (waiting) this.setStatus('exited', 'à espera')
+        else this.setStatus('error', 'desconhecido')
+        this.showOverlay(waiting ?? UNKNOWN)
       }
       this.renderLoading()
       this.live = false
