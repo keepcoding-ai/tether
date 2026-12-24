@@ -91,6 +91,11 @@ test('the inside of an impeded issue (#138): four kinds, the passed deadline, it
       Object.assign(clipboard, { writeText: () => {}, readText: () => '', write: () => {}, writeHTML: () => {}, writeRTF: () => {}, writeImage: () => {}, writeBookmark: () => {}, writeBuffer: () => {}, clear: () => {} })
       Object.assign(shell, { openExternal: async () => {}, openPath: async () => '', showItemInFolder: () => {}, beep: () => {} })
     })
+    await app.evaluate(({ BrowserWindow }) => {
+      // A hidden window can owe no frame for seconds, so input and screenshots wait; invalidate forces a repaint.
+      const timer = setInterval(() => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.invalidate() }, 250)
+      timer.unref()
+    })
     await own.claimDaemon(page)
     page.setDefaultTimeout(6_000)
     await page.waitForFunction(() => typeof window.__tether.ext?.issues?.issue === 'function', undefined, { timeout: 20_000 })
