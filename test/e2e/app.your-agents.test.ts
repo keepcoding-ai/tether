@@ -45,6 +45,8 @@ const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const FAKE_HANDS = join(root, 'test', 'unit', 'fixtures', 'fake-hands.mjs')
 const EVIDENCE = process.env.EVIDENCE_DIR ?? 'C:/atrium/.tmp/issue-78/fotos'
 const SIGN_IN = 'account:sign-in'
+/** How long the hidden window may go without drawing; Playwright's waits need frames too. */
+const STALL_MS = 45_000
 const talk = (id: string): string => `account:talk:${id}`
 
 const until = async (what: string, cond: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> => {
@@ -65,7 +67,7 @@ async function launch(home: string, pipe: string, plan: string): Promise<{ app: 
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
   try {
     const page = await app.firstWindow()
-    page.setDefaultTimeout(15_000)
+    page.setDefaultTimeout(STALL_MS)
     page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
     await page.waitForSelector('#conn.on', { timeout: 60_000 })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
@@ -94,25 +96,19 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     let page: Page
     ;({ app, page } = await launch(home, uniquePipe(home), planFile))
     const running = app
-    // A hidden window draws no frame of its own, and Playwright's click and scroll, and the chooser's own scroll to the highlight,
-    // wait for one. A capture makes one: one after the other while this test runs.
-    await running.evaluate(({ BrowserWindow }) => {
-      const g = globalThis as { __frames?: ReturnType<typeof setInterval> }
-      let taking = false
-      g.__frames = setInterval(() => {
-        const w = BrowserWindow.getAllWindows()[0]
-        if (taking || !w || w.isDestroyed()) return
-        taking = true
-        // One that never ends does not stop the next ones.
-        void Promise.race([w.webContents.capturePage().catch(() => {}), new Promise(r => setTimeout(r, 1000))]).then(() => { taking = false })
-      }, 50)
-    })
-    /** Two frames went by: what the page left for the next one is done. */
-    const frames = (): Promise<void> => page.evaluate(() => new Promise<void>((done, fail) => {
-      const g = globalThis as any
-      const late = setTimeout(() => { fail(new Error('the hidden window drew no frame in 5 s')) }, 5000)
-      g.requestAnimationFrame(() => { g.requestAnimationFrame(() => { clearTimeout(late); done() }) })
-    }))
+    /**
+     * Two frames went by: what the page left for the next one is done. The hidden window of a loaded machine may go many seconds
+     * without a frame and then carry on by itself (measured: 11 s, before the chooser was even opened): it is waited for, and said.
+     */
+    const frames = async (): Promise<void> => {
+      const ms = await page.evaluate(limit => new Promise<number>((done, fail) => {
+        const g = globalThis as any
+        const from = Date.now()
+        const late = setTimeout(() => { fail(new Error(`the hidden window drew no frame in ${limit / 1000} s`)) }, limit)
+        g.requestAnimationFrame(() => { g.requestAnimationFrame(() => { clearTimeout(late); done(Date.now() - from) }) })
+      }), STALL_MS)
+      if (ms > 2000) console.log(`the hidden window went ${ms} ms without drawing`)
+    }
     /** Whether the middle of `at` is on screen with nothing over it, and where. */
     const seenAt = (at: Locator): Promise<{ x: number; y: number; seen: boolean }> => at.evaluate(e => {
       const el = e as any
@@ -188,6 +184,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     await row(SIGN_IN).waitFor()
     assert.match(await row(SIGN_IN).innerText(), /Entrar na sua conta[\s\S]*Para usar os agentes da sua organização/)
     // Nothing going on: the list is not drawn again.
+    await frames()
     const rest = await box.locator('.ch-list').evaluate(async list => {
       const g = globalThis as any
       let drawn = 0, frames = 0, on = true
@@ -201,7 +198,7 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     })
     console.log(`at rest: ${JSON.stringify(rest)}`)
     assert.equal(rest.drawn, 0, 'the list rests')
-    assert.ok(rest.frames > 0, 'the captures give the hidden window its frames')
+    assert.ok(rest.frames > 0, 'and it was measured with frames going by')
     await shot('1-fora-da-conta', row(SIGN_IN))
 
     // ---- 2. one click turns it on, with nothing restarted ----
@@ -350,7 +347,6 @@ test('"Seus agentes": turned on by one click, signed in, talked to, and out, by 
     throw e
   } finally {
     // Raced: an app that no longer answers must not keep the clean-up waiting.
-    if (app) await Promise.race([app.evaluate(() => { clearInterval((globalThis as { __frames?: ReturnType<typeof setInterval> }).__frames) }).catch(() => {}), sleep(2000)])
     if (app) await killElectron(app, root).catch(() => {})
     // A sign-in left waiting (the test failed there) ends by itself once its file exists.
     for (const g of gone) writeFileSync(g, '')
