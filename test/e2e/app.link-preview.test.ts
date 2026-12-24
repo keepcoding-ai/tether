@@ -121,8 +121,12 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     const said = await ch.say(USER, id, { body: `abra o arquivo ${f} agora` })
     assert.ok(said.ok)
     const seq = said.line.seq
+    const second = join(dir, 'outro.ts')
+    writeFileSync(second, 'linha um\nlinha dois\nlinha tres\n')
     const linked = await ch.say(USER, id, { body: `veja ${address} também` })
     assert.ok(linked.ok)
+    const other = await ch.say(USER, id, { body: `e o ${slash(second)} depois` })
+    assert.ok(other.ok)
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
@@ -134,6 +138,21 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     const link = pane.locator(`.ch-msg[data-seq="${seq}"] a.ch-link`).first()
     await link.waitFor()
     assert.equal(slash(await link.innerText()), f)
+
+    // A hidden window never embeds a tab's native view: holding the app's own freeze signal paints its still picture of the page.
+    const pagePhoto = async (name: string): Promise<void> => {
+      await page.evaluate(() => {
+        const hold = document.createElement('div')
+        hold.id = 'e2e-hold'
+        hold.setAttribute('data-freezes', '')
+        hold.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px'
+        document.body.append(hold)
+      })
+      await page.locator('img[data-surface-freeze]:visible').first().waitFor()
+      await page.screenshot({ path: join(SHOTS, name) })
+      await page.evaluate(() => document.getElementById('e2e-hold')?.remove())
+      await page.waitForFunction(() => document.querySelector('img[data-surface-freeze]') === null)
+    }
 
     const closeCard = async (): Promise<void> => {
       await page.locator('#peek .peek-close:visible').first().click()
@@ -206,6 +225,8 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     await shown()
     assert.equal((await card(page)).size, 'large')
     await tabsBecome(1, 'the card has a tab of the browser')
+    await page.mouse.move(5, 5)
+    await pagePhoto('endereco-sem-mesa-padrao.png')
     await closeCard()
     await tabsBecome(0, 'closing the card closed the tab born for it')
 
@@ -234,12 +255,18 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     const moved = await shown()
     const button = page.locator('#peek button.peek-open:visible')
     assert.match((await button.innerText()).trim(), /^Abrir em /)
-    await page.screenshot({ path: join(SHOTS, 'abrir-em-mesa.png') })
+    await pagePhoto('abrir-em-mesa.png')
     await button.click()
     await shut()
     await page.waitForFunction(([p, d]) => window.__tether.deskOf(p!) === d, [moved, chosen] as const)
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), desk, 'the person stays where she is')
     await tabsBecome(2, 'the kept tabs stay')
+    await page.evaluate(d => window.__tether.switchDesk(d), chosen)
+    await page.locator('img[data-surface-freeze]').waitFor({ state: 'detached' })
+    await page.mouse.move(5, 5)
+    await pagePhoto('guia-na-mesa-padrao.png')
+    await page.evaluate(d => window.__tether.switchDesk(d), desk)
+    await pane.waitFor({ state: 'visible' })
 
     await link.click()
     await opened()
@@ -269,6 +296,29 @@ test('link preview: Ctrl+Alt+click peeks a file in the small docked card, Ctrl+S
     const here = (await ids()).find(t => !before.includes(t))!
     await page.waitForFunction(([t, d]) => window.__tether.panelIds().some(p => p.includes(t!) && window.__tether.deskOf(p) === d), [here, desk] as const)
     assert.notEqual(await page.evaluate(() => document.getElementById('peek')?.dataset.open), 'true', 'no card')
+
+    // ---- 9. with the default desk unmarked, the quick view and its button are as before ----
+    await page.evaluate(() => window.tether.settingsSet('links.plainClick', 'view'))
+    await page.evaluate(d => window.__tether.switchDesk(d), desk)
+    await page.locator(`.seg[data-desk="${chosen}"]:visible`).click({ button: 'right' })
+    await page.locator('#ctx-menu li', { hasText: 'Mesa padrão' }).click()
+    await page.waitForFunction(() => document.getElementById('ctx-menu') === null)
+    // The tab of step 8 is in front of the channel's: the channel is brought forward again.
+    await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), id)
+    await pane.waitFor({ state: 'visible' })
+    await pane.locator(`.ch-msg[data-seq="${other.line.seq}"] a.ch-link`).first().click()
+    await opened()
+    await page.waitForFunction(SHOWS_FILE)
+    assert.equal((await button.innerText()).trim(), 'Abrir nesta mesa')
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: join(SHOTS, 'sem-mesa-padrao-botao.png') })
+    await button.click()
+    await shut()
+    await page.waitForFunction(() => window.__tether.notes().length === 2)
+    const born = (await page.evaluate(() => window.__tether.notes())).find(n => n.id !== note)!.id
+    assert.equal(await page.evaluate(n => window.__tether.deskOf(n), born), desk)
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: join(SHOTS, 'sem-mesa-padrao-resultado.png') })
   } finally {
     site.close()
     if (app) await killElectron(app, root).catch(() => {})
