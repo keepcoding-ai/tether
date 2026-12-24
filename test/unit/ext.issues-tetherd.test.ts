@@ -33,7 +33,10 @@ const dir = e.FAKE_PANES_DIR
 const envFile = path.join(dir, e.TETHER_SLOT_ID + '.env.json')
 const inFile = path.join(dir, e.TETHER_SLOT_ID + '.in')
 fs.writeFileSync(envFile + '.tmp', JSON.stringify({ pid: process.pid, id: e.TETHER_SLOT_ID, key: e.TETHER_SLOT_KEY }))
-fs.renameSync(envFile + '.tmp', envFile)
+// Windows refuses to rename over a file the test has open for reading (it polls this one after a restart), so try again for a while.
+for (const until = Date.now() + 5000; ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+  try { fs.renameSync(envFile + '.tmp', envFile); break } catch (err) { if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code) || Date.now() >= until) throw err }
+}
 fs.appendFileSync(inFile, '<<launch ' + process.pid + '>>\n')
 setInterval(() => {}, 60000)
 const argv = process.argv.slice(2)
