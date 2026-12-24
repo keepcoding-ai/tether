@@ -128,4 +128,8 @@ test('its menu has the two acts to discuss and the link: nothing of a block, not
   assert.deepEqual(r.menus.at(-1)!.rows[0], { heading: 'a pasta do teste' })
   r.menuRow('issues.copy-link').run()
   assert.equal(r.copied.at(-1)?.item, 'u9')
+  // The link that opens the issue at it: the pane takes it to its row in the section, which flashes.
+  r.pane.reveal('u9')
+  const row = r.el.querySelectorAll('[data-res]').find((e) => e.dataset.res === 'u9')
+  assert.equal(row?.classList.contains('hit'), true)
 })
