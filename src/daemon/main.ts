@@ -17,6 +17,7 @@ import { tetherHome } from '../core/paths.ts'
 import { ENV_AGENT_PROCESS } from './asker.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
+import { agentsReloader } from './reload-agents.ts'
 import { agentRegistry } from '../agents/registry.ts'
 import { extensionCatalog } from '../../app/shared/ext-catalog.ts'
 import { EXT_FAULT_EVENT } from '../../app/shared/external-faults.ts'
@@ -146,7 +147,7 @@ async function main(): Promise<void> {
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ onKey: (key) => { pipeKey = key }, home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: async () => { await derivedAgents.fresh() } })
+    daemon = await startDaemon({ onKey: (key) => { pipeKey = key }, home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, extBuilds: external.builds, agentNames: extHost.names, door, context, reloadAgents: agentsReloader({ settings: userSettings, extensions: extHost, profiles: profileStore, derived: derivedAgents }) })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {

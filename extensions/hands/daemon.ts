@@ -9,6 +9,7 @@
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { withMcpConfigFlag } from '../../src/agents/mcp.ts'
 import { handsAdapter, handsSkills } from '../../src/agents/hands.ts'
+import { handsFactoryProfile } from '../../src/agents/hands-profile.ts'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { DEFAULT_ENTER_DELAY_MS, typingWith } from '../../src/daemon/door/typing.ts'
@@ -31,8 +32,7 @@ export const handsAgent: AgentContribution = {
   adapter: handsAdapter,
   // The client's own `turn` lines say busy/idle; before the first one, Enter + output quiet, and a bare BEL is a wait.
   attention: { idle: true, bel: true },
-  // Not a default profile; no args (the hands has no -g: its config is ~/.hands).
-  defaultProfiles: () => [{ id: 'hands', name: 'hands', agent: 'hands', args: [] }],
+  defaultProfiles: () => [handsFactoryProfile()],
   reservedArgs: {
     '--resume': RESUME_REASON,
     '-r': RESUME_REASON,

@@ -2,7 +2,7 @@
 // Built as CommonJS (app/dist/preload.cjs) because the renderer runs sandboxed.
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Event as DaemonEvent, Notice } from '../../src/daemon/protocol.ts'
-import type { ConnectionState, TetherApi } from '../shared/api.ts'
+import type { ConnectionState, HandsAccountState, TetherApi } from '../shared/api.ts'
 import type { AskRequest, Confirmations } from '../shared/dialog.ts'
 import type { FontSizeCommand } from '../shared/font.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
@@ -56,6 +56,12 @@ const api: TetherApi = {
   saveDerivedAgent: agent => ipcRenderer.invoke('derived-agents:save', agent),
   deleteDerivedAgent: id => ipcRenderer.invoke('derived-agents:delete', id),
   saveOriginalAgent: edit => ipcRenderer.invoke('derived-agents:save-original', edit),
+  getHandsAccount: () => ipcRenderer.invoke('hands-account:get'),
+  listHandsAgents: () => ipcRenderer.invoke('hands-account:agents'),
+  signInHands: address => ipcRenderer.invoke('hands-account:sign-in', address),
+  cancelHandsSignIn: () => ipcRenderer.invoke('hands-account:cancel'),
+  signOutHands: () => ipcRenderer.invoke('hands-account:sign-out'),
+  onHandsAccount: listener => on<HandsAccountState>('tether:hands-account', listener),
   command: cmd => ipcRenderer.send('tether:command', cmd),
   openExternal: url => ipcRenderer.send('shell:open-external', url),
   pendingTetherLink: () => ipcRenderer.invoke('tether-link:pending'),
@@ -127,6 +133,8 @@ const api: TetherApi = {
     cancel: token => ipcRenderer.invoke('extensions:outside-cancel', token),
   },
   setExtensionEnabled: (id, on) => ipcRenderer.invoke('extensions:set-enabled', id, on),
+  turnOnExtension: (id, bySignIn) => ipcRenderer.invoke('extensions:turn-on', id, bySignIn),
+  handsBySignIn: () => ipcRenderer.invoke('hands-account:by-sign-in'),
   settingsList: () => ipcRenderer.invoke('settings:list'),
   settingsSet: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   settingsReset: key => ipcRenderer.invoke('settings:reset', key),

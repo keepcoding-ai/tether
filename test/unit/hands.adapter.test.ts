@@ -276,7 +276,7 @@ body
 
   test('doctor: the program and its report variable', () => {
     assert.deepEqual(checkHands({ command: 'x', found: false, versionOutput: undefined, sourceText: undefined }),
-      { level: 'AVISO', name: 'hands', detail: 'não encontrado no PATH', hint: 'só importa se você usa o hands: instale-o ou aponte TETHER_HANDS_CMD' })
+      { level: 'AVISO', name: 'hands', detail: 'não encontrado', hint: 'só importa se você usa o hands: ele vem com o instalador do tether; em desenvolvimento, aponte TETHER_HANDS_CMD' })
     assert.equal(checkHands({ command: 'bin/hands', found: true, versionOutput: '', sourceText: undefined }).level, 'ERRO')
     assert.deepEqual(checkHands({ command: 'bin/hands', found: true, versionOutput: 'hands 0.1.188', sourceText: 'HANDS_SESSION_EVENTS' }),
       { level: 'OK', name: 'hands', detail: '0.1.188 (bin/hands), com HANDS_SESSION_EVENTS' })
