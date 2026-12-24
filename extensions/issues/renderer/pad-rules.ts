@@ -49,6 +49,8 @@ export const waitAt = (s: Pick<Summary, 'askSince' | 'updated'>): number => Date
  * (`since`, ms), whatever her answer changed. So its row keeps its place in "Esperam você" and what it says of the wait.
  */
 export const heldRow = (s: Summary, since: number): Summary => ({ ...s, withYou: s.withYou || 1, askSince: new Date(since).toISOString() })
+/** After "Desfazer": the summary says the question is open again (it waits for her, and since no later than it did). */
+export const waitsAgain = (s: Summary, since: number): boolean => s.withYou > 0 && waitAt(s) <= since
 
 // ---- the moment ----------------------------------------------------------------------------
 

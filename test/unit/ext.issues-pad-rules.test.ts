@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  byStep, heldRow, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
+  byStep, heldRow, waitsAgain, waitAt, plainKey, searchKeyOf, daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   filterEntryOf, filterMenuOf, foldAllTo, parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, flipCount, suggest, valueOf, waitedFor, TOP, withoutChips, type Filter, type FilterRow, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -384,6 +384,9 @@ test('an issue answered in the list keeps its row in "Esperam vocÃª" and its "hÃ
     // The cut ("mais N") goes by the same time.
     assert.deepEqual(cutOldest(list(now), 3, false, undefined, waitAt).shown.map((s) => s.id), ids.slice(0, 3))
   }
+  // "Desfazer" replied before its event: the pin stays until the summary says the question is open again.
+  assert.deepEqual([answered, oneLeft].map((s) => waitsAgain(s, since)), [false, false])
+  assert.equal(waitsAgain(undone, since), true)
   assert.equal(groupsOf('moment', [heldRow(answered, since)], NOW, names)[0]!.key, 'you')
   assert.deepEqual(sortGroup('moment', 'you', waiting.map((s) => (s.id === mid.id ? undone : s)), 'ask').map((s) => s.id), ids)
 })

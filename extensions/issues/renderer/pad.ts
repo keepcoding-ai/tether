@@ -38,7 +38,7 @@ import {
 } from './pad-batch-rules.ts'
 import {
   askWords, BYS, byStep, plainKey, searchKeyOf, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms, withoutChips,
-  filterEntryOf, filterMenuOf, foldAllTo, heldRow, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
+  filterEntryOf, filterMenuOf, foldAllTo, heldRow, passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, waitsAgain, waitsForYou, type By, type Filter, type FilterRow, type Names, type Order, type Suggestion, type Term,
   flipCount,
 } from './pad-rules.ts'
 
@@ -104,6 +104,8 @@ interface Resolve {
   kind: 'q' | 'd'
   /** Since when the issue waited as the box opened (ms): where its row stays while the box is there. */
   since: number
+  /** "Desfazer" was done: the pin goes once the summary says the question is open again. */
+  undone?: boolean
   phase: 'loading' | 'ready' | 'busy' | 'done'
   item: string | undefined
   /** The suggestion of a question, or the text of the delivery. */
@@ -370,7 +372,8 @@ export class IssuesPad implements PadView {
     this.env = {
       summary: (id) => {
         const s = this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id)
-        return s && this.held(s)
+        const r = this.resolving.get(id)
+        return s && r ? { ...s, askSince: new Date(r.since).toISOString() } : s
       },
       now: () => deps.now(),
       terms: () => this.terms,
@@ -600,6 +603,7 @@ export class IssuesPad implements PadView {
     else if (heldClosed) this.closedTotal = Math.max(0, this.closedTotal - 1)
     this.count(s, 1)
     this.open.set(id, s)
+    this.settleUndo(id)
     const sig = this.sigOf(s)
     if (this.sigs.get(id) !== sig) { this.sigs.set(id, sig); this.listDirty = true }
     else for (const k of this.list.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
@@ -1629,12 +1633,19 @@ export class IssuesPad implements PadView {
     try {
       await this.deps.client.reopenQuestion(id, r.undoItem)
       if (this.resolving.get(id) !== r) return
-      this.resolving.delete(id)
-      this.kept.delete(id)
-      if (this.lastDone === id) this.lastDone = undefined
-      this.listDirty = true
-      this.schedule()
+      r.undone = true
+      this.settleUndo(id)
     } catch (e) { this.deps.say(e instanceof Error ? e.message : String(e)) }
+  }
+
+  private settleUndo(id: string): void {
+    const r = this.resolving.get(id), s = this.open.get(id) ?? this.hits.get(id)
+    if (!r?.undone || (s && !waitsAgain(s, r.since))) return
+    this.resolving.delete(id)
+    this.kept.delete(id)
+    if (this.lastDone === id) this.lastDone = undefined
+    this.listDirty = true
+    this.schedule()
   }
 
   private readonly onBoxInput = (e: Event): void => {
