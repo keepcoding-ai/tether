@@ -61,6 +61,12 @@ export interface AgentContribution {
    */
   channel?: (server: string) => string[]
   /**
+   * The CLI args that let the agent call the tools of the MCP server named `server` without asking, in this launch only. The
+   * core adds them after the ronda's channel, for its own server, whose tools act only on the agent's pane. Absent: the CLI
+   * takes no such arg (soul refuses `--allowedTools` outside `--print`), and it asks as usual.
+   */
+  toolLicense?: (server: string) => string[]
+  /**
    * The args that turn on the channels of SEVERAL servers in one launch (the ronda's and the agent door's `tether`).
    * Absent: the core joins the values of `channel(server)` under the first flag.
    */

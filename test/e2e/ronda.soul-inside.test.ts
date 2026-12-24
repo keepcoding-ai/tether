@@ -13,7 +13,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -284,6 +284,68 @@ test('a real local Soul takes the ronda: the nudge opens a turn and the draft st
     left = await rig.teardown()
     note(`left behind: ${JSON.stringify(left)}`)
     evidence('summary.txt', `${log.join('\n')}\n${JSON.stringify(result)}\n`)
+  }
+  assert.deepEqual(left, [], 'no process left behind')
+})
+
+test('a real local Soul turns its ronda off with the patrol_off tool: the slot has no ronda and nothing else is sent', { timeout: 900_000, skip }, async (t) => {
+  const rig = new Rig(); rigs.push(rig)
+  const note = (s: string): void => t.diagnostic(s)
+  const count = (re: RegExp): number => rig.daemonLog().split('\n').filter((l) => re.test(l)).length
+  /** The session's lines that record a call of a tool (kept by the engine, not said by the model). */
+  const toolCalls = (): string[] => {
+    const dir = join(rig.ser, '.soul', 'profiles', 'ana-teste', 'sessions')
+    if (!existsSync(dir)) return []
+    return readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl'))
+      .flatMap((f) => readFileSync(join(dir, f), 'utf8').split('\n')).filter((l) => /"tool_use"/.test(l) && /mcp__tether-ronda__patrol_off/.test(l))
+  }
+  let left: string[] = []
+  try {
+    writeFileSync(join(rig.root, 'soul.md'), BEING_SOURCE)
+    rig.soul('init', '-f', join(rig.root, 'soul.md'), '--replace')
+    rig.soul('profiles', 'create', 'ana-teste', '--name', 'Ana Teste')
+    await rig.connect()
+    const client = rig.client
+    const args = ['-g', '--model', 'cheap', '--effort', 'low', '-P', 'ana-teste', '--strategy', 'economy', '--yolo']
+    const pane = (await client.request({ t: 'create', kind: 'soul', cwd: rig.ser, name: 'soul · patrol_off', args, start: true })).slot!.slotId
+    await client.request({ t: 'attach', slotId: pane, cols: 120, rows: 40 })
+    const st = await rig.waitFor('the Soul running', async () => { const s = await rig.state(pane); return s?.pid ? s : undefined }, 60_000)
+    rig.seen.add(st.pid!)
+    await rig.waitFor('the Soul listening on the ronda channel', () => rig.daemonLog().includes(`slot ${pane}: ronda channel listening`), 120_000)
+    await sleep(3000)
+    await rig.waitFor('the Soul idle at start', async () => (await rig.state(pane))?.turn !== 'busy', 150_000)
+
+    const on = await client.request({
+      t: 'ronda-set', slotId: pane, interval: '8s',
+      nudge: 'Não há trabalho pendente nesta bancada: desligue a ronda pela ferramenta patrol_off.',
+    })
+    assert.equal(on.ronda?.channel, 'listening')
+    assert.ok((await rig.state(pane))?.ronda, 'the ronda is on in the slot')
+    const sent = new RegExp(`slot ${pane}: ronda sent through the channel`)
+    const off = new RegExp(`slot ${pane}: ronda off\\b`)
+    await rig.waitFor('the nudge sent through the channel', () => count(sent) >= 1, 60_000)
+    // From here on the test sends no ronda request: only the agent can switch it off.
+    await rig.waitFor('the ronda off in the slot', async () => { const s = await rig.state(pane); return !!s && !s.ronda }, 240_000)
+    // The log is written behind the state: wait for the line, then there is exactly one.
+    await rig.waitFor('the ronda off in the daemon log', () => count(off) > 0, 30_000)
+    assert.equal(count(off), 1, 'the daemon logged the ronda off')
+    const sentAtOff = count(sent)
+    await rig.waitFor('the tool call in the session record', () => toolCalls().length > 0, 60_000)
+    note(`ronda off by the tool; nudges sent before it: ${sentAtOff}`)
+    await rig.waitFor('idle after the turn', async () => (await rig.state(pane))?.turn !== 'busy', 150_000)
+    await sleep(30_000) // more than three intervals
+    assert.equal(count(sent), sentAtOff, 'no nudge after the ronda was off')
+    assert.ok(!(await rig.state(pane))?.ronda, 'the ronda stays off')
+    evidence('off-screen.txt', `${rig.screen.text()}\n`)
+    evidence('off-daemon-log.txt', rig.daemonLog())
+    evidence('off-tool-calls.txt', `${toolCalls().map((l) => l.slice(0, 1500)).join('\n')}\n`)
+  } catch (e) {
+    evidence('off-daemon-log.txt', rig.daemonLog())
+    evidence('off-screen.txt', `${rig.screen.text()}\n`)
+    throw e
+  } finally {
+    left = await rig.teardown()
+    note(`left behind: ${JSON.stringify(left)}`)
   }
   assert.deepEqual(left, [], 'no process left behind')
 })

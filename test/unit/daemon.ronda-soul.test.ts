@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import '../../src/agents/load.ts'
 import { soulAgent as soul } from '../../extensions/soul/daemon.ts'
 import { handsAgent } from '../../extensions/hands/daemon.ts'
+import { claudeAgent } from '../../extensions/claude/daemon.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
 import { slotEventsPath } from '../../src/core/paths.ts'
@@ -68,6 +69,32 @@ describe('ronda for soul: the launch plan', () => {
       assert.deepEqual(args.flatMap((a, i) => (a === '--channels' ? args[i + 1]!.split(',') : [])), [RONDA_MCP_SERVER, DOOR_MCP_SERVER])
       assert.deepEqual(Object.keys(out.plan.mcpServers ?? {}).sort(), [DOOR_MCP_SERVER, RONDA_MCP_SERVER].sort())
     } finally { on.dispose(); await door.mcp.close() }
+  })
+
+  test('the ronda\'s tools come pre-allowed for Claude, also with the door; soul, remote soul and shell get no such arg', async () => {
+    const { ronda, home } = await make()
+    const LICENSE = `--allowedTools=mcp__${RONDA_MCP_SERVER}`
+    const claude = claudeAgent
+    const claudeChannel = rondaChannelOf(claude)!
+    const offer = await ronda.prepare({ command: 'claude', args: ['--model', 'x'], cwd: '.', env: {} }, 'c1', claudeChannel)
+    const flag = ['--dangerously-load-development-channels', `server:${RONDA_MCP_SERVER}`]
+    assert.deepEqual(offer.plan.args.slice(0, 5), [...flag, LICENSE, '--model', 'x'])
+
+    const door = new DoorHost({ log: () => {} })
+    door.attach({ home, stateOf: () => undefined } as never)
+    const on = door.mcp.enableDelivery()
+    try {
+      const out = await door.mcp.prepare(offer.plan, { meta: { slotId: 'c1' } as SlotMeta, agent: claude, channel: claudeChannel, rondaOffered: offer.offered })
+      assert.deepEqual(out.plan.args.slice(0, 5), [...flag, `server:${DOOR_MCP_SERVER}`, LICENSE, '--model'])
+    } finally { on.dispose(); await door.mcp.close() }
+
+    // soul takes `--allowedTools` only with `--print`: interactive, it would not start
+    for (const [slot, args] of [['s3', []], ['s4', ['-H', 'https://x']]] as const) {
+      const soulOffer = await ronda.prepare(soulPlan(...args), slot, soulChannel())
+      assert.ok(!soulOffer.plan.args.some((a) => a.startsWith('--allowedTools')), slot)
+    }
+    const shell = soulPlan()
+    assert.equal((await ronda.prepare(shell, 'sh', undefined)).plan, shell)
   })
 
   test('an agent with `channelPlan` and no `rondaPlan` (hands) still has no ronda', () => {

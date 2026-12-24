@@ -30,7 +30,8 @@ import { cliScript } from '../core/tab-env.ts'
 import { settleMcpState } from './mcp-state.ts'
 import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, rondaChannelOf, showsConfirm, type RondaChannelAgent } from './ronda-channel.ts'
 import type { ChannelConfirm } from '../agents/registry.ts'
-import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda } from './ronda.ts'
+import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda, type RondaChange } from './ronda.ts'
+import { RONDA_TOOL_FORCE, type RondaOffReply, type RondaOps, type RondaSetReply } from './ronda-tools.ts'
 import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
@@ -670,6 +671,7 @@ class DaemonImpl implements Daemon {
         this.broadcastState(slot)
       },
       onLost: (slotId, lost) => this.door.mcpLost?.(slotId, RONDA_SERVER_NAME, lost),
+      ops: this.rondaOps(),
     })
     this.onKey = opts.onKey
     this.profileStore = opts.profileStore ?? new ProfileStore(opts.home, this.executor, this.log)
@@ -3037,46 +3039,16 @@ class DaemonImpl implements Daemon {
         { const pause = this.pauseResume(req.slotIds); await this.flushPause(); return { t: 'ok', id, pause } }
       case 'pause-more-answer':
         { const pause = this.pauseMoreAnswer(req.slotId, req.accept); await this.flushPause(); return { t: 'ok', id, pause } }
-      case 'ronda-set': {
-        const slot = this.slot(req.slotId)
-        await this.hydrate(slot) // the session's recipe (events file) may name a remote host, and the ronda on disk must not be missed
-        const unavailable = this.rondaUnavailable(slot)
-        if (unavailable) throw new RequestError('ronda-unavailable', unavailable)
-        for (const k of ['interval', 'nudge', 'criterion'] as const) {
-          if (req[k] !== undefined && typeof req[k] !== 'string') throw new RequestError('bad-request', `${k} deve ser texto`)
-        }
-        let r: ReturnType<typeof applyChange>
-        try {
-          r = applyChange(slot.ronda, { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, Date.now(), this.rondaAllowSeconds, client.kind === 'remote' ? 'remote' : undefined)
-        } catch (e) {
-          if (e instanceof RondaError) throw new RequestError('bad-request', e.message)
-          throw e
-        }
-        if (r.outcome !== 'unchanged') {
-          if (r.outcome === 'created' || r.ronda.nextAt !== slot.ronda?.nextAt) slot.rondaDue = false
-          slot.ronda = r.ronda
-          this.saveRonda(slot)
-          this.log(`slot ${slot.meta.slotId}: ronda ${r.outcome} (${r.ronda.intervalMs} ms${r.ronda.criterion ? ', com critério' : ''})`)
-          this.armRonda(slot)
-          this.broadcastState(slot)
-          await this.store.flush(slotRondaPath(this.home, slot.meta.slotId)) // barrier: on disk before the reply
-        }
-        return { t: 'ok', id, ronda: this.stateOf(slot).ronda ?? null, rondaOutcome: r.outcome }
-      }
+      case 'ronda-set':
+        return { t: 'ok', id, ...await this.setRonda(this.slot(req.slotId), { ...(req.interval !== undefined ? { interval: req.interval } : {}), ...(req.nudge !== undefined ? { nudge: req.nudge } : {}), ...(req.criterion !== undefined ? { criterion: req.criterion } : {}) }, client.kind === 'remote' ? 'remote' : undefined) }
       case 'agent-names':
         return { t: 'ok', id, agentNames: this.agentNames?.snapshot() ?? {} }
       case 'ronda-get': {
         const slot = this.slot(req.slotId)
         return { t: 'ok', id, ronda: this.stateOf(slot).ronda ?? null }
       }
-      case 'ronda-off': {
-        const slot = this.slot(req.slotId)
-        if (!slot.ronda) return { t: 'ok', id, ronda: null, rondaOutcome: 'was-off' }
-        if (slot.ronda.criterion && req.force !== true) throw new RequestError('ronda-criterion', criterionStimulus(slot.ronda.criterion))
-        this.rondaOff(slot)
-        await this.store.flush(slotRondaPath(this.home, slot.meta.slotId)) // barrier: removed before the reply
-        return { t: 'ok', id, ronda: null, rondaOutcome: 'off' }
-      }
+      case 'ronda-off':
+        return { t: 'ok', id, ...await this.stopRonda(this.slot(req.slotId), req.force === true) }
       case 'restart':
         refuseWithUser(this.door, client, req.slotId)
         return { t: 'ok', id, slot: await this.restartById(req.slotId) }
@@ -3768,6 +3740,55 @@ class DaemonImpl implements Daemon {
     this.log(`slot ${slot.meta.slotId}: ronda sent through the channel`)
     this.armRonda(slot)
     this.broadcastState(slot)
+  }
+
+  /** `ronda-set` and the MCP tool: switches the slot's ronda on or reassembles it. `by`: the change came from the remote device. */
+  private async setRonda(slot: Slot, change: RondaChange, by?: 'remote'): Promise<RondaSetReply> {
+    await this.hydrate(slot) // the session's recipe (events file) may name a remote host, and the ronda on disk must not be missed
+    const unavailable = this.rondaUnavailable(slot)
+    if (unavailable) throw new RequestError('ronda-unavailable', unavailable)
+    for (const k of ['interval', 'nudge', 'criterion'] as const) {
+      if (change[k] !== undefined && typeof change[k] !== 'string') throw new RequestError('bad-request', `${k} deve ser texto`)
+    }
+    let r: ReturnType<typeof applyChange>
+    try {
+      r = applyChange(slot.ronda, change, Date.now(), this.rondaAllowSeconds, by)
+    } catch (e) {
+      if (e instanceof RondaError) throw new RequestError('bad-request', e.message)
+      throw e
+    }
+    if (r.outcome !== 'unchanged') {
+      if (r.outcome === 'created' || r.ronda.nextAt !== slot.ronda?.nextAt) slot.rondaDue = false
+      slot.ronda = r.ronda
+      this.saveRonda(slot)
+      this.log(`slot ${slot.meta.slotId}: ronda ${r.outcome} (${r.ronda.intervalMs} ms${r.ronda.criterion ? ', com critério' : ''})`)
+      this.armRonda(slot)
+      this.broadcastState(slot)
+      await this.store.flush(slotRondaPath(this.home, slot.meta.slotId)) // barrier: on disk before the reply
+    }
+    return { ronda: this.stateOf(slot).ronda ?? null, rondaOutcome: r.outcome }
+  }
+
+  /** `ronda-off` and the MCP tool: with a criterion and no `force`, the stimulus (`forceHint`: how this caller forces it). */
+  private async stopRonda(slot: Slot, force: boolean, forceHint?: string): Promise<RondaOffReply> {
+    if (!slot.ronda) return { ronda: null, rondaOutcome: 'was-off' }
+    if (slot.ronda.criterion && !force) throw new RequestError('ronda-criterion', criterionStimulus(slot.ronda.criterion, forceHint))
+    this.rondaOff(slot)
+    await this.store.flush(slotRondaPath(this.home, slot.meta.slotId)) // barrier: removed before the reply
+    return { ronda: null, rondaOutcome: 'off' }
+  }
+
+  /**
+   * The slot's ronda for the tools of its own MCP server: the caller is the slot of the route (its key), never an argument.
+   * Each waits for the slot's files: an agent adopted at boot may call before its ronda is loaded.
+   */
+  private rondaOps(): RondaOps {
+    const own = async (slotId: string): Promise<Slot> => { const slot = this.slot(slotId); await this.hydrate(slot); return slot }
+    return {
+      set: async (slotId, change) => this.setRonda(await own(slotId), change),
+      get: async (slotId) => this.stateOf(await own(slotId)).ronda ?? null,
+      off: async (slotId, force) => this.stopRonda(await own(slotId), force, RONDA_TOOL_FORCE),
+    }
   }
 
   private rondaOff(slot: Slot): void {
