@@ -92,6 +92,11 @@ export const toCheckCount = (n: number): string => `${n} ${n === 1 ? 'entrega' :
 /** "está aprovada", "espera aval": a sentence's way to say a deliverable's state. */
 export const deliverySays = (state: DeliverableState): string => (state === 'delivered' ? DELIVERABLE_STATE_NAME.delivered : `está ${DELIVERABLE_STATE_NAME[state]}`)
 
+/** "1 verificação" / "3 verificações" of a passlist. */
+export const checkCount = (n: number): string => `${n} ${n === 1 ? 'verificação' : 'verificações'}`
+/** A check, by whether the piece passed it. */
+export const checkState = (passed: boolean): string => (passed ? 'passou' : 'por passar')
+
 /** A question's state. */
 export const QUESTION_STATE = { open: 'em aberto', answered: 'respondida', resolved: 'resolvida' } as const
 /** A task of the person ("tarefa": feminine). */
@@ -106,7 +111,7 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 
 // ---- the sections -----------------------------------------------------------------------------------------------------
 
-export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
+export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
 export type SectionKey = 'hold' | 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
 
 // ---- what impedes the issue -------------------------------------------------------------------------------------------

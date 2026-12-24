@@ -73,6 +73,14 @@ async function bench(channels?: ops.ChannelsPort) {
   return { ctx, delivery, notifier, logs }
 }
 
+/** A new deliverable with one check, passed and delivered; answers the delivery. */
+async function deliverNew(ctx: ops.IssuesCtx, text: string, milestone?: string) {
+  const made = await ops.changeItems(ctx, ANA, { issue: 1, add: { section: 'deliverables', text, passlist: ['abra'], ...(milestone ? { milestone } : {}) } })
+  const { id, passlist } = made.items[0] as { id: string; passlist: { id: string }[] }
+  await ops.passItem(ctx, ANA, { issue: 1, check: passlist[0]!.id })
+  return ops.deliverItem(ctx, ANA, { issue: 1, item: id })
+}
+
 describe('who and which', () => {
   test('the author is the person by her name or the agent by its tab\'s', async () => {
     const { ctx } = await bench()
@@ -109,9 +117,11 @@ describe('the acts', () => {
     await ops.changeItems(ctx, ANA, { issue: 1, ids: ['p2'], state: 'doing' })
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?' })
     assert.equal((await ops.resolve(ctx, GUGA, { issue: 1, item: 'q4', answer: 'a verde' })).summary.questions, 0)
-    assert.equal((await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja', milestone: 'p1' })).summary.withYou, 1)
+    assert.equal((await deliverNew(ctx, 'a tela', 'p1')).summary.withYou, 1)
     const back = await ops.returnItem(ctx, GUGA, { issue: 1, item: 'd5', note: 'falta o rodapé' })
-    assert.deepEqual([back.summary.stage, back.items.map((i) => i.id)], ['doing', ['p6', 'd5']])
+    assert.deepEqual([back.summary.stage, back.items.map((i) => i.id)], ['doing', ['p7', 'd5']])
+    await assert.rejects(ops.deliverItem(ctx, ANA, { issue: 1, item: 'd5' }), code('bad-state', /c6 "abra"/))
+    await ops.passItem(ctx, ANA, { issue: 1, check: 'c6' })
     await ops.deliverItem(ctx, ANA, { issue: 1, item: 'd5' })
     assert.equal((await ops.approveItems(ctx, GUGA, { issue: 1, items: ['d5'] })).summary.approved, 1)
     const set = await ops.setProperties(ctx, GUGA, { issue: 1, description: 'corpo', to: 'bia', owner: '' })
@@ -140,7 +150,7 @@ describe('the notices', () => {
     delivery.arrive()
 
     await ops.ask(ctx, ANA, { issue: 1, question: 'qual?' })
-    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra' })
+    await deliverNew(ctx, 'a tela')
     await ops.setProperties(ctx, GUGA, { issue: 1, title: 'Deploy novo' })
     assert.deepEqual(await told(), [])
 
@@ -181,13 +191,13 @@ describe('the notices', () => {
     await assert.rejects(ops.resolve(ctx, ANA, { issue: 1, item: 'q1', answer: 'x', reopen: true }), /se contradizem/)
   })
 
-  test('the agent the issue is for hears of a delivery, with how to check it; the owner hears of her approval', async () => {
+  test('the agent the issue is for hears of a delivery, with how many checks passed; the owner hears of her approval', async () => {
     const { ctx, delivery, notifier } = await bench()
     await ops.createIssue(ctx, ANA, { title: 'Deploy', to: 'bia' })
-    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja' })
+    await deliverNew(ctx, 'a tela')
     await notifier.settled()
     assert.deepEqual(delivery.sent.map((s) => s.slot), ['b1'])
-    assert.match(delivery.sent[0]!.msg.body, /d1: ana .*Como conferir: abra a loja/)
+    assert.match(delivery.sent[0]!.msg.body, /d1: ana .*entregou "a tela"\. Passou em 1 verificação/)
     await ops.approveItems(ctx, BIA, { issue: 1, items: ['d1'] })
     await notifier.settled()
     assert.match(delivery.waiting().find((w) => w.slot === 'a1')!.body, /d1: bia aprovou/)

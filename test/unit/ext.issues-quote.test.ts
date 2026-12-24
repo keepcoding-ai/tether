@@ -139,7 +139,7 @@ describe('the card', () => {
     assert.deepEqual(card('p1'), ['Plano', 'Marco um', 'fazendo', 'good', 'doing', ''], 'a milestone by its leaves')
     assert.deepEqual(card('p3'), ['Plano', 'Subir', 'impedido', 'warn', 'blocked', ''])
     assert.deepEqual(['d1', 'd2', 'd3', 'd4'].map((d) => card(d)[2]), ['espera aval', 'aprovada', 'devolvida', 'por entregar'])
-    assert.equal(card('d1')[0], 'Entregas')
+    assert.equal(card('d1')[0], 'Entregáveis')
     assert.deepEqual([card('y1').slice(0, 3), card('y2')[2]], [['Suas tarefas', 'Conferir', 'feita'], 'por fazer'])
     assert.deepEqual(card('r1').slice(0, 3), ['Workflow', 'Teste antes de entregar', 'regra'])
     assert.deepEqual(card('dev1').slice(0, 3), ['Workflow', 'Pulei o teste', 'desvio'])
@@ -452,9 +452,9 @@ describe('the card in the speech, per kind', () => {
     ['q2', 'Precisa de você', 'Qual cor?', 'respondida', ''],
     ['p2', 'Plano', 'Escrever o teste', 'fazendo', 'good'],
     ['p3', 'Plano', 'Subir', 'impedido', 'warn'],
-    ['d1', 'Entregas', 'O cartão', 'espera aval', ''],
-    ['d2', 'Entregas', 'A lista', 'aprovada', ''],
-    ['d3', 'Entregas', 'O menu', 'devolvida', ''],
+    ['d1', 'Entregáveis', 'O cartão', 'espera aval', ''],
+    ['d2', 'Entregáveis', 'A lista', 'aprovada', ''],
+    ['d3', 'Entregáveis', 'O menu', 'devolvida', ''],
     ['y1', 'Suas tarefas', 'Conferir', 'feita', ''],
     ['y2', 'Suas tarefas', 'Testar', 'por fazer', ''],
     ['r1', 'Workflow', 'Teste antes de entregar', 'regra', ''],

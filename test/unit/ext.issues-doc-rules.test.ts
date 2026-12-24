@@ -46,7 +46,7 @@ describe('applyEvent: the next write', () => {
     const run = (e: ReturnType<Scene['ask']>): void => { doc = applyEvent(doc, e).doc; same(doc, scene) }
     run(scene.ask('Qual escala?'))
     run(scene.ask('Qual prazo?'))
-    run(scene.deliverables({ text: 'Planta baixa', how: 'abra o PDF' }))
+    run(scene.deliverables({ text: 'Planta baixa', passlist: ['abre no leitor de PDF'] }))
     run(scene.item({ add: { section: 'yours', text: 'Ligar para o síndico' } }, PERSON))
     const before = doc
     const e = scene.resolve('q4', 'sexta')

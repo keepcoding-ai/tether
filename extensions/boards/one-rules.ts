@@ -26,13 +26,16 @@ export function waitingIds(ordered: readonly Pick<Summary, 'id' | 'stage' | 'res
 // ---- the requests of one issue --------------------------------------------------------------------
 
 /** A request of an issue: a question to answer or a delivery to approve or return. */
-export interface Ask { kind: 'q' | 'd'; id: string; text: string; detail?: string; suggestion?: string; options: string[]; how?: string }
+export interface Ask { kind: 'q' | 'd'; id: string; text: string; detail?: string; suggestion?: string; options: string[]; description?: string; passlist?: AskCheck[] }
+
+/** One check of a delivery's passlist, as the screen shows it. */
+export interface AskCheck { id: string; text: string; passed: boolean }
 
 /** The part of the issue's document that holds the requests. */
 export interface AskDoc {
   summary: { to: string }
   questions: readonly { id: string; text: string; detail?: string | undefined; suggestion?: string | undefined; options?: readonly string[] | undefined; state: string }[]
-  deliverables: readonly { id: string; text: string; how?: string | undefined; state: string }[]
+  deliverables: readonly { id: string; text: string; description?: string | undefined; passlist?: readonly { id: string; text: string; passed?: unknown }[] | undefined; state: string }[]
 }
 
 /** The requests that still wait for the person, in the order of the pad (questions, then deliveries), minus those already answered here. */
@@ -45,7 +48,8 @@ export function asksOf(doc: AskDoc, handled: ReadonlySet<string> = new Set()): A
   // A delivery waits for her only when the issue is for her (the summary's `withYou` counts it the same way).
   if (doc.summary.to === 'user') {
     for (const d of doc.deliverables) {
-      if (d.state === 'delivered' && !handled.has(d.id)) out.push({ kind: 'd', id: d.id, text: d.text, options: [], ...(d.how ? { how: d.how } : {}) })
+      if (d.state === 'delivered' && !handled.has(d.id)) out.push({ kind: 'd', id: d.id, text: d.text, options: [], ...(d.description ? { description: d.description } : {}),
+        ...(d.passlist?.length ? { passlist: d.passlist.map((c) => ({ id: c.id, text: c.text, passed: Boolean(c.passed) })) } : {}) })
     }
   }
   return out

@@ -38,7 +38,7 @@ function casesOf(): Case[] {
     const states: Record<string, unknown>[] = shape.state ? shape.state.options!.map((state) => ({ state })) : shape.done ? [{ done: false }, { done: true }] : [{}]
     for (const more of states) {
       const id = `${ID_LETTER[list]}${n++}`
-      const value = { id, text: `texto de ${id}`, at: at.at, by: at.by, byName: at.byName, updated: at.at, ...(shape.round ? { round: 1 } : {}), ...(shape.why!.isOptional() ? {} : { why: 'porque sim' }), ...more }
+      const value = { id, text: `texto de ${id}`, at: at.at, by: at.by, byName: at.byName, updated: at.at, ...(shape.round ? { round: 1 } : {}), ...(shape.passlist ? { passlist: [] } : {}), ...(shape.why!.isOptional() ? {} : { why: 'porque sim' }), ...more }
       out.push({ name: `${list} ${Object.values(more)[0] ?? ''}`.trim(), list, id, value })
     }
   }

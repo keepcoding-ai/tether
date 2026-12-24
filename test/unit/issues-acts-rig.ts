@@ -58,7 +58,7 @@ export interface ActsRig {
     list: { id: string; name: string; closed?: boolean }[]
     created: string[]
     createAnswer: { ok: true; id: string } | { refusal: string }
-    quotes: { how: 'openWithQuote' | 'peek'; channel: string; quote: { label: string; link: string; text: string } | undefined }[]
+    quotes: { how: 'openWithQuote' | 'peek'; channel: string; quote: { label: string; link: string; text: string; card?: { to?: string } } | undefined }[]
     door: { openWithQuote: boolean; peek: boolean }
     /** The listeners of each channel, as `onChannel` registered them. */
     heard: Map<string, Set<() => void>>

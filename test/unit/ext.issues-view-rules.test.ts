@@ -2,9 +2,9 @@
 // their order, the header's line, the properties and every text. Documents come from the daemon's own rules (issues-screen-fixture).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askQuestion, deliver, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
+import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, passlistOf, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -171,7 +171,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     scene.deliverables({ text: 'planta' })
     scene.ask('Qual?')
     assert.deepEqual(keys(scene.document()), ['needs', 'deliv', 'plan', 'yours'])
-    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregas', 'Plano', 'Suas tarefas'])
+    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
   })
 
   test('the light form brings the same sections without counts, summaries or asides', () => {
@@ -231,9 +231,11 @@ describe('layoutOf: sections, order, emptiness', () => {
   test('a waiting delivery names its file while the file is an attachment of the issue; not waiting, or the file gone, it names none', () => {
     const scene = new Scene('M\n  a', { to: PERSON })
     scene.attachments = [{ name: 'menu.png', size: 10, at: '2026-12-12T10:00:00.000Z' }]
-    scene.act((d, s) => deliver(d, { text: 'O menu', how: 'abra', file: 'menu.png' }, s))
-    scene.act((d, s) => deliver(d, { text: 'O submenu', how: 'abra', file: 'velho.png' }, s))
-    scene.act((d, s) => deliver(d, { text: 'Sem arquivo', how: 'abra' }, s))
+    scene.deliverables({ text: 'O menu' }, { text: 'O submenu' }, { text: 'Sem arquivo' })
+    const ids = scene.items.deliverables.map((d) => d.id)
+    scene.deliver(ids[0]!, 'menu.png')
+    scene.deliver(ids[1]!, 'velho.png')
+    scene.deliver(ids[2]!)
     const [one, two, three] = scene.items.deliverables.map((d) => rowOf(scene.document(), d.id))
     assert.ok(one?.kind === 'deliverable' && two?.kind === 'deliverable' && three?.kind === 'deliverable')
     assert.deepEqual([one.file, two.file, three.file], ['menu.png', undefined, undefined])
@@ -243,24 +245,24 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(left.file, undefined, 'taken out of the issue')
   })
 
-  test('a returned deliverable says its note without a doubled stop; one not waiting keeps its way to check in the tooltip', () => {
+  test('a returned deliverable says its note without a doubled stop, and its checks start again; one not waiting says its state', () => {
     const scene = new Scene('M\n  a', { to: PERSON })
-    scene.deliverables({ text: 'A', how: 'abra a guia' }, { text: 'B', how: 'olhe' })
-    scene.deliver('d3')
-    scene.returnIt('d3', 'falta a guia estreita.')
-    const back = rowOf(scene.document(), 'd3')
+    scene.deliverables({ text: 'A', passlist: ['abre na guia'] }, { text: 'B' })
+    const [a, b] = scene.items.deliverables.map((d) => d.id) as [string, string]
+    scene.deliver(a)
+    scene.returnIt(a, 'falta a guia estreita.')
+    const back = rowOf(scene.document(), a)
     assert.ok(back?.kind === 'deliverable')
     assert.equal(back.note, 'Devolvida: “falta a guia estreita.” Voltou para o plano.')
-    const next = rowOf(scene.document(), 'd4')
+    assert.deepEqual([back.passlist?.count, back.passlist?.checks[0]!.mark], ['0 de 1', 'wait'])
+    const next = rowOf(scene.document(), b)
     assert.ok(next?.kind === 'deliverable')
-    assert.equal(next.tip, 'Como conferir: olhe')
-    assert.equal(next.how, undefined)
     assert.equal(next.word, 'a fazer')
   })
 
   test('a redelivered one says who asked for the redo: "Você pediu: <nota>" for the person, the name for an agent', () => {
     const scene = new Scene('M\n  a', { to: PERSON })
-    scene.deliverables({ text: 'A', how: 'olhe' })
+    scene.deliverables({ text: 'A' })
     scene.deliver('d3')
     const doc = scene.document()
     const d = doc.deliverables.find((x) => x.id === 'd3')!
@@ -358,19 +360,59 @@ describe('rows', () => {
     if (row.kind === 'question') { assert.equal(row.open, false); assert.equal(row.answer, '1:50'); assert.deepEqual(row.acts, []) }
   })
 
-  test('a deliverable waiting: Aprovar (the main act when it is for the person) and Devolver; round and how', () => {
+  test('a deliverable waiting: Aprovar (the main act when it is for the person) and Devolver; round, description and passlist', () => {
     const scene = new Scene('a')
-    scene.deliverables({ text: 'Planta', how: 'abra o PDF' })
+    scene.deliverables({ text: 'Planta', description: 'O PDF da casa' })
     scene.deliver('d2')
     scene.returnIt('d2', 'falta a cozinha')
     scene.deliver('d2')
     const row = rowOf(scene.document(), 'd2')!
     assert.equal(row.kind, 'deliverable')
     if (row.kind !== 'deliverable') return
-    assert.deepEqual(row.acts, [{ id: 'approve', label: 'Aprovar', primary: true }, { id: 'return', label: 'Devolver' }])
+    assert.deepEqual(row.acts, [{ id: 'approve', label: 'Aprovar', primary: true }, { id: 'return', label: 'Devolver' }, { id: 'talk', label: 'Conversar' }])
     assert.equal(row.round, '2ª vez')
-    assert.equal(row.howLabel, 'Como conferir:')
+    assert.equal(row.description, 'O PDF da casa')
+    assert.deepEqual(row.passlist?.of, { passed: 1, all: 1 })
     assert.equal(row.state, 'delivered')
+  })
+
+  test('the passlist: how many passed and the mark of each check, in every state', () => {
+    const scene = new Scene('a')
+    scene.deliverables({ text: 'Planta', passlist: ['tem escala', 'tem a cozinha', 'cabe em A3'] })
+    const { id, passlist } = scene.items.deliverables[0]!
+    const said = (): unknown[] => { const r = rowOf(scene.document(), id); assert.ok(r?.kind === 'deliverable'); return [r.state, r.passlist!.count, r.passlist!.checks.map((c) => c.mark).join(' '), r.passlist!.hint] }
+    assert.deepEqual(said(), ['planned', '0 de 3', 'wait wait wait', undefined])
+    scene.pass(passlist[1]!.id)
+    assert.deepEqual(said(), ['planned', '1 de 3', 'wait pass wait', undefined])
+    scene.pass(passlist[1]!.id, false)
+    assert.deepEqual(said(), ['planned', '0 de 3', 'wait wait wait', undefined])
+    scene.deliver(id)
+    assert.deepEqual(said(), ['delivered', '3 de 3', 'pass pass pass', undefined])
+    scene.returnIt(id, 'refaça')
+    assert.deepEqual(said(), ['returned', '0 de 3', 'wait wait wait', undefined])
+    scene.deliver(id)
+    scene.approve(id)
+    assert.deepEqual(said(), ['approved', '3 de 3', 'pass pass pass', undefined])
+  })
+
+  test('delivered or approved with no mark at all: from before the passlist, said so; one mark is enough to count', () => {
+    const hint = 'Entregue antes de a passlist existir. As verificações vieram do texto antigo, sem registro de passagem.'
+    const old = (state: 'delivered' | 'approved' | 'planned' | 'returned', marks = 0, n = 3) =>
+      passlistOf({ state, passlist: Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}`, text: `t${i}`, ...(i < marks ? { passed: { at: '2026-12-12T10:00:00.000Z', by: 'a1', byName: 'ana' } } : {}) })) })!
+    for (const state of ['delivered', 'approved'] as const) {
+      const v = old(state)
+      assert.deepEqual([v.count, v.of, v.hint, v.checks.map((c) => c.mark)], ['3 verificações', undefined, hint, ['none', 'none', 'none']], state)
+      assert.deepEqual([old(state, 1).count, old(state, 1).hint, old(state, 1).checks.map((c) => c.mark)], ['1 de 3', undefined, ['pass', 'wait', 'wait']], state)
+    }
+    for (const state of ['planned', 'returned'] as const) assert.deepEqual([old(state).count, old(state).hint], ['0 de 3', undefined], state)
+    assert.deepEqual([old('approved', 0, 1).count, old('approved', 0, 1).hint], ['1 verificação', 'Entregue antes de a passlist existir. A verificação veio do texto antigo, sem registro de passagem.'])
+  })
+
+  test('no description and no passlist: the row has neither', () => {
+    const scene = new Scene('a')
+    scene.deliverables({ text: 'Planta' })
+    const row = rowOf(scene.document(), scene.items.deliverables[0]!.id)!
+    assert.deepEqual(['description' in row, 'passlist' in row], [false, false])
   })
 
   test('a deliverable not delivered goes as its milestone goes; a finished milestone is still "fazendo"', () => {
