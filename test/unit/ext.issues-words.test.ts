@@ -12,7 +12,7 @@ import { pauseIssue } from '../../extensions/issues/rules.ts'
 import { MOMENTS, BYS, FILTER_WORD, stateWord, stateOf, chipName } from '../../extensions/issues/renderer/pad-rules.ts'
 import { itemFacts, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
 import { headerOf, layoutOf, propsOf, rowOf } from '../../extensions/issues/renderer/view-rules.ts'
-import { DELIVERABLE_STATE_NAME, PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, blockedIssuesCount, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
+import { COLUMN_NAME, DELIVERABLE_STATE_NAME,PAUSE_MANY, PAUSE_NAME, PROP_LABEL, SECTION_TITLE, STAGE_MANY, STAGE_NAME, STATE_WORD, blockedIssuesCount, deliveryState, issueNo, issueSpoken, issueTitled, planStateCount } from '../../extensions/issues/words.ts'
 import { PLAN_STATE_NAME } from '../../extensions/issues/plan-walk.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
@@ -90,6 +90,7 @@ describe('the table of words', () => {
   test('one table holds the words, and the tables of the other files come from it', () => {
     assert.deepEqual(STAGE_NAME, { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' })
     assert.deepEqual(STAGE_MANY.closed, 'encerradas')
+    assert.deepEqual(COLUMN_NAME, { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' })
     assert.deepEqual(STATE_WORD, { planned: 'a fazer', doing: 'fazendo', blocked: 'impedido', done: 'feito', parked: 'deixado de lado' })
     assert.deepEqual(PLAN_STATE_NAME, STATE_WORD)
     assert.deepEqual(SECTION_TITLE, { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregas', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' })

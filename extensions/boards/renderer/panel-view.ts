@@ -5,7 +5,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 
 import type { Summary } from '../../issues/schema.ts'
-import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, WITH_BLOCKED_STEP, toCheckCount } from '../../issues/words.ts'
+import { PAUSE_MANY, PAUSE_NAME, STAGE_MANY, STAGE_NAME, WITH_BLOCKED_STEP,toCheckCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whoOf, type OwnerLinks, type Who } from './agent-piece.ts'
@@ -26,6 +26,9 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
 interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string; turn?: TurnView; side?: SideView; plan: CardPlan; peeks: boolean }
 
+/** The moment's word agreeing with the number written before it. */
+const stageWord = (stage: Stage, n: number): string => (n === 1 ? STAGE_NAME : STAGE_MANY)[stage]
+
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
   const out: NumView[] = [
@@ -33,8 +36,11 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
     { key: 'stop', n: p.stop.length, label: 'paradas', cls: 'st', stage: undefined },
   ]
   if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: WITH_BLOCKED_STEP, cls: 'st', stage: undefined })
-  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: PAUSE_MANY.suspended, cls: 'st', stage: undefined })
-  for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: STAGE_MANY[s], cls: '', stage: s })
+  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: p.sus.length === 1 ? PAUSE_NAME.suspended : PAUSE_MANY.suspended, cls: 'st', stage: undefined })
+  for (const s of stages) {
+    const n = Math.max(totals[s] ?? 0, p.by[s].length)
+    out.push({ key: s, n, label: stageWord(s, n), cls: '', stage: s })
+  }
   return out
 }
 
@@ -82,7 +88,7 @@ const buildLine = (v: LineView): HTMLElement => {
 /** One row of "Quem dirige": an agent owner is its identity, the same piece as on a card. */
 export function ownerRow(o: { slot: string; name: string; by: Partial<Record<Stage, number>> }, links?: OwnerLinks, who: Who = whoOf(o.slot, o.name, links)): HTMLElement {
   const row = el('div', 'bd-po')
-  const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${STAGE_MANY[m]}`).join(', ')
+  const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${stageWord(m, o.by[m]!)}`).join(', ')
   row.append(buildWho(who, links), el('span', 'bd-dim', by))
   return row
 }

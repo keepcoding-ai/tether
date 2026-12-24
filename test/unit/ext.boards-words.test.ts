@@ -55,10 +55,18 @@ describe('the board says the issue\'s words', () => {
     const p = panelOf([{ ...base, counts: { ...base.counts, blocked: 1 } }, { ...base, id: 'i_bbbbbbb', rest: 'suspended' }], STAGES, NOW)
     const labels = numbersOf(p, STAGES, {}).map((n) => n.label)
     noEnglish(labels)
-    assert.ok(labels.includes(STAGE_MANY.planning) && labels.includes(STAGE_MANY.impeded) && labels.includes(PAUSE_MANY.suspended))
+    assert.ok(labels.includes(STAGE_MANY.planning) && labels.includes(STAGE_MANY.impeded) && labels.includes(PAUSE_NAME.suspended))
     assert.ok(labels.includes('com passo impedido'))
     for (const t of TOKENS) assert.ok(tokenName(t) === (t === 'suspended' || t === 'hibernated' ? PAUSE_NAME[t] : STAGE_NAME[t]), t)
     noEnglish(TOKENS.map(tokenName))
+  })
+
+  test('a panel number of one says its word in the singular', () => {
+    const impeded: Summary = { ...base, stage: 'impeded' }
+    const words = (items: Summary[]): string[] => numbersOf(panelOf(items, STAGES, NOW), STAGES, {}).filter((n) => n.key === 'impeded' || n.key === 'sus').map((n) => `${n.n} ${n.label}`)
+    const rest: Summary = { ...base, id: 'i_ccccccc', rest: 'suspended' }
+    assert.deepEqual(words([impeded, rest]), [`1 ${PAUSE_NAME.suspended}`, `1 ${STAGE_NAME.impeded}`])
+    assert.deepEqual(words([impeded, { ...impeded, id: 'i_bbbbbbb' }, rest, { ...rest, id: 'i_ddddddd' }]), [`2 ${PAUSE_MANY.suspended}`, `2 ${STAGE_MANY.impeded}`])
   })
 
   test('a card with blocked steps says it in Portuguese', () => {

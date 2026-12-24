@@ -55,6 +55,8 @@ const singulars = <K extends string>(table: Readonly<Record<K, readonly [string,
 export const STAGE_NAME: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedida', doing: 'andando', presenting: 'apresentando', closed: 'encerrada' }
 /** The same, for many issues (a group's head, a count). */
 export const STAGE_MANY: Readonly<Record<Stage, string>> = { planning: 'planejando', impeded: 'impedidas', doing: 'andando', presenting: 'apresentando', closed: 'encerradas' }
+/** The name of a board's column (head, rail, narrow tab): `impeded` names the moment, so it stays in the singular. */
+export const COLUMN_NAME: Readonly<Record<Stage, string>> = { ...STAGE_MANY, impeded: STAGE_NAME.impeded }
 
 /** An issue's pause, as the issue says it. */
 export const PAUSE_NAME: Readonly<Record<PauseKind, string>> = { suspended: 'suspensa', hibernated: 'hibernada' }
